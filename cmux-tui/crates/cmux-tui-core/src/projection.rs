@@ -160,14 +160,6 @@ pub const WARM_MAX_BYTES: u64 = 32 * 1024 * 1024;
 pub const UNSYNCED: &str = "projection.unsynced";
 /// How much of the folder this machine holds (module docs).
 pub const SYNC_STATUS: &str = "projection.sync_status";
-#[path = "projection_bulk.rs"]
-mod bulk;
-#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
-use bulk::bulk_copy_enabled;
-#[cfg(test)]
-use bulk::bulk_copy_line;
-#[cfg(target_os = "linux")]
-use bulk::spawn_bulk_copy;
 #[path = "projection_sync_status.rs"]
 mod sync_status;
 /// How long after the daemon starts the first reaper pass runs (acpmux starts beside it).
@@ -1414,14 +1406,6 @@ fn attach(
     }) {
         attached_in(&state, &at);
         drop(table);
-        // The Mac is back: a bulk copy its absence stopped goes on from where it stopped, instead
-        // of leaving the folder half synced until the next mount.
-        #[cfg(target_os = "linux")]
-        if bulk_copy_enabled(std::env::var_os("CMUX_PROJECTION_BULK_COPY").as_deref())
-            && projected.overlay.bulk_resume_after_away()
-        {
-            spawn_bulk_copy(projected.overlay.clone(), projected.link.clone(), line.name);
-        }
         let data = json!({"at": at, "attached": true, "read_only": projected.read_only});
         return Ok((projected.clone(), with_pins(data, &projected)));
     }
@@ -1718,7 +1702,20 @@ fn mount(
     // the agent's reads are never behind it. Its report is logged, so a copy that stopped short
     // says why.
     if bulk_copy_enabled(std::env::var_os("CMUX_PROJECTION_BULK_COPY").as_deref()) {
-        spawn_bulk_copy(overlay.clone(), link.clone(), name.to_owned());
+        let copying = overlay.clone();
+        let named = name.to_owned();
+        let _ = std::thread::Builder::new().name("projection-bulk-copy".into()).spawn(move || {
+            cmux_projection::overlay::bulk::lower_priority();
+            let started = std::time::Instant::now();
+            let report = copying.bulk_copy(
+                &cmux_projection::overlay::bulk::BulkOptions::default(),
+                &std::sync::atomic::AtomicBool::new(false),
+            );
+            eprintln!(
+                "cmux projection: bulk copy of {named}: {}",
+                bulk_copy_line(&report, started.elapsed())
+            );
+        });
     }
     let projected = Arc::new(Projected {
         link,
@@ -1760,54 +1757,6 @@ fn mount(
         }
     } else if let Some(barrier) = old_barrier.take() {
         let _ = barrier.complete();
-    } else {
-        // A head sync whose daemon ended before its extend (the machine paused, a restart or a
-        // handover) left the marker short of ready, and this process holds no barrier to open.
-        // The Mac sends the whole manifest to a machine that forgot its mount
-        // (`project_head.rs` `extend`, `serve_until_gone`), so the folder is whole now: open it.
-        // Before, every later turn in the chat was refused "repository sync did not complete".
-        use cmux_git::sync_barrier::{Reopen, reopen_ended};
-        match reopen_ended(at) {
-            Ok(Reopen::Marked) => eprintln!(
-                "cmux projection {name}: mounted whole again; the sync an ended head left open is ready"
-            ),
-            Ok(Reopen::Nothing) => {}
-            // The old daemon still holds the head's sync (an overlapping handover drains it):
-            // wait for it to go, off the table's lock, while this mount stays the live one.
-            Ok(Reopen::Held) => {
-                let (named, folder, mine) = (name.to_owned(), at.to_path_buf(), projected.clone());
-                let _ = std::thread::Builder::new().name("projection-barrier-reopen".into()).spawn(
-                    move || {
-                        let until = std::time::Instant::now() + REOPEN_WAIT;
-                        while std::time::Instant::now() < until {
-                            std::thread::sleep(std::time::Duration::from_secs(1));
-                            let live = projections()
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .get(&named)
-                                .is_some_and(|current| Arc::ptr_eq(current, &mine));
-                            if !live {
-                                return;
-                            }
-                            match reopen_ended(&folder) {
-                                Ok(Reopen::Held) => continue,
-                                Ok(Reopen::Marked) => eprintln!(
-                                    "cmux projection {named}: the ended head's sync is ready, after its holder went"
-                                ),
-                                Ok(Reopen::Nothing) => {}
-                                Err(error) => eprintln!(
-                                    "cmux projection {named}: could not open the ended head's sync: {error}"
-                                ),
-                            }
-                            return;
-                        }
-                    },
-                );
-            }
-            Err(error) => {
-                eprintln!("cmux projection {name}: could not open the ended head's sync: {error}");
-            }
-        }
     }
     // RFD 0007, seed bundles: carry is on by default. The sender's live git probe adds a depth-1
     // pack and base to the manifest, and the machine switches from projection to that repository.
@@ -1901,11 +1850,6 @@ pub fn fsname_for(from: Option<&str>) -> String {
     }
     name
 }
-
-/// How long a whole remount waits for an old daemon that still holds an ended head's sync (an
-/// overlapping handover) before it leaves that sync to its holder.
-#[cfg(target_os = "linux")]
-const REOPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// The mount table's source of every projection, alone or before `:` and its Mac folder.
 pub const FSNAME: &str = "cmux-projection";
@@ -2043,6 +1987,40 @@ fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
     })
+}
+
+/// Whether a projected start copies the rest of its tree behind the mount: on unless
+/// `CMUX_PROJECTION_BULK_COPY` is `0`, `false` or `off`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn bulk_copy_enabled(value: Option<&std::ffi::OsStr>) -> bool {
+    !value.is_some_and(|value| {
+        let value = value.to_string_lossy();
+        ["0", "false", "off"].iter().any(|off| value.eq_ignore_ascii_case(off))
+    })
+}
+
+/// The log line of a finished bulk copy: what it moved, how long it took, and why it ended.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn bulk_copy_line(
+    report: &cmux_projection::overlay::bulk::BulkReport,
+    took: std::time::Duration,
+) -> String {
+    let ended = if report.complete {
+        "complete"
+    } else if report.away {
+        "stopped: the Mac went away"
+    } else if report.full {
+        "stopped: the rest does not fit the cache"
+    } else {
+        "stopped: no disk cache, or a fetch failed"
+    };
+    format!(
+        "{ended}; {} files, {} bytes in {} requests, {} ms",
+        report.files,
+        report.bytes,
+        report.requests,
+        took.as_millis()
+    )
 }
 
 #[cfg(test)]

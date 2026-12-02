@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// One session as the address book lists it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRow {
     pub name: String,
@@ -81,37 +81,6 @@ pub struct SessionRow {
     /// key drops it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<u64>,
-    /// Its running turn's oldest tool call in flight (`TurnSummary::wchan`): when it started (ms
-    /// since the epoch), listed only once it has run [`HEARTBEAT_CALL_AFTER_MS`], so a row
-    /// changes at most twice per long call, never on every short one. A reader sees it on the
-    /// peer row as `turn.wchan`, as on a local row; without it every hub-listed row read no call
-    /// in flight, so a stuck call on another machine was invisible. A hub that does not know the
-    /// key drops it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub call_started_at: Option<u64>,
-    /// The bound that call declared (`Wchan::bound_ms`), with `callStartedAt` only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub call_bound_ms: Option<u64>,
-}
-
-/// How long a tool call runs before a heartbeat lists it (`SessionRow::call_started_at`): well
-/// under the placer's 20 min stuck-call bound, well over a typical call.
-pub const HEARTBEAT_CALL_AFTER_MS: u64 = 5 * 60_000;
-
-/// `(callStartedAt, callBoundMs)` for a heartbeat row: the call in flight once it has run
-/// [`HEARTBEAT_CALL_AFTER_MS`] by `now`, none before.
-pub fn heartbeat_call(
-    wchan: Option<&crate::protocol::session::Wchan>,
-    now: u64,
-) -> (Option<u64>, Option<u64>) {
-    match wchan {
-        Some(w)
-            if w.started_at > 0 && now.saturating_sub(w.started_at) >= HEARTBEAT_CALL_AFTER_MS =>
-        {
-            (Some(w.started_at), w.bound_ms.filter(|&b| b > 0))
-        }
-        _ => (None, None),
-    }
 }
 
 /// The most `formerNames` one heartbeat row lists.
@@ -248,10 +217,6 @@ pub struct BookDaemon {
     pub health: Option<Value>,
     #[serde(default)]
     pub health_at: Option<u64>,
-    /// Whether the hub knows this daemon as a Cloud machine's (cmux-platform `MeshDaemon.cloud`),
-    /// so a listing says where an agent runs: this machine, a Cloud machine, or a device.
-    #[serde(default)]
-    pub cloud: bool,
 }
 
 /// One live session in the address book, as its daemon's heartbeat listed it.
@@ -303,12 +268,6 @@ pub struct BookSession {
     /// Its heartbeat's `updatedAt` (`SessionRow::updated_at`), when the hub returns it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<u64>,
-    /// Its heartbeat's `callStartedAt` (`SessionRow::call_started_at`), when the hub returns it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub call_started_at: Option<u64>,
-    /// Its heartbeat's `callBoundMs` (`SessionRow::call_bound_ms`), when the hub returns it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub call_bound_ms: Option<u64>,
 }
 
 /// A heartbeat: it replaces this daemon's sessions in the address book.
@@ -328,34 +287,16 @@ pub struct Heartbeat {
     pub health: Option<Value>,
 }
 
-/// The most sessions one heartbeat lists to a hub that names no bound of its own
-/// ([`HeartbeatReply::max_sessions`]): what every hub before it took (cmux-platform `Mesh.ts`).
+/// The most sessions one heartbeat lists.
 pub const MAX_HEARTBEAT_SESSIONS: usize = 256;
 
-/// The most sessions one heartbeat lists, whatever bound a hub names: the hub keeps 4096 live
-/// sessions a team, so one daemon never fills it alone.
-pub const MAX_HEARTBEAT_SESSIONS_CEILING: usize = 1024;
-
-/// How many sessions the next heartbeat lists after a reply naming `named` (none: an older hub,
-/// [`MAX_HEARTBEAT_SESSIONS`]). Never past [`MAX_HEARTBEAT_SESSIONS_CEILING`], never under 1.
-pub fn heartbeat_session_limit(named: Option<u64>) -> usize {
-    named.map_or(MAX_HEARTBEAT_SESSIONS, |n| {
-        usize::try_from(n).unwrap_or(usize::MAX).clamp(1, MAX_HEARTBEAT_SESSIONS_CEILING)
-    })
-}
-
 /// The hub took a heartbeat: this daemon's rows expire `ttlSeconds` after it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeartbeatReply {
     #[serde(default)]
     pub daemon_id: String,
     pub ttl_seconds: u64,
-    /// The most sessions the hub takes in one heartbeat. Absent from a hub before it, which took
-    /// [`MAX_HEARTBEAT_SESSIONS`]: a daemon with more open chats had the rest left out of the
-    /// fleet's listing (cherry-chi-1 and -2 each listed exactly 256, 2026-11-30).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_sessions: Option<u64>,
 }
 
 /// A joined machine's free capacity (cmux-platform `POST /v1/machines/joined/heartbeat`, RFD 0004
@@ -441,11 +382,6 @@ pub struct Sender {
     /// that does not carry it drops it, and the receiver names the machine the hub proved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<serde_json::Value>,
-    /// Set by the hub, never by a sender: the message came from a Cloud machine
-    /// (cmux-platform `MeshInboxMessage.from.cloudMachine`). It is information for the agent to
-    /// read at its next turn boundary, never work to start (`mesh_relay.rs` `team_delivery`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub cloud_machine: bool,
 }
 
 /// When a message reaches a busy session: after its turn (`turn-end`), or into the running

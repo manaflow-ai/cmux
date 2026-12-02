@@ -8,21 +8,11 @@ import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
 import { Button } from "../../../ui/Button";
 import { Switch } from "../../../ui/Switch";
-import { Menu, MenuButton, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../../../ui/Menu";
+import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
 import { WithFacts } from "../chips/FactsHoverCard";
-import { MoveProgress } from "../place/MoveProgress";
-import type { MoveView } from "../place/placeModel";
-import { gateAction } from "./blockedAction";
 import { CloudToggle } from "./CloudToggle";
-import type { HybridBlocked, HybridLook, HybridPin, HybridView } from "./hybridModel";
-import {
-  MACHINE_PLACE_HINT_KEYS,
-  MACHINE_PLACE_KEYS,
-  machinePlaceGate,
-  machinePlaceModes,
-  machinePlaceOpen,
-  type MachinePlaceLook,
-} from "./machinePlace";
+import type { HybridLook, HybridPin, HybridView } from "./hybridModel";
+import { MACHINE_PLACE_HINT_KEYS, MACHINE_PLACE_KEYS, machinePlaceModes, type MachinePlaceLook } from "./machinePlace";
 import "./cloudToggle.css";
 
 const ROW_ICON = rowIconSize(12);
@@ -39,46 +29,9 @@ export type SessionInfoCloudControl = {
   /// AutoCloud's choices for the machine row (`place.modes`): with them, Session Info's top row, the
   /// chat's machine, is where the chat's place is picked (Leo, 2026-11-29: "the toggle for moving
   /// chats from local to autocloud/forced cloud should be near the top in session info"), and the
-  /// Runs On row below is not drawn. Absent while the app offers no choices: the rows are as they were.
+  /// Runs On row below is not drawn. Absent while AutoCloud is off: the rows are as they were.
   modes?: readonly HybridPin[];
-  /// Why Cloud and AutoCloud cannot be picked now (Rust `priority::control`'s `blocked`: signed out, or a plan
-  /// that keeps no chat in Cloud). Local stays open; the row says why and offers the way in (Leo, 2026-11-29:
-  /// "obviously these features can only be enabled if you have a subscription with us").
-  blocked?: HybridBlocked;
-  /// The chat's move under way or just stopped (`place.move`): the same state the composer's machine chip and
-  /// move dock read, never a second copy. Its Cancel and Retry are the app's `chatMove.cancel` and `chatMove.retry`.
-  move?: MoveView;
-  cancel?(): void;
-  retry?(): void;
-  /// Says a refused Subscribe in the pane.
-  say?(text: string): void;
 };
-
-/// Session Info's machine area under its row: the subscription gate's line, then the chat's move as the composer
-/// shows it (MoveProgress `line`: the step and Cancel while it runs, the plain failure, "Still running on ...", and
-/// Retry once it stopped). Nothing while there is neither.
-export function MachinePlaceStatus({ control }: { control: SessionInfoCloudControl }) {
-  const t = useT();
-  const gate = machinePlaceGate(control.blocked);
-  const move = control.move;
-  return (
-    <>
-      {gate && (
-        <li className="acpmux-session-info-note acpmux-machine-place-gate" data-gate={gate.why}>
-          <span>{t(gate.note)}</span>
-          <Button bare className="acpmux-session-info-link" onClick={() => gateAction(gate.why, control.say)}>
-            {t(gate.action)}
-          </Button>
-        </li>
-      )}
-      {move && (
-        <li className="acpmux-session-info-row acpmux-machine-place-move" data-move={move.state}>
-          <MoveProgress move={move} look="line" onCancel={() => control.cancel?.()} onRetry={() => control.retry?.()} />
-        </li>
-      )}
-    </>
-  );
-}
 
 const PINS = ["local", "auto", "cloud"] as const;
 const PIN_KEYS = { auto: "composer.auto", cloud: "hybrid.pin.cloud", local: "hybrid.pin.local" } as const;
@@ -102,7 +55,6 @@ export function MachinePlace({
   const modes = machinePlaceModes(control.modes ?? []);
   const pin = control.view.pin;
   const label = t("place.label");
-  const gate = machinePlaceGate(control.blocked);
   if (look === "menu")
     return (
       <Menu>
@@ -117,13 +69,7 @@ export function MachinePlace({
         <MenuPopup align="end" label={label} className="acpmux-menu acpmux-picker-menu acpmux-hybrid-pin-menu">
           <MenuRadioGroup value={pin} onValueChange={(next) => control.setPin(next as HybridPin)}>
             {modes.map((mode) => (
-              <MenuRadioItem
-                key={mode}
-                value={mode}
-                closeOnClick
-                disabled={!machinePlaceOpen(mode, control.blocked)}
-                data-value={`place-${mode}`}
-              >
+              <MenuRadioItem key={mode} value={mode} closeOnClick data-value={`place-${mode}`}>
                 <span className="ui-menu-text">
                   <span className="ui-menu-label">{t(MACHINE_PLACE_KEYS[mode])}</span>
                   <span className="ui-menu-subtitle" data-popup-detail="">
@@ -133,18 +79,6 @@ export function MachinePlace({
               </MenuRadioItem>
             ))}
           </MenuRadioGroup>
-          {gate && (
-            <>
-              <MenuSeparator />
-              <MenuItem
-                data-value={`place-gate-${gate.why}`}
-                subtitle={t(gate.note)}
-                onSelect={() => gateAction(gate.why, control.say)}
-              >
-                {t(gate.action)}
-              </MenuItem>
-            </>
-          )}
         </MenuPopup>
       </Menu>
     );
@@ -167,7 +101,6 @@ export function MachinePlace({
               aria-checked={pin === mode}
               data-on={pin === mode ? "true" : undefined}
               data-value={`place-${mode}`}
-              disabled={!machinePlaceOpen(mode, control.blocked)}
               className="acpmux-machine-place-segbtn"
               onClick={() => pin !== mode && control.setPin(mode)}
             >

@@ -239,9 +239,7 @@
         "ci/run",
         "scripts/ci/ci_steps.py",
         ".github/workflows/pr-pipeline.yml",
-        ".github/workflows/cmux-next-pr-pipeline-mac-batch.yml",
-        "ci/steps.d/lifecycle-accounts-walk.toml",
-        "scripts/lifecycle/accounts-walk.*"
+        ".github/workflows/cmux-next-pr-pipeline-mac-batch.yml"
       ],
       "jobs": {"mac": "mac"}
     },

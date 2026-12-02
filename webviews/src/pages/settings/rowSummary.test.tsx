@@ -20,8 +20,6 @@ afterAll(() => restore());
 const { renderPage, rowElement } = await import("./testing");
 
 const LIMIT = 60;
-/** Curated Phase 1 one-sentence summaries in phase1Layout.json and BackgroundShelf intro fit 100 chars. */
-const PAGE_LIMIT = 100;
 const here = import.meta.dir;
 const catalogFile = path.resolve(
   here,
@@ -85,11 +83,11 @@ test("Material says what Clear Glass does in one short line, with no tooltip rep
   // Appearance draws the background rows in its picker.
   page = await renderPage({ path: "/settings/appearance" });
   const line = rowElement(page.container, "appearance.backgroundBlur").querySelector<HTMLElement>(".row-help");
-  expect(line?.textContent).toBe("Clear Glass shows the desktop through the wallpaper.");
+  expect(line?.textContent).toBe("Clear Glass shows the desktop through the wallpaper");
   expect(line?.title).toBe("");
 });
 
-test("no description line on any Settings page is over 100 characters, in any language", async () => {
+test("no description line on any Settings page is over 60 characters, in any language", async () => {
   const long = new Set<string>();
   for (const locale of LOCALES as string[]) {
     for (const view of views) {
@@ -111,7 +109,7 @@ test("no description line on any Settings page is over 100 characters, in any la
         },
       });
       for (const line of descriptionLines(page.container)) {
-        if (characters(line) > PAGE_LIMIT) long.add(`${locale} ${view.name} (${characters(line)}): ${line}`);
+        if (characters(line) > LIMIT) long.add(`${locale} ${view.name} (${characters(line)}): ${line}`);
       }
       page.unmount();
       page = null;

@@ -20,38 +20,6 @@ public nonisolated enum SidebarLayoutReducer {
         return .success(document)
     }
 
-    /// `document` with every op of `ops` folded on in order, a rejected op skipped (its index and reject in
-    /// `rejects`): Rust `sidebar_layout_reduce_all`, one bridge call and one document encode for the whole batch
-    /// (RFD 0226 row 2), where folding with `reduce` paid one call, encode and decode of the document per op. The
-    /// reply carries no document when nothing changed, so an unchanged fold decodes none. An FFI that predates the
-    /// op (the app links the pinned FFI until its re-pin) answers nil, and the fold runs op by op as before.
-    public static func reduceAll(_ document: SidebarLayoutDocument, _ ops: [SidebarLayoutOp]) -> (document: SidebarLayoutDocument, rejects: [Int: SidebarLayoutReject]) {
-        guard !ops.isEmpty else { return (document, [:]) }
-        if let reply = RustSidebarClient.call("sidebar_layout_reduce_all", RustLayoutBatchRequest(document: document, ops: ops), as: RustLayoutBatchReply.self) {
-            var rejects: [Int: SidebarLayoutReject] = [:]
-            for entry in reply.rejects ?? [] { rejects[entry.index] = SidebarLayoutReject(rawValue: entry.reject) }
-            return (reply.document ?? document, rejects)
-        }
-        var visible = document, rejects: [Int: SidebarLayoutReject] = [:]
-        for (index, op) in ops.enumerated() {
-            switch reduce(visible, op) {
-            case .success(let next): visible = next
-            case .failure(let reject): rejects[index] = reject
-            }
-        }
-        return (visible, rejects)
-    }
-
-    /// `ops` appended to a pending log `pending` over `base`, in one `reduceAll`: the visible document when every op
-    /// applies (nil after a reject: the caller refolds the log it keeps), how many of `ops` precede the first reject,
-    /// and that reject. A pending op `base` rejects shows nothing, as in a refold; only `ops`' own rejects count.
-    public static func append(_ ops: [SidebarLayoutOp], to pending: [SidebarLayoutOp], over base: SidebarLayoutDocument)
-        -> (document: SidebarLayoutDocument?, accepted: Int, reject: SidebarLayoutReject?) {
-        let (visible, rejects) = reduceAll(base, pending + ops)
-        guard let first = rejects.keys.filter({ $0 >= pending.count }).min() else { return (visible, ops.count, nil) }
-        return (nil, first - pending.count, rejects[first])
-    }
-
     /// One answer of the layout planner (Rust `cmux_layout_reducer::sidebar_layout_plan`,
     /// op `sidebar_layout_plan`): an op, ops or an index; all nil when the FFI cannot answer.
     static func plan(_ plan: Plan) -> PlanReply {
@@ -68,10 +36,6 @@ public nonisolated enum SidebarLayoutReducer {
         case regionMove(SidebarRegionDragSubject, shown: [LayoutSection], SidebarLayoutDocument)
         case appSectionMove(LayoutSectionID, SidebarRegion, before: LayoutSectionID?, shown: [LayoutSection], SidebarLayoutDocument)
         case migrate(SidebarLayoutDocument)
-        /// `pin_ops` (`pinned`) or the unpins, each planned against the document the earlier ones leave.
-        case pinAll(SidebarLayoutDocument, [PinRef], pinned: Bool)
-        /// `legacy_pin_migration_ops`: like `pinAll`, skipping refs the top region already shows.
-        case legacyPins(SidebarLayoutDocument, [PinRef])
 
         func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: Key.self)
@@ -99,10 +63,6 @@ public nonisolated enum SidebarLayoutReducer {
                 try c.encodeIfPresent(before, forKey: Key("before")); try put(shown, "shown"); try put(document, "document")
             case let .migrate(document):
                 try put("migrate", "plan"); try put(document, "document")
-            case let .pinAll(document, pins, pinned):
-                try put("pin_all", "plan"); try put(document, "document"); try put(pins, "pins"); try put(pinned, "pinned")
-            case let .legacyPins(document, pins):
-                try put("legacy_pins", "plan"); try put(document, "document"); try put(pins, "pins")
             }
         }
 
@@ -113,15 +73,6 @@ public nonisolated enum SidebarLayoutReducer {
             var intValue: Int? { nil }
             init?(intValue: Int) { nil }
         }
-    }
-
-    /// One ref of a multi-pin (Rust `PinRef`): the ref, its label, and the item id its pin mints.
-    struct PinRef: Encodable {
-        let ref: LayoutItemRef
-        let label: String?
-        let newItem: LayoutItemID
-
-        enum CodingKeys: String, CodingKey { case ref, label, newItem = "new_item" }
     }
 
     /// `{"op": ...}` (absent: nothing to do), `{"ops": [...]}` or `{"index": n}`.
@@ -142,18 +93,6 @@ public nonisolated enum SidebarLayoutReducer {
 private nonisolated struct RustLayoutRequest: Encodable {
     let document: SidebarLayoutDocument
     let op: SidebarLayoutOp
-}
-
-private nonisolated struct RustLayoutBatchRequest: Encodable {
-    let document: SidebarLayoutDocument
-    let ops: [SidebarLayoutOp]
-}
-
-/// `{"document": ...}` only when the fold changed it, and `{"rejects": [{"index", "reject"}]}` for skipped ops.
-private nonisolated struct RustLayoutBatchReply: Decodable {
-    struct Reject: Decodable { let index: Int; let reject: String }
-    let document: SidebarLayoutDocument?
-    let rejects: [Reject]?
 }
 
 /// `{"document": ...}` or `{"reject": "<reason>"}`.

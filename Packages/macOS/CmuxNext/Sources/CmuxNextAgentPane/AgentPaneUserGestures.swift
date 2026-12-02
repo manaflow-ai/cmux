@@ -676,13 +676,6 @@ public nonisolated final class AcpmuxPermissionOptions: Sendable {
         denies.withLock { $0[permissionId]?[optionId] == false }
     }
 
-    /// The pending permissions as the `check_frame` op reads them: each option's deny, and each
-    /// question's keys (null: seen without a question). Settled ones are already dropped.
-    var checkState: (denies: [String: [String: Bool]], questions: [String: Any]) {
-        let questions = questions.withLock { $0.mapValues { keys -> Any in keys.map(Array.init) ?? NSNull() } }
-        return (denies.withLock { $0 }, questions)
-    }
-
     /// True only when `optionId` is a known deny of `permissionId`; an unknown option counts as allow.
     public func isDeny(permissionId: String, optionId: String) -> Bool {
         denies.withLock { $0[permissionId]?[optionId] == true }

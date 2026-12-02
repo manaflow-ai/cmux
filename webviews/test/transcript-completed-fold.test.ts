@@ -106,9 +106,7 @@ test("a completed turn folds all pre-answer work and received reports under one 
 test("a running turn keeps intermediate prose, tools, and received reports visible", () => {
   const rows = completedTurn().slice(0, -1);
   const live = turnView(rows, new Set(), { working: true });
-  // Its header stands from the first row as "Working for" (turnPhase running, #51082, #55713); no
-  // ended "Worked for" folds its work while it runs.
-  expect(live.filter((entry) => entry.kind === WORKED).map((entry) => entry.turnPhase)).toEqual(["running"]);
+  expect(live.some((entry) => entry.kind === WORKED)).toBe(false);
   const ids = shownIds(live);
   for (const id of ["prompt", "read", "progress", "test", "report", "final"]) expect(ids).toContain(id);
 });

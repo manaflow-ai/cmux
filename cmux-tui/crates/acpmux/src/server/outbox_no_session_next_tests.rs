@@ -26,9 +26,9 @@ fn a_missing_folder_is_tried_again_and_named() {
 
 /// How many attempts one message to a session whose folder stays gone makes in two hours on
 /// the outbox's own schedule, with no peer's reconnect ending a wait (`deliver`'s
-/// `wake_on_ready`): the schedule, then a doubling tail capped at half an hour.
+/// `wake_on_ready`): the schedule, then a doubling tail.
 #[test]
-fn a_missing_folder_is_tried_twelve_times_in_two_hours() {
+fn a_missing_folder_is_tried_eleven_times_in_two_hours() {
     use crate::hub::worktree_care::folder_missing;
     let d = super::retry_delay_tests::delivery(0, false);
     let refusal = folder_missing("probe", std::path::Path::new("/tmp/x"), "is gone");
@@ -40,5 +40,5 @@ fn a_missing_folder_is_tried_twelve_times_in_two_hours() {
         let Some(secs) = retry_delay(&mut delays, &mut tail, &d, now) else { break };
         now += retry_sleep(&d, secs, now).as_millis() as u64;
     }
-    assert_eq!(attempts, 12);
+    assert_eq!(attempts, 11);
 }

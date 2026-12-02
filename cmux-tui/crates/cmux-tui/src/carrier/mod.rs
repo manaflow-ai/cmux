@@ -165,7 +165,6 @@ mod first_byte;
 mod github_login_carry;
 mod github_login_sync;
 mod held;
-pub(crate) mod link_split;
 mod net_kind;
 mod noise_key;
 mod progress;
@@ -443,15 +442,9 @@ fn prepare_source(
 }
 
 /// [`prepare`]'s device identity, a failure's line written by `out`.
-/// A Keychain that only the person can open gives this dial a key of its own
-/// ([`noise_key::dial_identity`]), said once on stderr.
 fn device_identity_or(out: &dyn Fn(&str)) -> Result<StaticIdentity, i32> {
-    let (identity, why) = noise_key::dial_identity()
-        .map_err(|why| fail_to(out, &Failure::fatal(contract::Step::Handshake, why)))?;
-    if let Some(why) = why {
-        eprintln!("cmux carrier: dialing with a key for this session only: {why}");
-    }
-    Ok(identity)
+    noise_key::device_identity()
+        .map_err(|why| fail_to(out, &Failure::fatal(contract::Step::Handshake, why)))
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, i32> {

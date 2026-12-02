@@ -79,19 +79,16 @@ export function seedCloudLastPick(value: unknown): void {
 
 /// Remembers `pick` as Cloud's: the agent and model the next page with Cloud picked starts on.
 /// `post` sends it to the app (a page's `callNative`); else the page's native bridge.
-/// `exact`: `pick` is a whole chat's state (selectedChatPick.ts), so a model or level it omits is the
-/// agent's own default, never the one remembered before.
 export function rememberCloudPick(
   pick: CloudLastPick,
   post?: (method: string, params: Record<string, unknown>) => Promise<unknown>,
-  exact = false,
 ): void {
   const kept = parse(pick);
   if (!kept) return;
   const before = read().pick;
   // A pick naming no model keeps the model (and a pick naming no level, the level) last picked on the
-  // same agent, unless it is `exact`.
-  const same = !exact && before?.harness === kept.harness ? before : undefined;
+  // same agent.
+  const same = before?.harness === kept.harness ? before : undefined;
   const model = kept.model ?? same?.model;
   const effort = kept.effort ?? same?.effort;
   const next: CloudLastPick = { harness: kept.harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
@@ -100,7 +97,6 @@ export function rememberCloudPick(
     agent: next.harness,
     ...(next.model ? { model: next.model } : {}),
     ...(next.effort ? { effort: next.effort } : {}),
-    ...(exact ? { exact: true } : {}),
     place: "cloud",
   };
   const direct = post ? undefined : globalThis.window?.cmuxAcpmuxActions?.["newTab.remember"];

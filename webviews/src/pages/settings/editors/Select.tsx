@@ -45,8 +45,6 @@ export function Select({
         label=""
         labelledBy={labelId}
         onChange={onChange}
-        closeOnPick
-        itemAligned
         className="ui-select-shared"
         buttonClassName="field"
       />

@@ -60,29 +60,14 @@ test("OAuth callback reads the server and confirms without trusting the URL's te
   }
 });
 
-test("signed out state is calm with no red alert, Refresh, or own-bot button", async () => {
+test("failed connection read shows an actionable error", async () => {
   const page = await renderPage({
     path: "/settings/accounts",
     mock: { failing: { "cmux.settings.slack.request": "slack.unauthorized" } },
   });
   try {
     const row = page.container.querySelector('[data-card="slack-connection"]')!;
-    expect(row.textContent).toContain("Sign in to cmux first to connect to Slack");
-    expect(row.querySelector('[role="alert"]')).toBeNull();
-    expect(row.querySelector("button")).toBeNull();
-  } finally {
-    page.unmount();
-  }
-});
-
-test("failed connection read shows an actionable error", async () => {
-  const page = await renderPage({
-    path: "/settings/accounts",
-    mock: { failing: { "cmux.settings.slack.request": "slack.network_error" } },
-  });
-  try {
-    const row = page.container.querySelector('[data-card="slack-connection"]')!;
-    expect(row.querySelector('[role="alert"]')).not.toBeNull();
+    expect(row.querySelector('[role="alert"]')?.textContent).toBe("Sign in to cmux to connect Slack.");
     expect(row.querySelector("button")?.textContent).toBe("Refresh");
   } finally {
     page.unmount();

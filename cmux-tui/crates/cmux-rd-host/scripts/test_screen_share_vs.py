@@ -1380,35 +1380,6 @@ class LocalMac(unittest.TestCase):
         self.assertEqual(o.viewer.argv("true")[0], "ssh")
 
 
-class MarkerPresent(unittest.TestCase):
-    """--marker-present metal: every marker launch gets --metal (cmux and apple legs alike), the rig
-    passes it on, and each row says so; appkit, the default, leaves flags and rows as they were."""
-
-    def orchestrator(self, *extra):
-        a = vs.build_parser().parse_args(["run", "--host", "cmux20", "--viewer", "cmux17", "--host-ip", "10.0.0.2",
-                                          "--via", "ssh", *extra])
-        return vs.Orchestrator(a)
-
-    def rows(self, o):
-        out = io.StringIO()
-        o.out = None
-        with contextlib.redirect_stdout(out):
-            o.log({"stack": "cmux"})
-        return json.loads(out.getvalue())
-
-    def test_metal_adds_the_flag_and_records_it(self):
-        o = self.orchestrator("--marker-present", "metal")
-        self.assertEqual(o.marker_flags(["--tick", "--motion"]), ["--tick", "--motion", "--metal"])
-        self.assertEqual(o.marker_flags([]), ["--metal"])
-        self.assertIn("--metal", vs.MARKER_FLAGS)
-        self.assertEqual(self.rows(o)["marker_present"], "metal")
-
-    def test_appkit_is_the_default_and_unchanged(self):
-        o = self.orchestrator()
-        self.assertEqual(o.marker_flags(["--verbose"]), ["--verbose"])
-        self.assertNotIn("marker_present", self.rows(o))
-
-
 class ClockProbeDeadline(unittest.TestCase):
     """A clock probe at a silent-but-for-one-reply peer stops at --max-seconds, not after count misses."""
 

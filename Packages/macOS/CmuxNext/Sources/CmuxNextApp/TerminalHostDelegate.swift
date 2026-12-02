@@ -218,7 +218,6 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
             services.linkOpener.openWeb(url, from: pane, background: background, reusesTab: fromChat)
         }
         router.openProgramLink = { [weak services] url, source in services?.linkOpener.source(tab: source).map { $0.services.linkOpener.openWeb(url, from: $0, background: true, revealing: true) } ?? false }
-        router.prepareCmuxPage = { [weak services] url, source, open in services.map { BrowserProfileLinkSession(services: $0).openSignedIn(url, source: source, open: open) } ?? open() }
     }
 
     /// The tab showing `session`, or nil (the focused pane) for a surface the

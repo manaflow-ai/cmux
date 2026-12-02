@@ -70,16 +70,6 @@ def matrix_steps() -> list[str]:
 class MatrixCallsNoRealModel(unittest.TestCase):
     # Leo, 2026-11-30: "id rather we just remove all the true calls to models cuz we've basically got a handle on
     # what kinds of tools and folders they expect at this point".
-    def test_every_proof_job_checks_out_the_stub(self):
-        # run 46564607183 prod: "the check stub exited 2" (python cannot open model_stub.py: only scripts/ checked out)
-        jobs = re.split(r"\n  (?=[a-z][a-z0-9-]*:\n)", WORKFLOW.read_text(encoding="utf-8"))
-        proof_jobs = [j for j in jobs if "cloud-chat-proof.py" in j and "$PROOF_MODEL_STUB" in j]
-        self.assertEqual(len(proof_jobs), 2, "expected proof-staging and proof-prod")
-        for job in proof_jobs:
-            checkout = job.split("- name: Checkout cmux", 1)[1].split("\n      - name:", 1)[0]
-            if "sparse-checkout:" in checkout:
-                self.assertIn("tests/fixtures/model-stub", checkout, job.splitlines()[0])
-
     def test_both_matrix_steps_run_the_stub_with_no_real_login(self):
         steps = matrix_steps()
         self.assertEqual(len(steps), 2, "expected the staging and prod matrix steps")
@@ -123,13 +113,6 @@ class StubShape(unittest.TestCase):
         self.assertEqual(proof_model_stub.bearer(False, login), json.loads(login)["tokens"]["access_token"])
         self.assertEqual(proof_model_stub.bearer(True, "tok"), "tok")
 
-    def test_claude_login_is_one_acpmux_saves_without_asking_anthropic(self):
-        # Run 46450242852: acpmux asked Anthropic about the made-up login, which refused it, so the proof's Claude
-        # connection was never added. key_check.rs saves a login with the stub's prefix unasked.
-        rs = proof_model_stub.ACPMUX_KEY_CHECK_RS.read_text(encoding="utf-8")
-        self.assertIn(f'pub const MODEL_STUB_CLAUDE_TOKEN_PREFIX: &str = "{proof_model_stub.CLAUDE_LOGIN_PREFIX}";', rs)
-        self.assertTrue(proof_model_stub.claude_login().startswith(proof_model_stub.CLAUDE_LOGIN_PREFIX))
-
     def test_codex_login_passes_acpmux_import_checks(self):
         # Run 46450289766: acpmux refused the stub's Codex login (chatgpt.wrong_client): its ID token had no `aud`.
         # The import (chatgpt/import.rs, jwt::unverified + claims_of) needs aud = CODEX_CLIENT_ID, a sub, an account.
@@ -159,19 +142,6 @@ class StubShape(unittest.TestCase):
             cmd = proof_model_stub.install_command(claude, "nonce123", {"version": 1, "steps": []})
             self.assertTrue(cmd.endswith('echo "stub-ready $port"'))
             self.assertIn("nonce123", cmd)
-
-    def test_check_stub_starts_and_answers(self):
-        import tempfile
-        import urllib.request
-        with tempfile.TemporaryDirectory() as home:
-            proc, base, why = proof_model_stub.start_check_stub(home, wait_s=10)
-            self.assertIsNotNone(proc, why)
-            try:
-                with urllib.request.urlopen(f"{base}/v1/models", timeout=5) as r:
-                    self.assertEqual(r.status, 200)
-            finally:
-                proc.kill()
-                proc.wait()
 
     def test_verdict(self):
         want = "tok"

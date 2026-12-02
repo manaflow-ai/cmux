@@ -162,36 +162,6 @@ fn a_send_refusal_names_the_host_and_the_closest_names() {
     );
 }
 
-/// Leo, 2026-12-01, of a desktop chat senders got "no session matches" for: "tbh maybe we ought
-/// to make the ergo wrt the registering better? onboarding and teaching for those commands".
-/// Every no-session error says a chat acpmux did not start registers the name, with the command.
-#[test]
-fn a_no_session_error_says_an_outside_chat_can_register_the_name() {
-    let plain = AppError::no_session("build-mac/desktop-zoe").message;
-    assert!(
-        plain.starts_with("no session matches \"build-mac/desktop-zoe\"; run `acpmux ls`"),
-        "{plain}"
-    );
-    assert!(plain.contains("`acpmux register desktop-zoe` in its own shell"), "{plain}");
-    assert_eq!(plain.lines().count(), 1, "one line: {plain}");
-    // A daemon that names the step (`registerHint`): the same line after the close names.
-    let refused = daemon(RpcError::invalid_params("no session: h/desktop-zoe").with_data(json!({
-        "reason": "no_session", "host": "h", "name": "desktop-zoe", "candidates": ["desktop"],
-        "registerHint": "x"})));
-    let sent = AppError::no_session_from("h/desktop-zoe", &refused).message;
-    assert_eq!(
-        sent,
-        "no session desktop-zoe on h; did you mean: desktop; if desktop-zoe is a Claude desktop or terminal chat acpmux did not start, it gets that name when the chat runs `acpmux register desktop-zoe` in its own shell on h (`acpmux register --help`)"
-    );
-    // Close matches from a plain not-found keep theirs, then the line.
-    let close = daemon(crate::session_name::not_found("mac-ci", &["a/mac-ci-3".into()]));
-    let near = AppError::no_session_from("mac-ci", &close).message;
-    assert!(near.contains("close matches: a/mac-ci-3"), "{near}");
-    assert!(near.ends_with("(`acpmux register --help`)"), "{near}");
-    assert_eq!(bare_name("build-mac/desktop-zoe"), "desktop-zoe");
-    assert_eq!(bare_name("desktop-zoe"), "desktop-zoe");
-}
-
 /// An error with nothing to add prints as before.
 #[test]
 fn an_untyped_error_prints_as_before() {

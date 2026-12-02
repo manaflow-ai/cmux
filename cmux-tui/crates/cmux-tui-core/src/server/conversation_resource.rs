@@ -27,7 +27,6 @@ use super::{
 };
 use crate::conversation_store::{ConversationEvent, ConversationRejected};
 use crate::resource_router::ParsedResourceRequest;
-use crate::server::remote_relay::MuxRemoteRelayExt;
 
 #[path = "conversation_events.rs"]
 mod events;

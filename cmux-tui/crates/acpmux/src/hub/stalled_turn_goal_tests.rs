@@ -65,9 +65,8 @@ fn a_viewer_holds_no_stalled_turn_of_an_open_goal() {
     assert_eq!(hub.turn_held(&plain), Some(Hold::Watched));
 }
 
-/// A stalled turn of a chat whose goal is open is continued as a cut connection (`transport`),
-/// with its attempts; any other stalled turn as one whose agent died (`agent_exited`), once (Leo,
-/// 2026-11-30: no "Paused after an error" waiting for the person). Any other error is not.
+/// A stalled turn of a chat whose goal is open is continued as a cut connection (`transport`);
+/// any other stalled turn, and any other error, is not.
 #[test]
 fn a_stalled_turn_of_an_open_goal_goes_on_by_itself() {
     let answer = json!({"stopReason": "cancelled", "_meta": {"acpmux": {"stalledMs": 1_200_000}}});
@@ -76,11 +75,8 @@ fn a_stalled_turn_of_an_open_goal_goes_on_by_itself() {
     let (_hub, open) = chat("codex", Some("ship it"), Some("active"));
     assert_eq!(super::super::goal_watch::cut_cause(&open, &error), Some("transport"));
     assert_eq!(super::super::goal_watch::cut_cause(&open, "Not logged in"), None);
-    assert!(!super::super::goal_watch::stalled_once(&open, &error));
     let (_hub, plain) = chat("codex", None, None);
-    assert_eq!(super::super::goal_watch::cut_cause(&plain, &error), Some("agent_exited"));
-    assert!(super::super::goal_watch::stalled_once(&plain, &error));
-    assert!(!super::super::goal_watch::stalled_once(&plain, "Not logged in"));
+    assert_eq!(super::super::goal_watch::cut_cause(&plain, &error), None);
     let (_hub, done) = chat("codex", Some("ship it"), Some("complete"));
-    assert_eq!(super::super::goal_watch::cut_cause(&done, &error), Some("agent_exited"));
+    assert_eq!(super::super::goal_watch::cut_cause(&done, &error), None);
 }

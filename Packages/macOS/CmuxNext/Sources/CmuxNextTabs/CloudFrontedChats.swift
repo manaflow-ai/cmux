@@ -39,12 +39,6 @@ public final class CloudFrontedChats {
     /// One-shot observer that prunes stale persisted fronts once this Mac's live tree loads.
     @ObservationIgnored private var pruneObserver: Task<Void, Never>?
 
-    /// Opens a tool on a Cloud chat's machine (the app's `CloudFrontedChats.openTool`); a test records the opens here.
-    /// `browser`: the Browser, else the Terminal; `typing`: text the terminal types once made.
-    @ObservationIgnored public var openToolOverride: (@MainActor (_ browser: Bool, _ chat: AgentTabKey, _ cwd: String?, _ typing: String?) -> Bool?)?
-    /// The Cloud chat each native New Tab page was opened from, by page tab: its picks open on that chat's machine (cmux#57249).
-    @ObservationIgnored public var pageOrigins: [String: AgentTabKey] = [:]
-
     public init() {}
 
     public var isEmpty: Bool { fronts.isEmpty && making.isEmpty }
@@ -74,12 +68,6 @@ public final class CloudFrontedChats {
     public func fronts(onMachine machine: String) -> [(mac: AgentTabKey, front: Front)] {
         fronts.compactMap { $0.value.machine == machine ? ($0.key, $0.value) : nil }
             .sorted { ($0.mac.machine, $0.mac.key) < ($1.mac.machine, $1.mac.key) }
-    }
-
-    /// The Cloud tab keys fronted on `machine`, each once: two Mac tabs can front the same Cloud tab (a retried
-    /// start, a stale kept entry), so a per-front list repeats keys and a dictionary built from it would trap.
-    public func cloudTabKeys(onMachine machine: String) -> Set<String> {
-        Set(fronts.values.lazy.filter { $0.machine == machine }.map(\.key))
     }
 
     /// Claims the one automatic tab-show retry for `machine` (returns true once until ``clearAutoRetry(machine:)``).

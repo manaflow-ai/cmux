@@ -618,12 +618,11 @@ struct ChoiceRequest {
     route_configured: bool,
 }
 
-/// `snapshotOffering`'s request: the snapshot the files make and the brain's report.
 #[derive(Deserialize, Default)]
 #[serde(default)]
-pub struct OfferingRequest {
-    pub snapshot: Snapshot,
-    pub report: Report,
+struct OfferingRequest {
+    snapshot: Snapshot,
+    report: Report,
 }
 
 #[derive(Deserialize, Default)]

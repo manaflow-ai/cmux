@@ -25,3 +25,5 @@ export const composerDockMotion = defineExperiment({
   },
   defaultArm: "overlay",
 });
+
+export type ComposerDockMotionArm = keyof typeof composerDockMotion.arms;

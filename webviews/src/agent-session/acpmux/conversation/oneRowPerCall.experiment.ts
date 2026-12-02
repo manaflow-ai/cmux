@@ -30,3 +30,5 @@ export const oneRowPerCall = defineExperiment({
   },
   defaultArm: "morph",
 });
+
+export type OneRowPerCallArm = keyof typeof oneRowPerCall.arms;

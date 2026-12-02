@@ -1409,7 +1409,7 @@ impl Hub {
                 let msg = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": update}});
                 self.append_quiet(&new, dir, "tool_call_update", msg);
             }
-            let result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "forked", "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": running_turn_seq, "harness": parent_meta.harness});
+            let result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "forked", "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": running_turn_seq});
             self.append_quiet(&new, "mux", "turn_result", result);
         }
         // The copied turn results are the parent's attempts, not the fork's: it starts unstuck,

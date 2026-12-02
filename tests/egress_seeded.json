@@ -33,7 +33,7 @@
    "test": "cmux-tui/crates/chatmux-relay/src/seeded_tests.rs::session_upgrade_carries_no_token_owner_or_root"
   },
   "cmux_autocloud::login": {
-   "test": "cmux-tui/crates/cmux-autocloud/src/login_tests.rs::seeded_secrets_ride_only_where_stack_needs_them"
+   "test": "cmux-tui/crates/cmux-autocloud/src/login.rs::seeded_secrets_ride_only_where_stack_needs_them"
   },
   "cmux_browser_sync::records": {
    "test": "cmux-tui/crates/cmux-browser-sync/src/records_seeded_tests.rs::seeded_secrets_ride_only_in_authorization_and_the_body"
@@ -235,6 +235,9 @@
   },
   "cmux_tui_core::server::machine_state_push": {
    "none": "a receive-only WebSocket: its upgrade GET carries only the person's lease bearer (authorization) and team (x-cmux-team) to the platform origin the watch named, https or loopback, redirects refused (machine_state_push_tests.rs a_redirect_is_refused_not_followed, only_https_or_loopback_platforms_get_a_bearer); it sends no frame, and cmux_egress::capture has no WebSocket path to seed"
+  },
+  "cmux_vm_pool::http": {
+   "test": "cmux-tui/crates/cmux-vm-pool/src/http_seeded_tests.rs::the_pool_key_rides_only_in_authorization"
   },
   "cmux_weft::admin": {
    "test": "cmux-tui/crates/cmux-weft/src/admin_seeded_tests.rs::the_admin_token_rides_only_in_authorization"

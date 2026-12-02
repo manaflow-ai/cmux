@@ -31,6 +31,7 @@ export type WalkScreen = "look" | "trust" | "tune" | "exit";
 export type WalkLookLayout = "grid" | "hero" | "list" | "strip";
 export type WalkTrustLayout = "rows" | "cards";
 export type WalkTuneLayout = "three" | "five" | "twoTone";
+export type WalkExitLayout = "chat" | "summary" | "tryIt";
 export type WalkFooter = "today" | "undoRedo";
 
 /** One arm, as plain gallery data. */

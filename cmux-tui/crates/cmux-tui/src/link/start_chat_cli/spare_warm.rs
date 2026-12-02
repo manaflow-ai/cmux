@@ -95,16 +95,6 @@ pub(super) struct Request {
     /// install token on stdin. No platform call.
     #[serde(default)]
     pub(super) wire_teams: Option<wire::WireTeams>,
-    /// Optional target machine size (`cloud.defaultMachineSize`) so the platform pre-warms a spare of that shape.
-    #[serde(default)]
-    pub(super) size: Option<WarmSize>,
-}
-
-#[derive(serde::Deserialize, serde::Serialize, Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct WarmSize {
-    pub(super) cpu: u32,
-    pub(super) memory_mb: u32,
-    pub(super) disk_mb: u32,
 }
 
 /// `{"waitCopy": {"machine": M, "provider": P}}`: what `wait-copy --machine M --provider P` asks.
@@ -268,14 +258,10 @@ pub(super) fn post(
     let origin =
         crate::cli::platform_origin(request.platform.as_deref(), &|name| std::env::var(name).ok())
             .map_err(unreachable)?;
-    let body = match request.size {
-        Some(size) => json!({ "size": size }),
-        None => json!({}),
-    };
     Platform::new(origin, credential.to_string(), std::time::Duration::from_secs(90))
         .map_err(|error| unreachable(error.message))?
         .with_team(Some(team.to_string()))
-        .post("/v1/cloud/spare/warm", body)
+        .post("/v1/cloud/spare/warm", json!({}))
 }
 
 /// The throttle's lock (`spare-warm.lock`, an exclusive `flock`), held from the record's read to

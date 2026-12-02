@@ -27,7 +27,6 @@ import os
 import random
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 STYLE = """body{font:15px -apple-system,system-ui;margin:16px;max-width:30rem}
 label{display:block;margin:.4rem 0}input[type=text]{font:inherit;padding:.2rem;width:16rem}

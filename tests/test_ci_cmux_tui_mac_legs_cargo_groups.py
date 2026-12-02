@@ -126,7 +126,7 @@ def make_repo(root: Path) -> None:
         git(d, "add", "README")
         git(d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
     (root / "scripts" / "ci").mkdir(parents=True)
-    for script in ("cargo-groups.sh", "acpmux-build-features.sh", "cmux-tui-mac-cargo-builds.sh", "cmux-tui-release-profile.sh"):
+    for script in ("cargo-groups.sh", "acpmux-build-features.sh", "cmux-tui-mac-cargo-builds.sh"):
         if not (ROOT / "scripts" / "ci" / script).exists():
             continue  # the base before the memory gate has no such script
         shutil.copy2(ROOT / "scripts" / "ci" / script, root / "scripts" / "ci" / script)

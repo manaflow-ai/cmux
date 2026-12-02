@@ -43,6 +43,6 @@ fn closing_error() -> RpcError {
         .with_data(json!({"reason": "session.closing", "closing": true}))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "queue_closing_tests.rs"]
 mod tests;

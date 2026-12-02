@@ -79,20 +79,5 @@ class PairE2EGuardTests(unittest.TestCase):
         self.assertTrue(PAIR.run_attachment_leg(True, True, False, lambda: True))
 
 
-class OptionsOnce(unittest.TestCase):
-    """Each command-line option is declared once. 2026-12-01: a merge left `--flaps` declared twice, so argparse
-    refused every pair-e2e run at startup ("conflicting option string: --flaps"), the CI job and the always-on
-    ios-live pairs' holds included."""
-
-    def test_every_option_is_declared_once(self):
-        import collections
-        import re
-        text = (ROOT / "scripts" / "ci" / "cmux_next_pair_e2e.py").read_text()
-        names = re.findall(r'add_argument\(\s*"(--[a-z0-9-]+)"', text)
-        self.assertIn("--hold", names)
-        twice = sorted(n for n, c in collections.Counter(names).items() if c > 1)
-        self.assertEqual(twice, [], f"declared more than once: {twice}")
-
-
 if __name__ == "__main__":
     unittest.main()

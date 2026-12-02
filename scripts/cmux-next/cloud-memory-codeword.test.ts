@@ -2,11 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { allSpentDetail } from "./claude-login-pool.ts";
-import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { CELLS, judge } from "./cloud-chat-matrix.ts";
-import { JOURNEY_STUB_SCRIPT, MODEL_STUB_PY } from "./cloud-journey.ts";
 import { codeword, deviceHome, follow, instructions, PROMPT, PUSH_STEP, pushDetail, REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
 
 describe("agent-memory codeword row", () => {
@@ -56,41 +52,6 @@ describe("agent-memory codeword row", () => {
     const refused = allSpentDetail({ login: null, slot: null, rotation: [{ slot: 0, status: "spent", reason: "HTTP 429" }, { slot: 1, status: "invalid", reason: "HTTP 401" }], candidates: 2, resetAt: null });
     expect(judge(cell, login(refused), 1).verdict).toBe("fail");
     expect(judge(cell, login("CLAUDE_CODE_OAUTH_TOKEN is not a `claude setup-token` login"), 1).verdict).toBe("fail");
-  });
-
-  test("the row runs on the model stub: no real login, no real model", () => {
-    const cell = CELLS.find((c) => c.id === "claude-memory-codeword")!;
-    expect(cell.args).toContain("--model");
-    expect(cell.args[cell.args.indexOf("--model") + 1]).toBe("stub");
-    expect(cell.proof).toBe("stubbed");
-  });
-
-  test("the journey stub names the codeword only from a CLAUDE.md in the request", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "codeword-stub-"));
-    writeFileSync(path.join(dir, "script.json"), JSON.stringify(JOURNEY_STUB_SCRIPT));
-    const child = spawn("python3", [MODEL_STUB_PY, "--port", "0", "--script", path.join(dir, "script.json"), "--nonce", "n1"], { stdio: ["ignore", "pipe", "inherit"] });
-    try {
-      const port = await new Promise<number>((resolve, reject) => {
-        let buf = "";
-        child.stdout!.on("data", (d) => { buf += d; const m = /"port": (\d+)/.exec(buf); if (m) resolve(Number(m[1])); });
-        child.once("exit", (c) => reject(new Error(`stub exited ${c}`)));
-      });
-      const word = codeword(Buffer.from([1, 2, 3, 4, 5]));
-      const ask = async (blocks: string[]) => {
-        const r = await fetch(`http://127.0.0.1:${port}/v1/messages`, {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ messages: [{ role: "user", content: blocks.map((text) => ({ type: "text", text })) }], tools: [{ name: "Bash" }] }),
-        });
-        return (await r.json()).content[0].text as string;
-      };
-      // Claude Code carries the user CLAUDE.md as a reminder block beside the prompt.
-      const carried = `<system-reminder>Contents of /home/cmux/.claude/CLAUDE.md:\n\n${instructions(word)}</system-reminder>`;
-      const reply = await ask([carried, PROMPT]);
-      expect(replyNamesCodeword(reply, word).ok).toBe(true);
-      expect(replyNamesCodeword(await ask([PROMPT]), word).ok).toBe(false);
-    } finally {
-      child.kill();
-    }
   });
 
   test("follow turns the person's switch on at the platform", async () => {

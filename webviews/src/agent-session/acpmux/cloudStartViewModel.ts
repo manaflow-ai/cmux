@@ -307,7 +307,6 @@ export function quietStage(
   start: CloudStartProgress,
   rows: ChecklistStep[] = startupChecklist(start),
   t: Translate = defaultTranslate,
-  now = Date.now(),
 ): QuietStage | undefined {
   if (start.state === "failed" || start.initialized) return undefined;
   const counted = rows.filter((row) => row.status !== "skipped" && (row.id !== "setup" || start.setup !== undefined));
@@ -319,7 +318,7 @@ export function quietStage(
     counted.find((row) => row.status === "running") ??
     counted.find((row, index) => index > lastDone && row.status === "pending");
   if (!current) return undefined;
-  const copyDetail =
+  const detail =
     current.id === "clone" && current.status === "running" && current.detail && !start.clone?.error
       ? current.detail
       : undefined;
@@ -352,9 +351,6 @@ export function quietStage(
         : current.id === "setup"
           ? t("cloudStart.stage.setup")
           : current.label;
-  // A machine still coming past MACHINE_START_SLOW_MS says so beside its clock, and the start keeps waiting for it.
-  const slowMachine = current.id === "machine" && since !== undefined && now - since >= MACHINE_START_SLOW_MS;
-  const detail = copyDetail ?? (slowMachine ? t("cloudStart.eta.longer") : undefined);
   return {
     id: current.id,
     label,
@@ -364,11 +360,6 @@ export function quietStage(
     steps: counted.length,
   };
 }
-
-/// How long a new Cloud machine usually takes before its line says it is taking longer than usual: a create through
-/// our API took p50 50 s (production 2026-12-01), and the start now waits up to 300 s for a slow one, never giving up
-/// on a machine still on its way at 180 s (Leo, 2026-12-01: "normal cloud working is the gate to launch").
-export const MACHINE_START_SLOW_MS = 60_000;
 
 /// How long an agent usually takes to start on a Cloud machine before its line says the start is
 /// taking longer than usual.

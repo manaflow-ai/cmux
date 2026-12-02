@@ -998,8 +998,6 @@ jobs:
       # Why: note-92
       tree_state: ${{ steps.marker-upload.outcome == 'failure' && 'failed' || steps.tree-final.outputs.tree_state || steps.tree.outputs.tree_state }}
       tree_key: ${{ steps.tree.outputs.tree_key }}
-      tree_refill: ${{ steps.tree-final.outputs.tree_state && steps.tree-final.outputs.tree_refill || !steps.tree-final.outputs.tree_state && steps.tree.outputs.tree_refill || '' }}
-      tree_source: ${{ steps.tree-final.outputs.tree_source || steps.tree.outputs.tree_source }}
       # Why: note-93
       tree_fetch_key: ${{ steps.tree-final.outputs.tree_fetch_key || steps.tree.outputs.tree_fetch_key }}
       tree_reason: ${{ steps.marker-upload.outcome == 'failure' && 'the tree wait marker was not uploaded, so no publish would start the tree jobs; re-run this run' || steps.tree-final.outputs.tree_reason || steps.tree.outputs.tree_reason }}
@@ -1162,7 +1160,10 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         env:
-          # Why: note-pool-token-pick
+          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
+          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
+          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
+          # expired, is passed over; none left mints the routing App as before (scripts/ci/pool-token-pick.sh).
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
         run: bash scripts/ci/pool-token-pick.sh
@@ -1220,7 +1221,7 @@ jobs:
       - name: Write the tree wait marker
         id: marker
         # Why: note-102
-        if: inputs.dev_daily != true && (steps.tree.outputs.tree_state == 'deferred' || (github.event_name != 'pull_request' || steps.tree.outputs.tree_refill == '1') && steps.tree.outputs.tree_state == 'failed')
+        if: inputs.dev_daily != true && (steps.tree.outputs.tree_state == 'deferred' || (github.event_name != 'pull_request' && steps.tree.outputs.tree_state == 'failed'))
         env:
           KEY: ${{ steps.tree.outputs.tree_key }}
           DAEMON: ${{ steps.route.outputs.daemon }}
@@ -1320,30 +1321,6 @@ jobs:
           CMUX_TUI_TREE_DISPATCH: ""
           GH_TOKEN: ${{ github.token }}
         run: scripts/cmux-next/wait-dev-daily-tree.sh
-
-  # Why: note-same-tree-refill
-  same-tree-refill:
-    needs: path_route
-    if: ${{ !cancelled() && (needs.path_route.outputs.tree_refill == '1' && inputs.same_tree_sha == '' && inputs.dev_daily != true && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
-    name: same-tree cmux-tui refill
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.RUNNER_POOLS).linux_4 }}
-    timeout-minutes: 65
-    permissions:
-      actions: write
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/ci
-      - name: Give the deferred same-tree tiers a run that fills them
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEY: ${{ needs.path_route.outputs.tree_key }}
-          SOURCE: ${{ needs.path_route.outputs.tree_source }}
-          REASON: ${{ needs.path_route.outputs.tree_reason }}
-        run: python3 scripts/ci/cmux_next_tree_refill.py --repo "$GITHUB_REPOSITORY" --key "$KEY" --publisher-sha "$SOURCE" --reason "$REASON"
 
   macos-placement:
     environment: ${{ github.event_name != 'pull_request' && 'ci-routing-agent' || '' }}
@@ -1505,7 +1482,10 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         env:
-          # Why: note-pool-token-pick
+          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
+          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
+          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
+          # expired, is passed over; none left mints the routing App as before (scripts/ci/pool-token-pick.sh).
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
         run: bash scripts/ci/pool-token-pick.sh
@@ -3423,11 +3403,9 @@ jobs:
         timeout-minutes: 3
         run: &acpmux-stop |
           home="$RUNNER_TEMP/acpmux-home"
-          # The delete runs on every path: the job-home guard credits only a delete bash surely runs.
-          if [[ -d "$home" ]]; then
-            acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
-            [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
-          fi
+          [[ -d "$home" ]] || exit 0
+          acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
+          [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
           rm -rf "$home"
 
       - name: Upload fast-tier timing receipt
@@ -3664,7 +3642,7 @@ jobs:
 
       # Why: 2026-11-24-fast-tier-cargo-6.md, note-210
       - name: Cache cargo build
-        if: ${{ steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && steps.warm.outputs.linked != 'true' && steps.warm.outputs.keep != 'true' }}
+        if: ${{ steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && steps.warm.outputs.linked != 'true' }}
         id: cargo-cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -3765,6 +3743,12 @@ jobs:
           python3 -I scripts/cmux-next/fast-tier.py --kind cargo --kind script \
             ${PATHS_FILE:+--changed-files "$PATHS_FILE"} --receipt "$RUNNER_TEMP/cmux-next-fast-tier-cargo.json"
 
+      # Why: 2026-11-24-fast-tier-cargo-8.md
+      - name: Record this runner's warm cargo target
+        if: ${{ !cancelled() && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && steps.warm.outputs.linked == 'true' }}
+        continue-on-error: true
+        run: bash scripts/ci/pool-warm-target.sh record fast-tier-cargo /home/runner/cmux-next-fast-tier-cargo-warm
+
       # Why: 2026-11-29-pack-workspace-delta.md, 2026-11-26-fast-tier-cargo-delta.md
       - name: Pack the workspace delta
         id: r2-cargo-ws-pack
@@ -3825,12 +3809,6 @@ jobs:
           backend: r2
           path: ${{ runner.temp }}/cargo-delta-out
           key: ${{ steps.r2-cargo-key.outputs.ws-key }}
-
-      # Why: 2026-11-24-fast-tier-cargo-8.md
-      - name: Record this runner's warm cargo target
-        if: ${{ !cancelled() && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && (steps.warm.outputs.linked == 'true' || steps.warm.outputs.keep == 'true') }}
-        continue-on-error: true
-        run: bash scripts/ci/pool-warm-target.sh record fast-tier-cargo /home/runner/cmux-next-fast-tier-cargo-warm
 
       - name: Upload fast-tier timing receipt
         if: ${{ (always()) && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
@@ -5007,7 +4985,10 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         env:
-          # Why: note-pool-token-pick
+          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
+          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
+          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
+          # expired, is passed over; none left mints the routing App as before (scripts/ci/pool-token-pick.sh).
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
         run: bash scripts/ci/pool-token-pick.sh

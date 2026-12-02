@@ -10,12 +10,12 @@ import React, {
   useCallback,
   useEffect,
   useEffectEvent,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
-  useInsertionEffect,
 } from "react";
 import { useScrollEdges } from "../../../ui/scrollEdges";
 import { MODIFIER_KEYS, useKeyStyleSettings, useListKeys } from "../../../ui/useListKeys";
@@ -90,7 +90,6 @@ import { type NowPlayingCommand } from "./nowPlayingPlayerModel";
 import { ArrowUpIcon } from "../ComposerPickers";
 import { Spinner } from "../conversation/icons";
 import { useNewTabChipPick, useNewTabStart } from "./chipDefaults";
-import { useCloudLastPick } from "../cloudLastPick";
 import { useChipPick } from "../lastPick";
 import { useDeviceChats } from "./deviceChats";
 import { listingWanted, omnibarFolders, omnibarFolder } from "./launchRows";
@@ -100,6 +99,7 @@ import { initialRecentProject } from "./recentProject";
 import { startedProjectChoices, cloudPickChoices, rememberCloudPick, rememberStartedProject } from "./startedProject";
 import { callNative } from "../callNative";
 import {
+  exactMatch,
   canonicalAddress,
   defaultSelection,
   isAddress,
@@ -113,7 +113,6 @@ import {
   shortHost,
   type ScreenRow,
   pageChatCards,
-  exactMatch,
   returnRow,
   attachedRows,
   commandRows,
@@ -1152,19 +1151,7 @@ export function NewTabScreen(props: Props) {
   // Chip picks start no chat in a folder New project has not made yet.
   const chipFolder = newProject ? undefined : chatFolder;
   // The folder's own last pick until the person picks here: a folder pick never swaps the chips (cmux#47677).
-  // A New Tab opened inside a Cloud workspace (ownerCloud) reads Cloud's remembered pick, not This Mac's.
-  const localRemembered = useChipPick(chatFolder);
-  const cloudWorkspaceRemembered = useCloudLastPick();
-  const onOwnerCloud = snapshot.origin === "remote" && snapshot.ownerCloud === true;
-  const remembered = onOwnerCloud
-    ? cloudWorkspaceRemembered
-      ? {
-          harness: cloudWorkspaceRemembered.harness,
-          model: cloudWorkspaceRemembered.model ?? "default",
-          ...(cloudWorkspaceRemembered.effort ? { effort: cloudWorkspaceRemembered.effort } : {}),
-        }
-      : undefined
-    : localRemembered;
+  const remembered = useChipPick(chatFolder);
   const harnessesListed = useHarnessesListed();
   const { harness: localHarness, snapshot: chipSnapshot } = useNewTabStart(
     snapshot,
@@ -1241,11 +1228,7 @@ export function NewTabScreen(props: Props) {
           },
         }
       : undefined;
-  const {
-    auth: targetAuth,
-    drawn: drawnAuth,
-    recheck: recheckTarget,
-  } = useSessionAuth(
+  const { auth: targetAuth, recheck: recheckTarget } = useSessionAuth(
     authQuery,
     parentSignIn?.readSessionAuth,
     parentSignIn?.authEpoch,
@@ -1524,33 +1507,31 @@ export function NewTabScreen(props: Props) {
   const t = useT();
   // A send held while acpmux starts or reconnects stays in the prompt (sendWhenReady.ts).
   const heldForHost = useSyncExternalStore(sendsHeldForHost.subscribe, sendsHeldForHost.get);
-  // What the page draws: while the start folder's check runs, the last verdict for this harness (sessionAuth.ts
-  // `drawn`), so an adopted spare's first frame has its sign-in line. Only `targetAuth` holds a send.
-  const targetAuthText = authText(drawnAuth, t);
-  const signedOut = authBlocksSend(drawnAuth);
+  const targetAuthText = authText(targetAuth, t);
+  const signedOut = authBlocksSend(targetAuth);
   /// Signed-out fix: the agent's own login in a terminal tab on this Mac (same as the model chip's Sign In),
   /// else the host's account sign-in; none for a chat elsewhere.
-  const signedOutAgent = drawnAuth?.harness ?? localHarness;
+  const signedOutAgent = targetAuth?.harness ?? localHarness;
   const signedOutLogin =
-    drawnAuth?.login?.kind === "terminal" && !drawnAuth.login.host && !drawnAuth.host
-      ? drawnAuth.login.command
+    targetAuth?.login?.kind === "terminal" && !targetAuth.login.host && !targetAuth.host
+      ? targetAuth.login.command
       : signedOutAgent
         ? parentSignIn?.signedOut[signedOutAgent] || undefined
         : undefined;
   const signInNow =
     signedOutLogin && signedOutAgent
       ? () => parentSignIn?.logIn(signedOutAgent, signedOutLogin)
-      : drawnAuth?.credential === "cmux" && parentSignIn?.loginSession
-        ? () => parentSignIn.loginSession?.(drawnAuth)
+      : targetAuth?.credential === "cmux" && parentSignIn?.loginSession
+        ? () => parentSignIn.loginSession?.(targetAuth)
         : undefined;
   const signInFirst = (() => {
-    if (!drawnAuth) return undefined;
-    const party = authParty(drawnAuth, t);
+    if (!targetAuth) return undefined;
+    const party = authParty(targetAuth, t);
     return party.kind === "cmux"
       ? t("auth.signInFirst", { name: "cmux" })
       : party.kind === "login" && party.agent
         ? t("auth.signInFirst", { name: party.agent })
-        : authLoginText(drawnAuth, t);
+        : authLoginText(targetAuth, t);
   })();
   const chrome = useComposerChrome();
   // Chat composer's footer look (composerSettings.ts plainFooter); the New Tab row draws the same chips (composerLocation.css).
@@ -2842,7 +2823,7 @@ export function NewTabScreen(props: Props) {
             <span className="nt-signed-out-actions">
               {signInNow && (
                 <button type="button" className="acpmux-trust-ask-action" onClick={signInNow}>
-                  {authLoginText(drawnAuth, t)}
+                  {authLoginText(targetAuth, t)}
                 </button>
               )}
               <button type="button" className="acpmux-trust-ask-action" onClick={() => openSetup()}>
@@ -3329,9 +3310,9 @@ export function NewTabScreen(props: Props) {
         parentSignIn && {
           ...parentSignIn,
           signedOut: offMachine || remoteTarget ? {} : parentSignIn.signedOut,
-          sessionAuth: drawnAuth,
+          sessionAuth: targetAuth,
           recheckSession: recheckTarget,
-          loginSession: () => parentSignIn.loginSession?.(drawnAuth),
+          loginSession: () => parentSignIn.loginSession?.(targetAuth),
         }
       }
     >

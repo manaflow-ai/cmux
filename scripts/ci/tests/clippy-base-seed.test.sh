@@ -26,11 +26,9 @@ exit 0
 F
 run() { CARGO_HOME="$work/fleet-cargo" CMUX_CLIPPY_SEED_CARGO_HOME="$work/fleet-cargo" bash "$work/repo/scripts/ci/clippy-base-seed.sh" restore "$@"; }
 
-: > "$log"; run "$work/cold" >/dev/null 2>"$work/cold.err"
+: > "$log"; run "$work/cold" >/dev/null 2>&1
 check "cold target restores the deps entry, the ws delta, then applies" \
   '[[ "$(grep -c "^r2 restore" "$log")" == 2 && "$(grep -c "^delta apply" "$log")" == 1 ]]'
-check "restore's exit prints no shell error (its EXIT trap outlived the function's locals)" \
-  '! grep -q "unbound variable" "$work/cold.err"'
 check "the deps key carries the 16-hex input hash" 'grep -Eq "seed-deps-v2-[0-9a-f]{16} " "$log"'
 
 # The overlay goes beside the target ($work/beside/.clippy-seed-ws.*), $TMPDIR its fallback.

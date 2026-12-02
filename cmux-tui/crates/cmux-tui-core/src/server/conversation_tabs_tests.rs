@@ -3,7 +3,6 @@
 //! refusals.
 
 use super::super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn writer_with_outbound() -> (MessageWriter, Arc<BoundedOutbound>) {
     let outbound = Arc::new(BoundedOutbound::default());

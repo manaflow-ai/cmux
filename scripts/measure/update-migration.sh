@@ -22,7 +22,6 @@ set -uo pipefail
 main() {
   cd "$(dirname "$0")/../.." || exit 3
   source scripts/measure/build-progress.sh
-  . scripts/measure/arm-derived-data.sh  # before a side is checked out: an old side may predate it
   local out="$PWD/.build/update-migration" tools
   rm -rf "$out" && mkdir -p "$out" && chmod 0777 "$out"
   # The harness as of this commit, whatever the sides' trees hold.
@@ -105,7 +104,7 @@ build_app() {
     ./scripts/download-prebuilt-ghosttykit.sh >>"$out/build-$side.log" 2>&1 || { echo "UMIG GhosttyKit download failed" >&2; return 3; }
   fi
   measure_quiet "UMIG acpmux build $side" "$out/build-$side.log" env CMUX_FLEET_BUILD_TAG=umig ./scripts/cmux-next/build-acpmux.sh || { echo "UMIG acpmux build $side failed" >&2; tail -n 40 "$out/build-$side.log" >&2; return 3; }
-  measure_quiet "UMIG build $side" "$out/build-$side.log" env CMUX_DERIVED_DATA="$(measure_arm_derived_data "$([[ "$side" == new ]] && echo head || echo base)")" CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag umig --no-global-cli-links --config bench
+  measure_quiet "UMIG build $side" "$out/build-$side.log" env CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag umig --no-global-cli-links --config bench
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/build-$side.log" | tail -n 1)"
   if [[ -z "$app" || ! -d "$app" ]]; then
     echo "UMIG build $side failed: no app path" >&2

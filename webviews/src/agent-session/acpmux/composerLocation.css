@@ -2090,11 +2090,8 @@
   border-radius: 50%;
   box-sizing: border-box;
 }
-/* The status in words, for screen readers only. The pane does not load ui.css, so .ui-sr-only takes this rule
-   too: without it the composer status dot's aria-live line ("Codex didn't start") drew in the footer,
-   wrapped beside the model chip (RFD 0128 capture 9e3a4b3cbfc241774a319ac2). */
-.acpmux-env-status-text,
-.ui-sr-only {
+/* The status in words, for screen readers only (the pane does not load ui.css's .ui-sr-only). */
+.acpmux-env-status-text {
   position: absolute;
   width: 1px;
   height: 1px;

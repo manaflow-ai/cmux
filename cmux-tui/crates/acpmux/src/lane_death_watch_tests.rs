@@ -326,32 +326,3 @@ fn idle_wake_the_watch_sleeps_until_the_first_grace_ends_and_with_none_has_no_de
     let away_unseen = json!({"status": "unreachable"});
     assert_eq!(watch.next_due([&away_unseen], NOW, GRACE_MS), None, "never seen: never reads dead");
 }
-
-#[test]
-fn a_silent_machine_whose_last_reading_was_overloaded_reads_overloaded_not_dead() {
-    // 2026-11-30T20:15:00Z: a 32-core lane VM at load 147.
-    let at = 1_796_069_700_000;
-    let busy = json!({"cpus": 32, "load": [147.2, 120.0, 90.0]});
-    let why = overloaded_why(&busy, Some(at)).expect("load past its cores");
-    assert_eq!(why, "its machine is overloaded (load 147/32 at 20:15Z), not answering");
-    // At its cores is overloaded; below, missing or unread keeps the unreachable wording.
-    assert!(overloaded_why(&json!({"cpus": 32, "load": [32.0]}), Some(at)).is_some());
-    assert!(overloaded_why(&json!({"cpus": 32, "load": [31.9, 50.0, 50.0]}), Some(at)).is_none());
-    assert!(overloaded_why(&json!({"cpus": 32}), Some(at)).is_none());
-    assert!(overloaded_why(&json!({"cpus": 0, "load": [9.0]}), Some(at)).is_none());
-    assert!(overloaded_why(&Value::Null, None).is_none());
-    assert!(overloaded_why(&busy, None).unwrap().contains("at an unknown time"));
-
-    // The notice says it in place of the unreachable line; without it, the line stands.
-    let mut w = Watch::new(0);
-    let row = json!({"status": "unreachable", "lastSeen": NOW - 11 * MIN, "name": "lane",
-        "tags": {"spawnedBy": "coord"}});
-    let mut notices = w.pass([("k", "vm-1", &row)], NOW, GRACE_MS, |_| true, |_| false);
-    let mut n = notices.pop().expect("a death");
-    assert_eq!(n.why(), UNREACHABLE_WHY);
-    assert!(n.text(NOW).contains(UNREACHABLE_WHY));
-    n.overloaded = Some(why.clone());
-    assert_eq!(n.why(), why);
-    let text = n.text(NOW);
-    assert!(text.contains(&why) && !text.contains(UNREACHABLE_WHY), "{text}");
-}

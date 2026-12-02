@@ -126,12 +126,9 @@ final class WorkerServices: @unchecked Sendable { // crash-allow: mutable state 
                 if let id { channel.write(RemoteWire.failure(id: id, code: "worker_unavailable", message: "the engine is not running")) }
                 return
             }
-            if let (action, app) = edit.engineArguments {
-                guard engine.edit(action: action, appID: app) else {
-                    if let id { channel.write(RemoteWire.failure(id: id, code: "bad_request", message: "the engine refused \(action)")) }
-                    return
-                }
-                if action == "revoke_sessions" { activity.clear() }
+            if let (action, app) = edit.engineArguments, !engine.edit(action: action, appID: app) {
+                if let id { channel.write(RemoteWire.failure(id: id, code: "bad_request", message: "the engine refused \(action)")) }
+                return
             }
             if let id { channel.write(RemoteWire.answer(id: id, result: engine.savedApprovals())) }
         case .session(let id, let control):

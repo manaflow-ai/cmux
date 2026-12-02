@@ -8,8 +8,7 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, settle } = await import("./testing");
-const { WebUpdatesCard } = await import("./components/WebUpdatesCard");
+const { renderPage, settle } = await import("./testing");
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="web-updates"]');
 const button = (element: HTMLElement, action: string) =>
@@ -28,7 +27,7 @@ const update = { commit: "765fb01ac29f0123456789abcdef0123456789ab", committed_a
 const active: WebUpdatesState = { ...bundled, served: update, active: update };
 
 async function show(state: WebUpdatesState | null, failing: Record<string, string> = {}) {
-  const page = await renderCard(<WebUpdatesCard />, { mock: { failing } });
+  const page = await renderPage({ path: "/settings/updates", mock: { failing } });
   await act(async () => page.provider.setHost({ ...page.provider.host, web_updates: state }));
   await settle();
   return page;

@@ -17,12 +17,6 @@ use crate::store::Store;
 
 /// How long measuring one worktree may take.
 const MEASURE: std::time::Duration = std::time::Duration::from_secs(10);
-/// How long one pass may act. Past it the pass acts on nothing more (the
-/// action under way finishes) and reads no further repository; the next
-/// pass picks up where it stopped. A pass over hundreds of worktrees with
-/// an archive each kept git busy beside the person at the machine for as
-/// long as it took.
-pub const BUDGET: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// What a pass looks at and may do.
 #[derive(Clone)]
@@ -115,8 +109,6 @@ pub struct Scan {
     pressure: Pressure,
     finished: Arc<inventory::FinishedMemo>,
     now: u64,
-    /// When the scan began: the pass's [`BUDGET`] counts from here.
-    started: std::time::Instant,
 }
 
 /// Runs one pass.
@@ -160,17 +152,7 @@ pub fn scan(options: &Options, store: &Store) -> Result<Scan, String> {
     let mut slots = Vec::new();
     let now = now_ms();
     let finished = Arc::new(inventory::FinishedMemo::load(store.finished_path()));
-    let started = std::time::Instant::now();
-    let spent = || started.elapsed() >= BUDGET;
     for common in repositories {
-        if spent() {
-            report.errors.push(format!(
-                "{}: not read, the pass spent its {} s",
-                common.display(),
-                BUDGET.as_secs()
-            ));
-            continue;
-        }
         let repo =
             match inventory::scan_guarded(&common, &[], Arc::clone(&finished), &*options.guarded) {
                 Ok(repo) => repo,
@@ -228,7 +210,7 @@ pub fn scan(options: &Options, store: &Store) -> Result<Scan, String> {
         }
         repos.push(repo);
     }
-    Ok(Scan { report, repos, slots, pressure, finished, now, started })
+    Ok(Scan { report, repos, slots, pressure, finished, now })
 }
 
 /// Acts on item `index` of a scan (see [`act`]), recording its outcome.
@@ -246,11 +228,7 @@ pub fn act_on_guarded(
 ) {
     let Some(item) = scan.report.items.get(index) else { return };
     let Some(repo) = scan.slots.get(index).and_then(|slot| scan.repos.get(*slot)) else { return };
-    let result = if scan.started.elapsed() >= BUDGET {
-        Err(format!("the pass spent its {} s; the next pass acts on it", BUDGET.as_secs()))
-    } else {
-        act(repo, &item.path, &item.verdict, options, scan.pressure, store, preserve)
-    };
+    let result = act(repo, &item.path, &item.verdict, options, scan.pressure, store, preserve);
     let done = outcome(result);
     scan.report.freed += done.freed;
     if let Some(item) = scan.report.items.get_mut(index) {

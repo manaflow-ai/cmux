@@ -49,8 +49,7 @@ jobs:
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (the optchat-chief cargo build: cmux-has-netem keeps it on a pool VM, off lane-host runners)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }}  # frozen-label: an ephemeral fleet Linux VM, as cloud-journey-pr.yml's Rust build
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }}  # frozen-label: RUNNER_POOLS.linux_4 (#54437)
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

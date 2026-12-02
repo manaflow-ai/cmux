@@ -60,7 +60,7 @@ fn receipt_by_id(id: &str) -> Option<Value> {
 }
 
 /// The local session list's rows, and whether the daemon lists `session-idle-facts-v1`.
-pub(super) async fn read_here(client: &Client) -> Result<(Vec<Value>, bool)> {
+async fn read_here(client: &Client) -> Result<(Vec<Value>, bool)> {
     let status = client.request(method::MUX_STATUS, json!({})).await?;
     let facts = status
         .pointer("/capabilities")
@@ -100,7 +100,7 @@ async fn read_peer_one(host: &str, id: &str, bound: Duration) -> Result<Value, S
 }
 
 /// Runs this acpmux with `args`, bounded: its stdout as JSON (whole, else its last line).
-pub(super) async fn acpmux_json(args: &[&str], bound: Duration) -> Result<Value, String> {
+async fn acpmux_json(args: &[&str], bound: Duration) -> Result<Value, String> {
     use std::process::Stdio;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut command = tokio::process::Command::new(exe);
@@ -129,7 +129,7 @@ pub(super) async fn acpmux_json(args: &[&str], bound: Duration) -> Result<Value,
 }
 
 /// Runs `acpmux session move ARGS --json` (the one move path), bounded: its answer's JSON.
-pub(super) async fn session_move(args: &[&str], bound: Duration) -> Result<Value, String> {
+async fn session_move(args: &[&str], bound: Duration) -> Result<Value, String> {
     let mut all = vec!["session", "move"];
     all.extend_from_slice(args);
     all.push("--json");
@@ -181,7 +181,7 @@ async fn spill(registry: &Value, here: &str, own: bool, busy: &[String]) -> Valu
 /// stops them at `source`. What it did, with `error` when a wait was left running at the source:
 /// the chat moved either way (its receipt stays ok, so its undo works), and a wait left running
 /// still wakes it through its old host, so none is lost.
-pub(super) async fn hand_off(client: &Client, dest: &str, source: &str, waits: &[Value]) -> Value {
+async fn hand_off(client: &Client, dest: &str, source: &str, waits: &[Value]) -> Value {
     let v = crate::rearm::VERSION;
     let armed = client
         .request(method::MUX_BG_REARM, json!({"version": v, "sessionId": dest, "waits": waits}))

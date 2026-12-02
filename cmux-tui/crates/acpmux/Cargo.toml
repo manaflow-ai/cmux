@@ -232,8 +232,6 @@ anyhow = "1"
 cmux-agent-pane-policy.workspace = true
 # The host CPU/RAM budget (src/host_pressure.rs re-exports it); the macOS app is to link the same crate (cmux-app-ffi).
 cmux-host-budget.workspace = true
-# AutoCloud's per-plan caps at a run VM's start (src/placement/tier_gate.rs, RFD 0172 step 4).
-cmux-tier-caps.workspace = true
 # What kind of device this machine is (`host_health` `device`), for the glyph every machine row draws.
 cmux-device-kind.workspace = true
 cmux-unix-socket.workspace = true
@@ -272,6 +270,8 @@ cmux-tui-util = { workspace = true, features = ["tokio"] }
 cmux-pool-pod.workspace = true
 # Bounded waits (`hub/forward_wait.rs`): every waiting state declares its bound and recovery.
 cmux-bounded = { workspace = true, features = ["tokio"] }
+# One placement cost in dollars (`placement_cost.rs`, RFD 0182 B7).
+cmux-place-cost.workspace = true
 cmux-scope.workspace = true
 # Compressed frames for large messages on a WebSocket (src/frame_compress.rs).
 flate2.workspace = true

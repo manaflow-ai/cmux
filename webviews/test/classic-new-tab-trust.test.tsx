@@ -321,7 +321,7 @@ test("a start refused for another reason comes back to the page with the prompt,
   expect(started).toEqual([folder, folder]);
 }, 60_000);
 
-test("App message-menu Retry cannot bypass a pending folder choice or duplicate the Trust retry", async () => {
+test("App failed-row Retry cannot bypass a pending folder choice or duplicate the Trust retry", async () => {
   const folder = "/Users/sample/retry-pending-folder";
   const { prompts } = await mountClassic(folder, async () => undefined, { trusted: true });
   await askIn(folder, "Start this chat");
@@ -374,7 +374,7 @@ test("App message-menu Retry cannot bypass a pending folder choice or duplicate 
     });
   };
   // This check keeps the existing chat selected when the host accepts its current folder;
-  // the App owns the real pending question, Trust button, message-menu Retry, and release effect.
+  // the App owns the real pending question, Trust button, failed-row Retry, and release effect.
   actions["chat.new"] = async () => undefined;
   await act(async () => {
     dom.window.cmuxAcpmuxDebug!.pickFolder(folder);
@@ -387,14 +387,11 @@ test("App message-menu Retry cannot bypass a pending folder choice or duplicate 
   await act(async () => trustButton()!.click());
   await quiet("trust accepted while the folder question waits");
   expect(retries).toBe(1);
-  // The failed row draws no Retry of its own (PromptDelivery.tsx, #53458; Leo, 2026-11-24: "these 4 buttons
-  // are really bad tho"): Retry is the message menu's, which runs `chat.retryPrompt` with the row's id.
-  const failedRow = host.querySelector(".cv-user__status--failed")?.closest<HTMLElement>("[data-row-id]")
-    ?.dataset.rowId;
-  expect(failedRow).toBeDefined();
-  await act(async () => {
-    await Promise.resolve(actions["chat.retryPrompt"]!({ rowId: failedRow })).catch(() => undefined);
-  });
+  const retry = [...host.querySelectorAll<HTMLButtonElement>(".cv-user__status--failed button")].find(
+    (button) => button.textContent === "Retry",
+  );
+  expect(retry).toBeDefined();
+  await act(async () => retry!.click());
   await quiet("actual App Retry settles behind the folder question");
   expect(retries).toBe(1);
   await act(async () => useFolder()!.click());

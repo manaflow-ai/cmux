@@ -13,7 +13,6 @@
 //! none`.
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 const CAPABILITY: &str = "terminal-frontend-shell-integration-v1";
 const FRONTEND_SHELL: &str = "/opt/frontend/bin/zsh";

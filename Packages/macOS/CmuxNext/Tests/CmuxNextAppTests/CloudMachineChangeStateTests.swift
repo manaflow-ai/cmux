@@ -532,8 +532,8 @@ struct CloudMachineChangeStateTests {
         let read = cloud.beginRecordRead(machineID: session.machineID)
         try await cloud.changes.run(change, machineID: session.machineID, of: { session }) {
             cloud.apply(stale, to: session, read: read)
-            for id: ActionID in ["cloudPauseMachine", "cloudResumeMachine", "cloudKillMachine"] { // Kill is never held
-                #expect((services.registry.action(for: id)?.targetUnavailableReason?(invocation) == CloudStrings.machineChanging(change)) == (id != "cloudKillMachine"))
+            for id: ActionID in ["cloudPauseMachine", "cloudResumeMachine", "cloudKillMachine"] {
+                #expect(services.registry.action(for: id)?.targetUnavailableReason?(invocation) == CloudStrings.machineChanging(change))
             }
             #expect(session.machine.pendingChange == change)
             #expect(session.machine.shownStatus == change)
@@ -753,13 +753,15 @@ struct CloudMachineChangeStateTests {
 
     // MARK: Power actions wait
 
-    @Test func pauseAndResumeWaitForAChangeOnItsWayButKillNeverWaits() {
+    @Test func pauseResumeAndKillWaitForAChangeOnItsWay() {
         for status: CloudMachine.Status in [.pausing, .starting, .deleting] {
             #expect(status.blocks(.pause), "\(status)")
             #expect(status.blocks(.resume), "\(status)")
             #expect(CloudStrings.machineChanging(status) != nil, "\(status)")
-            #expect(!status.blocks(.kill), "\(status)") // 2026-12-01: Kill refused 30 min on a machine stuck `starting`
         }
+        #expect(CloudMachine.Status.pausing.blocks(.kill))
+        #expect(CloudMachine.Status.starting.blocks(.kill))
+        #expect(CloudMachine.Status.deleting.blocks(.kill))
         for status: CloudMachine.Status in [.running, .paused, .failed, .provisioning, .unknown] {
             for action: CloudMachine.PowerAction in [.pause, .resume, .kill] { #expect(!status.blocks(action), "\(action) \(status)") }
             #expect(CloudStrings.machineChanging(status) == nil)
@@ -775,11 +777,9 @@ struct CloudMachineChangeStateTests {
         session.machine.status = .pausing
         #expect(reason("cloudPauseMachine") == CloudStrings.machineChanging(.pausing))
         #expect(reason("cloudResumeMachine") == CloudStrings.machineChanging(.pausing))
-        #expect(reason("cloudKillMachine") != CloudStrings.machineChanging(.pausing))
-        session.machine.status = .starting
-        #expect(reason("cloudKillMachine") != CloudStrings.machineChanging(.starting), "a machine stuck resuming can always be deleted")
+        #expect(reason("cloudKillMachine") == CloudStrings.machineChanging(.pausing))
         session.machine.status = .deleting
-        #expect(reason("cloudKillMachine") != CloudStrings.machineChanging(.deleting), "a stalled delete can be asked again")
+        #expect(reason("cloudKillMachine") == CloudStrings.machineChanging(.deleting))
         session.disconnect()
     }
 }

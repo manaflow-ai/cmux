@@ -26,13 +26,6 @@ Deploy (one box per region, two to start; the client already tries every URL it 
 - `test-udp-blocked.sh` (any Linux, no root): starts a real eturnal with only a TLS listener and runs the
   client with UDP blocked; it fails unless both sides report path `turn-tls`.
   `cmux-ci test -- cmux-next-ios/backend/deploy/turn/test-udp-blocked.sh`.
-- `prove-live-relay.sh [HOST] [PORT]` (any host, no root): the live check against a deployed relay's TLS 443
-  (default `relay.cmux.dev:443`). DNS, the certificate under the system roots, an Allocate over TLS, two TLS
-  allocations relaying 1200 bytes to each other, then `BURST` (default 50) allocations at once with p95
-  (`turn_tls_allocate.py`, stdlib only, no UDP on this side). Credentials come only from the environment or a
-  file (`ETURNAL_SECRET`, `TURN_CREDENTIALS_FILE`, or `TURN_USER`/`TURN_CREDENTIAL` from `/v1/ice`), never a
-  command line and never printed. `CHALLENGE_ONLY=1` needs none (a public CI runner): TLS, eturnal's 401, and a
-  STUN Binding showing the address eturnal sees, which fails on loopback (PROXY protocol off).
 
 ## A box whose 443 already serves the web
 

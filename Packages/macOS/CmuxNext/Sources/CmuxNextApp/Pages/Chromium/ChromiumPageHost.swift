@@ -71,7 +71,7 @@ final class ChromiumPageHost: PageChromiumHosting {
         DebugTimings.markLaunch("chromium_page.make_start")
         let made = try await cef.makeTab(configuration)
         guard let tab = made as? CEFTab else { made.close(); throw Failure.notChromium }
-        (tab.pageThemeSurface, tab.pageSeeThrough, tab.keyRouter) = (.internalPage, true, keyRouter)
+        (tab.pageThemeSurface, tab.keyRouter) = (.internalPage, keyRouter)
         tab.onReadyForKeys = { [weak keyRouter] in keyRouter?.creationInputCoordinator.pageArrived(nil) } // its grant ends a key hold that waited for it
         // The first page's load times (startup-tti), asked once its own document loaded and painted: a page made with no
         // URL is ready for keys on its empty document, which has no DOMContentLoaded or contentful paint to report.

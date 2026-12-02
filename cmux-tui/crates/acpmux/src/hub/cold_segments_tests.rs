@@ -61,15 +61,6 @@ fn cold(sessions: &Path, id: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// `000000` goes cold too unless the setting is false.
-#[test]
-fn the_history_setting_is_on_unless_false() {
-    assert!(history_of(&json!({})));
-    assert!(history_of(&json!({"agents.chats.coldSegmentsHistory": true})));
-    assert!(!history_of(&json!({"agents.chats.coldSegmentsHistory": false})));
-    assert!(!history_of(&json!({"agents": {"chats": {"coldSegmentsHistory": false}}})));
-}
-
 /// Off unless the settings say so, at level 3 unless they name one from 1 to 19; flat and
 /// nested keys alike.
 #[test]

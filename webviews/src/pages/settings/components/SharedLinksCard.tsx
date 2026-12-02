@@ -15,7 +15,6 @@ import { useCardWindow, windowGap, type CardWindow, cardBusy } from "../cardWind
 import { keepUnchangedLinks, shareDate, sharedLinkRows, startOfDay, type SharedLinkRow } from "../sharedLinks";
 import { locale, t } from "../strings";
 import { WithFacts } from "../../../agent-session/acpmux/chips/FactsHoverCard";
-import { EmptyCallout } from "./EmptyCallout";
 
 export function SharedLinksCard({ reveal = false }: { reveal?: boolean }) {
   const store = useStore();
@@ -73,12 +72,12 @@ export function SharedLinksCard({ reveal = false }: { reveal?: boolean }) {
         onBlur={rowWindow.onBlur}
       >
         {unavailable ? (
-          <div className="row row-callout" data-shared-links-unavailable="">
-            <EmptyCallout icon="link" body={t("settingsPage.sharedLinks.unavailable")} />
+          <div className="row" data-shared-links-unavailable="">
+            <span className="row-help">{t("settingsPage.sharedLinks.unavailable")}</span>
           </div>
         ) : drawn && rows.length === 0 ? (
-          <div className="row row-callout" data-shared-links-empty="">
-            <EmptyCallout icon="link" body={t("settingsPage.sharedLinks.empty")} />
+          <div className="row" data-shared-links-empty="">
+            <span className="row-help">{t("settingsPage.sharedLinks.empty")}</span>
           </div>
         ) : (
           <SharedLinksList rows={rows} now={now} busy={busy} onRevoke={onRevoke} rowWindow={rowWindow} />

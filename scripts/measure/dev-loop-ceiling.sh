@@ -26,11 +26,8 @@ cd "$root"
 # A fleet step checks out no submodules (only their empty gitlink directories), and every loop builds the app:
 # reload.sh needs Ghostty's headers and the ghostty-next tree, and GhosttyKit.xcframework (a prebuilt download).
 # 2026-11-21 step 8c4a9182f450ab59d9b0a93c: "ghostty/include/ghostty.h is missing. Run ./scripts/setup.sh".
-# protocol.file.allow: the step's git config may point a submodule at a local mirror (file transport), which git refuses
-# for submodules by default. 2026-12-01: 14 of 14 runs in 24 h failed "fatal: transport 'file' not allowed" on
-# ghostty-next (step 0c7707f64ff12e794526328d), each after holding a whole fleet Mac.
 for sub in ghostty ghostty-next; do
-  [ -e "$sub/.git" ] || git -c protocol.file.allow=always submodule update --init --depth 1 "$sub" || { echo "dev-loop-ceiling: submodule $sub failed" >&2; exit 1; }
+  [ -e "$sub/.git" ] || git submodule update --init --depth 1 "$sub" || { echo "dev-loop-ceiling: submodule $sub failed" >&2; exit 1; }
 done
 if [ ! -f GhosttyKit.xcframework/Info.plist ]; then
   rm -rf GhosttyKit.xcframework

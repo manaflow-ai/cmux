@@ -158,19 +158,6 @@ struct CloudFrontedChatsTests {
         #expect(fronts.front(of: macOther)?.machine == "vm-2")
     }
 
-    /// Two Mac tabs fronting the same Cloud tab list its key once, so the machine snapshot's live-tab map never
-    /// traps on a duplicate key (Nightly crash: "Duplicate values for key" in the fronted-machine observer).
-    @Test func twoMacTabsFrontingOneCloudTabListItsKeyOnce() {
-        let fronts = CloudFrontedChats()
-        fronts.front(mac, with: front)
-        fronts.front(AgentTabKey(machine: "local", key: "mac-tab-2"), with: front)
-        fronts.front(AgentTabKey(machine: "local", key: "mac-tab-3"), with: .init(machine: "vm-2", key: "cloud-tab", workspace: "ws-2"))
-        #expect(fronts.fronts(onMachine: "vm-1").count == 2)
-        #expect(fronts.cloudTabKeys(onMachine: "vm-1") == ["cloud-tab"])
-        #expect(fronts.cloudTabKeys(onMachine: "vm-2") == ["cloud-tab"])
-        #expect(fronts.cloudTabKeys(onMachine: "vm-3").isEmpty)
-    }
-
     @Test func autoRetryClaimsOnceUntilCleared() {
         let fronts = CloudFrontedChats()
         #expect(fronts.claimAutoRetry(machine: "vm-1"))

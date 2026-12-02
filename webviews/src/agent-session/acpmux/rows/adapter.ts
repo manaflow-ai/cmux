@@ -9,7 +9,7 @@ import { permissionFromMessage } from "../permissionMessage";
 import { mergeToolItem, textFromContent } from "../toolActivity";
 import { harnessModeName } from "../harnessModes";
 import { translate } from "../i18n";
-import type { AcpmuxActivity, AcpmuxRow, QueuedPrompt } from "../model";
+import type { AcpmuxRow, QueuedPrompt } from "../model";
 import { answeredBy } from "../multiplayer/participants";
 import { DECISION_TEXT, PERMISSION_RECORD, type PermissionDecision } from "../permissions/record";
 import type { IncomingContext } from "../conversation/incomingMessage";
@@ -136,10 +136,7 @@ export function adaptRow(
         },
       ];
     case "tool": {
-      const item = timed(
-        mergeToolItem(undefined, body, String(body.callId ?? ""), textFromContent(body.content)),
-        body,
-      );
+      const item = mergeToolItem(undefined, body, String(body.callId ?? ""), textFromContent(body.content));
       return [
         {
           ...head,
@@ -160,21 +157,6 @@ export function adaptRow(
     default:
       return [];
   }
-}
-
-/// A tool call with its row's times: the daemon dated the call's start and end (acpmux-book
-/// translate/calls.rs), so the page works neither out.
-function timed(item: AcpmuxActivity, body: Record<string, unknown>): AcpmuxActivity {
-  const { startedAt, endedAt } = body;
-  if (!item.tool || (typeof startedAt !== "number" && typeof endedAt !== "number")) return item;
-  return {
-    ...item,
-    tool: {
-      ...item.tool,
-      ...(typeof startedAt === "number" ? { startedAt } : {}),
-      ...(typeof endedAt === "number" ? { endedAt } : {}),
-    },
-  };
 }
 
 /// The turn's start from its group row, the turn header (`startMs`, set when the daemon bore it).
@@ -203,7 +185,6 @@ function turnSummary(
     ...(body.continued ? { continued: true } : {}),
     error: typeof body.error === "string" ? body.error : undefined,
     ...(typeof body.errorCode === "string" && body.errorCode ? { errorCode: body.errorCode } : {}),
-    ...(typeof body.harness === "string" && body.harness ? { harness: body.harness } : {}),
     ...(body.checkpoint ? { checkpoint: body.checkpoint } : {}),
     ...(body.stopForced ? { stopForced: true as const } : {}),
   };

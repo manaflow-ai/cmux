@@ -12,7 +12,7 @@ import { Effect, Option } from "effect";
 import { snapshotCaptureEvidenceOf, type AuthorizedSnapshotCapture } from "./snapshot-capture.ts";
 import { OwnershipStore, type OwnedResource, type PagePosition } from "../db/stores.ts";
 import type { StoreError } from "../db/sql.ts";
-import { actorRef, carriesRequiredLabels, reachesCloudResource, type Principal } from "../domain/principal.ts";
+import { actorRef, carriesRequiredLabels, type Principal } from "../domain/principal.ts";
 import { parseVmId, type DeviceId, type MeshId, type ResourceId, type ResourceKind, type SnapshotId, type TunnelId, type UpstreamId, type VmId } from "../lib/ids.ts";
 
 const TenantOwnsResource = defineProof("TenantOwnsResource");
@@ -47,8 +47,6 @@ const owns = <C, R>(
     if (Option.isNone(found) || found.value.tenantId !== principal.tenantId) return null;
     // A service key (cx-b4h.13) reaches only resources carrying its labels; any other is as absent as another tenant's.
     if (!carriesRequiredLabels(principal, found.value.labels)) return null;
-    // A Cloud machine and its snapshots are their creator's (domain/principal.ts reachesCloudResource).
-    if ((kind === "vm" || kind === "snapshot") && !reachesCloudResource(principal, found.value)) return null;
     return mint(caller, resource, found.value);
   });
 
@@ -76,8 +74,7 @@ export const tenantDeletedVm = <C, R>(caller: Named<C, Principal>, vm: Named<R, 
     if (principal.resourceAllowlist !== null && !principal.resourceAllowlist.has(vm.value)) return false;
     const store = yield* OwnershipStore;
     const found = yield* store.findDeleted(principal.tenantId, "vm", vm.value);
-    return Option.isSome(found) && found.value.tenantId === principal.tenantId && carriesRequiredLabels(principal, found.value.labels) &&
-      reachesCloudResource(principal, found.value);
+    return Option.isSome(found) && found.value.tenantId === principal.tenantId && carriesRequiredLabels(principal, found.value.labels);
   });
 
 export const tenantOwnsSnapshot = <C, R>(caller: Named<C, Principal>, snapshot: Named<R, SnapshotId>) =>
@@ -88,8 +85,7 @@ export const tenantOwnsCapturedSnapshot = <C, S>(caller: Named<C, Principal>, sn
   const record = snapshotCaptureEvidenceOf(capture);
   if (record.intent.id !== snapshot.value) return null;
   const row = yield* (yield* OwnershipStore).find(caller.value.tenantId, "snapshot", snapshot.value);
-  if (Option.isNone(row) || row.value.createdBy !== record.intent.createdBy || !carriesRequiredLabels(caller.value, row.value.labels) ||
-    !reachesCloudResource(caller.value, row.value)) return null;
+  if (Option.isNone(row) || row.value.createdBy !== record.intent.createdBy || !carriesRequiredLabels(caller.value, row.value.labels)) return null;
   return mint(caller, snapshot, row.value);
 });
 
@@ -152,7 +148,7 @@ export const visitOwnedVms = <C, A, E, R>(
     const results = yield* Effect.forEach(
       rows.filter((row) =>
         row.tenantId === principal.tenantId && row.kind === "vm" &&
-        carriesRequiredLabels(principal, row.labels) && reachesCloudResource(principal, row) && (createdBy === undefined || row.createdBy === createdBy)),
+        carriesRequiredLabels(principal, row.labels) && (createdBy === undefined || row.createdBy === createdBy)),
       (row) => {
         const parsed = parseVmId(row.cmuxId);
         if (Option.isNone(parsed)) return Effect.succeed(Option.none<A>());

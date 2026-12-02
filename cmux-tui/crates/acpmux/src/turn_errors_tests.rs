@@ -306,35 +306,3 @@ fn a_route_account_needing_reauth_is_waited_out_as_transport_not_capacity_or_sig
     assert!(!is_route_account_signed_out(pool));
     assert_eq!(resume_cause(pool, pool), Some("capacity"));
 }
-
-#[test]
-fn antigravity_network_and_transient_entity_not_found_errors_are_continued() {
-    let net = "There was a network issue connecting to the server, please try again.";
-    assert!(is_transport_error(net));
-    assert_eq!(transient_cause(net), Some("transport"));
-    assert_eq!(resume_cause(net, net), Some("transport"));
-
-    let entity_404 = "NOT_FOUND (code 404): Requested entity was not found.";
-    assert!(is_transient_not_found(entity_404));
-    assert!(!is_refused_request(entity_404));
-    assert_eq!(transient_cause(entity_404), Some("transport"));
-    assert_eq!(resume_cause(entity_404, entity_404), Some("transport"));
-
-    // Ordinary 404s and model-not-found errors remain non-retryable refused/model errors.
-    for m in [
-        "HTTP 404 Not Found",
-        "API Error: 404 not_found_error",
-        "NOT_FOUND (code 404): model not found",
-        "agent executor error: generating and executing: unknown model key MODEL_PLACEHOLDER_M532: model not found",
-        "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found",
-    ] {
-        assert!(!is_transient_not_found(m), "{m}");
-        assert_eq!(resume_cause(m, m), None, "{m}");
-    }
-    assert!(model_not_available(
-        "agent executor error: generating and executing: unknown model key MODEL_PLACEHOLDER_M532: model not found"
-    ));
-    assert!(model_not_available(
-        "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found"
-    ));
-}

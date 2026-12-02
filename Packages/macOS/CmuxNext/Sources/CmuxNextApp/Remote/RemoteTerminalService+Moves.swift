@@ -101,11 +101,10 @@ extension RemoteTerminalService {
     ///
     /// `name` is the tab's own name (what `open-remote` finds it by the next time), `command` is typed
     /// into the new shell, `ratio` is the split's share for the new pane and `keepFocus` leaves the
-    /// user's focus where it was (daemons without `tab-split-keep-focus-v1` take focus anyway). `typing` is typed
-    /// as is, with no newline added (a New Tab page's `!command`).
+    /// user's focus where it was (daemons without `tab-split-keep-focus-v1` take focus anyway).
     func openTerminal(on machine: DaemonService, in pane: PaneModel, home: DaemonService, cwd: String?,
                       splitting direction: SplitDirection? = nil, name tabName: String? = nil, command: String? = nil,
-                      ratio: Double? = nil, keepFocus: Bool = false, typing: String? = nil, placed: (@MainActor (SurfaceID) -> Void)? = nil,
+                      ratio: Double? = nil, keepFocus: Bool = false, placed: (@MainActor (SurfaceID) -> Void)? = nil,
                       finished: (@MainActor (SurfaceID?) -> Void)? = nil) -> ActionWorkFailure? {
         // Only the tab's session stores the reference; the terminal's session
         // needs no new capability.
@@ -148,9 +147,9 @@ extension RemoteTerminalService {
                 }
                 createdSurface = created.surface; placed?(created.surface)
                 // The terminal exists and is placed; a command that cannot be typed is reported, not rolled back.
-                if let text = command.map({ $0 + "\n" }) ?? typing, !text.isEmpty {
+                if let command {
                     guard let resource else { return ActionWorkFailure(RemoteStrings.machineHasNoTerminal) }
-                    try await machineConnection.writeTerminal(resource, text: text)
+                    try await machineConnection.writeTerminal(resource, text: command + "\n")
                 }
                 return nil
             } catch {

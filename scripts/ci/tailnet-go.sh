@@ -16,52 +16,6 @@ tailnet_go_at_least() {
   return 0
 }
 
-# tailnet_go_sha_ok FILE SUM: whether FILE has sha256 SUM.
-tailnet_go_sha_ok() {
-  if command -v shasum >/dev/null 2>&1; then
-    echo "$2  $1" | shasum -a 256 -c - >/dev/null
-  else
-    echo "$2  $1" | sha256sum -c - >/dev/null
-  fi
-}
-
-# tailnet_go_fetch URL SUM OUT: the release tarball at OUT, checksummed. A runner-local cache
-# (CMUX_CI_CACHE_DIR, else ~/Library/Caches/cmux-ci on a Mac or ~/.cache/cmux-ci) keyed by the
-# release's file name is read first and verified; a bad entry is dropped. A miss downloads with
-# retries and backoff (CMUX_CI_FETCH_ATTEMPTS, CMUX_CI_FETCH_BACKOFF_SECONDS), verifies, then
-# writes the cache atomically. cmux-next / cmux app scheme compile (Debug) run 46519157111 lost
-# the one go.dev download to "curl: (35) Recv failure: Operation timed out" after curl's own
-# retries and failed the job (hq#23037).
-tailnet_go_fetch() {
-  local url="$1" sum="$2" out="$3" name="${1##*/}" cache_dir attempt=1 max="${CMUX_CI_FETCH_ATTEMPTS:-5}" rc=0
-  if [[ -n "${CMUX_CI_CACHE_DIR:-}" ]]; then cache_dir="$CMUX_CI_CACHE_DIR"
-  elif [[ -n "${HOME:-}" && "$(uname -s)" == Darwin ]]; then cache_dir="$HOME/Library/Caches/cmux-ci"
-  elif [[ -n "${HOME:-}" ]]; then cache_dir="$HOME/.cache/cmux-ci"
-  else cache_dir=""; fi
-  if [[ -n "$cache_dir" && -f "$cache_dir/$name" ]]; then
-    if cp "$cache_dir/$name" "$out" 2>/dev/null && tailnet_go_sha_ok "$out" "$sum"; then
-      echo "go: $name from the runner cache $cache_dir" >&2
-      return 0
-    fi
-    echo "warning: dropping bad cached $cache_dir/$name" >&2
-    rm -f "$cache_dir/$name" "$out"
-  fi
-  while :; do
-    rc=0
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 300 -o "$out" "$url" || rc=$?
-    (( rc == 0 )) && break
-    if (( attempt >= max )); then echo "error: download of $url failed (curl exit $rc, $attempt attempts)" >&2; return 3; fi
-    echo "warning: download of $url failed (curl exit $rc, attempt $attempt); retrying" >&2
-    sleep "$(( attempt * ${CMUX_CI_FETCH_BACKOFF_SECONDS:-5} ))"
-    attempt=$((attempt + 1))
-  done
-  tailnet_go_sha_ok "$out" "$sum" || { echo "error: checksum mismatch for $url" >&2; return 3; }
-  if [[ -n "$cache_dir" ]] && mkdir -p "$cache_dir" 2>/dev/null && cp "$out" "$cache_dir/$name.tmp.$$" 2>/dev/null; then
-    mv -f "$cache_dir/$name.tmp.$$" "$cache_dir/$name" 2>/dev/null || rm -f "$cache_dir/$name.tmp.$$"
-  fi
-  return 0
-}
-
 ensure_tailnet_go() {
   local root=${1:?checkout root}
   # GOFLAGS drops any host flags; -modcacherw keeps the modules Go fetches removable. Go writes
@@ -100,7 +54,12 @@ ensure_tailnet_go() {
       # Extract beside the target and rename, so a cut-off extract never looks complete.
       tmp="$dir.partial"
       rm -rf "$dir" "$tmp" && mkdir -p "$tmp" || return 3
-      tailnet_go_fetch "https://go.dev/dl/go$want.$os-$arch.tar.gz" "$sum" "$tmp/go.tgz" || return 3
+      curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$tmp/go.tgz" "https://go.dev/dl/go$want.$os-$arch.tar.gz" || return 3
+      if command -v shasum >/dev/null 2>&1; then
+        echo "$sum  $tmp/go.tgz" | shasum -a 256 -c - || return 3
+      else
+        echo "$sum  $tmp/go.tgz" | sha256sum -c - || return 3
+      fi
       tar -xzf "$tmp/go.tgz" -C "$tmp" && rm -f "$tmp/go.tgz" && mv "$tmp" "$dir" || return 3
     fi
     export PATH="$dir/go/bin:$PATH"

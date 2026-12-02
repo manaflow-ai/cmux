@@ -103,9 +103,8 @@ await requireBrowserLane("agent-pane-find-glass.test.ts", async () => {
             sizes: style.maskSize || style.webkitMaskSize,
           };
         });
-        // The fade stays: it used to drop to 0px while Find was open. 24px: the eased top band
-        // (conversation.css; Leo, 2026-11-22: "there's simultaneously a fade AND a hard break ideally lessen the hard break").
-        expect(read.fadeTop).toBe("24px");
+        // The fade stays: it used to drop to 0px while Find was open.
+        expect(read.fadeTop).toBe("18px");
         // The full-ink layer sits over the bar's own box, feathered 16px past each side.
         expect(Math.abs(read.x - read.barX)).toBeLessThanOrEqual(0.5);
         // It starts at the bar's top edge: the rows above it, in the band, keep fading.
@@ -150,12 +149,9 @@ await requireBrowserLane("agent-pane-find-glass.test.ts", async () => {
       // The shared transient glass every floating surface casts (desktop.css --ds-transient-web-blur).
       expect(pill.backdrop).toContain("blur(32px)");
       expect(pill.backdrop).toContain("saturate(1.6)");
-      // Plain glass's one edge (glass.css rule 4): one lit hairline along the top and the host's hairline
-      // ring, over the popup's drop. The material's specular rim and sheen are the composer's alone.
-      expect(pill.shadow).toMatch(/0px 0\.5px 0px 0px inset/);
-      expect(pill.shadow).toMatch(/0px 0px 0px 0\.5px inset/);
-      expect(pill.shadow).not.toContain("1px 1.5px 1px -1px inset");
-      expect(pill.shadow).not.toContain("0px 16px 20px -16px inset");
+      // The material's lit rim (glass.css --glass-material-rim) over the popup's drop.
+      expect(pill.shadow).toContain("1px 1.5px 1px -1px inset");
+      expect(pill.shadow).toContain("0px 16px 20px -16px inset");
       expect(pill.alpha).toBeLessThan(1);
       // The tint keeps only full ink 4.5:1 over a bright backdrop: the count, steps and icon use it.
       expect(pill.count).toBe(pill.color);

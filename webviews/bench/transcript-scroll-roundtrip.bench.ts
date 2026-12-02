@@ -16,8 +16,7 @@
 //   TURNS=1000 STEPS=60 STEP=120 bun bench/transcript-scroll-roundtrip.bench.ts
 /// <reference types="bun" />
 import path from "node:path";
-import type { Page } from "playwright";
-import { chromium, webkit } from "./browsers";
+import { chromium, webkit, type Page } from "playwright";
 import { servePane } from "./composer-arms";
 import { devHighlightWorker } from "../test/support/devHighlightWorker";
 import {

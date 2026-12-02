@@ -8,8 +8,7 @@ import { recentKind, recentTiles, recentWrites } from "./recentBackgrounds";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, settle } = await import("./testing");
-const { Backdrops } = await import("./components/HostCards");
+const { renderPage, settle } = await import("./testing");
 
 const words = { shuffle: "Shuffle", none: "None", appearance: "Light & Dark", schedule: "Time of Day" };
 
@@ -44,7 +43,7 @@ test("tiles leave out the current background, junk and repeats, and name each ki
 });
 
 async function card(values: Record<string, unknown>) {
-  const page = await renderCard(<Backdrops />, { mock: { values } });
+  const page = await renderPage({ path: "/settings/appearance", mock: { values } });
   await settle();
   return { page, card: page.container.querySelector<HTMLElement>('[data-card="backdrop"]')! };
 }

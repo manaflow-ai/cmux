@@ -847,7 +847,6 @@ API_OBJECT_QUERY = """query($owner: String!, $name: String!, $expression: String
 API_PULL_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { number } }
 }"""
-API_OBJECTS_PER_QUERY = 50  # paths read in one query (entries); a batch past it takes more than one
 API_COMMIT_MUTATION = """mutation($input: CreateCommitOnBranchInput!) {
   createCommitOnBranch(input: $input) { commit { oid } }
 }"""
@@ -860,20 +859,12 @@ class ApiBranch:
     host's gh guard refuses, and none spends the REST quota. A write is one createCommitOnBranch with
     expectedHeadOid, so a batch is still one commit and a lost race is retried on the new tip, never forced.
     The ref read turns the broker's 60 s answer cache off (GLAEDA_GH_CACHE_TTL=0): a stale tip would only
-    lose every race. Object reads name a commit sha, so a cached answer is still the right one.
-
-    One instance per repository and branch in a process (api_branch), and it reads each thing once: the tip
-    once (a lost race reads it again), and every path of a batch at a commit in one query (entries), kept by
-    commit. A run is four requests (branch, pull request, the paths, the commit) whatever the number of files;
-    before it was three per file plus four: one lane's uploads of 12-46 files a run made 156 GraphQL requests
-    in 3 h (2026-12-01). Leo, 2026-12-01: "but why would you re-read unchanged data"."""
+    lose every race. Object reads name a commit sha, so a cached answer is still the right one."""
 
     def __init__(self, repo: str, branch: str, runner=None):
         self.repo, self.branch = repo, safe_branch(branch)
         self.owner, _, self.name = repo.partition("/")
         self.runner = runner
-        self._tip: str | None = None
-        self._entries: dict[tuple[str, str], tuple[str, str] | None] = {}
 
     def graphql(self, query: str, variables: dict, allow_missing: bool = False) -> dict:
         body = json.dumps({"query": query, "variables": variables})
@@ -898,24 +889,16 @@ class ApiBranch:
             raise MediaError(f"gh api graphql failed: {said}")
         return answer["data"]
 
-    def ref_tip(self, ref: str, fresh: bool = False) -> str | None:
-        if ref == f"refs/heads/{self.branch}" and self._tip is not None and not fresh:
-            return self._tip
+    def ref_tip(self, ref: str) -> str | None:
         data = self.graphql(API_REF_QUERY, {"owner": self.owner, "name": self.name, "ref": ref})
         found = (data.get("repository") or {}).get("ref")
-        tip = found["target"]["oid"] if found else None
-        if ref == f"refs/heads/{self.branch}":
-            self._tip = tip
-        return tip
+        return found["target"]["oid"] if found else None
 
-    def tip(self, fresh: bool = False) -> str:
-        if self._tip is not None and not fresh:
-            return self._tip
-        tip = self.ref_tip(f"refs/heads/{self.branch}", fresh=fresh)
+    def tip(self) -> str:
+        tip = self.ref_tip(f"refs/heads/{self.branch}")
         if tip is None:
             raise MediaError(f"no {self.branch} branch on {self.repo}. It holds PR media only; "
                              "create it before uploading.")
-        self._tip = tip
         return tip
 
     def has_pull_request(self, number: int) -> bool:
@@ -925,24 +908,10 @@ class ApiBranch:
 
     def entry(self, commit: str, path: str) -> tuple[str, str] | None:
         """(type, oid) of PATH at COMMIT, or None when nothing is there."""
-        return self.entries(commit, [path])[path]
-
-    def entries(self, commit: str, paths) -> dict[str, tuple[str, str] | None]:
-        """(type, oid) or None for each of PATHS at COMMIT: the ones not read yet, in one query."""
-        wanted = [path for path in dict.fromkeys(paths) if (commit, path) not in self._entries]
-        for start in range(0, len(wanted), API_OBJECTS_PER_QUERY):
-            chunk = wanted[start:start + API_OBJECTS_PER_QUERY]
-            fields = " ".join(f"e{i}: object(expression: $e{i}) {{ __typename oid }}" for i in range(len(chunk)))
-            params = "".join(f", $e{i}: String!" for i in range(len(chunk)))
-            query = (f"query($owner: String!, $name: String!{params}) {{\n"
-                     f"  repository(owner: $owner, name: $name) {{ {fields} }}\n}}")
-            variables = {"owner": self.owner, "name": self.name,
-                         **{f"e{i}": f"{commit}:{path}" for i, path in enumerate(chunk)}}
-            repository = self.graphql(query, variables, allow_missing=True).get("repository") or {}
-            for i, path in enumerate(chunk):
-                found = repository.get(f"e{i}")
-                self._entries[(commit, path)] = (found["__typename"], found["oid"]) if found else None
-        return {path: self._entries[(commit, path)] for path in paths}
+        data = self.graphql(API_OBJECT_QUERY, {"owner": self.owner, "name": self.name,
+                                               "expression": f"{commit}:{path}"}, allow_missing=True)
+        found = (data.get("repository") or {}).get("object")
+        return (found["__typename"], found["oid"]) if found else None
 
     def blob_sha(self, path: str, commit: str | None = None) -> str | None:
         safe_remote_path(path)
@@ -957,10 +926,9 @@ class ApiBranch:
                      for path, local in files.items()]
         headline, _, rest = message.partition("\n")
         for attempt in range(1, PUSH_ATTEMPTS + 1):
-            tip = self.tip(fresh=attempt > 1)
-            found_at = self.entries(tip, list(files))
+            tip = self.tip()
             for path in files:
-                found = found_at[path]
+                found = self.entry(tip, path)
                 if found and found[0] != "Blob":
                     raise MediaError(f"{path} is a folder on {self.branch}, not a file")
                 seen = found[1] if found else None
@@ -982,21 +950,11 @@ class ApiBranch:
                         from None
                 retry_pause(0.5 * attempt + random.random())
                 continue
-            self._tip = data["createCommitOnBranch"]["commit"]["oid"]
-            return self._tip
+            return data["createCommitOnBranch"]["commit"]["oid"]
         raise AssertionError("unreachable")
 
 
 _BRANCHES: dict[tuple[str, str], MediaBranch] = {}
-_API_BRANCHES: dict[tuple[str, str], ApiBranch] = {}
-
-
-def api_branch(repo: str, branch: str) -> ApiBranch:
-    """One ApiBranch per repository and branch in this process, so a run reads the tip and each path once."""
-    key = (repo, branch)
-    if key not in _API_BRANCHES:
-        _API_BRANCHES[key] = ApiBranch(repo, branch)
-    return _API_BRANCHES[key]
 # Repository and branch -> why git failed, for the rest of the process: once git can't reach the remote, every
 # later call goes to the API at once rather than waiting out another timeout.
 _GIT_FAILED: dict[tuple[str, str], GitTransportError] = {}
@@ -1021,23 +979,11 @@ def with_fallback(repo: str, branch: str, store: MediaBranch | None, by_git, by_
             _GIT_FAILED[key] = error
     failed = _GIT_FAILED[key]
     try:
-        return by_api(api_branch(repo, branch))
+        return by_api(ApiBranch(repo, branch))
     except MediaError as error:
         # A lost create-only race stays a MediaConflict, so its caller can keep the other copy and go on.
         kind = MediaConflict if isinstance(error, MediaConflict) else MediaError
         raise kind(f"{failed}; the GitHub API fallback failed too: {error}") from None
-
-
-def existing_shas(repo: str, branch: str, paths: list[str], store: MediaBranch | None = None) -> dict[str, str | None]:
-    """existing_sha of each of PATHS; through the API, one query for all of them."""
-    for path in paths:
-        safe_remote_path(path)
-
-    def by_api(api: ApiBranch) -> dict[str, str | None]:
-        found = api.entries(api.tip(), paths)
-        return {path: entry[1] if entry and entry[0] == "Blob" else None for path, entry in found.items()}
-
-    return with_fallback(repo, branch, store, lambda git: {path: git.blob_sha(path) for path in paths}, by_api)
 
 
 def existing_sha(repo: str, branch: str, path: str, store: MediaBranch | None = None) -> str | None:
@@ -1199,8 +1145,12 @@ def main(argv: list[str] | None = None, runner=None) -> int:
             # Exactly what will be uploaded, gifs included, before any of it is.
             check_privacy([(remote_path(args.pr, upload.name), path) for upload, path in ready], args.repo)
 
-            found = existing_shas(args.repo, args.branch, [remote_path(args.pr, upload.name) for upload, _ in ready])
-            replacing = {target: sha for target, sha in found.items() if sha}
+            replacing = {
+                target: sha
+                for upload, _ in ready
+                if (target := remote_path(args.pr, upload.name))
+                and (sha := existing_sha(args.repo, args.branch, target))
+            }
             if replacing and not args.force:
                 listed = ", ".join(sorted(replacing))
                 raise MediaError(

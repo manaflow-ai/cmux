@@ -29,7 +29,7 @@ extension SidebarBridge {
 
     /// A group dropped into another space travels there as one group, keeping the destination window on its space.
     func accept(group: GroupID, members: [String], at position: DropPosition, from source: ProfileID?) {
-        guard let state, !members.isEmpty, !services.windows.crossesKinds(members, to: state.id) else { return }
+        guard let state, !members.isEmpty, !services.windows.registry.value.crossesIncognito(members, to: state.id) else { return }
         let room = state.profileID, home = services.machines.local, document = services.sidebarDoc.store
         let place = document?.groupPlacement(group, at: position, model: model)
         let finish = {

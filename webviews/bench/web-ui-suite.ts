@@ -262,15 +262,13 @@ export const BENCHES: readonly Bench[] = [
   // The ladder at the scale of goal sim-fidelity-flat-ladder-500-tabs: browser tabs at 50, 200 and 500 beside the
   // focused chat, frozen once hidden as the NIGHTLY freezes a hidden tab after 30 s (HiddenChatPages.swift), so the
   // cost per tab from 200 to 500 over 50 to 200 (sim_ladder_500.ratio_max). perf-cron.py's web-ui-ladder-500 part runs
-  // it, alone on the runner: 500 tabs are 500 renderers (each tab its own site). Its workspaces axis adds 10, 50
-  // and 200 workspaces of 1 chat and 2 tabs each, the oldest closing past the 32 the app keeps live
-  // (ParkedWorkspaceBudget.standard), so the cost per workspace from 50 to 200 over 10 to 50.
+  // it, alone on the runner: 500 tabs are 500 renderers (each tab its own site).
   {
     name: "sim-ladder-500",
     file: "sim-ladder.bench.ts",
     args: [
       "--axes",
-      "tabs,workspaces",
+      "tabs",
       "--tabs-rungs",
       "50,200,500",
       "--freeze-tabs",

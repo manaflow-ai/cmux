@@ -22,7 +22,7 @@ enum CloudGitHubHandlers {
             let opensBrowser = invocation.allowsViewChange && ActionRunScope.viewChangeAllowed()
             // The cmux GitHub App by default, plus this Mac's own gh login when `cloud.useMyGitHubLogin` is enabled.
             let setUp: @MainActor (CloudGitHubSetup.GitIdentity, CloudGitHubApp) async throws -> CloudGitHubSetup.Reading = { identity, app in
-                let carryOn = CloudNewWorkspaceSetting.useMyGitHubLogin(context.services.settings), policyOff = CloudNewWorkspaceSetting.useMyGitHubLoginPolicyOff(context.services.settings), api = cloud.machineAPI, id = session.machineID; async let carry: Void = { _ = await api.carryGitHubLogin(id, if: carryOn, policyOff: policyOff) }(); let reading = try await CloudGitHubSetup.run(identity, app: app, machine: id, on: api); await carry; return reading
+                let carryOn = CloudNewWorkspaceSetting.useMyGitHubLogin(context.services.settings), api = cloud.machineAPI, id = session.machineID; async let carry: Void = { _ = await api.carryGitHubLogin(id, if: carryOn) }(); let reading = try await CloudGitHubSetup.run(identity, app: app, machine: id, on: api); await carry; return reading
             }
             guard CloudHandlers.origin(of: invocation) == .user else {
                 // The caller is the confirmation: it named the machine. It reads the code from the

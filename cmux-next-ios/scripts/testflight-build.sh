@@ -701,48 +701,18 @@ archive_build() {
   fi
   xcodebuild archive "${args[@]}" ${settings[@]+"${settings[@]}"}
 }
-# Bounded, like the xcframework build above (2026-12-01, Leo: "TestFlight should be 8 minutes if it isn't it means
-# our optimizations haven't landed"). "xcodebuild archive" takes 3-6 min, but in run 46581962749 it sat 35 min on
-# a fleet Mac with no output until the step's 40 min limit, and the builder's one-run concurrency group held the next
-# dispatch (46585916372) 13.3 min before any of its jobs started. Past the bound the archive is stopped (its own
-# process group, so xcodebuild's compilers die with it) and fails with status 124: on the fleet cache that is a
-# failure lib/fleet-cache-fallback.sh retries once on the local cache, so a hung fleet CAS still ships.
-archive_minutes=${CMUX_MOBILE_ARCHIVE_MINUTES:-15}
-archive_bound_seconds=$((archive_minutes * 60))
-# >>> bounded_archive_build (tests/test_ios_testflight_archive_bound.py runs this block)
-bounded_archive_build() {
-  local pid started=$SECONDS status=0
-  set -m
-  archive_build &
-  pid=$!
-  set +m
-  while kill -0 "$pid" 2>/dev/null; do
-    if (( SECONDS - started >= archive_bound_seconds )); then
-      kill -TERM -- "-$pid" 2>/dev/null || true
-      sleep 5
-      kill -KILL -- "-$pid" 2>/dev/null || true
-      wait "$pid" 2>/dev/null || true
-      echo "error: xcodebuild archive passed its ${archive_minutes} min bound on $(hostname -s) (it takes 3-6 min; CMUX_MOBILE_ARCHIVE_MINUTES raises it)"
-      return 124
-    fi
-    sleep "${CMUX_MOBILE_ARCHIVE_POLL:-5}"
-  done
-  wait "$pid" || status=$?
-  return "$status"
-}
-# <<< bounded_archive_build
 log "xcodebuild archive"
 archive_started=$SECONDS
 if [[ $compilation_cache == 1 ]]; then
   cmux_fleet_cache_in_use "$repo/scripts/ci" && echo "compilation cache: managed fleet CAS" || echo "compilation cache: local ($local_compilation_cache)"
-  cmux_fleet_cache_build "$repo/scripts/ci" "$out/logs/archive.log" bounded_archive_build > /dev/null \
+  cmux_fleet_cache_build "$repo/scripts/ci" "$out/logs/archive.log" archive_build > /dev/null \
     || { grep -hE "error:|ARCHIVE FAILED" "$out/logs/archive.log"* | sort -u | head -20; die "archive failed (logs/archive.log)"; }
   # Xcode's own tally ("N hits / M cacheable tasks"; release-build-summary.sh reads the same line).
   last_log="$out/logs/archive.log"; [[ ! -f "$last_log.retry" ]] || last_log="$last_log.retry"
   tally=$(grep -oE '[0-9]+ *(hits? *)?/ *[0-9]+ +cacheable tasks?' "$last_log" | tail -n 1 || true)
   echo "compilation cache: ${tally:-no hits line}; archive $((SECONDS - archive_started)) s"
 else
-  bounded_archive_build > "$out/logs/archive.log" 2>&1 \
+  archive_build > "$out/logs/archive.log" 2>&1 \
     || { grep -E "error:|ARCHIVE FAILED" "$out/logs/archive.log" | sort -u | head -20; die "archive failed (logs/archive.log)"; }
   echo "compilation cache: off; archive $((SECONDS - archive_started)) s"
 fi
@@ -1055,27 +1025,6 @@ fi
 | Apple validation | $validated |
 | Uploaded | $([[ $upload == 1 ]] && echo yes || echo "no (upload with --upload)") |
 EOF
-  # What an update downloads: the IPA (once signed) and the app's largest files, as built and
-  # deflated (the IPA's compression), so a build that grows or churns a file shows here.
-  printf '\n## Size\n\n'
-  [[ -z "$ipa" ]] || printf 'IPA: %s bytes\n\n' "$(stat -f %z "$ipa")"
-  if python3 -I - "$archived_app" <<'PY'
-import os, sys, zlib
-app, rows = sys.argv[1], []
-for d, _, files in os.walk(app):
-    for f in files:
-        p = os.path.join(d, f)
-        if os.path.islink(p):
-            continue
-        b = open(p, "rb").read()
-        z = zlib.compressobj(6, zlib.DEFLATED, -15)
-        rows.append((len(b), len(z.compress(b)) + len(z.flush()), os.path.relpath(p, os.path.dirname(app))))
-print(f"App: {sum(r[0] for r in rows)} bytes in {len(rows)} files, {sum(r[1] for r in rows)} deflated\n")
-print("| Bytes | Deflated | File |\n| ---: | ---: | --- |")
-for size, deflated, path in sorted(rows, reverse=True)[:20]:
-    print(f"| {size} | {deflated} | `{path}` |")
-PY
-  then :; else echo "(the size table failed; the build is unaffected)"; fi
   [[ ${#notes[@]} == 0 ]] || printf '\n## Notes\n\n'
   for n in "${notes[@]+"${notes[@]}"}"; do echo "- $n"; done
 } > "$out/MANIFEST.md"

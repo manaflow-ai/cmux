@@ -7,11 +7,11 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, settle } = await import("./testing");
-const { Backdrops } = await import("./components/HostCards");
+const { renderPage, settle } = await import("./testing");
 
 async function thisWorkspace(appBackground: string, workspaceValue: string | null) {
-  const page = await renderCard(<Backdrops workspace="ws-1" />, {
+  const page = await renderPage({
+    path: "/settings/appearance?workspace=ws-1",
     mock: {
       values: { "appearance.background": appBackground },
       workspaceBackgrounds: [{ workspace: "ws-1", title: "Research", value: workspaceValue, opacity: null }],
@@ -25,13 +25,14 @@ async function thisWorkspace(appBackground: string, workspaceValue: string | nul
 }
 
 test("the background deep link reveals the saved tile once per visit", async () => {
-  const options = {
+  const link = "/settings/appearance?focus=appearance.background&workspace=ws-1";
+  const page = await renderPage({
+    path: link,
     mock: {
       values: { "appearance.background": "starryNight" },
       workspaceBackgrounds: [{ workspace: "ws-1", title: "Research", value: null }],
     },
-  };
-  const page = await renderCard(<Backdrops focus="appearance.background" workspace="ws-1" />, options);
+  });
   try {
     const savedTile = () => page.container.querySelector('[aria-label="The Starry Night"]');
     expect(savedTile()).not.toBeNull();
@@ -43,15 +44,14 @@ test("the background deep link reveals the saved tile once per visit", async () 
     });
     expect(scope.checked).toBe(true);
     expect(document.activeElement).toBe(scope);
+
+    await act(async () => page.history.push("/settings/appearance?workspace=ws-1"));
+    await settle();
+    await act(async () => page.history.back());
+    await settle();
+    expect(document.activeElement).toBe(page.container.querySelector('.backdrop-tile[aria-pressed="true"]'));
   } finally {
     page.unmount();
-  }
-  // A fresh visit with the background focus reveals the active tile again.
-  const again = await renderCard(<Backdrops focus="appearance.background" workspace="ws-1" />, options);
-  try {
-    expect(document.activeElement).toBe(again.container.querySelector('.backdrop-tile[aria-pressed="true"]'));
-  } finally {
-    again.unmount();
   }
 });
 

@@ -67,7 +67,7 @@ function Mark({ harness, markColor, side }: { harness: string | null; markColor:
     );
   return (
     <span className="sc-mark">
-      <AgentMark agent={harness ?? undefined} size={side} fallback={<Icon name="account" size={side} row />} />
+      <AgentMark agent={harness ?? undefined} size={side} tint fallback={<Icon name="account" size={side} row />} />
     </span>
   );
 }

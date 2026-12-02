@@ -7,7 +7,6 @@
 #include <string>
 
 #include "devtools_message_id.h"
-#include "page_call.h"
 #include "include/cef_parser.h"
 #include "include/cef_values.h"
 #include "shim_internal.h"
@@ -247,25 +246,6 @@ int cmux_shim_devtools_call(int browser_id, const char* method, const char* para
   // (ForwardDevToolsMessage passes ids below 2^30 on).
   const std::string message = DevToolsCallMessage(id, method, params_json, params_size);
   return host->SendDevToolsMessage(message.data(), message.size()) ? id : 0;
-}
-
-int cmux_shim_page_call(int browser_id, const char* declaration, const void* texts, size_t texts_size) {
-  CefRefPtr<CefBrowserHost> host = HostOf(browser_id);
-  if (!host || !declaration || (texts_size > 0 && !texts)) return 0;
-  CefRefPtr<CefFrame> frame = host->GetBrowser()->GetMainFrame();
-  if (!frame || !frame->IsValid()) return 0;
-  // Its done message comes back as this id's DEVTOOLS_RESULT (shim_client.mm), so a caller awaits
-  // it as any DevTools call, with its deadline and its browser's close.
-  const int id = NextInternalDevToolsId(browser_id);
-  if (!id) return 0;
-  CefRefPtr<CefProcessMessage> message = CefProcessMessage::Create(kPageCallMessage);
-  CefRefPtr<CefListValue> args = message->GetArgumentList();
-  args->SetInt(0, id);
-  args->SetString(1, declaration);
-  // One copy of the bytes; the renderer unpacks them (page_call.h).
-  args->SetBinary(2, CefBinaryValue::Create(texts_size > 0 ? texts : "", texts_size));
-  frame->SendProcessMessage(PID_RENDERER, message);
-  return id;
 }
 
 char* cmux_shim_ext_actions(int browser_id, int icon_px) {

@@ -185,37 +185,3 @@ fn a_partial_sync_reads_ready_with_its_note_until_a_whole_sync_completes_it() {
     assert_eq!(partial(&repo), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-/// A head sync whose process died before its extend (a Cloud machine paused, its daemon
-/// restarted) left the marker at `0`: every turn in that chat was refused "repository sync did
-/// not complete" for good. Mounted whole again, the folder is marked ready; a live producer's
-/// sync, a ready marker and a folder with no sync are left alone.
-#[test]
-fn an_ended_head_sync_is_marked_ready_by_the_whole_remount() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path().canonicalize().unwrap().join("repo");
-
-    // No sync ever ran: nothing is made beside the folder.
-    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Nothing);
-    assert!(!marker(&repo).unwrap().exists());
-
-    // A head sync that ended before its extend.
-    let mut sync = Sync::begin(&repo).unwrap();
-    sync.head_ready();
-    drop(sync);
-    assert!(matches!(probe(&repo).unwrap(), Probe::Incomplete));
-    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Marked);
-    assert!(matches!(probe(&repo).unwrap(), Probe::Ready(_)));
-    // Ready already: nothing to do.
-    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Nothing);
-
-    // A live producer keeps its sync.
-    // A live producer (an old daemon still draining in a handover) keeps its sync, and once it
-    // ends short of ready the whole remount's next ask marks the folder.
-    let live = Sync::begin(&repo).unwrap();
-    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Held);
-    assert!(matches!(probe(&repo).unwrap(), Probe::Syncing));
-    drop(live);
-    assert!(matches!(probe(&repo).unwrap(), Probe::Incomplete));
-    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Marked);
-}

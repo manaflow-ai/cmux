@@ -9,18 +9,7 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { click, ops, renderCard, run, settle } = await import("./testing");
-const { AppearanceBar } = await import("./components/AppearanceBar");
-const { Backdrops } = await import("./components/HostCards");
-
-const renderAppearance = (options?: Parameters<typeof renderCard>[1]) =>
-  renderCard(
-    <>
-      <Backdrops />
-      <AppearanceBar section="appearance" />
-    </>,
-    options,
-  );
+const { click, ops, renderPage, run, settle } = await import("./testing");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -35,7 +24,7 @@ const row = (key: string) => page!.store.getSnapshot().rows.get(key);
 
 describe("the bar's Undo and Redo on the durable history", () => {
   test("Undo takes the page's step back with settings.undo, Redo restores the undo's revision", async () => {
-    page = await renderAppearance();
+    page = await renderPage({ path: "/settings/personalization" });
     const tile = page.container.querySelector<HTMLButtonElement>('.backdrop-tile[aria-label="Shuffle Paintings"]')!;
     await click(tile);
     expect(undoButton().getAttribute("aria-label")).toBe("Undo: Background → Shuffle Paintings");
@@ -64,7 +53,7 @@ describe("the bar's Undo and Redo on the durable history", () => {
   });
 
   test("an agent's change is one Undo away, named by its row and who made it", async () => {
-    page = await renderAppearance();
+    page = await renderPage({ path: "/settings/appearance" });
     expect(undoButton().disabled).toBe(true);
     page.provider.foreignSet("appearance.backgroundOpacity", 0.3, "mcp");
     await settle();
@@ -81,7 +70,7 @@ describe("the bar's Undo and Redo on the durable history", () => {
   });
 
   test("a step of several writes (a preset) undoes in one click", async () => {
-    page = await renderAppearance();
+    page = await renderPage({ path: "/settings/appearance" });
     const { APPEARANCE_PRESETS } = await import("./appearancePresets");
     await run(() => page!.store.applyAppearancePreset(APPEARANCE_PRESETS.at(-1)!));
     const written = page.provider.durable.length;
@@ -93,7 +82,7 @@ describe("the bar's Undo and Redo on the durable history", () => {
   });
 
   test("a change after an undo clears Redo", async () => {
-    page = await renderAppearance();
+    page = await renderPage({ path: "/settings/appearance" });
     await run(() => page!.store.set("appearance.backgroundOpacity", 0.5));
     await run(() => page!.store.undoAppearance());
     expect(redoButton().disabled).toBe(false);
@@ -106,7 +95,7 @@ describe("the bar's Undo and Redo on the durable history", () => {
   });
 
   test("a host without the durable history keeps the page's own stack", async () => {
-    page = await renderAppearance({ mock: { durableHistory: false } });
+    page = await renderPage({ path: "/settings/personalization", mock: { durableHistory: false } });
     const tile = page.container.querySelector<HTMLButtonElement>('.backdrop-tile[aria-label="Shuffle Paintings"]')!;
     await click(tile);
     await click(undoButton());
@@ -120,7 +109,7 @@ describe("Reset <card> is one write", () => {
 
   test("a card that is one schema group resets with settings.reset_group", async () => {
     const area = areas.find((item) => areaResetGroup(item) !== null)!;
-    page = await renderAppearance();
+    page = await renderPage({ path: "/settings/appearance" });
     const key = area.keys.find((item) => !row(item)?.managed && rowsByKeyHasSample(item))!;
     page.provider.foreignSet(key, rowSample(key), "user");
     await settle();
@@ -133,7 +122,7 @@ describe("Reset <card> is one write", () => {
 
   test("any other card resets its keys in one edit (settings.reset_keys)", async () => {
     const area = areas.find((item) => areaResetGroup(item) === null && item.keys.length > 1)!;
-    page = await renderAppearance();
+    page = await renderPage({ path: "/settings/appearance" });
     const keys = area.keys.filter((item) => rowsByKeyHasSample(item)).slice(0, 2);
     for (const key of keys) page.provider.foreignSet(key, rowSample(key), "user");
     await settle();

@@ -122,16 +122,13 @@ function modeChipText(): string | undefined {
   return host.querySelector(".acpmux-mode .acpmux-mode-text")?.textContent?.trim();
 }
 
-async function mountNewTab(
-  ready: Record<string, unknown> = {},
-  posted: { method: string; params?: Record<string, unknown> }[] = [],
-) {
+async function mountNewTab(ready: Record<string, unknown> = {}) {
   Object.assign(dom.window, {
     webkit: {
       messageHandlers: {
         agentSession: {
-          postMessage: (message: { method: string; params?: Record<string, unknown> }) =>
-            (posted.push(message), Promise).resolve({
+          postMessage: (message: { method: string }) =>
+            Promise.resolve({
               ok: true,
               value:
                 message.method === "ready"
@@ -213,69 +210,4 @@ test("switching from This Mac to Cloud keeps Cloud's remembered Bypass permissio
 
   await until(() => debug().runMode().runMode === "cloud", "switched to Cloud");
   await until(() => modeChipText() === "Bypass permissions", "permission chip shows Bypass permissions, not Auto");
-});
-
-async function pickModeRow(label: string) {
-  const button = host.querySelector<HTMLElement>(".acpmux-mode .acpmux-access-trigger");
-  expect(button, "mode chip").not.toBeNull();
-  await act(async () => {
-    button!.dispatchEvent(new dom.window.MouseEvent("pointerdown", { bubbles: true, button: 0 }));
-    button!.dispatchEvent(new dom.window.MouseEvent("mousedown", { bubbles: true, button: 0 }));
-    button!.click();
-  });
-  await until(() => dom.window.document.querySelectorAll("[role=menuitemradio]").length > 0, "mode menu opens");
-  const rows = [...dom.window.document.querySelectorAll<HTMLElement>("[role=menuitemradio]")];
-  const row = rows.find((item) => (item.textContent ?? "").includes(label));
-  expect(row, `row ${label} in ${rows.map((r) => r.textContent).join(" | ")}`).toBeDefined();
-  await act(async () => row!.click());
-}
-
-test("a Cloud mode pick goes to the app, and the app's copy brings it back after a relaunch", async () => {
-  const posted: { method: string; params?: Record<string, unknown> }[] = [];
-  dom.window.localStorage.setItem("cmux.agentPane.lastNewChatPlace", JSON.stringify({ kind: "local" }));
-  await mountNewTab({}, posted);
-  await act(async () => {
-    debug().runMode("cloud");
-  });
-  await until(() => debug().runMode().runMode === "cloud", "switched to Cloud");
-  await until(() => modeChipText() === "Auto", "Cloud starts in Auto before any pick");
-  await pickModeRow("Bypass");
-  await until(() => modeChipText() === "Bypass permissions", "picked Bypass");
-  expect(posted.filter((m) => m.method === "newTab.remember").map((m) => m.params?.newChatMode)).toContainEqual({
-    bucket: "cloud",
-    harness: "claude",
-    mode: "bypassPermissions",
-  });
-
-  // A relaunch: the page's in-memory storage is gone; the app's copy rides in the New Tab context.
-  await act(async () => root?.unmount());
-  root = undefined;
-  host.replaceChildren();
-  dom.window.localStorage.clear();
-  (await import("../src/agent-session/acpmux/cloudModePick")).clearCloudModePick();
-  (await import("../src/agent-session/acpmux/newChatMode")).resetNewChatModesForTests();
-  dom.window.localStorage.setItem("cmux.agentPane.lastNewChatPlace", JSON.stringify({ kind: "local" }));
-  await mountNewTab({
-    newTab: {
-      kind: "agent",
-      cwd: FOLDER,
-      inputToken: "spare-1",
-      lastPicks: { folders: [], newChatModes: { cloud: { claude: "bypassPermissions" } } },
-    },
-  });
-  await act(async () => {
-    debug().runMode("cloud");
-  });
-  await until(() => debug().runMode().runMode === "cloud", "switched to Cloud after the relaunch");
-  await until(() => modeChipText() === "Bypass permissions", "Cloud chip shows the last pick, not Auto");
-});
-
-test("the app's copy never overrides a pick this launch's pages made", async () => {
-  const { newChatModeFor, seedNewChatModes, rememberNewChatMode } =
-    await import("../src/agent-session/acpmux/newChatMode");
-  rememberNewChatMode("cloud", "claude", "default");
-  seedNewChatModes({ cloud: { claude: "bypassPermissions", codex: "full-access" }, local: { claude: "plan" } });
-  expect(newChatModeFor("cloud", "claude")).toBe("default");
-  expect(newChatModeFor("cloud", "codex")).toBe("full-access");
-  expect(newChatModeFor("local", "claude")).toBe("plan");
 });

@@ -57,11 +57,10 @@ def rows_pass_share(path: str) -> dict:
     if start is None:
         return {}
     total = int(re.search(r"^\s*(\d+)", lines[start]).group(1)) if re.search(r"^\s*(\d+)", lines[start]) else 0
-    in_pass, depth, main_block = 0, None, []
+    in_pass, depth = 0, None
     for line in lines[start + 1:]:
         if not line.startswith("    +") and not line.startswith("    |"):
             break
-        main_block.append(line)
         m = re.match(r"^(\s*[+!:| ]*)(\d+) (.*)$", line)
         if not m:
             continue
@@ -71,29 +70,8 @@ def rows_pass_share(path: str) -> dict:
         if depth is None and "SidebarSameTurn" in m.group(3):
             in_pass += int(m.group(2))
             depth = level
-    # Idle: the main thread parked in its run loop's wait (`__CFRunLoopServiceMachPort`, inclusive); the rest is
-    # busy. The same busy / checked count as "the main thread was busy 268 of 279 times it was checked".
-    idle = sum(int(m.group(1)) for m in (re.match(r"^[\s+!:|]*(\d+) __CFRunLoopServiceMachPort", l)
-                                         for l in main_block) if m)
     return {"main_samples": total, "rows_pass_samples": in_pass,
-            "rows_pass_share": round(in_pass / total, 3) if total else None,
-            "main_busy_samples": total - idle if total else None,
-            "main_busy_share": round((total - idle) / total, 3) if total else None}
-
-
-def children(pid: int) -> dict[int, str]:
-    """The app's child processes now: pid to command (`ps`; a short-lived child shows if alive at a look)."""
-    try:
-        text = subprocess.run(["/bin/ps", "-A", "-o", "pid=,ppid=,command="], capture_output=True, text=True,
-                              timeout=5).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return {}
-    found = {}
-    for line in text.splitlines():
-        parts = line.split(None, 2)
-        if len(parts) >= 2 and parts[1] == str(pid):
-            found[int(parts[0])] = parts[2] if len(parts) > 2 else ""
-    return found
+            "rows_pass_share": round(in_pass / total, 3) if total else None}
 
 
 def phase(app, bench, name: str, seconds: float, flips_per_second: float, sample: bool, out: str) -> dict:
@@ -107,9 +85,7 @@ def phase(app, bench, name: str, seconds: float, flips_per_second: float, sample
         sampler = subprocess.Popen(["/usr/bin/sample", str(pid), str(max(1, int(seconds) - 1)), "-file", path],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     step, owed, flips = 0.1, 0.0, 0
-    seen: dict[int, str] = {}
     while time.monotonic() - t0 < seconds:
-        seen.update(children(pid))
         owed += flips_per_second * step
         count = int(owed)
         owed -= count
@@ -129,10 +105,6 @@ def phase(app, bench, name: str, seconds: float, flips_per_second: float, sample
         "pass_ms_per_s": round((spans.get("pass_ms") or 0) / elapsed, 1),
         "cpu_percent": round(100 * (cpu1 - cpu0) / elapsed, 1) if cpu0 is not None and cpu1 is not None else None,
         "max_gap_ms": watchdog.get("max_gap_ms"),
-        # Children seen at 10 looks a second (a lower bound: one that lives under 0.1 s can slip between looks).
-        "children_seen": len(seen),
-        "cloud_api_children_seen": sum(1 for c in seen.values() if " cloud api" in c or " cloud install-post" in c),
-        "children_per_s": round(len(seen) / elapsed, 2),
     }
     if sampler:
         try:

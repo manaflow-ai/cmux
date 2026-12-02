@@ -1,13 +1,4 @@
-import React, {
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useInsertionEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-import { holdFlag } from "./heldFlag";
+import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { KeyHint } from "../../ui/KeyHint";
 import { useUnsettledHeight } from "./conversation/unsettledHeights";
 import { PASTE_FILE_CHARS } from "./pastedText";
@@ -717,42 +708,6 @@ function plainPosition(doc: ProseNode, offset: number): number {
   return resolved.parent.inlineContent ? low : TextSelection.near(resolved, 1).from;
 }
 
-/// The same `/word` at the caret, or none both times. A function of its own: the React Compiler cannot
-/// compile these optional reads inside the field.
-function sameTrigger(next: SlashTrigger | undefined, told: SlashTrigger | undefined): boolean {
-  return (
-    next?.query === told?.query &&
-    next?.length === told?.length &&
-    next?.leading === told?.leading &&
-    next?.mark === told?.mark
-  );
-}
-
-/// The same emoji token at the caret, or none both times (`sameTrigger`'s reason).
-function sameEmoji(next: EmojiTrigger | undefined, told: EmojiTrigger | undefined): boolean {
-  return next?.start === told?.start && next?.token === told?.token;
-}
-
-/// The same `@word` at the caret, or none both times (`sameTrigger`'s reason).
-function sameMention(next: MentionTrigger | undefined, told: MentionTrigger | undefined): boolean {
-  return next?.start === told?.start && next?.query === told?.query;
-}
-
-/// The plain field's keys (`literal` / `plainInput`), in place of the rich keymap. Plain omnibar input
-/// still needs the browser's editing shortcuts; the rich keymap that provides them is removed in plain
-/// mode.
-function literalKeymap(lines: { readonly current: boolean }): Plugin {
-  return keymap({
-    ...baseKeymap,
-    "Mod-a": selectAll,
-    "Shift-Enter": (state, dispatch, editorView) => !lines.current || baseKeymap.Enter!(state, dispatch, editorView),
-    "Alt-Enter": (state, dispatch, editorView) => !lines.current || baseKeymap.Enter!(state, dispatch, editorView),
-    "Mod-z": undo,
-    "Shift-Mod-z": redo,
-    "Mod-y": redo,
-  });
-}
-
 /// The composer's prompt, edited inline as formatted markdown (spec S5, Milkdown): `**bold**`, a
 /// backtick span, `- ` or a fence becomes the node, with no toolbar or syntax reveal. Enter is the
 /// composer's (send or pick a command); Shift-Enter starts a new block or list item. Markdown goes
@@ -811,12 +766,22 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   // Set when a chip's node went out for its replacement (`removeInline` with `caret`: Edit in Prompt,
   // Keep as .txt): the next insert joins that undo step, so undo restores the chip.
   const joinsStep = useRef(false);
+  literalNow.current = literal;
   const plainInputNow = useRef(plainInput || literal);
+  plainInputNow.current = plainInput || literal;
   const richPlugins = useRef<readonly Plugin[]>([]);
-  const lines = useRef(multiline);
-  // Made the first time the field goes plain (literalKeymap): made during render, the field would read
-  // a ref there and stay out of the React Compiler.
   const literalKeys = useRef<Plugin | undefined>(undefined);
+  literalKeys.current ??= keymap({
+    ...baseKeymap,
+    // Plain omnibar input still needs the browser's editing shortcuts; the rich keymap that provides
+    // them is removed in plain mode.
+    "Mod-a": selectAll,
+    "Shift-Enter": (state, dispatch, editorView) => !lines.current || baseKeymap.Enter!(state, dispatch, editorView),
+    "Alt-Enter": (state, dispatch, editorView) => !lines.current || baseKeymap.Enter!(state, dispatch, editorView),
+    "Mod-z": undo,
+    "Shift-Mod-z": redo,
+    "Mod-y": redo,
+  });
   const configureLiteral = useCallback(() => {
     const current = view.current;
     if (!current || !richPlugins.current.length) return;
@@ -834,7 +799,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
             return !plugin.spec.isInputRules && !keymapOnly;
           }),
           // Specialized handlers (such as deleting an adjacent attachment) run first.
-          (literalKeys.current = literalKeys.current ?? literalKeymap(lines)),
+          literalKeys.current!,
         ]
       : richPlugins.current;
     // A new plugin list remakes every plugin view and Milkdown's root view re-wraps the editor's
@@ -872,7 +837,30 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     onMention,
     transformPaste,
   });
+  latest.current = {
+    onChange,
+    onCaret,
+    onKeyDown,
+    onCompositionChange,
+    onBeforeInput,
+    onSubmit,
+    onReturnInput,
+    onFirstInput,
+    onReady,
+    onUnplacedQuotes,
+    onInlineViews,
+    isInlineAttachment,
+    inlineHidden,
+    onCopy,
+    onWholeSelection,
+    onPasteFirst,
+    onSlash,
+    onEmoji,
+    onMention,
+    transformPaste,
+  };
   const slashNamesNow = useRef(slashNames);
+  slashNamesNow.current = slashNames;
   const composing = useRef(false);
   /// The `/word` last told to `onSlash`.
   const slashTold = useRef<SlashTrigger | undefined>(undefined);
@@ -886,7 +874,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     if (!tell || composing.current) return;
     const next = emojiTriggerAt(state);
     const told = emojiTold.current;
-    if (sameEmoji(next, told)) return;
+    if (next?.start === told?.start && next?.token === told?.token) return;
     emojiTold.current = next;
     tell(next);
   };
@@ -898,7 +886,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     if (!tell || composing.current) return;
     const next = mentionTriggerAt(state);
     const told = mentionTold.current;
-    if (sameMention(next, told)) return;
+    if (next?.start === told?.start && next?.query === told?.query) return;
     mentionTold.current = next;
     tell(next);
   };
@@ -907,7 +895,13 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     if (!tell || composing.current) return;
     const next = slashTriggerAt(state);
     const told = slashTold.current;
-    if (sameTrigger(next, told)) return;
+    if (
+      next?.query === told?.query &&
+      next?.length === told?.length &&
+      next?.leading === told?.leading &&
+      next?.mark === told?.mark
+    )
+      return;
     slashTold.current = next;
     tell(next);
   };
@@ -919,9 +913,11 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   // chats can hold the same draft.
   const refocus = useRef<{ doc: ProseNode; selection: Selection; until: number; owner?: string } | null>(null);
   const owner = useRef(selectionKey);
+  owner.current = selectionKey;
   // The `selectionKey` whose draft the document last took from outside.
   const drawnFor = useRef(selectionKey);
   const surfacePlugins = useRef(plugins);
+  const lines = useRef(multiline);
   /// Shift-Return and Option-Return: caret at the start of a new line (new list item in a list, new
   /// paragraph in a quote), scrolled into view. Without `multiline`, does nothing.
   const newLine = useCallback((state: EditorState, dispatch?: EditorView["dispatch"], editorView?: EditorView) => {
@@ -940,38 +936,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   const everMade = useRef(false);
   useUnsettledHeight(!made && value !== "");
   const attrs = useRef(attributes);
-  // The latest props, written as the render commits (before the layout effects and the ref attach
-  // that read them): every reader is a handler, an effect, the editor's plugins or `mount`, never the
-  // render, and a write during render keeps the field out of the React Compiler.
-  useInsertionEffect(() => {
-    literalNow.current = literal;
-    plainInputNow.current = plainInput || literal;
-    latest.current = {
-      onChange,
-      onCaret,
-      onKeyDown,
-      onCompositionChange,
-      onBeforeInput,
-      onSubmit,
-      onReturnInput,
-      onFirstInput,
-      onReady,
-      onUnplacedQuotes,
-      onInlineViews,
-      isInlineAttachment,
-      inlineHidden,
-      onCopy,
-      onWholeSelection,
-      onPasteFirst,
-      onSlash,
-      onEmoji,
-      onMention,
-      transformPaste,
-    };
-    slashNamesNow.current = slashNames;
-    owner.current = selectionKey;
-    attrs.current = attributes;
-  });
+  attrs.current = attributes;
   const applyAttributes = () => {
     const dom = view.current?.dom;
     if (!dom) return;
@@ -1079,43 +1044,6 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     event.clipboardData?.setData("text/plain", copy.text);
     if (cut && result !== "pending") commitCut();
     return true;
-  };
-
-  /// Replaces the document with `markdown`. Parsing drops trailing spaces ("/review ") and a trailing blank line, so spaces go back where the caret goes, and after a non-paragraph block (a quote put in for the reply) an empty paragraph takes the caret.
-  const setDocument = (markdown: string, undoable = true) => {
-    holdFlag(applyingValue, true, () => replaceDocument(markdown, undoable));
-  };
-  const replaceDocument = (markdown: string, undoable: boolean) => {
-    // A field with placed attachments reads the value's tokens as nodes in the same edit (composer/inlineNode.ts placeTokensIn): undo/redo bring back nodes; typed or pasted token text is never read so. The first document (`undoable` false) is not an undoable edit: undo would restore its tokens as text.
-    editor.current?.action((ctx) => {
-      const parsed = ctx.get(parserCtx)(markdown);
-      const current = ctx.get(editorViewCtx);
-      if (!parsed) return;
-      // Only the differing span is replaced, so caret and selection outside it stay put. Replacing the whole document put the caret at the end, and a value written while the web view had given the keyboard away left WebKit's caret at the front on return (Leo: "did we fix the cursor going to the front/general composer fixes yet!?").
-      // The first document, and another chat's draft (`selectionKey` moved) even with the same text, are new: the caret goes to their end.
-      const sameChat = drawnFor.current === owner.current;
-      drawnFor.current = owner.current;
-      // Tokens become nodes before the compare, so placed attachments compare as nodes.
-      const next = inlineOn.current ? placeTokensIn(EditorState.create({ doc: parsed }).tr, inlineKnown).doc : parsed;
-      const tr =
-        sameChat && undoable
-          ? replaceChanged(current.state.tr, next)
-          : current.state.tr.replace(0, current.state.doc.content.size, new Slice(next.content, 0, 0));
-      // A value from outside is not the person removing a placed attachment (composer/inlineNode.ts INLINE_REMOVE).
-      if (inlineOn.current) tr.setMeta(INLINE_REMOVE, true);
-      if (tr.docChanged) current.dispatch(tr.setMeta("addToHistory", undoable));
-    });
-    const current = view.current;
-    if (!current) return;
-    const tail = /[ \t]+$/.exec(markdown)?.[0];
-    if (tail && !trailingSpaces(current)) {
-      current.dispatch(current.state.tr.insertText(tail, current.state.doc.content.size - 1));
-      return;
-    }
-    const { doc, schema } = current.state;
-    if (!/\n[ \t]*\n$/.test(markdown) || !doc.lastChild || doc.lastChild.type === schema.nodes.paragraph) return;
-    const tr = current.state.tr.insert(doc.content.size, schema.nodes.paragraph.create());
-    current.dispatch(tr.setSelection(TextSelection.create(tr.doc, tr.doc.content.size - 1)));
   };
 
   const mount = useCallback(
@@ -1689,6 +1617,48 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     },
     [configureLiteral, newLine],
   );
+
+  /// Replaces the document with `markdown`. Parsing drops trailing spaces ("/review ") and a trailing blank line, so spaces go back where the caret goes, and after a non-paragraph block (a quote put in for the reply) an empty paragraph takes the caret.
+  const setDocument = (markdown: string, undoable = true) => {
+    applyingValue.current = true;
+    try {
+      replaceDocument(markdown, undoable);
+    } finally {
+      applyingValue.current = false;
+    }
+  };
+  const replaceDocument = (markdown: string, undoable: boolean) => {
+    // A field with placed attachments reads the value's tokens as nodes in the same edit (composer/inlineNode.ts placeTokensIn): undo/redo bring back nodes; typed or pasted token text is never read so. The first document (`undoable` false) is not an undoable edit: undo would restore its tokens as text.
+    editor.current?.action((ctx) => {
+      const parsed = ctx.get(parserCtx)(markdown);
+      const current = ctx.get(editorViewCtx);
+      if (!parsed) return;
+      // Only the differing span is replaced, so caret and selection outside it stay put. Replacing the whole document put the caret at the end, and a value written while the web view had given the keyboard away left WebKit's caret at the front on return (Leo: "did we fix the cursor going to the front/general composer fixes yet!?").
+      // The first document, and another chat's draft (`selectionKey` moved) even with the same text, are new: the caret goes to their end.
+      const sameChat = drawnFor.current === owner.current;
+      drawnFor.current = owner.current;
+      // Tokens become nodes before the compare, so placed attachments compare as nodes.
+      const next = inlineOn.current ? placeTokensIn(EditorState.create({ doc: parsed }).tr, inlineKnown).doc : parsed;
+      const tr =
+        sameChat && undoable
+          ? replaceChanged(current.state.tr, next)
+          : current.state.tr.replace(0, current.state.doc.content.size, new Slice(next.content, 0, 0));
+      // A value from outside is not the person removing a placed attachment (composer/inlineNode.ts INLINE_REMOVE).
+      if (inlineOn.current) tr.setMeta(INLINE_REMOVE, true);
+      if (tr.docChanged) current.dispatch(tr.setMeta("addToHistory", undoable));
+    });
+    const current = view.current;
+    if (!current) return;
+    const tail = /[ \t]+$/.exec(markdown)?.[0];
+    if (tail && !trailingSpaces(current)) {
+      current.dispatch(current.state.tr.insertText(tail, current.state.doc.content.size - 1));
+      return;
+    }
+    const { doc, schema } = current.state;
+    if (!/\n[ \t]*\n$/.test(markdown) || !doc.lastChild || doc.lastChild.type === schema.nodes.paragraph) return;
+    const tr = current.state.tr.insert(doc.content.size, schema.nodes.paragraph.create());
+    current.dispatch(tr.setSelection(TextSelection.create(tr.doc, tr.doc.content.size - 1)));
+  };
 
   // A value from outside (a send cleared it, the menu wrote a command) replaces the document.
   useLayoutEffect(() => {

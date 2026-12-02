@@ -21,7 +21,6 @@
 use super::tests::captured_writer;
 use super::*;
 use crate::SurfaceOptions;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 const SESSION: &str = "open-persistent-bench";
 

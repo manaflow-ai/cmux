@@ -70,21 +70,6 @@ export function leastSe(xs: number[]): number | null {
   return ((xs.length - 1) / xs.length) * (second - first);
 }
 
-/// Whether a fixed-window rung reads 3 more windows: either CPU reading's standard error over the rung's target. The
-/// mean's (cpu_window_ms_per_s: spread over sqrt(n)) and the least's (cpu_ms_per_s: leastSe) are both judged, so both
-/// are read down: on 12-01 the 10/50/100 tabs ladder read every mean on target and its least windows' gap left
-/// tabs.cpu_ms_per_s in -1.54 .. 1.62 (sim_ladder.ratio_max 1.62, against 1.00 for every other metric).
-export function windowsShort(
-  windows: number[],
-  target: number,
-): { mean: number; least: number | null; short: boolean } {
-  const n = windows.length;
-  const avg = windows.reduce((x, y) => x + y, 0) / n;
-  const mean = Math.sqrt(windows.reduce((x, y) => x + (y - avg) ** 2, 0) / Math.max(1, n - 1) / n);
-  const least = leastSe(windows);
-  return { mean, least, short: mean > target || (least !== null && least > target) };
-}
-
 /// The interval marginalRatio's number sits in when each marginal may lie SIGMAS standard errors either side: the same
 /// formula (high / max(low, FLOOR)) at the interval's corners. It never changes the ratio; the bench prints it, with
 /// FLOOR, beside the ratio, so a ratio that two noises made reads as one.

@@ -189,7 +189,7 @@ the person's prompt. What the receiver gets depends on who you are to it:
 | --- | --- | --- | --- |
 | the session that started it or first gave it work | a prompt, its own turn | yes | `send --wait` prints it |
 | another session, with `--wait` | a question in its inbox | yes | `send --wait` prints that turn's reply |
-| another session, with `--no-wait` | an action in its inbox | not at once: it goes with its next turn, or wakes it by its deadline (15 minutes for an action, 60 for an FYI; `--within 90s` sooner) | it answers with `inbox_reply` or the `send` tool |
+| another session, with `--no-wait` | an action in its inbox | no: it goes with its next turn | it answers with `inbox_reply` or the `send` tool |
 | another session, `--no-wait --class question` or `block` | a question in its inbox | yes | that turn's report comes back to you (to your subagent, if one asked); not to a session on another machine |
 | the person, in a plain terminal | the person's prompt | yes | streamed |
 
@@ -252,18 +252,9 @@ a terminal `claude`) takes a stable name from its own shell (a Codex thread gets
 one by being started with acpmux):
 
 ```bash
-cmux agent register                        # in its Bash tool: what this shell is, and a name to use
-cmux agent register desktop-zoe            # in its Bash tool: one step, no code to copy
+cmux agent register desktop-zoe            # in its Bash tool; then run the --code line it receives
 cmux agent send --no-wait desktop-zoe "…"  # from any machine that peers this one: queued, retried, --status
-cmux agent register --list                 # the registered chats here, and whether each answers
-cmux agent register --install-hook         # the person, once, in a terminal: names survive restarts
 ```
-
-A send that fails with `no session matches NAME` for such a chat means it is
-not registered now (never was, or it restarted without the renew hook), not
-that it cannot be messaged: the chat runs the first command again. Only a
-register that a script ran, not the chat itself, still sends a one-time code
-for the chat to run (`cmux agent register NAME --code CODE`).
 
 An `cmux agent send` from such a chat before it registers starts this itself
 (macOS): nothing can reply to it until it has a name, so the send also delivers
@@ -280,8 +271,7 @@ what you type. A Claude Code session's message opens with its own
 `CLAUDE_CODE_MESSAGING_TOKEN` (the inbox Claude Code documents for a script or
 hook) and arrives as another session's message, under its inbound rules. While
 the app is closed the message waits as `bridge.not_running`; register again
-after the session restarts, unless the renew hook is installed
-(`cmux-tui/crates/acpmux/docs/register.md`). Which harness can send, receive, steer and wake:
+after the session restarts. Which harness can send, receive, steer and wake:
 `cmux-tui/crates/acpmux/docs/address-book.md`.
 
 Start an agent for a task (its own worktree and brief) with one command; running
@@ -581,7 +571,3 @@ turn was denied · 6 `session stop --if-idle` refused (`busy` or
   `cmux agent send NAME --no-wait "…" --attach /abs/shot.png`, or `attach` in the MCP
   `send` tool. It shows as a preview. Never pass a provider's own file id
   (ChatGPT's `libfile_…`, an upload id): nobody here can open one.
-
-## Cloud previews
-
-After starting a server on a cmux Cloud machine, run `cmux cloud preview url --port N` and give the person that plain address (they sign in when opening it). Keep `--bootstrap` / `--open` owner-token URLs out of chat. When they ask to share, run `cmux cloud preview share --port N --link` (or `--team` / `--user ID` for restricted access) and give them the returned URL. On the Mac, add `--target machine:ID`.

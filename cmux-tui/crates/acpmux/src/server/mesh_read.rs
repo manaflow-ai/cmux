@@ -42,9 +42,6 @@ use std::time::Duration;
 #[path = "mesh_read_parts.rs"]
 pub(crate) mod parts;
 
-#[path = "mesh_read_wait.rs"]
-pub(crate) mod hub_wait;
-
 /// The methods a read may run: each answers a page of a session and changes nothing.
 const READ_METHODS: &[&str] = &[
     method::MUX_INFO,
@@ -59,8 +56,7 @@ const READ_METHODS: &[&str] = &[
 /// read carries them, so a session only the hub reaches answers that, never `no session` from
 /// this daemon's own handlers (2026-11-19: `acpmux history` of one answered no_session while
 /// `acpmux last` of it worked).
-/// A wait (`_acpmux/wait`) is carried, in bounded slices ([`hub_wait`]).
-const NOT_CARRIED: &[&str] = &[method::MUX_ATTACHMENT, method::MUX_QUEUE_TEXT];
+const NOT_CARRIED: &[&str] = &[method::MUX_ATTACHMENT, method::MUX_QUEUE_TEXT, method::MUX_WAIT];
 
 /// The changes a read message carries too: each changes one session so that running it twice (the
 /// hub may lease a message again) leaves it as once. The receiver runs one only for a sender its
@@ -76,17 +72,8 @@ const NOT_CARRIED: &[&str] = &[method::MUX_ATTACHMENT, method::MUX_QUEUE_TEXT];
 /// a session as once when run twice too. 2026-11-26: a fleet pause's wake of a held lane only the
 /// hub reaches from the waking machine answered "the mesh hub does not carry
 /// _acpmux/session_hold" at `acpmux session release`, every pass, while its `send` went through.
-/// A cancel of the running turn (`session/cancel`) too: cancelling twice leaves the session as
-/// once, and a lane hung in a tool call for hours could not be stopped from another host (2026-11-25:
-/// `acpmux cancel gcp-agent-lane-10/NAME` answered "the mesh hub does not carry session/cancel").
-/// The sender needs the same lifecycle trust as a rename or retry.
-const WRITE_METHODS: &[&str] = &[
-    method::MUX_RENAME,
-    method::MUX_RETRY,
-    method::MUX_SESSION_HOLD,
-    method::MUX_TAG,
-    method::SESSION_CANCEL,
-];
+const WRITE_METHODS: &[&str] =
+    &[method::MUX_RENAME, method::MUX_RETRY, method::MUX_SESSION_HOLD, method::MUX_TAG];
 
 /// Whether `m` reads a page of events, so its params cross and its budget halves.
 fn pages(m: &str) -> bool {
@@ -119,7 +106,6 @@ fn crossing(m: &str) -> &'static [&'static str] {
         method::MUX_SESSION_HOLD => &["held"],
         method::MUX_TAG => &["set", "remove", "ttlSeconds"],
         method::MUX_LAST => &["count"],
-        method::MUX_WAIT => hub_wait::CROSSING,
         _ => &[],
     }
 }
@@ -193,8 +179,7 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
     if m == HOST_HEALTH {
         return health_answer(hub).await;
     }
-    let waits = m == method::MUX_WAIT;
-    if !READ_METHODS.contains(&m) && !WRITE_METHODS.contains(&m) && m != READ_PART && !waits {
+    if !READ_METHODS.contains(&m) && !WRITE_METHODS.contains(&m) && m != READ_PART {
         return Err(format!("mesh.read_unsupported: {m:?} is not a read"));
     }
     // Only a session of this daemon, by its exact id or whole name, as a resume or stop does.
@@ -227,9 +212,6 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
         .and_then(Value::as_u64)
         .unwrap_or(READ_PAGE_BYTES)
         .clamp(MIN_READ_PAGE_BYTES, READ_PAGE_BYTES);
-    if waits {
-        hub_wait::receive(&mut params, &session.id);
-    }
     let (tx, mut rx) = super::relay_connection(hub);
     let init = json!({
         "protocolVersion": 1,
@@ -397,15 +379,12 @@ pub(crate) async fn forward(
     m: &str,
     params: &Value,
 ) -> Option<Result<Value, RpcError>> {
-    let carried = READ_METHODS.contains(&m)
-        || WRITE_METHODS.contains(&m)
-        || m == method::MUX_DETACH
-        || m == method::MUX_WAIT;
+    let carried =
+        READ_METHODS.contains(&m) || WRITE_METHODS.contains(&m) || m == method::MUX_DETACH;
     if !(carried || NOT_CARRIED.contains(&m)) || !may_reach_hub(conn) {
         return None;
     }
-    let key =
-        if m == method::MUX_WAIT { hub_wait::key(params)? } else { session_key(params).ok()? };
+    let key = session_key(params).ok()?;
     // `HOST/KEY`, or the bare id of a chat the hub lists for one machine (`hub/mesh_book.rs`),
     // which is how the app opens a listed chat.
     // A chat named by its handle (`HOST/Mango`, `Mango`) is read by its id: the hub and the
@@ -432,11 +411,6 @@ pub(crate) async fn forward(
     // A hub attach holds no stream, so there is nothing to detach.
     if m == method::MUX_DETACH {
         return Some(Ok(json!({})));
-    }
-    if m == method::MUX_WAIT {
-        // A far build that carries no wait refuses it: the wait runs here on the listed row.
-        let reply = hub_wait::slices(mesh.as_ref(), host, rest, key, params).await?;
-        return Some(settle(conn, device.as_deref(), reply));
     }
     let reply = if READ_METHODS.contains(&m) {
         read_shared(hub, mesh, host, rest, m, params).await

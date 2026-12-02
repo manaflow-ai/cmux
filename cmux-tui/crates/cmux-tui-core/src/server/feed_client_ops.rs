@@ -23,7 +23,6 @@ use crate::feed_client::{
 };
 use crate::request_origin::RequestOrigin;
 use crate::resource::ResourceError;
-use crate::server::feed_places::MuxFeedPlacesExt;
 
 /// A routed op's answer: now, or from a thread of its own.
 pub(super) enum Answer {
@@ -289,26 +288,10 @@ impl Mailbox for AcpmuxMailbox {
     }
 }
 
-/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
-pub trait MuxFeedClientOpsExt {
+impl Mux {
     /// The daemon's feed client, made on first use with the installed cloud
     /// link (none: local items only).
-    fn feed_client(self: &Arc<Self>) -> &FeedClient;
-    /// Installs how `feed.reports.reply` reaches acpmux (the binary that
-    /// embeds acpmux does this at startup).
-    fn set_feed_reply_sender(&self, sender: crate::feed_client::ReplySender);
-    /// The app set or cleared the cloud lease: the feed client forgets
-    /// another person's account at once and its socket stops waiting.
-    fn feed_lease_changed(&self);
-    /// A control connection closed: the feed presence it held ends (a
-    /// crashed app no longer counts as active for the person's pushes).
-    fn feed_connection_closed(&self, client: u64);
-    /// Stops the feed client's threads (daemon shutdown).
-    fn shutdown_feed_client(&self);
-}
-
-impl MuxFeedClientOpsExt for Mux {
-    fn feed_client(self: &Arc<Self>) -> &FeedClient {
+    pub(crate) fn feed_client(self: &Arc<Self>) -> &FeedClient {
         self.cloud_services().feed.get_or_init(|| {
             let sink_mux = Arc::downgrade(self);
             let place_mux = Arc::downgrade(self);
@@ -353,26 +336,33 @@ impl MuxFeedClientOpsExt for Mux {
         })
     }
 
-    fn set_feed_reply_sender(&self, sender: crate::feed_client::ReplySender) {
+    /// Installs how `feed.reports.reply` reaches acpmux (the binary that
+    /// embeds acpmux does this at startup).
+    pub fn set_feed_reply_sender(&self, sender: crate::feed_client::ReplySender) {
         let _ = self.cloud_services().feed_reply.set(Arc::clone(&sender));
         if let Some(feed) = self.cloud_services().feed.get() {
             feed.set_reply_sender(Some(sender));
         }
     }
 
-    fn feed_lease_changed(&self) {
+    /// The app set or cleared the cloud lease: the feed client forgets
+    /// another person's account at once and its socket stops waiting.
+    pub(crate) fn feed_lease_changed(&self) {
         if let Some(feed) = self.cloud_services().feed.get() {
             feed.lease_changed();
         }
     }
 
-    fn feed_connection_closed(&self, client: u64) {
+    /// A control connection closed: the feed presence it held ends (a
+    /// crashed app no longer counts as active for the person's pushes).
+    pub(crate) fn feed_connection_closed(&self, client: u64) {
         if let Some(feed) = self.cloud_services().feed.get() {
             feed.connection_closed(client);
         }
     }
 
-    fn shutdown_feed_client(&self) {
+    /// Stops the feed client's threads (daemon shutdown).
+    pub(crate) fn shutdown_feed_client(&self) {
         if let Some(feed) = self.cloud_services().feed.get() {
             feed.shutdown();
         }

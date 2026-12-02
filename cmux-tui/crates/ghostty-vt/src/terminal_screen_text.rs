@@ -36,59 +36,8 @@ impl Terminal {
             || self.grid_ref(tag, cols - 1, row).is_some_and(|last| {
                 last.node == first.node && last.y == first.y && last.x == cols - 1
             });
-        self.screen_row_at(row, first, whole_row, &mut Vec::new())
-    }
-
-    /// Screen rows `first..last`, as [`Self::screen_row_text`] reads each,
-    /// stopping at the first row it would return `None` for (past the last
-    /// retained row).
-    ///
-    /// A whole-history read (Cmd-F's row fetch) row by row walked the page
-    /// list from the top for every row: rows x pages hops. This looks the
-    /// range up as runs of consecutive rows on one page, about two lookups a
-    /// page (RFD 0199, section 10), and reads each row from its run.
-    pub fn screen_rows_text(&self, first: u64, last: u64) -> Vec<ScreenRowText> {
-        let cols = self.cols();
-        let total = (self.scrollback_rows() as u64).saturating_add(u64::from(self.rows()));
-        let last = last.min(total);
-        if cols == 0 || last <= first {
-            return Vec::new();
-        }
-        let per_row = || (first..last).map_while(|row| self.screen_row_text(row)).collect();
-        let (Ok(start), Ok(end)) = (u32::try_from(first), u32::try_from(last)) else {
-            return per_row();
-        };
-        let Ok(runs) = self.row_runs(sys::GHOSTTY_POINT_TAG_SCREEN, start, end) else {
-            return per_row();
-        };
-        let mut rows = Vec::with_capacity(usize::try_from(end.saturating_sub(start)).unwrap_or(0));
-        let mut codepoints = Vec::new();
-        for run in runs {
-            for offset in 0..run.len {
-                let row = u64::from(run.start.saturating_add(u32::from(offset)));
-                let first =
-                    sys::GhosttyGridRef { y: run.first.y.saturating_add(offset), ..run.first };
-                let Some(text) = self.screen_row_at(row, first, run.wide, &mut codepoints) else {
-                    return rows;
-                };
-                rows.push(text);
-            }
-        }
-        rows
-    }
-
-    /// Screen row `row` read from its column-0 ref `first`; `whole_row`:
-    /// every column is on `first`'s page row, so no lookup per cell.
-    fn screen_row_at(
-        &self,
-        row: u64,
-        first: sys::GhosttyGridRef,
-        whole_row: bool,
-        codepoints: &mut Vec<u32>,
-    ) -> Option<ScreenRowText> {
-        let cols = self.cols();
-        let tag = sys::GHOSTTY_POINT_TAG_SCREEN;
         let mut cells = Vec::with_capacity(usize::from(cols));
+        let mut codepoints = Vec::new();
         for column in 0..cols {
             let grid_ref = if whole_row {
                 sys::GhosttyGridRef { x: column, ..first }
@@ -98,7 +47,7 @@ impl Terminal {
             let mut raw = sys::GhosttyCell::default();
             check(unsafe { sys::ghostty_grid_ref_cell(&grid_ref, &mut raw) }).ok()?;
             let width = crate::render::cell_width(raw);
-            let text = grid_ref_text(&grid_ref, codepoints)?;
+            let text = grid_ref_text(&grid_ref, &mut codepoints)?;
             cells.push(ScreenTextCell { text, width });
         }
         // The wrap flag is the row's, read from the first cell's ref: no third walk.

@@ -91,21 +91,4 @@ struct CloudVmKindTests {
         #expect(params["vm_kind"] as? String == "owner")
         #expect(DaemonCapability.agentSessionStartNoCwd.rawValue == "agent-session-start-no-cwd-v1")
     }
-
-    /// The chat's hosted MCP pick goes only with the owner word, only to a daemon that takes it, and an empty pick
-    /// (none) is sent as empty, never dropped into "every server".
-    @Test func aStartSendsTheHostedMcpPickOnlyWithTheOwnerWord() {
-        let params = { (owns: Bool, servesKind: Bool, serves: Bool, servers: [String]?) in
-            AgentSessionAttachClient.startParams(cwd: "/w", harness: "claude", homeConfirmed: false, personKey: nil,
-                                                 servesKeyedReason: false, callerOwnsVM: owns, servesVMKind: servesKind,
-                                                 servesHostedMcp: serves, hostedMcpServers: servers)
-        }
-        #expect(params(true, true, true, ["cmux-hosted", "mcps_1"])["hosted_mcp_servers"] as? [String] == ["cmux-hosted", "mcps_1"])
-        #expect(params(true, true, true, [])["hosted_mcp_servers"] as? [String] == [])
-        #expect(params(true, true, true, nil)["hosted_mcp_servers"] == nil)
-        #expect(params(true, true, false, ["mcps_1"])["hosted_mcp_servers"] == nil)
-        #expect(params(true, false, true, ["mcps_1"])["hosted_mcp_servers"] == nil)
-        #expect(params(false, true, true, ["mcps_1"])["hosted_mcp_servers"] == nil)
-        #expect(AgentSessionAttachClient.startHostedMcpCapability == "agent-session-start-hosted-mcp-v1")
-    }
 }

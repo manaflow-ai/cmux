@@ -380,24 +380,6 @@ class HeapSummaryTests(unittest.TestCase):
         self.assertEqual(got["errors"], ["no live page 4"])
 
 
-class PageMapTests(unittest.TestCase):
-    def test_names_each_pages_renderer_and_the_renderers_no_page_claims(self):
-        pages = [{"browser": 1, "origin": "cmux-page://cmux.agent", "path": "/", "hidden": True, "renderer_clients": [6]},
-                 {"browser": 2, "origin": "cmux-page://cmux.agent", "path": "/", "hidden": False, "on_screen": True}]
-        got = bm.page_map(pages, {501: 6, 502: 16, 503: 21})
-        self.assertEqual(got["pages"][0], {"browser": 1, "path": "/", "origin": "cmux-page://cmux.agent", "hidden": True,
-                                           "on_screen": False, "clients": [6]})
-        self.assertEqual(got["pages"][1]["clients"], [])
-        self.assertEqual(got["unclaimed_renderers"], [{"client": 16, "pid": 502}, {"client": 21, "pid": 503}])
-
-    def test_cef_state_keeps_engine_and_spare_fields_only(self):
-        got = bm.cef_state({"state": "ready", "unavailable": None, "spare_window": "ready", "spare_page": "released",
-                            "spare_release": "idle 60s", "launch_switches": ["--x"], "footprint_mb": 900})
-        self.assertEqual(got, {"state": "ready", "unavailable": None, "spare_window": "ready", "spare_page": "released",
-                               "spare_release": "idle 60s"})
-        self.assertEqual(bm.cef_state(None), {"error": "no debug.cef reply"})
-
-
 class DomSummaryTests(unittest.TestCase):
     def test_sums_pages_averages_hidden_and_counts_errors(self):
         pages = [{"browser": 1, "origin": "cmux-page://agent", "path": "/chat", "hidden": True, "renderer_clients": [7]},
@@ -549,11 +531,6 @@ class EngineTests(unittest.TestCase):
 
     def test_no_sample_leaves_it_to_the_empty_check(self):
         self.assertIsNone(cron.engine_missing({}))
-
-    def test_webkit_run_names_debug_cef_reason(self):
-        empty = dict(self.WEBKIT_EMPTY, cef={"unavailable": {"reason": "notBundled"}})
-        why = cron.engine_missing({"samples": [empty, self.WEBKIT_TEN]})
-        self.assertIn('debug.cef unavailable: {"reason": "notBundled"}', why)
 
     def test_main_fails_a_webkit_run(self):
         import json

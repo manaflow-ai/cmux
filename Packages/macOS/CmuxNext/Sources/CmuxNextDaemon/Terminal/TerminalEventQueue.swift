@@ -3,11 +3,9 @@ import Foundation
 /// Bounded, demand-driven buffer between an attach connection's reader
 /// thread and the terminal view that consumes `events`.
 ///
-/// Backpressure: once armed (after the attach response), the socket's reader
-/// stops while more than `highWater` output bytes wait, and resumes below
-/// `lowWater`: with a reader gate (``attachReader(pause:resume:)``, the pooled
-/// reader, which other sockets share) the socket is paused; without one the
-/// calling thread blocks. The socket then stops draining, so the daemon's bounded attach
+/// Backpressure: once armed (after the attach response), the reader thread
+/// blocks while more than `highWater` output bytes wait, and resumes below
+/// `lowWater`. The socket then stops draining, so the daemon's bounded attach
 /// mailbox overflows and it ends the stream with `overflow` instead of the
 /// app buffering without limit; the view reattaches from a fresh replay.
 /// Replays never block (a 10 MiB replay must not wedge the attach
@@ -29,10 +27,6 @@ final class TerminalEventQueue: @unchecked Sendable {
     private var waiter: CheckedContinuation<TerminalChannelEvent?, Never>?
     private var finished = false
     private var armed = false
-    /// Pauses and resumes the socket's reader instead of blocking it; nil: `push` blocks.
-    private var readerGate: (pause: @Sendable () -> Void, resume: @Sendable () -> Void)?
-    /// The reader is paused above `highWater`.
-    private var readerPaused = false
 
     init(highWater: Int = 8 << 20, lowWater: Int = 2 << 20, mergeLimit: Int = 1 << 20,
          onReaderBlocked: (@Sendable () -> Void)? = nil) {
@@ -40,14 +34,6 @@ final class TerminalEventQueue: @unchecked Sendable {
         self.lowWater = lowWater
         self.mergeLimit = mergeLimit
         self.onReaderBlocked = onReaderBlocked
-    }
-
-    /// Backpressure pauses the socket's reader with `pause` and resumes it with `resume`, instead of blocking
-    /// the thread that pushes. Both run with the queue's lock held: they must not touch the queue.
-    func attachReader(pause: @escaping @Sendable () -> Void, resume: @escaping @Sendable () -> Void) {
-        condition.lock()
-        readerGate = (pause, resume)
-        condition.unlock()
     }
 
     /// Enables blocking once the consumer can start draining.
@@ -72,17 +58,9 @@ final class TerminalEventQueue: @unchecked Sendable {
         }
         items.append(event)
         outputBytes += Self.outputSize(event)
-        if armed, !finished, outputBytes > highWater, !readerPaused { onReaderBlocked?() }
-        if let readerGate {
-            if armed, !finished, outputBytes > highWater, !readerPaused {
-                readerPaused = true
-                readerGate.pause()
-            }
-            condition.unlock()
-            return
-        }
+        if armed, !finished, outputBytes > highWater { onReaderBlocked?() }
         while armed, !finished, outputBytes > highWater {
-            // concurrency-allow: only a queue without a reader gate (tests, a dedicated reader thread) waits here, never the main thread or the shared reader pool; this is the designed backpressure that makes the daemon drop a slow view.
+            // concurrency-allow: runs only on the attach connection's dedicated reader thread (LineTransport), never the main thread; this is the designed backpressure that makes the daemon drop a slow view.
             condition.wait()
         }
         condition.unlock()
@@ -117,7 +95,6 @@ final class TerminalEventQueue: @unchecked Sendable {
         }
         finished = true
         condition.broadcast()
-        releaseReader()
         if let waiter {
             self.waiter = nil
             condition.unlock()
@@ -136,7 +113,6 @@ final class TerminalEventQueue: @unchecked Sendable {
         head = 0
         outputBytes = 0
         condition.broadcast()
-        releaseReader()
         let waiter = self.waiter
         self.waiter = nil
         condition.unlock()
@@ -191,26 +167,8 @@ final class TerminalEventQueue: @unchecked Sendable {
             items.removeFirst(head)
             head = 0
         }
-        if outputBytes <= lowWater {
-            condition.broadcast()
-            releaseReader()
-        }
+        if outputBytes <= lowWater { condition.broadcast() }
         return event
-    }
-
-    // Caller holds the lock.
-    /// Resumes a paused reader.
-    private func releaseReader() {
-        guard readerPaused else { return }
-        readerPaused = false
-        readerGate?.resume()
-    }
-
-    /// The reader is paused for backpressure (tests).
-    var isReaderPaused: Bool {
-        condition.lock()
-        defer { condition.unlock() }
-        return readerPaused
     }
 
     /// Bulk bytes: output and snapshot history. A READY, like a replay,

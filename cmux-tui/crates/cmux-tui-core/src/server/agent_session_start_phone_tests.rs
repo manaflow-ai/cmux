@@ -8,7 +8,6 @@ use super::agent_session_attach_tests::{
 };
 use super::*;
 use crate::server::AgentStartHost;
-use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use serde_json::{Value, json};
 
 struct Phone {

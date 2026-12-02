@@ -100,213 +100,30 @@ class MarketingVersionTests(unittest.TestCase):
             ib.marketing_version("    MARKETING_VERSION: $(VERSION)\n")
 
 
-# The files 42ae21f876a9..9ed01ae57b09 changed under the app's old prefixes or the macOS app: the range of INTERNAL
-# build 20261130213252 (run 46517648767), which uploaded and told testers "No app changes since the last build
-# (42ae21f876a9)". Leo, 2026-11-30: "why did i get a testflight build with "no new app changes since last update"
-# why would it say that if it's true why would it even build".
-# The range also moved inline tests out of crates the app links (#70036, "no code change"): those src/*.rs files
-# change on disk, not in a release build, so the plan compares them without their #[cfg(test)] modules
-# (release_changes; RustReleaseCodeTests below).
-NO_APP_CHANGE_RANGE = [
-    "Packages/macOS/CmuxNext/Package.swift",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Toast/CmuxToastOverlayHost.swift",
-    "Packages/macOS/CmuxNext/app-ffi-pin.json",
-    "cmux-next-ios/rust/crates/cmux-mobile-host/tests/host.rs",
-    "cmux-tui/crates/acpmux/src/peer.rs",
-    "cmux-tui/crates/cmux-design-core/tests/toast.rs",
-    "cmux-tui/crates/cmux-rd-proto/src/rd_doc_tests.rs",
-    "cmux-tui/crates/cmux-rd-screen/src/stream/paste_tests.rs",
-    ".github/workflows/cmux-next-fast-gates.yml",
-]
-MOVED_TESTS_BEFORE = """use serde::Serialize;
-
-pub fn paste(text: &str) -> String {
-    text.replace('\\r', "")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strips() {
-        assert_eq!(paste("a\\rb {"), "ab {");
-    }
-}
-"""
-MOVED_TESTS_AFTER = """use serde::Serialize;
-
-pub fn paste(text: &str) -> String {
-    text.replace('\\r', "")
-}
-
-#[cfg(test)]
-#[path = "paste_tests.rs"]
-mod tests;
-"""
-# A slice of shipped_prefixes() at 9ed01ae57b09: the app, two Swift packages, a plugin input, the FFI's crates.
-SHIPPED = (*ib.STATIC_PREFIXES, "cmux-next-ios/CmuxMobileKit/", "Packages/iOS/CmuxTabsKit/",
-           "Packages/Shared/CmuxDeviceHub/", "webviews/src/ui/deviceGlyphKinds.json",
-           "cmux-next-ios/rust/crates/cmux-mobile-link/", "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/",
-           "cmux-tui/crates/cmux-wg/", "cmux-tui/crates/cmux-transport/", "cmux-next-ios/rust/Cargo.lock")
-
-
-class ShippedPathTests(unittest.TestCase):
+class RelevantPathTests(unittest.TestCase):
     def test_package_paths_come_from_cmux_mobile_kit(self):
         self.assertEqual(
             ib.package_paths(PACKAGE_SWIFT),
             ["Packages/Shared/CmuxGhosttyKit/", "Packages/iOS/CmuxTabsKit/", "vendor/stack-auth-swift-sdk-prerelease/"],
         )
 
-    def test_what_ships_in_the_app(self):
-        for path in ("cmux-next-ios/App/RootView.swift", "cmux-next-ios/project.yml", "AppIcon.icon/icon.json",
-                     "Packages/iOS/CmuxTabsKit/Sources/X.swift", "Packages/iOS/CmuxTabsKit/Package.swift",
-                     "Packages/iOS/CmuxTabsKit/Sources/X/Resources/help.md", "webviews/src/ui/deviceGlyphKinds.json",
-                     "cmux-tui/crates/cmux-wg/src/lib.rs", "cmux-next-ios/rust/crates/cmux-mobile-link/src/link.rs",
-                     "cmux-next-ios/rust/Cargo.lock", "cmux-next-ios/scripts/testflight-build.sh", ".xcode-version"):
-            self.assertTrue(ib.ships(path, SHIPPED), path)
+    def test_ios_changes_are_relevant(self):
+        prefixes = ib.relevant_prefixes(PACKAGE_SWIFT)
+        for path in ("cmux-next-ios/App/RootView.swift", "Packages/iOS/CmuxTabsKit/Sources/X.swift",
+                     "cmux-tui/crates/cmux-wg/src/lib.rs", ".github/workflows/ios-internal-nightly.yml",
+                     "scripts/ci/ios_internal_builder.py", "Packages/Shared/CmuxGhosttyKit/Package.swift"):
+            self.assertTrue(ib.touches_ios([path], prefixes), path)
 
-    def test_tests_docs_builder_scripts_and_the_mac_app_do_not_ship(self):
-        for path in ("Sources/App/AppDelegate.swift", "cmux-tui/src/cli.rs", "Packages/macOS/CmuxSettings/x.swift",
-                     "ios/cmux/Old.swift", "cmux-next-ios/rust/crates/cmux-mobile-host/src/host.rs",
-                     "cmux-next-ios/rust/crates/cmux-mobile-link/tests/https_relay.rs",
-                     "Packages/iOS/CmuxTabsKit/Tests/CmuxTabsKitTests/T.swift", "cmux-next-ios/UITests/Flow.swift",
-                     "cmux-next-ios/verify/plan.md", "cmux-next-ios/FlowSuite/flows.json", "cmux-next-ios/PLAN.md",
-                     "cmux-next-ios/scripts/review.sh", "cmux-next-ios/backend/src/link-relay.ts",
-                     ".github/workflows/ios-internal-nightly.yml", "scripts/ci/ios_internal_builder.py"):
-            self.assertFalse(ib.ships(path, SHIPPED), path)
-
-    def test_the_no_change_build_range_ships_nothing(self):
-        self.assertEqual(ib.shipped_changes(NO_APP_CHANGE_RANGE, SHIPPED), [])
-
-    def test_swift_packages_walk_project_yml_and_package_swift(self):
-        files = {
-            "cmux-next-ios/project.yml": "packages:\n  CmuxMobileKit:\n    path: CmuxMobileKit\n"
-                                         "  CmuxConversation:\n    path: ../Packages/iOS/CmuxConversation\n"
-                                         "    path: App/Info.plist\n",
-            "cmux-next-ios/CmuxMobileKit/Package.swift": PACKAGE_SWIFT,
-            "Packages/iOS/CmuxConversation/Package.swift": 'x\n.package(path: "../../Shared/CmuxTheme")\n',
-            "Packages/Shared/CmuxTheme/Package.swift": "",
-            "Packages/iOS/CmuxTabsKit/Package.swift": "",
-            "Packages/Shared/CmuxGhosttyKit/Package.swift": "",
-            "vendor/stack-auth-swift-sdk-prerelease/Package.swift": "",
-        }
-        self.assertEqual(ib.swift_packages(files.get), [
-            "Packages/Shared/CmuxGhosttyKit/", "Packages/Shared/CmuxTheme/", "Packages/iOS/CmuxConversation/",
-            "Packages/iOS/CmuxTabsKit/", "cmux-next-ios/CmuxMobileKit/", "vendor/stack-auth-swift-sdk-prerelease/"])
-
-    def test_plugin_inputs_are_repo_relative(self):
-        plugin = 'let repo = root.appending("../../../")\nlet kinds = repo.appending("webviews/src/ui/k.json")\n'
-        self.assertEqual(ib.plugin_inputs("Packages/Shared/CmuxDeviceHub", {"P.swift": plugin}),
-                         ["webviews/src/ui/k.json"])
-
-
-class RustReleaseCodeTests(unittest.TestCase):
-    def test_moving_inline_tests_to_a_sibling_changes_no_release_code(self):
-        self.assertTrue(ib.only_tests_moved(MOVED_TESTS_BEFORE, MOVED_TESTS_AFTER))
-
-    def test_a_code_change_beside_the_move_is_a_change(self):
-        after = MOVED_TESTS_AFTER.replace("text.replace('\\r', \"\")", "text.replace('\\n', \"\")")
-        self.assertNotEqual(after, MOVED_TESTS_AFTER)
-        self.assertFalse(ib.only_tests_moved(MOVED_TESTS_BEFORE, after))
-
-    def test_a_new_or_deleted_file_is_a_change(self):
-        self.assertFalse(ib.only_tests_moved(None, MOVED_TESTS_AFTER))
-        self.assertFalse(ib.only_tests_moved(MOVED_TESTS_BEFORE, None))
-
-    def test_only_a_module_closed_at_its_own_indentation_is_stripped(self):
-        unclosed = "#[cfg(test)]\nmod tests {\n    fn a() {}\n    }\npub fn real() {}\n"
-        self.assertIn("pub fn real", ib.without_test_modules(unclosed))
-
-    def test_unit_test_siblings_never_ship(self):
-        for path in ("cmux-tui/crates/cmux-rd-proto/src/rd_doc_tests.rs", "cmux-next-ios/rust/crates/x/src/tests.rs"):
-            self.assertFalse(ib.ships(path, ("cmux-tui/", "cmux-next-ios/rust/crates/x/")), path)
-
-
-class ShippedPrefixesRepoTests(unittest.TestCase):
-    """shipped_prefixes() on a real git history: a crate the FFI links ships, a crate beside it does not."""
-
-    def setUp(self):
-        if ib._ffi_key_module().tomllib is None:
-            self.skipTest("needs Python 3.11+ (tomllib)")
-        self.tmp = __import__("tempfile").TemporaryDirectory()
-        self.repo = self.tmp.name
-        self.git = lambda *a: subprocess.run(["git", "-C", self.repo, *a], check=True, capture_output=True,
-                                             text=True).stdout.strip()
-        git_fixture_env.init_repo(self.repo)
-        self.git("config", "user.email", "t@example.com")
-        self.git("config", "user.name", "t")
-        files = {
-            "cmux-next-ios/project.yml": "packages:\n  CmuxMobileKit:\n    path: CmuxMobileKit\n",
-            "cmux-next-ios/CmuxMobileKit/Package.swift": '.package(path: "../../Packages/iOS/CmuxTabsKit"),\n',
-            "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift": "",
-            "Packages/iOS/CmuxTabsKit/Package.swift": "",
-            "cmux-next-ios/rust/Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n[workspace.dependencies]\n'
-                                             'cmux-wg = { path = "../../cmux-tui/crates/cmux-wg" }\n',
-            "cmux-next-ios/rust/Cargo.lock": "",
-            "cmux-next-ios/rust/scripts/build-xcframework.sh": "",
-            "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml":
-                '[package]\nname = "f"\n[dependencies]\ncmux-wg.workspace = true\n',
-            "cmux-next-ios/rust/crates/cmux-mobile-host/Cargo.toml": '[package]\nname = "h"\n',
-            "cmux-tui/Cargo.toml": "[workspace]\n",
-            "cmux-tui/rust-toolchain.toml": "",
-            "cmux-tui/crates/cmux-wg/Cargo.toml": '[package]\nname = "cmux-wg"\n',
-            "cmux-tui/crates/acpmux/Cargo.toml": '[package]\nname = "acpmux"\n',
-        }
-        for path, text in files.items():
-            Path(self.repo, path).parent.mkdir(parents=True, exist_ok=True)
-            Path(self.repo, path).write_text(text)
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", "init")
-        self.head = self.git("rev-parse", "HEAD")
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def test_the_ffi_closure_ships_and_its_neighbours_do_not(self):
-        prefixes = ib.shipped_prefixes(self.repo, self.head)
-        self.assertIn("Packages/iOS/CmuxTabsKit/", prefixes)
-        for path in ("cmux-tui/crates/cmux-wg/src/lib.rs", "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/lib.rs",
-                     "cmux-next-ios/rust/Cargo.lock", "Packages/iOS/CmuxTabsKit/Sources/A.swift"):
-            self.assertTrue(ib.ships(path, prefixes), path)
-        for path in ("cmux-tui/crates/acpmux/src/peer.rs", "cmux-next-ios/rust/crates/cmux-mobile-host/src/a.rs",
-                     "Packages/macOS/CmuxNext/Sources/A.swift"):
-            self.assertFalse(ib.ships(path, prefixes), path)
-
-    def test_release_changes_drop_a_test_move_in_a_linked_crate(self):
-        lib = "cmux-tui/crates/cmux-wg/src/lib.rs"
-        Path(self.repo, lib).parent.mkdir(parents=True, exist_ok=True)
-        Path(self.repo, lib).write_text(MOVED_TESTS_BEFORE)
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", "inline tests")
-        base = self.git("rev-parse", "HEAD")
-        Path(self.repo, lib).write_text(MOVED_TESTS_AFTER)
-        Path(self.repo, "cmux-tui/crates/cmux-wg/src/paste_tests.rs").write_text("use super::*;\n")
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", "move tests (no code change)")
-        head = self.git("rev-parse", "HEAD")
-        prefixes = ib.shipped_prefixes(self.repo, head)
-        changed = ib.changed_files(self.repo, base, head)
-        self.assertEqual(ib.shipped_changes(ib.release_changes(self.repo, base, head, changed, prefixes), prefixes), [])
-        Path(self.repo, lib).write_text(MOVED_TESTS_AFTER.replace("pub fn paste", "pub fn paste_all"))
-        self.git("commit", "-q", "-am", "rename")
-        renamed = self.git("rev-parse", "HEAD")
-        changed = ib.changed_files(self.repo, base, renamed)
-        self.assertEqual(ib.shipped_changes(ib.release_changes(self.repo, base, renamed, changed, prefixes), prefixes),
-                         [lib])
-
-    def test_an_unreadable_rust_closure_counts_every_crate(self):
-        Path(self.repo, "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml").write_text("not [toml")
-        self.git("commit", "-q", "-am", "broken manifest")
-        with contextlib.redirect_stderr(io.StringIO()):
-            prefixes = ib.shipped_prefixes(self.repo, self.git("rev-parse", "HEAD"))
-        self.assertTrue(ib.ships("cmux-tui/crates/acpmux/src/peer.rs", prefixes))
+    def test_mac_only_changes_are_not(self):
+        prefixes = ib.relevant_prefixes(PACKAGE_SWIFT)
+        self.assertFalse(ib.touches_ios(["Sources/App/AppDelegate.swift", "cmux-tui/src/cli.rs",
+                                         "Packages/macOS/CmuxSettings/x.swift", "ios/cmux/Old.swift"], prefixes))
 
 
 class PlanTests(unittest.TestCase):
     def plan(self, **kw):
         args = dict(head=C, runs=[run(A)], changed=["cmux-next-ios/App/A.swift"], has_cmux_next_ios=True, now=NOW,
-                    prefixes=SHIPPED)
+                    prefixes=ib.relevant_prefixes(PACKAGE_SWIFT))
         args.update(kw)
         return ib.plan(**args)
 
@@ -339,19 +156,10 @@ class PlanTests(unittest.TestCase):
         decision = self.plan(changed=["Sources/App/AppDelegate.swift"], runs=[run(A, minutes_ago=60)])
         self.assertFalse(decision.build)
 
-    def test_no_upload_without_an_app_change_however_old_the_last_one(self):
-        """Build 20261130213252 (9ed01ae57b09) uploaded with nothing new in the app; a 12 h fallback also uploaded
-        any change at all. Neither ships now."""
-        for minutes_ago in (60, 12 * 60 + 1, 3 * 24 * 60):
-            decision = self.plan(changed=NO_APP_CHANGE_RANGE, runs=[run(A, minutes_ago=minutes_ago)], prefixes=SHIPPED)
-            self.assertFalse(decision.build, decision.reason)
-            self.assertIn("nothing that ships in the app changed", decision.reason)
-
-    def test_an_app_change_builds_and_names_the_file(self):
-        decision = self.plan(changed=[*NO_APP_CHANGE_RANGE, "cmux-next-ios/rust/crates/cmux-mobile-link/src/link.rs"],
-                             prefixes=SHIPPED)
+    def test_periodic_fallback_ships_any_change_after_twelve_hours(self):
+        decision = self.plan(changed=["Sources/App/AppDelegate.swift"], runs=[run(A, minutes_ago=12 * 60 + 1)])
         self.assertTrue(decision.build, decision.reason)
-        self.assertIn("cmux-mobile-link/src/link.rs", decision.reason)
+        self.assertIn("fallback", decision.reason)
 
     def test_unknown_diff_fails_open(self):
         decision = self.plan(changed=None)

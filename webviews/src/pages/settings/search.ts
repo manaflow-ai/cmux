@@ -7,7 +7,6 @@ import { valueText } from "./format";
 import type { DevicesJoinState } from "./ops";
 import type { SchemaRow } from "./schema";
 import { providerCatalog, providerName } from "./providerCatalog";
-import { PHASE1_SUMMARIES, PHASE1_TITLES } from "./phase1Overhaul";
 import { english, locale, t, text } from "./strings";
 
 export function queryTerms(query: string): string[] {
@@ -35,10 +34,8 @@ function staticSearchableText(row: SchemaRow): StaticSearchText {
     text: [
       text(row.title),
       row.title.text,
-      PHASE1_TITLES[row.key] ?? "",
       text(row.summary),
       row.summary?.text ?? "",
-      PHASE1_SUMMARIES[row.key] ?? "",
       // The long help is never shown on the page, but a search still finds a row by its words.
       text(row.help),
       row.help?.text ?? "",

@@ -6,7 +6,6 @@
 //! a request.
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 /// The workspaces of the tree JSON.
 pub(super) fn workspaces(wire: &Wire) -> Vec<Value> {

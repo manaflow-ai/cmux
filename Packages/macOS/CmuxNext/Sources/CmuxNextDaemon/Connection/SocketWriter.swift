@@ -36,7 +36,7 @@ final class SocketWriter: Sendable {
         self.fd = fd
         self.limit = limit
         self.onProgress = onProgress
-        self.queue = DispatchQueue(label: label, qos: .userInteractive)
+        self.queue = DispatchQueue(label: label)
         // A write to a closed peer must fail with EPIPE, not raise SIGPIPE
         // (whose default action ends the process), whatever the caller set.
         // The option fails (EINVAL) once the peer is gone, so writes also

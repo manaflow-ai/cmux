@@ -28,7 +28,7 @@ pub const SESSION_UNAVAILABLE_CODE: &str = "session-unavailable";
 /// the drop. [`WorkspaceClient::set_snapshot_resume`] overrides it per client.
 pub const SNAPSHOT_RESUME_ENV: &str = "CMUX_REMOTE_SNAPSHOT_RESUME";
 
-pub(crate) fn snapshot_resume_from_env() -> bool {
+fn snapshot_resume_from_env() -> bool {
     std::env::var(SNAPSHOT_RESUME_ENV)
         .is_ok_and(|value| matches!(value.trim(), "1" | "on" | "true"))
 }

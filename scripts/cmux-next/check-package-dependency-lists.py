@@ -78,7 +78,7 @@ IMPORT_BASELINE = frozenset((
     "CmuxNextPaletteTests: CmuxNextDesign",
 ) + tuple(f"CmuxNextAppTests: {module}" for module in (
     "CmuxNextAccounts", "CmuxNextAgentActivity", "CmuxNextBookmarks",
-    "CmuxNextBrowser", "CmuxNextCodeRouter", "CmuxNextControl", "CmuxNextDesignTokens",
+    "CmuxNextBrowser", "CmuxNextCloud", "CmuxNextCodeRouter", "CmuxNextControl", "CmuxNextDesignTokens",
     "CmuxNextDevices", "CmuxNextErrorJournal", "CmuxNextHostPressure", "CmuxNextIcons",
     "CmuxNextPages", "CmuxNextPopups", "CmuxNextRemoteBrowser", "CmuxNextRemoteLocalhost", "CmuxNextRemoteView",
     "CmuxNextResources", "CmuxNextSettingsWindow",

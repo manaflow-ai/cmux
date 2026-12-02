@@ -36,5 +36,7 @@ export const startedLineCrowd = defineExperiment({
   defaultArm: "faces",
 });
 
+export type StartedLineCrowd = keyof typeof startedLineCrowd.arms;
+
 /// From how many subagents the crowd arms apply; fewer read as "A and B started working".
 export const STARTED_CROWD_FROM = 3;

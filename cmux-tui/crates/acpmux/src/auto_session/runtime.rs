@@ -22,7 +22,6 @@
 //! - [`chats`]: what the loop keeps of each chat, and the chat's record and row kept in step.
 //! - [`clock`]: the wall clock, injected.
 //! - [`projection`]: the Cloud's events of a chat held elsewhere, read only, for the pane.
-//! - [`live`]: a chat's folder synced both ways, live, while a Cloud machine holds it.
 //!
 //! Order within a chat. A stop, a continue and a kill of the process tree run before the next
 //! effect. The leftover patch, an import, the inbox and the assignment's ack run one at a time
@@ -36,7 +35,6 @@ pub mod clock;
 mod effects;
 mod give;
 mod inbox;
-pub mod live;
 mod moves;
 pub(crate) mod projection;
 mod register;
@@ -74,14 +72,11 @@ pub struct HolderOptions {
     /// Whether a new chat starts with Auto on (the setting `cloud.autoCloud`), asked when a chat
     /// is made. None: never.
     pub new_chats: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
-    /// Starts and stops a chat's live folder sync while a Cloud machine holds it (`live.rs`).
-    /// None: never synced (a Cloud machine, and tests that do not watch it).
-    pub live: Option<Arc<dyn live::LiveSync>>,
 }
 
 impl Default for HolderOptions {
     fn default() -> HolderOptions {
-        HolderOptions { clock: Arc::new(SystemClock), network: None, new_chats: None, live: None }
+        HolderOptions { clock: Arc::new(SystemClock), network: None, new_chats: None }
     }
 }
 

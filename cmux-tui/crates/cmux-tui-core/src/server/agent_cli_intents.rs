@@ -7,7 +7,6 @@ use std::sync::Arc;
 use super::{MessageWriter, Response, apps, origin_gate, responses::send_response};
 use crate::mux::Mux;
 use crate::resource::{MachinePublicId, SessionPublicId};
-use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::workspace_registry::agent_cli_intents::AgentCLIIntent;
 
 pub(super) const CAPABILITY: &str = "agent-cli-intents-v1";

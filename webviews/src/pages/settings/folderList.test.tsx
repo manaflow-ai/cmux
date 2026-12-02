@@ -6,14 +6,10 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, settle, rowElement } = await import("./testing");
-const { SettingRow } = await import("./components/SettingRow");
-const { rowsByKey } = await import("./schema");
+const { renderPage, settle, rowElement } = await import("./testing");
 
 test("a folder list adds through the host picker, reorders and removes", async () => {
-  const page = await renderCard(<SettingRow row={rowsByKey.get("picker.pinned")!} />, {
-    mock: { values: { "picker.pinned": ["/a", "~/b"] } },
-  });
+  const page = await renderPage({ path: "/settings/general", mock: { values: { "picker.pinned": ["/a", "~/b"] } } });
   const row = () => rowElement(page.container, "picker.pinned");
   expect([...row().querySelectorAll("[data-folder]")].map((item) => item.getAttribute("data-folder"))).toEqual([
     "/a",

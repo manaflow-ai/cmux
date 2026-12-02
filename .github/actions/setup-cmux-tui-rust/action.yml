@@ -27,17 +27,12 @@ runs:
     # rustup-init print "error: cannot install while Rust is installed" before
     # it goes on under -y; that line read as a failure in triage, so the PATH
     # check is skipped (rustup's own switch for adopting a distro Rust).
-    #
-    # ~/.cargo/bin goes in front of the zig an earlier step installed (setup-zig
-    # for ghostty-next), so keep-job-zig-first.sh puts that zig back in front.
     - name: Ensure rustup is available
       shell: bash
       env:
         RUSTUP_INIT_SKIP_PATH_CHECK: "yes"
-        KEEP_JOB_ZIG_FIRST: ${{ github.action_path }}/../../../scripts/ci/keep-job-zig-first.sh
       run: |
         set -euo pipefail
-        job_zig="$(command -v zig || true)"
         # GITHUB_PATH goes in front of everything, so writing ~/.cargo/bin there when PATH
         # already has it moves it ahead of tools set up earlier in the job: cmux10s keeps a
         # zig 0.16 in ~/.cargo/bin, which then hid setup-zig's 0.17 (run 44982697930).
@@ -52,7 +47,6 @@ runs:
         fi
         if [[ "$cargo_bin_on_path" != true ]]; then
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          bash "$KEEP_JOB_ZIG_FIRST" "$job_zig" >/dev/null
         fi
         "$HOME/.cargo/bin/rustup" --version || rustup --version
     - name: Install pinned Rust toolchain
@@ -77,7 +71,6 @@ runs:
         import re
         import shutil
         import subprocess
-        import time
 
         contents = pathlib.Path(os.environ["TOOLCHAIN_FILE"]).read_text(encoding="utf-8")
 
@@ -114,25 +107,11 @@ runs:
         except (ImportError, OSError) as error:
             print(f"::warning::installing the pinned Rust toolchain without a lock: {error}")
 
-        # A download that fails on a short network outage is retried with backoff
-        # before the install counts as failed. Run 46580221953 (2026-12-01) read
-        # static.rust-lang.org's channel manifest twice inside 30 s, once timed out
-        # and once with "Temporary failure in name resolution", and failed the job;
-        # the next two runs of the same workflow passed with no change.
-        install_waits = (10, 30, 60)
-
         def install():
             command = ["rustup", "toolchain", "install", channel, "--profile", profile]
             for component in components:
                 command.extend(["--component", component])
-            for wait in install_waits + (None,):
-                if subprocess.run(command, check=False).returncode == 0:
-                    return True
-                if wait is None:
-                    return False
-                print(f"::warning::rustup toolchain install {channel} failed; retrying in {wait} s")
-                time.sleep(wait)
-            return False
+            return subprocess.run(command, check=False).returncode == 0
 
         def tool_path(tool):
             result = subprocess.run(

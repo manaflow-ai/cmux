@@ -88,10 +88,7 @@ impl AppError {
         Self::new(
             Code::NoSession,
             "no_session",
-            format!(
-                "no session matches {key:?}; run `{program} ls` or `{program} ensure {key}`; {}",
-                crate::hub::no_session::register_hint(program, "its machine", bare_name(key))
-            ),
+            format!("no session matches {key:?}; run `{program} ls` or `{program} ensure {key}`"),
         )
     }
     /// [`Self::no_session`] for a daemon refusal of `key`, with the names the daemon said
@@ -112,20 +109,13 @@ impl AppError {
             let chat = data
                 .and_then(|d| d.get("unregisteredChat")?.get("text")?.as_str())
                 .filter(|t| !t.is_empty());
-            let mut tail = if let Some(chat) = chat {
+            let tail = if let Some(chat) = chat {
                 chat.to_owned()
             } else if candidates.is_empty() {
                 format!("run `{} ls` for its sessions", crate::cli::entry::program())
             } else {
                 format!("did you mean: {}", candidates.join(", "))
             };
-            // A daemon that says a chat may register the name (`registerHint`): the same line,
-            // with this CLI's own spelling.
-            if chat.is_none() && field("registerHint").is_some() {
-                let program = crate::cli::entry::program();
-                let hint = crate::hub::no_session::register_hint(program, host, name);
-                tail.push_str(&format!("; {hint}"));
-            }
             return Self::new(
                 Code::NoSession,
                 "no_session",
@@ -149,14 +139,9 @@ impl AppError {
             Code::NoSession,
             "no_session",
             format!(
-                "no session matches {key:?}; close matches: {}; use one of those names, or run `{} ls`; {}",
+                "no session matches {key:?}; close matches: {}; use one of those names, or run `{} ls`",
                 crate::session_name::candidate_list(&candidates),
-                crate::cli::entry::program(),
-                crate::hub::no_session::register_hint(
-                    crate::cli::entry::program(),
-                    "its machine",
-                    bare_name(key)
-                )
+                crate::cli::entry::program()
             ),
         )
         .with_data(serde_json::json!({"candidates": candidates}))
@@ -382,13 +367,6 @@ pub fn exit_with(e: &anyhow::Error, json_out: bool) -> ! {
         }
     }
     std::process::exit(app.exit_status());
-}
-
-/// `key`'s name without its machine: `desktop-zoe` of `build-mac/desktop-zoe`.
-fn bare_name(key: &str) -> &str {
-    Some(key.rsplit_once('/').map_or(key, |(_, name)| name).trim())
-        .filter(|name| !name.is_empty())
-        .unwrap_or("NAME")
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

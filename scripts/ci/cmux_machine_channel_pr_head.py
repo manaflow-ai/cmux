@@ -45,17 +45,11 @@ def log(msg: str) -> None:
     print(f"pr-head: {msg}", file=sys.stderr)
 
 
-def rate_limited(code: int, body: str) -> bool:
-    """A refusal another token's budget can answer: a 429, or a 403 naming a rate limit (not a permission)."""
-    return code == 429 or (code == 403 and "rate limit" in body.lower())
-
-
-def github_api(repo: str, token: str, fallback: str = "") -> Api:
-    """GET on TOKEN; on a rate-limit refusal, once more on FALLBACK when one is given (QUOTA_FALLBACK)."""
-    def once(path: str, tok: str) -> object:
+def github_api(repo: str, token: str) -> Api:
+    def get(path: str) -> object:
         req = urllib.request.Request(
             f"https://api.github.com/repos/{repo}/{path}",
-            headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
         )
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
@@ -64,16 +58,6 @@ def github_api(repo: str, token: str, fallback: str = "") -> Api:
             # The refusal's own words: a spent quota and a missing permission are both a 403.
             body = exc.read(300).decode("utf-8", "replace").replace("\n", " ")
             raise RuntimeError(f"{path}: HTTP {exc.code}: {body}") from exc
-
-    def get(path: str) -> object:
-        try:
-            return once(path, token)
-        except RuntimeError as exc:
-            cause = exc.__cause__
-            if not (fallback and isinstance(cause, urllib.error.HTTPError) and rate_limited(cause.code, str(exc))):
-                raise
-            log(f"{path}: the App token is rate-limited; asking once on the run token")
-            return once(path, fallback)
 
     return get
 

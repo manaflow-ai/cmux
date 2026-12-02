@@ -43,13 +43,14 @@ test("off (the default): no chip on any row or sidebar entry", async () => {
   }
 });
 
-test("on: experimental rows get a Beta chip, non-experimental rows and sidebar entries do not", async () => {
+test("on: experimental rows and the Experimental sidebar entry get a Beta chip, other rows do not", async () => {
   const labs = await renderPage({ path: "/settings/experimental", mock: { values: { [BETA_CHIPS_KEY]: true } } });
   expect(chipOf(labs.container, "appearance.experimentalControls")?.textContent).toBe("Beta");
   expect(chipOf(labs.container, BETA_CHIPS_KEY)).not.toBeNull();
   expect(chipOf(labs.container, "labs.previewFeatures")).not.toBeNull();
+  expect(sidebarChip(labs.container, "experimental")?.textContent).toBe("Beta");
   expect(sidebarChip(labs.container, "general")).toBeNull();
-  expect(labs.container.querySelectorAll("[data-section-link] [data-beta-chip]").length).toBe(0);
+  expect(labs.container.querySelectorAll("[data-section-link] [data-beta-chip]").length).toBe(1);
   labs.unmount();
 
   const general = await renderPage({ path: "/settings/updates", mock: { values: { [BETA_CHIPS_KEY]: true } } });

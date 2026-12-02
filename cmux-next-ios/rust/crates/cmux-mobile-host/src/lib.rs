@@ -75,6 +75,5 @@ pub mod try_pr;
 pub mod viewport_link;
 pub mod viewport_sync;
 
-mod daemon_trace;
 mod side_completion;
 mod workspace_cache;

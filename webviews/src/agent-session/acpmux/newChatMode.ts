@@ -8,12 +8,7 @@
 // either split, the palette or the CLI, all of which open a page (often a warm spare one that loaded
 // before the pick). So the pick lives in this origin's localStorage, which every agent page shares, and
 // a page already open hears a pick made on another one (the `storage` event) as well as its own.
-// That storage ends with the launch (agent pages run in an in-memory profile), so each pick also goes
-// to the app (`newTab.remember` `newChatMode`, AgentPaneLastPicks `newChatModes`), whose copy seeds
-// the page again after a relaunch or an update (`seedNewChatModes`).
 import { useSyncExternalStore } from "react";
-
-import { postNative } from "./native";
 
 export type NewChatModeBucket = "cloud" | "local";
 
@@ -72,22 +67,9 @@ export function newChatModeFor(bucket: NewChatModeBucket, harness: string | unde
   return parse(readRaw())[bucket]?.[harness];
 }
 
-/// Tells the app about a pick (or a forget), so it outlives the page's storage.
-function postToApp(bucket: NewChatModeBucket, harness: string, mode: string, forget = false): void {
-  const params = { newChatMode: { bucket, harness, mode, ...(forget ? { forget: true } : {}) } };
-  try {
-    const direct = globalThis.window?.cmuxAcpmuxActions?.["newTab.remember"];
-    void Promise.resolve(direct ? direct(params) : postNative("newTab.remember", params)).catch(() => undefined);
-  } catch {
-    // No bridge (a test page): this page still keeps it.
-  }
-}
-
 /// Remembers `modeId` as `bucket`'s last pick for `harness`: the mode the next new chat there starts in.
 export function rememberNewChatMode(bucket: NewChatModeBucket, harness: string | undefined, modeId: string): void {
   if (!harness || !modeId || harness.length > 128 || modeId.length > 128) return;
-  // Also when this page already holds it: the app's copy may not (a pick from before it kept one).
-  postToApp(bucket, harness, modeId);
   const stored = parse(readRaw());
   const kept = { ...stored[bucket] };
   if (kept[harness] === modeId) return;
@@ -108,39 +90,11 @@ export function rememberNewChatMode(bucket: NewChatModeBucket, harness: string |
 /// Drops `bucket`'s pick for `harness` (a start the agent refused it for), so new chats stop asking for it.
 export function forgetNewChatMode(bucket: NewChatModeBucket, harness: string | undefined, modeId: string): void {
   if (!harness) return;
-  postToApp(bucket, harness, modeId, true);
   const stored = parse(readRaw());
   if (stored[bucket]?.[harness] !== modeId) return;
   const kept = { ...stored[bucket] };
   delete kept[harness];
   const next: Stored = { ...stored, [bucket]: kept };
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(next));
-    fallback = undefined;
-  } catch {
-    fallback = next;
-  }
-  emit();
-}
-
-/// The app's copy (`lastPicks.newChatModes` in the New Tab context, `newChatModes` in a chat page's
-/// `newTab.cloudPick` reply) seeds this page: a pick this launch's pages made wins for its agent.
-export function seedNewChatModes(value: unknown): void {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return;
-  const app = value as Record<string, unknown>;
-  const stored = parse(readRaw());
-  const next: Stored = { ...stored };
-  let changed = false;
-  for (const bucket of ["cloud", "local"] as const) {
-    const kept = bucketOf(app[bucket]);
-    if (!kept) continue;
-    const merged = { ...kept, ...stored[bucket] };
-    if (Object.keys(merged).some((harness) => merged[harness] !== stored[bucket]?.[harness])) {
-      next[bucket] = merged;
-      changed = true;
-    }
-  }
-  if (!changed) return;
   try {
     globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(next));
     fallback = undefined;

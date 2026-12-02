@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, useContext } from "react";
 import { useChatDisplay } from "../chatDisplay";
-import { useKept } from "./keptValue";
 import { PanelToggle } from "../header/PanelToggle";
 import { useHeaderState } from "../header/headerState";
 import { useT } from "../i18n";
@@ -282,7 +281,7 @@ export function useSessionInfo({
       next.delete(heldKey);
       return next;
     });
-  }, [heldKey, setHeldChats]);
+  }, [heldKey]);
   // The row lists the panel reads, and its other props, stay the same value while they hold the same
   // things, so the memoized panel (SessionInfoPresence) renders on change, not every pane render
   // (bench/delta-renders.bench.ts).
@@ -586,19 +585,17 @@ function useSessionInfoLists({
   const working = snapshot.isWorking;
   const any = rows.length > 0;
   const galleryRows = useRef({ rows, chat, any, gallery, listing, working, outputFiles, toolCalls });
-  // Read and written through useKept (keptValue.ts): a ref read during render keeps this hook out of
-  // the React Compiler.
-  const sectionRows = useKept(galleryRows, (last) =>
-    last.chat !== chat ||
-    last.any !== any ||
-    last.gallery !== gallery ||
-    last.listing !== listing ||
-    last.working !== working ||
-    last.outputFiles !== outputFiles ||
-    last.toolCalls !== toolCalls
-      ? { rows, chat, any, gallery, listing, working, outputFiles, toolCalls }
-      : last,
-  ).rows;
+  if (
+    galleryRows.current.chat !== chat ||
+    galleryRows.current.any !== any ||
+    galleryRows.current.gallery !== gallery ||
+    galleryRows.current.listing !== listing ||
+    galleryRows.current.working !== working ||
+    galleryRows.current.outputFiles !== outputFiles ||
+    galleryRows.current.toolCalls !== toolCalls
+  )
+    galleryRows.current = { rows, chat, any, gallery, listing, working, outputFiles, toolCalls };
+  const sectionRows = galleryRows.current.rows;
   const rowCount = rows.length;
   const lists = useMemo<SessionInfoLists>(
     () => ({
@@ -633,7 +630,8 @@ function useSessionInfoLists({
     ],
   );
   const held = useRef(lists);
-  return useKept(held, (last) => (drawn ? lists : last));
+  if (drawn) held.current = lists;
+  return held.current;
 }
 
 /// The snapshot the panel reads: `rows` replaced by the sections' rows (useSessionInfoLists), and
@@ -641,12 +639,11 @@ function useSessionInfoLists({
 /// objects (direct.ts), so a command-output update changing only rows hands the same snapshot.
 function usePanelSnapshot(snapshot: AcpmuxSnapshot, rows: readonly AcpmuxRow[]): AcpmuxSnapshot {
   const held = useRef<{ source: AcpmuxSnapshot; value: AcpmuxSnapshot } | undefined>(undefined);
-  // Read and written through useKept (keptValue.ts), as useSessionInfoLists's.
-  return useKept(held, (before) =>
-    before && before.value.rows === rows && sameButRows(before.source, snapshot)
-      ? before
-      : { source: snapshot, value: rows === snapshot.rows ? snapshot : { ...snapshot, rows: rows as AcpmuxRow[] } },
-  )!.value;
+  const before = held.current;
+  if (before && before.value.rows === rows && sameButRows(before.source, snapshot)) return before.value;
+  const value = rows === snapshot.rows ? snapshot : { ...snapshot, rows: rows as AcpmuxRow[] };
+  held.current = { source: snapshot, value };
+  return value;
 }
 
 /// Every own field of the two snapshots is the same object, except `rows`.

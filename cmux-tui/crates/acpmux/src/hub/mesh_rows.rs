@@ -12,16 +12,10 @@ impl Hub {
         self.stopping.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// The sessions here a heartbeat lists to a hub that names no bound: [`Self::mesh_rows_up_to`]
-    /// [`MAX_HEARTBEAT_SESSIONS`].
+    /// The sessions here a heartbeat lists: every one but a closed one, at most
+    /// [`MAX_HEARTBEAT_SESSIONS`], working ones first, then the most recently changed. Read under
+    /// each one's meta lock (no clone of a meta).
     pub async fn mesh_rows(&self) -> Vec<SessionRow> {
-        self.mesh_rows_up_to(MAX_HEARTBEAT_SESSIONS).await
-    }
-
-    /// The sessions here a heartbeat lists: every one but a closed one, at most `limit` (the
-    /// hub's bound, `mesh::heartbeat_session_limit`), working ones first, then the most recently
-    /// changed. Read under each one's meta lock (no clone of a meta).
-    pub async fn mesh_rows_up_to(&self, limit: usize) -> Vec<SessionRow> {
         let team_enabled =
             self.config.read().await.mesh_relay.as_ref().is_some_and(|relay| relay.team_messaging);
         let sessions: Vec<Arc<Session>> = self
@@ -36,20 +30,9 @@ impl Hub {
             SessionStatus::Ready => 1,
             _ => 2,
         };
-        let now = crate::store::now_ms();
         let mut rows: Vec<(u8, u64, SessionRow)> = sessions
             .iter()
             .filter_map(|s| {
-                // Read before the meta lock: no lock is held across both.
-                let (call_started_at, call_bound_ms) = crate::mesh::heartbeat_call(
-                    s.turn
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .as_ref()
-                        .and_then(|t| t.doing.wchan_row())
-                        .as_ref(),
-                    now,
-                );
                 let m = s.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 (m.status != SessionStatus::Closed).then(|| {
                     let stuck_reason = mesh_failure_reason(&m);
@@ -98,8 +81,6 @@ impl Hub {
                         roles: crate::mesh::heartbeat_roles(&m.roles),
                         tags: crate::mesh::heartbeat_tags(&super::session::live_tags(&m)),
                         updated_at: (m.updated_at > 0).then_some(m.updated_at),
-                        call_started_at,
-                        call_bound_ms,
                     };
                     (rank(m.status), m.updated_at, row)
                 })
@@ -113,7 +94,7 @@ impl Hub {
         rows.into_iter()
             .map(|(_, _, row)| row)
             .filter(|row| seen.insert(row.name.clone()))
-            .take(limit)
+            .take(MAX_HEARTBEAT_SESSIONS)
             .collect()
     }
 

@@ -1,6 +1,5 @@
 use super::*;
 use crate::SurfaceOptions;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn temp_root(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!(

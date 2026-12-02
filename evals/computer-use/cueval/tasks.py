@@ -219,39 +219,6 @@ class AlertSampler(threading.Thread):
         return list(self.seen.values())
 
 
-class FrontSampler(threading.Thread):
-    """Every change of the frontmost app (any app, not only system alerts) while a person-present trial runs.
-
-    background-person-typing t0 has failed three nightlies running, each the run's first trial, with no foreground
-    call and the Computer Use results reporting focus kept: on a4a8e83e the person lost focus twice outside every
-    call and neither the alert lists nor the call results named the app. This timeline does, so the next cause is
-    read, not guessed (prewarm and the person's settle each fixed a guess)."""
-
-    def __init__(self, interval: float = 0.25):
-        super().__init__(daemon=True)
-        self.interval = interval
-        self.changes: list[dict] = []
-        self._halt = threading.Event()
-        self._t0 = time.monotonic()
-
-    def run(self):
-        last = None
-        while not self._halt.is_set():
-            try:
-                app = penv.mac_frontmost()
-            except Exception:  # noqa: BLE001: a failed read is one missed sample
-                app = None
-            if app and app != last:
-                self.changes.append({"at_s": round(time.monotonic() - self._t0, 2), "app": app})
-                last = app
-            self._halt.wait(self.interval)
-
-    def stop(self) -> list[dict]:
-        self._halt.set()
-        self.join(timeout=5)
-        return self.changes
-
-
 class TaskEnv:
     """One trial's environment: work dir, fixtures, apps, snapshots, pointer sampler."""
 
@@ -267,8 +234,6 @@ class TaskEnv:
         self.snapshots: dict[str, str] = {}
         self.sampler: PointerSampler | None = None
         self.alert_sampler: AlertSampler | None = None
-        self.front_sampler: FrontSampler | None = None
-        self.front_apps: list[dict] | None = None
         self.pointer: dict = {}
 
     def render(self, value: Any) -> Any:
@@ -386,8 +351,6 @@ class TaskEnv:
             if self.task.get("person_present") and penv.platform_name() == "macos":
                 self.alert_sampler = AlertSampler()
                 self.alert_sampler.start()
-                self.front_sampler = FrontSampler()
-                self.front_sampler.start()
 
     def _wait_system_alerts(self) -> list[dict]:
         """A macOS system alert (com.apple.UserNotificationCenter and kin) up before the person is armed takes
@@ -466,9 +429,6 @@ class TaskEnv:
             self.alert_sampler = None
             if during:
                 self.system_alerts["during"] = during
-        if self.front_sampler:
-            self.front_apps = self.front_sampler.stop()
-            self.front_sampler = None
 
     def teardown(self) -> None:
         self.stop_sampling()
@@ -500,9 +460,6 @@ class TaskEnv:
         bg = self._background(tr) if self.task.get("person_present") else None
         if bg and not bg["ok"] and not self.fake and penv.platform_name() == "macos":
             self.system_alerts["at_check"] = penv.mac_system_alerts()  # one still up names what stole focus
-            if self.front_apps:
-                print("  front apps during trial: " + ", ".join(f"{c['at_s']}s {c['app']}" for c in self.front_apps),
-                      flush=True)
         return {
             "success": success,
             "checks": results,
@@ -595,9 +552,7 @@ class TaskEnv:
         ok = not leaked and lost == 0 and has_focus and (drift in (None, 0)) and not foreground
         return {"ok": ok, "keys_leaked": len(leaked), "focus_lost": lost, "person_has_focus": has_focus,
                 "pointer_drift": drift, "pointer_readable": bool(self.pointer.get("readable")),
-                "foreground_calls": foreground,
-                # the frontmost app over the agent's run, from the person's arming (first entry) on
-                **({"front_apps": self.front_apps} if self.front_apps is not None else {})}
+                "foreground_calls": foreground}
 
 
 def _base_name(name: str) -> str:

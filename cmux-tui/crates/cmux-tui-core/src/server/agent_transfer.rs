@@ -101,11 +101,6 @@ use crate::agent_transfer_state::{
 };
 use crate::mux::Mux;
 use crate::resource::TabPublicId;
-use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
-use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
-use crate::server::agent_transfer::askable::MuxAskableExt;
-use crate::server::agent_transfer::landed::MuxLandedExt;
-use crate::server::native_owner::MuxNativeOwnerExt;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 
 mod bundle;
@@ -119,7 +114,7 @@ mod askable;
 /// `chat-folder-add-v1`: a folder put among a running chat's folders.
 pub mod chat_folders;
 mod history_later;
-pub(super) mod landed;
+mod landed;
 pub(super) mod state_file;
 
 pub const AGENT_TRANSFER_CAPABILITY: &str = "agent-transfer-v1";
@@ -352,29 +347,22 @@ impl AgentTransfers {
     }
 }
 
-/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
-pub trait MuxAgentTransferExt {
+impl Mux {
     /// The machine this daemon takes moved chats on (the binary's Cloud host
     /// test and `$HOME`). Until it is set, the verbs answer
     /// `agent_transfer.unavailable` and `agent-transfer-v1` is not advertised.
-    fn set_agent_transfer_host(&self, host: Option<AgentTransferHost>);
-    /// True on a cmux Cloud host, as the binary set it at start
-    /// (`access-request-v1` is served there only).
-    fn on_cloud_host(&self) -> bool;
-    /// True with an acpmux socket path and a host.
-    fn serves_agent_transfer(&self) -> bool;
-}
-
-impl MuxAgentTransferExt for Mux {
-    fn set_agent_transfer_host(&self, host: Option<AgentTransferHost>) {
+    pub fn set_agent_transfer_host(&self, host: Option<AgentTransferHost>) {
         *self.agent_transfers.host.write().unwrap_or_else(|e| e.into_inner()) = host;
     }
 
-    fn on_cloud_host(&self) -> bool {
+    /// True on a cmux Cloud host, as the binary set it at start
+    /// (`access-request-v1` is served there only).
+    pub(crate) fn on_cloud_host(&self) -> bool {
         self.agent_transfers.host().is_some_and(|host| host.cloud)
     }
 
-    fn serves_agent_transfer(&self) -> bool {
+    /// True with an acpmux socket path and a host.
+    pub(crate) fn serves_agent_transfer(&self) -> bool {
         self.serves_agent_session_attach() && self.agent_transfers.host().is_some()
     }
 }

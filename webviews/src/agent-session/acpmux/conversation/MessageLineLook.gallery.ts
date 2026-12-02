@@ -294,7 +294,7 @@ export default agentPaneEntry({
       play: openReceived,
     },
     "quiet-sent-open": {
-      note: 'Leo, 2026-11-27, on "· box-agent-lane-19⌄": "these chevrons are too close dont we have any guidelines for these yet?" A send to a chat on another machine, opened in the quiet look: the machine ends the words and the chevron keeps its ink gap after it.',
+      note: 'Leo, 2026-11-27, on "· gcp-agent-lane-19⌄": "these chevrons are too close dont we have any guidelines for these yet?" A send to a chat on another machine, opened in the quiet look: the machine ends the words and the chevron keeps its ink gap after it.',
       theme: { messageLineLook: "quiet" },
       snapshot: coordinatorTurn(),
       play: openFirstSendLine,

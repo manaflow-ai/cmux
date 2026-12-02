@@ -124,7 +124,7 @@ extension AgentTabStore {
                 try await client.start(cwd: fallback, harness: machineHarness, homeConfirmed: home, personKey: personKey, ownerLink: ownerLink, model: machineModel, permissionMode: startPermissionMode(),
                                        startMode: ownerLink != nil && harness == seed?.harness ? seed?.mode : nil,
                                        credentials: credential?.env, launchEndpoint: credential?.endpoint,
-                                       credentialConnection: credential.map { cloudCredentials?.credentialBinding($0) ?? $0.connectionID }, claudeAuth: auth, hostedMcpServers: ownerLink != nil ? seed?.hostedMcpServers : nil)
+                                       credentialConnection: credential.map { cloudCredentials?.credentialBinding($0) ?? $0.connectionID }, claudeAuth: auth)
             })
         } catch { result = .failure(error) }
         let phases = await client.startPhases
@@ -167,14 +167,14 @@ extension AgentTabStore {
     func restoreModelConnection(tab: String, machine: String, surface: UInt64, sessionID: String,
                                 ownerLink: @escaping AgentSessionAttachClient.OwnerLink,
                                 reconnect: AgentSessionAttachClient.Reconnect?,
-                                endpoint: @escaping AgentSessionAttachClient.EndpointProvider) async -> Bool {
+                                endpoint: @escaping AgentSessionAttachClient.EndpointProvider) async {
         await cloudCredentials?.restoreModelConnection(chat: tab, machine: machine, surface: surface, sessionID: sessionID, ownerLink: ownerLink,
                                                        reconnect: reconnect, endpoint: endpoint, onDelivered: { [weak self] in
             self?.existingView(tab, machine: machine)?.clearModelConnectionNotice()
         }, onRefusal: { [weak self] failure, harness in
             guard let self else { return }
             showCredentialNotice(credentialRefusal(failure, harness: harness), tab: tab, machine: machine, harness: harness)
-        }) ?? false
+        })
     }
 
     private func trackModelConnection(_ credential: CloudAgentCredential, tab: String, machine: String, surface: UInt64, sessionID: String,

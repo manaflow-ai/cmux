@@ -7,7 +7,7 @@ const LOADER_KEYS: &str = "GCONV_PATH GETCONF_DIR GLIBC_TUNABLES HOSTALIASES LD_
 fn macos_profile_identity_stays_at_base() {
     assert_eq!(
         platform_profile_id(false),
-        "528b8c366b77a46656baf58240d8d1ce532006631f859e1c261d945ab3bed01e"
+        "c1bc6b9ad4bfc49398fb0d7427fef225ed3490688ba6de654ab69a73e3b22954"
     );
 }
 

@@ -40,6 +40,8 @@ ALLOWED = {
     "scripts/journeys/tui-kit/tuikit.py": (2, TTY),
     "scripts/measure/claude-vs-acpmux.py": (1, TTY),
     "scripts/pty-run.py": (1, TTY),
+    "tests/process_gone.py": (1, "vendored from leo-workspace tools/process_gone.py, whose source polls; #41409 "
+                                 "re-vendors it"),
     "tests/test_bash_integration_no_done_notifications.py": (2, TTY),
     "tests/test_ghostty_zsh_job_table_saturation_guard.py": (1, TTY),
     "tests/test_ghostty_zsh_prompt_redraw_uses_prompt_start.py": (1, TTY),

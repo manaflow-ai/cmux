@@ -62,10 +62,6 @@ const TEAM_CAP = /\bteam\.cap_reached\b|team reached its (?:spending|monthly usa
 /// The chat's own API-key account has no credit: Anthropic's "credit balance is too low", OpenAI's `insufficient_quota` and `billing_hard_limit_reached`, a gateway's "insufficient credits". Waiting does not help, and OpenAI sends a 429, so this goes before the rate check (saysRateLimited).
 const NO_CREDIT =
   /credit balance (?:is )?too low|billing[ _-]hard[ _-]limit|exceeded your current quota|\binsufficient credits?\b|insufficient balance|no resource package|\b1113\b|payment required/i;
-/// An agent that does not offer the model it was asked for: Antigravity's `agy acp` answers
-/// `session/set_model` with "Unknown model ID: gemini-4-neon" when its sign-in lacks the model, and
-/// acpmux fails the chat's start with it (cmux#68789). Its card read "Antigravity couldn't start."
-const UNKNOWN_MODEL = /\bunknown model(?: id)?\b|\bunrecognized[_ ]model\b/i;
 const MODEL_ACCESS =
   /(?:no|does not have|do not have) access to (?:the )?model|model.*does not exist or you do not have access/i;
 /// `insufficient_quota` alone is weaker: the router types its own rate limits with it (429 `free.rate`, "wait a moment", backend inference/free.ts; a team's `inference.daily_limit`). It counts only with no router code or rate words beside it.
@@ -100,7 +96,7 @@ function saysRateLimited(message: string): boolean {
 /// The sr2 gateway hit its own first-byte deadline before calling the model (subrouter `first_byte_deadline.go`: "subrouter gateway had no response within 1m0s (before the upstream call); retry"). It is a 503 `overloaded_error`, so the card wrongly said "rate limited or out of capacity" while the gateway was stuck (cmux#57823: failover moves queued behind one lock). The wait time is the capture.
 const GATEWAY_STALLED = /gateway had no response within (\d[\dhms.]*)\s*\(before the upstream call\)/i;
 const UNREACHABLE =
-  /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNRESET|EHOSTUNREACH|fetch failed|socket hang up|connection (?:refused|reset|closed|error)|could not (?:connect|resolve)|network (?:error|issue|is unreachable)|\bunreachable\b|timed out/i;
+  /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNRESET|EHOSTUNREACH|fetch failed|socket hang up|connection (?:refused|reset|closed|error)|could not (?:connect|resolve)|network (?:error|is unreachable)|\bunreachable\b|timed out/i;
 /// Connection-drop words acpmux retries itself (`hub/turn_errors.rs` `says_connection_dropped`) that UNREACHABLE lacks; Codex's commonest is "stream disconnected before completion: error sending request for url" (cmuxterm-hq#4879, finding 10). As in acpmux (`is_transport_error`), they count only with no sign-in or key named. Not "broken pipe": an agent that quit.
 const DROPPED =
   /stream disconnected|error sending request|connection (?:aborted|lost)|upstream connect error|premature close|other side closed|gateway timeout/i;
@@ -295,8 +291,7 @@ export function failureKind(message: string | undefined, route?: FailureRoute, c
   // Before capacity: the gateway's own deadline is a 503 `overloaded_error`, not a model refusal.
   if (GATEWAY_STALLED.test(message)) return "gateway-stalled";
   // Capacity and network first: their messages often mention auth or keys in passing.
-  if (/model[_ ]not[_ ]found/i.test(message) || MODEL_ACCESS.test(message) || UNKNOWN_MODEL.test(message))
-    return "model-not-found";
+  if (/model[_ ]not[_ ]found/i.test(message) || MODEL_ACCESS.test(message)) return "model-not-found";
   if (saysRateLimited(message)) return "rate-limited";
   // Connection words count only outside addresses: a URL's path or query (`…/oauth/token`,
   // `?error=ETIMEDOUT`) names what was asked.

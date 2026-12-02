@@ -196,9 +196,7 @@ await requireBrowserLane("artifacts-selectable-browser.test.ts", async () => {
     });
 
     test(`${engine}: a selection from above the change copies what the browser copies with every line mounted`, async () => {
-      // 250, not 300: the tall page mounts every line, and 300 rows plus the list's own child passed the
-      // runtime perf budget (300 element children, test/support/perfBudgetGate.ts). Line 200 stays in range.
-      const N = 250;
+      const N = 300;
       const browser = await type.launch({ headless: true });
       try {
         // Tall enough that every line mounts (the browser copies by itself), and the usual height.

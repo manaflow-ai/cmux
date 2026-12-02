@@ -1842,57 +1842,6 @@ class CloudMachinePoint(unittest.TestCase):
             self.assertIn("moves unjudged", result.stdout)
         self.assertEqual(self.published(), (self.D, OTHER))
 
-    def skew_step(self, commit, code, lines):
-        # The workflow's skew step (cmux-machine-channel-skew.sh) against a fake check; its verdict file and summary.
-        shutil.copy(ROOT / "scripts/ci/cmux-machine-channel-skew.sh", self.repo / "scripts/ci/")
-        self.fake_skew(code, "\n".join(lines))
-        verdict, summary = self.tmp / "skew.txt", self.tmp / "summary.md"
-        result = subprocess.run(["bash", "scripts/ci/cmux-machine-channel-skew.sh", commit, str(verdict)],
-                                cwd=self.repo, text=True, capture_output=True,
-                                env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary)})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        return verdict, summary.read_text()
-
-    def test_the_skew_step_names_the_shipped_build_and_method_and_the_point_holds_on_its_verdict(self):
-        self.point(self.payload(self.B, COMMITTED_AT, THIN))
-        verdict, summary = self.skew_step(self.D, 1, [
-            "::error::protocol skew: nightly 249ce9c515d: the page there sends session/load, which this relay no "
-            "longer allows",
-            "::error::protocol skew: cmux-tui/src/x.rs:9: a new decoder refuses unknown fields (deny_unknown_fields)",
-            "::error::protocol skew: stable build 812: its commit could not be resolved (no sourceCommit, no notes "
-            "head), so it was not judged",
-            "protocol skew: 3 refusal(s) against base, nightly 249ce9c515d, stable 0123456789a"])
-        self.assertIn("**Held.**", summary)
-        self.assertIn("| nightly 249ce9c515d | the page there sends session/load, which this relay no longer allows |",
-                      summary)
-        self.assertIn("| every shipped build | cmux-tui/src/x.rs:9: a new decoder", summary)
-        self.assertIn("| stable build 812 | its commit could not be resolved", summary)
-        self.assertIn("Judged: base, nightly 249ce9c515d, stable 0123456789a.", summary)
-        # The point reads the step's verdict, not a second run: the check now passes, and the channel still holds.
-        self.fake_skew(0, "protocol skew: 0 refusal(s) against base")
-        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2", ok=False,
-                            env_extra={"CLOUD_CHANNEL_SKEW_RESULT": str(verdict)})
-        self.assertIn("the verdict of the skew step", result.stdout)
-        self.assertIn("would refuse a Mac app still shipped", result.stdout)
-        self.assertEqual((self.moves(), self.published()), (1, (self.B, THIN)))
-
-    def test_a_skew_verdict_for_another_commit_is_ignored(self):
-        self.point(self.payload(self.B, COMMITTED_AT, THIN))
-        verdict, summary = self.skew_step(self.C, 1, ["::error::protocol skew: base: x",
-                                                      "protocol skew: 1 refusal(s) against base"])
-        self.assertIn("| the running channel's commit | x |", summary)
-        self.fake_skew(0, "protocol skew: 0 refusal(s) against base")
-        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2",
-                            env_extra={"CLOUD_CHANNEL_SKEW_RESULT": str(verdict)})
-        self.assertNotIn("the verdict of the skew step", result.stdout)
-        self.assertEqual(self.published(), (self.D, OTHER))
-
-    def test_a_skew_step_that_could_not_judge_says_so(self):
-        _, summary = self.skew_step(self.D, 2, ["protocol skew: the channel's commit could not be read (x)"])
-        self.assertIn("**Not judged** (exit 2)", summary)
-        _, summary = self.skew_step(self.D, 0, ["protocol skew: 0 refusal(s) against base, nightly 249ce9c515d"])
-        self.assertIn("**Pass.**", summary)
-
     def moves(self):
         log = self.tmp / "uploads.log"
         return log.read_text().split().count(self.CHANNEL) if log.exists() else 0

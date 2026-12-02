@@ -4230,12 +4230,8 @@ impl Dialer for WireGuardDialer {
                         endpoints,
                         overlay_ip: own_ip.to_string(),
                         lanes: {
-                            let mut lanes = super::answered_lanes(
-                                options,
-                                media.is_some(),
-                                webrtc_media_wanted,
-                                reliable,
-                            );
+                            let mut lanes =
+                                super::offered_lanes(options, media.is_some(), webrtc_media_wanted);
                             if liveness.is_some() {
                                 lanes.push(crate::link::LIVENESS_LANE.to_owned());
                                 lanes.extend(class_lanes.lanes());

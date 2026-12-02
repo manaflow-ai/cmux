@@ -16,3 +16,11 @@ export const SETUP_OPS = {
   /** `{}`: the page gained focus (back from a sign-in): the host checks the sign-ins again. */
   focused: "cmux.setup.focused",
 } as const;
+
+export interface SetupOps {
+  [SETUP_OPS.state]: { params: Record<string, never>; result: SetupState };
+  [SETUP_OPS.run]: { params: { action: SetupAction }; result: Record<string, never> };
+  [SETUP_OPS.hide]: { params: Record<string, never>; result: Record<string, never> };
+  [SETUP_OPS.size]: { params: { height: number }; result: Record<string, never> };
+  [SETUP_OPS.focused]: { params: Record<string, never>; result: Record<string, never> };
+}

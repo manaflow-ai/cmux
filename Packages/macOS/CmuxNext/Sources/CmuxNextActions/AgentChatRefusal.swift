@@ -14,8 +14,6 @@ public nonisolated enum AgentChatRefusal: Sendable {
     case needsFocus
     /// It ran without the value it sets.
     case needsValue
-    /// The chat's agent has no session recap (only Claude chats have one).
-    case noRecap
 
     /// The bundle with the refusals' string table.
     public static var bundle: Bundle { .localizedModule }
@@ -29,7 +27,6 @@ public nonisolated enum AgentChatRefusal: Sendable {
         case .remote: String(localized: "refusal.agentChat.remote", defaultValue: "%@ works only in chats on this Mac.", table: "AgentChatMenu", bundle: .localizedModule)
         case .needsFocus: String(localized: "refusal.agentChat.needsFocus", defaultValue: "%@ requires focus.", table: "AgentChatMenu", bundle: .localizedModule)
         case .needsValue: String(localized: "refusal.agentChat.needsValue", defaultValue: "%@ needs a value.", table: "AgentChatMenu", bundle: .localizedModule)
-        case .noRecap: String(localized: "refusal.agentChat.noRecap", defaultValue: "%@ works in chats whose agent has session recaps.", table: "AgentChatMenu", bundle: .localizedModule)
         }
         return String(format: format, title)
     }

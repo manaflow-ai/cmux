@@ -591,7 +591,8 @@ extension HomeHostView {
     }
 
     private func followComputerControl() {
-        ChiefComputerWiring.followControl(card.popover, popup: computerPopup, host: control.services, conversation: control.conversation.rawValue)
+        guard let popover = card.popover else { return }
+        ChiefComputerWiring.followControl(popover, popup: computerPopup, host: control.services, conversation: control.conversation.rawValue)
     }
 
     /// A Chief turn started or ended (`working`: a Chief that uses a computer answers): the live view over the chat follows it.
@@ -615,7 +616,6 @@ extension HomeHostView {
             popup.topAnchor.constraint(equalTo: topAnchor, constant: Self.computerPopupTop),
             popup.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.computerPopupInset),
         ])
-        followComputerControl()
         return popup
     }
 }

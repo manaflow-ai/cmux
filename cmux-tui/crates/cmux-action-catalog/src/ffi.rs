@@ -133,7 +133,7 @@ pub unsafe extern "C" fn cmux_deep_link_free(reply: *mut u8, reply_len: usize) {
 }
 
 /// The answer to one JSON request (`{"op": …}`), as JSON: `menu_bar_items` (`state`, `locale`,
-/// `bound`), `menu_bar_load_title` (`sample`, `locale`), `menu_bar_action_ids`, `profile_menu` (`locale`), `when_parse` (`text`) and
+/// `bound`), `menu_bar_action_ids`, `profile_menu` (`locale`), `when_parse` (`text`) and
 /// `when_text` (`clause`). An unknown op or a request that is not JSON gets `{"error": …}`.
 pub fn call(request: &[u8]) -> String {
     let Ok(request) = serde_json::from_slice::<serde_json::Value>(request) else {
@@ -142,7 +142,6 @@ pub fn call(request: &[u8]) -> String {
     let locale = || request.get("locale").and_then(|v| v.as_str()).unwrap_or("");
     let reply = match request.get("op").and_then(|v| v.as_str()).unwrap_or("") {
         "menu_bar_items" => crate::status_menus::menu_bar_reply(&request),
-        "menu_bar_load_title" => crate::status_menus::load_reply(&request),
         "menu_bar_action_ids" => {
             serde_json::json!({ "ids": crate::status_menus::MENU_BAR_ACTION_IDS })
         }

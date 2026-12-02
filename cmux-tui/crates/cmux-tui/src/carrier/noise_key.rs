@@ -75,44 +75,6 @@ pub(super) fn device_identity() -> Result<StaticIdentity, String> {
     }
 }
 
-/// The identity a dial or serve connects with: the device key, or, when the
-/// login Keychain can only answer with the person's approval (locked in this
-/// security session, or an item another build made that this one may not read;
-/// the probe Macs answer -25293 and -25308 with prompts off), a key made for
-/// this one process and never written down, the way a Linux dial works. Each
-/// connect asks the platform for a single-use grant naming the key it uses
-/// (`answer::HttpSource::fetch`), so a key nobody kept is admitted as any other;
-/// it is weaker in nothing (it lives only in this process's memory), it only
-/// stops being the same device id across dials. The second value says why the
-/// device key was not used, for the helper's log; `None` when it was. Every
-/// other refusal (a corrupt item, a file key refused) still fails the dial.
-/// `cmux carrier key --public` keeps [`device_identity`], which never falls
-/// back: a key it prints must be the one later dials use.
-pub(super) fn dial_identity() -> Result<(StaticIdentity, Option<String>), String> {
-    or_session_key(device_identity())
-}
-
-/// [`dial_identity`] from the device key's result.
-fn or_session_key(
-    device: Result<StaticIdentity, String>,
-) -> Result<(StaticIdentity, Option<String>), String> {
-    match device {
-        Ok(identity) => Ok((identity, None)),
-        Err(why) if needs_person(&why) => StaticIdentity::generate()
-            .map(|identity| (identity, Some(why)))
-            .map_err(|e| format!("no Noise key: {e}")),
-        Err(why) => Err(why),
-    }
-}
-
-/// True for the Keychain refusal only the person can clear (unlock or approve).
-fn needs_person(why: &str) -> bool {
-    why.starts_with(NEEDS_PERSON)
-}
-
-/// The first words of that refusal ([`keychain`]'s `refused`).
-const NEEDS_PERSON: &str = "the login Keychain is locked or asks to approve the carrier key";
-
 /// Where a build keeps its carrier key.
 #[cfg(unix)]
 #[derive(Debug, PartialEq, Eq)]
@@ -327,10 +289,9 @@ mod keychain {
     fn refused(code: i32) -> String {
         match code {
             INTERACTION_NOT_ALLOWED | USER_CANCELED | AUTH_FAILED => format!(
-                "{}, which the Cloud connection helper cannot do; unlock it, or remove the \
-                 Keychain item {SERVICE_NAME} (another cmux build made it) so a new key is made \
-                 ({code})",
-                super::NEEDS_PERSON
+                "the login Keychain is locked or asks to approve the carrier key, which the Cloud \
+                 connection helper cannot do; unlock it, or remove the Keychain item \
+                 {SERVICE_NAME} (another cmux build made it) so a new key is made ({code})"
             ),
             _ => format!("the Keychain refused the carrier key ({code})"),
         }

@@ -131,19 +131,6 @@ struct ChatTailCacheTests {
         #expect(await host.reads == 2)
     }
 
-    @Test func aCloudSavedCopyIsCachedForSubsequentReads() async throws {
-        Self.resetCache()
-        defer { Self.resetCache() }
-        var saved = Self.tail(3)
-        saved["savedCopy"] = ["generation": 5, "lastSeq": 3]
-        let host = SnapshotHost(try JSONSerialization.data(withJSONObject: saved))
-        let first = await AgentPaneTailCache.reply(to: "chat.tail.get", params: ["sessionId": "s-cloud"], host: host)
-        #expect(Self.seqs(Self.value(first)) == [1, 2, 3])
-        let second = await AgentPaneTailCache.reply(to: "chat.tail.get", params: ["sessionId": "s-cloud"], host: host)
-        #expect(Self.seqs(Self.value(second)) == [1, 2, 3])
-        #expect(await host.reads == 1, "a Cloud saved copy should be kept in cache so switching tabs does not re-fetch it")
-    }
-
     static let context = PageCallContext(page: PageDescriptor.agent.id)
 
     /// A page tail of `count` records, as the page's own shape.

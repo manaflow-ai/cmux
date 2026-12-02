@@ -127,10 +127,10 @@ nonisolated enum CloudGitHubSetup {
     }
 
     /// Runs the setup on `machine` through `api`, the Worker machines client (`CloudService.machineAPI`),
-    /// asked for the App when `app` is ready; a machine still coming up is asked again (``CloudDaemon/execWhileComingUp``).
+    /// asked for the App when `app` is ready.
     static func run(_ identity: GitIdentity, app: CloudGitHubApp, machine: String, on api: CloudDaemon) async throws -> Reading {
         guard let command = command(identity, app: app == .ready) else { throw ActionFailure(message: CloudStrings.gitHubFailed) }
-        let ran = try await api.execWhileComingUp(machine, command: command, timeoutMs: timeoutMs)
+        let ran = try await api.exec(machine, command: command, timeoutMs: timeoutMs)
         return read(exitCode: ran.exitCode, stdout: ran.stdout, app: app, identity: identity)
     }
 

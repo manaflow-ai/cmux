@@ -230,10 +230,10 @@ public struct ChiefComputerWiring {
     }
 
     /// The control bar's computer: a Cloud Chief's own, else the Cloud machine a Chief of this Mac uses, else its own.
-    public static func followControl(_ popover: HomeChiefSettingsPopover?, popup: HomeChiefComputerPopup?, host: any ChiefComputerHost, conversation: String) {
-        let machine = host.cloudChiefID(conversation) == nil ? (popover?.content.attachedMachine ?? host.computerControl.attachedMachines[conversation]) : nil
+    public static func followControl(_ popover: HomeChiefSettingsPopover, popup: HomeChiefComputerPopup?, host: any ChiefComputerHost, conversation: String) {
+        let machine = host.cloudChiefID(conversation) == nil ? popover.content.attachedMachine : nil
         let agent = machine == nil ? computerKey(host, conversation) : nil
-        popover?.profile.follow(agent: agent, machine: machine) { [weak host] in host?.chiefComputerControlSource(agent: $0, machine: $1) }
+        popover.profile.follow(agent: agent, machine: machine) { [weak host] in host?.chiefComputerControlSource(agent: $0, machine: $1) }
         popup?.followControl(agent: agent, machine: machine) { [weak host] in host?.chiefComputerControlSource(agent: $0, machine: $1) }
     }
 

@@ -134,9 +134,6 @@ fn generated_manifest() -> Manifest {
         }
     }
     owners.insert("control:relay/parked".into(), "accepts_parked".into());
-    // A Connect's ask to resume a paused machine (cmux-relay `CMUX_RELAY_WAKE_URL`); a relay
-    // without it ignores the field and refuses an offline slot as before.
-    owners.insert("field:relay/connect#wake".into(), "relay-wake-v1".into());
     for (message, fields) in messages {
         if let Some(owner) = owners.get(&message).cloned() {
             for field in fields {

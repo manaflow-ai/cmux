@@ -533,14 +533,6 @@ CMUX_SHIM_EXPORT int cmux_shim_before_unload_reply(int token, int accept);
 // (always below 2^30). Returns 0 when the browser is gone, params_json is not
 // a JSON object, or the browser used up its internal ids.
 CMUX_SHIM_EXPORT int cmux_shim_devtools_call(int browser_id, const char* method, const char* params_json);
-// Calls `declaration` (a JavaScript function text) in the main frame's main
-// world with one argument, the array of texts packed in `texts` (each a
-// 32-bit little-endian byte length, then its UTF-8 bytes), as a process
-// message to the page's renderer (CEFShim/src/page_call.h): Chromium parses
-// no DevTools envelope on this thread. Its answer is a DEVTOOLS_RESULT with
-// the returned id (from the internal id space above): success when the
-// function ran. Returns 0 when the browser or its main frame is gone.
-CMUX_SHIM_EXPORT int cmux_shim_page_call(int browser_id, const char* declaration, const void* texts, size_t texts_size);
 // enabled != 0: DevTools protocol events of browser_id go to the host as
 // CMUX_SHIM_DEVTOOLS_EVENT (raw JSON); 0 stops them. Events flow only for
 // domains the host turned on (with cmux_shim_devtools_send or

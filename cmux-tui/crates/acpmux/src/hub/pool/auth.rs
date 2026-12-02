@@ -62,10 +62,6 @@ const AUTH_ENV: &[&str] = &[
     "OPENCODE_CONFIG",
     "GEMINI_API_KEY",
     "GEMINI_CLI_HOME",
-    // Antigravity's store (`agent_login.rs` `Cli::store`) and pi's (`PI_CODING_AGENT_DIR` or
-    // `~/.pi/agent`): a moved store is another login, never the pooled session of the old one.
-    "GEMINI_HOME",
-    "PI_CODING_AGENT_DIR",
     "GOOGLE_API_KEY",
     "XAI_API_KEY",
     "GROK_HOME",
@@ -254,27 +250,6 @@ fn login_files(
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.join(".grok"));
             vec![(dir.join("auth.json"), Reader::GrokAuth)]
-        }
-        "antigravity" => {
-            // `agy` keeps its login under `GEMINI_HOME` or `~/.gemini` (`agent_login.rs`
-            // `signed_in_at`); its CLI token stays under `~/.gemini` whatever `GEMINI_HOME` says.
-            let dir = env("GEMINI_HOME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".gemini"));
-            vec![
-                (dir.join("antigravity-acp/acp_token.json"), Reader::Stat),
-                (home.join(".gemini/antigravity-cli/antigravity-oauth-token"), Reader::Stat),
-                (dir.join(".env"), Reader::Stat),
-            ]
-        }
-        "pi" => {
-            // pi's `auth.json`, one entry per provider (`harness_health/agent_files.rs`).
-            let dir = env("PI_CODING_AGENT_DIR")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".pi/agent"));
-            vec![(dir.join("auth.json"), Reader::Stat)]
         }
         _ => vec![],
     }

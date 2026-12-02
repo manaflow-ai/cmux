@@ -479,36 +479,6 @@ test("a reply the swap grew opens to its full height on the fold's clock", async
 test("drawsCopy: rows are a copy until acpmux's attach answers", () => {
   expect(drawsCopy({ connection: "connecting" })).toBe(true);
   expect(drawsCopy({ connection: "connected", drewKeptTail: true })).toBe(true);
-  expect(drawsCopy({ connection: "connected", peerCopy: { peer: "cloud-vm", offline: false } })).toBe(true);
-  expect(
-    drawsCopy({ connection: "connected", peerCopy: { peer: "cloud-vm", offline: false }, chatAttached: true }),
-  ).toBe(false);
   expect(drawsCopy({ connection: "connected", drewKeptTail: true, chatAttached: true })).toBe(false);
   expect(drawsCopy({ connection: "connected" })).toBe(false);
-});
-
-test("playTurnEnd settles and removes copies immediately when document becomes hidden", async () => {
-  const { captureTurnEnd, playTurnEnd, settleTurnEnd } = await import("./turnEndFold");
-  const { dom, thread, draw } = await foldDom();
-  draw("worked-u", "worked", 0, 34).innerHTML = '<svg class="cv-worked__chevron is-reserved"></svg>';
-  draw("commentary-1", "assistant", 40, 48);
-  draw("answer", "assistant", 96, 120);
-  draw(LIVE_THINKING, "thinking", 224, 24);
-  const capture = captureTurnEnd(thread, thread, [row("worked-u", "worked"), row("answer")], "cloud-chat")!;
-  thread.replaceChildren();
-  draw("worked-u", "worked", 0, 34);
-  draw("answer", "assistant", 40, 120);
-  const fold = playTurnEnd(thread, capture, "cloud-chat", thread)!;
-  try {
-    expect(fold).toBeDefined();
-    expect(fold.copies.size).toBeGreaterThan(0);
-    Object.defineProperty(dom.window.document, "visibilityState", { configurable: true, value: "hidden" });
-    dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
-    expect(fold.done).toBe(true);
-    expect(fold.copies.size).toBe(0);
-    expect(thread.querySelectorAll(".acpmux-row:not([data-row-id])").length).toBe(0);
-  } finally {
-    settleTurnEnd(thread, fold);
-    dom.window.close();
-  }
 });

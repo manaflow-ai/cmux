@@ -70,21 +70,5 @@ class AdvisoryOffHeadTest(unittest.TestCase):
         self.assertIn("'Verdict:'", route["if"])
 
 
-    def test_it_is_dispatched_only_once_the_pull_request_is_landing(self):
-        # Leo, 2026-11-30: "why do we even have those advisory things as part of ci anyways". The report gates
-        # nothing, so it runs at land: on the `ready-to-land` labeled event (every check) and any event after it.
-        # CI_ADVISORY_AT_LAND=0 restores every event.
-        step = next(s for s in load(ROUTER)["jobs"]["route"]["steps"]
-                    if s.get("name") == "Hand the advisory report to the base tip")
-        cond = step["if"]
-        self.assertIn("(format('{0}', vars.CI_ADVISORY_AT_LAND) == '0' || "
-                      "contains(github.event.pull_request.labels.*.name, 'ready-to-land'))", cond)
-        self.assertIn("github.event.action == 'labeled' && github.event.label.name == 'ready-to-land' && "
-                      "format('{0}', vars.CI_ADVISORY_AT_LAND) != '0'", cond)
-        # pr-checks.yml refuses an action it does not know; the land's label event asks for every check.
-        self.assertEqual(step["env"]["ACTION"],
-                         "${{ github.event.action == 'labeled' && 'ready_for_review' || github.event.action }}")
-        self.assertIn("|ready_for_review|", CHECKS.read_text(encoding="utf-8").split("unknown action")[0].rsplit("case", 1)[1])
-
 if __name__ == "__main__":
     unittest.main()

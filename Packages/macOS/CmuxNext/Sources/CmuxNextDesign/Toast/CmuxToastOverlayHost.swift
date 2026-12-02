@@ -342,17 +342,6 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
         return stack.entries.map { $0.view.convert($0.view.bounds, to: nil) }
     }
 
-    /// The frames (window coordinates) of the toasts drawn over `window`, by any host (diagnostics: `debug.toast`).
-    public static func drawnToastFrames(in window: NSWindow) -> [NSRect] {
-        var found: [NSRect] = []
-        var pending: [NSView] = WindowOverlayHost.existingHost(for: window)?.panel.contentView.map { [$0] } ?? []
-        while let view = pending.popLast() {
-            // The overlay panel's coordinates are the window's own (WindowOverlayHost.layout).
-            if let toast = view as? CmuxToastView { found.append(toast.convert(toast.bounds, to: nil)) } else { pending.append(contentsOf: view.subviews) }
-        }
-        return found
-    }
-
     /// Tells every view in `window` that reserves room for toasts where this host's toasts now
     /// rest (nil: none), with the toasts' move time.
     public func settled(in window: NSWindow) {

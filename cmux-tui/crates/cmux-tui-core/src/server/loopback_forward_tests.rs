@@ -14,8 +14,6 @@ use super::loopback_forward::{
     DAEMON_RECEIVE_WINDOW, LoopbackForwardPolicy, LoopbackTarget, MAX_FRAME_BYTES, classify_target,
 };
 use super::*;
-use crate::server::loopback_forward::MuxLoopbackForwardExt;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 const WAIT: Duration = Duration::from_secs(5);
 

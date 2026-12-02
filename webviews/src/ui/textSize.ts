@@ -18,13 +18,9 @@ const OFFSETS: ReadonlyArray<readonly [TextSizeStep, number | null]> = [
 /** appearance.metrics.chromeFontSize's range in points (schemas/settings/source/appearance.json). */
 export const TEXT_SIZE_RANGE = { min: 10, max: 20 } as const;
 
-/** The densities the compact picker offers (Set Up cmux card). */
+/** The densities the picker offers, densest first: the three most people pick (Settings' density card has all). */
 export const PICKER_DENSITIES = ["compact", "cozy", "comfortable"] as const;
 export type PickerDensity = (typeof PICKER_DENSITIES)[number];
-
-/** All five built-in densities (Appearance > Text and Density). */
-export const ALL_PICKER_DENSITIES = ["ultraCompact", "compact", "cozy", "comfortable", "spacious"] as const;
-export type AllPickerDensity = (typeof ALL_PICKER_DENSITIES)[number];
 
 /** Each built-in density's chrome body text in points (Swift `DensityPreset`: Default's 14 times its factor). */
 export const DENSITY_BODY_POINTS: Readonly<Record<string, number>> = {

@@ -53,24 +53,6 @@ pub struct KeyStep {
     pub created: bool,
 }
 
-/// `dock.chief_tab_key_step`'s request: the key's state and one event.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StepRequest {
-    #[serde(default)]
-    pub state: KeyState,
-    pub event: KeyEvent,
-}
-
-/// `dock.chief_tab_open`'s request: the Chief and the workspaces to look in.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OpenRequest {
-    pub chief: String,
-    #[serde(default)]
-    pub workspaces: Vec<Workspace>,
-}
-
 fn for_create(state: &mut KeyState, fresh: String) -> String {
     state.pending.get_or_insert(fresh).clone()
 }

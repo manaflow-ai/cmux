@@ -201,7 +201,6 @@ import subprocess
 import sys
 import threading
 import time
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 MAC_HOLDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..",
                          "scripts", "measure", "screen-stream-eval", "mac-holds.sh")
@@ -1408,7 +1407,7 @@ def clock_probe_tcp(args, host, port):
 # --- the rig: the shared Mac's side, inside an app with the grants ------------------------
 
 SERVE_FLAGS = {"--profile": ("high", "baseline"), "--codec": ("videotoolbox", "openh264")}
-MARKER_FLAGS = ("--motion", "--tick", "--verbose", "--metal")
+MARKER_FLAGS = ("--motion", "--tick", "--verbose")
 # `run --host-arg` / `--viewer-arg`: the only extra flags a run passes to `cmux-rd serve` and to
 # `cmux-rd bench`, checked here and again by the rig (the rig command runs on a fleet Mac). Each
 # maps to the pattern of its value, or None for a switch, which is sent as `--flag 1` (cmux-rd's
@@ -2843,10 +2842,8 @@ class Orchestrator:
         env = {"host_env": self.host_env} if getattr(self, "host_env", None) else {}
         hz = getattr(self, "host_display", None) or {}
         display = {f"host_{k}": v for k, v in hz.items()}
-        present = getattr(getattr(self, "a", None), "marker_present", "appkit")
-        marker = {"marker_present": present} if present != "appkit" else {}
         line = json.dumps({**rec, "host_args": self.host_args, "viewer_args": self.viewer_args, **loss, **env,
-                           **display, **marker})
+                           **display})
         print(line, flush=True)
         if self.out:
             self.out.write(line + "\n")
@@ -3309,16 +3306,11 @@ class Orchestrator:
         err = shlex.quote(f"{self.root}/state/serve.err")
         return env + " ".join(shlex.quote(a) for a in argv) + f" 2> {err}"
 
-    def marker_flags(self, flags):
-        """The marker app's flags for one launch: with --marker-present metal, --metal too, so every
-        stack's marker presents the same way."""
-        return list(flags) + (["--metal"] if getattr(self.a, "marker_present", "appkit") == "metal" else [])
-
     def marker(self, flags):
         """The marker's origin for the next attempt: the marker app's (the rig), or 0,0."""
         if self.synthetic:
             return [0, 0]
-        reply = self.rig({"cmd": "marker", "flags": self.marker_flags(flags)})
+        reply = self.rig({"cmd": "marker", "flags": flags})
         origin = reply["origin"]
         # click and scroll must land on the marker or it never counts them (the bench's own --at
         # default, 960,600, misses it): the marker's click-at, else its pad from the origin.
@@ -3675,7 +3667,7 @@ class Orchestrator:
             if app_mode:
                 rec["source"] = "app-viewer"
                 row = rec["pane"] = self.open_app_pane(rec)
-            self.rig({"cmd": "marker", "flags": self.marker_flags([])})
+            self.rig({"cmd": "marker", "flags": []})
             time.sleep(0.5)
             if app_mode:
                 loc = self.app(self.viewer, a.app_viewer, "locate", "--state", f"{self.root}/state",
@@ -3765,7 +3757,7 @@ class Orchestrator:
         a = self.a
         rec, win = {"stack": "apple", "mode": "apple-viewer"}, {}
         try:
-            self.rig({"cmd": "marker", "flags": self.marker_flags([])})
+            self.rig({"cmd": "marker", "flags": []})
             time.sleep(0.5)
             try:
                 win = rec["open"] = self.apple_cmd(
@@ -3811,7 +3803,7 @@ class Orchestrator:
         rec = {"stack": stack, "mode": "presented", "observe": cmd}
         try:
             # A rig error costs this leg only, never the tables after it.
-            self.rig({"cmd": "marker", "flags": self.marker_flags([])})
+            self.rig({"cmd": "marker", "flags": []})
             time.sleep(0.5)
             rep = json.loads(self.viewer.run(cmd, timeout=self.a.timeout).strip().splitlines()[-1])
             rec["ok"] = rep.get("complete") is True
@@ -3840,7 +3832,7 @@ class Orchestrator:
         for mode, trials, flags in (("key", self.a.trials, []),
                                     ("fps", self.a.fps_trials, ["--tick", "--motion"])):
             for n in range(1 - (self.a.warmup if mode == "key" else 0), trials + 1):
-                origin = self.rig({"cmd": "marker", "flags": self.marker_flags(flags)})["origin"]
+                origin = self.rig({"cmd": "marker", "flags": flags})["origin"]
                 time.sleep(0.5)
                 cmd = (env + f"{self.py} {self.me} rfb-bench --host {self.a.host_ip} "
                        + (f"--cua-vnc {self.root}/bin/cua-vnc " if self.a.cua_vnc
@@ -4150,10 +4142,6 @@ def build_parser():
     r.add_argument("--host-env", action="append", metavar="NAME=VALUE",
                    help="an environment variable on the host's `cmux-rd serve`, repeatable; only "
                         + ", ".join(sorted(HOST_ENV)) + ". Each row records host_env")
-    r.add_argument("--marker-present", choices=("appkit", "metal"), default="appkit",
-                   help="how the marker app puts its cells on screen: appkit (an AppKit layer commit) or "
-                        "metal (a CAMetalLayer presented at once, display sync off, two drawables: about "
-                        "one refresh less Screen stage). A metal row records marker_present")
     r.add_argument("--viewer-arg", action="append", metavar="ARG",
                    help="an extra `cmux-rd bench` flag for the viewer, repeatable, in the = form "
                         "(--viewer-arg=--caps=video.scaled); only " + ", ".join(sorted(VIEWER_ARGS)))

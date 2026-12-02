@@ -6,7 +6,6 @@
 //! never a title or a page.
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 struct Wire {
     mux: Arc<Mux>,

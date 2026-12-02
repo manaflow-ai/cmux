@@ -115,16 +115,6 @@ export const PRODUCTION_DEV_TEST_MAX_VMS = 20;
 /** Warm-start pools keep many snapshots per team; snapshots cost storage, not compute. */
 export const DEFAULT_MAX_SNAPSHOTS = 100;
 /**
- * Off production a tenant has no snapshot-count cap, as DEFAULT_DEV_TEST_MAX_VMS has none for machines. The shared
- * staging test team reached 100 of 100: every snapshot was named by a cmux-platform record (its hourly
- * cloud.snapshot.census read listed 100, named 100, unnamed 0, 2026-12-01 06:08Z), so its unnamed-snapshot reaper had
- * nothing to take, and every fork on staging answered 503 cloud.snapshot.failed from 03:09Z (cmux runs 46574298222,
- * 46587870860). A person's deleted snapshot there is kept for its 7-day grace (cmux-platform SnapshotGrace.ts), so a
- * drill's deletes hold slots for a week. What bounds a leak off production is what reclaims it: the platform's grace
- * expiry, its snapshot reaper (CLOUD_SNAPSHOT_REAP) and the team's spending cap. Production keeps DEFAULT_MAX_SNAPSHOTS.
- */
-export const DEFAULT_DEV_TEST_MAX_SNAPSHOTS = NO_VM_COUNT_CAP;
-/**
  * `mesh` is its own bucket: mesh, device and ACL writes used to spend `write`, so a tenant's mesh churn (production ACL
  * PUTs 429ed on the shared bucket 05:00-05:25Z and 06:25-06:39Z, 2026-11-29) could starve its own VM creates and pauses.
  * `create` is its own bucket for the same reason (see RateClass).
@@ -163,8 +153,7 @@ export const makeTenantPolicy = (config: PolicyConfig): TenantPolicyService => {
         : listed.has(tenantId)
           ? PRODUCTION_DEV_TEST_MAX_VMS
           : DEFAULT_MAX_VMS),
-    maxSnapshots: () =>
-      config.maxSnapshots ?? (config.environment !== "production" ? DEFAULT_DEV_TEST_MAX_SNAPSHOTS : DEFAULT_MAX_SNAPSHOTS),
+    maxSnapshots: () => config.maxSnapshots ?? DEFAULT_MAX_SNAPSHOTS,
     rate: (rateClass) => ({
       perMinute: config.ratePerMinute?.[rateClass]
         ?? (config.environment !== "production" ? DEV_TEST_RATE_PER_MINUTE[rateClass] : DEFAULT_RATE_PER_MINUTE[rateClass]),

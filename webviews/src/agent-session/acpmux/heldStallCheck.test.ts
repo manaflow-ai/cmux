@@ -8,10 +8,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
-import { importWithDom } from "../../../test/support/importWithDom";
-
-// Loaded with a document in place, since this file installs its DOM in beforeAll (import-order-lint).
-const { resetChatRowsReceiver } = await importWithDom(() => import("./rows/receiver"));
+import { resetChatRowsReceiver } from "./rows/receiver";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;

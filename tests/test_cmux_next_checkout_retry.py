@@ -12,13 +12,9 @@ the job.
 path routing and generated files check out blob-filtered on a reused cmux-linux
 workspace too; one promisor blob fetch timed out there after 63 s
 (cmux#55016) and left the PR with no verdict. Every blob-filtered checkout in
-the workflow on a reused workspace retries the same way. A job only on fresh runners (a just-in-time
-`cmux-gcp-*-jit-*` VM, or GitHub-hosted ubuntu-24.04) reuses nothing: compile-status and its handoff
-sparse-check out scripts/ci there (#69420) with no retry.
+the workflow retries the same way.
 """
 from pathlib import Path
-import re
-import sys
 import unittest
 
 import yaml
@@ -28,14 +24,6 @@ WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
 REUSED = "Clear stale git locks (self-hosted reused workspace)"
 CHECKOUT = "actions/checkout@"
 FAILED = "steps.checkout.outcome == 'failure'"
-FRESH = re.compile(r"cmux-gcp-[a-z-]+-jit-x64|ubuntu-24\.04")
-sys.path.insert(0, str(ROOT / "tests"))
-import workflow_jobs  # noqa: E402
-
-
-def fresh_only(job) -> bool:
-    values, unresolved = workflow_jobs.runs_on_values(job)
-    return bool(values) and not unresolved and all(FRESH.fullmatch(v) for v in values)
 
 
 def blob_filtered(step) -> bool:
@@ -46,8 +34,7 @@ class CmuxNextCheckoutRetryTests(unittest.TestCase):
     def test_every_reused_workspace_checkout_retries_once_from_a_fresh_repository(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         reused = {name: job["steps"] for name, job in jobs.items()
-                  if any(step.get("name") == REUSED or blob_filtered(step) for step in job.get("steps", []))
-                  and not fresh_only(job)}
+                  if any(step.get("name") == REUSED or blob_filtered(step) for step in job.get("steps", []))}
         self.assertTrue(reused)
         self.assertIn("path_route", reused)
         self.assertIn("generated-files-linux", reused)

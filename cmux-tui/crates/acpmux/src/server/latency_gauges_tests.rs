@@ -16,10 +16,6 @@ fn hub(home: &Path) -> Arc<crate::hub::Hub> {
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Local;
-    // The home is the test's own: under a umask that leaves the tempdir group- or world-writable,
-    // the store refuses it as a writable ancestor.
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700)).unwrap();
     let store = crate::store::open(&cfg.store, home).unwrap();
     crate::hub::Hub::new(cfg, store)
 }

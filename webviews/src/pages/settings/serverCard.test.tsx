@@ -8,8 +8,7 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, settle } = await import("./testing");
-const { ServerCard } = await import("./components/ServerCard");
+const { renderPage, settle } = await import("./testing");
 
 const card = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('[data-card="server"]')];
 const old: ServerHostState = {
@@ -40,7 +39,7 @@ const old: ServerHostState = {
 };
 
 test("the card shows status, version line, socket and tailnet address", async () => {
-  const page = await renderCard(<ServerCard />);
+  const page = await renderPage({ path: "/settings/server" });
   await act(async () => page.provider.setHost({ ...page.provider.host, server: old }));
   await settle();
   const [section] = card(page.container);
@@ -53,7 +52,7 @@ test("the card shows status, version line, socket and tailnet address", async ()
 });
 
 test("Restart Recommended shows only when the host offers a restart, and its button asks the host to confirm", async () => {
-  const page = await renderCard(<ServerCard />);
+  const page = await renderPage({ path: "/settings/server" });
   await act(async () => page.provider.setHost({ ...page.provider.host, server: old }));
   await settle();
   expect(card(page.container)[0]!.textContent).toContain("Restart Recommended");
@@ -76,7 +75,7 @@ test("Restart Recommended shows only when the host offers a restart, and its but
 });
 
 test("Pair asks the host and Copy writes the address to the pasteboard", async () => {
-  const page = await renderCard(<ServerCard />);
+  const page = await renderPage({ path: "/settings/server" });
   await act(async () => page.provider.setHost({ ...page.provider.host, server: old }));
   await settle();
   await act(async () => card(page.container)[0]!.querySelector<HTMLButtonElement>("[data-server-pair]")!.click());
@@ -90,7 +89,7 @@ test("Pair asks the host and Copy writes the address to the pasteboard", async (
 });
 
 test("a server without a socket or address shows neither row, and no server shows the empty line", async () => {
-  const page = await renderCard(<ServerCard />);
+  const page = await renderPage({ path: "/settings/server" });
   const bare = { ...old.servers[0]!, restart: null, socket: null, tailnet: null };
   await act(async () => page.provider.setHost({ ...page.provider.host, server: { ...old, servers: [bare] } }));
   await settle();

@@ -57,30 +57,6 @@ pub(super) async fn turn_git(session: &Session) -> Map<String, Value> {
 }
 
 impl Hub {
-    /// Records which harness ran a turn on its `turn_result`, unless the record already names one.
-    /// Copied across a cross-harness fork (`fork.rs`), the historical turn still attributes its
-    /// outcome to that harness rather than the fork's new one.
-    pub(super) fn stamp_turn_harness(session: &Session, msg: &mut Value) {
-        let Some(o) = msg.as_object_mut() else {
-            return;
-        };
-        if o.contains_key("harness") {
-            return;
-        }
-        let harness = session.read_meta(|m| m.harness.clone());
-        if !harness.is_empty() {
-            o.insert("harness".into(), Value::String(harness));
-        }
-    }
-
-    /// Records `result` as `lastTurn` and appends it as a `turn_result` stamped with the session's
-    /// harness (`append_unknown_outcome` in `views.rs`).
-    pub(super) fn append_stamped_turn_result(&self, session: &Session, mut result: Value) {
-        Self::stamp_turn_harness(session, &mut result);
-        self.record_last_turn(session, &result);
-        self.append(session, "mux", "turn_result", result);
-    }
-
     /// Writes a settled turn's `turn_result` with the folder's git state at
     /// its end, keeping its outcome as the session's `lastTurn` first.
     pub(super) fn write_turn_result(
@@ -117,7 +93,6 @@ impl Hub {
         for step in super::harness_magic::registry::TURN_END {
             (step.run)(self, session, &mut msg);
         }
-        Self::stamp_turn_harness(session, &mut msg);
         self.record_last_turn(session, &msg);
         // The chat's page after the turn (`turn_shots.rs`), taken once the result is written.
         let turn = msg.get("turnId").and_then(Value::as_str).map(str::to_owned);

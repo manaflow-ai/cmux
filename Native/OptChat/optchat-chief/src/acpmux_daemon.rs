@@ -212,27 +212,7 @@ pub fn ensure_with(
     wait: Duration,
     log: &dyn Fn(&str),
 ) -> Result<Option<u32>, String> {
-    let action = decide(mode, reachable(socket), seen_up.load(Ordering::SeqCst));
-    // The first reach of a local host, of its own acpmux home: a daemon the
-    // previous host of this home left (systemd restarted a Cloud Chief's
-    // host; KillMode=process keeps the daemon and its agents) that the
-    // kernel hides from the peer check (not dumpable, cx-0q7o) would be
-    // refused at every connect, and the host would exit and restart forever.
-    // It is handed off as an update hands a daemon off: stopped without
-    // ending its agents, and the daemon this host starts adopts them.
-    let action = match (action, bin) {
-        (Action::Ready, Some(bin)) if mode == Mode::Local && !shared() => {
-            match crate::acpmux_peer::hidden_leftover(socket) {
-                Some(pid) if !seen_up.load(Ordering::SeqCst) => {
-                    hand_off_leftover(socket, Path::new(bin), pid, log)?;
-                    Action::Spawn
-                }
-                _ => Action::Ready,
-            }
-        }
-        (action, _) => action,
-    };
-    match action {
+    match decide(mode, reachable(socket), seen_up.load(Ordering::SeqCst)) {
         Action::Ready => {
             seen_up.store(true, Ordering::SeqCst);
             Ok(None)
@@ -284,56 +264,6 @@ pub fn ensure_with(
             Ok(Some(pid))
         }
     }
-}
-
-/// Stops the daemon `pid` that answers on `socket` but that this host cannot
-/// admit ([`crate::acpmux_peer::hidden_leftover`]): `bin daemon shutdown`
-/// without `--end-agents` (a handoff: its agents detach, the next daemon
-/// adopts them); when its socket still answers after that, SIGTERM to `pid`,
-/// but only when it holds this home's `daemon.lock` (acpmux writes its pid
-/// there). Bounded by [`SHUTDOWN_LIMIT`] and twice [`HANDOFF_WAIT`]. Ok once
-/// the socket no longer answers.
-fn hand_off_leftover(
-    socket: &Path,
-    bin: &Path,
-    pid: i32,
-    log: &dyn Fn(&str),
-) -> Result<(), String> {
-    let home = daemon_home(socket);
-    log(&format!(
-        "acpmux pid {pid} on {} hides its executable and was not started by this host: handing it off",
-        socket.display()
-    ));
-    shutdown_at(bin, &home, socket, false, log);
-    if await_gone(socket, HANDOFF_WAIT) {
-        return Ok(());
-    }
-    if lock_holder(&home) == Some(pid) {
-        log(&format!(
-            "acpmux pid {pid} still answers after `daemon shutdown`: SIGTERM"
-        ));
-        // SAFETY: kill takes a pid and a signal; it holds this home's lock.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
-        if await_gone(socket, HANDOFF_WAIT) {
-            return Ok(());
-        }
-    }
-    Err(format!(
-        "acpmux pid {pid} on {} hides its executable, was not started by this host, and did not stop",
-        socket.display()
-    ))
-}
-
-/// Whether `socket` stops answering within `wait`.
-fn await_gone(socket: &Path, wait: Duration) -> bool {
-    let deadline = Instant::now() + wait;
-    while reachable(socket) {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    true
 }
 
 /// Waits for a supervisor's daemon: a short, growing interval, bounded by `wait`.
@@ -423,7 +353,7 @@ impl Started {
 
     /// Stops it with `acpmux daemon shutdown` (its agents end first).
     pub fn shutdown(self, log: &dyn Fn(&str)) -> bool {
-        let stopped = shutdown_at(&self.bin, &self.home, &self.socket, true, log);
+        let stopped = shutdown_at(&self.bin, &self.home, &self.socket, log);
         let mut child = self.child;
         // Reaped when it exited (no zombie while the host still runs).
         let _ = child.try_wait();
@@ -550,21 +480,11 @@ pub fn shutdown_shared(log: &dyn Fn(&str)) {
     }
 }
 
-/// `bin daemon shutdown` for the daemon of `home` on `socket`, bounded;
-/// `--end-agents` when `end_agents` (else a handoff: its agents detach).
-fn shutdown_at(
-    bin: &Path,
-    home: &Path,
-    socket: &Path,
-    end_agents: bool,
-    log: &dyn Fn(&str),
-) -> bool {
+/// `bin daemon shutdown --end-agents` for the daemon of `home` on `socket`, bounded.
+fn shutdown_at(bin: &Path, home: &Path, socket: &Path, log: &dyn Fn(&str)) -> bool {
     let mut command = Command::new(bin);
-    command.args(["daemon", "shutdown"]);
-    if end_agents {
-        command.arg("--end-agents");
-    }
     command
+        .args(["daemon", "shutdown", "--end-agents"])
         .env("ACPMUX_HOME", home)
         .env("ACPMUX_SOCKET", socket)
         .current_dir(home)
@@ -685,7 +605,15 @@ enum Spawned {
 /// serves the socket (acpmux `daemon/lock.rs` `record_pid`). Read only: the
 /// lock itself is never taken here. `false` when the file has no live pid.
 fn lock_holder_other_than(home: &Path, pid: u32) -> bool {
-    let Some(holder) = lock_holder(home) else {
+    let Ok(text) = std::fs::read_to_string(home.join("daemon.lock")) else {
+        return false;
+    };
+    let Some(holder) = text
+        .lines()
+        .next()
+        .and_then(|line| line.trim().parse::<libc::pid_t>().ok())
+        .filter(|holder| *holder > 0)
+    else {
         return false;
     };
     if holder as u32 == pid {
@@ -696,15 +624,6 @@ fn lock_holder_other_than(home: &Path, pid: u32) -> bool {
     // (Parenthesized: a tail starting with `unsafe {` would be a statement.)
     (unsafe { libc::kill(holder, 0) } == 0)
         || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-/// The pid `home`'s daemon.lock names (its first line), if any.
-fn lock_holder(home: &Path) -> Option<libc::pid_t> {
-    let text = std::fs::read_to_string(home.join("daemon.lock")).ok()?;
-    text.lines()
-        .next()
-        .and_then(|line| line.trim().parse::<libc::pid_t>().ok())
-        .filter(|holder| *holder > 0)
 }
 
 /// One `$ACPMUX_BIN daemon run`, waited for until its socket answers, for

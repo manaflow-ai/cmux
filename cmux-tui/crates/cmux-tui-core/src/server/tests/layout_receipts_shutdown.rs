@@ -1,7 +1,6 @@
 //! Split and viewport layout commands, creation receipts, attached resizes, and daemon shutdown/handoff.
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 #[test]
 fn split_ids_serialize_stably_and_both_ratio_commands_work() {

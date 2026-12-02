@@ -2,7 +2,6 @@
 //! daemon carrier (local, SSH or Cloud). The conversations-only relay never
 //! admits this verb. No client-selected socket, machine or control params.
 
-use crate::server::native_owner::MuxNativeOwnerExt;
 #[path = "agent_inventory_watch.rs"]
 pub(super) mod watch;
 

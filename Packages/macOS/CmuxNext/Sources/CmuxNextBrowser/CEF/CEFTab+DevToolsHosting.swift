@@ -114,17 +114,6 @@ extension CEFTab {
         host.visibleTab === self && host.hostView.superview === container && host.hostView.layerHosting.page != nil
     }
 
-    /// Whether the page's frames reach its window where its host view is now: it is the shown tab, its host view is
-    /// in this tab's container in a window and lies inside that window, and a hosted page is attached
-    /// (``CEFLayerHosting/isDetached``: a page held out for its first frame, parked away or in a resize draws no frame
-    /// the window shows). The page reports its paint before this holds on a relaunch (2026-11-30).
-    public var pageDrawsInWindow: Bool {
-        let view = host.hostView
-        guard host.visibleTab === self, view.superview === container, view.window != nil, !view.isHiddenOrHasHiddenAncestor,
-              !CEFLayerHosting.liesOutsideWindow(view) else { return false }
-        return view.layerHosting.page == nil || !view.layerHosting.isDetached
-    }
-
     /// The page window's clip, in window coordinates (`CEFHostView.pageClip`: the pane's rounded
     /// clip, the column strip's clip where a docked column covers the pane, the window's corners),
     /// or nil when the page shows as a plain rectangle. The page window's mask shows the page only

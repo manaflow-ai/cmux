@@ -80,11 +80,6 @@ export interface UpstreamConfig {
   readonly startPollMs?: number;
   /** The environment's provider create queue (limits/create-admission.ts); none sends every create at once. */
   readonly createAdmission?: CreateAdmissionClient;
-  /**
-   * RFD 0250: the provider network (a /20 made ahead, CMUX_VM_CUSTOMER_NETWORK) a customer's create joins. A mesh create
-   * keeps its mesh's network and an internal tenant's create joins none. Unset (the default): no create joins it.
-   */
-  readonly customerNetwork?: { readonly id: string; readonly internalTenants: ReadonlySet<string> };
 }
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -261,7 +256,7 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
       // The slot goes back after the answer (waitUntil), not before it: the release was a second round trip to the
       // environment's one queue object on every start's response path (cmuxterm-hq goals/cloud-resume-gap.md). A
       // slot held a few ms longer only delays the next waiter by as much; its lease still bounds a lost release.
-      return yield* vmAction("startVm", id, "start").pipe(Effect.ensuring(afterResponse(release())));
+      return yield* vmAction("startVm", id, "start").pipe(Effect.ensuring(afterResponse(release)));
     }),
 
     pauseVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => vmAction("pauseVm", id, "pause")),

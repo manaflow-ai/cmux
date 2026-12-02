@@ -187,9 +187,6 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          # QUOTA_FALLBACK (scripts/ci/cmux_machine_channel_lane.py): the lane and twin reads, never the 25-min
-          # PR head poll, ask once more on the run token when the App's quota is spent.
-          RUN_TOKEN: ${{ github.token }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
           # build-x86_64's linux_fat_runner, for its targets_matrix (tests/test_cmux_tui_select_targets.py).
           CHANNEL_X86_64_FAT_RUNNER: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-gcp-highmem-jit-x64' }}
@@ -256,7 +253,7 @@ jobs:
           fi
           if [[ "$build" == true ]]; then
             # TWIN_BUILD (see the header): an earlier push with this tree key already builds it.
-            twin_run="$(GH_TOKEN="$GH_TOKEN" GH_FALLBACK_TOKEN="$RUN_TOKEN" scripts/ci/timeout.sh 120 python3 -I scripts/ci/cmux_machine_channel_twin.py find "$GITHUB_SHA")" || twin_run=""
+            twin_run="$(GH_TOKEN="$GH_TOKEN" scripts/ci/timeout.sh 120 python3 -I scripts/ci/cmux_machine_channel_twin.py find "$GITHUB_SHA")" || twin_run=""
             if [[ "$twin_run" =~ ^[0-9]+$ ]]; then
               echo "::notice title=machine channel takes an earlier push's build::run $twin_run builds this tree key"
               echo "twin_run=$twin_run" >> "$GITHUB_OUTPUT"
@@ -275,7 +272,7 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
           # FREE_LANE (see the header): a free build lane, else the one that frees first; run_number % 3 when
           # the read fails.
-          lane="$(GH_TOKEN="$GH_TOKEN" GH_FALLBACK_TOKEN="$RUN_TOKEN" scripts/ci/timeout.sh 60 python3 -I scripts/ci/cmux_machine_channel_lane.py pick)" || lane=""
+          lane="$(GH_TOKEN="$GH_TOKEN" scripts/ci/timeout.sh 60 python3 -I scripts/ci/cmux_machine_channel_lane.py pick)" || lane=""
           [[ "$lane" =~ ^[0-2]$ ]] || lane=$(( GITHUB_RUN_NUMBER % 3 ))
           echo "lane=$lane" >> "$GITHUB_OUTPUT"
 

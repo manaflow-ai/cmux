@@ -532,9 +532,6 @@ export type AcpmuxRow = {
   text?: string;
   /// A fork's "Forked from" notice: the chat its name links to (conversation/ForkedFromLine.tsx).
   forkedFrom?: ForkedFrom;
-  /// A fork's parent harness id (`forked.fromHarness`, else the listed parent's harness), so
-  /// copied historical failures above the divider still attribute to it.
-  forkFromHarness?: string;
   /// Codex's explicit message phase; absent without phase metadata.
   assistantPhase?: "commentary" | "final_answer";
   /// The text is whole: no more deltas, though the row can stay `streaming` until its turn ends. Codex
@@ -705,8 +702,6 @@ export type AcpmuxRow = {
   error?: string;
   /// acpmux's typed reason for a failed turn (`errorCode`), for its card (failureCopy.ts).
   errorCode?: string;
-  /// Harness profile id that ran this turn (`turn_result.harness`, or inferred before a fork or failover).
-  harness?: string;
   permission?: AcpmuxPermission;
   /// A `questionRecord` row's question, answered or cancelled (question/record.ts).
   question?: AgentQuestion;
@@ -1716,12 +1711,6 @@ export type AcpmuxSnapshot = {
     };
   }[];
   canLoadOlder: boolean;
-  /**
-   * True while `canLoadOlder` reflects only pre-turn metadata (e.g. `available_commands_update` exceeding
-   * `FIRST_PAGE_BYTES`), with zero older user turns left (`turnCount <= 0`, all turns already loaded, or
-   * the prompt index completed with none). Short chats start at the top instead of anchoring to the foot.
-   */
-  noOlderTurns?: boolean;
   /**
    * Prompts older than the held rows, from acpmux's prompt index (one read at open): the thread rail lays
    * out every turn from the first frame, and later pages fill in instead of adding ticks. Each is a `user`

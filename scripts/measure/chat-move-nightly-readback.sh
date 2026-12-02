@@ -15,7 +15,6 @@
 #     --artifact .build/chat-move-nightly-readback/report.tgz --timeout 2400
 #   build=VERSION  a NIGHTLY's build number (CFBundleVersion, e.g. 4612541169301): its DMG on files-next.cmux.com
 #   dmg=URL        any NIGHTLY DMG (default: the newest in the NEXT feed)
-#   local-only=1   the rig's own check, signed out (no --sign-in): make, launch, start the chat, read it local
 # Leo, 2026-11-25 (ask-af0e3bf355): "cli stuff/agents being able to toggle to and from and whatever
 # autocloud and such".
 # Prints CMV PASS/FAIL lines with ms, then the receipt (CHAT_MOVE_READBACK {json}); report.tgz holds
@@ -26,12 +25,11 @@ cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/chat-move-nightly-readback"
 rm -rf "$out" && mkdir -p "$out"
-dmg="" build="" local_only=""
+dmg="" build=""
 for arg in "$@"; do
   case "$arg" in
     dmg=https://*) dmg="${arg#dmg=}" ;;
     build=*) build="${arg#build=}" ;;
-    local-only=1) local_only=1 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -46,7 +44,7 @@ fi
 [[ "$dmg" == https://* ]] || { echo "no nightly DMG in the feed" >&2; exit 3; }
 echo "CMV host macOS $(sw_vers -productVersion) dmg $dmg"
 # A move to the Cloud needs the account: signed out, the run is the rig's (exit 3), not the product's.
-[[ -n "$local_only" || -n "${CMUX_CI_SIGNIN_FILE:-}" ]] || { echo "CMV FAIL rig: no CMUX_CI_SIGNIN_FILE (send the step with --sign-in agent)"; exit 3; }
+[[ -n "${CMUX_CI_SIGNIN_FILE:-}" ]] || { echo "CMV FAIL rig: no CMUX_CI_SIGNIN_FILE (send the step with --sign-in agent)"; exit 3; }
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/chat-move-readback.XXXXXX")"
 mkdir -p "$work/side" "$work/chat"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
@@ -82,7 +80,7 @@ git -C "$folder" init -q && git -C "$folder" add -A \
 python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$app" --config "$config" --out "$out" \
   | sed 's/^CMR /CMV /'
 [[ ${PIPESTATUS[0]} -eq 0 ]] || exit 3
-[[ -n "$local_only" || -s "$out/token-store-path" ]] || { echo "CMV FAIL rig: the copy was not signed in"; exit 3; }
+[[ -s "$out/token-store-path" ]] || { echo "CMV FAIL rig: the copy was not signed in"; exit 3; }
 
 # Why the copy's daemon could not sign a Cloud call (run 46341796753: the copy held a token, yet `place --on cloud`
 # failed auto.unreachable in 44 ms and report.tgz kept no daemon log). The daemon mints its token with
@@ -178,28 +176,14 @@ PY
 }
 
 eval "$("$side" env "$name")"
-# The copy's CLI identity: its control socket and build key, with the runner's acpmux names unset (run 46212427562:
-# the CLI asked a daemon no one started).
-eval "$("$side" cli-env "$name")" || exit 3
+# The runner's acpmux names are not the copy's (run 46212427562: the CLI asked a daemon no one started).
+unset ACPMUX_HOME ACPMUX_SOCKET ACPMUX_SESSION_ID
 "$side" launch "$name" -- --skip-onboarding >&2 || exit 3
-# Fail fast when the bundled CLI can't reach the copy's daemon. Exit 2 is the step's environment (rig); exit 1, the
-# copy's own app or acpmux, goes on so the readback names it as the product's.
-ready=0; "$side" agents-ready "$name" --timeout 120 2>&1 | tee "$out/agents-ready.log" >&2 || ready=${PIPESTATUS[0]}
-if [[ "$ready" == 2 ]]; then
-  echo "CMV FAIL rig: the copy's CLI dials a daemon the copy did not start: $(tail -n 1 "$out/agents-ready.log")" | tee "$out/run.log"
-  status=3
-else
-  signin_diag before
-  python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
-    --control-socket "$("$side" socket "$name")" ${local_only:+--local-only} \
-    2>&1 | tee "$out/run.log"
-  status=${PIPESTATUS[0]}
-  [[ $status -eq 0 ]] || signin_diag after
-fi
-# The copy's own output: why its daemon or a chat did not start (side-instance.sh logs).
-if [[ "$status" != 0 ]]; then
-  while IFS= read -r log; do [[ -f "$log" ]] && tail -n 400 "$log" >"$out/$(basename "$log")"; done < <("$side" logs "$name")
-fi
+signin_diag before
+python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
+  --control-socket "$("$side" socket "$name")" 2>&1 | tee "$out/run.log"
+status=${PIPESTATUS[0]}
+[[ $status -eq 0 ]] || signin_diag after
 # The zstd level each link class learned across these moves (cmux#65737): the copy's acpmux keeps it
 # in its own home (~/.acpmux/builds/<side bundle>), and the next move over that class starts there.
 learned=0

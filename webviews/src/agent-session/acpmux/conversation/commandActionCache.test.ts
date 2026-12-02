@@ -2,14 +2,7 @@
 // (settled-page bench, chat_switch stream), and the kept reads stay bounded.
 import { expect, test } from "bun:test";
 import { translatorFor } from "../i18n";
-import {
-  commandAction,
-  commandActionsKept,
-  commandLine,
-  commandLinesKept,
-  commandSaid,
-  runningSaidKept,
-} from "./commandActions";
+import { commandAction, commandActionsKept, commandSaid, runningSaidKept } from "./commandActions";
 
 const t = translatorFor("en");
 const runningShell = (command: string) =>
@@ -53,14 +46,4 @@ test("a running command's live line is read once per command, in each language",
   const other = translatorFor("ja");
   expect(typeof commandSaid(other, runningShell("sleep 30"))).toBe("string");
   expect(runningSaidKept()).toBe(1);
-});
-
-test("a row's drawn line is kept per look and finish, and the kept lines stay bounded", () => {
-  const command = "cd /repo && make -j8 2>&1 | tail -20";
-  expect(commandLine(command, "cleaned", true)).toBe(commandLine(command, "cleaned", true));
-  // The running and `command` looks keep the line as written: a different key from the cleaned one.
-  expect(commandLine(command, "command", true)).toBe(commandLine(command, "cleaned", false));
-  for (let i = 0; i < 1500; i += 1) commandLine(`make target-${i} 2>&1 | tail -5`, "cleaned", true);
-  expect(commandLinesKept()).toBeLessThanOrEqual(1024);
-  expect(commandLine("make target-0 2>&1 | tail -5", "cleaned", true)).toBe("make target-0");
 });

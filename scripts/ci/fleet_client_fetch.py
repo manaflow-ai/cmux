@@ -10,9 +10,8 @@ Python's urllib, not curl: 13 copies fetched the manifest with `curl`, and a run
 container, cmux#66610) failed that step every time; where the step soft-failed, the slow fallback ran with nothing in
 the log to say why. A missing tool or an unreachable controller now ends with an ::error line naming it.
 
-Exit 0 fetched (or answered), 7 no route to the controller on every try (refused or no connection) from a runner off
-the tailnet, 8 the same from a runner on the tailnet (the controller is down, not the runner), 1 anything else (HTTP
-error, bad manifest, sha256 mismatch). The controller's address stays out of the log.
+Exit 0 fetched (or answered), 7 no route to the controller on every try (refused or no connection: a runner off the
+tailnet), 1 anything else (HTTP error, bad manifest, sha256 mismatch). The controller's address stays out of the log.
 """
 from __future__ import annotations
 
@@ -30,9 +29,6 @@ import urllib.request
 from pathlib import Path
 
 NO_ROUTE = 7
-# A tailnet runner that got no answer: the controller is down or restarting. The action rides that out in the fetch's
-# retries instead of failing fast (cmux run 46589283933, 12-01 06:20Z, went red in 11 s on a controller blip).
-CONTROLLER_DOWN = 8
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
 
 
@@ -106,7 +102,6 @@ def run(tries: int, quiet: bool, what: str, attempt, sleep: float = 5, controlle
             _error(f"{what}: runner {runner} is on the tailnet but the controller did not answer ({tries} tries, {kind}): "
                    "the controller is down or off the tailnet, not this runner; rerun once `fleet_client_fetch.py probe` "
                    "answers", quiet)
-            return CONTROLLER_DOWN
         else:
             _error(f"{what}: runner {runner} has no route to the controller ({tries} tries, {kind}): "
                    "this runner is not on the tailnet, cmuxterm-hq docs/handbook/fleet-waiter-job-holds-its-mini.md"

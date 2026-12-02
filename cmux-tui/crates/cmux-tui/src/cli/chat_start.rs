@@ -86,9 +86,6 @@ const TAKES_VALUE: &[&str] = &[
     "--done-readback",
     "--account",
     "--topic",
-    "--size",
-    "--snapshot",
-    "--team",
 ];
 
 /// `--wait` and `--no-wait` take no value in `cmux chat …` and `cloud start-chat` (unlike
@@ -197,7 +194,7 @@ const LIST_DEVICES: &str = "run `cmux machine list` for your devices and their i
 const LIST_VMS: &str = "run `cmux vm ls` for your VMs, or use --on vm:new";
 
 /// `--account` and `--make-room` refused for a chat that does not start a Cloud machine.
-const CLOUD_START_ONLY: &str = "--account, --make-room, --size, --snapshot and --team pick, size and make room for a Cloud machine: \
+const CLOUD_START_ONLY: &str = "--account and --make-room pick and make room for a Cloud machine: \
      use them with --on cloud, vm, vm:new, vm:new:NAME or vm:ID|NAME";
 
 /// `cmux chat --help` (chat_start/usage.txt).
@@ -257,12 +254,6 @@ pub(super) struct Start {
     pub make_room: bool,
     /// `--topic T`: the role address `topic:T` the chat claims, on every route (topic.rs).
     pub topic: Option<String>,
-    /// `--size sm|md|lg|xl|2xl`: a Cloud chat's new machine at that ladder size (`cloud start-chat --size`).
-    pub size: Option<String>,
-    /// `--snapshot ID`: a Cloud chat on a new machine restored from that snapshot (`cloud start-chat --snapshot`).
-    pub snapshot: Option<String>,
-    /// `--team ID`: a Cloud chat starts only while the app's active team is that team (`cloud start-chat --team`).
-    pub team: Option<String>,
 }
 
 // Parsed once per `cmux chat` run and matched at once: the size of `Run` costs nothing, and a
@@ -438,9 +429,6 @@ pub(super) fn parse_with(
         no_focus: false,
         account: None,
         make_room: false,
-        size: None,
-        snapshot: None,
-        team: None,
         topic: None,
     };
     let mut index = 0;
@@ -531,11 +519,6 @@ pub(super) fn parse_with(
             "--no-focus" => start.no_focus = true,
             "--make-room" => start.make_room = true,
             "--topic" => start.topic = Some(topic::address(&value()?)?),
-            "--size" => start.size = Some(cloud_start_chat::size_word(&value()?)?),
-            "--snapshot" => {
-                start.snapshot = Some(cloud_start_chat::option_id("--snapshot", &value()?)?);
-            }
-            "--team" => start.team = Some(cloud_start_chat::option_id("--team", &value()?)?),
             "--account" => {
                 let account = value()?.trim().to_owned();
                 if account.is_empty() {
@@ -1032,13 +1015,7 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
     if start.no_folder && !matches!(route, Route::Cloud(_)) {
         return usage_failure(&UsageError::new(NO_FOLDER_CLOUD_ONLY), global.output);
     }
-    if (start.account.is_some()
-        || start.make_room
-        || start.size.is_some()
-        || start.snapshot.is_some()
-        || start.team.is_some())
-        && !matches!(route, Route::Cloud(_))
-    {
+    if (start.account.is_some() || start.make_room) && !matches!(route, Route::Cloud(_)) {
         return usage_failure(&UsageError::new(CLOUD_START_ONLY), global.output);
     }
     if matches!(route, Route::Cloud(_))
@@ -1444,9 +1421,6 @@ pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String
         ("--timeout", &start.timeout),
         ("--account", &start.account),
         ("--topic", &start.topic),
-        ("--size", &start.size),
-        ("--snapshot", &start.snapshot),
-        ("--team", &start.team),
     ] {
         words.extend(value.iter().flat_map(|value| [flag.to_owned(), value.clone()]));
     }

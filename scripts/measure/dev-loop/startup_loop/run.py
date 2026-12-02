@@ -24,9 +24,6 @@ GRAPH = {"compile": [], "link": ["compile"], "sign": ["link"], "quit": [], "laun
 ANCHOR = 'defer { DebugTimings.markLaunch("did_finish_launching_end") }'
 IDLE_S = 15  # after a launch: time for the window, the typed key's echo and the app to go idle before the next step
 EXEC_SETTLE_MS = 5000  # a new process's path can still change by exec this long after its start (Watcher.sweep)
-# Executables whose own name says little (Python 12.6 s, bash 1.9 s at fa3a6bd6): the watcher reads their argv once
-# (KERN_PROCARGS2) and uncovered_by_process names them by the script they run.
-INTERPRETERS = ("python", "python3", "Python", "bash", "sh", "zsh", "node", "bun", "perl", "ruby", "git", "env")
 FRONT_WAIT_S = 10  # tab.focus to the seeded terminal tab back in front (front_drift); the app answers in well under 1 s
 LAUNCH_WAIT_S = 180  # LaunchServices' open to the app's process: a few s; 60 s once ran out (step a8b4d181c32ad2c06b3a0126)
 
@@ -49,7 +46,6 @@ class Watcher(threading.Thread):
         self.lib = ctypes.CDLL("/usr/lib/libproc.dylib")
         self.interval, self.procs, self.live, self.lock, self.stop_flag = interval, {}, {}, threading.Lock(), False
         self.buf = (ctypes.c_int * 16384)()
-        self.lib_c = ctypes.CDLL("/usr/lib/libc.dylib")
 
     def path(self, pid):
         buf = ctypes.create_string_buffer(4096)
@@ -85,22 +81,6 @@ class Watcher(threading.Thread):
         argv = rest.split(b"\0")[:argc]
         return script_of([a.decode(errors="replace") for a in argv])
 
-    def args(self, pid):
-        """pid's argv (KERN_PROCARGS2: argc, the exec path, NUL padding, then argv), [] when unreadable."""
-        size = ctypes.c_size_t(0)
-        mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
-        if self.lib_c.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or size.value < 8:
-            return []
-        buf = ctypes.create_string_buffer(size.value)
-        if self.lib_c.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
-            return []
-        return parse_procargs(buf.raw[:size.value])
-
-    def label(self, rec):
-        """rec's argv, read once its path names an interpreter (the read is a syscall per process, so only those)."""
-        if rec.get("argv") is None and os.path.basename(rec["path"] or rec["name"]).split(".")[0] in INTERPRETERS:
-            rec["argv"] = self.args(rec["pid"])
-
     def sweep(self):
         n = self.lib.proc_listallpids(self.buf, ctypes.sizeof(self.buf))
         t = now_ms()
@@ -114,7 +94,6 @@ class Watcher(threading.Thread):
                     key = (pid, rec["start"])
                     self.procs.setdefault(key, rec)
                     self.live[pid] = key
-                    self.label(self.procs[key])
             for pid in list(self.live):
                 if pid not in pids:
                     self.procs[self.live.pop(pid)]["end"] = t
@@ -127,12 +106,9 @@ class Watcher(threading.Thread):
                 if t - rec["start"] < EXEC_SETTLE_MS:
                     path = self.path(pid)
                     if path:
-                        if path != rec["path"]:
-                            rec["argv"] = None  # an exec: read the new program's argv
                         rec["path"] = path
                     if os.path.basename(rec["path"]) in SCRIPT_HOSTS and (rec.get("script") or "-c").startswith("-c"):
                         rec["script"] = self.script(pid)  # an `sh -c "exec script.sh"` phase became the script
-                    self.label(rec)
 
     def run(self):
         while not self.stop_flag:
@@ -534,48 +510,7 @@ def failure_lines(text, limit=1500):
     return " || ".join(parts)[:limit * 2]
 
 
-def parse_procargs(raw):
-    """argv out of a KERN_PROCARGS2 buffer: a 4-byte argc, the exec path, NUL padding, then argc NUL-ended strings."""
-    if len(raw) < 4:
-        return []
-    argc = int.from_bytes(raw[:4], "little")
-    rest = raw[4:]
-    end = rest.find(b"\0")
-    if end < 0:
-        return []
-    i = end
-    while i < len(rest) and rest[i:i + 1] == b"\0":
-        i += 1
-    words = rest[i:].split(b"\0")[:argc]
-    return [w.decode(errors="replace") for w in words]
-
-
-def process_label(rec):
-    """An executable's name, plus the script an interpreter runs (`Python nightly_version.py`, `bash ensure-ghosttykit.sh`,
-    `git status`, `Python -c`): the first word after the interpreter that is not an option."""
-    name = os.path.basename(rec.get("path") or "") or rec.get("name") or "?"
-    argv = rec.get("argv") or []
-    if os.path.basename(name).split(".")[0] not in INTERPRETERS or len(argv) < 2:
-        return name
-    words = argv[1:]
-    if os.path.basename(argv[0]) == "env" or name == "env":
-        words = [w for w in words if "=" not in w]
-    if name == "git":  # git's subcommand, past -C DIR, -c K=V and the other options
-        i = 0
-        while i < len(words) and words[i].startswith("-"):
-            i += 2 if words[i] in ("-C", "-c", "--git-dir", "--work-tree") else 1
-        return "git %s" % words[i] if i < len(words) else name
-    for i, w in enumerate(words):
-        if w == "-c":
-            return "%s -c" % name
-        if w in ("-m",) and i + 1 < len(words):
-            return "%s -m %s" % (name, words[i + 1])
-        if not w.startswith("-"):
-            return "%s %s" % (name, os.path.basename(w) if "/" in w or w.endswith((".py", ".sh", ".js", ".ts")) else w)
-    return name
-
-
-def uncovered_by_process(procs, spans, t0, t1, root_pid, top=16):
+def uncovered_by_process(procs, spans, t0, t1, root_pid, top=8):
     """ms of [t0, t1] no compile/link/sign/quit span covers, each moment to the newest live process under root_pid
     (reload.sh), by executable name: where a round's unattributed build time goes (cargo, node, xcodebuild's own
     planning, a script phase). Moments with none of them live are `(none)`. Sampled at 10 ms, so shorter processes
@@ -600,7 +535,7 @@ def uncovered_by_process(procs, spans, t0, t1, root_pid, top=16):
         if any(s <= mid < e for _, s, e in spans):
             continue
         live = [r for r in mine if r["start"] <= mid < ends(r)]
-        name = process_label(max(live, key=lambda r: r["start"])) if live else "(none)"
+        name = (os.path.basename(max(live, key=lambda r: r["start"])["path"]) or "?") if live else "(none)"
         total[name] = total.get(name, 0.0) + (b - a)
     return dict(sorted(((k, round(v, 1)) for k, v in total.items()), key=lambda kv: -kv[1])[:top])
 
@@ -1288,15 +1223,6 @@ def self_test():
     assert classify(procs) == [("sign", 31, 45)]
     got = uncovered_by_process(procs, [("sign", 31, 45)], 0, 100, 10)
     assert got == {"python3": 55.0, "(none)": 31.0}, got
-    procs[1]["argv"] = ["/usr/bin/python3", "-I", "/r/scripts/ci/nightly_version.py", "next-base"]
-    procs[2]["argv"] = ["/usr/bin/python3", "-c", "import json"]
-    got = uncovered_by_process(procs, [("sign", 31, 45)], 0, 100, 10)
-    assert got == {"python3 nightly_version.py": 25.0, "python3 -c": 30.0, "(none)": 31.0}, got
-    assert process_label({"path": "/usr/bin/git", "argv": ["git", "-C", "/r", "status"]}) == "git status"
-    assert process_label({"path": "/opt/homebrew/bin/bash", "argv": ["bash", "/r/scripts/ensure-ghosttykit.sh"]}) \
-        == "bash ensure-ghosttykit.sh"
-    raw = (2).to_bytes(4, "little") + b"/bin/bash\0\0\0bash\0/r/x.sh\0HOME=/h\0"
-    assert parse_procargs(raw) == ["bash", "/r/x.sh"], parse_procargs(raw)
     excerpt = ("/r/Sources/A.swift:35:10: error: cannot find 'x' in scope\n"
                "35 |     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {\n"
                "   |          `- error: cannot find 'x' in scope\n"

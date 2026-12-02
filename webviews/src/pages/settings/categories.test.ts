@@ -115,14 +115,6 @@ test("the Development category shows only in DEV builds", () => {
   expect(categories.filter((category) => category.devOnly).map((category) => category.id)).toEqual(["development"]);
 });
 
-test("the Customize category is hidden from Settings navigation and redirects to General", () => {
-  const ids = (devBuild: boolean) => shownCategories(devBuild).map((category) => category.id);
-  expect(ids(false)).not.toContain("customize");
-  expect(ids(true)).not.toContain("customize");
-  expect(shownSection("customize", false)).toBe(defaultCategory);
-  expect(shownSection("customize", true)).toBe(defaultCategory);
-});
-
 test("Devices shows in every build: NIGHTLY and Release use the built-in device hub", () => {
   // Mac Screen's sharing switch, device permissions and relays live only in Settings > Devices.
   const ids = (devBuild: boolean) => shownCategories(devBuild).map((category) => category.id);

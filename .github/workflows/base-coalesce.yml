@@ -48,17 +48,6 @@ name: base coalesce
 # window. On 2026-11-26 four 01:00Z runs each published and rebuilt the whole tree for one daemon-test red.
 # The REST lookup is the fallback for a caller with no marker job, and is skipped when the installation's REST budget
 # is spent (2026-11-25 02:37Z: the first push after the fix got HTTP 403 and held the window).
-#
-# `until_done: true` replaces the wall-clock window with a queue of depth one (cmux-tui-artifacts, 2026-12-01): a push
-# runs when no run of KEY is in flight, and every push that lands while one is in flight is skipped, so the first push
-# after that run ends runs on the tip. Nothing is cancelled and nothing waits on a runner. A run that claims the queue
-# saves `base-coalesce-KEY-s-EPOCH-RUNID` (it started), and the caller's last job calls this workflow again with
-# `mark_ended: true` and that id, whatever the run's result, to save `base-coalesce-KEY-e-EPOCH-RUNID` (it ended). A
-# run counts as in flight while its start is younger than HOLD minutes and has no end marker: HOLD is only the bound
-# on a run that died before it could mark, never a cadence. The window rule built the first push of each hour and
-# dropped the rest whether or not a build was running: on 2026-12-01 a 10:09Z merge sat behind the 10:00Z claim with
-# no build of its own until 11:00Z, 100 commits and two hours from a tryable build, while the 08:00Z and 09:00Z
-# builds overlapped on the same builders and took 123 and 91 minutes. A failed lookup runs the push (one extra run).
 on:
   workflow_call:
     inputs:
@@ -112,20 +101,6 @@ on:
           rebuild does not fix, and does not fall back to the REST lookup that would find this run
         type: boolean
         default: false
-      until_done:
-        description: >-
-          a queue of depth one instead of the wall-clock window: a push runs when no run of KEY is in flight, and
-          hold_minutes only bounds a run that died without its end marker (the header)
-        type: boolean
-        default: false
-      mark_ended:
-        description: "the caller's last job, with until_done: save the end marker of the run FLIGHT names, whatever its result"
-        type: boolean
-        default: false
-      flight:
-        description: with mark_ended, the id this run's coalesce job gave its claim (needs.coalesce.outputs.flight)
-        type: string
-        default: ''
     outputs:
       run:
         description: "'true' when this run's checks run, 'false' when a newer window's run covers this push"
@@ -142,9 +117,6 @@ on:
       claimed:
         description: "'true' when this run claimed its window or a retry of it (a failure job marks only such a run)"
         value: ${{ jobs.coalesce.outputs.claimed }}
-      flight:
-        description: "with until_done, the id of the claim this run took (EPOCH-RUNID), '' when it took none"
-        value: ${{ jobs.coalesce.outputs.flight }}
 
 permissions: {}
 
@@ -157,7 +129,7 @@ jobs:
     name: coalesce
     # Only pushes to feat-cmux-next decide anything: a pull request (and a workflow_call from one), a dispatch and any
     # other ref skip this job, so its outputs are empty and the caller's jobs run as before.
-    if: ${{ !inputs.mark_failed && !inputs.mark_ended && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
+    if: ${{ !inputs.mark_failed && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.runner || 'cmux-linux' }}
     timeout-minutes: 5
     # actions: read lists this workflow's runs in the window (the failed-run retry); the caller's coalesce job grants it.
@@ -169,12 +141,10 @@ jobs:
       window: ${{ steps.window.outputs.window }}
       round: ${{ steps.decide.outputs.round }}
       claimed: ${{ steps.decide.outputs.save }}
-      flight: ${{ steps.decide.outputs.flight }}
     env:
       KEY: ${{ inputs.key }}
       HOLD_MINUTES: ${{ inputs.hold_minutes }}
       ON: ${{ !inputs.no_coalesce && '1' || '0' }}
-      UNTIL_DONE: ${{ inputs.until_done && '1' || '0' }}
       RETRIES: ${{ inputs.retries }}
       # Read from the push payload, no API call. GitHub commits every PR merge (squash, merge, rebase through the API)
       # as `GitHub <noreply@github.com>`; anything else on the tip was pushed by hand or by a bot.
@@ -206,7 +176,7 @@ jobs:
 
       - name: Has this window's run started?
         id: claimed
-        if: ${{ env.ON == '1' && env.UNTIL_DONE != '1' && github.run_attempt == '1' }}
+        if: ${{ env.ON == '1' && github.run_attempt == '1' }}
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -289,49 +259,6 @@ jobs:
           key: base-coalesce-${{ inputs.key }}-w-${{ steps.window.outputs.window }}-r-${{ steps.failed.outputs.retry }}
           lookup-only: true
 
-      # until_done (the header): the newest `-s-` entry is the last run that claimed the queue; it holds the queue
-      # while it is younger than HOLD minutes and has no `-e-` entry. A lookup that fails finds nothing in flight.
-      - name: Find the newest run that claimed the queue
-        id: started
-        if: ${{ env.ON == '1' && env.UNTIL_DONE == '1' && github.run_attempt == '1' }}
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: .base-coalesce/record
-          key: base-coalesce-${{ inputs.key }}-s-none
-          restore-keys: base-coalesce-${{ inputs.key }}-s-
-          lookup-only: true
-
-      - name: Is that run still inside its bound?
-        id: flight
-        if: ${{ steps.started.outputs.cache-matched-key != '' }}
-        continue-on-error: true
-        env:
-          STARTED: ${{ steps.started.outputs.cache-matched-key }}
-        run: |
-          set -euo pipefail
-          id=${STARTED##*-s-}; at=${id%%-*}; hold=${HOLD_MINUTES%.*}
-          [[ "$id" =~ ^[0-9]+-[0-9]+$ ]] || { echo "unreadable start record $STARTED: nothing counts as in flight"; exit 0; }
-          age=$(( ${NOW:-$(date +%s)} - at ))
-          if [ "$age" -ge 0 ] && [ "$age" -lt $(( hold * 60 )) ]; then
-            echo "run ${id#*-} claimed the queue ${age} s ago, inside the ${hold}-minute bound"
-            echo "id=$id" >> "$GITHUB_OUTPUT"
-          else
-            echo "run ${id#*-} claimed the queue ${age} s ago, past the ${hold}-minute bound: it no longer holds it"
-          fi
-
-      - name: Has that run ended?
-        id: ended
-        if: ${{ steps.flight.outputs.id != '' }}
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: .base-coalesce/record
-          key: base-coalesce-${{ inputs.key }}-e-${{ steps.flight.outputs.id }}
-          lookup-only: true
-
       # The newest `-t-` entry is the last tip a run started on; its key names it.
       - name: Find the last tested tip
         id: last
@@ -355,8 +282,6 @@ jobs:
           RETRY: ${{ steps.failed.outputs.retry }}
           RETRIED: ${{ steps.retried.outputs.cache-hit }}
           ROUND: ${{ steps.failed.outputs.round }}
-          IN_FLIGHT: ${{ steps.flight.outputs.id }}
-          ENDED: ${{ steps.ended.outputs.cache-hit }}
         run: |
           set -euo pipefail
           sha_re='^[0-9a-f]{40}$'
@@ -369,21 +294,6 @@ jobs:
             [[ "$base" =~ $sha_re ]] || base=unknown
             echo "a re-run of ${GITHUB_SHA:0:12}: the checks run again from ${base:0:12}, the range its first attempt covered"
             printf 'run=true\nbase=%s\nsave=false\nsave_window=false\n' "$base" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if [ "${UNTIL_DONE:-0}" = 1 ]; then
-            if [ -n "${IN_FLIGHT:-}" ] && [ "${ENDED:-}" != true ]; then
-              echo "run ${IN_FLIGHT#*-} is in flight: ${GITHUB_SHA:0:12} runs nothing, and the first push after it ends runs on the tip"
-              echo "### $KEY: coalesced (run ${IN_FLIGHT#*-} is in flight; the first push after it ends runs)" >> "$GITHUB_STEP_SUMMARY"
-              printf 'run=false\nbase=\nsave=false\nsave_window=false\n' >> "$GITHUB_OUTPUT"; exit 0
-            fi
-            base=${LAST_KEY##*-t-}
-            [[ "$base" =~ $sha_re ]] || base=unknown
-            [ "$base" != "$GITHUB_SHA" ] || base=unknown
-            flight="${NOW:-$(date +%s)}-$GITHUB_RUN_ID"
-            echo "nothing is in flight: the checks run on ${GITHUB_SHA:0:12}, covering every push since ${base:0:12}"
-            echo "### $KEY: runs on ${GITHUB_SHA:0:12}, covering since ${base}" >> "$GITHUB_STEP_SUMMARY"
-            mkdir -p .base-coalesce && printf '%s\n' "$base" > .base-coalesce/record
-            printf 'run=true\nbase=%s\nsave=true\nsave_window=false\nround=0\nflight=%s\n' "$base" "$flight" >> "$GITHUB_OUTPUT"; exit 0
           fi
           if [ "$CLAIMED" = true ] && [ "$DIRECT" = 1 ]; then
             base=${LAST_KEY##*-t-}
@@ -422,15 +332,6 @@ jobs:
           path: .base-coalesce/record
           key: base-coalesce-${{ inputs.key }}-w-${{ steps.window.outputs.window }}${{ steps.failed.outputs.retry != '' && format('-r-{0}', steps.failed.outputs.retry) || '' }}
 
-      - name: Record that this run claimed the queue
-        if: ${{ steps.decide.outputs.flight != '' && github.run_attempt == '1' }}
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: .base-coalesce/record
-          key: base-coalesce-${{ inputs.key }}-s-${{ steps.decide.outputs.flight }}
-
       - name: Record this tip as tested
         if: ${{ steps.decide.outputs.save == 'true' && github.run_attempt == '1' }}
         continue-on-error: true
@@ -449,7 +350,7 @@ jobs:
   # the next push of the window run again without the REST API (the header).
   mark:
     name: mark this window's run failed
-    if: ${{ (inputs.mark_failed || inputs.mark_ended) && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
+    if: ${{ inputs.mark_failed && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.runner || 'cmux-linux' }}
     timeout-minutes: 5
     env:
@@ -457,11 +358,9 @@ jobs:
       ROUND: ${{ inputs.round }}
       HELD: ${{ inputs.held }}
       RETRIES: ${{ inputs.retries }}
-      FLIGHT: ${{ inputs.flight }}
     steps:
       - name: Name the marker
         id: name
-        if: ${{ inputs.mark_failed }}
         run: |
           set -euo pipefail
           [[ "$WINDOW" =~ ^[0-9]+$ && "$ROUND" =~ ^[0-9]+$ ]] || { echo "no window or round: nothing to mark"; exit 0; }
@@ -485,26 +384,6 @@ jobs:
         with:
           path: .base-coalesce/record
           key: base-coalesce-${{ inputs.key }}-f-${{ steps.name.outputs.key }}
-
-      # mark_ended (until_done): this run no longer holds the queue, whatever its result; the next push runs.
-      - name: Name the run that ended
-        id: ended
-        if: ${{ inputs.mark_ended }}
-        run: |
-          set -euo pipefail
-          [[ "$FLIGHT" =~ ^[0-9]+-[0-9]+$ ]] || { echo "this run claimed nothing: nothing to mark"; exit 0; }
-          mkdir -p .base-coalesce && printf '%s\n' "$GITHUB_RUN_ID" > .base-coalesce/record
-          echo "key=$FLIGHT" >> "$GITHUB_OUTPUT"
-          echo "run $GITHUB_RUN_ID ended: the next push runs on the tip"
-
-      - name: Save the ended marker
-        if: ${{ steps.ended.outputs.key != '' }}
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: .base-coalesce/record
-          key: base-coalesce-${{ inputs.key }}-e-${{ steps.ended.outputs.key }}
 
       - name: Clean up
         if: ${{ always() }}

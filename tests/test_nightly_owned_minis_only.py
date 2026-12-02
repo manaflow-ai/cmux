@@ -456,7 +456,7 @@ class OwnedWorkdirSteps(unittest.TestCase):
     # host's, "an ephemeral runner" emptied its workspace there and both tests went red (feat-cmux-next 82b21593).
     FLEET_MARKER = "/Users/Shared/cmux-build-fleet"
 
-    def run_step(self, step: dict, runner: str, runner_os: str, fleet: bool = False) -> tuple[set, set]:
+    def run_step(self, step: dict, runner: str, fleet: bool = False) -> tuple[set, set]:
         with tempfile.TemporaryDirectory() as temp:
             ws, tmp = Path(temp) / "ws", Path(temp) / "tmp"
             for directory in (ws / "nightly-out", ws / ".publish-tooling", tmp / "gh-app-token", tmp / "_runner_file_commands"):
@@ -471,45 +471,22 @@ class OwnedWorkdirSteps(unittest.TestCase):
             run = run.replace(self.FLEET_MARKER, str(marker))
             subprocess.run(["/bin/bash", "-e", "-c", run], check=True,
                            env={"PATH": "/usr/bin:/bin", "HOME": temp, "RUNNER_NAME": runner,
-                                "RUNNER_OS": runner_os,
                                 "GITHUB_WORKSPACE": str(ws), "RUNNER_TEMP": str(tmp)})
             return {p.name for p in ws.iterdir()}, {p.name for p in tmp.iterdir()}
 
-    def run_claim_gate(self, runner: str, runner_os: str, claim: str = "") -> tuple[subprocess.CompletedProcess, str]:
-        with tempfile.TemporaryDirectory() as temp:
-            output = Path(temp) / "github-output"
-            env = {"PATH": "/usr/bin:/bin", "HOME": temp, "RUNNER_NAME": runner,
-                   "RUNNER_OS": runner_os, "GITHUB_OUTPUT": str(output)}
-            if claim:
-                env["GLAEDA_JOB_CLAIM"] = claim
-            result = subprocess.run(["/bin/bash", "-e", "-c", str(steps("publish-nightly")[0]["run"])],
-                                    capture_output=True, text=True, env=env)
-            return result, output.read_text() if output.exists() else ""
-
-    def test_claim_gate_does_not_treat_a_linux_shared_path_as_owned(self) -> None:
-        result, output = self.run_claim_gate("GitHub Actions 12", "Linux")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(output, "")
-        result, output = self.run_claim_gate("glaeda-runner-cmux7-glaeda-nightly-only-4", "Linux", "exclusive")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(output, "claim=owned\n")
-
     def test_clean_empties_the_workspace_on_an_owned_mac(self) -> None:
         clean = steps("publish-nightly")[1]
-        self.assertEqual(self.run_step(clean, "glaeda-runner-cmux15-glaeda-nightly-only-3", "macOS"),
+        self.assertEqual(self.run_step(clean, "glaeda-runner-cmux15-glaeda-nightly-only-3"),
                          (set(), {"gh-app-token", "_runner_file_commands"}))
-        self.assertEqual(self.run_step(clean, "GitHub Actions 12", "Linux")[0], {"nightly-out", ".publish-tooling", "appcast.xml"})
+        self.assertEqual(self.run_step(clean, "GitHub Actions 12")[0], {"nightly-out", ".publish-tooling", "appcast.xml"})
         # A fleet Mac whose runner name is not glaeda's is owned by its marker.
-        self.assertEqual(self.run_step(clean, "GitHub Actions 12", "macOS", fleet=True)[0], set())
-        # A fleet Linux host carries the marker too, but it is not an owned Mac: its workspace stays.
-        self.assertEqual(self.run_step(clean, "GitHub Actions 12", "Linux", fleet=True)[0], {"nightly-out", ".publish-tooling", "appcast.xml"})
+        self.assertEqual(self.run_step(clean, "GitHub Actions 12", fleet=True)[0], set())
 
     def test_wipe_removes_tokens_and_files_but_the_runners_own(self) -> None:
         wipe = steps("publish-nightly")[-1]
-        self.assertEqual(self.run_step(wipe, "glaeda-runner-cmux7s-glaeda-nightly-only-4", "macOS"), (set(), {"_runner_file_commands"}))
-        self.assertEqual(self.run_step(wipe, "GitHub Actions 12", "Linux")[1], {"gh-app-token", "_runner_file_commands"})
-        self.assertEqual(self.run_step(wipe, "GitHub Actions 12", "macOS", fleet=True), (set(), {"_runner_file_commands"}))
-        self.assertEqual(self.run_step(wipe, "GitHub Actions 12", "Linux", fleet=True)[1], {"gh-app-token", "_runner_file_commands"})
+        self.assertEqual(self.run_step(wipe, "glaeda-runner-cmux7s-glaeda-nightly-only-4"), (set(), {"_runner_file_commands"}))
+        self.assertEqual(self.run_step(wipe, "GitHub Actions 12")[1], {"gh-app-token", "_runner_file_commands"})
+        self.assertEqual(self.run_step(wipe, "GitHub Actions 12", fleet=True), (set(), {"_runner_file_commands"}))
 
 
 class RecoveryTakesAnOwnedPick(unittest.TestCase):

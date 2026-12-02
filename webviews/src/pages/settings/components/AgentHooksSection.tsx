@@ -102,6 +102,7 @@ function HookRow({
             data-tone={hook.enabled ? "success" : "neutral"}
             data-hook-status=""
           >
+            <span className="accounts-dot" aria-hidden="true" />
             {t(hook.enabled ? "settingsWindow.agentHooks.on" : "settingsWindow.agentHooks.off")}
           </span>
           {!hook.read_only && !confirming && (

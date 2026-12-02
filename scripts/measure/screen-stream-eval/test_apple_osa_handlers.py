@@ -1,4 +1,4 @@
-"""Every AppleScript (heredoc or .applescript file) in the eval closes each handler with its own name.
+"""Every AppleScript heredoc in the eval's shell scripts closes each handler with its own name.
 
 The apple target's tests stub osascript, so an AppleScript compile error (a handler `on f(...)`
 closed by `end run`) reached a leased two-Mac run before anything noticed. This reads the
@@ -37,15 +37,12 @@ def heredocs():
     for path in sorted(HERE.rglob("*.sh")):
         for m in HEREDOC.finditer(path.read_text()):
             yield path, m.group("body")
-    for path in sorted(HERE.rglob("*.applescript")):
-        yield path, path.read_text()
 
 
 class HandlerTests(unittest.TestCase):
     def test_every_heredoc_handler_closes_with_its_name(self):
         found = list(heredocs())
-        self.assertTrue(any(p.name == "apple-quality.applescript" for p, _ in found),
-                        "apple-quality.applescript not found; the quality-menu script moved")
+        self.assertTrue(found, "no AppleScript heredoc found; the pattern no longer matches apple.sh")
         for path, body in found:
             with self.subTest(path=path.name):
                 self.assertEqual(handler_errors(body), [])

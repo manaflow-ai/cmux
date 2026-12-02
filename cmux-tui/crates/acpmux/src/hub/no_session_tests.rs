@@ -104,28 +104,8 @@ fn a_chat_named_by_its_id_names_the_register_step() {
     assert!(text.starts_with("no session 6e0bad7d on b; if 6e0bad7d is"), "{text}");
     assert_eq!(data["unregisteredChat"]["register"], "claude-code-6e0bad7d");
     let (text, data) = hub.no_session_text("b/interim-coord");
+    assert!(!text.contains("acpmux register"), "{text}");
     assert!(data.get("unregisteredChat").is_none());
-    // A plain name gets the one general line: it may be a chat that never registered, or one
-    // whose registration went with a restart (Leo, 2026-12-01, of desktop-zoe).
-    let hint = "if interim-coord is a Claude desktop or terminal chat acpmux did not start, it gets that name when the chat runs `acpmux register interim-coord` in its own shell on b (`acpmux register --help`)";
-    assert!(text.ends_with(hint), "{text}");
-    assert_eq!(data["registerHint"], hint);
-    // A subagent's path is never a chat's own name: no line.
-    let (text, data) = hub.no_session_text("b/review/chil");
-    assert!(!text.contains("register"), "{text}");
-    assert!(data.get("registerHint").is_none());
-    // An id-like name already names the register step: no second line.
-    let (text, data) = hub.no_session_text("b/6e0bad7d");
-    assert!(!text.contains("register --help"), "{text}");
-    assert!(data.get("registerHint").is_none());
-    // The whole refusal keeps the start every client reads as no session.
-    let refusal = hub.no_session_refusal("desktop-zoe");
-    assert!(
-        refusal.message.starts_with("no session matches \"desktop-zoe\" ("),
-        "{}",
-        refusal.message
-    );
-    assert!(refusal.message.contains("`acpmux register desktop-zoe`"), "{}", refusal.message);
 }
 
 #[test]

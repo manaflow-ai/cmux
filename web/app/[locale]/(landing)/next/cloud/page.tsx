@@ -50,7 +50,7 @@ export default async function NextCloudPlansPage({ params }: { params: Promise<{
       </div>
       <FeatureList
         items={[
-          plan.overage ? t("after", { price: usd(NEXT_OVERAGE_STANDARD_MACHINE_HOUR_USD, 2) }) : t("afterUpgrade"),
+          t("after", { price: usd(NEXT_OVERAGE_STANDARD_MACHINE_HOUR_USD, 2) }),
           t("metering"),
           t("paused"),
         ]}

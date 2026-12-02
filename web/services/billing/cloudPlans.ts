@@ -5,10 +5,9 @@
  * The numbers are the price book's, copied by name because the price book
  * lives in the private cmux-platform repository, which this package cannot
  * import. Change them only together with it:
- * - cmux-platform src/server/cloud/domain/Plan.ts: NEXT_*_INCLUDED_MACHINE_MINUTES,
- *   NEXT_STANDARD_MACHINE_VCPUS, UNMETERED_COUNTS (`max_active` ->
- *   NEXT_PLAN_KEPT_RUNNING), and OVERAGE_PLAN (NEXT_OVERAGE_PLAN) (launch plans,
- *   cmuxterm-hq RFD 0081, "Launch plans: no gate"; Leo, 2026-11-23: "dont gate. just go.").
+ * - cmux-platform src/server/cloud/domain/Plan.ts: NEXT_*_INCLUDED_MACHINE_MINUTES
+ *   and NEXT_STANDARD_MACHINE_VCPUS (launch plans, cmuxterm-hq RFD 0081,
+ *   "Launch plans: no gate"; Leo, 2026-11-23: "dont gate. just go.").
  * - cmux-platform src/server/billing/Margin.ts: NEXT_PLAN_PRICES (month_usd)
  *   and NEXT_OVERAGE_STANDARD_MACHINE_HOUR_USD.
  *
@@ -49,22 +48,15 @@ export const NEXT_PLAN_NAMES: Readonly<Record<NextPlanId, string>> = {
 };
 
 /**
- * How many machines each plan keeps running at once: cmux-platform Plan.ts
- * UNMETERED_COUNTS `max_active`, which the platform enforces (Admission.ts,
- * `cloud.quota.exceeded`). Every machine draws on the same monthly hours.
+ * How many agents each plan keeps running at once: cmuxterm-hq RFD 0135
+ * ("Onboarding", the plan table), which RFD 0078's rule follows (RFD 0076's
+ * counts). Plan copy only: the platform does not enforce these counts yet.
  */
 export const NEXT_PLAN_KEPT_RUNNING: Readonly<Record<NextPlanId, number>> = {
-  next_plus: 8,
-  next_pro: 32,
-  next_max: 64,
+  next_plus: 3,
+  next_pro: 5,
+  next_max: 50,
 };
-
-/**
- * The plan that buys hours past its pool: NEXT Max alone (cmux-platform
- * Plan.ts OVERAGE_PLAN). NEXT Plus and Pro pause at the end of their hours and
- * offer a larger plan; the platform refuses them a spend limit above $0.
- */
-export const NEXT_OVERAGE_PLAN: NextPlanId = "next_max";
 
 export type CloudPlanFacts = {
   readonly id: NextPlanId;
@@ -74,8 +66,6 @@ export type CloudPlanFacts = {
   readonly includedHours: number;
   /** Agents kept running at once. */
   readonly keptRunning: number;
-  /** Whether hours past the plan's are sold (NEXT Max only), at NEXT_OVERAGE_STANDARD_MACHINE_HOUR_USD. */
-  readonly overage: boolean;
 };
 
 /** A plan's included awake hours of the standard machine. */
@@ -91,6 +81,5 @@ export function cloudPlanFacts(): readonly CloudPlanFacts[] {
     monthUsd: NEXT_PLAN_MONTH_USD[id],
     includedHours: includedStandardMachineHours(id),
     keptRunning: NEXT_PLAN_KEPT_RUNNING[id],
-    overage: id === NEXT_OVERAGE_PLAN,
   }));
 }

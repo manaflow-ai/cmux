@@ -35,15 +35,8 @@ sources="$package/Sources/ViewShell"
 target="$(uname -m)-apple-macos14.0"
 work="$(mktemp -d "${TMPDIR:-/tmp}/cmux-view-shell-patch.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-# No python3 or perl on the hot path (each start is tens of ms, on a loop whose floor is ~250 ms: goal
-# dev-loop-ceiling, swift_inject). bash 5's clock where there is one, else date's seconds.
-started="${EPOCHREALTIME:-$(date +%s)}"
-patch="patch-${started%.*}-$$.dylib"
-# A cache key: md5 (a small binary on macOS) where it is, else shasum (perl, slower to start).
-key_of() {
-  if command -v md5 >/dev/null 2>&1; then md5 -q; else shasum -a 256 | cut -c1-32; fi
-}
-developer="$(xcode-select -p 2>/dev/null || true)"
+started=$(python3 -c 'import time; print(f"{time.time():.3f}")')
+patch="patch-$(date +%s)-$$.dylib"
 
 all=("$sources"/*.swift)
 # What the running build compiled (an object per file in `ViewShell.build`) and when: a file with
@@ -52,10 +45,10 @@ build="${CMUX_VIEW_SHELL_BUILD:-$package/.build/debug}"
 compiled="$build/ViewShell.build"
 executable="$build/cmux-view-shell"
 names=()
-for file in "${files[@]}"; do name="${file##*/}"; names+=("${name%.swift}"); done
+for file in "${files[@]}"; do names+=("$(basename "$file" .swift)"); done
 if [[ -d "$compiled" && -f "$executable" ]]; then
   for file in "${all[@]}"; do
-    name="${file##*/}"; name="${name%.swift}"
+    name="$(basename "$file" .swift)"
     why=""
     if [[ ! -f "$compiled/$name.swift.o" ]]; then why="new since the build"
     elif [[ "$file" -nt "$executable" ]]; then why="changed since the build"; fi
@@ -77,7 +70,8 @@ done
 # driver nor the other files' jobs run each time. Anything the plan cannot do falls back to the whole compile.
 flags=(-module-name ViewShell -target "$target" -Onone -g -enable-testing -DDEBUG -DSWIFT_PACKAGE -swift-version 6)
 plans="${XDG_CACHE_HOME:-$HOME/.cache}/cmux-view-shell/plans"
-key="$(printf '%s\n' "${DEVELOPER_DIR:-}" "$developer" "${flags[@]}" "${all[@]}" | key_of)"
+key="$(printf '%s\n' "${DEVELOPER_DIR:-}" "$(xcode-select -p 2>/dev/null || true)" "${flags[@]}" "${all[@]}" \
+  | shasum -a 256 | cut -c1-32)"
 plan="$plans/$key.txt"
 if [[ ! -s "$plan" ]]; then
   mkdir -p "$plans"
@@ -100,7 +94,8 @@ fi
 # that same job each time: 168 ms where the job alone takes 118 (goal dev-loop-ceiling, swift_inject on a fleet Mac).
 # A plan that is not one linker job, or a job that fails, falls back to the driver (and drops the kept plan).
 link_flags=(-target "$target" -module-name ViewShellPatch -Xlinker -undefined -Xlinker dynamic_lookup)
-link_key="$(printf '%s\n' "${DEVELOPER_DIR:-}" "$developer" "${link_flags[@]}" "${names[@]}" | key_of)"
+link_key="$(printf '%s\n' "${DEVELOPER_DIR:-}" "$(xcode-select -p 2>/dev/null || true)" "${link_flags[@]}" "${names[@]}" \
+  | shasum -a 256 | cut -c1-32)"
 link_plan="$plans/link-$link_key.argv"
 if [[ ! -s "$link_plan" ]]; then
   mkdir -p "$plans"

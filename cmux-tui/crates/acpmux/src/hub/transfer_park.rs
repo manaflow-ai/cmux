@@ -173,94 +173,15 @@ impl Hub {
                 Err(e) => json!({"transferId": transfer_id,
                                  "error": {"code": e.code, "message": e.message, "data": e.data}}),
             };
-            let listing = moved.pointer("/result/listPending") == Some(&json!(true));
             if let Err(e) = pages.call("moved", moved).await {
                 tracing::warn!(
                     stage_id,
                     "a circuit move's answer did not reach its source: {}",
                     e.message
                 );
-                return;
-            }
-            if listing {
-                super::transfer_pull::tell_listed(&mut *pages, &transfer_id).await;
             }
             return;
         }
-    }
-}
-
-/// How long a listing told over a circuit waits for the source's `listed` ask, and that ask
-/// for it, before its entry goes ([`note_listed`]).
-const CIRCUIT_LISTED_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
-
-struct CircuitListed {
-    /// The machine the move went to: the only one whose circuit may tell its listing.
-    to: String,
-    at: std::time::Instant,
-    told: tokio::sync::watch::Sender<Option<Value>>,
-}
-
-fn circuit_listings() -> std::sync::MutexGuard<'static, HashMap<String, CircuitListed>> {
-    static LISTED: std::sync::OnceLock<std::sync::Mutex<HashMap<String, CircuitListed>>> =
-        std::sync::OnceLock::new();
-    LISTED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// The entry of move `transfer_id` to `to`, made when there is none (and entries past
-/// [`CIRCUIT_LISTED_KEPT`] dropped); None when it names another machine.
-fn circuit_listing(
-    transfer_id: &str,
-    to: &str,
-) -> Option<tokio::sync::watch::Receiver<Option<Value>>> {
-    let mut listed = circuit_listings();
-    listed.retain(|_, entry| entry.at.elapsed() < CIRCUIT_LISTED_KEPT);
-    let entry = listed.entry(transfer_id.to_owned()).or_insert_with(|| CircuitListed {
-        to: to.to_owned(),
-        at: std::time::Instant::now(),
-        told: tokio::sync::watch::channel(None).0,
-    });
-    (entry.to == to).then(|| entry.told.subscribe())
-}
-
-/// `listed {transferId, listed, listedMs}` on the source, over the circuit move `moved_id` was
-/// answered on: the target's heartbeat listed the chat. Kept for [`listed_over_circuit`], so
-/// the source's `listed` ask needs no hub trip.
-pub fn note_listed(from: &str, moved_id: Option<&str>, params: &Value) -> Result<Value, RpcError> {
-    let transfer_id = params.get("transferId").and_then(Value::as_str).unwrap_or("");
-    if moved_id.is_none_or(|id| id != transfer_id) || transfer_id.is_empty() {
-        return Err(pull_error("unknown", format!("no move {transfer_id:?} was answered here")));
-    }
-    let told = json!({"listed": params.get("listed").cloned().unwrap_or(Value::Null),
-                      "listedMs": params.get("listedMs").cloned().unwrap_or(Value::Null),
-                      "via": "circuit"});
-    // The entry made here when the source's ask has not come yet; one naming another machine
-    // is left alone.
-    if circuit_listing(transfer_id, from).is_some()
-        && let Some(entry) = circuit_listings().get(transfer_id)
-    {
-        entry.told.send_replace(Some(told));
-    }
-    Ok(json!({}))
-}
-
-/// The listing of move `transfer_id` to `daemon` once its target tells it over the move's
-/// circuit ([`note_listed`]); pending forever when it never does (a target before it, a
-/// circuit gone), so it is raced against the hub's ask.
-pub async fn listed_over_circuit(transfer_id: &str, daemon: &str) -> Value {
-    let Some(mut told) = circuit_listing(transfer_id, daemon) else {
-        return std::future::pending().await;
-    };
-    let value = match told.wait_for(Option::is_some).await {
-        Ok(value) => value.clone(),
-        Err(_) => None,
-    };
-    match value {
-        Some(value) => {
-            circuit_listings().remove(transfer_id);
-            value
-        }
-        None => std::future::pending().await,
     }
 }
 

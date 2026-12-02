@@ -9,7 +9,6 @@ use acpmux::auto_session::import::Importer;
 use acpmux::auto_session::machine::attach_with;
 use acpmux::auto_session::record::AutoRecord;
 use acpmux::auto_session::runtime::ManualClock;
-use acpmux::auto_session::runtime::live::LiveSync;
 use acpmux::auto_session::{HolderHandle, HolderOptions, SessionImporter, spawn_holder_with};
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
@@ -208,12 +207,8 @@ impl World {
         // another id, so the laptop's kill of its own tree does not reach them.
         let machine_hub = hub(agent, json!({"ACPMUX_SESSION_ID": "on-the-cloud-machine"}));
         let root = dir.path().join("machine");
-        let options = HolderOptions {
-            clock: machine_clock.clone(),
-            network: None,
-            new_chats: None,
-            live: None,
-        };
+        let options =
+            HolderOptions { clock: machine_clock.clone(), network: None, new_chats: None };
         let cloud = Arc::new(phone.as_machine(VM));
         let (reader, holder) = attach_with(machine_hub.clone(), cloud, vm(), root.clone(), options);
         // The reader ends with the test's runtime.
@@ -228,22 +223,13 @@ impl World {
     /// Starts the laptop's daemon: its holder loop as `device:<id>` over the owner's
     /// transport, with the real importer over the same transport.
     pub fn start_laptop(&self) -> Daemon {
-        self.start_laptop_with(None)
-    }
-
-    /// [`World::start_laptop`] with `live` for the chats' live folder sync.
-    pub fn start_laptop_with(&self, live: Option<Arc<dyn LiveSync>>) -> Daemon {
         let hub = hub(self.agent, json!({}));
         let root = self.dir.path().join("laptop-chats");
         let cloud = Arc::new(self.laptop_net.clone());
         let importer: Arc<dyn SessionImporter> =
             Importer::new(hub.clone(), cloud.clone(), root.clone());
-        let options = HolderOptions {
-            clock: self.laptop_clock.clone(),
-            network: None,
-            new_chats: None,
-            live,
-        };
+        let options =
+            HolderOptions { clock: self.laptop_clock.clone(), network: None, new_chats: None };
         let holder = spawn_holder_with(hub.clone(), cloud, device(), importer, options);
         Daemon { hub, holder, root }
     }

@@ -11,14 +11,6 @@ const MAX_TRACKED_REQUESTS: usize = 4096;
 #[derive(Default)]
 pub(crate) struct MuxLaneTracker {
     state: Mutex<MuxLaneState>,
-    /// RFD 0164 A6 (no dead view), off by default ([`crate::client::SNAPSHOT_RESUME_ENV`]):
-    /// a snapshot viewer's READY rides the control lane, so the screen the
-    /// daemon has now reaches the phone before the bulk lane's replay of the
-    /// output missed during a drop. The receiving side
-    /// ([`crate::mux_resume_order::SnapshotResumeOrder`]) restores the order
-    /// the bulk lane gave: it drops replayed output the READY already holds
-    /// and holds history pages until their READY arrives.
-    snapshot_resume: bool,
 }
 
 #[derive(Default)]
@@ -145,8 +137,6 @@ struct MuxEnvelope<'a> {
     mode: Option<MuxName<'a>>,
     #[serde(borrow)]
     op: Option<MuxName<'a>>,
-    #[serde(borrow)]
-    phase: Option<MuxName<'a>>,
 }
 
 fn parse_envelope(line: &[u8]) -> Result<MuxEnvelope<'_>, serde_json::Error> {
@@ -154,10 +144,6 @@ fn parse_envelope(line: &[u8]) -> Result<MuxEnvelope<'_>, serde_json::Error> {
 }
 
 impl MuxLaneTracker {
-    pub(crate) fn with_snapshot_resume(snapshot_resume: bool) -> Self {
-        Self { snapshot_resume, ..Self::default() }
-    }
-
     pub(crate) fn observe_request(&self, line: &[u8], lane: Lane) {
         let Ok(envelope) = parse_envelope(line) else { return };
         if let Some(id) = envelope.id {
@@ -183,12 +169,6 @@ impl MuxLaneTracker {
                 // when the READY lands: bytes printed just after a reconnect
                 // vanish. One ordered lane keeps the cut and the bytes after
                 // it in host order.
-                "snapshot"
-                    if self.snapshot_resume
-                        && envelope.phase.as_ref().map(MuxName::as_str) == Some("ready") =>
-                {
-                    Lane::Control
-                }
                 "snapshot" | "digest" => Lane::Bulk,
                 // `resized` is not a bare ack: it carries the screen replay
                 // and pending sequence cut at the new grid, so it is a cut of

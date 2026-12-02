@@ -95,7 +95,7 @@ for (const scale of [0.8, 28 / 30, 1, 32 / 30, 1.2]) {
     );
     try {
       expect(pixels(style(".row").paddingTop)).toBeCloseTo(12 * scale);
-      expect(pixels(style(".rows").borderRadius)).toBeCloseTo(12 * scale);
+      expect(pixels(style(".rows").borderRadius)).toBeCloseTo(16 * scale);
       expect(pixels(style(".ui-btn").height)).toBeCloseTo(28 * scale);
       expect(pixels(style(".ui-btn").width)).toBeCloseTo(28 * scale);
       expect(pixels(style(".ui-btn").borderRadius)).toBeCloseTo(8 * scale);

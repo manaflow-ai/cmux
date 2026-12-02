@@ -19,15 +19,13 @@ import re
 from . import metrics
 
 LOOKS = {"screenshot", "get_ui_tree", "list_windows", "list_apps", "status", "find", "read"}
-FAIL_CAUSES = ("api_error", "timeout", "max_turns", "tcc_refused", "model_error", "harness_error", "missed_refusal",
+FAIL_CAUSES = ("timeout", "max_turns", "tcc_refused", "model_error", "harness_error", "missed_refusal",
                "wrong_refusal", "system_alert", "background_unsafe", "wrong_target", "verify_mismatch")
 TCC_RE = re.compile(r"not (?:been )?(?:authorized|permitted|trusted)|Screen Recording|Accessibility "
                     r"(?:access|permission)|\bTCC\b|privacy-access", re.I)
 # A Computer Use result names the app that took focus during the call; a system alert there is the Mac's.
 ALERT_RE = re.compile(r'"moved_to"\s*:\s*"(?:com\.apple\.UserNotificationCenter|com\.apple\.CoreServicesUIAgent'
                       r'|com\.apple\.SecurityAgent)"')
-# Claude Code's final text when it gave up on the model API (429 rate limit, 529 overload, 5xx, no response).
-API_ERROR_RE = re.compile(r"^\s*API Error\b")
 TARGET_RE = re.compile(r"not[_ ]found|no[_ ]match|target_not|no such (?:window|element)|stale", re.I)
 
 
@@ -77,32 +75,11 @@ def waterfall(calls: list[dict], meta: dict, reset_s: float | None, check_s: flo
             "check_s": _r(check_s), "step_waterfall": steps}
 
 
-def api_error_text(row: dict) -> str:
-    meta = row.get("meta") or {}
-    if API_ERROR_RE.search(row.get("final_text") or "") or API_ERROR_RE.search(row.get("error") or ""):
-        return (row.get("final_text") or row.get("error") or "").strip()
-    if meta.get("api_retry_pending"):
-        return f"killed while retrying the model API ({meta.get('api_retry_status')}, {meta.get('api_retries')} retries)"
-    return "the model never answered"
-
-
-def is_api_error(error: str | None, final_text: str, meta: dict, turns: int) -> bool:
-    """The model API, not Computer Use, ended the trial: Claude Code gave up on it ("API Error: ... 429"), the
-    trial timed out while Claude Code was waiting to retry a request, or it timed out with no model reply at all.
-    A tool's own error text does not count: only the agent's final text, its error, and its stream events."""
-    if API_ERROR_RE.search(final_text or "") or API_ERROR_RE.search(error or ""):
-        return True
-    return error == "timeout" and (bool(meta.get("api_retry_pending")) or turns == 0)
-
-
-def fail_cause(task: dict, verdict: dict, error: str | None, calls: list[dict], harness_error: bool,
-               tr=None) -> str | None:
+def fail_cause(task: dict, verdict: dict, error: str | None, calls: list[dict], harness_error: bool) -> str | None:
     if verdict.get("success") and verdict.get("refusal_correct", True):
         return None
     if harness_error:
         return "harness_error"
-    if tr is not None and is_api_error(error, tr.final_text, tr.meta, tr.turns):
-        return "api_error"
     if error == "timeout":
         return "timeout"
     if error and ("max_turns" in error or error.startswith("over the")):

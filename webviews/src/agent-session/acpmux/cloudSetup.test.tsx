@@ -102,20 +102,21 @@ test("the host's refusal becomes Set up Cloud naming the model, never a failure 
   expect(html).toContain(translate("cloudSetup.familyTitle", { name: "Claude" }));
   expect(html).toContain(translate("cloudSetup.body", { name: "Claude" }));
   expect(html).toContain(translate("cloudSetup.model", { model: "claude-opus-5-5" }));
-  // Opens Cloud Settings directly instead of showing the inline connect card modal.
-  expect(html).not.toContain('data-connect-card=""');
-  expect(html).toContain('data-action="openSettings"');
-  expect(html).toContain(translate("picker.cloud.connectFamily", { name: "Claude" }));
+  // The family's inline connect card leads: its mark, one line and one button; the rest stay quiet.
+  expect(html).toContain('data-connect-card=""');
+  expect(html).toContain(translate("connect.claude.line"));
+  expect(html).toContain(translate("connect.claude.button"));
   expect(html).not.toContain('data-action="addKey"');
+  expect(html).not.toContain('data-action="openSettings"');
   // No checklist and no host words: nothing started.
   expect(html).not.toContain("acpmux-cloud-start__failure");
   expect(html).not.toContain("cloud_setup_required");
 });
 
-test("each family opens Cloud Settings directly", () => {
-  expect(cloudSetupAction({ family: "claude" })).toBe("openSettings");
-  expect(cloudSetupAction({ family: "codex" })).toBe("openSettings");
-  expect(cloudSetupAction({ family: "codex" }, true)).toBe("openSettings");
+test("each family has one setup action", () => {
+  expect(cloudSetupAction({ family: "claude" })).toBe("setUpClaude");
+  expect(cloudSetupAction({ family: "codex" })).toBe("addKey");
+  expect(cloudSetupAction({ family: "codex" }, true)).toBe("connectChatGPT");
   expect(readCloudSetupNeed({ family: "codex", model: "  " })).toEqual({ family: "codex" });
 });
 
@@ -163,7 +164,7 @@ test("the picker resumes the failed send on its selected machine", async () => {
       params: {
         key: "held-send",
         family: "claude",
-        action: "openSettings",
+        action: "setUpClaude",
         machine: "vm_b",
         environment: "env_0123456789abcdef01234567",
       },
@@ -298,9 +299,9 @@ test("the connect card's one click asks for the family's way in; while it waits 
   );
   await act(async () => mount.querySelector<HTMLButtonElement>('[data-action="run-here"]')!.click());
   expect(local).toBe(1);
-  await act(async () => mount.querySelector<HTMLButtonElement>('[data-action="openSettings"]')!.click());
+  await act(async () => mount.querySelector<HTMLButtonElement>('[data-connect-action="begin"]')!.click());
   await act(async () => undefined);
-  expect(picked).toEqual(["openSettings"]);
+  expect(picked).toEqual(["setUpClaude"]);
   let cancelled = 0;
   await act(async () =>
     root!.render(
@@ -312,11 +313,11 @@ test("the connect card's one click asks for the family's way in; while it waits 
       />,
     ),
   );
-  expect(mount.textContent).toContain(translate("cloudSetup.waiting"));
-  expect(mount.querySelector('[data-action="openSettings"]')).toBeNull();
+  expect(mount.textContent).toContain(translate("connect.claude.signingIn"));
+  expect(mount.querySelector('[data-connect-action="begin"]')).toBeNull();
   expect(mount.querySelector('[data-action="run-here"]')).toBeNull();
   expect(mount.querySelector('[data-action="dismiss"]')).toBeNull();
-  await act(async () => mount.querySelector<HTMLButtonElement>('[data-action="cancel"]')!.click());
+  await act(async () => mount.querySelector<HTMLButtonElement>('[data-connect-action="cancel"]')!.click());
   expect(cancelled).toBe(1);
 });
 
@@ -597,13 +598,12 @@ test("the picker uses the held family's setup action and withdraws the original 
   expect(cancelled).toBe(1);
   const claude = setupConnect({ family: "claude" }, false, run)!;
   expect(claude.brands).toEqual(["claude"]);
-  expect(claude.begin).toBeUndefined();
-  claude.open?.("claude");
+  await claude.begin?.("claude");
   const codex = setupConnect({ family: "codex" }, false, run)!;
   expect(codex.brands).toEqual(["openai"]);
   expect(codex.begin).toBeUndefined();
   codex.open?.("openai");
-  expect(ran).toEqual(["openSettings", "openSettings"]);
+  expect(ran).toEqual(["setUpClaude", "addKey"]);
 });
 
 test("Cloud Claude recovery opens Settings on the chat's machine", () => {

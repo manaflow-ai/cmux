@@ -73,16 +73,6 @@ def capabilities_json(optional: list[str]) -> str:
                        "unservedByBundledDaemon": []}) + "\n"
 
 
-# A stand-in for scripts/ci/app_client_contract.py: `serves` exits STUB_CONTRACT_RC (1: the client lacks a subcommand
-# this app spawns), `digest` prints one, and each call is recorded in CONTRACT_RECORD.
-CONTRACT_STUB = r"""import os, sys
-open(os.environ.get("CONTRACT_RECORD") or os.devnull, "a").write("contract " + " ".join(sys.argv[1:]) + "\n")
-if sys.argv[1] == "digest":
-    print("d" * 64)
-sys.exit(int(os.environ.get("STUB_CONTRACT_RC") or 0) if sys.argv[1] == "serves" else 0)
-"""
-
-
 class AgreeOnCapabilityChange(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory(prefix="fallback-agree.")
@@ -213,8 +203,6 @@ class RefusedFallbackSkips(unittest.TestCase):
                 'prev="$a"; done\necho "install $(cat "$INSTALLED")" >> "$RECORD"\n',
             "scripts/strip-release-bundle.sh": "#!/bin/sh\n",
             "scripts/cmux-next/write-cmux-tui-version.sh": "#!/bin/sh\n",
-            # The contract check passes here: this file is about the capability predicate.
-            "scripts/ci/app_client_contract.py": CONTRACT_STUB,
             # The bundle's static check: refuses the BAD tree's client.
             "scripts/cmux-next/check-daemon-capabilities.sh":
                 '#!/usr/bin/env bash\n[ "$(cat "$INSTALLED")" != "$BAD_COMMIT" ] || '

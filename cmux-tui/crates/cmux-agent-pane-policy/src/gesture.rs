@@ -128,16 +128,6 @@ impl PermissionOptions {
         Self::default()
     }
 
-    /// Options a host kept itself (Swift `AcpmuxPermissionOptions`): per
-    /// permission, each option's deny, and its question's keys (None: seen
-    /// without a question).
-    pub fn from_parts(
-        denies: HashMap<String, HashMap<String, bool>>,
-        questions: HashMap<String, Option<BTreeSet<String>>>,
-    ) -> Self {
-        Self { state: Mutex::new(State { denies, questions }) }
-    }
-
     /// An independent view of the observations at one point in time. Future
     /// daemon frames update only the source, never this snapshot.
     pub fn snapshot(&self) -> Self {

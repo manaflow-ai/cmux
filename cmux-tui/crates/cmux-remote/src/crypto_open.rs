@@ -9,9 +9,6 @@ use super::*;
 pub(super) struct Opened {
     pub(super) prelude: ClientPrelude,
     pub(super) pattern: Pattern,
-    /// The CMXR version negotiated from the prelude's range (hq RFD 0224): the link's frames
-    /// are encoded at it once Noise finishes.
-    pub(super) frame_version: u8,
     pub(super) handshake: snow::HandshakeState,
     pub(super) first_payload: Vec<u8>,
 }
@@ -42,8 +39,8 @@ pub(super) async fn open_responder(
     }
     // hq RFD 0224: a client inside this build's range is served; one outside it gets the typed
     // `version.incompatible`, naming the side to update, never a bare "bad prelude".
-    let frame_version = ProtocolRange::ours()
-        .negotiate(client_range(&prelude))
+    cmux_remote_protocol::ProtocolRange::ours()
+        .negotiate(cmux_remote_protocol::ProtocolRange::exactly(prelude.protocol))
         .map_err(CryptoError::VersionIncompatible)?;
     validate_lanes(prelude.lane, &prelude.lanes)?;
 
@@ -101,7 +98,7 @@ pub(super) async fn open_responder(
             },
             error => error.into(),
         })?;
-    Ok(Opened { prelude, pattern, frame_version, handshake, first_payload })
+    Ok(Opened { prelude, pattern, handshake, first_payload })
 }
 
 /// The initiator's first handshake read: a refusal frame in place of Noise message 2 fails with

@@ -84,9 +84,6 @@ pub(super) struct Record {
     pub created_at: u64,
     pub updated_at: u64,
     pub lease_expires_at: u64,
-    /// When the chat was given to the machine that holds it and has not been heard from yet
-    /// (`rules::assign`); 0 otherwise.
-    pub assigned_at: u64,
 }
 
 /// The standbys that renewed within the last lease.

@@ -443,13 +443,9 @@ const TOKEN_PREFIXES: [&str; 6] = ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_"
 
 /// `text` with every GitHub token in it (one of `TOKEN_PREFIXES` at the start of a word, whole
 /// or cut off) replaced by `[redacted]`: whatever `gh` prints (a debug setting, a wrapper), no
-/// token goes back to the machine. A token runs over `-` and `.` too: GitHub's newer
-/// installation tokens (about 390 bytes) carry both (cmux#66109), and a cut at the first one
-/// sent the rest of the token back. A `-` or `.` that ends the run (a sentence's full stop) is
-/// left in the text.
+/// token goes back to the machine.
 pub(crate) fn redact_github_tokens(text: &str) -> String {
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    let token = |c: char| word(c) || c == '-' || c == '.';
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let mut after_word = false;
@@ -457,8 +453,7 @@ pub(crate) fn redact_github_tokens(text: &str) -> String {
         let prefix = TOKEN_PREFIXES.iter().find(|p| !after_word && rest.starts_with(**p));
         if let Some(prefix) = prefix {
             let tail = rest.get(prefix.len()..).unwrap_or("");
-            let run = tail.find(|c: char| !token(c)).unwrap_or(tail.len());
-            let end = tail[..run].trim_end_matches(['-', '.']).len();
+            let end = tail.find(|c: char| !word(c)).unwrap_or(tail.len());
             out.push_str("[redacted]");
             rest = tail.get(end..).unwrap_or("");
             after_word = true;

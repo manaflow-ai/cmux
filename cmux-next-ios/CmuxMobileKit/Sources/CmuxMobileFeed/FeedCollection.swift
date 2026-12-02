@@ -1388,13 +1388,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         return false
     }
 
-    /// Whether a finger is on the list (a test stands one in: none can put a finger down).
-    var fingerOnList: @MainActor (UITableView) -> Bool = { $0.isTracking }
-
     /// A jump at its top (or pushed off it after) lands once this pass is over, if no animation end did.
-    /// A finger on the list (resting there since before the tap: no touch began, no drag) stops the jump
-    /// where it is, as a touch during it does; left armed, the jump would wait for the next commit, and
-    /// the next tap on a row would only stop it.
     private func scheduleLandingCheck() {
         guard !landingCheckScheduled else { return }
         landingCheckScheduled = true
@@ -1402,8 +1396,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.landingCheckScheduled = false
-                guard self.jumpingToTop, let view = self.collectionView else { return }
-                if self.fingerOnList(view) { self.stopJump(view, why: "finger on the list") } else { self.finishJump() }
+                if self.collectionView?.isTracking == false { self.finishJump() }
             }
         }
     }
@@ -1434,16 +1427,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// stops a fling), and the touch is the list's, never the row's that moved under the finger.
     @objc private func touchDuringJump(_ catcher: FeedJumpTouchCatcher) {
         guard catcher.state == .began, let collectionView else { return }
-        stopJump(collectionView, why: "touch during jump")
-    }
-
-    /// The jump ends where the list is, its animation stopped; at the top already (the jump's last
-    /// frame), it stays there.
-    private func stopJump(_ view: UITableView, why: String) {
-        trace("\(why) at \(Int(view.contentOffset.y))")
+        trace("touch during jump at \(Int(collectionView.contentOffset.y))")
         jumpingToTop = false
-        let here = control.atTop ? CGPoint(x: 0, y: -view.adjustedContentInset.top) : view.contentOffset
-        view.setContentOffset(here, animated: false)
+        // At the top already (the jump's last frame), it stays there.
+        let here = control.atTop ? CGPoint(x: 0, y: -collectionView.adjustedContentInset.top) : collectionView.contentOffset
+        collectionView.setContentOffset(here, animated: false)
         syncAtTop()
     }
 
@@ -1763,7 +1751,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// While the person drags or the list decelerates away from the top, changes wait (FEED-15).
     /// Not during a jump to the top (it keeps no anchor) and not before the first snapshot.
     private func holdsForScroll(_ view: UITableView) -> Bool {
-        guard !releasing, fingerOnList(view) || view.isDecelerating, !jumpingToTop,
+        guard !releasing, view.isTracking || view.isDecelerating, !jumpingToTop,
               dataSource?.snapshot().numberOfSections ?? 0 > 0 else { return false }
         return !syncAtTop()
     }

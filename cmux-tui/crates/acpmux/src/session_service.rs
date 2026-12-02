@@ -212,12 +212,16 @@ impl SessionGate for ConfiguredSessionGate {
         // machines): this machine's own read of the hub's book must list the dialer too.
         // A machine that just joined reaches here before the hub's next book does: wait for
         // the book a few seconds rather than refuse the dialer.
-        // A miss asks for a fresh read rather than waiting for the timed one
-        // (`Hub::mesh_book_find_fresh`).
-        let listed = hub
-            .mesh_book_find_fresh(BOOK_WAIT, |machines| machines.get(from).cloned())
-            .await
-            .ok_or(());
+        let listed = cmux_tui_util::retry::Patience::new("the hub book", BOOK_WAIT)
+            .quiet()
+            .spaced(std::time::Duration::from_millis(100), std::time::Duration::from_secs(1))
+            .run_async(|| (), {
+                let hub = &hub;
+                move || async move {
+                    hub.mesh_book_machine(from).ok_or(cmux_tui_util::retry::Attempt::Retry(()))
+                }
+            })
+            .await;
         let Ok(host) = listed else {
             return Err(ServiceRefusal::new(
                 "machine.unlisted",

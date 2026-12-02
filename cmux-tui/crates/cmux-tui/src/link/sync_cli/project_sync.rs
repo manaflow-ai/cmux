@@ -4,21 +4,12 @@
 //! selected files and folders per chat are in our thing."
 //!
 //!     cmux link project sync-status --socket S [--chat ID]... [--name N]... [--json]
-//!     cmux link project sync-status --socket S [--chat ID]... [--name N]... --follow [--every-ms N]
 //!
 //! With no `--chat` or `--name`, every projection this Mac recorded. `--json` is the contract:
 //! `{"ok": true, "schema", "chats": [{"chat", "status", "unknown"}]}`, `status` the chat's
 //! `cmux.sync-status.v1` over the trees the machine answered (null when none did) and `unknown`
 //! the projections it could not say (`{"name", "error_code", "error"}`: a daemon older than
 //! `projection.sync_status`, or a folder not mounted there). Without `--json`, one line per chat.
-//!
-//! `--follow` is the move's bridging steps (Leo, 2026-12-01: "we ought to do that as the bridging
-//! steps"): it asks every `--every-ms` (1000) and prints one line per chat whenever its answer
-//! changed, `{"chat", "status", "unknown"}` as above, with `"unreachable": true` (and the last
-//! status it read) while this Mac cannot reach the machine. It ends, exit 0, once every chat's
-//! sync is done or the machine cannot say (the folder was brought back, or the daemon is older),
-//! and after [`FOLLOW_FOR`] at the latest, so nothing waits on it forever. A machine it cannot
-//! reach is asked again on the same beat, each ask bounded by [`FOLLOW_WAIT`].
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -34,12 +25,6 @@ use super::project_back::{all_records, dial_answer_within, field};
 
 /// How long one folder's walk may take to answer (a metadata walk of a large tree).
 const STATUS_WAIT: Duration = Duration::from_secs(120);
-/// How long one ask of `--follow` may take: past it the machine counts as unreachable this beat.
-const FOLLOW_WAIT: Duration = Duration::from_secs(10);
-/// How long `--follow` goes on at most.
-const FOLLOW_FOR: Duration = Duration::from_secs(6 * 60 * 60);
-/// `--follow`'s beat unless `--every-ms` says another.
-const FOLLOW_EVERY: Duration = Duration::from_millis(1000);
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct SyncArgs {
@@ -47,9 +32,6 @@ pub(crate) struct SyncArgs {
     pub chats: Vec<String>,
     pub names: Vec<String>,
     pub json: bool,
-    pub follow: bool,
-    /// `--follow`'s beat (`--every-ms`); none is [`FOLLOW_EVERY`].
-    pub every: Option<Duration>,
 }
 
 pub(crate) fn parse(args: &[String]) -> anyhow::Result<SyncArgs> {
@@ -61,13 +43,6 @@ pub(crate) fn parse(args: &[String]) -> anyhow::Result<SyncArgs> {
             "--chat" => parsed.chats.push(words.next().cloned().context("--chat needs a chat id")?),
             "--name" => parsed.names.push(words.next().cloned().context("--name needs a name")?),
             "--json" => parsed.json = true,
-            "--follow" => parsed.follow = true,
-            "--every-ms" => {
-                let beat = words.next().and_then(|beat| beat.parse::<u64>().ok());
-                let beat =
-                    beat.filter(|beat| *beat > 0).context("--every-ms needs milliseconds")?;
-                parsed.every = Some(Duration::from_millis(beat));
-            }
             other => bail!("{other}: {}", usage()),
         }
     }
@@ -75,7 +50,7 @@ pub(crate) fn parse(args: &[String]) -> anyhow::Result<SyncArgs> {
 }
 
 pub(crate) fn usage() -> &'static str {
-    "usage: cmux link project sync-status --socket S [--chat ID]... [--name N]... [--json | --follow [--every-ms N]]"
+    "usage: cmux link project sync-status --socket S [--chat ID]... [--name N]... [--json]"
 }
 
 /// The chat a projection is for: its key when named [`chat_name`], else the name itself.
@@ -201,128 +176,22 @@ pub(crate) fn eta_text(seconds: u64) -> String {
     }
 }
 
-/// Asks the machine at `socket` for each of `names`, each ask waiting at most `wait`: the chats
-/// it answered for, or the first dial that failed (the machine is unreachable).
-fn ask_all(
-    socket: &std::path::Path,
-    names: &[String],
-    wait: Duration,
-) -> anyhow::Result<BTreeMap<String, Chat>> {
-    let mut chats: BTreeMap<String, Chat> = BTreeMap::new();
-    for name in names {
-        let line = json!({"cmd": cmux_tui_core::projection::SYNC_STATUS, "name": name});
-        let answer = dial_answer_within(socket, &line, wait)?;
-        let chat = chats.entry(chat_of(name).to_owned()).or_default();
-        match tree_of(name, answer) {
-            Ok(trees) => chat.trees.extend(trees),
-            Err(unknown) => chat.unknown.push(unknown),
-        }
-    }
-    Ok(chats)
-}
-
-/// One chat's `--follow` line: its status and what it could not say, as `--json` has them.
-pub(crate) fn follow_line(chat: &str, found: &Chat) -> Value {
-    let status = if found.trees.is_empty() {
-        Value::Null
-    } else {
-        serde_json::to_value(SyncStatus::of(found.trees.clone())).unwrap_or(Value::Null)
-    };
-    json!({"chat": chat, "status": status, "unknown": found.unknown})
-}
-
-/// Whether a `--follow` line is a chat's last: its sync is done, or the machine cannot say.
-pub(crate) fn follow_ended(line: &Value) -> bool {
-    line.get("status").is_none_or(Value::is_null)
-        || line.pointer("/status/full/done").and_then(Value::as_bool) == Some(true)
-}
-
-/// What `--follow` remembers between beats: each chat's last line, and what it printed last.
-#[derive(Default)]
-pub(crate) struct Followed {
-    last: BTreeMap<String, Value>,
-    printed: BTreeMap<String, String>,
-}
-
-impl Followed {
-    /// The lines to print after one beat (`asked`: the machine's answers, or none when it could
-    /// not be reached), and whether the follow is over. A chat's line is printed when it differs
-    /// from the last one printed for it; an unreachable beat repeats each chat's last status with
-    /// `"unreachable": true`, once per episode.
-    pub(crate) fn beat(
-        &mut self,
-        chats: &[String],
-        asked: Option<&BTreeMap<String, Chat>>,
-    ) -> (Vec<String>, bool) {
-        let mut lines = Vec::new();
-        let mut ended = asked.is_some();
-        for chat in chats {
-            let line = match asked {
-                Some(answered) => follow_line(chat, answered.get(chat).unwrap_or(&Chat::default())),
-                None => {
-                    let mut line = self.last.get(chat).cloned().unwrap_or_else(
-                        || json!({"chat": chat, "status": Value::Null, "unknown": []}),
-                    );
-                    if let Some(fields) = line.as_object_mut() {
-                        fields.insert("unreachable".into(), Value::Bool(true));
-                    }
-                    line
-                }
-            };
-            if asked.is_some() {
-                ended &= follow_ended(&line);
-                self.last.insert(chat.clone(), line.clone());
-            }
-            let text = line.to_string();
-            if self.printed.get(chat) != Some(&text) {
-                self.printed.insert(chat.clone(), text.clone());
-                lines.push(text);
-            }
-        }
-        (lines, ended)
-    }
-}
-
-/// `--follow` (module docs).
-fn follow(socket: &std::path::Path, names: &[String], every: Duration) -> anyhow::Result<Value> {
-    use std::io::Write as _;
-    let mut chats: Vec<String> = names.iter().map(|name| chat_of(name).to_owned()).collect();
-    chats.sort();
-    chats.dedup();
-    let started = std::time::Instant::now();
-    let mut followed = Followed::default();
-    loop {
-        let asked = ask_all(socket, names, FOLLOW_WAIT).ok();
-        let (lines, ended) = followed.beat(&chats, asked.as_ref());
-        let mut out = std::io::stdout().lock();
-        for line in lines {
-            // A reader that went away ends the follow: nobody is left to tell.
-            if writeln!(out, "{line}").is_err() {
-                return Ok(Value::Null);
-            }
-        }
-        if out.flush().is_err() || ended || started.elapsed() >= FOLLOW_FOR {
-            return Ok(Value::Null);
-        }
-        drop(out);
-        std::thread::sleep(every);
-    }
-}
-
 /// `sync-status` (module docs). Prints its plain lines itself (answering null); `--json` answers
 /// the contract for the caller to print.
 pub(crate) fn command(args: &[String]) -> anyhow::Result<Value> {
     let args = parse(args)?;
     let socket = args.socket.as_deref().context("--socket is required")?;
     let recorded: Vec<String> = all_records().into_iter().map(|record| record.name).collect();
-    let names = names_to_ask(&args, &recorded);
-    if args.follow {
-        if args.json {
-            bail!("--follow prints its own lines: leave --json out");
+    let mut chats: BTreeMap<String, Chat> = BTreeMap::new();
+    for name in names_to_ask(&args, &recorded) {
+        let line = json!({"cmd": cmux_tui_core::projection::SYNC_STATUS, "name": name});
+        let answer = dial_answer_within(socket, &line, STATUS_WAIT)?;
+        let chat = chats.entry(chat_of(&name).to_owned()).or_default();
+        match tree_of(&name, answer) {
+            Ok(trees) => chat.trees.extend(trees),
+            Err(unknown) => chat.unknown.push(unknown),
         }
-        return follow(socket, &names, args.every.unwrap_or(FOLLOW_EVERY));
     }
-    let chats = ask_all(socket, &names, STATUS_WAIT)?;
     if args.json {
         return Ok(chats_json(&chats));
     }

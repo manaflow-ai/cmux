@@ -108,12 +108,9 @@ CONDITIONAL = {
     "agent-session-credential-withdrawal-v1": "only on an owner Cloud VM beside agent-session-bound-credentials-v1 (cmux-tui-core server/capabilities.rs serves_owner_cloud_start); the owner's Mac withdraws credentials by scoped binding",
     "agent-session-start-claude-machine-login-v1": "only on an owner Cloud VM beside agent-session-start-credentials-v1 (cmux-tui-core server/capabilities.rs serves_owner_cloud_start); a Claude launch ready through the machine's own sign-in selects it",
     "agent-session-credential-reattach-v1": "only on an owner Cloud VM beside agent-session-start-credentials-v1 (cmux-tui-core server/capabilities.rs serves_owner_cloud_start); a respawn there waits for the owner's Mac to deliver the credential again on reattach",
-    "agent-session-start-hosted-mcp-v1": "only on an owner Cloud VM beside agent-session-start-credentials-v1 (cmux-tui-core server/capabilities.rs serves_owner_cloud_start); narrows cmux-hosted to the chat's picked MCP servers",
     "agent-session-prewarm-v1": "only on a cmux Cloud VM with no team evidence, beside agent-session-start-owner-cloud-v1 (cmux-tui-core server/capabilities.rs serves_owner_cloud_start); the app warms a Cloud send's agent only where it is served (cmux#45953)",
     "agent-session-prewarm-chat-folder-v1": "only on a cmux Cloud VM with no team evidence, beside agent-session-prewarm-v1 (cmux-tui-core server/capabilities.rs serves_owner_cloud_start); the app warms a no-folder Cloud start's agent in its own ~/chats/<id> only where it is served",
     "agent-session-prewarm-claude-auth-v1": "only on a cmux Cloud VM with no team evidence, beside agent-session-prewarm-v1 (cmux-tui-core server/capabilities.rs serves_owner_cloud_start); the app sends a prewarm's Claude auth choice only where it is served (cmux#64654)",
-    "agent-session-prewarm-trust-v1": "only on a cmux Cloud VM with no team evidence, beside agent-session-prewarm-v1 (cmux-tui-core server/capabilities.rs serves_owner_cloud_start); the app records a copied folder's trust on the prewarm only where it is served, else trusts it first as before",
-    "agent-session-prewarm-early-v1": "only on a cmux Cloud VM with no team evidence, beside agent-session-prewarm-v1 (cmux-tui-core server/capabilities.rs serves_owner_cloud_start); the app starts folder trust and agent prewarm by workspace_key before opening the tab only where it is served",
 }
 
 # Capabilities of other servers that the app gates on with the same helpers.

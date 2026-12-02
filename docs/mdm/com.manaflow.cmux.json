@@ -4174,20 +4174,6 @@
       "title" : "Default Image",
       "type" : "string"
     },
-    "cloud.defaultMachineSize" : {
-      "default" : "auto",
-      "description" : "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max.",
-      "enum" : [
-        "auto",
-        "sm",
-        "md",
-        "lg",
-        "xl",
-        "2xl"
-      ],
-      "title" : "Default Machine Size",
-      "type" : "string"
-    },
     "cloud.newWorkspaceFolder" : {
       "default" : "inherit",
       "description" : "Current Folder copies your git working copy to the new machine.",

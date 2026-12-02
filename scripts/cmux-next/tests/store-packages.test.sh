@@ -24,10 +24,6 @@ mkdir -p "$tree/scripts/cmux-next"
 for f in sync-app-runtime.sh build-web-bundles.sh check-app-bundle.sh; do
   cp "$ROOT/scripts/cmux-next/$f" "$tree/scripts/cmux-next/$f"
 done
-# build-web-bundles.sh sources it; without it --verify died before it looked at store/ (this test ran nowhere, so
-# the break went unseen until the app-platform-copies step started running it).
-mkdir -p "$tree/scripts/lib"
-cp "$ROOT/scripts/lib/bun-options.sh" "$tree/scripts/lib/bun-options.sh"
 
 fixture_app() { # dir manifest-file id
   mkdir -p "$1/dist" "$1/assets"
@@ -72,22 +68,6 @@ if out=$("$sync" --store --check 2>&1); then fail "--store --check passes with n
 [[ "$out" == *"sync-app-runtime.sh --store"* ]] || fail "the failure names the command: $out"
 "$sync" --check >/dev/null || fail "--check passes with no store/ at all (a fresh checkout)"
 pass "--store --check judges store/; --check ignores it"
-
-# 2b. A copy edited by hand (cmux#69333 added cloud.machine.place to the bundled cloud manifest only; the 11-30 base
-# autofix re-synced the copy and dropped the op from the shipped app): --check fails and names the source to edit.
-copy_manifest="$platform/first-party/default-fixture/cmux-app.v2.json"
-cp "$copy_manifest" "$TMP/copy.bak"
-printf '{"manifestVersion": 2, "id": "cmux/default-fixture", "edited": "in the copy only"}\n' > "$copy_manifest"
-if out=$("$sync" --check 2>&1); then fail "--check passes a copy that differs from its source"; fi
-[[ "$out" == *"first-party-apps/default-fixture/cmux-app.v2.json"* ]] || fail "--check names the source to edit: $out"
-[[ "$out" == *"scripts/cmux-next/sync-app-runtime.sh"* ]] || fail "--check names the sync command: $out"
-cp "$TMP/copy.bak" "$copy_manifest"
-rm -rf "$platform/first-party/default-fixture/assets"
-if out=$("$sync" --check 2>&1); then fail "--check passes a copy missing a file its source has"; fi
-[[ "$out" == *"first-party-apps/default-fixture/assets"* ]] || fail "--check names the missing copy's source: $out"
-"$sync" >/dev/null
-"$sync" --check >/dev/null || fail "--check passes again after a sync"
-pass "--check fails a hand-edited or missing copy and names its source"
 
 # 3. Refusals: one store name twice, a STORE app without a manifest v2.
 fixture_app "$tree/samples/apps/widget-fixture" cmux-app.v2.json acme/widget-fixture

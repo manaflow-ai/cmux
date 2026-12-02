@@ -1,6 +1,5 @@
 import CmuxNextAgentPane
 import CmuxNextCloud
-import CmuxNextDaemonService
 import CmuxNextRemote
 import Foundation
 
@@ -26,14 +25,9 @@ extension CloudService {
 
     /// Restarts `session`'s acpmux with a new key; nil on success, else what failed.
     func restartWithApprovals(_ session: CloudMachineSession) async -> AgentPaneRemoteApprovals.Failure? {
-        await restartWithApprovals(machine: session.machineID, route: workerApprovalsRoute(), stillCurrent: approvalScopeFence(session))
+        await restartWithApprovals(machine: session.machineID, route: workerApprovalsRoute())
     }
-    func restartWithApprovals(machine: String) async -> AgentPaneRemoteApprovals.Failure? { await restartWithApprovals(machine: machine, route: workerApprovalsRoute(), stillCurrent: approvalScopeFence(nil)) } // a machine with no session yet (a warm spare)
-    /// True while the signed-in account, its teardown epoch and `session` (when given) that started a keyed start are still current.
-    private func approvalScopeFence(_ session: CloudMachineSession?) -> () -> Bool {
-        let account = account, epoch = approvalScopeEpoch, hasSession = session != nil
-        return { [weak self, weak session] in guard let self, self.auth.isSignedIn, self.account == account, self.approvalScopeEpoch == epoch else { return false }; return !hasSession || session?.isPermanentlyDisconnected == false }
-    }
+    func restartWithApprovals(machine: String) async -> AgentPaneRemoteApprovals.Failure? { await restartWithApprovals(machine: machine, route: workerApprovalsRoute()) } // a machine with no session yet (a warm spare)
 
     /// Prepares a Cloud machine's acpmux for a new chat when the remote daemon has said that a
     /// keyed restart is safe, or when an older daemon's status shows it is idle. The shared
@@ -47,8 +41,8 @@ extension CloudService {
                                                         restart: { [self] in guard !Task.isCancelled, await proceed() else { return false }; return await restartWithApprovals(session) == nil })
     }
 
-    /// The shared verifier: new key, keyed start, a fresh nonce, the proof checked against the key, bind (only while `stillCurrent`).
-    func restartWithApprovals(machine: String, route: ApprovalsRoute, stillCurrent: @escaping () -> Bool) async -> AgentPaneRemoteApprovals.Failure? {
+    /// The shared verifier: new key, keyed start, a fresh nonce, the proof checked against the key, bind.
+    func restartWithApprovals(machine: String, route: ApprovalsRoute) async -> AgentPaneRemoteApprovals.Failure? {
         AcpmuxRemotePersonKeys.shared.drop(machine: machine)
         guard let key = AcpmuxSecretKey() else { return .noRandomness }
         do {
@@ -60,7 +54,7 @@ extension CloudService {
             guard held.instance == instance, key.holds(proof: held.proof, instance: instance, nonce: nonce) else {
                 return .keyNotHeld
             }
-            guard AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key, if: stillCurrent) else { return .notSingleOwner }
+            AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key)
             logger.info("remote approvals on for Cloud machine \(machine, privacy: .public)")
             return nil
         } catch let error as CloudAPIError {
@@ -82,7 +76,20 @@ extension CloudService {
         return ApprovalsRoute(
             keyedStart: { machine, length, write in try await owner.acpmuxKeyedStart(machine, keyLineLength: length, writeKey: write) },
             personHolds: { machine, nonce in try await owner.acpmuxPersonHolds(machine, nonce: nonce) },
-            failure: { CloudStrings.approvalsFailure($0, text: CloudStrings.apiErrorText) }
+            failure: Self.workerApprovalsFailure
         )
+    }
+
+    /// The pane's reason for a refused or failed keyed start (the API Worker's codes, backend cloud-acpmux.ts).
+    nonisolated static func workerApprovalsFailure(_ error: CloudAPIError) -> AgentPaneRemoteApprovals.Failure {
+        guard case let .http(_, code, _, _, _) = error else { return .failed(CloudStrings.apiErrorText(error)) }
+        switch code {
+        case "cloud.acpmux.unsupported": return .daemonTooOld
+        case "cloud.machine.not_running": return .machineNotRunning
+        case "cloud.acpmux.not_single_owner", "cloud.acpmux.team_vm": return .notSingleOwner
+        case "cloud.acpmux.start_failed": return .daemonTookNoKey(nil)
+        case "cloud.acpmux.holds_failed": return .keyNotHeld
+        default: return .failed(CloudStrings.apiErrorText(error))
+        }
     }
 }

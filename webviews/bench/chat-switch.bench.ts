@@ -421,36 +421,6 @@ try {
         timeout: 120_000,
         polling: 100,
       });
-      // DUMP_DOM=path: write A's painted page (its sheets inlined) for bench/chat-hide-storm.bench.ts, then stop.
-      if (process.env.DUMP_DOM) {
-        // fixed-wait: let the pane's late rows and heights settle before the markup is taken.
-        await page.waitForTimeout(2_000);
-        const html = await page.evaluate(() => {
-          const css = [...document.styleSheets]
-            .map((sheet) => {
-              try {
-                return [...sheet.cssRules].map((rule) => rule.cssText).join("\n");
-              } catch {
-                return "";
-              }
-            })
-            .join("\n");
-          const doc = document.documentElement.cloneNode(true) as HTMLElement;
-          for (const node of doc.querySelectorAll("script, link[rel=stylesheet], style")) node.remove();
-          const style = document.createElement("style");
-          // The pane's main sheet's id (chatSnapshot/shared.ts PAGE_STYLE_ID): a capture carries no copy of it.
-          style.id = "cmux-pane-styles";
-          style.textContent = css;
-          doc.querySelector("head")!.append(style);
-          return `<!doctype html>${doc.outerHTML}`;
-        });
-        fs.writeFileSync(process.env.DUMP_DOM, html);
-        console.log(
-          `chat-switch: wrote the ${TURNS}-turn painted page (${html.length} bytes) to ${process.env.DUMP_DOM}`,
-        );
-        await release();
-        process.exit(0);
-      }
       // fixed-wait: the arm deliberately switches before or after the known idle read-ahead delay.
       await page.evaluate((idle) => new Promise<void>((resolve) => setTimeout(resolve, idle)), idle);
       if (

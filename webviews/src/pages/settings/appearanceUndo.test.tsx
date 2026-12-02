@@ -6,20 +6,7 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { click, fire, ops, renderCard, renderPage, run, settle } = await import("./testing");
-const { AppearanceBar } = await import("./components/AppearanceBar");
-const { Backdrops } = await import("./components/HostCards");
-
-const renderAppearance = (
-  options?: Parameters<typeof renderCard>[1] & { section?: string; focus?: string | null; workspace?: string | null },
-) =>
-  renderCard(
-    <>
-      <Backdrops focus={options?.focus ?? null} workspace={options?.workspace ?? null} />
-      <AppearanceBar section={options?.section ?? "appearance"} />
-    </>,
-    options,
-  );
+const { click, fire, ops, renderPage, run, settle } = await import("./testing");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -91,8 +78,8 @@ describe("Appearance's floating Undo, Redo and Reset", () => {
   const undoButton = () => bar().querySelector<HTMLButtonElement>("[data-undo]")!;
   const redoButton = () => bar().querySelector<HTMLButtonElement>("[data-redo]")!;
 
-  test("shows with Undo and Redo disabled until something changed; General has no bar", async () => {
-    page = await renderAppearance();
+  test("shows on Appearance with Undo and Redo disabled until something changed", async () => {
+    page = await renderPage({ path: "/settings/appearance" });
     expect(bar()).not.toBeNull();
     expect(undoButton().disabled).toBe(true);
     expect(redoButton().disabled).toBe(true);
@@ -103,7 +90,7 @@ describe("Appearance's floating Undo, Redo and Reset", () => {
 
   test("picking a background is undoable and redoable, and the buttons name the step", async () => {
     // The background picker's one home is Appearance, which shows the bar.
-    page = await renderAppearance();
+    page = await renderPage({ path: "/settings/appearance" });
     const tile = page.container.querySelector<HTMLButtonElement>('.backdrop-tile[aria-label="Shuffle Paintings"]')!;
     await click(tile);
     // Beside the step, the card keeps the picture Off showed (none); that write is no step of its own.
@@ -136,7 +123,7 @@ describe("Appearance's floating Undo, Redo and Reset", () => {
   });
 
   test("the bar's Reset menu runs Reset to Defaults on the pick, with no question", async () => {
-    page = await renderAppearance();
+    page = await renderPage({ path: "/settings/appearance" });
     await run(() => page!.store.set("appearance.backgroundOpacity", 0.5));
     await click(page.container.querySelector<HTMLButtonElement>('[data-menu="appearance-reset"]')!);
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) =>
@@ -164,7 +151,8 @@ describe("Appearance's floating Undo, Redo and Reset", () => {
   });
 
   test("Restore How It Was puts back what Appearance showed when it opened", async () => {
-    page = await renderAppearance({
+    page = await renderPage({
+      path: "/settings/appearance",
       mock: { values: { "appearance.background": "friedrich-forest-moonlight" } },
     });
     await run(() => page!.store.set("appearance.background", "daily"));
@@ -231,7 +219,7 @@ describe("Appearance's presets", () => {
   });
 
   test("the floating bar's Presets menu applies the picked preset", async () => {
-    page = await renderAppearance();
+    page = await renderPage({ path: "/settings/appearance" });
     const button = page.container.querySelector<HTMLButtonElement>('[data-menu="appearance-presets"]')!;
     expect(button.disabled).toBe(false);
     await click(button);
@@ -269,9 +257,8 @@ describe("recovering from a background or look change", () => {
   const redoButton = () => bar().querySelector<HTMLButtonElement>("[data-redo]")!;
 
   async function thisWorkspace(value: string | null = null) {
-    page = await renderAppearance({
-      focus: "appearance.background",
-      workspace: "ws-1",
+    page = await renderPage({
+      path: "/settings/appearance?focus=appearance.background&workspace=ws-1",
       mock: {
         values: { "appearance.background": "friedrich-forest-moonlight" },
         workspaceBackgrounds: [{ workspace: "ws-1", title: "Research", value, opacity: null }],
@@ -327,7 +314,8 @@ describe("recovering from a background or look change", () => {
     [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) => row.textContent === name);
 
   test("Reset Window Background resets only that card's keys, as one undo step", async () => {
-    page = await renderAppearance({
+    page = await renderPage({
+      path: "/settings/appearance",
       mock: {
         values: {
           "appearance.background": "daily",
@@ -363,8 +351,8 @@ describe("recovering from a background or look change", () => {
   });
 
   test("a card with nothing set offers no reset; the Sidebar page lists its own cards", async () => {
-    page = await renderAppearance({
-      section: "sidebar",
+    page = await renderPage({
+      path: "/settings/sidebar",
       mock: { values: { "sidebar.style": "minimal" } },
     });
     await click(page.container.querySelector<HTMLButtonElement>('[data-menu="appearance-reset"]')!);
@@ -377,7 +365,7 @@ describe("recovering from a background or look change", () => {
     fire(target, "keydown", { key: "z", metaKey: true, ...init });
 
   test("Cmd-Z and Shift-Cmd-Z undo and redo the last appearance step", async () => {
-    page = await renderAppearance();
+    page = await renderPage({ path: "/settings/appearance" });
     await run(() => page!.store.set("appearance.backgroundOpacity", 0.5));
     // Focus on the page itself (the search field takes it when Settings opens).
     (document.activeElement as HTMLElement | null)?.blur();
@@ -388,7 +376,7 @@ describe("recovering from a background or look change", () => {
   });
 
   test("Cmd-Z in a text field is the field's own undo", async () => {
-    page = await renderAppearance();
+    page = await renderPage({ path: "/settings/appearance" });
     await run(() => page!.store.set("appearance.backgroundOpacity", 0.5));
     const field = document.createElement("input");
     page.container.appendChild(field);

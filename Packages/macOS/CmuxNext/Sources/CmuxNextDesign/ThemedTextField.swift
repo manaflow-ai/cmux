@@ -24,14 +24,6 @@ public final class ThemedTextField: NSTextField, ThemedTextInput {
         didSet { applyThemeColors() }
     }
 
-    /// Every themed field uses ``MenuEditingTextFieldCell``: in a menu item (an app scene's `TextField`
-    /// in the menu bar menu) it edits with a ``MenuFieldEditor``, so ⌘A, ⌘C, ⌘V, ⌘X and ⌘Z work there;
-    /// anywhere else it edits with the window's stock field editor, as before.
-    public override class var cellClass: AnyClass? {
-        get { MenuEditingTextFieldCell.self }
-        set {}
-    }
-
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         focusRingType = .none

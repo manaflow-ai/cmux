@@ -41,10 +41,6 @@ public final class LinkRouter {
     /// Opens a Connect GitHub page (install, account chooser, installation settings, authorize) in the app's own panel,
     /// whose return the app finishes itself; false when it could not, and the caller opens it as a link. The App sets it.
     public var openGitHubInstall: (_ url: URL) -> Bool = { _ in false }
-    /// Runs before a web link opens in a cmux browser tab, with the link, the tab it was clicked in (nil: the
-    /// focused pane) and the open itself, which it calls once: now, or after it has readied the tab's profile.
-    /// The App sets it so a page of cmux's own site opens signed in (`SignedInWebPage`); the default opens now.
-    public var prepareCmuxPage: (_ url: URL, _ source: String?, _ open: @escaping () -> Void) -> Void = { _, _, open in open() }
 
     /// Connect GitHub's page: the app's own panel (``openGitHubInstall``), else where a link goes.
     public func openGitHubConnect(_ url: URL) {
@@ -140,11 +136,9 @@ public final class LinkRouter {
     private func open(_ url: URL, in target: LinkRouting.Target, background: Bool, source: String?, program: Bool) {
         let web = url.scheme?.lowercased() == "http" || url.scheme?.lowercased() == "https"
         if target == .cmuxBrowser, web, routing().browserEnabled {
-            prepareCmuxPage(url, source) { [self] in
-                if program, background, openProgramLink(url, source) { return record("browser-program:" + url.absoluteString) }
-                record((background ? "browser-background:" : "browser:") + url.absoluteString)
-                openInCmux(url, background, source)
-            }
+            if program, background, openProgramLink(url, source) { return record("browser-program:" + url.absoluteString) }
+            record((background ? "browser-background:" : "browser:") + url.absoluteString)
+            openInCmux(url, background, source)
             return
         }
         if recordsInstead("system:" + url.absoluteString) { return }

@@ -11,7 +11,7 @@
 // (`terminal`, while the click still counts as the person's); an older host that answers without a
 // sign-in gets the gesture's own terminal fallback, the one the caller passed with that start.
 import { useMemo, useRef } from "react";
-import { useSettingsSelector, useStore } from "../context";
+import { useSettingsState, useStore } from "../context";
 import type { HarnessesRun } from "../ops";
 import { ACCOUNT_ACTIONS, type AccountFamily, type AccountRunParams } from "../../shared/signIn/accountSignIn";
 import {
@@ -30,7 +30,7 @@ export type SettingsSignIn = AccountSignInController & {
 /** `onSignedIn`: after a sign-in finished (a harness row reads its health again). */
 export function useSettingsSignIn(onSignedIn?: () => void): SettingsSignIn {
   const store = useStore();
-  const inPlace = useSettingsSelector((state) => Array.isArray(state.accounts?.signInAccounts));
+  const listed = useSettingsState().accounts?.signInAccounts;
   const signedIn = useRef(onSignedIn);
   signedIn.current = onSignedIn;
   const transport = useMemo<AccountSignInTransport>(
@@ -47,7 +47,7 @@ export function useSettingsSignIn(onSignedIn?: () => void): SettingsSignIn {
   const signIn = useAccountSignIn(transport);
   return {
     ...signIn,
-    inPlace,
+    inPlace: Array.isArray(listed),
     begin: (family, account, terminal, name) => signIn.start(family, account, name, terminal),
   };
 }

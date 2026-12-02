@@ -43,6 +43,9 @@ export const SYNC_FADES = {
 /** A change that moves more rows than this at once is a re-sort, not a move: it applies at once. */
 export const BURST_MOVE_LIMIT = 12;
 
+/** Who made a change (object-sync DESIGN 5.3 item 5). */
+export type SyncOrigin = "local" | "remote";
+
 /** One row as the list draws it: its id, the text that may be renamed, and its order. */
 export type SyncRow = { id: string; title: string };
 

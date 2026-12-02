@@ -66,13 +66,14 @@ wait
 """
 
 
-# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
-import importlib.util as _process_gone_importlib  # noqa: E402
-from os import path as _process_gone_path  # noqa: E402
-_process_gone_spec = _process_gone_importlib.spec_from_file_location(
-    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
-process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
-_process_gone_spec.loader.exec_module(process_gone)
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # A zombie still answers kill 0; it has ended all the same.
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], text=True, capture_output=True).stdout.strip()
+    return bool(state) and not state.startswith("Z")
 
 
 class StallWatchdogTests(unittest.TestCase):
@@ -139,8 +140,8 @@ class StallWatchdogTests(unittest.TestCase):
         error = next((line for line in output.splitlines() if line.startswith("::error::xcodebuild stalled")), "")
         self.assertIn(str(samples[0]), error, f"the stall's error names the sample file:\n{output}")
         self.assertIn("__ulock_wait", output, "the sample's top of stack reaches the step log")
-        self.assertTrue(process_gone.died(services[0]), "the stalled build's own SWBBuildService is ended")
-        self.assertTrue(process_gone.running(self.decoy.pid), "an SWBBuildService this build did not start is left running")
+        self.assertFalse(alive(services[0]), "the stalled build's own SWBBuildService is ended")
+        self.assertTrue(alive(self.decoy.pid), "an SWBBuildService this build did not start is left running")
 
     def _release_step_root(self) -> Path:
         """A tree with the Release step's scripts (the real wrapper among them) and nothing to resolve."""
@@ -176,8 +177,8 @@ class StallWatchdogTests(unittest.TestCase):
         self.assertEqual((self.bin / "attempts").read_text().strip(), "2", output)
         self.assertIn("the Release build stalled", output)
         self.assertEqual(len(self._samples()), 1, output)
-        self.assertTrue(all(process_gone.died(pid) for pid in self._service_pids()))
-        self.assertTrue(process_gone.running(self.decoy.pid))
+        self.assertTrue(all(not alive(pid) for pid in self._service_pids()))
+        self.assertTrue(alive(self.decoy.pid))
 
     def test_a_second_stall_fails_the_step_naming_the_sample_files(self) -> None:
         result = self._run_release_step()
@@ -190,8 +191,8 @@ class StallWatchdogTests(unittest.TestCase):
         self.assertTrue(final, f"the step's own error says the retry stalled too:\n{output}")
         for sample in samples:
             self.assertIn(str(sample), final[-1])
-        self.assertTrue(all(process_gone.died(pid) for pid in self._service_pids()))
-        self.assertTrue(process_gone.running(self.decoy.pid))
+        self.assertTrue(all(not alive(pid) for pid in self._service_pids()))
+        self.assertTrue(alive(self.decoy.pid))
 
 
 if __name__ == "__main__":

@@ -123,7 +123,7 @@ mod window_title;
 use window_title::sanitize_window_title;
 pub use window_title::window_title_osc;
 #[path = "server/loopback_forward.rs"]
-pub mod loopback_forward;
+mod loopback_forward;
 pub use loopback_forward::{
     AuditReporter as LoopbackAuditReporter, LOOPBACK_FORWARD_CAPABILITY, LoopbackForwardPolicy,
 };
@@ -141,7 +141,7 @@ mod agent_cli_job;
 #[cfg(unix)]
 mod agent_inventory;
 #[cfg(unix)]
-pub mod agent_session_attach;
+pub(crate) mod agent_session_attach;
 #[cfg(unix)]
 mod machine_chats;
 #[cfg(unix)]
@@ -184,7 +184,7 @@ use command_args::{
     parse_direction, parse_split_dir, parse_zoom_mode, present_nullable, workspace_mutation,
 };
 mod origin_gate;
-pub mod orphan_shutdown;
+mod orphan_shutdown;
 mod owner_keepers;
 mod page_router;
 pub use orphan_shutdown::stop_orphaned_owner;
@@ -228,7 +228,7 @@ mod carrier_role;
 mod conversation_tabs_wire;
 mod conversations;
 mod detached_terminals;
-pub mod feed_client_ops;
+mod feed_client_ops;
 mod feed_local;
 mod feed_places;
 #[cfg(unix)]
@@ -247,7 +247,7 @@ mod personal;
 mod phone_carrier;
 #[cfg(unix)]
 mod remote_entry;
-pub mod remote_relay;
+mod remote_relay;
 mod remote_terminal_tabs_wire;
 #[cfg(test)]
 use remote_relay::handle_connection_message;
@@ -280,7 +280,7 @@ mod command_history;
 mod floating_panes;
 mod page_credential;
 mod page_files;
-pub mod page_listener;
+mod page_listener;
 pub use page_files::page_bundle_dir;
 pub use page_listener::{PageListenerOpener, WS_LISTEN_CAPABILITY, WS_LISTEN_ORIGINS_CAPABILITY};
 mod responses;
@@ -374,7 +374,7 @@ mod url_open;
 use capabilities::advertised_capabilities;
 use capabilities::identify_capabilities;
 use cmd_panes::LayoutSizeWire;
-/// Max JSON payload on the Unix JSON-lines control socket.
+/// Maximum JSON payload accepted on the Unix JSON-lines control socket.
 const MAX_JSON_LINE_BYTES: usize = crate::REMOTE_CLIENT_MESSAGE_MAX_BYTES;
 const WORKSPACE_REGISTRY_CAPABILITY: &str = "workspace-registry-v1";
 pub const GUARDED_BROWSER_POINTER_CAPABILITY: &str = "browser-pointer-frame-guard-v1";

@@ -1,17 +1,13 @@
 import { memo, startTransition, useEffect, useState, Fragment } from "react";
 import type { SchemaRow } from "../schema";
 import type { CategoryGroup } from "../categories";
-import { locale, text } from "../strings";
-import { PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
+import { text } from "../strings";
 import { APP_LANGUAGE_KEY, LanguageRelaunchRow } from "./LanguageRelaunchRow";
 import { SettingRow } from "./SettingRow";
 import { markingQuery } from "./markingQuery";
 import { MoreOptions } from "./MoreOptions";
 import type { ArrangedGroup } from "../rowLevels";
 import { GroupHeader } from "./GroupHeader";
-import { BackgroundShelf } from "./BackgroundShelf";
-import { Card } from "./cardModules";
-import { Phase1CustomRow } from "./Phase1Rows";
 
 /** Rows a category draws in its first frame: more than a tall window shows. */
 const FIRST_FRAME_ROWS = 24;
@@ -99,47 +95,26 @@ export function GroupList({
         <div className={shown ? "collapse-body" : undefined}>
           {title && (help ? <GroupHeader title={title} help={help} /> : <h3 className="group-title">{title}</h3>)}
           <div className="rows">
-            {!shown && proposed.leadWidget === "updateHero" && (
-              <Card card="appUpdate" focus={null} workspace={null} reveal={false} embedded />
+            {rows.map((row) =>
+              shown ? (
+                <SearchSlot
+                  key={row.key}
+                  row={row}
+                  open={shown.has(row.key)}
+                  drawn={mounted?.has(row.key) ?? true}
+                  // Only the terms the row's title, summary or key show: a row outside the filter,
+                  // or one matched on its help or keywords alone, highlights nothing, so its props
+                  // stay equal and it skips the keystroke's render.
+                  query={shown.has(row.key) ? markingQuery(query ?? "", shownText(row)) : undefined}
+                />
+              ) : (
+                <Fragment key={row.key}>
+                  <SettingRow row={row} query={query} focused={row.key === focus} />
+                  {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
+                  {row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
+                </Fragment>
+              ),
             )}
-            {!shown && proposed.leadWidget === "textSize" && (
-              <Card card="textSize" focus={null} workspace={null} reveal={false} embedded />
-            )}
-            {!shown && proposed.leadWidget === "backgroundShelf" && <BackgroundShelf focus={focus} />}
-            {!shown && proposed.entries
-              ? // visible-only-ok: bounded settings section rows
-                proposed.entries.map((entry) =>
-                  entry.kind === "custom" ? (
-                    <Phase1CustomRow key={entry.key} rowKey={entry.key} />
-                  ) : (
-                    <Fragment key={entry.row.key}>
-                      <SettingRow row={entry.row} query={query} focused={entry.row.key === focus} />
-                      {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
-                      {entry.row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
-                    </Fragment>
-                  ),
-                )
-              : // visible-only-ok: bounded settings section rows
-                rows.map((row) =>
-                  shown ? (
-                    <SearchSlot
-                      key={row.key}
-                      row={row}
-                      open={shown.has(row.key)}
-                      drawn={mounted?.has(row.key) ?? true}
-                      // Only the terms the row's title, summary or key show: a row outside the filter,
-                      // or one matched on its help or keywords alone, highlights nothing, so its props
-                      // stay equal and it skips the keystroke's render.
-                      query={shown.has(row.key) ? markingQuery(query ?? "", shownText(row)) : undefined}
-                    />
-                  ) : (
-                    <Fragment key={row.key}>
-                      <SettingRow row={row} query={query} focused={row.key === focus} />
-                      {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
-                      {row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
-                    </Fragment>
-                  ),
-                )}
             {/* The card's More Options row and the rows it opens (rowLevels.ts). */}
             {!shown && proposed.more && proposed.more.length > 0 && <MoreOptions rows={proposed.more} focus={focus} />}
           </div>
@@ -150,14 +125,7 @@ export function GroupList({
 }
 
 /** What a search result shows of its row, as SettingRow draws it: title, summary and key. */
-const shownText = (row: SchemaRow) => {
-  const isEnglish = locale() === "en";
-  return [
-    (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title),
-    (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? (row.summary ? text(row.summary) : ""),
-    row.key,
-  ];
-};
+const shownText = (row: SchemaRow) => [text(row.title), row.summary ? text(row.summary) : "", row.key];
 
 /**
  * A row's slot in the search results: open while the row matches, collapsed in place while it does

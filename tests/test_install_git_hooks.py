@@ -2903,34 +2903,6 @@ class ChildPathStubNamesTests(unittest.TestCase):
         self.assertEqual(os.lstat(first).st_mode & 0o777, 0o700)
         self.assertEqual(self.stub_kind(first, "probe"), "not-listed")
 
-    def test_acpmux_sessions_of_one_user_share_one_directory(self):
-        """Each acpmux session has its own TMPDIR (/tmp/acpmux-<uid>/t/<daemon>/<session>);
-        a directory kept there was one per session (cherry-chi-2, 2026-11-30: 110 copies,
-        283k inodes, /tmp out of inodes). It goes in the per-user directory above them."""
-        entry = self.path_dir("bin", "probe")
-        user = self.root / "acpmux-user"
-        made = []
-        for session in ("one", "two"):
-            folder = user / "t" / "daemon" / session
-            folder.mkdir(parents=True)
-            for level in (user, user / "t", user / "t" / "daemon", folder):
-                level.chmod(0o700)
-            with mock.patch.object(tempfile, "tempdir", str(folder / "claude")), \
-                    mock.patch.dict(os.environ, {"ACPMUX_SESSION_TMPDIR": str(folder)}):
-                (folder / "claude").mkdir()
-                made.append(self.child_path(entry))
-        self.assertEqual(made[0], made[1])
-        self.assertEqual(made[0].parent, user)
-        self.assertEqual(os.listdir(user / "t" / "daemon" / "one" / "claude"), [])
-
-    def test_a_session_tmpdir_left_for_another_is_not_shared(self):
-        entry = self.path_dir("bin", "probe")
-        folder = self.root / "acpmux-user" / "t" / "daemon" / "one"
-        folder.mkdir(parents=True)
-        with mock.patch.dict(os.environ, {"ACPMUX_SESSION_TMPDIR": str(folder)}):
-            shims = self.child_path(entry)
-        self.assertEqual(shims.parent, self.temp)
-
     def test_a_new_tool_on_path_gets_a_new_directory(self):
         entry = self.path_dir("bin", "probe")
         first = self.child_path(entry)

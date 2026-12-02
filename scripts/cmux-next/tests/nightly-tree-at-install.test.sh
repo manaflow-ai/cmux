@@ -576,9 +576,6 @@ cat > "$B/scripts/cmux-next/check-daemon-capabilities.sh" <<'STUB'
 #!/usr/bin/env bash
 c=$(grep '^install ' "$STUB_LOG" | tail -1); echo "caps ${c#install }" >> "$STUB_LOG"; [[ "${c#install }" != "${STUB_CAPS_FAIL:-none}" ]]
 STUB
-# The contract check (scripts/ci/app_client_contract.py) passes: these cases are about the wait.
-mkdir -p "$B/scripts/ci"
-printf 'import sys\nif sys.argv[1] == "digest": print("d" * 64)\n' > "$B/scripts/ci/app_client_contract.py"
 chmod +x "$B/scripts/cmux-next/"*.sh "$B/scripts/"*.sh
 bundle() { # [VAR=value...] -> status; outputs in $TMP/bundle-out, calls in $TMP/bundle-log
   : > "$TMP/bundle-out"; : > "$TMP/bundle-log"; status=0

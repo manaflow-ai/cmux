@@ -27,7 +27,9 @@ extension SidebarLayoutService {
             // Once per run: the next fetch after the owner's replies clears the flags.
             guard !legacyPinsSent.contains(group.session) else { continue }
             legacyPinsSent.insert(group.session)
-            try? sendAll(document.legacyPinMigrationOps(group.refs, labels: group.labels))
+            for op in document.legacyPinMigrationOps(group.refs, labels: group.labels) {
+                do { try send(op) } catch { break }
+            }
         }
     }
 }

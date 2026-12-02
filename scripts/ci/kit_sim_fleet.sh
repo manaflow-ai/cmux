@@ -88,15 +88,14 @@ pool_run() {
   if [[ -z "$client" && "$route" == tailnet ]]; then
     local root="${RUNNER_TEMP:-/tmp}/fleet-client" try
     mkdir -p "$root"
-    # scripts/ci/fleet_client_fetch.py: no curl needed; exit 7 is no route on every try, and then the public route
-    # (exit 8 too: the same no answer, seen from a tailnet runner).
+    # scripts/ci/fleet_client_fetch.py: no curl needed; exit 7 is no route on every try, and then the public route.
     local frc=7
     if [[ -n "${CONTROLLER:-}" ]]; then
       frc=0
       python3 -I "$(dirname "${BASH_SOURCE[0]}")/fleet_client_fetch.py" fetch "$root" "$CONTROLLER" --tries 3 --sleep "${RETRY_SLEEP:-10}" || frc=$?
     fi
-    if (( frc == 7 || frc == 8 )); then route=public; fi
-    if (( frc != 0 && frc != 7 && frc != 8 )); then verdict_out none 0 0 "the fleet client did not download"; return 0; fi
+    if (( frc == 7 )); then route=public; fi
+    if (( frc != 0 && frc != 7 )); then verdict_out none 0 0 "the fleet client did not download"; return 0; fi
   fi
   if [[ "$route" == public ]] && ! public_probe > "$dir/probe.log"; then
     cat "$dir/probe.log"

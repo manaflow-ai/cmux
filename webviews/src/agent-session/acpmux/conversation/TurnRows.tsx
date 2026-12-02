@@ -28,7 +28,7 @@ import { ThoughtRow } from "./ThoughtRow";
 import { groupId, runStretches, stretchStart, toolGroups, type ToolGroup } from "./toolGroups";
 import type { RetryNote } from "../subagents/retryState";
 import { RowReplyButton } from "./SelectionReply";
-import { failureRouteForTurn, TurnActionsContext } from "./turnActions";
+import { TurnActionsContext } from "./turnActions";
 import { FailedSendsContext } from "./promptDeliveryModel";
 import { errorRecovery, signInRetry, type ErrorRecovery } from "./errorRecovery";
 import {
@@ -478,7 +478,6 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
     resume,
     compact,
     route,
-    harnessName,
     switchModel,
   } = useContext(TurnActionsContext);
   const text = row.text;
@@ -583,23 +582,11 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   // The card's lead (errorRecovery.ts): Continue when the turn had done work, Retry when nothing
   // ran; it shares the footer Retry's one-at-a-time state and refusal note. A sign-in failure's comes
   // only after its Sign in again, so only the card offers it (signInRetry), never the native command.
-  // A failure copied from before a cross-harness fork or failover keeps the harness that ran it,
-  // and does not offer the new harness's own sign-in actions.
-  const turnRoute = failureRouteForTurn(route, row.harness, harnessName);
-  const sameHarness = !row.harness || !route?.harness || row.harness === route.harness;
-  const turnReauthenticate = sameHarness ? reauthenticate : undefined;
-  const turnCloudSignIn = sameHarness ? cloudSignIn : undefined;
-  const turnOpenClaudeCloudSettings = sameHarness ? openClaudeCloudSettings : undefined;
-  const turnApiKeySignIn = sameHarness ? apiKeySignIn : undefined;
-  const goOnRecovery = failed ? errorRecovery(row, turnRoute, { resume, retry, retryFailed }) : undefined;
-  const recoverToken = cloudClaudeTokenRejected(row.error, turnRoute, row.errorCode)
-    ? turnOpenClaudeCloudSettings
-    : undefined;
+  const goOnRecovery = failed ? errorRecovery(row, route, { resume, retry, retryFailed }) : undefined;
+  const recoverToken = cloudClaudeTokenRejected(row.error, route, row.errorCode) ? openClaudeCloudSettings : undefined;
   const recovery =
     goOnRecovery ??
-    (failed
-      ? signInRetry(row, turnRoute, { retryFailed, reauthenticate: recoverToken ?? turnReauthenticate })
-      : undefined);
+    (failed ? signInRetry(row, route, { retryFailed, reauthenticate: recoverToken ?? reauthenticate }) : undefined);
   const goOn =
     recovery &&
     (() => {
@@ -641,13 +628,13 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
           onDismiss={() => dismissFailure(chat, row.id)}
           message={row.error}
           code={row.errorCode}
-          route={turnRoute}
+          route={route}
           switchModel={switchModel}
           compact={compact}
-          reauthenticate={turnReauthenticate}
-          cloudSignIn={turnCloudSignIn}
-          openClaudeCloudSettings={turnOpenClaudeCloudSettings}
-          apiKeySignIn={turnApiKeySignIn}
+          reauthenticate={reauthenticate}
+          cloudSignIn={cloudSignIn}
+          openClaudeCloudSettings={openClaudeCloudSettings}
+          apiKeySignIn={apiKeySignIn}
           retryRowId={row.retryRowId}
           prompt={prompt}
           retry={failedRetry}

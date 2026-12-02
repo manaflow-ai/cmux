@@ -139,18 +139,6 @@ final class ComputerUseActivityReporter: Sendable {
         if let line { write(line) }
     }
 
-    /// Ends every tracked session (e.g. `revoke_sessions` / Stop Computer Use), emitting an ended line for each.
-    func clear() {
-        let sessions = state.withLockUnchecked { state -> [String] in
-            let keys = Array(state.sessions.keys)
-            state.sessions.removeAll()
-            return keys
-        }
-        for session in sessions {
-            write(ComputerUseActivity.endedLine(session: session))
-        }
-    }
-
     /// The window `session` worked in last and its app's process (Show Window), nil when unknown.
     func window(of session: String) -> (window: UInt32, pid: Int32?)? {
         state.withLockUnchecked { state in

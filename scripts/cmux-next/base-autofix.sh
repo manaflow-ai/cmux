@@ -74,11 +74,6 @@
 #     schemas/settings/published-keys.txt with cmux-config's own writer
 #     (CMUX_PUBLISHED_KEYS_WRITE=1 cargo test -p cmux-config --test published_keys).
 #     Only that file is written.
-#   - --cargo-only: the cargo repairs alone (the locks, the daemon ABI surface, the acpmux IR, the phone API contract
-#     and the iPhone FFI bindings, as their flags ask), with none of the reports every run makes. The workflow's
-#     read-only cargo-repairs job runs them so on a pool runner whose cargo target is kept warm
-#     (scripts/ci/pool-warm-target.sh) and hands the autofix job a patch (base-autofix-repair.sh CARGO_REPAIRS_DIR);
-#     --no-api-compat then leaves the daemon ABI surface to that patch while --sdk still regenerates the bindings.
 #   - undeclared pull request jobs: each job no router declares its inputs to is
 #     recorded as runs-always in scripts/ci/job-inputs-always.json
 #     (scripts/ci/job_inputs.py fix; with --job-inputs). Only that file is written.
@@ -99,10 +94,10 @@
 # Prints one line per change ("fixed: ..."), skip ("skipped (frozen): ...") or
 # repair left to a person ("left: ...").
 #
-# Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO
+# Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] REPO
 set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-generated="" package_dump="" sdk=0 capabilities=0 docs_shortcuts=0 app_host=0 app_host_committed=0 unverified_exports=0 unverified_settings=0 ratchets=0 cloud_clients=0 webviews_patch="" locks=0 acpmux_ir=0 phone_api=0 ios_ffi=0 job_inputs=0 fmt=1 cargo_only=0 api_compat=
+generated="" package_dump="" sdk=0 capabilities=0 docs_shortcuts=0 app_host=0 app_host_committed=0 unverified_exports=0 unverified_settings=0 ratchets=0 cloud_clients=0 webviews_patch="" locks=0 acpmux_ir=0 phone_api=0 ios_ffi=0 job_inputs=0 fmt=1
 while (( $# > 1 )); do
   case "$1" in
     --generated) generated="$2"; shift 2 ;;
@@ -124,16 +119,11 @@ while (( $# > 1 )); do
     --ios-ffi) ios_ffi=1; shift ;;
     --job-inputs) job_inputs=1; shift ;;
     --no-fmt) fmt=0; shift ;;
-    --cargo-only) cargo_only=1; shift ;;
-    --api-compat) api_compat=1; shift ;;
-    --no-api-compat) api_compat=0; shift ;;
-    *) echo "usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO" >&2; exit 2 ;;
+    *) echo "usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] REPO" >&2; exit 2 ;;
   esac
 done
-repo="$(cd "${1:?usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO}" && pwd)"
+repo="$(cd "${1:?usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] REPO}" && pwd)"
 frozen_list="$script_dir/base-autofix-frozen.txt"
-# The daemon ABI surface follows --sdk unless --api-compat or --no-api-compat says otherwise.
-[[ -n "$api_compat" ]] || api_compat=$sdk
 
 frozen() { # repository-relative path -> 0 when frozen; a "!" line exempts a path
   local pattern hit=1
@@ -375,7 +365,7 @@ fi
 # current reference is left as it is. The run has bun when this run regenerated exports
 # (cmux-next-base-autofix.yml's Setup Bun step).
 settings_reference=web/data/next-docs/settings-reference.generated.json
-if (( !docs_shortcuts && !cargo_only )) && [[ -f "$repo/web/scripts/export-next-docs.ts" && -f "$repo/schemas/settings/settings-schema.json" ]]; then
+if (( !docs_shortcuts )) && [[ -f "$repo/web/scripts/export-next-docs.ts" && -f "$repo/schemas/settings/settings-schema.json" ]]; then
   if (( unverified_settings )); then
     echo "left: $settings_reference (waits for the settings exports; their Mac job did not regenerate them)"
   elif ! command -v bun >/dev/null 2>&1; then
@@ -433,9 +423,7 @@ fi
 # 1e3. The defaults snapshot, from the action and settings exports
 # (scripts/ci/defaults_guard.py snapshot).
 defaults_snapshot=schemas/defaults/cmux-next.json
-if (( cargo_only )); then
-  :
-elif (( unverified_exports || unverified_settings )); then
+if (( unverified_exports || unverified_settings )); then
   waits=()
   (( unverified_exports )) && waits+=("action")
   (( unverified_settings )) && waits+=("settings")
@@ -555,14 +543,13 @@ if [[ -n "$webviews_patch" && -s "$webviews_patch" ]]; then
 fi
 
 # 2. cmux-tui tree inputs: reported only; a person adds them by hand.
-missing=""
-(( cargo_only )) || missing="$(python3 -I "$script_dir/../ci/check_cmux_tui_tree_inputs.py" --root "$repo" 2>&1 >/dev/null | grep -E '^(blob|tree) ' || true)"
+missing="$(python3 -I "$script_dir/../ci/check_cmux_tui_tree_inputs.py" --root "$repo" 2>&1 >/dev/null | grep -E '^(blob|tree) ' || true)"
 while IFS= read -r entry; do
   [[ -n "$entry" ]] && echo "left: cmux-tui tree input $entry (add it to scripts/cmux-next/cmux-tui-tree-inputs.txt by hand)"
 done <<<"$missing"
 
 # 3. The app FFI pin (reported only: Package.swift is frozen).
-if (( !cargo_only )) && [[ -f "$repo/Packages/macOS/CmuxNext/Package.swift" && -x "$repo/scripts/cmux-next/check-app-ffi-pin.sh" ]]; then
+if [[ -f "$repo/Packages/macOS/CmuxNext/Package.swift" && -x "$repo/scripts/cmux-next/check-app-ffi-pin.sh" ]]; then
   if ! (cd "$repo" && scripts/cmux-next/check-app-ffi-pin.sh >/dev/null 2>&1); then
     if frozen Packages/macOS/CmuxNext/Package.swift; then
       echo "skipped (frozen): Packages/macOS/CmuxNext/Package.swift (stale app FFI pin; the app-ffi-repin pull request carries it)"
@@ -608,7 +595,7 @@ fi
 # 5c. The daemon ABI surface follows the same SDK schema as the bindings. Run after lock repair,
 # using the checker's write mode: it refuses uncovered breaks and invalid compatibility fixtures.
 # Keep the incoming bytes on failure, including an earlier repair or an uncommitted edit.
-if (( api_compat )) && [[ -f "$repo/cmux-tui/crates/cmux-api-compat/Cargo.toml" ]]; then
+if (( sdk )) && [[ -f "$repo/cmux-tui/crates/cmux-api-compat/Cargo.toml" ]]; then
   daemon_surface=cmux-tui/spec/api-compat.surface.json
   if frozen "$daemon_surface"; then
     echo "skipped (frozen): $daemon_surface"

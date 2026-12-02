@@ -153,13 +153,6 @@ test("a token streaming into the last reply of a 300-prompt chat builds no tick 
   try {
     let reply = "Streaming";
     await render(reply);
-    // The rail places its list in the frame after a commit (#50774, ThreadMinimap.tsx `place`), at
-    // its end with the chat's. Without that frame first, the first token's act ran it and the list
-    // moved to its end, redrawing 60 ticks for the move, not for the token: let it run now.
-    await act(async () => {
-      await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
-    });
-    await railFrame();
     // The rail draws the ticks in its view and some past each edge (tickWindow.ts), not all 300.
     const drawn = host.querySelectorAll("[data-tick]").length;
     expect(drawn).toBeGreaterThan(0);

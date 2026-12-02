@@ -6,16 +6,14 @@
 //!
 //! The menu bar menu, top to bottom (user 2026-10-27, after Raycast's menu; user 2026-11-06: "for
 //! our computer use i imagine w'll also want to maybe have something similar to this in our top
-//! right menu button situation"): Computer Use, the Unread chats and the ones that need the person
-//! or run, the account, the
+//! right menu button situation"): Computer Use, the Unread and Running chats, the account, the
 //! agents that work or wait, opening cmux, help, cmux's community, the app, logs, then Sign Out
 //! and Quit. Every fixed row runs a registry action; a row whose action the build does not bind is
 //! left out, and so is a section left with no row, with one separator between two sections.
 //!
 //! A row as JSON, one key per row: `{"info":{"text","symbol"?,"avatar"}}`,
 //! `{"action":{"id","title"?,"symbol"}}`, `{"setting":{"text","key","symbol"}}`,
-//! `{"separator":true}`, `{"header":"text"}`, `{"chat":{"id","title","name","harness"?,"detail"?,"at"?}}`
-//! (the chat rows' fields: [`chat_rows`]),
+//! `{"separator":true}`, `{"header":"text"}`, `{"chat":{"id","title","harness"?}}`,
 //! `{"command":{"command":"openChat"|"computerUseResume"|"computerUseShowCursor"|"computerUseFloatingPreview","target","title","symbol"}}`
 //! (`computerUseFloatingPreview`'s target is `"true"` to show the panel, `"false"` to hide it),
 //! `{"sessionAction":{"id","session","title","symbol"}}`,
@@ -24,11 +22,6 @@
 use serde_json::{Map, Value, json};
 
 use crate::strings::lookup;
-
-mod chat_rows;
-mod load;
-pub use chat_rows::{NAME_LIMIT, WORKSPACE_LIMIT, truncate_middle};
-pub use load::{cpu_percent, load_reply, load_title, memory_percent};
 
 /// The table the menus' own titles are in (`ProfileActions.xcstrings`).
 const TABLE: &str = "ProfileActions";
@@ -65,7 +58,6 @@ pub const MENU_BAR_ACTION_IDS: &[&str] = &[
     "help.copyLogs",
     "quit",
     "search.chats",
-    "palette.newAgentChat",
     "agentActivity.open",
     "palette.computerUse.setup",
     "computerUseFocusCallingTerminal",
@@ -212,20 +204,10 @@ fn sections(state: &Value, strings: &Strings) -> Vec<Vec<Value>> {
     let computer_use: Vec<Value> = present(state.get("computerUse"))
         .map(|cu| vec![computer_use(cu, strings)])
         .unwrap_or_default();
-    let unread = chat_rows::section(
-        state.get("unread"),
-        strings.format("menu.menuBar.unread", "Unread"),
-        None,
-        strings,
-    );
-    // The chats that wait on the person or run a turn (the state's `running` list), with New
-    // Agent Chat after them.
-    let running = chat_rows::section(
-        state.get("running"),
-        strings.format("menu.menuBar.active", "Active"),
-        Some(action("palette.newAgentChat", None, "square.and.pencil")),
-        strings,
-    );
+    let unread =
+        chats(state.get("unread"), strings.format("menu.menuBar.unread", "Unread"), strings);
+    let running =
+        chats(state.get("running"), strings.format("menu.menuBar.running", "Running"), strings);
     let signed_in = present(state.get("account"));
     let mut account = Vec::new();
     if let Some(signed_in) = signed_in {
@@ -329,6 +311,25 @@ fn sections(state: &Value, strings: &Strings) -> Vec<Vec<Value>> {
     }
     end.push(action("quit", None, "power"));
     vec![computer_use, unread, running, account, agents, open, help, community, app, logs, end]
+}
+
+/// A chat list under its header, ending with More… (Search Everything) past the cap; empty for none.
+fn chats(list: Option<&Value>, header: String, strings: &Strings) -> Vec<Value> {
+    let Some(list) = present(list) else { return Vec::new() };
+    let shown = list.get("shown").and_then(Value::as_array).cloned().unwrap_or_default();
+    if shown.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec![json!({ "header": header })];
+    rows.extend(shown.into_iter().map(|chat| json!({ "chat": chat })));
+    if int_field(list, "more") > 0 {
+        rows.push(action(
+            "search.chats",
+            Some(strings.format("menu.menuBar.more", "More…")),
+            "ellipsis",
+        ));
+    }
+    rows
 }
 
 /// The Computer Use row and its submenu (user 2026-11-09: "make a menu bar that lets you: stop on

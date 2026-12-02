@@ -4,7 +4,6 @@
 //! and a close deletes the browser's session history.
 
 use super::super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn writer_with_outbound() -> (MessageWriter, Arc<BoundedOutbound>) {
     let outbound = Arc::new(BoundedOutbound::default());

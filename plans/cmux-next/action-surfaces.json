@@ -34203,37 +34203,6 @@
 
       ],
       "cli" : "offered",
-      "cli_name" : "agent toggle-session-recap",
-      "context_menu" : "offered",
-      "context_menus" : [
-        "agentChat"
-      ],
-      "default_aliases" : [
-
-      ],
-      "default_chord" : null,
-      "default_shortcut" : null,
-      "id" : "agentPane.toggleSessionRecap",
-      "main_menu" : null,
-      "mcp" : "offered",
-      "palette" : "offered",
-      "palette_section" : {
-        "id" : "category.agents",
-        "order" : 109,
-        "title" : "Agents",
-        "title_key" : "category.agents",
-        "title_table" : "Localizable"
-      },
-      "palette_suggested" : null,
-      "title" : "Session Recap",
-      "title_key" : null,
-      "title_table" : null
-    },
-    {
-      "args" : [
-
-      ],
-      "cli" : "offered",
       "cli_name" : "agent move-to-floating-chat",
       "context_menu" : "guiOnly",
       "context_menus" : [
@@ -38766,41 +38735,6 @@
       "palette_suggested" : null,
       "title" : "Accounts…",
       "title_key" : "action.accounts.show",
-      "title_table" : "AccountsActions"
-    },
-    {
-      "args" : [
-        {
-          "kind" : "string",
-          "name" : "name",
-          "required" : false
-        }
-      ],
-      "cli" : "offered",
-      "cli_name" : "accounts create-team",
-      "context_menu" : "noObject",
-      "context_menus" : [
-
-      ],
-      "default_aliases" : [
-
-      ],
-      "default_chord" : null,
-      "default_shortcut" : null,
-      "id" : "accounts.createTeam",
-      "main_menu" : null,
-      "mcp" : "offered",
-      "palette" : "offered",
-      "palette_section" : {
-        "id" : "category.cloud",
-        "order" : 110,
-        "title" : "Cloud and Account",
-        "title_key" : "category.cloud",
-        "title_table" : "Localizable"
-      },
-      "palette_suggested" : null,
-      "title" : "Create Team…",
-      "title_key" : "action.accounts.createTeam",
       "title_table" : "AccountsActions"
     },
     {
@@ -56216,22 +56150,9 @@
         },
         {
           "enabled_when" : "can_perform",
-          "id" : "agentPane.toggleSessionRecap",
-          "kind" : "action",
-          "order" : 8,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-              "agentPaneFocused"
-            ]
-          }
-        },
-        {
-          "enabled_when" : "can_perform",
           "id" : "appearance.background.followDesktop",
           "kind" : "action",
-          "order" : 9,
+          "order" : 8,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -56242,7 +56163,7 @@
         },
         {
           "kind" : "separator",
-          "order" : 10
+          "order" : 9
         },
         {
           "children" : [
@@ -56301,21 +56222,21 @@
           ],
           "folder" : "move",
           "kind" : "folder",
-          "order" : 11,
+          "order" : 10,
           "title" : "Move",
           "title_key" : "menu.folder.move",
           "title_table" : "Localizable"
         },
         {
           "kind" : "separator",
-          "order" : 12
+          "order" : 11
         },
         {
           "enabled_when" : "can_perform",
           "id" : "agentPaneZoomIn",
           "kind" : "action",
           "label" : "Zoom In",
-          "order" : 13,
+          "order" : 12,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -56329,7 +56250,7 @@
           "id" : "agentPaneZoomOut",
           "kind" : "action",
           "label" : "Zoom Out",
-          "order" : 14,
+          "order" : 13,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -56343,7 +56264,7 @@
           "id" : "agentPaneZoomReset",
           "kind" : "action",
           "label" : "Actual Size",
-          "order" : 15,
+          "order" : 14,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -56354,14 +56275,14 @@
         },
         {
           "kind" : "separator",
-          "order" : 16
+          "order" : 15
         },
         {
           "enabled_when" : "can_perform",
           "id" : "find",
           "kind" : "action",
           "label" : "Find in Chat…",
-          "order" : 17,
+          "order" : 16,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -56372,13 +56293,13 @@
         },
         {
           "kind" : "separator",
-          "order" : 18
+          "order" : 17
         },
         {
           "enabled_when" : "can_perform",
           "id" : "agentChat.copyIdentifier",
           "kind" : "action",
-          "order" : 19,
+          "order" : 18,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -56419,20 +56340,20 @@
           ],
           "folder" : "tools",
           "kind" : "folder",
-          "order" : 20,
+          "order" : 19,
           "title" : "Tools",
           "title_key" : "menu.folder.tools",
           "title_table" : "Localizable"
         },
         {
           "kind" : "separator",
-          "order" : 21
+          "order" : 20
         },
         {
           "enabled_when" : "can_perform",
           "id" : "customize.open",
           "kind" : "action",
-          "order" : 22,
+          "order" : 21,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -66225,8 +66146,91 @@
           }
         },
         {
+          "children" : [
+            {
+              "enabled_when" : "can_perform",
+              "id" : "moveWorkspaceToWindow",
+              "kind" : "action",
+              "order" : 0,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "moveWorkspaceToNewWindow",
+              "kind" : "action",
+              "order" : 1,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "choices" : {
+                "argument" : "space",
+                "target_kind" : "room"
+              },
+              "enabled_when" : "can_perform",
+              "id" : "workspace.moveToSpace",
+              "kind" : "choices",
+              "order" : 2,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "choices" : {
+                "argument" : "space",
+                "target_kind" : "room"
+              },
+              "enabled_when" : "can_perform",
+              "id" : "workspace.duplicateToSpace",
+              "kind" : "choices",
+              "order" : 3,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "workspace.mergeInto",
+              "kind" : "action",
+              "order" : 4,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            }
+          ],
+          "folder" : "move",
+          "kind" : "folder",
+          "order" : 7,
+          "title" : "Move",
+          "title_key" : "menu.folder.move",
+          "title_table" : "Localizable"
+        },
+        {
           "kind" : "separator",
-          "order" : 7
+          "order" : 8
         },
         {
           "choices" : {
@@ -66239,23 +66243,6 @@
           },
           "enabled_when" : "can_perform",
           "id" : "moveWorkspaceToGroup",
-          "kind" : "choices",
-          "order" : 8,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-
-            ]
-          }
-        },
-        {
-          "choices" : {
-            "argument" : "space",
-            "target_kind" : "room"
-          },
-          "enabled_when" : "can_perform",
-          "id" : "workspace.moveToSpace",
           "kind" : "choices",
           "order" : 9,
           "visible_when" : {
@@ -66349,7 +66336,7 @@
           "children" : [
             {
               "enabled_when" : "can_perform",
-              "id" : "palette.resetWorkspaceColor",
+              "id" : "sidebar.revealWorkspace",
               "kind" : "action",
               "order" : 0,
               "visible_when" : {
@@ -66361,30 +66348,139 @@
               }
             },
             {
-              "enabled_when" : "can_perform",
-              "id" : "workspace.duplicate",
-              "kind" : "action",
-              "order" : 1,
-              "visible_when" : {
-                "debug_only" : false,
-                "feature" : null,
-                "requires" : [
-
-                ]
-              }
+              "kind" : "separator",
+              "order" : 1
             },
             {
-              "enabled_when" : "can_perform",
-              "id" : "moveWorkspaceToNewWindow",
-              "kind" : "action",
-              "order" : 2,
-              "visible_when" : {
-                "debug_only" : false,
-                "feature" : null,
-                "requires" : [
+              "children" : [
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "workspace.newLikeThis",
+                  "kind" : "action",
+                  "order" : 0,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
 
-                ]
-              }
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "workspace.newAbove",
+                  "kind" : "action",
+                  "order" : 1,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "workspace.newInNewGroup",
+                  "kind" : "action",
+                  "order" : 2,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "workspace.duplicate",
+                  "kind" : "action",
+                  "order" : 3,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "workspace.duplicateTerminalsOnly",
+                  "kind" : "action",
+                  "order" : 4,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "kind" : "separator",
+                  "order" : 5
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "palette.openFolderInVSCodeInline",
+                  "kind" : "action",
+                  "order" : 6,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "palette.openWorkspaceTodoPane",
+                  "kind" : "action",
+                  "order" : 7,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "palette.layout.open",
+                  "kind" : "action",
+                  "order" : 8,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "saveLayoutTemplate",
+                  "kind" : "action",
+                  "order" : 9,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                }
+              ],
+              "folder" : "new",
+              "kind" : "folder",
+              "order" : 2,
+              "title" : "New",
+              "title_key" : "menu.folder.new",
+              "title_table" : "Localizable"
             },
             {
               "kind" : "separator",
@@ -66392,9 +66488,9 @@
             },
             {
               "enabled_when" : "can_perform",
-              "id" : "workspace.setIcon",
+              "id" : "workspace.openInEditor",
               "kind" : "action",
-              "label" : "Set Icon…",
+              "label" : "Open in Editor",
               "order" : 4,
               "visible_when" : {
                 "debug_only" : false,
@@ -66405,9 +66501,40 @@
               }
             },
             {
+              "choices" : {
+                "argument" : "app",
+                "more_opens_palette" : true,
+                "values" : [
+                  {
+                    "title" : "Visual Studio Code",
+                    "title_key" : null,
+                    "title_table" : null,
+                    "value" : "vscode"
+                  },
+                  {
+                    "title" : "Cursor",
+                    "title_key" : null,
+                    "title_table" : null,
+                    "value" : "cursor"
+                  },
+                  {
+                    "title" : "Zed",
+                    "title_key" : null,
+                    "title_table" : null,
+                    "value" : "zed"
+                  },
+                  {
+                    "title" : "Xcode",
+                    "title_key" : null,
+                    "title_table" : null,
+                    "value" : "xcode"
+                  }
+                ]
+              },
               "enabled_when" : "can_perform",
-              "id" : "editWorkspaceDescription",
-              "kind" : "action",
+              "id" : "workspace.openInApp",
+              "kind" : "choices",
+              "label" : "Open In",
               "order" : 5,
               "visible_when" : {
                 "debug_only" : false,
@@ -66419,8 +66546,9 @@
             },
             {
               "enabled_when" : "can_perform",
-              "id" : "palette.workspaceStatus",
+              "id" : "workspace.openTerminalHere",
               "kind" : "action",
+              "label" : "Open Terminal Here",
               "order" : 6,
               "visible_when" : {
                 "debug_only" : false,
@@ -66431,10 +66559,14 @@
               }
             },
             {
+              "kind" : "separator",
+              "order" : 7
+            },
+            {
               "enabled_when" : "can_perform",
-              "id" : "markWorkspaceDone",
+              "id" : "palette.resetWorkspaceColor",
               "kind" : "action",
-              "order" : 7,
+              "order" : 8,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66444,14 +66576,10 @@
               }
             },
             {
-              "kind" : "separator",
-              "order" : 8
-            },
-            {
               "enabled_when" : "can_perform",
-              "id" : "notifications.toggleWorkspaceMute",
+              "id" : "workspace.setIcon",
               "kind" : "action",
-              "label" : "Mute\/Unmute Notifications",
+              "label" : "Set Icon…",
               "order" : 9,
               "visible_when" : {
                 "debug_only" : false,
@@ -66463,8 +66591,9 @@
             },
             {
               "enabled_when" : "can_perform",
-              "id" : "workspace.toggleKeepAwake",
+              "id" : "workspace.clearIcon",
               "kind" : "action",
+              "label" : "Remove Icon",
               "order" : 10,
               "visible_when" : {
                 "debug_only" : false,
@@ -66476,7 +66605,7 @@
             },
             {
               "enabled_when" : "can_perform",
-              "id" : "workspace.hibernate",
+              "id" : "workspace.clearTheme",
               "kind" : "action",
               "order" : 11,
               "visible_when" : {
@@ -66492,10 +66621,422 @@
               "order" : 12
             },
             {
-              "enabled_when" : "can_perform",
-              "id" : "reconnectWorkspace",
-              "kind" : "action",
+              "children" : [
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "palette.clearWorkspaceName",
+                  "kind" : "action",
+                  "order" : 0,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "workspace.nameFromActivity",
+                  "kind" : "action",
+                  "order" : 1,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "editWorkspaceDescription",
+                  "kind" : "action",
+                  "order" : 2,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "palette.clearWorkspaceDescription",
+                  "kind" : "action",
+                  "order" : 3,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "palette.workspaceStatus",
+                  "kind" : "action",
+                  "order" : 4,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "markWorkspaceDone",
+                  "kind" : "action",
+                  "order" : 5,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "notifications.dismissHighlight",
+                  "kind" : "action",
+                  "order" : 6,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "notifications.toggleWorkspaceMute",
+                  "kind" : "action",
+                  "label" : "Mute\/Unmute Notifications",
+                  "order" : 7,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "clearWorkspaceNotifications",
+                  "kind" : "action",
+                  "order" : 8,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "workspace.toggleAudioMute",
+                  "kind" : "action",
+                  "order" : 9,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "choices" : {
+                    "argument" : "sound",
+                    "more_opens_palette" : true,
+                    "values" : [
+                      {
+                        "title" : "Inherit",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "inherit"
+                      },
+                      {
+                        "title" : "No Sound",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "none"
+                      },
+                      {
+                        "title" : "macOS Default",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "default"
+                      },
+                      {
+                        "title" : "Basso",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "Basso"
+                      },
+                      {
+                        "title" : "Blow",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "Blow"
+                      },
+                      {
+                        "title" : "Bottle",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "Bottle"
+                      },
+                      {
+                        "title" : "Frog",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "Frog"
+                      },
+                      {
+                        "title" : "Funk",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "Funk"
+                      },
+                      {
+                        "title" : "Glass",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "Glass"
+                      },
+                      {
+                        "title" : "Hero",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "Hero"
+                      },
+                      {
+                        "title" : "Morse",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "Morse"
+                      },
+                      {
+                        "title" : "Ping",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "Ping"
+                      },
+                      {
+                        "title" : "Pop",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "Pop"
+                      },
+                      {
+                        "title" : "Purr",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "Purr"
+                      },
+                      {
+                        "title" : "Sosumi",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "Sosumi"
+                      },
+                      {
+                        "title" : "Submarine",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "Submarine"
+                      },
+                      {
+                        "title" : "Tink",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "Tink"
+                      },
+                      {
+                        "title" : "Choose Sound File…",
+                        "title_key" : null,
+                        "title_table" : null,
+                        "value" : "choose"
+                      }
+                    ]
+                  },
+                  "enabled_when" : "can_perform",
+                  "id" : "notifications.setWorkspaceSound",
+                  "kind" : "choices",
+                  "label" : "Notification Sound",
+                  "order" : 10,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "workspace.hibernate",
+                  "kind" : "action",
+                  "order" : 11,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "notifications.previewSound",
+                  "kind" : "action",
+                  "order" : 12,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "workspace.toggleKeepAwake",
+                  "kind" : "action",
+                  "order" : 13,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "palette.addWorkspaceChecklistItem",
+                  "kind" : "action",
+                  "order" : 14,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "kind" : "separator",
+                  "order" : 15
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "browserProfile.setWorkspaceDefault",
+                  "kind" : "action",
+                  "order" : 16,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "browserProfile.clearWorkspaceDefault",
+                  "kind" : "action",
+                  "order" : 17,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "cloud.team.follow",
+                  "kind" : "action",
+                  "order" : 18,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : "cloud",
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "cloud.team.unfollow",
+                  "kind" : "action",
+                  "order" : 19,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : "cloud",
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "kind" : "separator",
+                  "order" : 20
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "reconnectWorkspace",
+                  "kind" : "action",
+                  "order" : 21,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                },
+                {
+                  "enabled_when" : "can_perform",
+                  "id" : "disconnectWorkspace",
+                  "kind" : "action",
+                  "order" : 22,
+                  "visible_when" : {
+                    "debug_only" : false,
+                    "feature" : null,
+                    "requires" : [
+
+                    ]
+                  }
+                }
+              ],
+              "folder" : "options",
+              "kind" : "folder",
               "order" : 13,
+              "title" : "Options",
+              "title_key" : "menu.folder.options",
+              "title_table" : "Localizable"
+            },
+            {
+              "kind" : "separator",
+              "order" : 14
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "agentPane.togglePointerInspector",
+              "kind" : "action",
+              "label" : "Point at Element…",
+              "order" : 15,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66506,13 +67047,43 @@
             },
             {
               "kind" : "separator",
-              "order" : 14
+              "order" : 16
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "customize.open",
+              "kind" : "action",
+              "order" : 17,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "kind" : "separator",
+              "order" : 18
             },
             {
               "enabled_when" : "can_perform",
               "id" : "palette.closeOtherWorkspaces",
               "kind" : "action",
-              "order" : 15,
+              "order" : 19,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "workspace.closeOthersInGroup",
+              "kind" : "action",
+              "order" : 20,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66525,7 +67096,7 @@
               "enabled_when" : "can_perform",
               "id" : "palette.closeWorkspacesBelow",
               "kind" : "action",
-              "order" : 16,
+              "order" : 21,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66536,9 +67107,22 @@
             },
             {
               "enabled_when" : "can_perform",
-              "id" : "workspace.archiveOtherWorkspaces",
+              "id" : "palette.closeWorkspacesAbove",
               "kind" : "action",
-              "order" : 17,
+              "order" : 22,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "workspace.closeAll",
+              "kind" : "action",
+              "order" : 23,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66551,7 +67135,33 @@
               "enabled_when" : "can_perform",
               "id" : "reopenClosedWorkspace",
               "kind" : "action",
-              "order" : 18,
+              "order" : 24,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "workspace.stash",
+              "kind" : "action",
+              "order" : 25,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "window.stash",
+              "kind" : "action",
+              "order" : 26,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66562,13 +67172,52 @@
             },
             {
               "kind" : "separator",
-              "order" : 19
+              "order" : 27
             },
             {
               "enabled_when" : "can_perform",
-              "id" : "customize.open",
+              "id" : "workspace.archiveOtherWorkspaces",
               "kind" : "action",
-              "order" : 20,
+              "order" : 28,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "workspace.archiveOthersInGroup",
+              "kind" : "action",
+              "order" : 29,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "workspace.archiveWorkspacesBelow",
+              "kind" : "action",
+              "order" : 30,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "workspace.archiveWorkspacesAbove",
+              "kind" : "action",
+              "order" : 31,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,

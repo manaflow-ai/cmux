@@ -11006,22 +11006,6 @@
             "description": "a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$",
             "pattern": "^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$"
           },
-          "retryAfterMs": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/NonNegativeInt"
-              }
-            ],
-            "description": "Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried."
-          },
-          "queueAhead": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/NonNegativeInt"
-              }
-            ],
-            "description": "With retryAfterMs: how many creates are ahead of this one in that queue."
-          },
           "_tag": {
             "type": "string",
             "enum": [
@@ -11035,12 +11019,6 @@
         "type": "string",
         "description": "Server-issued recovery handle; use as Idempotency-Key. Not an authentication credential.",
         "pattern": "^vcr_[0123456789abcdefghjkmnpqrstvwxyz]{26}$"
-      },
-      "NonNegativeInt": {
-        "type": "integer",
-        "description": "an integer",
-        "title": "int",
-        "minimum": 0
       },
       "NotFound": {
         "type": "object",
@@ -11209,7 +11187,6 @@
           "idleTimeoutSeconds",
           "maxRunSeconds",
           "autoDeleteSeconds",
-          "ttlSeconds",
           "createdAt",
           "updatedAt"
         ],
@@ -11280,17 +11257,6 @@
               }
             ],
             "description": "Deletes the VM once it has gone this long without running; each start resets the clock. Null: never."
-          },
-          "ttlSeconds": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never."
           },
           "createdAt": {
             "type": "string"
@@ -11522,13 +11488,6 @@
             "minimum": -1,
             "maximum": 31536000
           },
-          "ttlSeconds": {
-            "$ref": "#/components/schemas/Int",
-            "description": "Delete the VM this many seconds after it is created, whether it is running, paused or stopped. A deadline, not an idle window: nothing resets it, not even a start. -1 or omitted: never.",
-            "title": "between(-1, 31536000)",
-            "minimum": -1,
-            "maximum": 31536000
-          },
           "labels": {
             "$ref": "#/components/schemas/Labels"
           },
@@ -11711,7 +11670,6 @@
           "idleTimeoutSeconds",
           "maxRunSeconds",
           "autoDeleteSeconds",
-          "ttlSeconds",
           "createdAt",
           "updatedAt"
         ],
@@ -11782,17 +11740,6 @@
               }
             ],
             "description": "Deletes the VM once it has gone this long without running; each start resets the clock. Null: never."
-          },
-          "ttlSeconds": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never."
           },
           "createdAt": {
             "type": "string"
@@ -11963,13 +11910,6 @@
           "autoDeleteSeconds": {
             "$ref": "#/components/schemas/Int",
             "description": "Delete the VM once it has gone this many seconds without running; each start resets the clock, and a running VM is never deleted for this. 0 deletes it as soon as it stops. -1 or omitted: never.",
-            "title": "between(-1, 31536000)",
-            "minimum": -1,
-            "maximum": 31536000
-          },
-          "ttlSeconds": {
-            "$ref": "#/components/schemas/Int",
-            "description": "Delete the VM this many seconds after it is created, whether it is running, paused or stopped. A deadline, not an idle window: nothing resets it, not even a start. -1 or omitted: never.",
             "title": "between(-1, 31536000)",
             "minimum": -1,
             "maximum": 31536000

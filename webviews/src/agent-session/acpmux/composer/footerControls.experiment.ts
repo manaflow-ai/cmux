@@ -32,3 +32,5 @@ export const composerFooterControls = defineExperiment({
   },
   defaultArm: "shipped",
 });
+
+export type ComposerFooterControlsArm = keyof typeof composerFooterControls.arms;

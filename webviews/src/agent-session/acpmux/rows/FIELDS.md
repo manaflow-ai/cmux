@@ -177,7 +177,7 @@ The first table (FIELDS.md) has a reader for each. The list summary (e) also car
 | -------------------------------------------------------- | ------------------------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------- |
 | kind, tool.kind                                          | conversation/EditedFilesCard.tsx:77                                 | a             | `row.kind`, `body.kind` (v1.rs:290). Built; Claude's kind is 2c                                     |
 | text                                                     | conversation/TurnRows.tsx:219                                       | a             | `body.text` (v1.rs:309). Built                                                                      |
-| startedAt, endedAt, tool.startedAt, tool.endedAt         | ToolGroupRow.tsx:133, AgentCallCard.tsx:123-124                     | a             | `body.startedAt`, `body.endedAt` in ms (translate/calls.rs). Built; a thought's are 2c              |
+| startedAt, endedAt, tool.startedAt, tool.endedAt         | ToolGroupRow.tsx:133, AgentCallCard.tsx:123-124                     | a             | in ms on tool rows. 2c (decision 231)                                                               |
 | tool.id, tool.title, tool.status                         | TurnRows.tsx:223, ToolRunSteps.tsx:46, ToolRow.tsx:87               | a             | `body.callId` (mod.rs:1172), `title` (v1.rs:300), `status` (v1.rs:291). Built; Claude's title is 2c |
 | tool.inputSummary, command, description, inputPath       | ToolRow.tsx:149/137, SentMessageLine.tsx:438, artifactWrites.ts:50  | a (page-made) | from `body.input` (v1.rs:303; claude.rs:138). Built; `inputPath.canonical` is 2c                    |
 | tool.output, diffs, images                               | SubsessionCallCard.tsx:308, ToolGroupRow.tsx:505, videoFrames.ts:75 | a             | `body.content` (v1.rs:306; claude.rs:80), `body.text`, `row.blob`. Built                            |
@@ -200,7 +200,7 @@ This section is the input for rows/notYet.ts.
 - **b, the closing group row** (decision 241): `tasks` (TaskLineRow.tsx:8), as `tasks: [{sessionId, name?, harness?}]`, at most 16, with `tasksTotal` when there are more. 2c.
 - **a, maybe:** `background` and `inBackground` (`background_turn`) are not in decision 231's table: 2c?
 - **a, sub rows:** name, type, prompt and usage; progress while open. This also gives the snapshot's `subagentProgress` (c).
-- **a, tool rows:** `locations`, `exitCode`, `background`, `reaction`, `approved`, `inputPath.canonical`, Claude's `title` and `kind`. (Built, and so off this list: startedAt and endedAt in ms, written by translate/calls.rs; the parity corpus shows them drawn the same.)
+- **a, tool rows:** `startedAt` and `endedAt` in ms, `locations`, `exitCode`, `background`, `reaction`, `approved`, `inputPath.canonical`, Claude's `title` and `kind`.
 - **a:** `workflow` and `promptSuggestion`, as a row or a patch (2c decides).
 - **a:** `answersPerson` on a text row.
 - **b, the group row:** `turnStartedAtMs` (ms), `answer` (for answerId and turnCopy), `ask` (nextStep), `walkthrough` (rowId), `changedFiles`, `workedMessages` (sent, received), `previous` (count), `workedRuns` (per-kind counts, at most 8), `merged` (count and at most 8 ids), `backgroundRun` (count and at most 8 ids), and `foldRun`/`messageRun`/`joined` (first rowId and count, at most 8).

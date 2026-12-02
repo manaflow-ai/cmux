@@ -41,13 +41,6 @@ impl Hub {
         } else {
             text.push_str(&format!("; did you mean: {}", close.join(", ")));
         }
-        // Any name may be a chat acpmux did not start that never registered, or whose
-        // registration went with a restart: the refusal says how it gets the name.
-        let hint =
-            (chat.is_none() && registers(name)).then(|| register_hint("acpmux", &host, name));
-        if let Some(hint) = &hint {
-            text.push_str(&format!("; {hint}"));
-        }
         let mut data = json!({
             "reason": "no_session",
             "session": key,
@@ -55,9 +48,6 @@ impl Hub {
             "name": name,
             "candidates": close,
         });
-        if let (Some(hint), Some(o)) = (hint, data.as_object_mut()) {
-            o.insert("registerHint".into(), json!(hint));
-        }
         if let (Some(chat), Some(o)) = (chat, data.as_object_mut()) {
             let mut d = chat.data;
             if let Some(fields) = d.as_object_mut() {
@@ -198,23 +188,6 @@ impl Hub {
             .collect();
         (host, name, names)
     }
-}
-
-/// The one line every no-session refusal for `name` on `host` ends with (Leo, 2026-12-01, of a
-/// desktop chat every sender got "no session matches" for: "tbh maybe we ought to make the ergo
-/// wrt the registering better? onboarding and teaching for those commands"): a Claude desktop
-/// or terminal chat that acpmux did not start has no name until it registers one, and loses it
-/// when it restarts without the renew hook. `program` is the CLI as the reader types it.
-pub fn register_hint(program: &str, host: &str, name: &str) -> String {
-    format!(
-        "if {name} is a Claude desktop or terminal chat {program} did not start, it gets that name when the chat runs `{program} register {name}` in its own shell on {host} (`{program} register --help`)"
-    )
-}
-
-/// Whether `name` is one a chat could register: a valid session name with no path in it (a
-/// subagent's `lane/child` is never a chat's own name).
-pub fn registers(name: &str) -> bool {
-    !name.contains('/') && crate::session_name::validate(name).is_ok()
 }
 
 /// [`Hub::unregistered_chat`]'s answer: the refusal's clause and its `data.unregisteredChat`.

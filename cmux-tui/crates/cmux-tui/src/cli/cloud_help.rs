@@ -718,7 +718,6 @@ usage: cmux cloud start-chat [--prompt TEXT] [--agent AGENT] [--model MODEL]
                              [--environment ENV]
                              [--account ACCOUNT] [--connection CONNECTION]
                              [--provider gcp|own-host|freestyle]
-                             [--size SIZE | --snapshot ID] [--team TEAM]
                              [--name VM | --target vm:VM_ID]
                              [--chat-name NAME [--force]]
                              [--wait] [--timeout SECONDS] [--make-room]
@@ -776,11 +775,6 @@ older name; both run the same start.
                      env_ id or its name); not with --target
   --provider NAME    Use gcp, own-host or freestyle for a new machine; omitted keeps
                      the Cloud default
-  --size SIZE        Make the new machine at this size: sm, md, lg, xl or 2xl (up to
-                     the plan's largest); not with --target
-  --snapshot ID      Start on a new machine restored from this snapshot; not with
-                     --target, --name, --environment, --provider or --size
-  --team TEAM        Start only while the app's active team is this team
   --account ACCOUNT  Start and send only while the app is signed in to this
                      account (user:ID|team:ID or user:ID|personal), and only
                      to a machine its list shows
@@ -801,10 +795,10 @@ Answers machine_id, machine_name, session_id, workspace_id and tab_id,
 plus reply with --wait, or sent: false, ready_ms and daemon_tab (the
 chat tab's number on the machine's daemon, when start-session names one)
 with no prompt, and new_machine: true when this run made the machine.
-stages: ms from the command's start to each mark (created: the machine's
-record; running: the provider says it runs; daemon_up; connect; session_start,
-session_ready, send, sent, first_text, reply) and total. link: the connect's
-dials (attempts, machine_wait_ms, link_ms). stages_ms: every step it ran.
+stages: the milliseconds from the command's start to each mark it reached
+(created, connect, session_start, session_ready, send, sent, first_text,
+reply) and total, by the names scripts/cmux-next/cloud-journey.ts uses;
+stages_ms: every step it ran.
 
 EXAMPLES
   cmux cloud start-chat --prompt 'Summarize README.md' --wait --json
@@ -942,11 +936,6 @@ pub(super) fn overview(japanese: bool) -> String {
         "\nチャットのリポジトリ\n  repo list --session CHAT [--query NAME]\n  repo add --session CHAT --repo NAME [--ref REF]\n  repo wait-github --session CHAT [--timeout-ms N]\n  repo attached --session CHAT\n  repo local\n  repo sync --repos-json JSON [--recent-json JSON] [--install-url URL] [--complete true|false]\n"
     } else {
         "\nCHAT REPOSITORIES (use --socket for the Cloud machine)\n  repo list --session CHAT [--query NAME]\n  repo add --session CHAT --repo NAME [--ref REF]\n  repo wait-github --session CHAT [--timeout-ms N]\n  repo attached --session CHAT\n  repo local\n  repo sync --repos-json JSON [--recent-json JSON] [--install-url URL] [--complete true|false]\n"
-    });
-    text.push_str(if japanese {
-        "\nプレビュー（Cloud マシン上では target 不要、Mac では --target machine:ID）\n  preview ls\n  preview url --port N [--bootstrap|--open]\n  preview share --port N --link|--team|--user ID\n"
-    } else {
-        "\nPREVIEWS (on the Mac add --target machine:ID; omit it on the Cloud machine)\n  preview ls\n  preview url --port N [--bootstrap|--open]\n  preview share --port N --link|--team|--user ID\n"
     });
     text.push_str(if japanese {
         "\nチェック\n  preflight [--agent claude|codex] [--json]  Cloud チャットを今開始できるか、できない理由\n  usage [--json]                           今期の使用量 (vCPU・メモリ・ストレージ) と起動中のマシン\n\nクリーンアップ\n  pause-all                                管理する全マシンを一時停止し、自動再開を停止\n  stop --all [--dry-run] [--yes]               全マシンを今すぐ一時停止 (節約額を表示)\n  pin [NAME] [--size CPUxGiB] [--off]          マシンを保持 (サイズ指定で先に拡張)\n  keep-warm [NAME] [--for DUR|forever]         一時停止までのアイドル時間を延長\n  keep-machine --target vm:VM_ID [--off]       自動で削除されないよう保持\n  archive-machine --target vm:VM_ID --yes      一時停止中のマシンをアーカイブして削除 (--yes)\n"

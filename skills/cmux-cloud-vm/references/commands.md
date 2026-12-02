@@ -228,18 +228,9 @@ authorization for the target and effect.
 ```bash
 cmux cloud start-chat --prompt 'Summarize README.md' --wait --json         # new machine, chat, prompt, reply: one command
 cmux cloud start-chat --name dev --prompt '…' --json                       # on machine "dev" (created when missing); answers once sent
-cmux cloud start-chat --size lg --prompt '…' --wait --json               # new machine at size lg (8 vCPU, 16 GB), up to the plan's largest
-cmux cloud start-chat --snapshot <snapshot-id> --prompt '…' --json         # new machine restored from a snapshot
-cmux cloud start-chat --team <team> --prompt '…' --json                   # refused (cloud.team_changed) unless the app is on that team
 cmux vm start-session --target vm:<id> --agent claude              # start a session in that machine's acpmux
 cmux vm start-session --name dev --agent codex                          # take machine "dev", or create it
 ```
-
-`--size` (sm, md, lg, xl, 2xl) and `--snapshot` pick the new machine and cannot be
-combined with each other or with `--target`; `--snapshot` also refuses `--name`,
-`--environment` and `--provider`. A size above the plan's largest is refused with
-`cloud.size.locked` before any machine is made. `--team` only checks the app's
-active team; switch teams in the app first.
 
 `start-chat` is `start-session` plus the prompt and, with `--wait`, the reply: it
 answers `reply` (with `--wait`), `machine_id`, `session_id`, `workspace_id`, `tab_id`

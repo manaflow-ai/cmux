@@ -155,19 +155,6 @@ export function brokenStates(results: HealthResult[]): Map<string, string> {
   return broken;
 }
 
-/**
- * The states broken on every render so far, each with the newest render's reason. The first render's
- * reason was kept, and it is the one a loaded runner writes: batch run 46553659118 (2026-12-01) rendered
- * agent-pane.composer-send-one-motion#15-lines-idle-scrolled-up at 21.2 s with no ready report on the first
- * render of leg 15 (job 142323862708, every worker busy), and at 14.5-15.2 s with ready=1 on both retries;
- * the verdict still said "never reported ready". The base replay renders one case at a time and said
- * "play threw: the send moved in 2 phases", so the judge (scripts/ci/test_reds.py) read one red as two
- * kinds and called it the head's own. The last retry is the render that matches the base replay (header).
- */
-export function stillBroken(before: Map<string, string>, again: Map<string, string>): Map<string, string> {
-  return new Map([...again].filter(([state]) => before.has(state)));
-}
-
 export function summary(verdict: Verdict, cases: number): string {
   const lines = [`Gallery health: ${cases} cases; ${verdict.fresh.length} newly broken state(s), ${verdict.known.length} on the allowlist.`];
   if (verdict.fresh.length) {
@@ -312,7 +299,8 @@ async function main(): Promise<void> {
     const manifest = join(outputDir, `retry-${attempt}.json`);
     await writeFile(manifest, JSON.stringify(again));
     results = (await run(manifest, attempt, again.length)) as HealthResult[];
-    broken = stillBroken(broken, brokenStates(results));
+    const still = brokenStates(results);
+    broken = new Map([...broken].filter(([state]) => still.has(state)));
     timings.push(readyTimes(results));
     slow = slowStates();
     shiftRuns.push(shiftScores(results));

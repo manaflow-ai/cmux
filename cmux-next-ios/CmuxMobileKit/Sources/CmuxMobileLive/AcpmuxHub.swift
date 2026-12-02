@@ -74,10 +74,6 @@ public final class AcpmuxHub {
     @ObservationIgnored var readyGrace: Duration = AcpmuxHub.defaultReadyGrace
     /// How long a read may go unanswered before the channel counts as stalled and is replaced.
     @ObservationIgnored var stallAfter: Duration = AcpmuxHub.defaultStallAfter
-    /// Chats the Mac could not resolve (their machine's link is down, or the lookup timed out):
-    /// not asked for again until their time (``noteUnreachable(_:_:)``), on this channel or the
-    /// next. Kept across binds: a new channel never asks first for a chat that just failed.
-    @ObservationIgnored var unreachableChats: [String: UnreachableChat] = [:]
     @ObservationIgnored var steadyClock: any Clock<Duration> = ContinuousClock()
     /// The fixed part of a prompt write's bound (``AcpmuxConnection/writeBound(bytes:base:)``; tests shorten it).
     @ObservationIgnored var writeBase: Duration = AcpmuxConnection.writeBase
@@ -110,8 +106,6 @@ public final class AcpmuxHub {
     }
     /// The read of the list's later pages on the current connection (`AcpmuxHub+SessionPages.swift`).
     @ObservationIgnored var restOfList: Task<Void, Never>?
-    /// The chats off screen catching up after the ones on screen (``linkUpOnScreenFirst(_:)``).
-    @ObservationIgnored var offScreenCatchUp: Task<Void, Never>?
     /// Chats a `session_changed` told since this connection's watch began: newer than any page row.
     @ObservationIgnored var toldSinceWatch: Set<String> = []
     /// Chats purged since this connection's watch began: a later page must not bring them back.
@@ -243,8 +237,6 @@ public final class AcpmuxHub {
         pumpTask?.cancel()
         restOfList?.cancel()
         restOfList = nil
-        offScreenCatchUp?.cancel()
-        offScreenCatchUp = nil
         // The whole list held at a cursor: the next watch follows from it.
         let following = listWhole ? listCursor.position : nil
         toldSinceWatch = []
@@ -341,7 +333,7 @@ public final class AcpmuxHub {
                 "full_access": .flag(fullAccess),
                 "capabilities": .number(Double(capabilities.count)),
             ], detail: capabilities.sorted().joined(separator: ","))
-            linkUpOnScreenFirst(connection)
+            for source in liveSources { source.linkUp() }
             if firstPage.changed {
                 onWatchEvent?(.sessionsLoaded(Array(next.values)))
             }
@@ -385,66 +377,11 @@ public final class AcpmuxHub {
     private func pipelineAttaches(_ connection: AcpmuxConnection, timeout: Duration) async {
         guard !capabilities.isEmpty || !capabilitiesKnown else { return }
         let kinds = capabilitiesKnown ? AcpmuxSessionSource.kinds(self) : AcpmuxSessionSource.chatKindsWithElevation
-        // With a chat on screen, only the chats on screen ride with `initialize`: an off-screen
-        // chat's attach written ahead would hold the Mac's answer to a chat opened next.
-        let sources = liveSources
-        let onScreen = sources.filter(\.isOnScreen)
-        for source in onScreen.isEmpty ? sources : onScreen {
+        for source in liveSources {
             guard let params = source.pipelineAttachParams(kinds: kinds),
                   let id = try? await connection.submit("_acpmux/attach", .object(params), timeout: timeout)
             else { continue }
             source.notePipelined(.init(connection: connection, id: id, params: params))
-        }
-    }
-
-    /// How long the chats off screen wait for the ones on screen to catch up before they start anyway.
-    nonisolated static let onScreenFirstBound: Duration = .seconds(3)
-    /// The most chats off screen catching up at once: each is a request the Mac answers in order,
-    /// ahead of any chat opened meanwhile.
-    nonisolated static let offScreenAttachesInFlight = 2
-    /// How often the off-screen catch-up looks again at the chats it waits on.
-    nonisolated static let catchUpPollEvery: Duration = .milliseconds(50)
-
-    /// Starts the chats' catch-up on a ready `connection`, what is on screen first (Leo 2026-11-30:
-    /// "just because you have a link, the ui should probably update intelligently"). The chats
-    /// someone is reading now attach at once; the others start once those settled (caught up or
-    /// failed, at most ``onScreenFirstBound``), ``offScreenAttachesInFlight`` at a time, so a slow
-    /// or refused chat off screen never sits ahead of the open one on the Mac's queue. With no
-    /// chat on screen every chat starts at once, as before.
-    func linkUpOnScreenFirst(_ connection: AcpmuxConnection) {
-        let sources = liveSources
-        let onScreen = sources.filter(\.isOnScreen)
-        guard !onScreen.isEmpty else {
-            for source in sources { source.linkUp() }
-            return
-        }
-        for source in onScreen { source.linkUp() }
-        let offScreen = sources.filter { !$0.isOnScreen }.map { WeakSource(source: $0) }
-        guard !offScreen.isEmpty else { return }
-        offScreenCatchUp?.cancel()
-        offScreenCatchUp = Task { [weak self] in
-            await Self.waitWhile(bound: Self.onScreenFirstBound) {
-                onScreen.contains(where: \.isAttaching)
-            }
-            var started: [WeakSource] = []
-            for entry in offScreen {
-                guard !Task.isCancelled, let self, self.connection === connection, self.isReady else { return }
-                await Self.waitWhile(bound: Self.onScreenFirstBound) {
-                    started.compactMap(\.source).filter(\.isAttaching).count >= Self.offScreenAttachesInFlight
-                }
-                guard !Task.isCancelled, self.connection === connection, let source = entry.source else { continue }
-                source.linkUp()
-                started.append(entry)
-            }
-            self?.offScreenCatchUp = nil
-        }
-    }
-
-    /// Waits while `condition` holds, at most `bound`.
-    private static func waitWhile(bound: Duration, _ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + bound
-        while condition(), ContinuousClock.now < deadline, !Task.isCancelled {
-            try? await Task.sleep(for: catchUpPollEvery)
         }
     }
 
@@ -478,7 +415,7 @@ public final class AcpmuxHub {
             "full_access": .flag(fullAccess),
             "capabilities": .number(Double(capabilities.count)),
         ], detail: capabilities.sorted().joined(separator: ","))
-        linkUpOnScreenFirst(connection)
+        for source in liveSources { source.linkUp() }
         onWatchEvent?(.sessionsChanged(changed))
         await seedPending(connection, requestTimeout: requestTimeout, among: Set(changed.changed.keys))
         try Task.checkCancellation()
@@ -491,21 +428,12 @@ public final class AcpmuxHub {
     func seedPending(_ connection: AcpmuxConnection, requestTimeout: Duration, among: Set<String>? = nil) async {
         for session in sessions.values where session.pendingPermissions > 0 && among.map({ $0.contains(session.id) }) != false {
             guard !Task.isCancelled, self.connection === connection else { return }
-            // A chat whose machine is unreachable is not asked again until its time: each ask
-            // held the channel for the Mac's whole lookup.
-            guard unreachableLeft(session.id) == nil else { continue }
-            let page: JSONValue
-            do {
-                page = try await connection.request("_acpmux/events", .object([
-                    "sessionId": .string(session.id),
-                    "beforeSeq": .number(Double(session.lastSeq + 1)),
-                    "limit": .number(200),
-                    "kinds": .array([.string("permission_request"), .string("permission_decision")]),
-                ]), timeout: requestTimeout)
-            } catch {
-                if let unresolved = Self.unresolvable(error) { noteUnreachable(session.id, unresolved) }
-                continue
-            }
+            guard let page = try? await connection.request("_acpmux/events", .object([
+                "sessionId": .string(session.id),
+                "beforeSeq": .number(Double(session.lastSeq + 1)),
+                "limit": .number(200),
+                "kinds": .array([.string("permission_request"), .string("permission_decision")]),
+            ]), timeout: requestTimeout) else { continue }
             let records = page["events"]?.arrayValue ?? []
             let decided = Set(records.compactMap { record -> String? in
                 record["kind"]?.stringValue == "permission_decision" ? record["msg"]?["permissionId"]?.stringValue : nil
@@ -903,10 +831,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     public var awaitsFirstPrompt: Bool { hub?.firstPromptsInFlight.contains(sessionID) == true }
     /// The hub's link to the Mac is down (it is reconnecting): observed through `isReady`.
     public var isOffline: Bool { hub?.isReady != true }
-    /// Someone is reading this chat now (an open chat): it catches up first (``AcpmuxHub/linkUpOnScreenFirst(_:)``).
-    var isOnScreen: Bool { readers > 0 }
-    /// A catch-up runs, or kept records are still being read before it.
-    var isAttaching: Bool { attaching || restoring }
     private var attaching = false
     /// Records that arrive while attaching are applied after the attach page.
     private var held: [JSONValue] = []
@@ -1138,8 +1062,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let id = UUID()
         continuations[id] = continuation
         readers += 1
-        // A chat opened while it waited its turn off screen catches up now, not after the others.
-        if readers == 1, !attached, !attaching, retryTask == nil, hub?.isReady == true { linkUp() }
         continuation.onTermination = { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.continuations.removeValue(forKey: id)
@@ -2395,7 +2317,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             return "Not approved: update cmux on the Mac to approve from this iPhone, or approve on the Mac."
         }
         if let failure = error as? PhoneKeys.Failure { return "Not approved: \(failure.message)" }
-        if let error = AcpmuxHub.unresolvable(error) { return AcpmuxHub.unreachableCopy(error) }
         if let error = error as? AcpmuxConnection.RPCError {
             // The chat clears this notice by its exact text when full access turns on.
             if error.reason == "remote.full_access_required" { return AgentChatStore.fullAccessOffNotice }
@@ -2473,12 +2394,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         flushHeldPrompts()
         // Kept records still being read: the attach starts once they are in (`restoreKept`).
         guard !attaching, !restoring, let hub, hub.isReady else { return }
-        // The Mac could not resolve this chat a moment ago: it is asked again at its time, alone,
-        // never first on a fresh channel (its lookup held every other chat's reads behind it).
-        if let left = hub.unreachableLeft(sessionID) {
-            attachLater(after: left)
-            return
-        }
         prestageAttachments(composerAttachments)
         retryTask?.cancel()
         retryTask = nil
@@ -2521,19 +2436,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// another attach starts (`linkUp`) or the source goes away.
     private func scheduleRetry() {
         failures += 1
-        // A chat the Mac could not resolve waits its own, longer time (``AcpmuxHub/noteUnreachable``).
-        let delay = hub?.unreachableLeft(sessionID) ?? Self.retryDelay(afterFailures: failures)
-        retryTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            self?.retryTask = nil
-            self?.linkUp()
-        }
-    }
-
-    /// The attach waits `delay` (the chat is unreachable until then), unless a retry is already set.
-    private func attachLater(after delay: Duration) {
-        guard retryTask == nil else { return }
+        let delay = Self.retryDelay(afterFailures: failures)
         retryTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
@@ -2560,7 +2463,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// The attach the next catch-up would send now, to write with `initialize` and the watch;
     /// nil when the chat would not attach at once (an attach running, kept records loading).
     func pipelineAttachParams(kinds: JSONValue) -> [String: JSONValue]? {
-        guard !attaching, !restoring, let hub, hub.unreachableLeft(sessionID) == nil else { return nil }
+        guard !attaching, !restoring, hub != nil else { return nil }
         let read = CatchUpRead(sessionID: sessionID, after: lastSeq, allowGap: gapFill == nil,
                                fromKept: keptRestored, timeBreakdownVersion: timeBreakdownVersion)
         return Self.attachParams(read, kinds: kinds)
@@ -2685,18 +2588,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         do {
             let params = attachParams(read, kinds: kinds(hub))
-            // Written with `initialize` and the watch (``AcpmuxHub/pipelineAttaches``). A Mac
-            // that refused it (an older one, other kinds) is asked again below; one that could not
-            // resolve the chat is not (asking again only waits on the same lookup).
-            var reply: JSONValue?
-            if let pipelined, pipelined.params == params, pipelined.connection === hub.connection, current() {
-                do {
-                    reply = try await AcpmuxHub.reply(pipelined.connection, pipelined.id, "_acpmux/attach", timeout: pageTimeout)
-                } catch where AcpmuxHub.unresolvable(error) != nil {
-                    throw error
-                } catch {}
-            }
-            if let reply {
+            if let pipelined, pipelined.params == params, pipelined.connection === hub.connection, current(),
+               let reply = try? await AcpmuxHub.reply(pipelined.connection, pipelined.id, "_acpmux/attach", timeout: pageTimeout) {
+                // Written with `initialize` and the watch (``AcpmuxHub/pipelineAttaches``). A Mac
+                // that refused it (an older one, other kinds) is asked again below.
                 hub.pipelinedAttachesRead += 1
                 out.result = reply
             } else {
@@ -2918,7 +2813,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         attachTask = nil
         failures = 0
         attached = true
-        hub?.noteReachable(sessionID)
         // Its history is here: a later load of it reads "Loading chat…", not "Starting…".
         hub?.forgetStartedHere(sessionID)
         keptRestored = false
@@ -3128,9 +3022,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let (result, page) = (pages.result, pages.page)
         log.info("attach \(self.sessionID, privacy: .public) after \(read.after, privacy: .public): \(page.count, privacy: .public) records, through \(page.last?["seq"]?.numberValue ?? 0, privacy: .public), held \(self.held.count, privacy: .public), failed \(pages.failure != nil, privacy: .public)")
         if let failure = pages.failure {
-            // This one chat could not be resolved: it alone waits (and says why); the channel and
-            // the other chats go on.
-            if let unresolved = AcpmuxHub.unresolvable(failure) { hub?.noteUnreachable(sessionID, unresolved) }
             // Said once per run of failures, not on every retry.
             if failures == 0 { emit(.clientError(Self.message(failure))) }
             // A first attach's page is the newest records, with a gap before them until the

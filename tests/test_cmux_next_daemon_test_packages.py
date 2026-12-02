@@ -145,21 +145,6 @@ class TargetsOfTheMatches(unittest.TestCase):
                     box.commit()
                     self.assertEqual(run(box.root), ["-p", "a"])
 
-    def test_a_member_with_autotests_off_builds_its_declared_targets_and_does_not_widen_the_others(self) -> None:
-        # cmux-tui sets autotests = false (one `it` binary, #56928). That once switched placement off for
-        # every member, so acpmux's ~300 test binaries linked on every run and filled the pool runner's
-        # disk (cmux-tui-artifacts runs 45792271430 and four before it).
-        box = self.box
-        box.crate("big")
-        box.write("cmux-tui/crates/big/tests/wanted.rs", "#[test] fn cmux_next_a() {}\n")
-        box.write("cmux-tui/crates/big/tests/unrelated.rs", "#[test] fn other() {}\n")
-        box.crate("one", 'autotests = false\n\n[[test]]\nname = "it"\npath = "tests/it/main.rs"\n')
-        box.write("cmux-tui/crates/one/tests/it/main.rs", "#[test] fn cmux_next_b() {}\n")
-        box.commit()
-        args = run(box.root)
-        self.assertEqual(pairs(args, "-p"), {"big", "one"}, args)
-        self.assertEqual(pairs(args, "--test"), {"wanted", "it"}, args)
-
     def test_an_autotests_false_member_places_files_through_its_test_entries(self) -> None:
         # cmux-tui (#56677, #56928): `autotests = false`, one `it` binary (tests/it/main.rs) gathers every
         # tests/ file no [[test]] names, and a few files keep a binary of their own. Placing none of them sent

@@ -104,36 +104,28 @@ impl ClientRegistry {
     }
 }
 
-/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
-pub trait MuxOrphanShutdownExt {
+impl Mux {
     /// Number of connected clients other than the owner's own journal
     /// plugin: the clients the orphan exit waits on.
-    fn user_client_count(&self) -> usize;
-    /// Calls `observer` (with no registry lock held) each time a client
-    /// connects or leaves, along with every observer added before it.
-    fn add_client_presence_observer(&self, observer: impl Fn() + Send + Sync + 'static);
-    /// Whether the app's frontend (a role-main hello) connected since this
-    /// owner started: proof its tag's app ran (dev_orphan_exit's closed-app
-    /// rule).
-    fn control_clients_frontend_seen(&self) -> bool;
-    /// Live hosted terminals (launching, adopting or running).
-    fn live_terminal_count(&self) -> anyhow::Result<usize>;
-}
-
-impl MuxOrphanShutdownExt for Mux {
-    fn user_client_count(&self) -> usize {
+    pub fn user_client_count(&self) -> usize {
         self.control_clients().user_client_count()
     }
 
-    fn add_client_presence_observer(&self, observer: impl Fn() + Send + Sync + 'static) {
+    /// Calls `observer` (with no registry lock held) each time a client
+    /// connects or leaves, along with every observer added before it.
+    pub fn add_client_presence_observer(&self, observer: impl Fn() + Send + Sync + 'static) {
         self.control_clients().add_client_presence_observer(observer);
     }
 
-    fn control_clients_frontend_seen(&self) -> bool {
+    /// Whether the app's frontend (a role-main hello) connected since this
+    /// owner started: proof its tag's app ran (dev_orphan_exit's closed-app
+    /// rule).
+    pub fn control_clients_frontend_seen(&self) -> bool {
         self.control_clients().frontend_seen()
     }
 
-    fn live_terminal_count(&self) -> anyhow::Result<usize> {
+    /// Live hosted terminals (launching, adopting or running).
+    pub fn live_terminal_count(&self) -> anyhow::Result<usize> {
         Ok(self
             .terminal_registry_snapshot()?
             .terminals

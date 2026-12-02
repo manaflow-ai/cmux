@@ -2117,17 +2117,7 @@ class PrTier(unittest.TestCase):
         self.assertIn("CI_FAST_GATES_PR_TIER", text)
         self.assertIn("full-ci", text)
         self.assertIn('--tier "$TIER"', text)
-        self.assertEqual(text.count('--tier "$TIER"'), 3)
-
-    def test_the_swift_compiles_read_the_land_tier_and_hand_off_on_a_push(self):
-        # #60244 / #66740 words: an unlabeled push defers the app compile to the landing dispatch and hands the
-        # test-target compile's status to the controller, instead of holding a runner up to 21-25 min per head
-        text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertGreaterEqual(text.count("vars.CI_FAST_SWIFT_LAND_TIER"), 2)
-        self.assertIn('then tier=--tier; fi', text)
-        self.assertIn('then handoff=--handoff; fi', text)
-        self.assertIn("awaiting_land)", text)
-        self.assertIn("handed_off)", text)
+        self.assertEqual(text.count("--tier"), 3)
 
 
 class GateBudget(unittest.TestCase):
@@ -3027,11 +3017,6 @@ class MergedTreeCompile(unittest.TestCase):
                          {"swift": "false", "rust": "false", "locks": "true", "ts_workspaces": ""})
         self.assertEqual(route(["Packages/macOS/CmuxNext/Sources/A.swift"]),
                          {"swift": "true", "rust": "false", "locks": "false", "ts_workspaces": ""})
-        # The packages' ObjC/C/C++ targets compile in the same app build (cmux#68565: a CEFShim .mm break).
-        for path in ("Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm", "Packages/macOS/X/Sources/C/a.c",
-                     "Packages/macOS/X/Sources/C/include/a.h", "Packages/macOS/X/Sources/C/module.modulemap"):
-            self.assertEqual(route([path])["swift"], "true", path)
-        self.assertEqual(route(["Packages/macOS/CmuxNext/README.md"])["swift"], "false")
         # webviews/ has its own typecheck (the fast-gates job's webviews checks): no TypeScript route.
         self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]),
                          {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": ""})

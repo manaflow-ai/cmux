@@ -24,12 +24,8 @@ public struct CloudMachine: Sendable, Hashable, Identifiable, Codable {
         /// A pause, resume or delete is on its way.
         public var isChanging: Bool { CloudMachineRules.statuses.changing.contains(self) }
 
-        /// Pause and Resume wait until the current transition reaches its terminal state. Kill never waits: a delete
-        /// supersedes any pause or resume on its way, and sent again on a machine already `deleting` it is the retry of a
-        /// delete that stalled. Production 2026-12-01: a machine sat `starting` for 30 min and refused Kill the whole
-        /// time ("This machine is resuming. Try again once it is running."), and failed starts sat `deleting` 13 to 15 min
-        /// with no way to ask again (Leo: "normal cloud working is the gate to launch").
-        public func blocks(_ action: PowerAction) -> Bool { action != .kill && isChanging }
+        /// Power actions wait until the current transition reaches its terminal state.
+        public func blocks(_ action: PowerAction) -> Bool { isChanging }
     }
 
     /// Pause, Resume and Kill Machine.

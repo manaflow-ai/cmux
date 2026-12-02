@@ -16,15 +16,6 @@ T0 = datetime.datetime(2026, 10, 23, 12, 0, tzinfo=datetime.timezone.utc)
 ALL = [p["name"] for p in cron.PARTS]
 
 
-# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
-import importlib.util as _process_gone_importlib  # noqa: E402
-from os import path as _process_gone_path  # noqa: E402
-_process_gone_spec = _process_gone_importlib.spec_from_file_location(
-    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "..", "..", "..", "tests", "process_gone.py"))
-process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
-_process_gone_spec.loader.exec_module(process_gone)
-
-
 def at(hours):
     return T0 + datetime.timedelta(hours=hours)
 
@@ -1567,42 +1558,6 @@ class WebUiTests(unittest.TestCase):
         self.assertEqual(wake.find_key(made, "terminal_id"), "term_9")
         self.assertEqual(wake.find_key(made, "workspace_id"), "ws_1")
         self.assertIsNone(wake.find_key({}, "terminal_id"))
-
-    def test_the_wake_bench_types_into_a_bare_shell_after_its_prompt_and_says_where_an_echo_got_lost(self):
-        """The first cron run (step 343b7e82) typed into the scratch-HOME terminal before any prompt and every view
-        stayed empty (missed_rounds 3, no terminal_echo value): the bench now starts `zsh -f`, waits for its prompt on
-        the daemon's screen, and a missed echo keeps the write's answer, the screen and each view in the report."""
-        spec2 = importlib.util.spec_from_file_location("wake_proxy", os.path.join(HERE, "..", "wake-proxy-bench.py"))
-        wake = importlib.util.module_from_spec(spec2)
-        with mock.patch.dict("sys.modules", {"bench_memory": mock.MagicMock()}):
-            spec2.loader.exec_module(wake)
-        app = mock.MagicMock(cli_path="/x/cmux", socket="/tmp/s")
-        pane = {"kind": "terminal", "workspace": "ws_1", "focused": True, "presence": "visible", "pane": "p1",
-                "shown_tab": "tab_1", "text": "", "surface": {"drawing": True}}
-        app.call.return_value = {"windows": [{"panes": [pane]}]}
-        term = wake.Terminal(app)
-        calls, screens = [], iter(["", "", "% "])
-
-        def cli(*args, timeout=30):
-            calls.append(args)
-            if args[:3] == ("--json", "workspace", "create"):
-                return subprocess.CompletedProcess(args, 0, json.dumps({"result": {"workspace_id": "ws_1",
-                                                                                    "terminal_id": "term_9"}}), "")
-            if args[-2:] == ("screen", "read"):
-                return subprocess.CompletedProcess(args, 0, next(screens, "% echo wake-3\nwake-3\n% "), "")
-            return subprocess.CompletedProcess(args, 0, "", "")
-
-        with mock.patch.object(term, "cli", side_effect=cli), mock.patch.object(wake.time, "sleep"):
-            self.assertEqual(term.open(), "term_9")
-            create = next(c for c in calls if c[1:3] == ("workspace", "create"))
-            self.assertEqual(create[create.index("--shell") + 1], "exec /bin/zsh -f", "no rc files, no new-user menu")
-            self.assertGreaterEqual(sum(1 for c in calls if c[-2:] == ("screen", "read")), 3, "it waited for the prompt")
-            term.last_write = {"exit": 1, "stderr": "no such terminal"}
-            diag = term.diagnose("wake-3")
-        self.assertEqual(diag["write"]["stderr"], "no such terminal", "a refused write is named")
-        self.assertTrue(diag["expect_on_screen"], "the shell printed it")
-        self.assertFalse(diag["expect_in_view"], "but the view never drew it")
-        self.assertEqual(diag["panes"][0]["shown_tab"], "tab_1")
         term = wake.Terminal(mock.MagicMock(cli_path="/b/cmux", socket="/s.sock"))
         self.assertEqual(term.argv("x")[:3], ["/b/cmux", "--app-socket", "/s.sock"], "the app socket, not the daemon's")
         # The views of its own workspace, else the focused terminal; never another workspace's text.
@@ -1752,7 +1707,13 @@ class WebUiTests(unittest.TestCase):
         self.assertIsNone(code)
         self.assertLess(time.monotonic() - started, 10)
         child = int(out.split("child ", 1)[1].split()[0])
-        if not process_gone.died(child, within=5):
+        for _ in range(50):
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
             self.fail(f"the run's child {child} outlived its cap")
         out, _, code = cron.run_capped(["bash", "-c", "echo '{\"rows\": []}'; exit 3"], ".", dict(os.environ), 10)
         self.assertEqual((code, cron.last_json_object(out)), (3, {"rows": []}))
@@ -2617,16 +2578,6 @@ class FleetTests(unittest.TestCase):
         self.assertEqual(cron.part_state(1, "j" * 24), "yielded", "cancelled by the cron for another job")
         cur = cron.new_measurement("a" * 40, "tip", ["motion"], T0)
         self.assertTrue(cron.record_part(cur, "motion", {"state": "failed", "timed_out": True}, "r")["timed_out"])
-
-    def test_a_mac_part_past_its_cap_runs_once_more(self):
-        cur = cron.new_measurement("a" * 40, "tip", ["build", "chat-snappy"], T0)
-        cron.record_part(cur, "chat-snappy", {"state": "failed", "timed_out": True, "tail": ["** BUILD SUCCEEDED **"]}, "r")
-        self.assertIn("chat-snappy", cur["parts_todo"], "the cold build is cached now: one more try")
-        self.assertEqual(cur["parts"]["chat-snappy"]["cap_retried"], "ran past its cap")
-        cron.record_part(cur, "chat-snappy", {"state": "failed", "timed_out": True}, "r")
-        self.assertNotIn("chat-snappy", cur["parts_todo"], "a second timeout ends it")
-        cron.record_part(cur, "build", {"state": "failed", "timed_out": True}, "r")
-        self.assertNotIn("build", cur["parts_todo"], "the build part is not retried for its cap")
 
 
 class LaunchTests(unittest.TestCase):
@@ -6728,7 +6679,7 @@ class BatchTests(unittest.TestCase):
                 mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
                 mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                 mock.patch.object(cron, "supported_parts_at", lambda sha: parts), \
-                mock.patch.object(cron, "controller_hosts_feed", lambda *a, **k: None):
+                mock.patch.object(cron, "controller_idle_hosts", lambda *a, **k: None):
             cron.cmd_plan(argparse.Namespace(repo="o/r", dir=d, tip="HEAD", yield_mode="queued", no_mac=False, output=out,
                                              controller=True))
         with open(out) as f:
@@ -6774,49 +6725,6 @@ class BatchTests(unittest.TestCase):
         self.assertIsNone(cron.give_up_host(state, at(cron.HOST_WAIT_HOURS + 0.5)), "the batch runs: no result yet")
         self.assertIn("took no part", cron.give_up_host(state, at(wait + 0.1)))
         self.assertNotIn("batch", cur, "the next request lists again")
-
-    def test_a_host_that_refuses_the_step_is_not_waited_for_its_batch(self):
-        # 2026-11-30 21:11Z: tip 1b98b2293bfd asked cmux20-bench for 14 parts (an 11.4 h bound) while the hosts feed
-        # read it "no room" (not isolated); no measurement ended for 33 h.
-        state = cron.empty_state(T0)
-        state["current"] = cur = cron.new_measurement(self.SHA, "tip", ["build", "motion", "switch"], T0)
-        cur["host"] = BENCH
-        cur["host_asked_since"] = cron.iso(T0)
-        cur["batch"] = {"parts": ["build", "motion", "switch"], "asked_at": cron.iso(T0)}
-        batch_wait = cron.host_wait_hours(cur)
-        self.assertGreater(batch_wait, cron.HOST_WAIT_HOURS)
-        self.assertEqual(cron.host_whys_from({"hosts": {BENCH: {"idle": False, "why": "no room"},
-                                                        "cmux21": {"idle": True, "why": ""}, "bad": "x"}}),
-                         {BENCH: "no room", "cmux21": "idle"})
-        self.assertIsNone(cron.host_whys_from({"error": "not found"}))
-        refusing = {BENCH: "no room"}
-        cron.note_host_refusal(cur, None, at(0.1))
-        self.assertNotIn("host_refused_since", cur, "feed not read: nothing changes")
-        cron.note_host_refusal(cur, refusing, at(0.2))
-        cron.note_host_refusal(cur, refusing, at(1))
-        self.assertEqual(cur["host_refused_since"], cron.iso(at(0.2)), "the first refusal starts the clock")
-        self.assertIsNone(cron.give_up_host(state, at(cron.HOST_WAIT_HOURS + 0.1)), "refused for under HOST_WAIT_HOURS")
-        cron.note_host_refusal(cur, {BENCH: "running a step"}, at(1.5))
-        self.assertNotIn("host_refused_since", cur, "it may be running the batch: the clock restarts")
-        cron.note_host_refusal(cur, refusing, at(1.6))
-        self.assertIsNone(cron.give_up_host(state, at(3)), "refused 1.4 h: the batch's deadline holds")
-        self.assertEqual(cron.host_wait_hours(cur, at(3)), batch_wait)
-        cron.note_host_refusal(cur, refusing, at(3.7))
-        why = cron.give_up_host(state, at(3.7))
-        self.assertIn("took no part for 2 h", why)
-        self.assertIn('read "no room"', why)
-        self.assertLess(3.7, batch_wait, "given up before the batch's deadline")
-        self.assertNotIn("host_refused_since", cur)
-        # Unpinned, the bench host is asked again (bench_only); a second refusal ends the Mac parts as no_host.
-        cur["host_asked_since"] = cron.iso(at(4))
-        cur["batch"] = {"parts": ["build", "motion", "switch"], "asked_at": cron.iso(at(4))}
-        cron.note_host_refusal(cur, {BENCH: "offline"}, at(4))
-        self.assertIsNone(cron.no_host_for_tip(state, at(5)))
-        cron.note_host_refusal(cur, {BENCH: "offline"}, at(6.1))
-        why = cron.no_host_for_tip(state, at(6.1))
-        self.assertIn("no measure host took a Mac part for 2 h", why)
-        self.assertIn(f'{BENCH} read "offline"', why)
-        self.assertEqual(cur["parts"]["motion"]["state"], "no_host")
 
     def test_a_batchs_results_are_stored_from_one_result_run(self):
         state = cron.empty_state(T0)

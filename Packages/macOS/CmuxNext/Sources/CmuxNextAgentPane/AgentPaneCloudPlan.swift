@@ -15,7 +15,7 @@ extension AgentPaneCloudStart {
         if case .passed(let bytes?, _) = preflight {
             preflight = .passed(bytes: bytes, size: CloudChatSize.planned(bytes: bytes, planMax: planMax))
         }
-        sized.size = atLeastRequested(try preflight.size(folder: CloudMoveCLI.shownFolder(local)))
+        sized.size = try preflight.size(folder: CloudMoveCLI.shownFolder(local))
         if case .passed(let bytes, _) = preflight { sized.folderBytes = bytes }
         return sized
     }
@@ -37,7 +37,7 @@ extension AgentPaneCloudStart {
             throw CloudMoveCLI.StartChatPreflightRefusal(message: "\(repository) is too big for a Cloud machine", folder: repository,
                                                          bytes: sized.folderBytes.map(Double.init))
         }
-        sized.size = atLeastRequested(size)
+        sized.size = size
         return sized
     }
 

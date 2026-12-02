@@ -42,7 +42,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     }, reserve: { [weak self] in
         self.flatMap { $0.services.agentTabs.reserveWorkspace(on: $0.services.daemon, cwd: WorkspaceSpawn().startFolder(roomFolder: $0.services.machines.local.store.profile($0.state.profileID)?.defaults?.cwd, local: true, daemonDefault: NewTerminalStart.defaultFolder(on: $0.services.daemon))) }
     }, build: { [weak self] model in
-        self.map { window in BenchSpans.measure("cmdN.reserved.build.init") { WorkspaceContentController(workspace: model, daemon: window.services.daemon, services: window.services, state: window.state, parked: true, parentThemeScope: window.themeScope) } }
+        self.map { window in BenchSpans.measure("cmdN.reserved.build.init") { WorkspaceContentController(workspace: model, daemon: window.services.daemon, services: window.services, state: window.state, parked: true) } }
     }, mount: { [weak self] content in
         BenchSpans.measure("cmdN.reserved.build.mount") {
             guard let self else { return }
@@ -324,7 +324,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
             controller.unpark()
         } else {
             kept?.teardown()
-            controller = WorkspaceContentController(workspace: workspace, daemon: daemon, services: services, state: state, parentThemeScope: themeScope); controller.layoutView.holdAttention() // cold: its rings wait too (cmux#59901)
+            controller = WorkspaceContentController(workspace: workspace, daemon: daemon, services: services, state: state); controller.layoutView.holdAttention() // cold: its rings wait too (cmux#59901)
         }
         content = controller
         // Panes pan and spring per display frame: shortcut chips over them follow.
@@ -335,12 +335,13 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         DebugWorkspaceSwitch.mark(self, "content")
         sidebar.sameTurn.syncNow(rows: sidebar.sameTurn.listsAnotherSpace(than: state.profileID.rawValue) || ((controller !== kept || controller === reserved) && !sidebar.model.lists(SidebarWorkspaceID(workspace.id))))
         DebugWorkspaceSwitch.mark(self, "sidebar")
-        // Catch up parked workspace theme/background before unhiding its view, so no stale color shows on switch.
-        services.themes.contentDidShow(controller)
         root.show(controller.contentView); controller.layoutView.releaseHeldAttention { [hold = root.paintHold, view = controller.contentView] release in hold.kept.map { $0 !== view && hold.afterHold(of: $0, release) } ?? false } // never on the kept workspace
         DebugWorkspaceSwitch.mark(self, "root")
         arrangeOnScreen() // with `sidebar.multiView`, the workspaces shown beside it
-        // Only the room's own views (sidebar, titlebar, backdrop) run their theme hook and blend; content never blends.
+        // The workspace's theme first, so the chrome repaints once: only the room's own views (sidebar,
+        // titlebar, backdrop) run their theme hook, and their layer colors blend from the ones on
+        // screen (appearance.colorTransition); the content swap itself never blends.
+        services.themes.contentDidShow(controller)
         themeScope.show(controller.themeScope, animated: true)
         DebugWorkspaceSwitch.mark(self, "theme")
         startupObservation?.cancel()
@@ -574,7 +575,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         #endif
         let layouts = LayoutPassGuard.shared.viewLayoutCalls // AppKit runs this pass before every display (each key): one that laid out no view moved no traffic light
         overlayLayer.windowWillLayout()
-        DebugTimings.markLaunch("window.present.layout_start"); LayoutPassGuard.shared.timingFirstPass { super.layoutIfNeeded() }; DebugTimings.markLaunch("window.present.layout_done") // startup-tti: the first layout pass (markLaunch keeps the first only), its view classes timed once (LayoutPassGuard.onFirstPass)
+        DebugTimings.markLaunch("window.present.layout_start"); super.layoutIfNeeded(); DebugTimings.markLaunch("window.present.layout_done") // startup-tti: the first layout pass (markLaunch keeps the first only)
         // The outermost pass only, and before the overlay layer's own after-pass work, so an occluder change it causes joins that work.
         if overlayLayer.layoutDepth == 1 {
             (contentView as? WindowRootView)?.windowDidLayout(placesTrafficLights: !LayoutPassGuard.shared.isInstalled || LayoutPassGuard.shared.viewLayoutCalls != layouts)

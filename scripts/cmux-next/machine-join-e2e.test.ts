@@ -658,24 +658,10 @@ function world(k: Knobs = {}) {
       if (daemonUp && joined && k.heartbeat !== false && !revoked) lastHeartbeat = clock - 2_000
     }
   }
-  // A build space (--build-space) adds CMUX_BUILD_SPACE=… to each child's env prefix; the world reads argv by
-  // position, so it sees every child without it, and keeps what each was given. Only the children set up
-  // as the user (`env -i -C HOME`) are counted: the cleanup's `/bin/kill -1` and the viewer-home archive's
-  // `tar` run no cmux and get none.
-  const spaces: string[][] = []
-  const unspaced = (argv: string[]) => {
-    if (argv[6] === "-i" && argv[7] === "-C") spaces.push(argv.filter((a) => a.startsWith("CMUX_BUILD_SPACE=")))
-    return argv.filter((a) => !a.startsWith("CMUX_BUILD_SPACE="))
-  }
-  const { run, spawn, start } = deps
-  deps.run = (argv, o) => run(unspaced(argv), o)
-  deps.spawn = (argv, o) => spawn(unspaced(argv), o)
-  deps.start = (argv, o) => start(unspaced(argv), o)
   // Files the run leaves in the disposable home.
   for (const [path, text] of Object.entries(k.homeFiles ?? {})) files[path] = text
   return {
     deps,
-    spaces,
     benchRuns,
     calls,
     runs,
@@ -1704,23 +1690,6 @@ describe("the zero-touch share", () => {
     expect(w.lines.some((l) => l.includes("view: streaming after 2000 ms, 30 frame(s) decoded"))).toBe(true)
     expect(w.lines.some((l) => l.includes("guest: does not see the machine; its request was refused by the hub (404 not_found)"))).toBe(true)
     assertNoSecretEscaped(w, USERS)
-  })
-
-  test("a build space reaches every child: the join, the daemon and its host, the viewer and the guest", async () => {
-    const w = world({ share: {} })
-    const e = await runE2E({ ...shareOpts, buildSpace: "dev:rct-46546421017" }, shareEnv, w.deps)
-    expect(e.result).toBe("pass")
-    expect(w.spaces.length).toBeGreaterThan(10)
-    for (const given of w.spaces) expect(given).toEqual(["CMUX_BUILD_SPACE=dev:rct-46546421017"])
-    expect(w.lines.some((l) => l.includes("build space dev:rct-46546421017"))).toBe(true)
-    const plain = world({ share: {} })
-    await runE2E(shareOpts, shareEnv, plain.deps)
-    for (const given of plain.spaces) expect(given).toEqual([])
-    expect(refusal({ ...shareOpts, buildSpace: "dev:Bad_Space" })).toContain("build space")
-    expect(refusal({ ...shareOpts, buildSpace: "prod" })).toContain("build space")
-    const base = ["--origin", DEV_PLATFORM, "--acpmux", opts.acpmux, "--user", opts.user, "--home", HOME, "--name", "ci-join-1", "--evidence", opts.evidence, "--run", "1", "--sha", opts.sha]
-    expect(parseArgs([...base, "--build-space", "dev:a-1"]).buildSpace).toBe("dev:a-1")
-    expect(parseArgs(base).buildSpace).toBeUndefined()
   })
 
   test("a viewer display that cannot be captured fails the share, still revoked", async () => {

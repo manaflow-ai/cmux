@@ -10,7 +10,6 @@ import {
   BOUND,
   steadyStart,
   leastSe,
-  windowsShort,
 } from "../bench/ladderRatio";
 
 describe("sim-ladder marginal ratio", () => {
@@ -187,23 +186,5 @@ describe("the least window's error", () => {
     const { hi } = ratioInterval("cpu_ms_per_s", [10, 50, 100], [67, 68, 68], [10.1, 4.8, 4.8]);
     expect(hi).toBeLessThanOrEqual(1.2);
     expect(ratioInterval("cpu_ms_per_s", [10, 50, 100], [67, 68, 68], [26.4, 39.3, 39.3]).hi).toBeGreaterThan(1.2);
-  });
-});
-
-describe("sim-ladder windowsShort", () => {
-  test("a mean on target with a wide least gap still reads more", () => {
-    // Nine windows, mean se about 3.4 ms/s, the two quietest 18 ms/s apart: least se 16.
-    const w = [100, 118, 120, 121, 122, 123, 124, 125, 126];
-    const r = windowsShort(w, 7.1);
-    expect(r.mean).toBeLessThan(7.1);
-    expect(r.least!).toBeCloseTo(16, 0);
-    expect(r.short).toBe(true);
-  });
-  test("both errors on target stop", () => {
-    const w = [118, 119, 120, 121, 122, 123, 124, 125, 126];
-    expect(windowsShort(w, 7.1).short).toBe(false);
-  });
-  test("a noisy mean reads more", () => {
-    expect(windowsShort([60, 200, 61, 210, 62, 190, 63, 220, 64], 7.1).short).toBe(true);
   });
 });
