@@ -291,10 +291,11 @@ only web went in live (`scripts/measure/try-pr-live-share.py`). 26 more change R
 79 are Swift a live code build takes, and 284 need the dev build.
 
 A Swift change confined to function bodies can also skip the build when `--from` names a live code build
-([live-code.md](live-code.md)) and `--live-code` its reload log:
+([live-code.md](live-code.md)) and `--live-code` its reload log (the path reload.sh prints as `==> log:`, in a
+folder of your account's own; `scripts/lib/reload-log-path.sh <tag>` prints it too):
 
 ```sh
-scripts/cmux-next/try-pr.sh <PR> --from "<your live code build>.app" --live-code /tmp/cmux-reload-<tag>.log
+scripts/cmux-next/try-pr.sh <PR> --from "<your live code build>.app" --live-code "$(scripts/lib/reload-log-path.sh <tag>)"
 ```
 
 The script puts the PR's diff onto the build's own commit (`CMUXCommit`) in a scratch worktree and sorts it

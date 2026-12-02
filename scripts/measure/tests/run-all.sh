@@ -4,6 +4,7 @@
 # step: only 4 of 45 had one, and the rest went unrun (2026-11-18). A test that cannot pass on a CI runner, or fails
 # on base, is listed in SKIP with its reason; the runner names each one it skips. Prints PASS or FAIL per test with a
 # failing test's tail, and exits 1 if any failed.
+# bash32-parse: skip (tooling-tests runs it on Linux; declare -A, wait -n)
 set -uo pipefail
 
 tests="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

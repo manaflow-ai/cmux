@@ -142,8 +142,9 @@ describe("a wrap-up after the person steered in", () => {
 });
 
 describe("a wrap-up call that names its fields otherwise", () => {
-  // cmuxterm-hq#18786: calls sent `summary` for `recap`; the tool takes it, so the card draws it.
-  test("draws summary as the recap and question/options as the ask", () => {
+  // cmuxterm-hq#18786: calls sent `summary` for `recap`. The card draws no recap, so a summary alone
+  // is a card with no question; `question` and `options` still read as the ask.
+  test("a summary alone is a card with no question, and question/options read as the ask", () => {
     const tool = (input: unknown) =>
       ({
         id: "w",
@@ -152,15 +153,9 @@ describe("a wrap-up call that names its fields otherwise", () => {
         status: "completed",
         inputSummary: JSON.stringify(input),
       }) as never;
-    expect(wrapUpAsk(tool({ summary: "The scheduler grant works end to end." }))?.recap).toBe(
-      "The scheduler grant works end to end.",
-    );
+    expect(wrapUpAsk(tool({ summary: "The scheduler grant works end to end." }))?.question).toBe("");
     const ask = wrapUpAsk(tool({ recap: "Done.", summary: "Other.", question: "Open a PR?", options: ["Yes", "No"] }));
-    expect([ask?.recap, ask?.question, ask?.options.map((option) => option.label)]).toEqual([
-      "Done.",
-      "Open a PR?",
-      ["Yes", "No"],
-    ]);
+    expect([ask?.question, ask?.options.map((option) => option.label)]).toEqual(["Open a PR?", ["Yes", "No"]]);
   });
 });
 
