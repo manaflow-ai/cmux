@@ -745,6 +745,11 @@ the Mac.
 
   Tests: `a_phone_binds_only_an_unbound_agent_tab` (policy).
 
+  Since 2026-11-28 the phone app no longer sends this command: the unbound tab shows its "hasn't
+  started in this tab" notice again and the chat starts from the Mac (#47551's phone start was
+  undone). The policy stays as written so hostd keeps matching the Mac lane's list
+  (`mirrors_the_swift_allowlist`).
+
 ## `daemon`: terminal agents in the Feed
 
 The Feed shows events of agents that run in terminal tabs (Codex, Claude Code)
@@ -1302,12 +1307,6 @@ person's devices that this Mac already paired can now answer it (`src/pair_reque
   waiting prompt with the same keys, only while the answering device is still on its paired list,
   through the same path as the person's Allow or Don't Allow (`IPhoneHostService.answerFromPairedDevice`).
   The answer is recorded in Activity.
-- **On the phone** (`MacPairRequests`, decisions in cmux-mobile-link-ffi `pair_requests.rs`): a
-  linked Mac whose hostd lists `pair-requests-v1` is listed on link open, on foreground, every 3 s
-  while an "Allow on this phone" card shows and every 10 s for 5 minutes after, then not until
-  the next foreground. The card shows the asking device's name and the 16-hex fingerprint in groups
-  of four; Allow and Don't Allow send `answer` with that fingerprint. The phone's channel args are
-  strings, so hostd takes `allow` as `true`/`false` or `"true"`/`"false"` and nothing else.
 - Not changed: the first device of an account still needs the Mac's Allow (or a pairing code),
   and nothing approves with account credentials alone.
 
