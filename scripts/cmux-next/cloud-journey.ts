@@ -749,6 +749,11 @@ export async function oidcSignIn(apiOrigin: string, env: Record<string, string |
 const OP_ATTEMPTS = 3;
 /** How long a machine delete keeps retrying an indeterminate answer under its key. */
 const DELETE_BUDGET_MS = 180_000;
+/** The longest wait between two asks of one keyed op. */
+const OP_RETRY_MAX_WAIT_MS = 5000;
+/** How long a start (resume, wake) asks again under its key while the platform answers it cut off: the provider's own
+ *  start bound plus margin, the same as the step's wait for `running` after it. */
+export const START_OP_BUDGET_MS = 180_000;
 /** The ops API says a provider call was cut off and the same idempotency key may be sent again. */
 export const opRetryable = (body: any): boolean => body?.ok !== true && body?.error?.code === "mutation.indeterminate" && body?.error?.retryable === true;
 /**
@@ -841,6 +846,8 @@ export class Api {
    *  signs a fresh one; every call through this Api mints again when the token has under a minute left. */
   remint?: () => Promise<{ token: string; expiresAt: number }>;
   expiresAt = Infinity;
+  /** The wait before attempt n+1 is n times this, at most OP_RETRY_MAX_WAIT_MS (tests shorten it). */
+  retryStepMs = 2000;
   constructor(readonly origin: string, readonly team?: string) {}
   async fresh(): Promise<void> {
     if (!this.remint || this.expiresAt - Date.now() > 60_000) return;
@@ -854,7 +861,10 @@ export class Api {
   /** `extra`: headers for this op only (a send's trace headers, cloud-start-trace.ts mintSendTrace).
    *  `timeoutMs` is one attempt's wait; a machine create gets CREATE_OP_TIMEOUT_MS by default. */
   /** `deadlineAt` (epoch ms): no attempt waits past it and none starts after it, so the op's whole wait has one
-   *  bound; without it each of OP_ATTEMPTS attempts gets the full `timeoutMs`. */
+   *  bound; without it each of OP_ATTEMPTS attempts gets the full `timeoutMs`. With it, a cut-off provider call
+   *  (opRetryable) is asked again under the same key until the deadline rather than OP_ATTEMPTS times: the platform
+   *  answers a client start it is still running after its own request wait, and a slow provider start outlasts three
+   *  of those (journey-live: a resume that finished a few seconds after the journey gave up and deleted the VM). */
   async op(op: string, params: unknown, key?: string, extra: Record<string, string> = {}, timeoutMs = op === "cloud.machine.create" ? CREATE_OP_TIMEOUT_MS : 60_000, deadlineAt?: number): Promise<any> {
     let ownerRetried = false;
     await this.fresh();
@@ -871,7 +881,10 @@ export class Api {
         throw error;
       }
       // A provider call cut off mid-way is safe to repeat under the same key; without it a cleanup delete leaks the VM.
-      if (key && attempt < OP_ATTEMPTS && opRetryable(r.body)) { await sleep(2000 * attempt); continue; }
+      if (key && opRetryable(r.body)) {
+        const wait = Math.min(this.retryStepMs * attempt, OP_RETRY_MAX_WAIT_MS);
+        if (deadlineAt === undefined ? attempt < OP_ATTEMPTS : Date.now() + wait < deadlineAt) { await sleep(wait); continue; }
+      }
       // An owner reset: once more, under the same key so the op cannot apply twice.
       if (key && !ownerRetried && ownerUnreachable(r.body)) {
         ownerRetried = true;
@@ -7867,7 +7880,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       ? await J.step("use machine", async () => {
           afterCreate = J.steps.length;
           const m = await api.read("cloud.machine.get", { machine: reuse });
-          if (m.status === "paused") await api.op("cloud.machine.start", { machine: reuse }, `${tag}-wake`);
+          if (m.status === "paused") await api.op("cloud.machine.start", { machine: reuse }, `${tag}-wake`, {}, undefined, Date.now() + START_OP_BUDGET_MS);
           return { value: m, detail: `${reuse} status ${m.status}${m.status === "paused" ? " (started)" : ""}, kept` };
         })
       : await J.step("create machine", async () => {
@@ -9754,7 +9767,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return { value: m, detail: `status ${m.status}` };
       });
       await J.step("resume", async () => {
-        await api.op("cloud.machine.start", { machine: created.id }, `${tag}-start`);
+        await api.op("cloud.machine.start", { machine: created.id }, `${tag}-start`, {}, undefined, Date.now() + START_OP_BUDGET_MS);
         const m = await waitMachine(api, created.id, (x) => x.status === "running", 180_000);
         return { value: m, detail: `status ${m.status}` };
       });

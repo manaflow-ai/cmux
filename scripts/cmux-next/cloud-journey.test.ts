@@ -1385,6 +1385,26 @@ describe("Api owner.unreachable retry (cmux-platform#1442)", () => {
     }
   });
 
+  test("a start with a deadline asks again under its key past three cut-off answers, and stops at the deadline", async () => {
+    const cut = { status: 200, body: { ok: false, error: { code: "mutation.indeterminate", message: "the provider call was cut off; retry with the same key", retryable: true } } };
+    const quick = () => Object.assign(api(), { retryStepMs: 1 });
+    await withAnswers([cut, cut, cut, cut, cut, ok], async (sent) => {
+      expect(await quick().op("cloud.machine.start", { machine: "vm_1" }, "tag-start", {}, undefined, Date.now() + 10_000)).toEqual({ id: "vm_1" });
+      expect(sent.length).toBe(6);
+      expect(new Set(sent.map((b) => b.idempotency_key))).toEqual(new Set(["tag-start"]));
+    });
+    // Without a deadline the old bound holds: three asks, then the cut-off answer fails the op.
+    await withAnswers([cut], async (sent) => {
+      await expect(quick().op("cloud.machine.start", { machine: "vm_1" }, "tag-start")).rejects.toThrow("mutation.indeterminate");
+      expect(sent.length).toBe(3);
+    });
+    // A deadline that has passed by the next ask ends it with the cut-off answer.
+    await withAnswers([cut], async (sent) => {
+      await expect(quick().op("cloud.machine.start", { machine: "vm_1" }, "tag-start", {}, undefined, Date.now() + 50)).rejects.toThrow("mutation.indeterminate");
+      expect(sent.length).toBeGreaterThan(3);
+    });
+  });
+
   test("no retry on other codes, on owner.unreachable not marked retryable, or on an op without a key", async () => {
     const answers = [
       { status: 503, body: { ok: false, error: { code: "cloud.provider.unavailable", retryable: true } } },
