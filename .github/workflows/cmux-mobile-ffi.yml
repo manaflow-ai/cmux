@@ -406,6 +406,10 @@ jobs:
           if [[ -z "$udid" ]]; then
             echo "no $devtype on $runtime; creating one"
             udid="$(xcrun simctl create "cmux-mobile-ffi-${GITHUB_RUN_ID}" "$devtype" "$runtime")"
+            # The step's own simulator goes when the step ends, as billing.yml's does; a stock one stays.
+            trap 'xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true; xcrun simctl delete "$udid" || true' EXIT
+            trap 'exit 143' TERM
+            trap 'exit 130' INT
           fi
           if [[ -z "$udid" ]]; then
             echo "::error::no available iPhone simulator on this runner" >&2
