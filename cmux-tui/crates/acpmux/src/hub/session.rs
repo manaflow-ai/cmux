@@ -5,6 +5,9 @@ use super::*;
 #[path = "meta_cell.rs"]
 mod meta_cell;
 pub(super) use meta_cell::MetaCell;
+#[path = "short_text.rs"]
+mod short_text;
+pub(crate) use short_text::short_text;
 
 /// The steers of a session's running turn that Send now can hurry (`Session::steer_now`).
 #[derive(Default)]
@@ -97,6 +100,7 @@ pub struct Session {
     pub(super) reply_slot: StdMutex<super::reply_slot::ReplySlot>,
     /// Its `_acpmux/history` fold through the last record a read folded (`history_fold.rs`).
     pub(super) history_fold: StdMutex<Option<super::history_fold::HistoryFold>>,
+    pub(super) pending_synthetic_full_access: AtomicU64,
     pub(super) loading: AtomicBool,
     /// The generations of the agents whose `session/load` (or Claude fork prime) replays
     /// history: from the load's start until the inbound loop reaches that agent's
@@ -1253,32 +1257,6 @@ fn preview_head(s: &str, max: usize) -> &str {
         return s;
     }
     head
-}
-
-/// `s` with its whitespace runs folded to one space, cut to `max` characters (and "…"). It reads
-/// only as far as it keeps, so a long text costs no more than a short one.
-pub(crate) fn short_text(s: &str, max: usize) -> String {
-    let mut out = String::new();
-    let mut count = 0usize;
-    for (i, word) in s.split_whitespace().enumerate() {
-        if i > 0 {
-            if count == max {
-                out.push('…');
-                return out;
-            }
-            out.push(' ');
-            count += 1;
-        }
-        for c in word.chars() {
-            if count == max {
-                out.push('…');
-                return out;
-            }
-            out.push(c);
-            count += 1;
-        }
-    }
-    out
 }
 
 /// The person's text of a prompt: its text blocks, without the hidden context acpmux added

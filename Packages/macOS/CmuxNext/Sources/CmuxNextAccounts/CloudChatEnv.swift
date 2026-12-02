@@ -38,7 +38,7 @@ public struct CloudChatEnv {
     }
 
     /// The largest secret value a header carries (the platform's limit).
-    static let maxSecretBytes = 16 * 1024
+    nonisolated static let maxSecretBytes = 16 * 1024
 
     /// `vars` for a chat in `cwd`, the folder's values read now. Blocking file work: callers run it off the main actor.
     public nonisolated static func plan(_ vars: [AgentPaneCloudEnvVar], cwd: String?) -> Plan {
@@ -161,13 +161,21 @@ public struct CloudChatEnv {
     /// machine's claimed repo's first, else global; empty when none can be read.
     @MainActor
     static func declaredValues(_ machineID: String, api: CloudDaemon) async -> [(name: String, value: String)] {
-        let read = { (path: String) in (try? await api.readFile(machineID, path: path)).flatMap { Data(base64Encoded: $0.dataBase64) } }
-        guard let declared = CloudMachineSecrets.declared(status: await read(CloudMachineConfig.statusPath)) else { return [] }
         let indexURL = BuildStatePaths.cloudSecretsIndex(environment: ProcessInfo.processInfo.environment,
                                                          home: FileManager.default.homeDirectoryForCurrentUser)
-        let index = await Task.detached(priority: .userInitiated) { CloudMachineSecrets.read(indexURL.path) }.value
-        guard let stored = CloudMachineSecrets.index(from: index) else { return [] }
-        let repo = CloudMachineSecrets.claimedRepo(record: await read(CloudMachineBootstrap.directory + "/repo.json"))
+        // task-owner: cancelled immediately on early return if status or local index is absent so a stalled repo.json never delays delivery.
+        let repoTask = Task.detached(priority: .userInitiated) {
+            (try? await api.readFile(machineID, path: CloudMachineBootstrap.directory + "/repo.json"))
+                .flatMap { Data(base64Encoded: $0.dataBase64) }
+        }
+        async let statusData = (try? await api.readFile(machineID, path: CloudMachineConfig.statusPath)).flatMap { Data(base64Encoded: $0.dataBase64) }
+        async let indexText = Task.detached(priority: .userInitiated) { CloudMachineSecrets.read(indexURL.path) }.value
+        guard let declared = CloudMachineSecrets.declared(status: await statusData),
+              let stored = CloudMachineSecrets.index(from: await indexText) else {
+            repoTask.cancel()
+            return []
+        }
+        let repo = CloudMachineSecrets.claimedRepo(record: await repoTask.value)
         let (items, _) = CloudMachineSecrets.plan(declared: declared, repo: repo, index: stored)
         return (try? await KeychainSecrets().values(items)) ?? []
     }

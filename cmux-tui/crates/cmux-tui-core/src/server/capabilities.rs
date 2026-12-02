@@ -2,8 +2,11 @@
 //! always serves, plus the ones a binary installs at startup.
 
 use super::*;
+#[cfg(unix)]
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+#[cfg(unix)]
 use crate::server::agent_transfer::MuxAgentTransferExt;
+#[cfg(unix)]
 use crate::server::agent_transfer::agent_update::MuxAgentUpdateExt;
 use crate::server::page_listener::MuxPageListenerExt;
 

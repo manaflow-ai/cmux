@@ -177,7 +177,9 @@ pub async fn perform(request: &Request, tail: Zeroizing<Vec<u8>>) -> Result<Valu
             Err(not_on_this_cloud(call))
         }
         call if chat::CALLS.contains(&call) => chat::run(request, call, args).await,
-        chat_secrets::CALL if request.auth == Auth::Stack => Err(not_on_this_cloud(chat_secrets::CALL)),
+        chat_secrets::CALL if request.auth == Auth::Stack => {
+            Err(not_on_this_cloud(chat_secrets::CALL))
+        }
         chat_secrets::CALL => chat_secrets::run(request, args, tail).await,
         "artifacts.read" if request.auth == Auth::Stack => Err(not_on_this_cloud("artifacts.read")),
         "artifacts.read" => artifacts::read(&http, args).await,
@@ -237,7 +239,7 @@ pub fn answer_line(result: &Result<Value, Failure>) -> String {
 }
 
 /// Every call [`perform`] answers.
-pub const CALLS: [&str; 53] = [
+pub const CALLS: [&str; 54] = [
     "vm.scp_endpoint",
     "vm.agent_key_create",
     "vm.tunnel_enroll",

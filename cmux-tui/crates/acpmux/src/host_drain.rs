@@ -32,6 +32,8 @@
 //! | a running turn | a live drain (`--deadline`) takes it between tool calls | waited for |
 //! | a person's pending answer, a person's hold | never | waited for, then held |
 //!
+//! The run's side of a plan (a pass, a move's receipt, the report) is `host_drain_report.rs`.
+//!
 //! [`CARRIES`] is what this build's drain carries: a class it does not carry yet is said as
 //! held, never as carried, so a dry run promises only what a run does.
 
@@ -47,6 +49,9 @@ pub const VERSION: u64 = 1;
 pub const WAIT_SECS: u64 = 600;
 /// A task command's length in a plan line.
 const CUT: usize = 60;
+
+/// How a plan says a chat waits for its running turn: the one wait a move does itself.
+const TURN: &str = "its running turn";
 
 /// Which classes this build's drain carries. A class turned on here must be carried by the run
 /// (`cli/run/host_drain.rs`), not only planned.
@@ -144,6 +149,12 @@ pub struct SessionPlan {
 }
 
 impl SessionPlan {
+    /// Whether it waits for nothing but its running turn, which `session move --after-turn`
+    /// waits for itself.
+    pub fn turn_only(&self) -> bool {
+        !self.waited.is_empty() && self.waited.iter().all(|w| w.starts_with(TURN))
+    }
+
     pub fn to_json(&self) -> Value {
         json!({
             "sessionId": self.session_id, "name": self.name, "status": self.status,
@@ -382,7 +393,7 @@ pub fn session(
         p.carried
             .push("its running turn: it stops between two tool calls and goes on there".into());
     } else if turn {
-        p.waited.push(format!("its running turn (up to {bound}; a deadline moves it live)"));
+        p.waited.push(format!("{TURN} (up to {bound}; a deadline moves it live)"));
     }
     if truthy(row, "personHold") {
         p.held.push("a person holds it: release the hold to move it".into());
@@ -732,6 +743,10 @@ pub fn plan(input: Input<'_>) -> Plan {
     };
     Plan { host: host.to_owned(), to, live: opts.live, sessions, closed, why }
 }
+
+#[path = "host_drain_report.rs"]
+mod report;
+pub use report::*;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "host_drain_tests.rs"]

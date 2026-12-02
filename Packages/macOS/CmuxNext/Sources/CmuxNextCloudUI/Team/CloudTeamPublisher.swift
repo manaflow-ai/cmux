@@ -66,22 +66,22 @@ final class CloudTeamPublisher {
             let batch = plan.changes(inputs(), now: Int(Date().timeIntervalSince1970 * 1000), limit: Self.width)
             guard !batch.isEmpty else { return }
             let store = store
-            let refused = await withTaskGroup(of: String?.self) { group in
-                for (input, at) in batch {
-                    group.addTask { @MainActor in
-                        do {
-                            _ = try await store.publish(input.ref, title: input.title, workspace: input.workspace, harness: input.harness,
-                                                        machineState: input.machineState, activity: input.activity, lastActivityAt: at)
-                            return nil
-                        } catch {
-                            return input.ref.key
-                        }
+            // task-owner: CloudTeamPublisher.drain: one publish of this batch, awaited just below. Plain
+            // main-actor tasks, not a task group: `group.addTask { @MainActor in }` here stops the Release
+            // compile ("pattern that the region-based isolation checker does not understand how to check").
+            let sends = batch.map { input, at in
+                Task { () -> String? in
+                    do {
+                        _ = try await store.publish(input.ref, title: input.title, workspace: input.workspace, harness: input.harness,
+                                                    machineState: input.machineState, activity: input.activity, lastActivityAt: at)
+                        return nil
+                    } catch {
+                        return input.ref.key
                     }
                 }
-                var keys: [String] = []
-                for await key in group { if let key { keys.append(key) } }
-                return keys
             }
+            var refused: [String] = []
+            for send in sends { if let key = await send.value { refused.append(key) } }
             guard refused.isEmpty else { return refused.forEach { plan.forget($0) } }
         }
     }
