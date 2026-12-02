@@ -1,5 +1,6 @@
 import CmuxNextCompat
 import Foundation
+import os
 
 /// What this app knows of the acpmux daemons it starts on this Mac, kept for the whole launch. One
 /// per app (`AppServices` makes it), handed to every ``AcpmuxHost`` and to Settings' daemon line
@@ -9,7 +10,9 @@ import Foundation
 /// - the homes whose daemon a handoff or a takeover is stopping, until the lookup that starts the
 ///   bundled one settles (``mark(home:restarting:)``);
 /// - the daemons (by pid) a person asked to replace with Restart acpmux, while that runs
-///   (``AcpmuxSocketOwner/takeOver(environment:owner:daemons:)``): two clicks never stop two.
+///   (``AcpmuxSocketOwner/takeOver(environment:owner:daemons:)``): two clicks never stop two;
+/// - the stops this launch made of each home's daemon by itself, to cap their rate
+///   (``claimAutomaticStop(home:pid:why:at:)``).
 public nonisolated final class AcpmuxLocalDaemons: Sendable {
     /// Homes (standardized paths) whose daemon a handoff is stopping.
     private let restartingHomes = Mutex<Set<String>>([])
@@ -81,6 +84,38 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
     func noteAnswered() {
         for continuation in answerListeners.withLock({ Array($0.values) }) { continuation.yield() }
     }
+
+    /// At most this many stops of one home's daemon that this launch makes by itself (a handoff for
+    /// an update, a launch policy or the person key, a stray takeover, an outdated daemon's restart)
+    /// within ``automaticStopWindow``. Each is a restart: the app starts the next daemon. Two DEV
+    /// launches of one bundle that handed each other's daemon off restarted it 267 times in 7
+    /// minutes (2026-12-01, try5): whatever a handoff's own guard misses, this bounds. A person's
+    /// own restart never counts and is never refused.
+    static let automaticStopLimit = 5
+    static let automaticStopWindow: Duration = .seconds(600)
+
+    /// When this launch stopped each home's daemon by itself (standardized paths), within the window.
+    private let automaticStops = Mutex<[String: [ContinuousClock.Instant]]>([:])
+
+    /// Claims one automatic stop of `home`'s daemon `pid` (`why`: for the log): false when this
+    /// launch made ``automaticStopLimit`` of them within ``automaticStopWindow`` already, and the
+    /// caller then keeps the daemon that runs. A claim counts whether or not the stop then happens.
+    func claimAutomaticStop(home: URL, pid: Int32, why: String, at now: ContinuousClock.Instant = .now) -> Bool {
+        let path = home.standardizedFileURL.path
+        let claimed = automaticStops.withLock { stops in
+            var recent = (stops[path] ?? []).filter { now - $0 < Self.automaticStopWindow }
+            defer { stops[path] = recent.isEmpty ? nil : recent }
+            guard recent.count < Self.automaticStopLimit else { return false }
+            recent.append(now)
+            return true
+        }
+        if !claimed {
+            Self.logger.error("acpmux \(pid) \(why, privacy: .public), but this launch stopped the daemon of \(path, privacy: .public) \(Self.automaticStopLimit) times in the last \(String(describing: Self.automaticStopWindow), privacy: .public); it keeps running")
+        }
+        return claimed
+    }
+
+    private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.acpmux")
 
     /// Whether a person's restart stopped the daemon of `home` within ``personRestartWindow``.
     func stoppedByPerson(home: URL, at now: ContinuousClock.Instant = .now) -> Bool {

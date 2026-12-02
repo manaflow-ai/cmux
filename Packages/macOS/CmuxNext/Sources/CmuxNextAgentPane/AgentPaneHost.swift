@@ -385,7 +385,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         guard let environment, !environment.isAttached,
               let status = try? await AcpmuxStatusClient.status(socketPath: environment.socketPath),
               AcpmuxVersionHandoff.keepsItsChats(agentHosts: status.agentHosts, chatsOnDisk: status.chatsOnDisk),
-              let daemon = await daemonStop.daemon(environment), daemons.claimStop(daemon.pid) else { return nil }
+              let daemon = await daemonStop.daemon(environment), daemons.claimAutomaticStop(home: environment.home, pid: daemon.pid, why: "lacks a request the app made"), daemons.claimStop(daemon.pid) else { return nil }
         let pid = daemon.pid
         prewarmed.drop()
         Self.logger.info("acpmux \(pid, privacy: .public) lacks a request the app made; restarting it on the app's build")
@@ -784,7 +784,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             let stale = stray ? true : await AcpmuxVersionHandoff.handOffIfStale(status, environment: environment, daemons: daemons)
             handedOff = stale
             if stale { Self.markLookup("handed_off", owned: owned) }
-            let stopped = stale ? true : await AcpmuxPersonKey.enroll(status, environment: environment)
+            let stopped = stale ? true : await AcpmuxPersonKey.enroll(status, environment: environment, daemons: daemons)
             guard stopped else {
                 approver?.register(environment)
                 return try await Self.verifiedEndpoint(environment, until: deadline)
@@ -842,7 +842,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             // A signed daemon ignores the spawn key: it takes the key by this app's signature.
             if let status = await Self.startedStatus(environment, until: deadline), status.serves(home: environment.home) {
                 _ = await AcpmuxPersonKey.enroll(status, environment: environment,
-                                                 mayHandOff: Self.mayHandOff(after: launched))
+                                                 mayHandOff: Self.mayHandOff(after: launched), daemons: daemons)
                 approver?.register(environment)
             }
             return launched.endpoint
