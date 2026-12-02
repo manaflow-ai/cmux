@@ -1096,7 +1096,8 @@ const personPrompt = (row: AcpmuxRow) =>
 /// One decision asked again settles as one (Leo, 2026-11-29, on a card he had answered by typing:
 /// why is this card still showing): a typed answer that quotes another asking of it, or
 /// none, still picks its answer (`pickedAnswer`); a person's prompt anywhere after it that names its
-/// decision id answers it; and a later asking of the same decision (`decisionKey`) takes it over,
+/// decision id answers it; a prompt before it that picks one of its answers by its decision id
+/// answers it too (the agent asked an answered decision again); and a later asking of the same decision (`decisionKey`) takes it over,
 /// with the answer that later asking got. Each card's `spoke` records whether the person said
 /// anything before the next card. Returns the first index whose row it changed, `out.length` for
 /// none.
@@ -1138,13 +1139,29 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
     const id = decisionOf(ask);
     if (id) ids.add(id);
   }
+  // Every prompt naming one of those ids, wherever in the chat: before a card, too, since the agent
+  // may ask a decision again after the person answered it (`earlierAnswer`).
   const named = new Map<string, number[]>();
   if (ids.size && from < cards.length)
-    for (let later = cards[from]!.at + 1; later < out.length; later += 1) {
+    for (let later = 0; later < out.length; later += 1) {
       const said = personPrompt(out[later]!);
       if (said === undefined) continue;
       for (const id of decisionIds(said)) if (ids.has(id)) named.set(id, [...(named.get(id) ?? []), later]);
     }
+  // The answer a prompt before card `index` gave its decision: the newest that picks one of its
+  // answers. Leo, 2026-11-29 02:03Z, clicked "Approve ... · d-7ba2b722d3"; the turn that click
+  // started asked d-7ba2b722d3 again ("Still waiting on you: ..."), and that card stayed a waiting
+  // "Needs your input" card: "why the fuck is this showing up still". A prompt that only mentions
+  // the id, picking none of its answers, leaves it waiting.
+  const earlierAnswer = (ask: NextStepAsk, id: string, at: number): string | undefined => {
+    const before = named.get(id) ?? [];
+    for (let k = before.length - 1; k >= 0; k -= 1) {
+      if (before[k]! >= at) continue;
+      const picked = pickedAnswer(ask, personPrompt(out[before[k]!]!)!);
+      if (picked !== undefined) return picked;
+    }
+    return undefined;
+  };
   // Newest first, so a card asked again knows its later asking's answer.
   const answered = new Map<string, string | undefined>();
   for (let index = cards.length - 1; index >= from; index -= 1) {
@@ -1175,6 +1192,8 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
       const by = named.get(id)?.find((later) => later > at && !(claimed.has(later) && claimed.get(later) !== index));
       if (by !== undefined) answer = chosenAnswer(ask, personPrompt(out[by]!)!);
     }
+    // Asked again after the person answered it: already answered.
+    if (answer === undefined && id) answer = earlierAnswer(ask, id, at);
     // Asked again later: the later asking stands for it, with that asking's answer.
     const askedAgain = key !== undefined && answered.has(key);
     if (answer === undefined && askedAgain) answer = answered.get(key!);

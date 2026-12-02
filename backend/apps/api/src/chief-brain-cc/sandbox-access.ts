@@ -1,6 +1,6 @@
 import type { ChiefBrainDO } from "../chief-brain/brain-do.ts"
 import { writeConfig } from "../chief-brain/brain-store.ts"
-import { CcError, freestyle } from "./vm.ts"
+import { CcError, ccApiUrl, freestyle } from "./vm.ts"
 import { BackgroundLost, BACKGROUND_AFTER, settleBackground } from "./background.ts"
 
 /**
@@ -95,7 +95,7 @@ const token = async (b: ChiefBrainDO, needMs = 0): Promise<string> => {
   return body.token
 }
 
-const base = (b: ChiefBrainDO) => (b.doEnv.CHIEF_CC_FREESTYLE_API_URL || "https://api.freestyle.sh").replace(/\/+$/, "")
+const base = (b: ChiefBrainDO) => (ccApiUrl(b.doEnv) || "https://api.freestyle.sh").replace(/\/+$/, "")
 
 /**
  * One call on a granted VM's exec or terminal routes with this Chief's identity token (never the team key). An exec

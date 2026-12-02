@@ -37,6 +37,8 @@ import { sweepOrphanTunnels, sweepOrphanVms } from "./upstream/orphan-sweep.ts";
 import { addressCensus, censusLogLines, parseDefaultNetworkAddresses } from "./upstream/address-census.ts";
 import { parseAddressReserve } from "./limits/address-reserve.ts";
 import { sweepIdleVms } from "./upstream/idle-sweep.ts";
+import { parseAddressRelease, releasePausedAddresses } from "./upstream/address-release.ts";
+import { memberNetworks } from "./db/address-release.ts";
 import { cronPlan } from "./cron-plan.ts";
 import type { DeferringHandler } from "./after-response.ts";
 
@@ -106,6 +108,8 @@ export interface Env {
   readonly INTERNAL_CREATES_BACKGROUND?: string;
   /** Staging only: the database fault switch, off unless set (src/db/fault.ts). Every other environment ignores it. */
   readonly CMUX_VM_DB_FAULT?: string;
+  /** RFD 0250 paused-VM address release (src/upstream/address-release.ts): unset or "off" is off; "reattach" re-attaches only; minutes (>= 5) also releases mesh VMs paused that long. */
+  readonly CMUX_VM_ADDRESS_RELEASE?: string;
 }
 
 const liveServices = (env: Env) => {
@@ -180,6 +184,7 @@ const meshServices = (env: Env) =>
       tenantIds: parseTenantList(env.CMUX_VM_MESH_TENANT_IDS),
       serviceIds: parseTenantList(env.CMUX_VM_MESH_SERVICE_IDS),
       budgets: { receiverPolicyLeaseMs: parseReceiverPolicyLease(env.CMUX_VM_RECEIVER_POLICY_LEASE_MS) },
+      reattachAddresses: parseAddressRelease(env.CMUX_VM_ADDRESS_RELEASE).reattach,
     }),
   );
 
@@ -209,7 +214,8 @@ const unconfigured: Served = { handler: notConfigured, reap: () => Promise.resol
  */
 const runOrphanSweep = async (env: Env) => {
   const plan = cronPlan(env.ENVIRONMENT);
-  if (!plan.sweepVms && !plan.sweepTunnels && !plan.sweepIdleVms) return;
+  const addressMode = parseAddressRelease(env.CMUX_VM_ADDRESS_RELEASE);
+  if (!plan.sweepVms && !plan.sweepTunnels && !plan.sweepIdleVms && !(plan.addressRelease && addressMode.reattach)) return;
   const config = { baseUrl: env.UPSTREAM_API_URL, apiKey: Redacted.make(env.UPSTREAM_API_KEY), environment: parseEnvironment(env.ENVIRONMENT) };
   const tunnels = !plan.sweepTunnels
     ? Promise.resolve()
@@ -242,6 +248,24 @@ const runOrphanSweep = async (env: Env) => {
       },
       () => console.error(JSON.stringify({ event: "cmux_vm_idle_sweep_failed" })),
     );
+  // RFD 0250: long-paused mesh VMs give their private-network address back; running ones that lost it get it back.
+  const addresses = !plan.addressRelease || !addressMode.reattach
+    ? Promise.resolve()
+    : Effect.runPromise(
+      withRequestConnection(releasePausedAddresses(config, { nowMs: Date.now(), mode: addressMode, members: memberNetworks, dryRun: false })).pipe(
+        Effect.provide(hyperdriveSqlLayer(env.HYPERDRIVE.connectionString)),
+      ),
+    ).then(
+      (report) => {
+        if (report.candidates.length > 0 || report.healed.length > 0 || report.failed.length > 0 || !report.complete) {
+          console.log(JSON.stringify({
+            event: "cmux_vm_address_release", listed: report.listed, complete: report.complete, candidates: report.candidates.length,
+            released: report.released.length, kept: report.kept.length, healed: report.healed.length, failed: report.failed.length,
+          }));
+        }
+      },
+      () => console.error(JSON.stringify({ event: "cmux_vm_address_release_failed" })),
+    );
   try {
     if (!plan.sweepVms) return;
     const report = await Effect.runPromise(
@@ -258,6 +282,7 @@ const runOrphanSweep = async (env: Env) => {
   } finally {
     await tunnels;
     await idle;
+    await addresses;
   }
 };
 
