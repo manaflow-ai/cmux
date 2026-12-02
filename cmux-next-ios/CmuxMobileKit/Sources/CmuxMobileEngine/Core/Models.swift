@@ -576,6 +576,8 @@ public struct ThreadTitleRegeneration: Codable, Equatable, Sendable {
 
 public struct OrchestrationThreadShell: Codable, Identifiable, Equatable, Sendable {
     public var v2SubagentRequestSource: OrchestrationV2SubagentRequestSource? = nil
+    /// cmux: the Chief thread rule's facts (EngineThreadVisibility).
+    public var visibility: EngineThreadVisibility? = nil
     public var relationshipToParent: String? = nil
     public let id: String
     public let projectId: String

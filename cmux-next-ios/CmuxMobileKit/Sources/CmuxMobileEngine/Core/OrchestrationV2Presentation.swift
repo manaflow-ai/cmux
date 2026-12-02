@@ -106,6 +106,7 @@ public enum OrchestrationV2Presentation {
             v2Lifecycle: OrchestrationV2ThreadLifecycle(shell: shell)
         )
         presented.v2SubagentRequestSource = OrchestrationV2SubagentRequestSource(shell: shell)
+        presented.visibility = EngineThreadVisibility(thread: shell.raw)
         return presented
     }
 
