@@ -423,8 +423,6 @@ export type PaneBodyDeps = NewTabShown &
     sandboxView: SandboxRun | undefined;
     sandboxHoldsChat: boolean;
     tourOffer: TourOfferActions | undefined;
-    /** A chat New Tab just started: its composer is still gliding home (composer/composerHandover.ts). */
-    composerLanding: boolean;
     chatTones: Map<string, number> | undefined;
     chatAgentNames: ReadonlyMap<string, string>;
     chatAgentOpen: { views: ReadonlyMap<string, string>; open: (id: string) => undefined };
@@ -730,7 +728,6 @@ export function drawPaneBody({
   sandboxView,
   sandboxHoldsChat,
   tourOffer,
-  composerLanding,
   chatTones,
   chatAgentNames,
   chatAgentOpen,
@@ -1751,10 +1748,6 @@ export function drawPaneBody({
                     // Once per chat: the empty state remounted by this chat (picker, reconnect) is at rest.
                     entranceKey={snapshot.sessionId ?? "new-chat"}
                   />
-                ) : composerLanding ? (
-                  // The composer glides home from New Tab's place; the chat draws once it is there
-                  // (composer/composerHandover.ts), so nothing in it moves after it shows.
-                  <div className="acpmux-landing" aria-busy="true" />
                 ) : (
                   <AgentTonesContext.Provider value={chatTones}>
                     <AgentNamesContext.Provider value={chatAgentNames}>
