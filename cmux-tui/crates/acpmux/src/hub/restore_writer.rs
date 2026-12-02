@@ -245,7 +245,12 @@ impl Hub {
         kinds: &[&str],
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> anyhow::Result<()> {
-        crate::qos::off_worker(|| self.store.scan_kinds(id, kinds, visit))
+        use crate::perf_slots::slot;
+        let started = std::time::Instant::now();
+        let scanned = crate::qos::off_worker(|| self.store.scan_kinds(id, kinds, visit));
+        slot::SCANS.add(1);
+        slot::SCAN_MS.add_ms_since(started);
+        scanned
     }
 
     /// [`Self::scan_off`] of [`crate::store::Store::scan_heads`].

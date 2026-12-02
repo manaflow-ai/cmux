@@ -671,6 +671,16 @@ starved_runs() { # <commit>
 # Returns request()'s codes, or 1 when it does not apply.
 request_tree_pending() {
   local tip_key verify=0 commit runs active=""
+  # Off unless NIGHTLY_NEXT_PROMOTE_BUILDING_TREE=1: the tick promotes a commit only once its own tree is
+  # published, else it walks on to the newest commit whose tree is. The early request raced the tree: the
+  # bundle step allows the tree 240 s past the compile and no fallback (CMUX_TUI_TREE_CLIENT_FALLBACK off since
+  # #69224), and a tree takes 35 to 45 min after its runner starts. NIGHTLY 46565402781 (578ae30c, 2026-12-01)
+  # was requested at 03:00Z while tree 42768c42 built, failed "Bundle the cmux-tui client" at 03:24Z, and the
+  # tree published at 03:44Z; the feed then waited for a retry.
+  if [[ "${NIGHTLY_NEXT_PROMOTE_BUILDING_TREE:-0}" != 1 ]]; then
+    echo "not requesting ${sha:0:12} before its tree is published (NIGHTLY_NEXT_PROMOTE_BUILDING_TREE is not 1)"
+    return 1
+  fi
   # The tip from origin_refs: empty when that read failed, as before.
   [[ -n "$origin_tip" && "$origin_tip" == "$sha" ]] || return 1
   # The whole file first: `git show | grep -q` fails under pipefail on an early match.
