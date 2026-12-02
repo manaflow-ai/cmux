@@ -466,7 +466,7 @@ HACK = "cmux-workspace-hack"
 SEED_SCOPE = ".cmux-clippy-workspace-scope"
 
 
-def seeded_scope(packages: list[str], skipped: list[str], hack: bool = False) -> list[str]:
+def seeded_scope(packages: list[str], skipped: list[str], hack: bool = False, *, consume: bool = True) -> list[str]:
     """The cargo package arguments for a clippy run over a target the base's whole-workspace build seeded.
 
     SEED_MARKER in CARGO_TARGET_DIR (scripts/ci/clippy-base-seed.sh restore writes it) says the target holds
@@ -492,14 +492,15 @@ def seeded_scope(packages: list[str], skipped: list[str], hack: bool = False) ->
     target = os.environ.get("CARGO_TARGET_DIR", "")
     marker = Path(target) / SEED_MARKER if target else None
     if marker is None or not marker.is_file():
-        if target:
+        if target and consume:
             (Path(target) / SEED_SCOPE).unlink(missing_ok=True)
         return packages
-    (Path(target) / SEED_SCOPE).write_text("hack\n" if hack else "workspace\n")
+    if consume:
+        (Path(target) / SEED_SCOPE).write_text("hack\n" if hack else "workspace\n")
     # CMUX_CLIPPY_SEED_MARKER_KEEP=1: the caller runs this command again (cmux-next-fast-gates.yml reruns it at -j1
     # after a SIGKILL) and removes the marker itself. Consumed here, the rerun saw no marker and linted `-p`: other
     # dependency features than the seed, 135 units at one job, the step's 25-min cap (job 141608623019, #68584).
-    if os.environ.get("CMUX_CLIPPY_SEED_MARKER_KEEP") != "1":
+    if consume and os.environ.get("CMUX_CLIPPY_SEED_MARKER_KEEP") != "1":
         marker.unlink(missing_ok=True)
     if hack:
         print("cmux-tui-clippy-changed: the target holds the base's whole-workspace seed: the selection plus "
@@ -641,6 +642,16 @@ def keep_packages(path: Path, only: set[str]) -> None:
     path.write_text("".join(kept), encoding="utf-8")
 
 
+def write_receipt_scope(repo: Path, command: list[str], changed: set[str]) -> None:
+    if not (output := os.environ.get("GITHUB_OUTPUT")):
+        return
+    parts = split_targets(command, changed)
+    policy = warnings_soft(command, repo) != command
+    scope = hashlib.sha256(json.dumps([parts, policy], separators=(",", ":")).encode()).hexdigest()
+    with Path(output).open("a", encoding="utf-8") as file:
+        file.write(f"receipt_scope={scope}\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", type=Path)
@@ -655,6 +666,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--selected-out", type=Path, metavar="FILE",
                         help="with --size-out: also write the member names that would be linted, one a line (the whole "
                              "workspace lists every member): the workflow sizes the first pass's jobs from it")
+    parser.add_argument("--receipt-scope", action="store_true",
+                        help="write the planned or completed full lint scope to GITHUB_OUTPUT")
     parser.add_argument("--compare-base", action="store_true",
                         help="with --panic-ratchet: lint the base too; a count the base reaches is the base's red")
     parser.add_argument("--lints-on-changed-lines", action="store_true",
@@ -691,6 +704,7 @@ def main(argv: list[str] | None = None) -> int:
     # The members the change touches: they keep every target; the dependents they pull in do not (split_targets).
     touched_members: set[str] = set()
     base_reds: dict[str, dict] = {}
+    excluded: list[str] = []
     verdict_sha = ""
     if paths is None or reached is None or ratchet_inputs_changed or any(path in EVERY_MEMBER for path in paths):
         if args.panic_ratchet:
@@ -743,14 +757,18 @@ def main(argv: list[str] | None = None) -> int:
                                      only=ratchet_reach(repo, selected))
             return panic_ratchet(repo, packages, any(name in libs for name in selected), ", ".join(selected),
                                  args.panic_ratchet, compare, libs)
-        command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, excluded, HACK in workspace.values()), *args_for_lint]
+        package_args = seeded_scope(packages, excluded, HACK in workspace.values(), consume=not args.size_out)
+        command = ["cargo", "clippy", "--locked", "--keep-going", *package_args, *args_for_lint]
         scope = ", ".join(selected)
         touched_members = changed
+    can_reuse = args.receipt_scope and args.lints_on_changed_lines and not excluded
     if args.size_out:
         names = sorted(set(workspace.values())) if scope.startswith("the whole") else list(selected)
         args.size_out.write_text(f"{len(workspace) if scope.startswith('the whole') else len(selected)}\n")
         if args.selected_out:
             args.selected_out.write_text("".join(f"{name}\n" for name in names))
+        if can_reuse:
+            write_receipt_scope(repo, command, touched_members)
         return 0
     print(f"cmux-tui-clippy-changed: linting {scope}", flush=True)
     if len(split_targets(command, touched_members)) == 1:
@@ -815,6 +833,8 @@ def main(argv: list[str] | None = None) -> int:
               f"{'' if args.lints_on_changed_lines else ' (lints alone never fail this check)'}")
         name_base_reds(repo, base if paths is not None else "", red_files)
         return 1
+    if can_reuse and not result.rc and not own_lints:
+        write_receipt_scope(repo, command, touched_members)
     return 1 if own_lints else 0
 
 
