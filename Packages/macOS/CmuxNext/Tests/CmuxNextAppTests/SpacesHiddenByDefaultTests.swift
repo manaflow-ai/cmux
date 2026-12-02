@@ -10,7 +10,9 @@ import Testing
 /// but people can still cmd shift p new space"). With one space the Window menu shows no New, Previous or Next
 /// Space, and the right-click menus show no New Space, New Incognito Space or Move/Duplicate to Space; the command
 /// palette still offers every space action, New Space first. A second space brings every row back. The sidebar's
-/// strip follows the same rule (`SidebarPinnedDefaultTests`).
+/// strip follows the same rule (`SidebarPinnedDefaultTests`). These services have no settings layer, so the switcher
+/// reads as shown; with it hidden (the default cmux.json) the menus keep every space row out even with two spaces
+/// (`SpacesOffKeepsCurrentSpaceTests.aHiddenSwitcherKeepsEverySpaceActionInThePalette`).
 @MainActor @Suite(.serialized)
 struct SpacesHiddenByDefaultTests {
     /// The menu rows that advertise spaces: hidden with one space, shown with two.
