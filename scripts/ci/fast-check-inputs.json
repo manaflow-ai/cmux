@@ -66,7 +66,28 @@
           "agent-chat/bun.lock",
           "backend/bun.lock",
           "scripts/ci/fsr-bun-cache.sh",
-          "scripts/react-doctor/bun.lock"
+          "scripts/react-doctor/bun.lock",
+          "scripts/",
+          "clients/ts/",
+          "experiments/cmux-vnc-ios/signal/",
+          "images/cmux-vm/promote.ts",
+          "libs/integrations-core/",
+          "libs/svix-webhook/",
+          "libs/vm-instance-identity/",
+          "scripts/ci/ci_scratch.py",
+          "scripts/ci/fast_gate_verify_local.py",
+          "scripts/ci/palette_coverage_gate.py",
+          "scripts/ci/app_ffi_pin.py",
+          "scripts/verify-local.py",
+          "tests/test_cmux_next_static_capability_runtime_only.py",
+          "workers/ci-artifacts/",
+          "workers/cmux-actions/",
+          "workers/cmux-vm/",
+          "workers/iroh-v2/",
+          "workers/presence/",
+          "backend/db/migrations/",
+          "workers/cmux-vm/migrations/",
+          "workers/cmux-vm/openapi.json"
         ],
         "push_cover": [
           ".github/workflows/cmux-next-web-lint.yml",
@@ -82,6 +103,32 @@
           "docs/app-store-platonic-ideal.md": "prepush-gate.py names it in a check title",
           "scripts/ci/": "crash-class-gate.sh's --rules regex names scripts/ci/(crash-class-gate.sh|pr_owned_findings.py), both already inputs"
         }
+      },
+      "static-checks": {
+        "why": "whole-tree guards run only when a changed source or guard input can affect one of the selected checks",
+        "route_job": "resolve",
+        "inputs": [
+          "Packages/",
+          "cmux-tui/",
+          "webviews/",
+          "cmux-next-ios/",
+          "web/",
+          "schemas/",
+          "scripts/cmux-next/",
+          "scripts/ci/fast_gate_static_checks.py",
+          "scripts/lint-xcstrings.py",
+          "scripts/localization_catalog.py",
+          "scripts/localization-allowed-omissions.json",
+          "scripts/localization-plurals.json",
+          "scripts/check-workspace-package-groups.py",
+          "scripts/",
+          "ios/",
+          "cmux.xcworkspace/contents.xcworkspacedata",
+          "**/*.xcstrings"
+        ],
+        "push_cover": [
+          ".github/workflows/cmux-next.yml"
+        ]
       }
     },
     ".github/workflows/cmux-next-guards.yml": {
