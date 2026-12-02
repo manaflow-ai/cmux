@@ -397,9 +397,12 @@ fn a_chat_whose_folder_a_move_replaces_leaves_its_forks_their_history() {
     let dir = tempfile::tempdir().unwrap().keep();
     let view = forked(Box::new(LocalStore::new(dir, 1 << 20).unwrap()), 30, 20, 4);
     assert!(view.reference("fork").unwrap().is_some());
-    let fence = fence_history(&view, "chat").unwrap();
-    // The fence's split waits for the move's finish to put it on the receipt.
-    let split = super::take_fence_steps("chat").expect("the fence's split");
+    let mut fence = fence_history(&view, "chat").unwrap();
+    {
+        let mut second = fence_history(&view, "chat").unwrap();
+        assert_eq!(second.take_steps().expect("second fence's split")["forks"], 0);
+    }
+    let split = fence.take_steps().expect("the fence's split");
     for key in ["lockWaitMs", "tries", "listMs", "unlistedMs", "forks", "materializeMs", "totalMs"]
     {
         assert!(split.get(key).is_some(), "fence split lacks {key}: {split}");

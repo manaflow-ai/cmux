@@ -890,7 +890,7 @@ impl Hub {
         // From here until the folder that came in is in place, no fork references the chat, and
         // the forks that do hold its history: the incoming folder may hold it compacted elsewhere
         // (review of #37020).
-        let _fence = if replacing_durable {
+        let mut fence = if replacing_durable {
             Some(
                 crate::store::fence_history(self.store.as_ref(), id)
                     .map_err(|e| transfer_error("store", format!("chat {id}: {e}")))?,
@@ -1116,8 +1116,8 @@ impl Hub {
         if let Some(import) = super::transfer_out::transfer_live::take_import_steps(&session.id) {
             split.set("importSteps", import);
         }
-        if let Some(fence) = crate::store::take_fence_steps(&session.id) {
-            split.set("fenceSteps", fence);
+        if let Some(timing) = fence.as_mut().and_then(crate::store::HistoryFence::take_steps) {
+            split.set("fenceSteps", timing);
         }
         summary.set("finishSteps", split);
         if !secrets_set.is_empty() {
