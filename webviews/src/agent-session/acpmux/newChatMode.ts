@@ -12,7 +12,7 @@
 // That storage ends with the launch (agent pages run in an in-memory profile), so each pick also goes
 // to the app (`newTab.remember` `newChatMode`, AgentPaneLastPicks `newChatModes`), whose copy seeds
 // the page again after a relaunch or an update (`seedNewChatModes`).
-import { useState, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 import { postNative } from "./native";
 
@@ -32,7 +32,7 @@ const MAX_AGENTS = 32;
 const listeners = new Set<() => void>();
 const eventListeners = new Set<(event: ModeEvent, version: number) => void>();
 let pageVersion = 0;
-let lastPageEvent: ModeEvent | undefined;
+const pageEvents: Array<{ version: number; event: ModeEvent }> = [];
 /// This page's copy, for a store that refuses writes (a full or blocked one): the pick still holds here.
 let fallback: Stored | undefined;
 
@@ -97,8 +97,13 @@ function createPageStore() {
         notify();
       };
       eventListeners.add(onEvent);
-      if (lastPageEvent && pageVersion > state.version) {
-        onEvent(lastPageEvent, pageVersion);
+      let caughtUp = state;
+      for (const entry of pageEvents) {
+        if (entry.version > caughtUp.version) caughtUp = applyEvent(caughtUp, entry.event, entry.version);
+      }
+      if (caughtUp !== state) {
+        state = caughtUp;
+        notify();
       }
       return () => {
         eventListeners.delete(onEvent);
@@ -110,7 +115,8 @@ function createPageStore() {
 
 function emit(event: ModeEvent): void {
   pageVersion += 1;
-  lastPageEvent = event;
+  if (event.kind === "replace") pageEvents.length = 0;
+  pageEvents.push({ version: pageVersion, event });
   for (const listener of eventListeners) listener(event, pageVersion);
   for (const listener of listeners) listener();
 }
@@ -233,11 +239,22 @@ export function subscribeNewChatModes(listener: () => void): () => void {
   };
 }
 
+/// Page-scoped `newChatModeFor(bucket, harness)` lookup: snapshotted on open (and refreshed on
+/// spare adoption), updated by same-page picks/seeds/forgets, never overwritten mid-compose by
+/// another tab.
+export function useNewChatModes(): (bucket: NewChatModeBucket, harness: string | undefined) => string | undefined {
+  const [store] = useState(createPageStore);
+  const stored = useSyncExternalStore(store.subscribe, store.getSnapshot, () => ({}) as Stored);
+  return useCallback(
+    (bucket: NewChatModeBucket, harness: string | undefined) => (harness ? stored[bucket]?.[harness] : undefined),
+    [stored],
+  );
+}
+
 /// `newChatModeFor(bucket, harness)` for this page: snapshotted on open (and refreshed on spare
 /// adoption), updated by picks made on this page or the app's seed, never overwritten mid-compose
 /// by another tab.
 export function useNewChatMode(bucket: NewChatModeBucket, harness: string | undefined): string | undefined {
-  const [store] = useState(createPageStore);
-  const stored = useSyncExternalStore(store.subscribe, store.getSnapshot, () => ({}) as Stored);
-  return harness ? stored[bucket]?.[harness] : undefined;
+  const modeFor = useNewChatModes();
+  return modeFor(bucket, harness);
 }

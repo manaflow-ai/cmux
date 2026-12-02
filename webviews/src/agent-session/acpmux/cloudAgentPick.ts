@@ -53,7 +53,7 @@ function remember(pick: CloudAgentPick): void {
  * pick of the same agent with no level keeps the level already held (or remembered) for it. */
 export function holdCloudAgentPick(pick: CloudAgentPick): void {
   if (!pick.harness) return;
-  const before = held ?? rememberedCloudAgentPick();
+  const before = held ?? shown ?? rememberedCloudAgentPick();
   const effort = pick.effort ?? (before?.harness === pick.harness ? before.effort : undefined);
   held = {
     harness: pick.harness,
@@ -87,7 +87,7 @@ export function dropCloudAgentPickForAdoption(): void {
  * picked on a New Tab with Cloud started this Mac's own agent, and the chips showed that agent). */
 export function holdCloudAgentEffort(harness: string | undefined, effort: string, model?: string): void {
   if (!harness || !effort) return;
-  const before = held ?? rememberedCloudAgentPick();
+  const before = held ?? shown ?? rememberedCloudAgentPick();
   const base =
     before?.harness === harness
       ? { ...before, ...(before.model ? {} : model ? { model } : {}) }
@@ -199,11 +199,19 @@ export function publishCloudAgentShown(pick: CloudAgentPick | undefined): void {
   shown = pick;
 }
 
-/** The agent, model and level a Cloud start sends: what the chips drew, else what they would draw. */
+/** The agent, model and level a Cloud start sends: what the chips drew, else what they would draw.
+ *  Pass `remembered` (from `useCloudLastPick`, `null` when none) to keep an open page isolated
+ *  from another tab's later localStorage writes when `shown` has not been published yet. */
 export function cloudStartPick(
   local: { harness?: string; model?: string; family?: string } | undefined,
+  remembered?: CloudAgentPick | null,
 ): CloudAgentPick {
-  return shown ?? cloudPickShown(local);
+  if (shown) return shown;
+  return cloudPickShown(
+    local,
+    undefined,
+    held ?? (remembered !== undefined ? (remembered ?? undefined) : rememberedCloudAgentPick()),
+  );
 }
 
 /** The held pick, drawn again when it changes. */

@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, useState } from "react";
 import type { Root } from "react-dom/client";
+import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -274,4 +275,108 @@ test("an open composer keeps its permission mode when another tab writes newChat
 
   await act(async () => refreshNewChatModesForAdoption());
   expect(host.textContent).toBe("default");
+});
+
+test("newTabStart fallback harness stays isolated from another tab's write when given rememberedModelFor", async () => {
+  const { newTabStart } = await import("../src/agent-session/acpmux/newtab/chipDefaults");
+  const snapshot = {
+    type: "snapshot",
+    protocolVersion: 1,
+    rows: [],
+    sessions: [],
+    connection: "test",
+    isWorking: false,
+    queue: [],
+    canLoadOlder: false,
+    catalog: [
+      {
+        id: "claude",
+        name: "Claude Code",
+        models: [
+          { id: "claude-opus-5-5", name: "Opus 5.5" },
+          { id: "claude-sonnet-5-5", name: "Sonnet 5.5" },
+        ],
+      },
+    ],
+  } as unknown as AcpmuxSnapshot;
+
+  // Another tab writes a pick for the fallback harness `claude` in localStorage.
+  dom.window.localStorage.setItem(
+    "cmux.acpmux.lastPick",
+    JSON.stringify({
+      global: { harness: "claude", model: "claude-sonnet-5-5" },
+      folders: { [FOLDER_A]: { harness: "claude", model: "claude-sonnet-5-5" } },
+      harnesses: { claude: "claude-sonnet-5-5" },
+      picked: true,
+      seq: 11,
+    }),
+  );
+
+  // This open page had no pick for `claude` when mounted (its remembered harness `removed-agent` is
+  // not in catalog, so `newTabStart` falls back to `claude`). Passing the page's isolated lookup
+  // keeps `claude` on its catalog first model instead of leaking Sonnet 5.5 from localStorage.
+  const shown = newTabStart(
+    snapshot,
+    [{ id: "claude", name: "Claude Code" }],
+    undefined,
+    FOLDER_A,
+    { harness: "removed-agent", model: "other" },
+    true,
+    () => undefined,
+  );
+  expect(shown.harness).toBe("claude");
+  expect(shown.snapshot.summary?.model).toBe("claude-opus-5-5");
+});
+
+test("Cloud send helpers honor page-scoped snapshots instead of re-reading another tab's localStorage", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { useCloudLastPick } = await import("../src/agent-session/acpmux/cloudLastPick");
+  const { useNewChatModes } = await import("../src/agent-session/acpmux/newChatMode");
+  const { cloudStartPick, clearCloudAgentPick } = await import("../src/agent-session/acpmux/cloudAgentPick");
+  const { cloudSendAgent, clearCloudModePick } = await import("../src/agent-session/acpmux/cloudModePick");
+
+  clearCloudAgentPick();
+  clearCloudModePick();
+
+  dom.window.localStorage.setItem(
+    "cmux.acpmux.cloudLastPick",
+    JSON.stringify({ pick: { harness: "claude", model: "claude-opus-5-5", effort: "high" }, picked: true }),
+  );
+  dom.window.localStorage.setItem(
+    "cmux.agentPane.newChatMode.v1",
+    JSON.stringify({ cloud: { claude: "bypassPermissions" } }),
+  );
+
+  let readSend!: () => { harness?: string; model?: string; mode?: string; cloudOnly?: true };
+  function Probe() {
+    const cloudLast = useCloudLastPick();
+    const modeFor = useNewChatModes();
+    readSend = () => {
+      const pick = cloudStartPick({ harness: "claude" }, cloudLast ?? null);
+      return cloudSendAgent("claude", pick.harness, pick.model, true, modeFor("cloud", pick.harness) ?? null);
+    };
+    return <p>{cloudLast?.model ?? "none"}</p>;
+  }
+
+  root = createRoot(host);
+  await act(async () => root!.render(<Probe />));
+
+  // Another tab overwrites both Cloud last pick and Cloud permission mode.
+  await act(async () => {
+    otherTabWrites("cmux.acpmux.cloudLastPick", {
+      pick: { harness: "antigravity", model: "gemini-4-neon", effort: "low" },
+      picked: true,
+    });
+    otherTabWrites("cmux.agentPane.newChatMode.v1", {
+      cloud: { claude: "default", antigravity: "default" },
+    });
+  });
+
+  // This already-open composer still sends with its own snapshotted Cloud agent, model, and mode.
+  expect(readSend()).toEqual({
+    harness: "claude",
+    model: "claude-opus-5-5",
+    mode: "bypassPermissions",
+    cloudOnly: true,
+  });
 });

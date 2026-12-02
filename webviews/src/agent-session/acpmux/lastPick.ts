@@ -4,7 +4,7 @@
 // with the launch (its web view's store is not persistent), so the New Tab context brings the app's
 // copy back (`lastPicks`, seedLastPicks). A missing or blocked store only means the harness's own
 // default.
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { isDefaultChoice } from "./defaultChoice";
 import { postNative } from "./native";
 
@@ -62,11 +62,14 @@ const listeners = new Set<(event: PageEvent, version: number) => void>();
 /// so `useChipPick` never mistakes another tab's pick for one made here.
 let pageSeq = 0;
 let pageEventVersion = 0;
-let lastPageEvent: PageEvent | undefined;
+const pageEvents: Array<{ version: number; event: PageEvent }> = [];
 
 function emit(event: PageEvent): void {
   pageEventVersion += 1;
-  lastPageEvent = event;
+  // An adoption replaces the full snapshot so earlier events are superseded; every other event is
+  // retained so a delayed subscriber replays all intermediate same-page picks in order.
+  if (event.kind === "adopt") pageEvents.length = 0;
+  pageEvents.push({ version: pageEventVersion, event });
   for (const listener of listeners) listener(event, pageEventVersion);
 }
 
@@ -108,8 +111,13 @@ function createPageStore() {
         notify();
       };
       listeners.add(onEvent);
-      if (lastPageEvent && pageEventVersion > state.version) {
-        onEvent(lastPageEvent, pageEventVersion);
+      let caughtUp = state;
+      for (const entry of pageEvents) {
+        if (entry.version > caughtUp.version) caughtUp = applyPageEvent(caughtUp, entry.event, entry.version);
+      }
+      if (caughtUp !== state) {
+        state = caughtUp;
+        notify();
       }
       return () => {
         listeners.delete(onEvent);
@@ -126,6 +134,26 @@ function usePageStored(): HookState {
 
 function pickIn(stored: Stored, folder?: string): LastPick | undefined {
   return (folder ? stored.folders?.[folder] : undefined) ?? stored.global;
+}
+
+function storedModelIn(stored: Stored, harness: string, folder?: string): string | undefined {
+  const inFolder = folder ? stored.folders?.[folder] : undefined;
+  if (inFolder?.harness === harness) return inFolder.model;
+  if (stored.global?.harness === harness) return stored.global.model;
+  return stored.harnesses?.[harness];
+}
+
+/// Page-scoped `lastModel(harness, folder)` reader: uses the component's per-mount snapshot
+/// (updated by same-page picks, seeds, and spare adoption) instead of re-reading live localStorage.
+export function useLastModelLookup(): (harness: string, folder?: string) => string | undefined {
+  const state = usePageStored();
+  return useCallback(
+    (harness: string, folder?: string) => {
+      const model = storedModelIn(state.stored, harness, folder);
+      return model && !isDefaultChoice({ id: model }) ? model : undefined;
+    },
+    [state.stored],
+  );
 }
 
 function write(stored: Stored): void {
@@ -302,9 +330,5 @@ export function lastHarnessOf(harnesses: readonly string[]): string | undefined 
 /// `folder`'s last pick while it is on `harness`, else the last pick anywhere while it is, else the
 /// model last picked on `harness` before another harness was picked.
 function storedModel(harness: string, folder?: string): string | undefined {
-  const stored = read();
-  const inFolder = folder ? stored.folders?.[folder] : undefined;
-  if (inFolder?.harness === harness) return inFolder.model;
-  if (stored.global?.harness === harness) return stored.global.model;
-  return stored.harnesses?.[harness];
+  return storedModelIn(read(), harness, folder);
 }

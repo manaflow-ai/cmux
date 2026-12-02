@@ -107,9 +107,9 @@ import {
   withCloudStartPick,
 } from "./newtab/draftFolder";
 import { clearCloudModePick, useCloudModePick } from "./cloudModePick";
-import { refreshCloudLastPickForAdoption } from "./cloudLastPick";
-import { refreshLastPickForAdoption } from "./lastPick";
-import { forgetNewChatMode, newChatModeFor, refreshNewChatModesForAdoption, useNewChatMode } from "./newChatMode";
+import { refreshCloudLastPickForAdoption, useCloudLastPick } from "./cloudLastPick";
+import { refreshLastPickForAdoption, useLastModelLookup } from "./lastPick";
+import { forgetNewChatMode, refreshNewChatModesForAdoption, useNewChatModes } from "./newChatMode";
 import { cachedStartMode } from "./startMode";
 import {
   cloudAgentPick,
@@ -118,7 +118,6 @@ import {
   dropCloudAgentPickForAdoption,
   holdCloudAgentPick,
   localPickForCloud,
-  rememberedCloudAgentPick,
   useCloudAgentPicked,
 } from "./cloudAgentPick";
 import { HELD_EFFORT_ID } from "./heldOptions";
@@ -4905,7 +4904,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // chat keeps its daemon's.
   const startBucket = cloudPicked ? undefined : autoPicked ? ("cloud" as const) : ("local" as const);
   const startHarness = autoPicked ? cloudModeHarness : snapshot.summary?.harness;
-  const rememberedMode = useNewChatMode(startBucket ?? "local", startHarness);
+  const cloudLast = useCloudLastPick();
+  const modeFor = useNewChatModes();
+  const rememberedModelFor = useLastModelLookup();
+  const rememberedMode = modeFor(startBucket ?? "local", startHarness);
   const rememberedModeApplied = useRef<string | undefined>(undefined);
   const emptySessionModes = emptyLocalChat ? snapshot.summary?.modes : undefined;
   const emptySessionId = emptyLocalChat ? snapshot.summary?.sessionId : undefined;
@@ -4935,12 +4937,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const client = directClient.current;
     if (!sessionlessStart || !client || client.startsOnSend) return;
     // The page names its agent only once it draws one; else the start's agent.
-    const mode = rememberedMode ?? newChatModeFor(startBucket, client.startHarness);
+    const mode = rememberedMode ?? modeFor(startBucket, client.startHarness);
     if (mode) client.holdStartMode(mode);
   }, [
     startBucket,
     startHarness,
     rememberedMode,
+    modeFor,
     emptySessionId,
     emptySessionCwd,
     emptySessionModes,
@@ -5171,7 +5174,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         const client = directClient.current;
         const { intent, model } = harnessSwitch.view();
         const summary = snapshotRef.current?.summary;
-        const cloudPick = cloudAgentPick() ?? rememberedCloudAgentPick();
+        const cloudPick = cloudAgentPick() ?? cloudLast;
         return {
           harness: cloudPick?.harness ?? intent?.harness ?? summary?.harness,
           revision: [
@@ -5191,12 +5194,21 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         };
       };
       const select = selectFamilyOnReturn(family, readPick, () => {
-        const model = defaultModel(family, catalogRef.current, undefined, snapshotRef.current?.summary?.cwd);
+        const pickFolder = snapshotRef.current?.summary?.cwd;
+        const model = defaultModel(
+          family,
+          catalogRef.current,
+          undefined,
+          pickFolder,
+          false,
+          rememberedModelFor(family, pickFolder) ?? null,
+        );
         holdCloudAgentPick({ harness: family, ...(model ? { model } : {}) });
       });
       connectCloudPicker(family, select);
     },
     [
+      cloudLast,
       cloudPickerMachine,
       connectCloudPicker,
       cloudSetupNeed,
@@ -5204,6 +5216,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudStartShown,
       harnessSwitch,
       pickerEnvironment,
+      rememberedModelFor,
     ],
   );
   const cloudPickerSetup = useMemo(() => {
@@ -5468,11 +5481,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const current = snapshotRef.current;
     const summary = current?.summary;
     const family = current?.catalog.find((entry) => entry.id === summary?.harness)?.family;
-    const pick = cloudStartPick({
-      ...(summary?.harness ? { harness: summary.harness } : {}),
-      ...(summary?.model ? { model: summary.model } : {}),
-      ...(family ? { family } : {}),
-    });
+    const pick = cloudStartPick(
+      {
+        ...(summary?.harness ? { harness: summary.harness } : {}),
+        ...(summary?.model ? { model: summary.model } : {}),
+        ...(family ? { family } : {}),
+      },
+      cloudLast ?? null,
+    );
     const runs = current?.catalog.some((entry) => entry.id === pick.harness && !entry.folder && !entry.unavailable);
     if (!runs || summary?.sessionId) return;
     const cwd = projectDraft ?? summary?.cwd;
@@ -11251,6 +11267,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }, [newTabHybridShown, autoPicked, sandbox.mode]);
   const composer = drawPaneComposer({
     held,
+    cloudLast,
+    modeFor,
     markDockEdge,
     composerTurnQueue,
     readOnlySubagent,
@@ -11768,6 +11786,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   const pane = drawPaneBody({
     held,
+    cloudLast,
+    modeFor,
     framesDock,
     knowsWhatItIs,
     headerToolsWait,

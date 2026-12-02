@@ -96,25 +96,36 @@ extension AgentPaneView {
     }
 }
 
-/// Tracks parked and reserved New Tab views waiting for their first paint before `prepareNewTab(_:)` runs.
+/// Tracks parked and reserved New Tab views waiting for first paint and handshake before `prepareNewTab(_:)` runs.
 public struct AgentPaneNewTabPreparer {
     private var awaitingPaint: Set<ObjectIdentifier> = []
+    private var awaitingHandshake: Set<ObjectIdentifier> = []
 
     public init() {}
 
     /// Prepares `view` once handshaked and painted; while still loading, registers at most one
-    /// `whenPainted` callback to invoke `whenReady` and returns `.deferred`.
+    /// callback per missing readiness signal (`whenPainted` / `whenHandshaked`) and returns `.deferred`.
     public mutating func prepare(_ view: AgentPaneView, page: AgentPaneNewTab,
                                  whenReady: (@MainActor () -> Void)? = nil) -> AgentPaneView.PrepareNewTabResult {
+        let id = ObjectIdentifier(view)
         guard view.model.hasHandshake, view.model.hasPainted else {
-            if let whenReady, !view.model.hasPainted, awaitingPaint.insert(ObjectIdentifier(view)).inserted {
-                view.model.whenPainted { whenReady() }
+            if let whenReady {
+                if !view.model.hasPainted, awaitingPaint.insert(id).inserted {
+                    view.model.whenPainted { whenReady() }
+                }
+                if !view.model.hasHandshake, awaitingHandshake.insert(id).inserted {
+                    view.model.whenHandshaked { whenReady() }
+                }
             }
             return .deferred
         }
-        awaitingPaint.remove(ObjectIdentifier(view))
+        awaitingPaint.remove(id)
+        awaitingHandshake.remove(id)
         return .ready(prepared: view.prepareNewTab(page))
     }
 
-    public mutating func reset() { awaitingPaint.removeAll() }
+    public mutating func reset() {
+        awaitingPaint.removeAll()
+        awaitingHandshake.removeAll()
+    }
 }
