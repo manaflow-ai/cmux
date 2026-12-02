@@ -21,47 +21,11 @@ nonisolated enum SidebarRegionReorder {
     }
 
     /// `sections` with `subject` moved to the slot under `point` in
-    /// `display` (the layout of `sections`), or nil when nothing moves.
+    /// `display` (the layout of `sections`), or nil when nothing moves
+    /// (Rust op `sidebar_region_sections`, `move`).
     static func move(_ subject: SidebarRegionDragSubject, at point: CGPoint, display: SidebarRegionLayout,
                             sections: [LayoutSection]) -> [LayoutSection]? {
-        switch subject {
-        case let .item(id):
-            return moveItem(id, at: point, display: display, sections: sections)
-        case let .section(id):
-            guard let s = sections.firstIndex(where: { $0.id == id }) else { return nil }
-            let region = sections[s].region
-            for t in sections.indices where t != s && sections[t].region == region {
-                guard frame(of: sections[t].id, in: display)?.contains(point) == true else { continue }
-                var out = sections
-                let section = out.remove(at: s)
-                out.insert(section, at: t)
-                return out
-            }
-            return nil
-        }
-    }
-
-    private static func moveItem(_ id: LayoutItemID, at point: CGPoint, display: SidebarRegionLayout,
-                                 sections: [LayoutSection]) -> [LayoutSection]? {
-        guard let (s, i) = SidebarLayoutReducer.locate(id, in: sections) else { return nil }
-        let dragged = sections[s].items[i]
-        func accepts(_ t: Int) -> Bool {
-            sections[t].content == .items && (t == s || !sections[t].items.contains { $0.ref == dragged.ref })
-        }
-        var out = sections
-        if let row = display.row(at: point), let (target, section) = item(of: row) {
-            guard target != id, let t = sections.firstIndex(where: { $0.id == section }), accepts(t),
-                  let ti = sections[t].items.firstIndex(where: { $0.id == target }) else { return nil }
-            out[s].items.remove(at: i)
-            out[t].items.insert(dragged, at: min(ti, out[t].items.count))
-            return out
-        }
-        // The empty part of another section: the item goes last there.
-        guard let t = sections.indices.first(where: { $0 != s && frame(of: sections[$0].id, in: display)?.contains(point) == true }),
-              accepts(t) else { return nil }
-        out[s].items.remove(at: i)
-        out[t].items.append(dragged)
-        return out
+        RustSidebarRegion.move(subject, at: point, display: display, sections: sections)
     }
 
     /// The layout op that gives the document the order of `shown` (the
@@ -79,16 +43,9 @@ nonisolated enum SidebarRegionReorder {
         }
     }
 
-    /// The union of a section's rows (header, items, app content).
+    /// The union of a section's rows (header, items, app content) (Rust op `sidebar_region_sections`, `frame`).
     static func frame(of section: LayoutSectionID, in layout: SidebarRegionLayout) -> CGRect? {
-        layout.rows.reduce(nil as CGRect?) { frame, row in
-            let owner: LayoutSectionID? = switch row.kind {
-            case let .header(id), let .app(id): id
-            case let .item(_, id), let .tile(_, id), let .chip(_, id): id
-            }
-            guard owner == section else { return frame }
-            return frame.map { $0.union(row.frame) } ?? row.frame
-        }
+        RustSidebarRegion.frame(of: section, in: layout)
     }
 }
 

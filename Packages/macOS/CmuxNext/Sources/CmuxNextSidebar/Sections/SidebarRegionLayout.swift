@@ -138,7 +138,7 @@ extension SidebarLayoutDocument {
     /// item sections stored in the bottom region remain hidden for the
     /// cx-n0i9 layout decision.
     public nonisolated func appSections(in region: SidebarRegion, room: String?) -> [LayoutSection] {
-        sections(in: region, room: room).filter { $0.content == .app }
+        RustSidebarRegion.appSections(sections, region: region, room: room)
     }
 
     /// The item sections drawn above and below the workspace list in
@@ -146,11 +146,9 @@ extension SidebarLayoutDocument {
     /// workspaces section. Items sections in the middle region draw in the
     /// band next to the list; they scroll with it in phase 5
     /// (plans/cmux-next/sidebar-sections.md 8). Pure, so the rail's
-    /// nonisolated layout reads it too.
+    /// nonisolated layout reads it too. Rust op `sidebar_region_sections` (`bands`).
     public nonisolated func bands(room: String?) -> (above: [LayoutSection], below: [LayoutSection]) {
-        let ordered = SidebarRegion.allCases.flatMap { sections(in: $0, room: room) }
-        guard let split = ordered.firstIndex(where: { $0.content == .workspaces }) else { return (ordered, []) }
-        return (Array(ordered[..<split]), Array(ordered[(split + 1)...]))
+        RustSidebarRegion.bands(sections, room: room)
     }
 }
 
@@ -164,14 +162,10 @@ extension Array where Element == LayoutSection {
     /// What draws: no section and no item of a suppressed app (no
     /// placeholder either: hiding an app is a choice, not an error), and no
     /// item in `hidden`. The layout keeps every place, so unhiding an app
-    /// brings its sections and items back where they were.
+    /// brings its sections and items back where they were. Rust op `sidebar_region_sections` (`presenting`);
+    /// nothing to hide asks nothing.
     public func presenting(hidingItems hidden: Set<LayoutItemID>, apps: Set<String>) -> [LayoutSection] {
         guard !hidden.isEmpty || !apps.isEmpty else { return self }
-        return compactMap { section in
-            if let app = section.owningAppID, apps.contains(app) { return nil }
-            var section = section
-            section.items.removeAll { hidden.contains($0.id) || $0.owningAppID.map(apps.contains) == true }
-            return section
-        }
+        return RustSidebarRegion.presenting(self, hidden: hidden, apps: apps) ?? self
     }
 }
