@@ -44,7 +44,7 @@ export type CanonicalInput = { path?: string; pattern?: string; url?: string; qu
 
 export type CanonicalCall = { tool: CanonicalTool; input: CanonicalInput };
 
-export type Harness = "claude" | "codex" | "gemini" | "opencode" | "pi" | "muse";
+export type Harness = "claude" | "codex" | "gemini" | "antigravity" | "opencode" | "pi" | "muse";
 
 /// Each harness's names for its built-in tools. A name reads case-blind (`toolForName`).
 export const HARNESS_TOOL_NAMES: Record<Harness, Record<string, CanonicalTool>> = {
@@ -92,6 +92,14 @@ export const HARNESS_TOOL_NAMES: Record<Harness, Record<string, CanonicalTool>> 
     replace: "edit",
     write_file: "write",
     write_todos: "todo",
+  },
+  antigravity: {
+    read_file: "read",
+    write_file: "write",
+    edit_file: "edit",
+    run_command: "shell",
+    search_web: "websearch",
+    invoke_subagent: "task",
   },
   opencode: {
     read: "read",
@@ -200,6 +208,13 @@ function readCall(tool: Tool): CanonicalCall | undefined {
       input: withTitleSubject(named, input, head === "Search" ? rest.replace(/^for /, "") : rest, tool.kind),
     };
   }
+  const byToolName = tool.name ? toolForName(tool.name) : undefined;
+  if (byToolName) {
+    return {
+      tool: disambiguate(byToolName, tool.kind),
+      input,
+    };
+  }
   // Gemini CLI's descriptions.
   let match: RegExpMatchArray | null;
   if ((match = title.match(GEMINI_FETCH))) return { tool: "fetch", input: { url: match[1], ...input } };
@@ -263,7 +278,7 @@ function inputOf(raw: Record<string, unknown> | undefined, tool: Tool): Canonica
   };
   const input: CanonicalInput = {};
   const path =
-    text("file_path", "filePath", "absolute_path", "notebook_path", "path", "dir_path") ??
+    text("file_path", "filePath", "absolute_path", "notebook_path", "path", "Path", "dir_path") ??
     tool.locations?.find((location) => location.path)?.path;
   if (path) input.path = path;
   const pattern = text("pattern", "regex");
