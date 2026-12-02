@@ -221,11 +221,6 @@ public final class IPhoneHostService {
     @ObservationIgnored var followingSiteDataHandoff: Task<Void, Never>?
     /// The user and team hostd runs for now (the toggle on); a name or email change does not restart it.
     @ObservationIgnored private var running: String?
-    /// Counts the starts ``reconcile()`` makes: a start lets the Mac sleep only while no newer one has
-    /// begun since. The account key alone cannot tell (off and on again, or A to B to A, gives the
-    /// same key back), so an older start that finishes late would end the hold a newer one set
-    /// (review of #36149).
-    @ObservationIgnored private var reconcileGeneration = 0
     /// Where this host holds off idle sleep while phones can reach it; tests record it instead.
     @ObservationIgnored var setKeepAwake: @MainActor (Bool) -> Void = { KeepAwakeService.shared.setIPhoneServing($0) }
     /// The last start stopped without serving (blocked socket, build space, Keychain wait): no hold until the next start.
@@ -664,10 +659,6 @@ public final class IPhoneHostService {
         running = key
         hostIdle = false
         updateKeepAwake()
-        // A reconcile that changes nothing (same key) leaves the generation alone, so an in-flight
-        // start for that key still releases the hold when its endpoint turns out blocked.
-        reconcileGeneration += 1
-        let generation = reconcileGeneration
         let previous = applying
         let dependencies = dependencies
         let supervisor = supervisor
@@ -703,9 +694,8 @@ public final class IPhoneHostService {
                 guard !Task.isCancelled, self?.running == key else { return }
                 logger.error("iPhone host not started: \(blocked.reason, privacy: .public)")
                 await supervisor.stop(phase: .unavailable(blocked.reason))
-                // Nothing to serve: the Mac may sleep (a later reconcile sets it again). Only while no
-                // newer reconcile ran: one that started meanwhile set the hold for its own start.
-                guard !Task.isCancelled, self?.running == key, self?.reconcileGeneration == generation else { return }
+                // Nothing to serve: the Mac may sleep (a later reconcile sets it again).
+                guard !Task.isCancelled, self?.running == key else { return }
                 self?.idleHost()
                 return
             } catch {
@@ -761,7 +751,7 @@ public final class IPhoneHostService {
                 let reason = refusal.localizedDescription
                 logger.fault("iPhone host not started: \(reason, privacy: .public)")
                 await supervisor.stop(phase: .unavailable(reason))
-                guard !Task.isCancelled, self?.running == key, self?.reconcileGeneration == generation else { return }
+                guard !Task.isCancelled, self?.running == key else { return }
                 self?.idleHost()
             } catch MobileHostMacIdentityError.keychainRefused(let status) {
                 // The Keychain holds this Mac's identity but refused the read (locked at login or wake):
@@ -770,9 +760,7 @@ public final class IPhoneHostService {
                 guard !Task.isCancelled, self?.running == key else { return }
                 logger.error("iPhone host waits for the Keychain (\(status, privacy: .public)) to read this Mac's identity")
                 await supervisor.stop(phase: .waiting(IPhoneHostStrings.keychainLocked))
-                // A newer reconcile (same key after off and on, or A to B to A) owns the state now:
-                // this stale start neither ends its hold nor clears its key for a retry of its own.
-                guard !Task.isCancelled, self?.running == key, self?.reconcileGeneration == generation else { return }
+                guard !Task.isCancelled, self?.running == key else { return }
                 // Nothing to serve while it waits: the Mac may sleep (the retry's reconcile sets it again).
                 self?.idleHost()
                 self?.running = nil
