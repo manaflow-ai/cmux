@@ -1857,7 +1857,7 @@ pub fn main() -> std::process::ExitCode {
     // The browser host and the app host are this binary under their own names
     // (links beside bin/cmux). They run before anything else here: the app
     // host sandboxes itself while it is the only thread, and neither takes
-    // the CLI's environment, stamps or test-owner setup.
+    // the CLI's environment or runs the daemon and test-owner setup.
     #[cfg(unix)]
     if let Some(code) = run_folded_host() {
         return code;
