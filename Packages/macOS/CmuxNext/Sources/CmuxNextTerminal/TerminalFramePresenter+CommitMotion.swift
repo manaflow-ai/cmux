@@ -5,18 +5,17 @@ extension TerminalFramePresenter {
     /// The view has its final size from the motion's first frame, and its grid goes to the program with that size
     /// (``TerminalSurfaceView/updateSurfaceSize(forceReport:justShown:drawingAhead:replacingAhead:)``), so the program
     /// repaints at the new grid while the pane moves.
+    ///
+    /// While it rides, a frame of its new size only (`GHOSTTY_HOST_FRAME_READY`) waits and the surface keeps its last
+    /// whole picture, until its program drew a whole picture at the new grid (`GHOSTTY_HOST_FRAME_READY_PROGRAM`) or the
+    /// motion ends; then the newest frame shows. A frame of the size only can be the screen the program erased to
+    /// repaint it at the new grid: a zoomed Claude Code (primary screen, `ESC [2J ESC [3J ESC [H` then its transcript)
+    /// showed its pane empty near the zoom's end (Aziz, 2026-12-01: "should keep terminal alive until the very end of
+    /// the transition"). Nothing tells that frame from a shell's reflow before the program answers, and the program's
+    /// erase can come after the size's frame showed, when nothing holds the frames after it, so every riding terminal
+    /// waits: a shell's reflow shows at the motion's end, as an unzoom's terminal shows its last frame to its end
+    /// (``PaneCommitMotionLastFrameGiving``).
     static func ridesCommitMotion(_ view: TerminalSurfaceView) -> Bool {
         (view.superview as? TerminalHostView)?.ridesCommitMotion == true
-    }
-
-    /// Whether a frame of `view`'s new size only (`GHOSTTY_HOST_FRAME_READY`) waits, and the surface keeps its last whole
-    /// picture, until its program drew a whole picture at the new grid (`GHOSTTY_HOST_FRAME_READY_PROGRAM`) or the
-    /// motion ends: the view rides its pane's move and shows a program-drawn screen (the alternate screen: vim, htop,
-    /// less, tmux, a full-screen agent). There a frame of the size only is the program's last picture clipped or padded,
-    /// or the screen it cleared for its repaint. A primary-screen terminal shows Ghostty's reflow at once: that is the
-    /// right picture in the first frame (T-KEYS 3), and a hold there only kept a shell's old lines narrow while its pane
-    /// grew (cmux15, 2026-12-02: 217 ms of a zoom).
-    static func holdsForCommitMotion(_ view: TerminalSurfaceView) -> Bool {
-        ridesCommitMotion(view) && view.lane?.showsAlternateScreen == true
     }
 }

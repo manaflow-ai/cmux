@@ -128,7 +128,7 @@ extension TerminalSurfaceView {
     /// RESIZE P0 12): a key resize's or a divider drag's grid goes to the program with the size asked of Ghostty
     /// (``followsKeyResize``, ``isFollowingResizeGesture``), so its frame waits for the program's, at most
     /// ``TerminalFramePresenter/resizeHoldTicks``. A split's, close's, zoom's or unzoom's size holds to its motion's end
-    /// instead (``TerminalFramePresenter/holdsForCommitMotion(_:)``).
+    /// instead (``TerminalFramePresenter/ridesCommitMotion(_:)``).
     ///
     /// Only a program-drawn screen waits (RESIZE P0 15, design item 1): a full-screen program (Ghostty's alternate
     /// screen: vim, htop, less, tmux, Claude Code) repaints its whole screen at a new grid, and until it does, Ghostty
