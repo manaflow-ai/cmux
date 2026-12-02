@@ -411,6 +411,10 @@
     "cmux-next.yml#release-compile-fast": "apple-app-build",
     "cmux-next.yml#swift-canary": "apple-app-build",
     "cmux-next.yml#swift-test": "apple-swift-tests",
+    "cmux-tui-artifacts.yml#compile-check-fleet": {
+      "class": "apple-app-build",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "cmux-tui-artifacts.yml#macos-cross-runtime-x86_64": {
       "class": "macos-runtime-tests",
       "placement_followup": "Kept in the maintainers' notes."
