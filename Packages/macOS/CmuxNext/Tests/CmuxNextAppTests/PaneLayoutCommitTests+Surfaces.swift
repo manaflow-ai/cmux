@@ -101,9 +101,11 @@ extension PaneLayoutCommitTests {
             if shownAt == nil, !old.isShown(by: Self.shown(screen)) { shownAt = tick }
         }
         let bound = ScreenContentView.commitBound
-        #expect(left.asks.count >= bound + 1, "set-up: the producer did not hear each change of the burst: \(left.asks.count)")
+        #expect(left.asks.count >= bound + 1,
+                "set-up: the producer did not hear each change of the burst: \(left.asks.count)")
         let shown = try #require(shownAt, "10 changes in a row kept the old layout on screen for 10 ticks")
-        #expect(shown <= bound + 1, "a burst of changes pushed the frame out to tick \(shown), past the \(bound) ticks of the bound and the tick that shows it")
+        #expect(shown <= bound + 1,
+                "a burst pushed the frame to tick \(shown), past the bound (\(bound) ticks) and the tick that shows it")
     }
 
     /// A pane that shows its ground for a late producer, whose producer then goes (its view hides): the next change
