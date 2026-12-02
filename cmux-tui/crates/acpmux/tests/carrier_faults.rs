@@ -653,7 +653,15 @@ struct Row {
     outage_must_run: bool,
     /// The ask that waited across the cut must reach A's client again after the reconnect.
     reshow_required: bool,
+    /// A short outage: the carrier is restored this long after the cut, whatever the link has
+    /// noticed by then. The link must be connected again inside `BLIP_BOUND` of the cut and never
+    /// read `reconnecting` (the app shows no Reconnecting under its 10 s bound).
+    blip: Option<Duration>,
 }
+
+/// The app's bound (webviews `HostError.tsx`, `ChatUnavailableState.tsx`): an outage healed inside
+/// it shows the person nothing.
+const BLIP_BOUND: Duration = Duration::from_secs(10);
 
 /// A row's times: the cut noticed, the link ready again after it left `connected`, and the
 /// whole outage from the cut.
@@ -696,8 +704,14 @@ async fn run(row: Row) -> Times {
     let cut_at = Instant::now();
     w.carrier.cut(row.cut);
     std::fs::write(&gate, b"go").unwrap();
-    let left = w.until_not("connected", DETECT_BOUND + STEP).await;
-    let left = left.unwrap_or_else(|| panic!("{}: the link never left connected", row.tag));
+    // A blip may heal before the link notices it at all: then it never leaves `connected`.
+    let left = match row.blip {
+        Some(blip) => w.until_not("connected", blip).await.unwrap_or_else(Instant::now),
+        None => w
+            .until_not("connected", DETECT_BOUND + STEP)
+            .await
+            .unwrap_or_else(|| panic!("{}: the link never left connected", row.tag)),
+    };
     let detect = left - cut_at;
 
     let mark = ca.len();
@@ -716,7 +730,9 @@ async fn run(row: Row) -> Times {
     // redials, as its name says. Lifted before acpmux's own deadline, a WireGuard tunnel's TCP
     // can retransmit and the link heal in place from `degraded`: then nothing redialed, and
     // whether it did was a race between the retransmit and the request probe (#56198).
-    if matches!(row.cut, Cut::BlackHole) && row.restore {
+    if let Some(blip) = row.blip {
+        tokio::time::sleep((cut_at + blip).saturating_duration_since(Instant::now())).await;
+    } else if matches!(row.cut, Cut::BlackHole) && row.restore {
         let deadline = Instant::now() + DETECT_BOUND + STEP;
         while down_reason(&w.a).is_none() {
             assert!(
@@ -862,11 +878,13 @@ async fn run(row: Row) -> Times {
     // A reset reads as `reconnecting` at once. A black hole first reads as `degraded` (a missed
     // ping), and the outage prompt redials at once (`Peer::want`), so its link can be ready again
     // before the silence budget runs out and never read as `reconnecting`.
-    assert!(
-        states.iter().any(|s| s == "reconnecting" || s == "degraded"),
-        "{}: never left connected: {states:?}",
-        row.tag
-    );
+    if row.blip.is_none() {
+        assert!(
+            states.iter().any(|s| s == "reconnecting" || s == "degraded"),
+            "{}: never left connected: {states:?}",
+            row.tag
+        );
+    }
     // From the drop (else from leaving `connected`) to ready again: the redial, without the
     // time the silence budget takes to find a black hole.
     let failover = back.saturating_duration_since(dropped.unwrap_or(left));
@@ -890,7 +908,19 @@ async fn run(row: Row) -> Times {
     );
     // A black hole ends on acpmux's own deadline: the link says `timeout`, or `pathChanged`
     // when it moved to another carrier.
-    if matches!(row.cut, Cut::BlackHole) {
+    if let Some(blip) = row.blip {
+        assert!(
+            back - cut_at <= BLIP_BOUND,
+            "{}: a {blip:?} blip took {:?} to heal, past the app's {BLIP_BOUND:?} bound",
+            row.tag,
+            back - cut_at
+        );
+        assert!(
+            !states.iter().any(|s| s == "reconnecting"),
+            "{}: a {blip:?} blip read reconnecting: {states:?}",
+            row.tag
+        );
+    } else if matches!(row.cut, Cut::BlackHole) {
         assert!(
             matches!(why.as_deref(), Some("timeout" | "pathChanged")),
             "{}: a black hole read downReason {why:?}",
@@ -913,6 +943,7 @@ async fn ws_reset_mid_turn_redials_and_replays_after_seq() {
         restore: true,
         outage_must_run: false,
         reshow_required: false,
+        blip: None,
     })
     .await;
 }
@@ -926,6 +957,7 @@ async fn ssh_reset_mid_turn_redials_and_replays_after_seq() {
         restore: true,
         outage_must_run: false,
         reshow_required: false,
+        blip: None,
     })
     .await;
 }
@@ -939,6 +971,7 @@ async fn ssh_black_hole_mid_turn_redials_and_replays_after_seq() {
         restore: true,
         outage_must_run: false,
         reshow_required: false,
+        blip: None,
     })
     .await;
 }
@@ -952,6 +985,25 @@ async fn wireguard_black_hole_mid_turn_redials_and_replays_after_seq() {
         restore: true,
         outage_must_run: false,
         reshow_required: false,
+        blip: None,
+    })
+    .await;
+}
+
+/// Lifecycle audit part 9 (offline and degraded): the network drops for 3 s in the middle of a
+/// turn, as a Wi-Fi hand-off or a sleeping router does. The person sees nothing: the link is
+/// connected again inside the app's 10 s bound without reading `reconnecting`, every chunk
+/// arrives once, and a prompt sent during the drop runs once or is refused by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_three_second_blip_heals_inside_the_ten_second_bound() {
+    run(Row {
+        tag: "ws-blip",
+        route: Route::Ws,
+        cut: Cut::BlackHole,
+        restore: true,
+        outage_must_run: false,
+        reshow_required: false,
+        blip: Some(Duration::from_secs(3)),
     })
     .await;
 }
@@ -976,6 +1028,7 @@ async fn wireguard_dies_mid_turn_and_the_link_moves_to_ssh() {
         restore: false,
         outage_must_run: false,
         reshow_required: false,
+        blip: None,
     })
     .await;
     assert_eq!(times.down_reason.as_deref(), Some("pathChanged"), "wg-to-ssh: downReason");
@@ -1027,6 +1080,7 @@ async fn a_prompt_sent_during_the_outage_is_held_and_runs_once() {
         restore: true,
         outage_must_run: true,
         reshow_required: false,
+        blip: None,
     })
     .await;
 }
@@ -1044,6 +1098,7 @@ async fn ssh_dies_mid_turn_and_the_link_moves_to_the_hub_stream() {
         restore: false,
         outage_must_run: false,
         reshow_required: false,
+        blip: None,
     })
     .await;
 }
@@ -1060,6 +1115,7 @@ async fn an_ask_waiting_across_the_cut_is_shown_again_after_the_reconnect() {
         restore: true,
         outage_must_run: false,
         reshow_required: true,
+        blip: None,
     })
     .await;
 }

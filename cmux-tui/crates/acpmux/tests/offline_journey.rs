@@ -9,6 +9,11 @@
 //! person or the app drives:
 //! - a daemon killed with SIGKILL in the middle of a turn: the next send starts a daemon of its
 //!   own, the chat is still there, and the send is delivered once.
+//! - a disk that fills while the chat is idle and a send arrives: the daemon stays up, the send
+//!   is either held or refused naming the full disk (never a bare error), and once space returns
+//!   the next send runs and the chat goes on. (The mid-turn fill, every word once, is
+//!   `rc_faults` `disk_full_mid_turn_loses_nothing`.)
+//! - a 3 s carrier blip: `carrier_faults` `a_three_second_blip_heals_inside_the_ten_second_bound`.
 #![cfg(unix)]
 
 #[path = "support/daemon_env.rs"]
@@ -47,6 +52,9 @@ fn cli(dir: &Path, args: &[&str]) -> Output {
         .args(args)
         .env("ACPMUX_HOME", dir)
         .env("ACPMUX_LOGIN_ENV", "0")
+        // The store's debug disk switch (`store/disk_fault.rs`): no file, a healthy disk. The
+        // daemon a CLI call starts inherits it.
+        .env("ACPMUX_TEST_DISK_FAULT_FILE", dir.join("disk-fault"))
         .current_dir(dir.join("p"))
         .output()
         .unwrap()
@@ -135,4 +143,66 @@ fn a_daemon_killed_mid_turn_comes_back_and_the_next_send_is_delivered_once() {
         "the send is in the chat once: {}",
         String::from_utf8_lossy(&tail.stdout)
     );
+}
+
+#[test]
+fn a_full_disk_holds_or_names_the_send_and_the_chat_goes_on_once_space_returns() {
+    let dir = scratch("df");
+    let _shutdown = Shutdown(&dir);
+
+    let made = cli(&dir, &["run", "-n", "lane", "warm up"]);
+    assert!(made.status.success(), "the chat: {}", text(&dir, &made));
+    let pid = daemon_pid(&dir);
+
+    fs::write(dir.join("disk-fault"), "enospc").unwrap();
+    let started = Instant::now();
+    let full = cli(&dir, &["send", "--no-wait", "--prompt-id", "while-full", "lane", "while full"]);
+    let answered = started.elapsed();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&full.stdout),
+        String::from_utf8_lossy(&full.stderr)
+    )
+    .to_lowercase();
+    eprintln!(
+        "offline_journey disk-full send: ok={} ms={} said={said:?}",
+        full.status.success(),
+        answered.as_millis()
+    );
+    assert!(
+        answered < Duration::from_secs(10),
+        "the send on a full disk took {answered:?} (the 10 s bound the app shows an error at)"
+    );
+    if !full.status.success() {
+        assert!(
+            said.contains("disk") || said.contains("space"),
+            "a send refused on a full disk must say the disk is full: {}",
+            text(&dir, &full)
+        );
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(alive(pid), "the daemon exited on a full disk: {}", text(&dir, &full));
+
+    fs::remove_file(dir.join("disk-fault")).unwrap();
+    let freed = Instant::now();
+    let after =
+        cli(&dir, &["send", "--no-wait", "--prompt-id", "after-space", "lane", "after space"]);
+    assert!(after.status.success(), "the send after space returned: {}", text(&dir, &after));
+    let waited = cli(&dir, &["wait", "lane", "--timeout", "30"]);
+    assert!(waited.status.success(), "the chat's turn: {}", text(&dir, &waited));
+    eprintln!("offline_journey disk-full recovered_ms={}", freed.elapsed().as_millis());
+    assert_eq!(daemon_pid(&dir), pid, "the same daemon served through the full disk");
+
+    let tail = cli(&dir, &["tail", "lane", "--last", "200"]);
+    let tail = String::from_utf8_lossy(&tail.stdout).into_owned();
+    assert_eq!(
+        tail.lines().filter(|l| l.contains("echo: after space")).count(),
+        1,
+        "the send after space returned ran once: {tail}"
+    );
+    let held = tail.lines().filter(|l| l.contains("echo: while full")).count();
+    assert!(held <= 1, "the send on the full disk ran {held} times: {tail}");
+    if full.status.success() {
+        assert_eq!(held, 1, "a send the full disk accepted must run once space returns: {tail}");
+    }
 }
