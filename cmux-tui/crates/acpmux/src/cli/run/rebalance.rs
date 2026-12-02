@@ -129,7 +129,7 @@ pub(super) async fn acpmux_json(args: &[&str], bound: Duration) -> Result<Value,
 }
 
 /// Runs `acpmux session move ARGS --json` (the one move path), bounded: its answer's JSON.
-async fn session_move(args: &[&str], bound: Duration) -> Result<Value, String> {
+pub(super) async fn session_move(args: &[&str], bound: Duration) -> Result<Value, String> {
     let mut all = vec!["session", "move"];
     all.extend_from_slice(args);
     all.push("--json");
@@ -181,7 +181,7 @@ async fn spill(registry: &Value, here: &str, own: bool, busy: &[String]) -> Valu
 /// stops them at `source`. What it did, with `error` when a wait was left running at the source:
 /// the chat moved either way (its receipt stays ok, so its undo works), and a wait left running
 /// still wakes it through its old host, so none is lost.
-async fn hand_off(client: &Client, dest: &str, source: &str, waits: &[Value]) -> Value {
+pub(super) async fn hand_off(client: &Client, dest: &str, source: &str, waits: &[Value]) -> Value {
     let v = crate::rearm::VERSION;
     let armed = client
         .request(method::MUX_BG_REARM, json!({"version": v, "sessionId": dest, "waits": waits}))

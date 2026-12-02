@@ -51,7 +51,7 @@ final class WindowManager {
     private(set) lazy var sessionRegistrar = SessionRegistrar(machines: services.machines)
     /// New workspaces windows asked for before the daemon reported them (`WorkspaceClaims`).
     var claims = WorkspaceClaims()
-    /// Spaces off (#48355): a workspace moved into a window on another space, selected there once its pin shows it while the
+    /// Switcher hidden (#48355): a workspace moved into a window on another space, selected there once its pin shows it while the
     /// window still shows what it showed at the move (`since`) or that workspace: a pick made since wins.
     var pinSelections: [String: (window: String, since: String?)] = [:]
     /// Windows to open behind (automation, Option).
@@ -136,6 +136,8 @@ final class WindowManager {
     /// Incognito windows waiting for the ephemeral workspace created for
     /// them (`WindowManager+Ephemeral`).
     var pendingEphemeralWindows: [String] = []
+    /// Agent sessions' own incognito profiles and background workspaces (`WindowManager+Incognito`).
+    lazy var agentIncognito = AgentIncognitoSessions(offTheRecord: services.browserStores.offTheRecord) { [weak self] in await self?.closeAgentWorkspace($0) }
     /// Incognito window of each tab it lists (`rememberIncognitoTabs`).
     var incognitoTabHomes: [String: String] = [:]
     /// Clears what the incognito session kept in memory (omnibar history).

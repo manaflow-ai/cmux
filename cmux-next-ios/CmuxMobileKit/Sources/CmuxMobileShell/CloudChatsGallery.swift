@@ -14,8 +14,8 @@ private let theme = CmuxMobileTheme.standard
 /// - `slow`: 300 chats: a page more is read slowly, so the end spins until `lab.deliver` answers
 ///   the read (as acpmux's page lands);
 /// - `end`: 150 chats; `empty`: none;
-/// - `connecting`: the machine never answers (nothing is drawn); `connectfail`: the connect failed
-///   (it connects again on its own, then as `fast`);
+/// - `connecting`: the machine never answers ("Connecting to … through …"); `connectfail`: the connect failed
+///   (Retry connects again, then as `fast`);
 /// - `olderfail`: 300 chats, and the first read of a page more fails (the end's Try Again reads it);
 /// - `live`: 300 chats; `lab.bump` updates a chat near the top (the 6th, then the 7th…), which
 ///   moves to the top, as a chat that just ran does.
@@ -25,8 +25,8 @@ struct CloudChatsGallery: View {
     let clean: Bool
     @State private var hub: CloudChatsGalleryHub
     @State private var shown = CloudChatList.pageSize
-    /// The connect is made again on its own, as the screen's (a slower first retry, so a test sees the failure).
-    @State private var autoRetry = AutoRetry(backoff: AutoRetryBackoff(first: .seconds(4), cap: .seconds(4)))
+    /// When the connect began, for the connecting page's elapsed line.
+    @State private var connectStart = Date()
     @State private var hud = PagedLabHUD()
     @State private var probe = PagedListProbe()
     @State private var hitchLog = CloudChatsHitchLog()
@@ -44,16 +44,16 @@ struct CloudChatsGallery: View {
             Group {
                 switch hub.state {
                 case .connecting:
-                    CloudChatsConnecting()
+                    CloudChatsConnecting(machine: "Build Box", mac: "Studio Mac", since: connectStart)
                 case .failed:
-                    CloudChatsConnectFailed(cause: "Studio Mac didn't reach Build Box. Check that the Mac is awake and online.",
-                                            autoRetry: autoRetry)
+                    CloudChatsConnectFailed(cause: "Studio Mac didn't reach Build Box. Check that the Mac is awake and online.") {
+                        Task { await hub.connect() }
+                    }
                 case .ready:
                     CloudMachineChatsList(state: state, shown: $shown, select: { _ in },
                                           retry: { Task { await hub.read(shown: shown, again: true) } }, probe: probe)
                 }
             }
-            .autoRetry(autoRetry, failing: hub.state == .failed) { await hub.connect() }
             // A page more is read when the list asks for it, as the screen reads acpmux's.
             .task(id: shown) { await hub.read(shown: shown) }
             .background(theme.colors.bg.color.ignoresSafeArea())

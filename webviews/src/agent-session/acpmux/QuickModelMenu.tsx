@@ -1189,7 +1189,7 @@ export function QuickModelMenu({
                       {family.starred ? (
                         <StarIcon />
                       ) : symbolOf({ mark: entry.mark ?? family.mark }) ? (
-                        <AgentMark agent={entry.mark ?? family.mark} size={16} tint={placement === "symbols"} />
+                        <AgentMark agent={entry.mark ?? family.mark} size={16} />
                       ) : placement === "symbols" ? (
                         <span className="acpmux-quick-rail-initial" aria-hidden="true">
                           {initialOf(name)}

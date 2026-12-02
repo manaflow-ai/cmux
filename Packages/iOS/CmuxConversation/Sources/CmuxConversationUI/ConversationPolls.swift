@@ -414,7 +414,7 @@ extension ConversationViewController {
         guard pollLayout.cardFrame.contains(shifted) else { return false }
         guard pollModel.interactive,
               let optionID = cell.pollCard.optionID(at: cell.pollCard.convert(shifted, from: cell.shiftable)) else { return true }
-        ConversationHaptics.selectionChanged()
+        UISelectionFeedbackGenerator().selectionChanged()
         store.togglePollVote(messageID: model.message.id, optionID: optionID)
         return true
     }
@@ -462,7 +462,6 @@ extension ConversationViewController {
         alert.addAction(UIAlertAction(title: String(localized: "conversation.retry.cancel", defaultValue: "Cancel", bundle: .module), style: .cancel) { [weak self] _ in
             self?.store.dismissPollVoteFailure(messageID: messageID)
         })
-        // retry-prompt-ok: re-sends the person's vote
         alert.addAction(UIAlertAction(title: String(localized: "conversation.retry.tryAgain", defaultValue: "Try Again", bundle: .module), style: .default) { [weak self] _ in
             self?.store.retryPollVote(messageID: messageID)
         })
