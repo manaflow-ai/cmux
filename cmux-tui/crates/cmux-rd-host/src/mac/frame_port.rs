@@ -58,7 +58,10 @@ const MACH_SEND_INVALID_DEST: i32 = 0x1000_0003;
 const MACH_SEND_TIMED_OUT: i32 = 0x1000_0004;
 /// The send failures that destroyed some or all of the message, its rights included (mach_msg(2):
 /// INVALID_MEMORY, INVALID_RIGHT, INVALID_TYPE, MSG_TOO_SMALL); every other failure left them
-/// with the sender, by doing nothing or by a pseudo-receive.
+/// with the sender, by doing nothing or by a pseudo-receive. Current XNU returns MSG_TOO_SMALL
+/// before it copies anything in (the rights stay here); it is kept on this list because a leak is
+/// the safe side of that doubt (a free here would be a double free if the kernel took them), and a
+/// message of this fixed size never gets it.
 const MACH_SEND_DESTROYED: [i32; 4] = [0x1000_000c, 0x1000_000a, 0x1000_000f, 0x1000_0008];
 /// `BOOTSTRAP_MAX_NAME_LEN`.
 const MAX_NAME: usize = 128;
