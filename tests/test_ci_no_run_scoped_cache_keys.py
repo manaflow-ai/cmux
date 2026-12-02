@@ -310,7 +310,7 @@ class NoPerRefCacheSaves(unittest.TestCase):
 # cmux-tui/Cargo.lock changed 24 times in the 24 h to 2026-11-28 02:30Z, and each change saved another 1.75 GB
 # headless-debug entry into the 10 GB GitHub cache, evicting pull requests' web-bundle entries within ~25 min.
 # The two iOS ones get theirs in #55162; cloud-journey-prod runs main's copy on its schedule and needs a main twin PR. Drop the entries once they land.
-LOCK_KEY_PENDING = {"first-user-journey-ios.yml", "ios-reliability-matrix.yml", "cloud-journey-prod.yml"}
+LOCK_KEY_PENDING = {"first-user-journey-ios.yml", "ios-reliability-matrix.yml"}
 
 
 def rust_cache_keys_without_lockfile() -> list[str]:
