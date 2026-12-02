@@ -247,6 +247,7 @@ extension CEFRuntime {
         windowRequests.linkClicks.forget(opener: browser)
         drawOnInput.closed(browser: browser)
         if let tab = tabsByBrowser.removeValue(forKey: browser) {
+            tab.host.lifecycleTrace.record(tab.id, "chromium-before-close")
             // Read before the close: a closed tab's state is not this page's any more.
             let cmuxPage = CEFPageRendererGC.isCmuxPage(tab.state.url)
             tab.browserDidClose(closesTab: shutdownSequence == nil)
@@ -270,6 +271,8 @@ extension CEFRuntime {
     }
 
     private func forkTabEvent(_ kind: CEFForkTabEvent, browser: Int32, window: Int32, value: Int) {
+        // The journal's order of a close: Chromium's tab strip (removed, activated) against BEFORE_CLOSE.
+        if kind == .removed || kind == .activated, let tab = tabsByBrowser[browser] { tab.host.lifecycleTrace.record(tab.id, "chromium-tab-\(kind)") }
         switch kind {
         case .extensionActionsChanged, .inserted, .removed:
             if kind == .inserted { orphans.placeUnplaced(browser: browser, window: window) }
