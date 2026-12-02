@@ -5,7 +5,7 @@ The job reuses a green compile of the same merged tree or selected inputs. Both 
 base-to-merge change. The base determines which targets get checked and which lint spans belong to the PR,
 so the same merged source can have different verdicts if its base assigns those lines differently.
 
-This key is narrower and still exact: the job compiles the packages `.github/scripts/cmux-tui-clippy-changed.py`
+The selected-input key covers the packages `.github/scripts/cmux-tui-clippy-changed.py`
 selects (`--selected-out`: the changed workspace members and every member that depends on one), and what a
 `cargo clippy --all-targets -p` of those reads is each selected crate's directory, the crates it reaches by path
 dependency and the files its sources name (scripts/ci/cargo_test_verdict.py tested_crate_inputs, the reader
@@ -95,7 +95,7 @@ def change_id(repo: Path, base: str, rev: str) -> str:
     # The raw diff carries paths, modes, and both blobs. This identifies the changed lines without reading
     # patch bodies or hashing unrelated paths from the base tree.
     changed = git_bytes(repo, "diff-tree", "--no-commit-id", "-r", "--raw", "-z", "--no-renames", "--no-abbrev",
-                        base, rev, "--")
+                        "--no-relative", "--ignore-submodules=none", base, rev, "--")
     return hashlib.sha256(changed).hexdigest()
 
 
