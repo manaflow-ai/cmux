@@ -33,13 +33,13 @@ struct MembershipLookupCostTests {
         let daemons = services.machines.daemons
         let before = daemons.map(\.store.workspaceListReads)
         #if DEBUG
-        let lookupsBefore = services.machines.workspaceLookupCount
+        let lookupsBefore = daemons.map(\.store.workspaceLookupCount)
         #endif
         services.windows.reconcileMembership()
         let reads = zip(daemons, before).map { $0.store.workspaceListReads - $1 }
         #if DEBUG
-        let lookups = services.machines.workspaceLookupCount - lookupsBefore
-        print("membership-lookups machines=\(machines) per_machine=\(perMachine) registry_lookups=\(lookups)")
+        let lookups = zip(daemons, lookupsBefore).map { $0.store.workspaceLookupCount - $1 }.reduce(0, +)
+        print("membership-lookups machines=\(machines) per_machine=\(perMachine) store_lookups=\(lookups)")
         #expect(lookups <= 20, "one membership pass made \(lookups) cross-machine lookups for \(machines * perMachine) workspaces")
         #endif
         print("membership-lookups machines=\(machines) per_machine=\(perMachine) list_reads_local=\(reads[0]) list_reads_max=\(reads.max() ?? 0) list_reads_total=\(reads.reduce(0, +))")
