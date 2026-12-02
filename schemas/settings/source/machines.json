@@ -788,6 +788,50 @@
           }
         },
         {
+          "key": "cloud.backend",
+          "name": "backend",
+          "note": "Which Cloud a new Cloud chat starts on: `v1` (the default: cloud.startChat, as always) or `v2` (experimental: the TypeScript Cloud in cloud-ts/, through its bridge harness). The agent daemon reads it: with `v2` it offers the `cloud-v2` bridge as a built-in harness (cmux-tui acpmux config/discover.rs `add_cloud_v2`), and the chat page starts a Cloud pick on that harness when the catalog lists it (webviews acpmux cloudV2.ts). `CMUX_CLOUD_V2=1` or `0` in the daemon's environment overrides it; `CMUX_CLOUD_V2_URL` and `CMUX_CLOUD_V2_TOKEN` name the control plane and a token (with none, the bridge signs in as the cmux account). With `v1` nothing of v2 runs.",
+          "title": {
+            "key": "settings.cloud.backend",
+            "text": "Cloud Backend"
+          },
+          "help": {
+            "key": "settings.cloud.backend.help",
+            "text": "Which Cloud new Cloud chats start on. Cloud v2 is experimental."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "v1",
+              "title": {
+                "key": null,
+                "text": "Cloud"
+              },
+              "note": "The Cloud every chat uses today."
+            },
+            {
+              "value": "v2",
+              "title": {
+                "key": "settings.choice.cloudBackendV2",
+                "text": "Cloud v2 (Experimental)"
+              },
+              "note": "The TypeScript Cloud (cloud-ts/), through the cloud-v2 bridge harness."
+            }
+          ],
+          "default": "v1",
+          "keywords": [
+            "cloud",
+            "backend",
+            "v2",
+            "experimental",
+            "bridge",
+            "control plane"
+          ],
+          "swift_enum": {
+            "name": "CloudBackend"
+          }
+        },
+        {
           "key": "cloud.agentsStartWithoutAsking",
           "title": {
             "key": "settings.cloud.agentsStartWithoutAsking",

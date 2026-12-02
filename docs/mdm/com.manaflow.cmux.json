@@ -4168,6 +4168,16 @@
       "title" : "Auto Places Chats in Cloud",
       "type" : "boolean"
     },
+    "cloud.backend" : {
+      "default" : "v1",
+      "description" : "Which Cloud new Cloud chats start on. Cloud v2 is experimental.",
+      "enum" : [
+        "v1",
+        "v2"
+      ],
+      "title" : "Cloud Backend",
+      "type" : "string"
+    },
     "cloud.defaultImage" : {
       "default" : "auto",
       "description" : "The Cloud environment new Cloud chats start from. Auto picks one from the chat's repository. Any other environment gives each new chat its own machine.",
