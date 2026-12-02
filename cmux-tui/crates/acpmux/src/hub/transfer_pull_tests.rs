@@ -17,6 +17,7 @@ async fn move_listing_receipts_keep_the_wait_when_the_heartbeat_times_out() {
     assert!(hub.list_on_mesh_after(id));
     let deferred = hub.transfer_pull_listed(&json!({"listed": id})).await.unwrap();
     assert_eq!(deferred["listed"], false);
+    assert_eq!(deferred["listingAcknowledged"], false);
     assert!(u128::from(deferred["listedMs"].as_u64().unwrap()) >= MOVED_LISTED_WAIT.as_millis());
 }
 

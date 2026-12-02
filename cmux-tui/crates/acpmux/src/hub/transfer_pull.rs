@@ -116,14 +116,19 @@ async fn wait_for_listing(mut wait: ListingReceiver) -> Option<MeshListing> {
 
 /// The target's side of a pre-copied move that answered `listPending` over its circuit: once
 /// the heartbeat [`Hub::list_on_mesh_after`] started is acknowledged or times out, send
-/// `listed {transferId, listed, listedMs}` on that circuit, so the
+/// the listing outcome on that circuit, so the
 /// source's `listed` ask is answered without the hub's legs. A source before it refuses the
 /// method; its ask goes over the hub as before.
 pub(super) async fn tell_listed(pages: &mut dyn PageSource, transfer_id: &str) {
     let wait = pending_listings().get(transfer_id).cloned();
     let Some(wait) = wait else { return };
     let Some(listing) = wait_for_listing(wait).await else { return };
-    let told = json!({"transferId": transfer_id, "listed": listing.listed, "listedMs": listing.elapsed_ms});
+    let told = json!({
+        "transferId": transfer_id,
+        "listed": listing.listed,
+        "listingAcknowledged": listing.listed,
+        "listedMs": listing.elapsed_ms,
+    });
     if let Err(e) = pages.call("listed", told).await {
         tracing::debug!(transfer_id, "a listing told over its circuit: {}", e.message);
     }
@@ -591,7 +596,7 @@ impl Hub {
             json!({"dialMs": dial_ms, "pages": page_count, "pageBytes": page_bytes,
                    "pageReads": page_reads, "inlinePages": inline_pages,
                    "pagesMs": pages_ms, "finishMs": finish_ms, "via": via,
-                   "listed": listing.map(|outcome| outcome.listed),
+                   "listingAcknowledged": listing.map(|outcome| outcome.listed),
                    "listedMs": listing.map(|outcome| outcome.elapsed_ms),
                    "guardMs": guard_ms, "folderMs": folder_ms, "envMs": env_ms,
                    "receiveMs": receive_ms,
@@ -628,15 +633,18 @@ impl Hub {
 
     /// Op `move` with `{listed: TRANSFER_ID}`: waits (at most [`MOVED_LISTED_WAIT`]) for the
     /// heartbeat [`Self::list_on_mesh_after`] started for that move, and answers
-    /// `{listed, listedMs}`, with elapsed time on success or timeout.
+    /// Returns the acknowledgement and elapsed time on success or timeout.
     pub(super) async fn transfer_pull_listed(&self, body: &Value) -> Result<Value, RpcError> {
         let id = body.get("listed").and_then(Value::as_str).unwrap_or("");
         let wait = pending_listings().get(id).cloned();
         let Some(wait) = wait else { return Ok(json!({"listed": Value::Null})) };
         let listing = wait_for_listing(wait).await;
         pending_listings().remove(id);
-        Ok(json!({"listed": listing.map(|outcome| outcome.listed),
-                  "listedMs": listing.map(|outcome| outcome.elapsed_ms)}))
+        Ok(json!({
+            "listed": listing.map(|outcome| outcome.listed),
+            "listingAcknowledged": listing.map(|outcome| outcome.listed),
+            "listedMs": listing.map(|outcome| outcome.elapsed_ms),
+        }))
     }
 
     /// The source's ask, after its commit, for the listing of the chat move `transfer_id` landed

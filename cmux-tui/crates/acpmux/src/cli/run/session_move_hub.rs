@@ -408,7 +408,7 @@ async fn steps(
         if let Some(out) = timings.as_object_mut() {
             out.insert("listedAfterMs".into(), json!(elapsed_ms(timing.started)));
             if let Ok(listed) = listed {
-                for key in ["listed", "listedMs"] {
+                for key in ["listingAcknowledged", "listedMs"] {
                     if let Some(value) = listed.get(key) {
                         out.insert(key.into(), value.clone());
                     }
@@ -545,7 +545,7 @@ impl Timing {
                 "pagesMs",
                 "finishMs",
                 "finishSteps",
-                "listed",
+                "listingAcknowledged",
                 "listedMs",
                 "guardMs",
                 "folderMs",
