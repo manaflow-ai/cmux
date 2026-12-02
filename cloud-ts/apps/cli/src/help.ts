@@ -13,13 +13,17 @@ QUICK START
 
 CHATS (cloud-ts chat --help)
   start-chat    Start an agent chat on a machine and send its first prompt (--wait, --timings)
-  chat send     Send the next prompt
-  chat state    The newest turn: starting, ready, running, permission_waiting, ended, failed
+  chat send     Send the next prompt (queued behind a running turn; --steer puts it into the turn)
+  chat state    The newest turn: starting, ready, running, permission_waiting, question_waiting, ended, failed
   chat wait     Wait for the turn to end and print the reply
   chat read     The transcript
   chat last     The newest reply
   chat interrupt  Stop the running turn
   chat permission Answer a permission card
+  chat answer   Answer a question the agent asked
+  chat config   Change the model, effort or mode mid-chat
+  chat unqueue  Drop a prompt that still waits behind the running turn
+  harness ls    The harnesses and what each offers: models, efforts, modes (--probe HARNESS asks a machine)
   chat cd       Move a chat into a repository on its machine
   chat ls       List chats
 
@@ -68,7 +72,7 @@ EVERYWHERE
   A chat is named by its thread id, or left out (or \`last\`) for the last one started or sent to.
 
 EXIT CODES
-  0 ok   1 refused, or the turn failed   2 bad arguments, or the agent waits on a permission
+  0 ok   1 refused, or the turn failed   2 bad arguments, or the agent waits on a permission or a question
   3 --timeout passed   4 not signed in   5 no such machine or chat
   6 not available on this server   7 the server did not answer
   \`machine exec\` and \`machine shell\` exit with the command's own code.
@@ -87,6 +91,11 @@ const CHAT = `usage: cloud-ts start-chat [--prompt TEXT | TEXT | -- TEXT] [--age
        cloud-ts chat last [THREAD|last] [--json]
        cloud-ts chat interrupt [THREAD|last] [--json]
        cloud-ts chat permission [THREAD|last] REQUEST_ID OPTION_ID [--json]
+       cloud-ts chat answer [THREAD|last] REQUEST_ID [--content JSON | --decline | --cancel] [--json]
+       cloud-ts chat send [THREAD|last] TEXT [--steer] [--wait] [--json]
+       cloud-ts chat config [THREAD|last] [--model MODEL] [--effort EFFORT] [--mode MODE] [--set ID=VALUE] [--json]
+       cloud-ts chat unqueue [THREAD|last] PROMPT_ID [--json]
+       cloud-ts harness ls [--machine NAME|ID] [--probe HARNESS] [--json]
        cloud-ts chat cd [THREAD|last] REPO [--ref REF] [--prompt TEXT] [--update] [--json]
        cloud-ts chat ls [--limit N] [--json]
 

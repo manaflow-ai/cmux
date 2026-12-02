@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
-import type { CreateThreadRequest, Ext, FromControl, MachineInfo, ThreadInfo, ToControl } from "@cloud-ts/protocol";
-import { addPending, apply, applyAll, emptyTranscript, type Item, markAnswered, revive, type Transcript } from "./transcript.ts";
+import type { CreateThreadRequest, Ext, FromControl, MachineInfo, QueuedPrompt, ThreadInfo, ToControl } from "@cloud-ts/protocol";
+import { addPending, apply, applyAll, emptyTranscript, type Item, markAnswered, markQuestion, revive, type Transcript } from "./transcript.ts";
 
 // The app's live state: one socket for the thread list, the machine list and the open thread's
 // stream (terminals have their own socket: terminal.tsx). Lists and each thread's transcript have separate subscribers, so a
@@ -10,7 +10,11 @@ import { addPending, apply, applyAll, emptyTranscript, type Item, markAnswered, 
 // - lists and recent transcripts are kept in this browser, so a reload paints them before the
 //   socket is open, then `sub` with `since` fetches only what is new;
 // - a new thread exists locally before the server answers (`createThread` returns at once);
-// - a message sent while the agent works is queued here and sent when the turn ends.
+// - a message typed before the thread's agent exists is held here and sent the moment it does.
+//
+// The queue is the server's: a prompt sent while a turn runs goes straight out, the machine
+// queues it and reports the list in `queue` events; `unqueue` drops one, and a prompt with
+// `steer` goes into the running turn instead.
 
 export type Lists = {
   threads: Record<string, ThreadInfo>;
@@ -32,7 +36,8 @@ export type ThreadView = {
   /** Painted from this browser's copy before the snapshot arrived. */
   fromCache: boolean;
   loadMs?: number;
-  queue: string[];
+  /** The server's queue (the latest `queue` event), then what this browser still holds (`held`). */
+  queue: (QueuedPrompt & { held?: boolean })[];
 };
 
 export type Transport = {
@@ -60,7 +65,8 @@ export class Store {
   private views = new Map<string, ThreadView>();
   private meta = new Map<string, { loaded: boolean; fromCache: boolean; loadMs?: number; subAt?: number; open: number }>();
   private threadListeners = new Map<string, Set<() => void>>();
-  private queues = new Map<string, string[]>();
+  private held = new Map<string, QueuedPrompt[]>(); // typed before the thread could take a prompt
+  private heldN = 0;
   private awaiting = new Set<string>(); // a prompt was sent and its turn has not begun
   private extListeners = new Map<string, Set<(m: Ext) => void>>();
   private dirty = new Set<string>();
@@ -127,7 +133,7 @@ export class Store {
     this.setLists({ threads: { ...this.lists.threads, [t.id]: t } });
     if (t.status === "working" || t.status === "error") this.awaiting.delete(t.id);
     if (prev?.status !== t.status || this.meta.has(t.id)) this.touch(t.id);
-    this.flushQueue(t.id);
+    this.flushHeld(t.id);
   }
 
   /** The server id of a thread made in this session, or the id itself. */
@@ -167,7 +173,6 @@ export class Store {
         if (k === "turn_end" || k === "error") {
           this.awaiting.delete(m.threadId);
           this.persist(m.threadId);
-          this.flushQueue(m.threadId);
         }
         return;
       }
@@ -229,17 +234,18 @@ export class Store {
     if (v) return v;
     const t = this.transcripts.get(id);
     const meta = this.meta.get(id);
-    const queue = this.queues.get(id);
-    if (!t && !meta && !queue) return EMPTY_VIEW;
+    const held = this.held.get(id);
+    if (!t && !meta && !held) return EMPTY_VIEW;
     const status = this.lists.threads[id]?.status;
     v = {
-      items: t ? t.items.slice() : [],
+      // A prompt waiting in the queue is in the queue strip, not in the timeline.
+      items: t ? t.items.filter((i) => !(i.k === "user" && i.q)) : [],
       working: !!t?.working || status === "working" || this.awaiting.has(id),
       busy: this.busy(id),
       loaded: !!meta?.loaded,
       fromCache: !!meta?.fromCache,
       loadMs: meta?.loadMs,
-      queue: queue ? queue.slice() : [],
+      queue: [...(t?.queue ?? []), ...(held ?? []).map((h) => ({ ...h, held: true }))],
     };
     this.views.set(id, v);
     return v;
@@ -288,50 +294,67 @@ export class Store {
     return starting || th?.status === "working" || !!t?.working || this.awaiting.has(id) || isLocal(id);
   }
 
-  /** Sends now, or queues when a turn is running. Returns "queued" or "sent". */
-  prompt(threadId: string, text: string): "queued" | "sent" {
+  /**
+   * The server can take a prompt for this thread: it has an id there, a machine, and its agent
+   * session exists (a prompt that arrives before the session does is refused or lost).
+   */
+  private sendable(id: string): boolean {
+    if (isLocal(id)) return false;
+    const th = this.lists.threads[id];
+    if (!th) return true;
+    return !!th.machineId && !(th.status === "starting" && th.marks.session_ready === undefined);
+  }
+
+  /**
+   * Sends the prompt. While a turn runs the server queues it (or, with `steer`, puts it into
+   * the running turn). Returns "held" when the thread cannot take it yet: it goes out by
+   * itself once it can.
+   */
+  prompt(threadId: string, text: string, steer = false): "held" | "sent" {
     const id = this.resolve(threadId);
-    if (this.busy(id)) {
-      this.queues.set(id, [...(this.queues.get(id) ?? []), text]);
+    if (!this.sendable(id)) {
+      this.held.set(id, [...(this.held.get(id) ?? []), { id: `held_${++this.heldN}`, text }]);
       this.touch(id);
-      return "queued";
+      return "held";
     }
-    this.sendPrompt(id, text);
+    this.sendPrompt(id, text, steer);
     return "sent";
   }
 
-  private sendPrompt(id: string, text: string) {
+  private sendPrompt(id: string, text: string, steer = false) {
     addPending(this.transcript(id), text);
     this.awaiting.add(id);
     this.touch(id);
-    this.transport.send({ op: "prompt", threadId: id, text });
+    this.transport.send({ op: "prompt", threadId: id, text, ...(steer ? { steer: true } : {}) });
   }
 
-  /** Stops the running turn and sends this next, ahead of anything queued. */
+  /**
+   * Sends this into the running turn. A harness that cannot take a prompt mid-turn has its
+   * turn stopped by the machine and runs this next, ahead of the queue.
+   */
   steer(threadId: string, text: string) {
-    const id = this.resolve(threadId);
-    this.queues.set(id, [text, ...(this.queues.get(id) ?? [])]);
-    this.touch(id);
-    if (this.busy(id)) this.transport.send({ op: "cancel", threadId: id });
-    else this.flushQueue(id);
+    return this.prompt(threadId, text, true);
   }
 
-  unqueue(threadId: string, index: number): string | undefined {
+  /** Drops a queued prompt: the server's by its prompt id, or one still held here. */
+  unqueue(threadId: string, promptId: string) {
     const id = this.resolve(threadId);
-    const q = [...(this.queues.get(id) ?? [])];
-    const [text] = q.splice(index, 1);
-    this.queues.set(id, q);
-    this.touch(id);
-    return text;
+    const held = this.held.get(id);
+    if (held?.some((h) => h.id === promptId)) {
+      this.held.set(
+        id,
+        held.filter((h) => h.id !== promptId),
+      );
+      return this.touch(id);
+    }
+    this.transport.send({ op: "unqueue", threadId: id, promptId });
   }
 
-  private flushQueue(id: string) {
-    const q = this.queues.get(id);
-    if (!q?.length || this.busy(id)) return;
-    if (this.lists.threads[id]?.status === "error" && !this.lists.threads[id]?.machineId) return; // nothing to send to
-    const [next, ...rest] = q;
-    this.queues.set(id, rest);
-    this.sendPrompt(id, next!);
+  private flushHeld(id: string) {
+    const held = this.held.get(id);
+    if (!held?.length || !this.sendable(id)) return;
+    this.held.delete(id);
+    for (const h of held) this.sendPrompt(id, h.text);
   }
 
   cancel(threadId: string) {
@@ -343,6 +366,19 @@ export class Store {
     markAnswered(this.transcript(id), requestId, optionId);
     this.touch(id);
     this.transport.send({ op: "permission", threadId: id, requestId, optionId });
+  }
+
+  /** Answers an ask-user question: `content` is the form's values by field key, for "accept". */
+  answerQuestion(threadId: string, requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>) {
+    const id = this.resolve(threadId);
+    markQuestion(this.transcript(id), requestId, action, content);
+    this.touch(id);
+    this.transport.send({ op: "answer", threadId: id, requestId, action, ...(action === "accept" ? { content: content ?? {} } : {}) });
+  }
+
+  /** Changes the thread's model, effort or mode; the server answers with a `thread` update (and an `error` event when the harness refuses). */
+  configure(threadId: string, patch: { model?: string; effort?: string; mode?: string }) {
+    this.transport.send({ op: "config", threadId: this.resolve(threadId), ...patch });
   }
 
   /**
@@ -381,12 +417,13 @@ export class Store {
         if (t && !this.transcripts.has(real.id)) this.transcripts.set(real.id, t);
         else if (t && req.prompt && !this.transcripts.get(real.id)!.items.length) addPending(this.transcript(real.id), req.prompt);
         this.transcripts.delete(id);
-        const q = this.queues.get(id);
-        if (q) this.queues.set(real.id, q);
-        this.queues.delete(id);
+        const held = this.held.get(id);
+        if (held) this.held.set(real.id, held);
+        this.held.delete(id);
         this.setLists({ threads, aliases: { ...this.lists.aliases, [id]: real.id } });
         this.touch(id);
         this.touch(real.id);
+        this.flushHeld(real.id);
       },
       (e: Error) => {
         const t = this.transcript(id);

@@ -1,4 +1,4 @@
-import { type Ops, toOpError } from "./ops.ts";
+import { AGENTS, type Ops, toOpError } from "./ops.ts";
 
 // cloud-ts as an MCP server: the tool catalog and a transport-neutral JSON-RPC handler.
 // `cloud-ts mcp` (apps/cli) serves it over stdio; the control plane's `mcp` feature serves it
@@ -368,10 +368,10 @@ export const MCP_TOOLS: readonly McpTool[] = [
       "(where the start's time went, in ms). With wait: true it also answers state and the agent's reply.",
     inputSchema: obj({
       prompt: str("The first prompt. Without it the chat starts and nothing is sent."),
-      agent: str("The harness. Default claude.", { enum: ["claude", "codex", "echo"] }),
+      agent: str("The harness. Default claude. harness_list names the ones a machine can run.", { enum: [...AGENTS] }),
       model: str("The model the agent starts on, for example claude-haiku-5-5. Default: the harness's own."),
-      effort: str("Thinking effort.", { enum: ["low", "medium", "high", "xhigh", "max"] }),
-      mode: str("The permission mode the agent starts in.", { enum: ["default", "acceptEdits", "plan", "bypassPermissions"] }),
+      effort: str("Thinking effort: low, medium, high, xhigh, max, or another id the harness offers (harness_list)."),
+      mode: str("The permission mode the agent starts in: default, acceptEdits, plan, bypassPermissions, or the harness's own mode id."),
       machine: str("Start on this existing machine (id or name). A paused one is resumed."),
       machine_name: str("Start on the machine with this name, making it when none has it."),
       size: sizeProp,
@@ -390,9 +390,17 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: "chat_send",
-    description: "Send the next prompt to a chat. With wait: true, answers the reply once the turn ends.",
+    description:
+      "Send the next prompt to a chat. While a turn runs the prompt waits in the chat's queue (chat_state lists it as queued), " +
+      "or with steer: true goes into the running turn. With wait: true, answers the reply once the turn ends.",
     inputSchema: obj(
-      { thread, text: str("The prompt."), wait: bool("Wait for the turn to end and answer the reply. Default false."), timeout_s: timeout },
+      {
+        thread,
+        text: str("The prompt."),
+        steer: bool("Put the prompt into the running turn instead of queueing it. Default false."),
+        wait: bool("Wait for the turn to end and answer the reply. Default false."),
+        timeout_s: timeout,
+      },
       ["thread", "text"],
     ),
     annotations: ann("Send prompt", "write", false, true),
@@ -402,7 +410,8 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "chat_state",
     description:
       "A chat's newest turn: state is starting, ready, running, permission_waiting (with the card's request_id and options), " +
-      "ended (with reply) or failed (with error). wait_s waits that long for the turn to settle.",
+      "question_waiting (with the question's request_id and fields), ended (with reply) or failed (with error). Also the prompts " +
+      "still queued and the harness's current model, effort and mode when it reported them. wait_s waits that long for the turn to settle.",
     inputSchema: obj({ thread, wait_s: timeout }, ["thread"]),
     annotations: ann("Chat state", "read"),
     run: (ops, a) => ops.chatState(a),
@@ -455,6 +464,53 @@ export const MCP_TOOLS: readonly McpTool[] = [
     ]),
     annotations: ann("Answer permission", "write", false, true),
     run: (ops, a) => ops.chatPermission(a),
+  },
+  {
+    name: "chat_answer",
+    description: "Answer a question the agent asked (chat_state names its request_id and fields): accept with content, decline or cancel.",
+    inputSchema: obj(
+      {
+        thread,
+        request_id: str("The question's request_id."),
+        action: str("Default accept.", { enum: ["accept", "decline", "cancel"] }),
+        content: { type: "object", description: "The answers, field key to value. With accept." },
+      },
+      ["thread", "request_id"],
+    ),
+    annotations: ann("Answer question", "write", false, true),
+    run: (ops, a) => ops.chatAnswer(a),
+  },
+  {
+    name: "chat_config",
+    description: "Change a chat's model, effort, permission mode or another harness setting mid-chat. harness_list names the choices.",
+    inputSchema: obj(
+      {
+        thread,
+        model: str("The model id."),
+        effort: str("The effort id."),
+        mode: str("default, acceptEdits, plan, bypassPermissions, or the harness's own mode id."),
+        config: { type: "object", description: "Other harness settings, config id to value.", additionalProperties: { type: "string" } },
+      },
+      ["thread"],
+    ),
+    annotations: ann("Configure chat", "write", false, true),
+    run: (ops, a) => ops.chatConfig(a),
+  },
+  {
+    name: "chat_unqueue",
+    description: "Drop a prompt that still waits behind a chat's running turn (prompt_id from chat_send or chat_state).",
+    inputSchema: obj({ thread, prompt_id: str("The queued prompt's id.") }, ["thread", "prompt_id"]),
+    annotations: ann("Drop queued prompt", "write", true, true),
+    run: (ops, a) => ops.chatUnqueue(a),
+  },
+  {
+    name: "harness_list",
+    description:
+      "The harnesses (claude, codex, ...) with what each offers: whether a machine can run it, its models, efforts, modes and slash " +
+      "commands. A harness no machine has started yet has no options; probe starts it once on a machine and waits for them.",
+    inputSchema: obj({ machine, probe: str("A harness id to start once so its options are known.") }),
+    annotations: ann("List harnesses", "read"),
+    run: (ops, a) => ops.harnessList(a),
   },
   {
     name: "repo_list",

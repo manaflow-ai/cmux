@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { CreateThreadRequest, FromControl, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
-import { parseRepo } from "../apps/web/src/catalog.ts";
+import type { CreateThreadRequest, FromControl, HarnessInfo, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
+import { EFFORTS, effortChoices, harnessChoices, HARNESSES, modeChoices, modelChoices, modelsOf, MODES, parseRepo, valid } from "../apps/web/src/catalog.ts";
 import { diffStat, lineDiff, looksLikeDiff, parseUnifiedDiff } from "../apps/web/src/diff.ts";
 import { Markdown, parseBlocks, safeHref } from "../apps/web/src/markdown.tsx";
 import { match } from "../apps/web/src/router.tsx";
@@ -133,57 +133,134 @@ test("store: a new thread is on screen before the server answers, then takes the
   const local = h.store.createThread({ prompt: "hello", agent: "echo" });
   expect(h.store.lists.threads[local]).toMatchObject({ status: "starting", title: "hello" });
   expect(h.store.view(local).items).toMatchObject([{ k: "user", text: "hello", pending: true }]);
-  // Typed while it starts: queued, not lost.
-  expect(h.store.prompt(local, "and then this")).toBe("queued");
+  // Typed before the thread's agent exists: held here, not lost.
+  expect(h.store.prompt(local, "and then this")).toBe("held");
   h.resolveCreate(thread({ id: "th_9", status: "starting", title: "hello" }));
   await Bun.sleep(0);
   expect(h.store.resolve(local)).toBe("th_9");
   expect(h.store.lists.threads[local]).toBeUndefined();
   h.store.open("th_9");
   expect(h.sent.at(-1)).toEqual({ op: "sub", threadId: "th_9", since: 0 });
+  // The server has the thread, but no agent session yet: still held.
+  expect(h.store.view("th_9").queue).toMatchObject([{ text: "and then this", held: true }]);
   seq = 0;
-  h.receive({ op: "snapshot", threadId: "th_9", thread: thread({ id: "th_9", status: "working" }), events: [ev({ t: "user", text: "hello" }), ev({ t: "text", text: "echo: hello" })] });
-  // The stored message replaced the pending one.
-  expect(h.store.view("th_9").items).toMatchObject([{ k: "user", text: "hello" }, { k: "text" }]);
-  expect(h.store.view("th_9").items[0]).not.toHaveProperty("pending");
-  expect(h.store.view("th_9").queue).toEqual(["and then this"]);
-  // The turn ends: the queued message goes out by itself.
-  h.receive({ op: "event", threadId: "th_9", e: ev({ t: "turn_end", stop: "end_turn" }) });
-  h.receive({ op: "thread", thread: thread({ id: "th_9", status: "idle" }) });
+  h.receive({ op: "snapshot", threadId: "th_9", thread: thread({ id: "th_9", status: "working" }), events: [ev({ t: "user", text: "hello", id: "p_1" }), ev({ t: "text", text: "echo: hello" })] });
+  // The stored message replaced the pending one, and the held one went out by itself: the
+  // turn is running, so the server queues it.
   expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_9", text: "and then this" });
   expect(h.store.view("th_9").queue).toEqual([]);
-  // A repeated idle update must not send anything twice.
+  expect(h.store.view("th_9").items).toMatchObject([{ k: "user", text: "hello" }, { k: "text" }, { k: "user", text: "and then this", pending: true }]);
+  expect(h.store.view("th_9").items[0]).not.toHaveProperty("pending");
+  // The server stored it and the machine queued it: it is in the queue, not in the timeline.
+  h.receive({ op: "event", threadId: "th_9", e: ev({ t: "user", text: "and then this", id: "p_2" }) });
+  h.receive({ op: "event", threadId: "th_9", e: ev({ t: "queue", items: [{ id: "p_2", text: "and then this" }] }) });
+  expect(h.store.view("th_9").queue).toEqual([{ id: "p_2", text: "and then this" }]);
+  expect(h.store.view("th_9").items.map((i) => i.k)).toEqual(["user", "text"]);
+  h.receive({ op: "event", threadId: "th_9", e: ev({ t: "text", text: " more" }) });
+  // The turn ends and the queued prompt's turn begins: it shows where its turn starts.
+  h.receive({ op: "event", threadId: "th_9", e: ev({ t: "turn_end", stop: "end_turn" }) });
+  h.receive({ op: "event", threadId: "th_9", e: ev({ t: "queue", items: [] }) });
+  h.receive({ op: "event", threadId: "th_9", e: ev({ t: "turn_start", id: "p_2" }) });
+  expect(h.store.view("th_9").queue).toEqual([]);
+  expect(h.store.view("th_9").items).toMatchObject([{ k: "user", text: "hello" }, { k: "text", text: "echo: hello more" }, { k: "user", text: "and then this" }]);
+  // A repeated thread update must not send anything twice.
   const n = h.sent.length;
   h.receive({ op: "thread", thread: thread({ id: "th_9", status: "idle" }) });
   expect(h.sent.length).toBe(n);
 });
 
-test("store: steer stops the turn and sends next; a reload paints from this browser and resumes with since", () => {
+test("store: prompts go straight to the server's queue, steer and unqueue are its ops; a reload paints from this browser and resumes with since", () => {
   const kv = new Kv();
   const h = harness(kv);
   seq = 0;
   h.receive({ op: "thread", thread: thread({ status: "working" }) });
   h.store.open("th_1");
   h.receive({ op: "snapshot", threadId: "th_1", thread: thread({ status: "working" }), events: [ev({ t: "user", text: "q" }), ev({ t: "status", status: "working" }), ev({ t: "text", text: "par" })] });
-  h.store.prompt("th_1", "later");
+  expect(h.store.prompt("th_1", "later")).toBe("sent");
+  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_1", text: "later" });
   h.store.steer("th_1", "no, do this");
-  expect(h.sent.at(-1)).toEqual({ op: "cancel", threadId: "th_1" });
-  expect(h.store.view("th_1").queue).toEqual(["no, do this", "later"]);
+  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_1", text: "no, do this", steer: true });
+  expect(h.sent.some((m) => m.op === "cancel")).toBe(false);
+  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "later", id: "a" }) });
+  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "queue", items: [{ id: "a", text: "later" }] }) });
+  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "no, do this", id: "b", steer: true }) });
+  expect(h.store.view("th_1").queue).toEqual([{ id: "a", text: "later" }]);
+  // The steered prompt is part of the running turn; the queued one is not in the timeline.
+  expect(h.store.view("th_1").items).toMatchObject([{ k: "user", text: "q" }, { k: "text" }, { k: "user", text: "no, do this" }]);
+  h.store.unqueue("th_1", "a");
+  expect(h.sent.at(-1)).toEqual({ op: "unqueue", threadId: "th_1", promptId: "a" });
+  // The queue changes when the server says so.
+  expect(h.store.view("th_1").queue).toEqual([{ id: "a", text: "later" }]);
+  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "queue", items: [] }) });
+  expect(h.store.view("th_1").queue).toEqual([]);
   h.receive({ op: "event", threadId: "th_1", e: ev({ t: "turn_end", stop: "cancelled" }) });
   h.receive({ op: "thread", thread: thread({ status: "idle" }) });
-  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_1", text: "no, do this" });
-  expect(h.store.view("th_1").queue).toEqual(["later"]);
+  // The dropped prompt never shows.
+  expect(h.store.view("th_1").items.map((i) => i.k)).toEqual(["user", "text", "user", "stop"]);
 
   // A second page load with the same browser storage.
   const again = harness(kv);
   again.store.open("th_1");
   const v = again.store.view("th_1");
   expect(v.fromCache).toBe(true);
-  expect(v.items.map((i) => i.k)).toEqual(["user", "text", "stop"]);
-  expect(again.sent.at(-1)).toEqual({ op: "sub", threadId: "th_1", since: 4 });
-  again.receive({ op: "snapshot", threadId: "th_1", thread: thread(), events: [{ seq: 5, ts: 0, ev: { t: "text", text: "tail" } }] });
+  expect(v.items.map((i) => i.k)).toEqual(["user", "text", "user", "stop"]);
+  expect(v.queue).toEqual([]);
+  expect(again.sent.at(-1)).toEqual({ op: "sub", threadId: "th_1", since: 8 });
+  again.receive({ op: "snapshot", threadId: "th_1", thread: thread(), events: [{ seq: 9, ts: 0, ev: { t: "text", text: "tail" } }] });
   expect(again.store.view("th_1")).toMatchObject({ loaded: true });
   expect(again.store.view("th_1").items.at(-1)).toMatchObject({ k: "text", text: "tail" });
+});
+
+test("store: a question is a form of fields, answered with the answer op and closed by resolved", () => {
+  const h = harness();
+  seq = 0;
+  h.receive({ op: "thread", thread: thread({ status: "working" }) });
+  h.store.open("th_1");
+  const fields = [
+    { key: "db", title: "Database", kind: "select", options: [{ value: "pg", label: "Postgres" }], required: true },
+    { key: "seed", kind: "boolean" },
+  ];
+  h.receive({
+    op: "snapshot",
+    threadId: "th_1",
+    thread: thread({ status: "working" }),
+    events: [ev({ t: "question", id: "ask_1", message: "Which database?", fields }), ev({ t: "question", id: "ask_2", message: "Other?", fields: [] }), ev({ t: "permission", id: "p", title: "Run?", options: [{ id: "allow", label: "Allow" }] })],
+  });
+  expect(h.store.view("th_1").items[0]).toMatchObject({ k: "question", id: "ask_1", message: "Which database?", fields: [{ key: "db", kind: "select", options: [{ value: "pg", label: "Postgres" }] }, { key: "seed", kind: "boolean" }], stale: false });
+  h.store.answerQuestion("th_1", "ask_1", "accept", { db: "pg", seed: true });
+  expect(h.sent.at(-1)).toEqual({ op: "answer", threadId: "th_1", requestId: "ask_1", action: "accept", content: { db: "pg", seed: true } });
+  expect(h.store.view("th_1").items[0]).toMatchObject({ outcome: "accept", values: { db: "pg", seed: true } });
+  h.store.answerQuestion("th_1", "ask_2", "decline");
+  expect(h.sent.at(-1)).toEqual({ op: "answer", threadId: "th_1", requestId: "ask_2", action: "decline" });
+  // Answered from another client, or cancelled by the machine: `resolved` closes the card.
+  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "resolved", id: "ask_1", kind: "question", outcome: "accept", content: { db: "pg", seed: false } }) });
+  expect(h.store.view("th_1").items[0]).toMatchObject({ outcome: "accept", values: { db: "pg", seed: false }, stale: true });
+  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "resolved", id: "p", kind: "permission", outcome: "allow" }) });
+  expect(h.store.view("th_1").items[2]).toMatchObject({ k: "permission", answered: "allow", stale: true });
+  h.store.configure("th_1", { model: "opus" });
+  expect(h.sent.at(-1)).toEqual({ op: "config", threadId: "th_1", model: "opus" });
+});
+
+test("catalog: pickers follow what the harness reported, and the built-in lists stand in until then", () => {
+  expect(harnessChoices(undefined)).toEqual(HARNESSES);
+  const list: HarnessInfo[] = [
+    { id: "claude", name: "Claude Code", available: true, options: { model: "sonnet", models: [{ id: "sonnet", name: "Sonnet" }], efforts: [{ id: "high", name: "High" }], modes: [{ id: "dontAsk", name: "Don't ask" }, { id: "bypass", name: "Bypass" }], modeAliases: { bypassPermissions: "bypass" } } },
+    { id: "gemini", name: "Gemini", available: true },
+    { id: "codex", name: "Codex", available: false },
+  ];
+  expect(harnessChoices(list).map((c) => c.value)).toEqual(["claude", "gemini"]);
+  expect(harnessChoices(list, "codex").at(-1)).toMatchObject({ value: "codex", label: "Codex (not installed)" });
+  expect(harnessChoices([{ id: "codex", name: "Codex", available: false }]).map((c) => c.value)).toEqual(HARNESSES.map((c) => c.value));
+  const o = list[0]!.options;
+  expect(modelChoices("claude", o)).toEqual([{ value: "", label: "Default (Sonnet)" }, { value: "sonnet", label: "Sonnet", hint: undefined }]);
+  expect(effortChoices(o).map((c) => c.value)).toEqual(["", "high"]);
+  expect(modeChoices(o).map((c) => c.value)).toEqual(["default", "bypassPermissions", "dontAsk"]);
+  // No report yet: the static lists.
+  expect(modelChoices("claude", undefined)).toBe(modelsOf("claude"));
+  expect(effortChoices(undefined)).toBe(EFFORTS);
+  expect(modeChoices(undefined)).toBe(MODES);
+  expect(valid(effortChoices(o), "max")).toBe("");
+  expect(valid(modeChoices(o), "plan")).toBe("default");
 });
 
 test("store: answering a permission marks it and tells the server", () => {

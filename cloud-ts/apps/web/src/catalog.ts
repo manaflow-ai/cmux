@@ -1,8 +1,10 @@
-import { type AgentKind, type Effort, type MachineSize, type PermissionMode, SIZES } from "@cloud-ts/protocol";
+import { type AgentKind, CANONICAL_MODES, type Effort, type HarnessInfo, type MachineSize, type PermissionMode, type SessionOptions, SIZES } from "@cloud-ts/protocol";
 
-// What the new-thread pickers offer, and the person's saved defaults. The model lists are the
-// harnesses' own aliases (no route serves a model catalog yet), and any other model id can be
-// typed in.
+// What the new-thread pickers offer, and the person's saved defaults. The lists come from
+// GET /v1/harnesses (api/harnesses.ts) when the server answers and the harness has reported
+// its pickers (`HarnessInfo.options`, known once a machine has started it); the static lists
+// below are what is shown until then, and when the route is missing. Any other model id can
+// be typed in.
 
 export type Choice<T extends string = string> = { value: T; label: string; hint?: string };
 
@@ -16,6 +18,49 @@ const DEFAULT_ONLY: Choice[] = [{ value: "", label: "Default" }];
 
 /** The static list for a harness; the others (the registry has ten) offer their own once a machine reports them. */
 export const modelsOf = (agent: AgentKind): Choice[] => MODELS[agent] ?? DEFAULT_ONLY;
+
+// ---------- the same pickers from what machines report ----------
+
+/**
+ * The harness picker: the ones a machine can run, by the server's names. The built-in list
+ * when the server reported none (no route, or no machine connected yet). `keep` stays in the
+ * list whatever the server says, so a saved default is never silently swapped.
+ */
+export function harnessChoices(list: HarnessInfo[] | undefined, keep?: AgentKind): Choice<AgentKind>[] {
+  const hint = (id: string) => HARNESSES.find((h) => h.value === id)?.hint;
+  const out: Choice<AgentKind>[] = (list ?? []).filter((h) => h.available).map((h) => ({ value: h.id as AgentKind, label: h.name || h.id, hint: hint(h.id) }));
+  if (!out.length) out.push(...HARNESSES);
+  if (keep && !out.some((c) => c.value === keep)) {
+    const known = list?.find((h) => h.id === keep);
+    out.push({ value: keep, label: known ? `${known.name || keep} (not installed)` : labelOf(HARNESSES, keep), hint: known?.error ?? hint(keep) });
+  }
+  return out;
+}
+
+const withDefault = (current: string | null | undefined, list: { id: string; name: string; description?: string }[]): Choice[] => [
+  { value: "", label: list.find((c) => c.id === current) ? `Default (${list.find((c) => c.id === current)!.name})` : "Default" },
+  ...list.map((c) => ({ value: c.id, label: c.name || c.id, hint: c.description })),
+];
+
+/** A harness's models as it reported them (a missing list: it has no model picker), else the static list. */
+export const modelChoices = (agent: AgentKind, o: SessionOptions | undefined): Choice[] => (o ? withDefault(o.model, o.models ?? []) : modelsOf(agent));
+
+export const effortChoices = (o: SessionOptions | undefined): Choice<Effort | "">[] => (o ? withDefault(o.effort, o.efforts ?? []) : EFFORTS);
+
+/**
+ * The composer's four modes, limited to the ones the harness maps to a mode of its own
+ * (`modeAliases`), then the harness's other modes under their own ids.
+ */
+export function modeChoices(o: SessionOptions | undefined): Choice<PermissionMode>[] {
+  if (!o) return MODES;
+  const aliases = o.modeAliases ?? {};
+  const canonical = MODES.filter((m) => m.value === "default" || m.value in aliases);
+  const taken = new Set<string>([...Object.values(aliases), ...CANONICAL_MODES]);
+  return [...canonical, ...(o.modes ?? []).filter((m) => !taken.has(m.id)).map((m) => ({ value: m.id, label: m.name || m.id, hint: m.description }))];
+}
+
+/** The value itself when the list has it, else the list's first (a choice the new harness does not offer falls back to its default). */
+export const valid = <T extends string>(choices: Choice<T>[], value: T): T => (choices.some((c) => c.value === value) ? value : choices[0]!.value);
 
 export const MODELS: Partial<Record<AgentKind, Choice[]>> = {
   claude: [

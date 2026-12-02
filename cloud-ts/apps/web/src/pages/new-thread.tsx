@@ -3,8 +3,9 @@ import type { AgentKind, CreateThreadRequest, Effort, MachineSize, PermissionMod
 import * as environments from "../api/environments.ts";
 import { projects } from "../api/features.ts";
 import * as github from "../api/github.ts";
+import * as harnesses from "../api/harnesses.ts";
 import { useResource } from "../api/http.ts";
-import { type Choice, EFFORTS, HARNESSES, loadDefaults, MODES, parseRepo, SIZE_CHOICES, modelsOf } from "../catalog.ts";
+import { type Choice, effortChoices, harnessChoices, loadDefaults, modeChoices, modelChoices, parseRepo, SIZE_CHOICES, valid } from "../catalog.ts";
 import { Composer } from "../composer.tsx";
 import { navigate } from "../router.tsx";
 import { store, useLists } from "../store.ts";
@@ -53,20 +54,30 @@ export function NewThreadPage() {
   const repos = useResource("github.repos", () => github.repos(), 60_000);
   const projectList = useResource("projects", projects.list);
 
-  // The built-in list (catalog.ts): no route serves a model catalog yet.
+  // What machines report (the chosen machine's view when one is chosen): which harnesses are
+  // installed, and each one's models, efforts and modes once it has been started somewhere.
+  // Until the route answers, or for a harness with no report yet, the built-in lists (catalog.ts).
+  const reported = useResource(`harnesses:${machineId}`, () => harnesses.list(machineId || undefined), 30_000);
+  const agents = useMemo(() => harnessChoices(reported.data?.harnesses, agent), [reported.data, agent]);
+  const options = reported.data?.harnesses.find((h) => h.id === agent)?.options;
   const models: Choice[] = useMemo(() => {
-    const base = modelsOf(agent);
+    const base = modelChoices(agent, options);
     return [...base, ...(model && !base.some((c) => c.value === model) ? [{ value: model, label: model }] : []), { value: CUSTOM, label: "Other…" }];
-  }, [agent, model]);
+  }, [agent, options, model]);
+  const efforts = useMemo(() => effortChoices(options), [options]);
+  const modes = useMemo(() => modeChoices(options), [options]);
+  // A saved effort or mode this harness does not offer falls back to its default.
+  const effortNow = valid(efforts, effort);
+  const modeNow = valid(modes, mode);
 
   const machines = Object.values(lists.machines).filter((m) => !m.pooled && m.state !== "deleted" && m.state !== "error");
   const parsedRepo = repo.trim() ? parseRepo(repo) : null;
   const repoBad = !!repo.trim() && !parsedRepo;
 
   function send(prompt: string) {
-    const req: CreateThreadRequest = { prompt, agent, mode };
+    const req: CreateThreadRequest = { prompt, agent, mode: modeNow };
     if (model) req.model = model;
-    if (effort) req.effort = effort;
+    if (effortNow) req.effort = effortNow;
     if (machineId) req.machineId = machineId;
     else req.size = size;
     if (parsedRepo) req.repo = parsedRepo;
@@ -83,7 +94,7 @@ export function NewThreadPage() {
           <Pick
             label="Agent"
             value={agent}
-            choices={HARNESSES}
+            choices={agents}
             onChange={(a) => {
               setAgent(a);
               setModel("");
@@ -98,8 +109,8 @@ export function NewThreadPage() {
           ) : (
             <Pick label="Model" value={model} choices={models} onChange={(v) => (v === CUSTOM ? (setModel(""), setCustomModel(true)) : setModel(v))} />
           )}
-          <Pick label="Effort" value={effort} choices={EFFORTS} onChange={setEffort} />
-          <Pick label="Mode" value={mode} choices={MODES} onChange={setMode} />
+          <Pick label="Effort" value={effortNow} choices={efforts} onChange={setEffort} />
+          <Pick label="Mode" value={modeNow} choices={modes} onChange={setMode} />
         </Composer>
 
         <div className="new-thread-where">

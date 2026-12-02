@@ -223,7 +223,7 @@ const chatStart: Cmd = {
 const chat: Record<string, Cmd> = {
   start: chatStart,
   send: {
-    spec: WAIT,
+    spec: { ...WAIT, steer: "b" },
     async run(c) {
       const fromRest = c.rest?.length ? c.rest.join(" ") : undefined;
       const words = fromRest === undefined ? c.pos.slice(c.pos.length > 1 ? 1 : 0) : [];
@@ -233,6 +233,7 @@ const chat: Record<string, Cmd> = {
       const r = await c.ops.chatSend({
         thread,
         text: await text(given),
+        steer: !!c.flags.steer,
         wait: !!c.flags.wait,
         timeout_s: c.flags.timeout ? seconds(String(c.flags.timeout)) : undefined,
         onText: c.flags.wait ? stream(c) : undefined,
@@ -242,6 +243,46 @@ const chat: Record<string, Cmd> = {
     },
     text: (r) => ("state" in r ? replyText(r, true) : `sent to ${r.thread_id}`),
   },
+  config: {
+    spec: { model: "s", m: "=model", effort: "s", mode: "s", set: "s" },
+    async run(c) {
+      const set = str(c.flags.set);
+      if (set !== undefined && !set.includes("=")) throw usage("--set takes ID=VALUE");
+      return c.ops.chatConfig({
+        thread: threadSel(c, c.pos[0]),
+        model: str(c.flags.model),
+        effort: str(c.flags.effort),
+        mode: str(c.flags.mode),
+        config: set === undefined ? undefined : { [set.slice(0, set.indexOf("="))]: set.slice(set.indexOf("=") + 1) },
+      });
+    },
+    text: (r) => `${r.thread_id}  model ${r.model ?? "-"}  effort ${r.effort ?? "-"}  mode ${r.mode ?? "-"}`,
+  },
+  answer: {
+    spec: { decline: "b", cancel: "b", content: "s" },
+    async run(c) {
+      const p = c.pos.length >= 2 ? c.pos : ["last", ...c.pos];
+      if (p.length !== 2) throw usage("usage: cloud-ts chat answer [THREAD|last] REQUEST_ID [--content JSON | --decline | --cancel]");
+      let content: Record<string, unknown> | undefined;
+      if (c.flags.content !== undefined) {
+        try {
+          content = JSON.parse(String(c.flags.content)) as Record<string, unknown>;
+        } catch {
+          throw usage("--content must be a JSON object of field key to value");
+        }
+      }
+      return c.ops.chatAnswer({ thread: threadSel(c, p[0]), request_id: p[1]!, action: c.flags.cancel ? "cancel" : c.flags.decline ? "decline" : "accept", content });
+    },
+    text: (r) => `answered ${r.request_id}: ${r.action}`,
+  },
+  unqueue: {
+    async run(c) {
+      const p = c.pos.length >= 2 ? c.pos : ["last", ...c.pos];
+      if (p.length !== 2) throw usage("usage: cloud-ts chat unqueue [THREAD|last] PROMPT_ID");
+      return c.ops.chatUnqueue({ thread: threadSel(c, p[0]), prompt_id: p[1]! });
+    },
+    text: (r) => `dropped ${r.prompt_id}`,
+  },
   state: {
     spec: { wait: "s" },
     async run(c) {
@@ -250,7 +291,8 @@ const chat: Record<string, Cmd> = {
     },
     text(r) {
       const p = r.permission as { request_id: string; title: string } | undefined;
-      const head = `${r.state}${r.state === "failed" ? `: ${r.error}` : p ? `: ${p.title} (${p.request_id})` : ""}`;
+      const q = r.question as { request_id: string; message: string } | undefined;
+      const head = `${r.state}${r.state === "failed" ? `: ${r.error}` : p ? `: ${p.title} (${p.request_id})` : q ? `: ${q.message} (${q.request_id})` : ""}`;
       const body = typeof r.reply === "string" ? r.reply : typeof r.partial_reply === "string" ? r.partial_reply : "";
       return body ? `${head}\n${body}` : head;
     },
@@ -598,6 +640,22 @@ const MACHINE_ALIAS: Record<string, string> = {
 const whoLine = (r: Result) => `${r.email ?? r.user_id} (team ${r.team_name ?? r.team_id}, ${r.role}) on ${r.server}`;
 
 const top: Record<string, Cmd> = {
+  harness: {
+    spec: { machine: "s", probe: "s" },
+    run: (c) => {
+      const [sub] = c.pos;
+      if (sub !== undefined && sub !== "ls" && sub !== "list") throw usage("usage: cloud-ts harness ls [--machine NAME|ID] [--probe HARNESS]");
+      return c.ops.harnessList({ machine: str(c.flags.machine), probe: str(c.flags.probe) });
+    },
+    text: (r) =>
+      table(
+        (r.harnesses as Result[]).map((h) => {
+          const o = (h.options ?? {}) as { model?: string; models?: string[]; modes?: string[] };
+          return { id: h.id, available: h.available ? "yes" : "no", model: o.model ?? "", models: (o.models ?? []).join(","), modes: (o.modes ?? []).join(","), error: h.error ?? "" };
+        }),
+        ["id", "available", "model", "models", "modes", "error"],
+      ),
+  },
   usage: {
     spec: { thread: "s", machine: "s", by: "s", since: "s", rows: "b" },
     run: (c) =>
@@ -1000,6 +1058,7 @@ const top: Record<string, Cmd> = {
 const TOP_ALIAS: Record<string, string[]> = {
   "start-chat": ["chat", "start"],
   chats: ["chat", "ls"],
+  harnesses: ["harness", "ls"],
   machines: ["machine", "ls"],
   ls: ["machine", "ls"],
   exec: ["machine", "exec"],

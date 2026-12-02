@@ -8,7 +8,8 @@ import { get, type Result } from "./http.ts";
 //   GET /v1/model-route/usage?groupBy=thread|user|model|day|machine&since=<ms>&until=<ms>&threadId=&userId=&machineId=&rows=<n>
 //         -> { totals, groups, rows? }   (the caller's team; a group's `key` is null for records without one)
 //   GET /v1/model-route/status -> { mode, ttlMs, families }
-// There is no route that lists models: the new-thread pickers use the built-in list (catalog.ts).
+// Models are not listed here: the new-thread pickers take them from GET /v1/harnesses
+// (api/harnesses.ts), with the built-in list (catalog.ts) behind it.
 
 export type { ModelUsageGroup, ModelUsageTotals } from "@cloud-ts/protocol/ext/model-route";
 export type ModelRouteStatus = { mode: string; ttlMs: number; families: Record<ModelFamily, { routed: boolean; platform: boolean }> };

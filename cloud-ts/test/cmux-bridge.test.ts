@@ -33,18 +33,7 @@ beforeAll(async () => {
     kept[k] = process.env[k];
     process.env[k] = v;
   }
-  // The repos feature really clones what a thread names: owner/name resolve to a local repository here.
-  makeRepo(`${dir}/src`, "acme", "paint");
-  app = await start({
-    port: 0,
-    dataDir: `${dir}/control`,
-    pool: { sm: 1 },
-    warmAgents: "",
-    idlePauseMs: 0,
-    development: false,
-    apiToken: "tok-test",
-    env: { ...process.env, CLOUD_TS_REPO_URL_TEMPLATE: `file://${dir}/src/{owner}/{name}` },
-  });
+  app = await start({ port: 0, dataDir: `${dir}/control`, pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false, apiToken: "tok-test" });
 });
 afterAll(() => {
   app.stop();

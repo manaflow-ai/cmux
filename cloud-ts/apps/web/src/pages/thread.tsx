@@ -1,5 +1,5 @@
 import { memo, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ThreadInfo } from "@cloud-ts/protocol";
+import type { QuestionField, ThreadInfo } from "@cloud-ts/protocol";
 import { projects } from "../api/features.ts";
 import { invalidate, useResource } from "../api/http.ts";
 import { EFFORTS, HARNESSES, labelOf, MODES } from "../catalog.ts";
@@ -66,9 +66,7 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
           {thread && (
             <>
               <span className="tag">{labelOf(HARNESSES, thread.agent)}</span>
-              {thread.model && <span className="tag">{thread.model}</span>}
-              {thread.effort && <span className="tag">{labelOf(EFFORTS, thread.effort)} effort</span>}
-              {thread.mode && thread.mode !== "default" && <span className="tag">{labelOf(MODES, thread.mode)}</span>}
+              <ConfigPickers thread={thread} onChange={(patch) => s.configure(id, patch)} />
               {thread.repo && (
                 <span className="tag">
                   {thread.repo.owner}/{thread.repo.name}
@@ -105,6 +103,7 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
         thread={thread}
         loading={!view.loaded && !view.items.length && !id.startsWith("local_")}
         onAnswer={(rid, oid) => s.answer(id, rid, oid)}
+        onQuestion={(rid, action, content) => s.answerQuestion(id, rid, action, content)}
         footer={
           thread && (
             <div className="chat-foot muted small">
@@ -135,14 +134,25 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
       <div className="chat-dock">
         {view.queue.length > 0 && (
           <div className="queue" aria-label="Queued messages">
-            {view.queue.map((text, i) => (
-              <div key={`${i}:${text}`} className="queued">
-                <span className="muted small">{i === 0 ? "Next" : "Queued"}</span>
-                <span className="queued-text">{text.replace(/<attachment[\s\S]*?<\/attachment>\s*/g, "[file] ")}</span>
-                <button type="button" className="btn ghost sm" onClick={() => s.steer(id, s.unqueue(id, i) ?? "")} title="Stop the current turn and send this now">
-                  Send now
-                </button>
-                <button type="button" className="btn ghost sm" onClick={() => s.unqueue(id, i)} aria-label="Remove queued message">
+            {/* The server's queue (its latest `queue` event), then what waits here for the agent to exist. */}
+            {view.queue.map((q, i) => (
+              <div key={q.id || `${i}:${q.text}`} className="queued">
+                <span className="muted small">{q.held ? "Waiting" : i === 0 ? "Next" : "Queued"}</span>
+                <span className="queued-text">{q.text.replace(/<attachment[\s\S]*?<\/attachment>\s*/g, "[file] ")}</span>
+                {!q.held && (
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    onClick={() => {
+                      s.unqueue(id, q.id);
+                      s.steer(id, q.text);
+                    }}
+                    title="Send this into the running turn now"
+                  >
+                    Send now
+                  </button>
+                )}
+                <button type="button" className="btn ghost sm" onClick={() => s.unqueue(id, q.id)} aria-label="Remove queued message">
                   ×
                 </button>
               </div>
@@ -185,7 +195,40 @@ function ProjectPicker({ thread }: { thread: ThreadInfo }) {
   );
 }
 
+/**
+ * Model, effort and mode. Pickers once the harness has reported its choices
+ * (`thread.options`, from its `config` events); a change goes out as the `config` op and the
+ * harness's answer comes back on the thread. Before that, what was asked for, as plain tags.
+ */
+function ConfigPickers({ thread, onChange }: { thread: ThreadInfo; onChange: (patch: { model?: string; effort?: string; mode?: string }) => void }) {
+  const o = thread.options;
+  const local = thread.id.startsWith("local_");
+  const pick = (key: "model" | "effort" | "mode", label: string, current: string | null | undefined, list: { id: string; name: string }[] | undefined, suffix = "") => {
+    if (!list?.length || local) return null;
+    return (
+      <select className="tag select" value={current ?? ""} aria-label={label} title={label} onChange={(e) => e.target.value && onChange({ [key]: e.target.value })}>
+        {!list.some((c) => c.id === current) && <option value="">{current || label}</option>}
+        {list.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name || c.id}
+            {suffix}
+          </option>
+        ))}
+      </select>
+    );
+  };
+  return (
+    <>
+      {pick("model", "Model", o?.model ?? thread.model, o?.models) ?? (thread.model && <span className="tag">{thread.model}</span>)}
+      {pick("effort", "Effort", o?.effort ?? thread.effort, o?.efforts, " effort") ?? (thread.effort && <span className="tag">{labelOf(EFFORTS, thread.effort)} effort</span>)}
+      {pick("mode", "Mode", o?.mode ?? thread.mode, o?.modes) ?? (thread.mode && thread.mode !== "default" && <span className="tag">{labelOf(MODES, thread.mode)}</span>)}
+    </>
+  );
+}
+
 // ---------- the transcript ----------
+
+type OnQuestion = (requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>) => void;
 
 function Timeline(p: {
   items: Item[];
@@ -193,6 +236,7 @@ function Timeline(p: {
   thread: ThreadInfo | undefined;
   loading: boolean;
   onAnswer: (requestId: string, optionId: string) => void;
+  onQuestion: OnQuestion;
   footer: ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -200,6 +244,9 @@ function Timeline(p: {
   const onAnswer = useRef(p.onAnswer);
   onAnswer.current = p.onAnswer;
   const answer = useMemo(() => (rid: string, oid: string) => onAnswer.current(rid, oid), []);
+  const onQuestion = useRef(p.onQuestion);
+  onQuestion.current = p.onQuestion;
+  const question = useMemo<OnQuestion>(() => (rid, action, content) => onQuestion.current(rid, action, content), []);
 
   // Follow the stream while the reader is at the bottom; leave them alone once they scroll up.
   useLayoutEffect(() => {
@@ -221,10 +268,10 @@ function Timeline(p: {
       <div className="chat-col">
         {p.loading && <div className="skeleton" aria-busy="true" />}
         {p.items.map((it, i) => (
-          <ItemView key={it.key} item={it} live={p.working && i === p.items.length - 1} onAnswer={answer} />
+          <ItemView key={it.key} item={it} live={p.working && i === p.items.length - 1} onAnswer={answer} onQuestion={question} />
         ))}
         {p.thread && starting && <StartProgress thread={p.thread} />}
-        {p.working && !starting && last?.k !== "text" && last?.k !== "thinking" && last?.k !== "permission" && (
+        {p.working && !starting && last?.k !== "text" && last?.k !== "thinking" && last?.k !== "permission" && last?.k !== "question" && (
           <div className="working muted small" aria-live="polite">
             <i className="pulse" /> Working
           </div>
@@ -252,7 +299,125 @@ function StartProgress({ thread }: { thread: ThreadInfo }) {
 
 const TOOL_MARK: Record<string, string> = { pending: "○", running: "◐", done: "✓", failed: "✕" };
 
-const ItemView = memo(function ItemView({ item, live, onAnswer }: { item: Item; live: boolean; onAnswer: (rid: string, oid: string) => void }) {
+const OUTCOMES: Record<string, string> = { accept: "Answered", decline: "Declined", cancel: "Dismissed" };
+
+/** The answer as text: option labels for a choice, the value itself otherwise. */
+function answerText(f: QuestionField, v: unknown): string {
+  const label = (x: unknown) => f.options?.find((o) => o.value === x)?.label ?? String(x);
+  if (v === undefined || v === null || v === "") return "";
+  if (Array.isArray(v)) return v.map(label).join(", ");
+  return typeof v === "boolean" ? (v ? "Yes" : "No") : label(v);
+}
+
+/**
+ * An ask-user question: one control per field (`QuestionField.kind`), answered with the
+ * values by field key. A question that is only a link (`url`) has no fields to fill.
+ */
+function QuestionCard({ item, onQuestion }: { item: Extract<Item, { k: "question" }>; onQuestion: OnQuestion }) {
+  const [values, setValues] = useState<Record<string, unknown>>({});
+  const closed = item.outcome !== undefined || item.stale;
+  const set = (key: string, v: unknown) => setValues((prev) => ({ ...prev, [key]: v }));
+  const empty = (f: QuestionField) => {
+    const v = values[f.key];
+    return v === undefined || v === "" || (Array.isArray(v) && !v.length);
+  };
+  const content = () => {
+    const out: Record<string, unknown> = {};
+    for (const f of item.fields) {
+      if (f.kind === "boolean") out[f.key] = values[f.key] === true;
+      else if (!empty(f)) out[f.key] = values[f.key];
+    }
+    return out;
+  };
+  return (
+    <div className={`ask${closed ? " closed" : ""}`} role={closed ? undefined : "group"} aria-label="Question">
+      <div className="card-label">Question</div>
+      {item.message && <div className="ask-title">{item.message}</div>}
+      {item.url && (
+        <p className="small">
+          <a href={item.url} target="_blank" rel="noreferrer noopener">
+            {item.url}
+          </a>
+        </p>
+      )}
+      {closed ? (
+        <div className="muted small">
+          {item.outcome ? (OUTCOMES[item.outcome] ?? item.outcome) : "No longer waiting"}
+          {item.outcome === "accept" &&
+            item.values &&
+            item.fields
+              .map((f) => [f, answerText(f, item.values![f.key])] as const)
+              .filter(([, text]) => text)
+              .map(([f, text]) => (
+                <div key={f.key}>
+                  {f.title ?? f.key}: {text}
+                </div>
+              ))}
+        </div>
+      ) : (
+        <form
+          className="form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onQuestion(item.id, "accept", content());
+          }}
+        >
+          {item.fields.map((f) => (
+            <FieldInput key={f.key} field={f} value={values[f.key]} onChange={(v) => set(f.key, v)} />
+          ))}
+          <div className="ask-options">
+            <button type="submit" className="btn sm primary" disabled={item.fields.some((f) => f.required && f.kind !== "boolean" && empty(f))}>
+              {item.fields.length ? "Answer" : "Done"}
+            </button>
+            <button type="button" className="btn sm" onClick={() => onQuestion(item.id, "decline")}>
+              Decline
+            </button>
+            <button type="button" className="btn ghost sm" onClick={() => onQuestion(item.id, "cancel")}>
+              Dismiss
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function FieldInput({ field: f, value, onChange }: { field: QuestionField; value: unknown; onChange: (v: unknown) => void }) {
+  const title = f.title ?? f.key;
+  const picked = Array.isArray(value) ? (value as string[]) : [];
+  return (
+    <fieldset className="ask-field">
+      <legend className="small">
+        {title}
+        {f.required ? " *" : ""}
+      </legend>
+      {f.description && <div className="muted small">{f.description}</div>}
+      {f.kind === "boolean" ? (
+        <label className="small">
+          <input type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} /> Yes
+        </label>
+      ) : f.kind === "number" ? (
+        <input className="input sm" type="number" aria-label={title} value={typeof value === "number" ? value : ""} onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))} />
+      ) : (f.kind === "select" || f.kind === "multiselect") && f.options?.length ? (
+        f.options.map((o) => (
+          <label key={o.value} className="small ask-choice" title={o.description}>
+            {f.kind === "select" ? (
+              <input type="radio" name={f.key} checked={value === o.value} onChange={() => onChange(o.value)} />
+            ) : (
+              <input type="checkbox" checked={picked.includes(o.value)} onChange={(e) => onChange(e.target.checked ? [...picked, o.value] : picked.filter((x) => x !== o.value))} />
+            )}{" "}
+            {o.label}
+            {o.description && <span className="muted"> · {o.description}</span>}
+          </label>
+        ))
+      ) : (
+        <input className="input sm" aria-label={title} value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value)} />
+      )}
+    </fieldset>
+  );
+}
+
+const ItemView = memo(function ItemView({ item, live, onAnswer, onQuestion }: { item: Item; live: boolean; onAnswer: (rid: string, oid: string) => void; onQuestion: OnQuestion }) {
   switch (item.k) {
     case "user":
       return (
@@ -323,8 +488,8 @@ const ItemView = memo(function ItemView({ item, live, onAnswer }: { item: Item; 
       const chosen = item.options.find((o) => o.id === item.answered);
       const closed = item.answered !== undefined || item.stale;
       return (
-        <div className={`ask${closed ? " closed" : ""}`} role={closed ? undefined : "group"} aria-label={item.question ? "Question" : "Permission"}>
-          <div className="card-label">{item.question ? "Question" : "Needs your approval"}</div>
+        <div className={`ask${closed ? " closed" : ""}`} role={closed ? undefined : "group"} aria-label="Permission">
+          <div className="card-label">Needs your approval</div>
           <div className="ask-title">{item.title}</div>
           {closed ? (
             <div className="muted small">{chosen ? `Answered: ${chosen.label}` : item.answered !== undefined ? "Answered" : "No longer waiting"}</div>
@@ -340,6 +505,8 @@ const ItemView = memo(function ItemView({ item, live, onAnswer }: { item: Item; 
         </div>
       );
     }
+    case "question":
+      return <QuestionCard item={item} onQuestion={onQuestion} />;
     case "attachment":
       return item.file.url && item.file.mime?.startsWith("image/") ? <img className="attached-image" src={item.file.url} alt={item.file.name} /> : <Attachments files={[item.file]} />;
     case "error":

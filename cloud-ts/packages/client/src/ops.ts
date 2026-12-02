@@ -4,10 +4,13 @@ import type {
   CreateThreadRequest,
   Effort,
   FromControl,
+  HarnessInfo,
   MachineInfo,
   MachineSize,
   PermissionMode,
   Principal,
+  QueuedPrompt,
+  SessionOptions,
   StoredEvent,
   ThreadInfo,
   ToControl,
@@ -66,11 +69,9 @@ export const SIZE_NAMES: Record<string, MachineSize> = {
   "2xl": "2xl",
   "2xlarge": "2xl",
 };
-const AGENTS = ["claude", "codex", "echo"] as const;
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
-const MODES = ["default", "acceptEdits", "plan", "bypassPermissions"] as const;
+export const AGENTS = ["claude", "codex", "echo", "gemini", "opencode", "pi", "cursor", "antigravity", "hermes", "openclaw", "muse"] as const;
 
-export type TurnState = "starting" | "ready" | "running" | "permission_waiting" | "ended" | "failed";
+export type TurnState = "starting" | "ready" | "running" | "permission_waiting" | "question_waiting" | "ended" | "failed";
 
 export type OpsOpts = {
   /** The longest a waiting op may hold its caller, whatever it asks for (an HTTP MCP server caps it). */
@@ -159,6 +160,35 @@ export function threadView(t: ThreadInfo) {
   };
 }
 
+const optionsView = (o: SessionOptions | undefined) =>
+  o
+    ? {
+        model: o.model ?? null,
+        effort: o.effort ?? null,
+        mode: o.mode ?? null,
+        ...(o.permissionMode ? { permission_mode: o.permissionMode } : {}),
+        ...(o.models ? { models: o.models.map((c) => c.id) } : {}),
+        ...(o.efforts ? { efforts: o.efforts.map((c) => c.id) } : {}),
+        ...(o.modes ? { modes: o.modes.map((c) => c.id) } : {}),
+        ...(o.modeAliases ? { mode_aliases: o.modeAliases } : {}),
+        ...(o.config?.length ? { config: o.config.map((c) => ({ id: c.id, name: c.name, category: c.category, current: c.current, choices: c.choices.map((x) => x.id) })) } : {}),
+      }
+    : undefined;
+
+export function harnessView(h: HarnessInfo) {
+  return {
+    id: h.id,
+    name: h.name,
+    available: h.available,
+    ...(h.version ? { version: h.version } : {}),
+    ...(h.auth ? { auth: h.auth } : {}),
+    ...(h.error ? { error: h.error } : {}),
+    ...(h.caps ? { caps: h.caps } : {}),
+    ...(h.options ? { options: optionsView(h.options) } : {}),
+    ...(h.commands?.length ? { commands: h.commands.map((c) => c.name) } : {}),
+  };
+}
+
 /** Merges runs of text/thinking deltas and a tool's updates, keeping each run's last seq. */
 export function compactEvents(events: StoredEvent[]): StoredEvent[] {
   const out: StoredEvent[] = [];
@@ -180,6 +210,9 @@ class Turn {
   stop: string | undefined;
   error: string | undefined;
   permission: Extract<ChatEvent, { t: "permission" }> | undefined;
+  question: Extract<ChatEvent, { t: "question" }> | undefined;
+  queue: QueuedPrompt[] = [];
+  options: SessionOptions | undefined;
   prompted = false;
   lastSeq: number;
   firstTextAt: number | undefined;
@@ -195,7 +228,7 @@ class Turn {
       case "user":
         this.reply = "";
         this.ended = false;
-        this.stop = this.error = this.permission = undefined;
+        this.stop = this.error = this.permission = this.question = undefined;
         this.prompted = true;
         return;
       case "text":
@@ -211,10 +244,23 @@ class Turn {
       case "permission":
         this.permission = ev;
         return;
+      case "question":
+        this.question = ev;
+        return;
+      case "resolved":
+        if (this.permission?.id === ev.id) this.permission = undefined;
+        if (this.question?.id === ev.id) this.question = undefined;
+        return;
+      case "queue":
+        this.queue = ev.items;
+        return;
+      case "config":
+        this.options = ev.options;
+        return;
       case "turn_end":
         this.ended = true;
         this.stop = ev.stop;
-        this.permission = undefined;
+        this.permission = this.question = undefined;
         return;
       case "error":
         this.error = ev.message;
@@ -229,6 +275,7 @@ class Turn {
     if (this.error || t?.status === "error") return "failed";
     if (this.ended) return "ended";
     if (this.permission) return "permission_waiting";
+    if (this.question) return "question_waiting";
     if (this.prompted || t?.status === "working") return "running";
     if (t?.marks.session_ready !== undefined || t?.status === "ready" || t?.status === "idle") return "ready";
     return "starting";
@@ -244,12 +291,17 @@ class Turn {
       ...(this.permission && state === "permission_waiting"
         ? { permission: { request_id: this.permission.id, title: this.permission.title, options: this.permission.options } }
         : {}),
+      ...(this.question && state === "question_waiting"
+        ? { question: { request_id: this.question.id, message: this.question.message, fields: this.question.fields, ...(this.question.url ? { url: this.question.url } : {}) } }
+        : {}),
+      ...(this.queue.length ? { queued: this.queue.map((q) => ({ prompt_id: q.id, text: q.text })) } : {}),
+      ...(this.options ? { options: optionsView(this.options) } : {}),
       last_seq: this.lastSeq,
     };
   }
 }
 
-const settled = (s: TurnState) => s === "ended" || s === "failed" || s === "permission_waiting" || s === "ready";
+const settled = (s: TurnState) => s === "ended" || s === "failed" || s === "permission_waiting" || s === "question_waiting" || s === "ready";
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const round = (n: number) => Math.round(n * 10) / 10;
 
@@ -1162,8 +1214,9 @@ export class Ops {
       prompt: a.prompt || undefined,
       agent: oneOf("agent", agent, AGENTS) as AgentKind | undefined,
       model,
-      effort: oneOf("effort", a.effort, EFFORTS) as Effort | undefined,
-      mode: oneOf("mode", a.mode, MODES) as PermissionMode | undefined,
+      // Any id the harness offers is accepted (`harness ls` names them), so these are not checked here.
+      effort: (a.effort || undefined) as Effort | undefined,
+      mode: (a.mode || undefined) as PermissionMode | undefined,
       cwd: a.cwd,
       size: size(a.size),
       title: a.title,
@@ -1232,8 +1285,11 @@ export class Ops {
     return { ...out, exit };
   }
 
-  /** Sends the next prompt. With `wait`, answers the reply. */
-  async chatSend(a: { thread: string; text: string; wait?: boolean; timeout_s?: number; onText?: (s: string) => void }): Promise<OpResult> {
+  /**
+   * Sends the next prompt. While a turn runs it waits in the chat's queue (`chat state` lists
+   * it as `queued`); with `steer` it goes into the running turn instead. With `wait`, answers the reply.
+   */
+  async chatSend(a: { thread: string; text: string; steer?: boolean; wait?: boolean; timeout_s?: number; onText?: (s: string) => void }): Promise<OpResult> {
     if (!a.text) throw new OpError("usage", "send needs a prompt", EXIT.usage);
     let t = await this.thread(a.thread);
     // A prompt sent before the agent's session exists would be dropped: wait for it.
@@ -1245,8 +1301,16 @@ export class Ops {
     if (t.status === "error") throw new OpError("chat.failed", "the chat failed to start; `chat read` shows why");
     if (t.marks.session_ready === undefined) throw new OpError("chat.not_ready", "the chat's agent is not ready yet; try again", EXIT.timeout);
     const after = t.lastSeq;
-    await this.core(`chat ${t.id}`, this.client.prompt(t.id, a.text));
-    const out: Record<string, unknown> = { thread_id: t.id, session_id: t.sessionId, machine_id: t.machineId, sent: true, after };
+    const sent = await this.core(`chat ${t.id}`, this.client.prompt(t.id, a.text, a.steer ? { steer: true } : undefined));
+    const out: Record<string, unknown> = {
+      thread_id: t.id,
+      session_id: t.sessionId,
+      machine_id: t.machineId,
+      sent: true,
+      ...(sent?.promptId ? { prompt_id: sent.promptId } : {}),
+      ...(a.steer ? { steered: true } : {}),
+      after,
+    };
     let exit: number = EXIT.ok;
     if (a.wait) {
       const r = await this.turn(t.id, { since: after, waitMs: this.waitMs(a.timeout_s, 900), onText: a.onText, thread: t });
@@ -1298,6 +1362,50 @@ export class Ops {
     const t = await this.thread(a.thread);
     await this.sendLive({ op: "permission", threadId: t.id, requestId: a.request_id, optionId: a.option_id });
     return { thread_id: t.id, request_id: a.request_id, option_id: a.option_id, answered: true };
+  }
+
+  /** Answers an ask-user question (`request_id` and the fields are in `chat state`). */
+  async chatAnswer(a: { thread: string; request_id: string; action?: string; content?: Record<string, unknown> }) {
+    const action = (oneOf("action", a.action, ["accept", "decline", "cancel"]) ?? "accept") as "accept" | "decline" | "cancel";
+    const t = await this.thread(a.thread);
+    await this.core(`chat ${t.id}`, this.client.answerQuestion(t.id, a.request_id, action, a.content));
+    return { thread_id: t.id, request_id: a.request_id, action, answered: true };
+  }
+
+  /** Changes a chat's model, effort, mode or another harness setting mid-thread. */
+  async chatConfig(a: { thread: string; model?: string; effort?: string; mode?: string; config?: Record<string, string> }) {
+    const patch = { model: a.model || undefined, effort: a.effort || undefined, mode: a.mode || undefined, config: a.config };
+    if (!patch.model && !patch.effort && !patch.mode && !Object.keys(patch.config ?? {}).length)
+      throw new OpError("usage", "name what to change: model, effort, mode or a setting", EXIT.usage);
+    const t = await this.thread(a.thread);
+    await this.core(`chat ${t.id}`, this.client.configure(t.id, patch));
+    const now = await this.core(`chat ${t.id}`, this.client.thread(t.id));
+    return { thread_id: now.id, agent: now.agent, model: now.model ?? null, effort: now.effort ?? null, mode: now.mode ?? null, ...(now.config ? { config: now.config } : {}) };
+  }
+
+  /** Drops a prompt that still waits behind the running turn (`prompt_id` from `chat send` or `chat state`). */
+  async chatUnqueue(a: { thread: string; prompt_id: string }) {
+    const t = await this.thread(a.thread);
+    await this.core(`chat ${t.id}`, this.client.unqueue(t.id, a.prompt_id));
+    return { thread_id: t.id, prompt_id: a.prompt_id, unqueued: true };
+  }
+
+  /** Every harness with what it offers (models, efforts, modes, slash commands), as machines report it. */
+  async harnessList(a: { machine?: string; probe?: string } = {}) {
+    const machineId = a.machine ? (await this.machine(a.machine)).id : undefined;
+    const list = () => this.area<{ harnesses: HarnessInfo[] }>(`GET /v1/harnesses${machineId ? `?machineId=${machineId}` : ""}`).then((r) => r.harnesses);
+    if (a.probe) {
+      // Start it once on a machine so its pickers are known, then wait for them.
+      const kind = oneOf("harness", a.probe, AGENTS)!;
+      await this.area(`POST /v1/harnesses/${kind}/probe`, { machineId });
+      const end = Date.now() + Math.min(30_000, this.o.maxWaitMs ?? 30_000);
+      while (Date.now() < end) {
+        const h = (await list()).find((x) => x.id === kind);
+        if (h?.options || h?.error) break;
+        await sleep(100);
+      }
+    }
+    return { harnesses: (await list()).map(harnessView) };
   }
 }
 

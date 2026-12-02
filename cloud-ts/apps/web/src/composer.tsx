@@ -1,10 +1,10 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Attachment, withAttachments } from "./transcript.ts";
 
-// The message box, shared by the new-thread page and the chat view. Enter sends (or queues
-// while the agent works), Shift+Enter makes a new line, Cmd/Ctrl+Enter steers: it stops the
-// running turn and sends this message next. Text files can be attached by button, drop or
-// paste; they ride inside the prompt (transcript.ts `withAttachments`).
+// The message box, shared by the new-thread page and the chat view. Enter sends (while the
+// agent works, the server queues it behind the turn), Shift+Enter makes a new line,
+// Cmd/Ctrl+Enter steers: the message goes into the running turn. Text files can be attached
+// by button, drop or paste; they ride inside the prompt (transcript.ts `withAttachments`).
 
 export const MAX_ATTACHMENT_BYTES = 200_000;
 
@@ -147,7 +147,7 @@ export function Composer(p: {
         </div>
         <div className="row-gap">
           {p.busy && (text.trim() || files.length > 0) && (
-            <button type="button" className="btn sm" title="Stop the current turn and send this next (Cmd/Ctrl+Enter)" onClick={() => submit("steer")}>
+            <button type="button" className="btn sm" title="Send this into the running turn (Cmd/Ctrl+Enter)" onClick={() => submit("steer")}>
               Steer
             </button>
           )}

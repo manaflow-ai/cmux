@@ -143,7 +143,8 @@ test("knowledge: enabled documents and skills reach a new thread as a preamble a
   expect(text(t.id)).toContain("Always say PINEAPPLE.");
   expect(text(t.id)).toEndWith("hello there");
   // What the person sees as their message is only what they wrote.
-  expect(app.store.events(t.id)[0]!.ev).toEqual({ t: "user", text: "hello there" });
+  const first = app.store.events(t.id)[0]!.ev as { t: string; text: string; content?: unknown };
+  expect([first.t, first.text, first.content]).toEqual(["user", "hello there", undefined]);
   const cat = await app.control.exec(t.machineId!, ["/bin/cat", "knowledge/house-rules.md", "knowledge/skills/release-notes/SKILL.md"]);
   expect(cat.stdout).toContain("Always say PINEAPPLE.");
   expect(cat.stdout).toContain("description: Use when writing release notes");
