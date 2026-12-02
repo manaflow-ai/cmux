@@ -17,6 +17,13 @@ run-name: >-
 #
 # When: a pull request or push that changes the list, its lab or this check, or a
 # dispatch with a commit (`ref`). Added at Aziz's request (cmux#45778, 2026-11-18).
+#
+# `suite: workspaces` (dispatch only) runs WorkspacesStressUITests instead: the Workspaces
+# list, its own collection view, under the list rig's flood (rows arriving above the reader,
+# Needs You entries, title churn) at every direction and speed. Its XCTest result decides:
+# it fails only when the row being read moved over 0.5 pt in a frame the person did not move
+# the list, or a case measured nothing. On pull requests it runs as the FlowSuite flow
+# `workspaces-reader-under-load` (cmux ios verify), not here.
 on:
   pull_request:
     branches: [feat-cmux-next]
@@ -46,6 +53,12 @@ on:
         description: App source to stress (branch, tag or SHA); empty is this ref
         required: false
         default: ""
+      suite:
+        description: pagedlist (PagedListStressUITests) or workspaces (WorkspacesStressUITests)
+        required: false
+        default: pagedlist
+        type: choice
+        options: [pagedlist, workspaces]
       device:
         description: iPhone type (commas for spaces); empty is iPhone 17 Pro
         required: false
@@ -162,6 +175,7 @@ jobs:
       # (artifacts/ios-sim). Its exit is the XCTest result, hitches included, so it only
       # records it; the gate below decides.
       - name: Run PagedListStressUITests
+        if: inputs.suite != 'workspaces'
         # 22 cases took about 45 min on an M4 Pro mini (24 since the sections cases, about 4 min more); the perl alarm leaves the steps after time to report.
         timeout-minutes: 130
         # The phone and runtime "Pick the simulator" checked: the runtime build it chose.
@@ -180,8 +194,26 @@ jobs:
       # Only after a run: a checkout that failed or a host without the runtime already failed the job
       # with its own reason, which "0 of 24 cases measured" would only bury.
       - name: Judge layout shift (hitches reported only)
-        if: ${{ !cancelled() && steps.pick.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.pick.outcome == 'success' && inputs.suite != 'workspaces' }}
         run: python3 -I cmux-next-ios/scripts/pagedlist_stress_gate.py artifacts/ios-sim
+      # The Workspaces suite's own assertions are the verdict (no hitch assertions in it).
+      - name: Run WorkspacesStressUITests
+        if: inputs.suite == 'workspaces'
+        timeout-minutes: 90
+        env:
+          CMUX_CI_IOS_SIM_RUNTIME: ${{ steps.pick.outputs.runtime || inputs.runtimes }}
+          STRESS_DEVICE: ${{ inputs.device || 'iPhone,17,Pro' }}
+        run: |
+          # The suite's exit code is kept and returned after its lines are copied (no errexit).
+          set +e -uo pipefail
+          perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 5100 \
+            bash scripts/ci/cmux-next-ios-sim.sh test ui=WorkspacesStressUITests "device=$STRESS_DEVICE"
+          code=$?
+          echo "WorkspacesStressUITests exited $code" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -hoE 'WORKSPACES WSSTRESS-.*' artifacts/ios-sim/ui-test.log artifacts/ios-sim/ui-console.txt 2>/dev/null |
+            awk '!seen[$0]++' | tee -a "$GITHUB_STEP_SUMMARY" || true
+          grep -h '^FAILED:' artifacts/ios-sim/ui-*.txt 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true
+          exit "$code"
       - name: Upload the stress evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
