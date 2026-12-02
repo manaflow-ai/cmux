@@ -31,8 +31,10 @@ final class BrowserDownloadsPopup {
     private var content: ThemedHostingView<BrowserDownloadsPopupView>?
     /// Chrome's bubble (``ChromeDownloadsBubbleView``) while the pane draws Chrome's materials; else the glass list.
     private var chrome: ChromeDownloadsBubbleView?
-    /// Downloads a full bubble listed: the partial bubble shows only the ones ended since (Chrome's partial view).
+    /// Ended downloads a closed bubble showed: the partial bubble shows only the others (Chrome's partial view).
     private var seen: Set<UUID> = []
+    /// Ended downloads the open bubble shows; they become `seen` when it closes (a resize keeps them).
+    private var shownOpen: Set<UUID> = []
     private weak var anchor: NSView?
     /// The toolbar the popup opened from, which draws its button pressed while it is open.
     private weak var buttons: BrowserToolbarButtonsView?
@@ -124,7 +126,7 @@ final class BrowserDownloadsPopup {
         if anchor.performWithTheme({ ChromeBubbleColors.drawsChrome }) {
             let bubble = chrome ?? makeChrome()
             bubble.actions = chromeActions(list: list, registry: registry, fullHistory: fullHistory)
-            showRows(list, partial: partial || (popup.isShown && bubble.partial))
+            showRows(list, partial: partial)
             size = bubble.preferredSize
         } else {
             let content = content ?? makeContent()
@@ -158,13 +160,14 @@ final class BrowserDownloadsPopup {
         return bubble
     }
 
-    /// Chrome's rows: every download newest first, or (the partial bubble) the ones ended since a full bubble listed
-    /// them, else the newest.
+    /// Chrome's rows: every download newest first, or (the partial bubble) the ended ones no bubble showed ended
+    /// yet, else the newest. A bubble marks only ended rows seen: a row it showed running comes back once it ends.
     private func showRows(_ list: BrowserDownloadList, partial: Bool) {
         let all = Array(list.items.suffix(Self.shown).reversed())
-        let rows = partial ? Array(all.filter { !seen.contains($0.id) }.prefix(Self.shown)) : all
-        chrome?.show(rows.isEmpty ? Array(all.prefix(1)) : rows, partial: partial)
-        if !partial { seen.formUnion(all.map(\.id)) }
+        let rows = partial ? all.filter { (!seen.contains($0.id) || shownOpen.contains($0.id)) && $0.status != .inProgress } : all
+        let shown = rows.isEmpty ? Array(all.prefix(1)) : rows
+        chrome?.show(shown, partial: partial)
+        shownOpen.formUnion(shown.filter { $0.status != .inProgress }.map(\.id))
     }
 
     private func chromeActions(list: BrowserDownloadList, registry: ActionRegistry, fullHistory: @escaping () -> Void) -> ChromeDownloadsBubbleView.Actions {
@@ -233,6 +236,8 @@ final class BrowserDownloadsPopup {
     private func cancelAutoClose() { autoClose.cancel() }
 
     private func closed() {
+        seen.formUnion(shownOpen)
+        shownOpen = []
         cancelAutoClose()
         generation += 1
         buttons?.onDetach = nil

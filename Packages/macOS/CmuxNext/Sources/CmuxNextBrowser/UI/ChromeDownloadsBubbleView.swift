@@ -82,7 +82,7 @@ public final class ChromeDownloadsBubbleView: NSView {
     public private(set) var partial = false
     private var downloads: [BrowserDownload] = []
     private let titleLabel = NSTextField(labelWithString: Strings.downloadsTitle)
-    private let closeButton = ChromeImageButton(icon: .browserToolbarClose, size: 16, label: Strings.findDone,
+    private let closeButton = ChromeImageButton(icon: .browserToolbarClose, size: 16, label: Strings.bubbleClose,
                                                 id: "browser.downloads.close")
     private let footer = ChromeDownloadsFooterRow()
     private let emptyLabel = NSTextField(labelWithString: "")
@@ -93,6 +93,9 @@ public final class ChromeDownloadsBubbleView: NSView {
     public override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        layer?.cornerRadius = ChromeBubbleMetrics.bubbleRadius // radius-allow: Chrome's bubble corner (kDialogRadius)
+        layer?.cornerCurve = .circular
+        layer?.masksToBounds = true
         titleLabel.font = ChromeBubbleMetrics.titleFont
         closeButton.ink = { ChromeBubbleColors.current.onSurfaceSubtle }
         closeButton.target = self
@@ -248,6 +251,8 @@ final class ChromeDownloadsFooterRow: NSView {
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
+    /// The press stays here, so the release comes back to this row.
+    override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick() }
     }
@@ -285,6 +290,8 @@ public final class ChromeDownloadRowView: NSView, NSDraggingSource {
     private var buttons: [ChromeImageButton] = []
     /// What each shown button runs (by its tag).
     private var buttonRuns: [() -> Void] = []
+    /// The file-type icon, looked up once (its type does not change while the row shows).
+    private lazy var fileIcon: NSImage = actions.icon(download)
     private var follow: ObservationLoop?
     private var downEvent: NSEvent?
     private var dragged = false
@@ -363,7 +370,7 @@ public final class ChromeDownloadRowView: NSView, NSDraggingSource {
     }
 
     private func render() {
-        icon.image = failed ? .icon(.statusError, size: Chrome.iconSize, style: .solid) : actions.icon(download)
+        icon.image = failed ? .icon(.statusError, size: Chrome.iconSize, style: .solid) : fileIcon
         nameLabel.stringValue = download.filename
         statusLabel.stringValue = ChromeDownloadStatus.text(download, ended: actions.endedStatus)
         setAccessibilityLabel("\(download.filename), \(statusLabel.stringValue)")
@@ -491,6 +498,14 @@ public final class ChromeDownloadRowView: NSView, NSDraggingSource {
 /// A download's status line in Chrome's words: "19.5 KB • Done", "↓ 2.2/200 MB • 15 minutes left", "↓ 2.2/200 MB •
 /// Paused"; a download that ended without its file reads the App's line (`ended`).
 public enum ChromeDownloadStatus {
+    /// "15 minutes": the largest unit only, spelled out (Chrome's ui::TimeFormat::Simple, FORMAT_REMAINING).
+    @MainActor private static let timeLeft: DateComponentsFormatter = {
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .full
+        formatter.maximumUnitCount = 1
+        return formatter
+    }()
+
     public static func text(_ download: BrowserDownload, ended: (BrowserDownload) -> String) -> String {
         // Chrome's sizes are binary (ui::FormatBytes: 19968 bytes read "19.5 KB").
         let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary) }
@@ -510,10 +525,7 @@ public enum ChromeDownloadStatus {
             guard let speed = download.bytesPerSecond, speed > 0, let total = download.totalBytes, total > download.receivedBytes else {
                 return "↓ \(amount)"
             }
-            let formatter = DateComponentsFormatter()
-            formatter.unitsStyle = .full
-            formatter.maximumUnitCount = 1
-            let left = formatter.string(from: TimeInterval(total - download.receivedBytes) / TimeInterval(speed)) ?? ""
+            let left = timeLeft.string(from: TimeInterval(total - download.receivedBytes) / TimeInterval(speed)) ?? ""
             return "↓ \(amount) • \(Strings.downloadsTimeLeft(left))"
         case .failed, .cancelled, .blocked:
             return ended(download)

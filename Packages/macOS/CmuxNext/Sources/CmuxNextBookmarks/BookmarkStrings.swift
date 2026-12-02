@@ -1,3 +1,4 @@
+import CmuxNextBrowser
 import Foundation
 
 /// Strings of the bookmark surfaces (Resources/Localizable.xcstrings).
@@ -24,6 +25,8 @@ public nonisolated enum BookmarkStrings {
     public static var more: String { t("bubble.more", "More…") }
     public static var remove: String { t("bubble.remove", "Remove") }
     public static var done: String { t("bubble.done", "Done") }
+    /// The bubble's Close (X) button.
+    public static var close: String { ChromeBubbleStrings.close }
     /// The bubble's Folder menu, last row: the bookmark manager on this bookmark (Chrome's wording).
     public static var chooseAnotherFolder: String { t("bubble.chooseFolder", "Choose another folder…") }
     public static var save: String { t("editor.save", "Save") }

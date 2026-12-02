@@ -89,3 +89,9 @@ public extension NSView {
         return CGRect(x: rect.maxX + FindBarView.Chrome.trailingOutset - 1, y: rect.minY + 4, width: 1, height: 1)
     }
 }
+
+/// Strings of Chrome's bubbles other modules show (the bookmark bubble).
+public nonisolated enum ChromeBubbleStrings {
+    /// A bubble's Close (X) button.
+    public static var close: String { Strings.bubbleClose }
+}

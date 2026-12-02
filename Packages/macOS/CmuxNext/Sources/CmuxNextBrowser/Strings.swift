@@ -132,6 +132,8 @@ nonisolated enum Strings {
     static var downloadsFullHistory: String {
         String(localized: "browser.downloadsBubble.fullHistory", defaultValue: "Full Download History", bundle: .localizedModule)
     }
+    /// A Chrome bubble's Close (X) button (the Extensions menu's string).
+    static var bubbleClose: String { extensionMenuClose }
     static var downloadsDone: String { String(localized: "browser.downloadsBubble.done", defaultValue: "Done", bundle: .localizedModule) }
     static func downloadsTimeLeft(_ duration: String) -> String {
         String(localized: "browser.downloadsBubble.timeLeft", defaultValue: "\(duration) left", bundle: .localizedModule)

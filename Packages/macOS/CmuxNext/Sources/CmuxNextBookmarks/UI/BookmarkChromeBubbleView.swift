@@ -36,7 +36,7 @@ final class BookmarkChromeBubbleView: NSView {
     private let folderLabel = NSTextField(labelWithString: BookmarkStrings.folder)
     let nameBox = ChromeFieldBox()
     let folderBox = ChromeComboBox(identifier: "cmux.bookmarks.edit.folder")
-    let closeButton = ChromeImageButton(icon: .browserToolbarClose, size: Chrome.closeIcon, label: BookmarkStrings.done,
+    let closeButton = ChromeImageButton(icon: .browserToolbarClose, size: Chrome.closeIcon, label: BookmarkStrings.close,
                                         id: "cmux.bookmarks.edit.close")
     let removeButton = ChromePillButton(title: BookmarkStrings.remove, style: .tonal, identifier: "cmux.bookmarks.edit.remove")
     let doneButton = ChromePillButton(title: BookmarkStrings.done, style: .filled, identifier: "cmux.bookmarks.edit.done")
@@ -128,14 +128,17 @@ final class BookmarkChromeBubbleView: NSView {
                                   width: Chrome.closeCenter.x - Chrome.closeSize / 2 - Chrome.labelLeading, height: titleHeight)
         closeButton.frame = CGRect(x: Chrome.closeCenter.x - Chrome.closeSize / 2, y: Chrome.closeCenter.y - Chrome.closeSize / 2,
                                    width: Chrome.closeSize, height: Chrome.closeSize)
-        let fieldWidth = bounds.width - inset - Chrome.fieldLeading
+        // The fields start at Chrome's 200, or later when a label is wider (another language): 16 after the wider label.
+        let labelWidth = max(nameLabel.intrinsicContentSize.width, folderLabel.intrinsicContentSize.width) - 4
+        let fieldLeading = max(Chrome.fieldLeading, ceil(Chrome.labelLeading + labelWidth + 16))
+        let fieldWidth = bounds.width - inset - fieldLeading
         let height = ChromeBubbleMetrics.fieldHeight
-        nameBox.frame = CGRect(x: Chrome.fieldLeading, y: Chrome.nameTop, width: fieldWidth, height: height)
-        folderBox.frame = CGRect(x: Chrome.fieldLeading, y: Chrome.folderTop, width: fieldWidth, height: height)
+        nameBox.frame = CGRect(x: fieldLeading, y: Chrome.nameTop, width: fieldWidth, height: height)
+        folderBox.frame = CGRect(x: fieldLeading, y: Chrome.folderTop, width: fieldWidth, height: height)
         for (label, box) in [(nameLabel, nameBox as NSView), (folderLabel, folderBox)] {
             let labelHeight = ceil(label.intrinsicContentSize.height)
             label.frame = CGRect(x: Chrome.labelLeading - 2, y: (box.frame.midY - labelHeight / 2).rounded(),
-                                 width: Chrome.fieldLeading - Chrome.labelLeading - 4, height: labelHeight)
+                                 width: fieldLeading - Chrome.labelLeading - 4, height: labelHeight)
         }
         // Remove and Done are the same width (the wider title's), Done at the right edge.
         let buttonWidth = max(removeButton.naturalWidth, doneButton.naturalWidth)

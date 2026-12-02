@@ -225,6 +225,7 @@ public final class ChromeComboBox: NSControl {
 
     public init(identifier: String) {
         super.init(frame: .zero)
+        setAccessibilityElement(true)
         setAccessibilityIdentifier(identifier)
         setAccessibilityRole(.popUpButton)
     }
@@ -253,8 +254,8 @@ public final class ChromeComboBox: NSControl {
     public override func mouseDown(with event: NSEvent) { openMenu() }
 
     public override func keyDown(with event: NSEvent) {
-        // Space, Return and Down open the menu (a macOS pop-up button's keys).
-        if [" ", "\r"].contains(event.charactersIgnoringModifiers ?? "") || event.keyCode == 125 { openMenu() } else { super.keyDown(with: event) }
+        // Space and Down open the menu (a macOS pop-up button's keys; Return is the bubble's default button).
+        if event.charactersIgnoringModifiers == " " || event.keyCode == 125 { openMenu() } else { super.keyDown(with: event) }
     }
 
     public override func accessibilityPerformPress() -> Bool {
