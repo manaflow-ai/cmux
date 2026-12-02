@@ -65,6 +65,7 @@ mod conversation_search;
 mod conversation_store;
 pub mod daemon_env;
 mod server_hooks;
+mod activity_stream;
 mod thread_qos;
 use cmux_tui_util::debug_spans;
 #[cfg(unix)]

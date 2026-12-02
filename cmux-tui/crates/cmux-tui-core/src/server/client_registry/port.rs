@@ -45,6 +45,15 @@ impl ClientsPort for ClientRegistry {
         ClientRegistry::client_count(self)
     }
 
+    fn attached_person_count(&self, kinds: &[&str]) -> usize {
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        state
+            .clients
+            .values()
+            .filter(|c| !c.attached.is_empty() && c.kind.as_deref().is_some_and(|k| kinds.contains(&k)))
+            .count()
+    }
+
     fn contains(&self, client: u64) -> bool {
         ClientRegistry::contains(self, client)
     }
