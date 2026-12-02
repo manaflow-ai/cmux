@@ -12,13 +12,14 @@
 # never a red head.
 #
 # A refusal is no verdict too. cmux-ci exits 1 for a step that ran red, but also when the controller answered one of
-# its requests with an error (its last word "cmux-ci: controller HTTP NNN: ...", a 4xx or a 5xx other than the busy
-# codes, which exit 69) and when the client itself gave up (a bad argument, an unreadable answer): at the submit,
-# where nothing ran, or while following a step, before it read the step's end. So:
-#   linux (`cmux-ci run`): exit 1 is red only when cmux-ci read the step's end ("cmux-ci: step ID STATE on
-#     WORKER") or a line starts with a compile error (rustc's "error[E...]: " or "error: "); else no verdict.
-#   app (`cmux-ci compile-check`, which prints no step end and turns a refused submit into 69 itself): exit 1 is
-#     red unless cmux-ci's last word is a controller HTTP 4xx or 5xx answer.
+# its requests with an error (a 4xx, or a 5xx other than the busy codes, which exit 69), when the client itself gave
+# up (a RuntimeError, ValueError or OSError: these handlers end on a "Repair: " line), for a cancelled step, and for
+# a step that failed with no exit code (a worker fault): at the submit, where nothing ran, or while following a step.
+# So:
+#   linux (`cmux-ci run ... feat-parity-check.sh head-check BASE`): exit 1 is red only when this run's log holds the
+#     script's own verdict, finish's "feat-parity-check: RED (first red step exit 1)"; else no verdict.
+#   app (`cmux-ci compile-check`, which prints its own verdict and turns a refused submit into 69 itself): exit 1 is
+#     red unless the log ends on cmux-ci's "Repair: " line or holds a Python traceback.
 # On 2026-12-02 from 17:04Z the controller refused every `feat-parity-check.sh head-check BASE` at the submit (HTTP
 # 400, invalid ci-step), this read each refusal as "linux red", and cmux-tui-compile-beside.sh cancelled every
 # feat-cmux-next tree run's Linux build legs: no cmux-tui tree was published and the NIGHTLY promoted nothing for
@@ -61,18 +62,27 @@ for i in "${!pids[@]}"; do
   # cmux-ci's own last word, its warnings aside: "cmux-ci: controller HTTP NNN: ..." when a request was refused.
   last="$(grep -E '^cmux-ci: ' "$dir/$leg.log" | grep -vE '^cmux-ci: warning: ' | tail -n 1)"
   if [[ "$code" == 1 ]]; then
-    why="" refused=""
-    [[ "$last" =~ ^cmux-ci:\ controller\ HTTP\ [45][0-9][0-9]:\  ]] \
-      && refused="the build controller refused a request (${last#cmux-ci: })"
-    if [[ "$leg" == linux ]]; then
-      # A read step end (matched anywhere in a line: a step's output with no final newline runs into it) or a
-      # compile error rustc named at a line's start (never cmux-ci's own words, which start "cmux-ci: ") makes the
-      # exit the step's own.
-      if ! grep -qE 'cmux-ci: step [^ ]+ [a-z_]+ on |^error(\[E[0-9]+\])?: ' "$dir/$leg.log"; then
-        why="${refused:-cmux-ci gave up${last:+ (${last#cmux-ci: })}} and never read the step's end"
-      fi
+    why=""
+    if [[ "$last" =~ ^cmux-ci:\ controller\ HTTP\ [45][0-9][0-9]:\  ]]; then
+      why="the build controller refused a request (${last#cmux-ci: })"
     else
-      why="$refused"
+      why="cmux-ci gave up${last:+ (its last word: ${last#cmux-ci: })}"
+    fi
+    if [[ "$leg" == linux ]]; then
+      # Red only on the step's own verdict, feat-parity-check.sh finish's "feat-parity-check: RED (...)", in this
+      # run's log (after cmux-ci's last "the step restarted" line): a refusal, a step lost, cancelled or failed with
+      # no exit code (a worker fault), and a setup failure (exit 3, before finish) never print it.
+      if awk '/^cmux-ci: the step restarted; its log starts again$/ { red = 0 } /^feat-parity-check: RED / { red = 1 }
+              END { exit !red }' "$dir/$leg.log"; then
+        why=""
+      elif [[ -z "$last" || ! "$last" =~ ^cmux-ci:\ controller\ HTTP ]]; then
+        why="the step printed no feat-parity-check verdict${last:+ (the last word of cmux-ci: ${last#cmux-ci: })}"
+      fi
+    elif ! { grep -qE '^Traceback \(most recent call last\):' "$dir/$leg.log" \
+             || [[ "$(grep -vE '^[[:space:]]*$' "$dir/$leg.log" | tail -n 1)" == "Repair: "* ]]; }; then
+      # `cmux-ci compile-check` prints its own verdict; only cmux-ci's top-level error handlers (a controller HTTP
+      # error, a RuntimeError, ValueError or OSError) end on a "Repair: " line, and an uncaught error on a traceback.
+      why=""
     fi
     if [[ -n "$why" ]]; then
       unknown=1
