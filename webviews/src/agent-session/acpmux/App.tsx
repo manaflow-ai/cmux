@@ -590,6 +590,7 @@ import {
   selectFamilyOnReturn,
   type CloudServed,
 } from "./cloudServed";
+import { cloudV2On, cloudV2Start } from "./cloudV2";
 import { type QuickActionMode } from "./header/quickActions";
 import {
   useAutoCloudKey,
@@ -4684,7 +4685,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudTypingPrewarm.reset();
     runModePicked.current = true;
     sandbox.setMode(mode);
-    const eligible = mode === "cloud" && cloudOffered ? { replaces: cloudReserveReplaces } : false;
+    const eligible =
+      mode === "cloud" && cloudOffered && !cloudV2On(snapshot.catalog) ? { replaces: cloudReserveReplaces } : false;
     cloudComposeEligible.current = eligible;
     if (eligible) {
       newChatPrewarm.abandon();
@@ -4944,7 +4946,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   ]);
   // A warm machine is reserved wherever Cloud is offered: before a chat opens, or in an empty local chat, whose
   // reserve names the chat its Send replaces (the host reserves for a tab with a chat only for that one).
-  cloudComposeEligible.current = cloudPicked && cloudOfferable ? { replaces: cloudReserveReplaces } : false;
+  cloudComposeEligible.current =
+    cloudPicked && cloudOfferable && !cloudV2On(snapshot.catalog) ? { replaces: cloudReserveReplaces } : false;
   const cloudPickedNotOffered = cloudPicked && !cloudOffered;
   /// New Tab Run as rows (sandboxRun.ts newTabRunModeRows): Cloud stays this chat's pick once an agent pick opened
   /// its empty session (cmux#45774).
@@ -4966,6 +4969,28 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       ),
       cloudFolderGrant,
     ),
+  );
+  /// Cloud v2 (cloudV2.ts), on only while acpmux lists the `cloud-v2` harness: the start then opens a chat on that
+  /// harness through the harness switch and sends the prompt there. Off, `startCloud` is called as it was.
+  const [startCloudOrV2] = useState(() =>
+    cloudV2Start(startCloud, {
+      on: () => cloudV2On(snapshotRef.current?.catalog),
+      family: (harness) => snapshotRef.current?.catalog.find((entry) => entry.id === harness)?.family,
+      open: async (harness, folder, picks) => {
+        const opening = harnessSwitch.switchTo(harness, folder, {
+          ...(picks.model ? { model: picks.model } : {}),
+          options: picks.options,
+        });
+        if (picks.mode) harnessSwitch.pickMode(picks.mode);
+        const sessionId = await opening;
+        if (sessionId) return { sessionId };
+        // The switch's failed card would repeat the Cloud start's: its words go to that card, and it goes.
+        const error = harnessSwitch.view().intent?.error;
+        harnessSwitch.cancel();
+        return error ? { error } : {};
+      },
+      send: (text, attachments) => void directClient.current?.send(text, attachments).catch(() => undefined),
+    }),
   );
   const [cloudStartKeys] = useState(() => makeCloudStartKeys());
   // The host sent `attachExternal` before a composer could take the files (composer/externalAttach.ts).
@@ -5323,7 +5348,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudReservation,
     cloudStartKeys,
     beginCloudSend,
-    startCloud,
+    startCloud: startCloudOrV2,
     cancelCloudSignIn,
     cloudSetUpPick,
     cloudSignInWait,

@@ -1,0 +1,1 @@
+{ "name": "@cloud-ts/cmux-bridge", "private": true, "type": "module", "bin": { "cmux-cloud-v2": "./src/cli.ts" } }

@@ -39,3 +39,15 @@ started on first use), `CLOUD_TS_SSHD` (path to sshd).
 HTTP: `GET|POST /v1/machines/:id/terminals`, `/v1/machines/:id/files/{list,stat,content,mkdir,delete,rename,watch}`,
 `POST /v1/machines/:id/ssh`, `GET /v1/machines/:id/preview/:port?path=`. Terminal and tunnel bytes travel as
 binary frames on `/v1/live` (`packages/protocol/src/ext/bin.ts`); `packages/client/src/streams.ts` is the client.
+
+## From the cmux next composer
+
+`apps/cmux-bridge` presents a Cloud v2 thread to cmux as a chat of the `cloud-v2` harness, and the composer's Cloud
+pick starts such a chat while that harness is listed. [docs/composer-integration.md](docs/composer-integration.md)
+has the map, the switch, what works and what the bridge still needs.
+
+```sh
+env -u BUN_OPTIONS bun apps/cmux-bridge/src/cli.ts enable     # on (CMUX_CLOUD_V2_URL, CMUX_CLOUD_V2_TOKEN)
+env -u BUN_OPTIONS bun apps/cmux-bridge/src/cli.ts disable    # off
+CMUX_ACPMUX_BIN=<app>/Contents/Resources/bin/acpmux bun test test/cmux-daemon.test.ts   # through a real agent daemon
+```
