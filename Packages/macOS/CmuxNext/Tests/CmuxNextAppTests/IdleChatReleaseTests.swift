@@ -217,7 +217,7 @@ import Testing
         }
         Self.advance(HiddenChatPages<Host>.minimumHidden, planner, host)
         // The warm set's size, written out so this test also runs (and fails) on a planner without one.
-        let warm = Array(order.suffix(2))
+        let warm = Array(order.suffix(6))
         #expect(Set(host.pages.keys) == Set(warm), "hidden idle chats past the warm set kept their page: \(host.pages.keys.sorted())")
         #expect(host.released == Array(order.dropLast(warm.count)), "released out of least-recently-seen order: \(host.released)")
         #expect(planner.hasDeadline, "the warm set has no idle deadline")
@@ -239,18 +239,19 @@ import Testing
         #expect(Set(host.pages.keys) == ["tab_busy"], "the warm set outlived the idle wait: \(host.pages.keys.sorted())")
     }
 
-    /// A chat due at once (archived) takes no place in the warm set: the two newest idle chats it would have
+    /// A chat due at once (archived) takes no place in the warm set: the newest idle chats it would have
     /// pushed out keep their page for the idle wait.
     @Test func aChatDueAtOnceTakesNoWarmPlace() {
         let (planner, host) = Self.make()
-        for key in ["tab_old", "tab_warm_a", "tab_warm_b", "tab_archived"] {
+        let warm = (0..<6).map { "tab_warm_\($0)" }
+        for key in ["tab_old"] + warm + ["tab_archived"] {
             if key == "tab_archived" { host.archived = [key] }
             Self.hide(key, planner, host)
             host.elapsed += .seconds(1)
         }
         Self.advance(HiddenChatPages<Host>.minimumHidden, planner, host)
         #expect(Set(host.released) == ["tab_old", "tab_archived"], "released: \(host.released)")
-        #expect(Set(host.pages.keys) == ["tab_warm_a", "tab_warm_b"], "an archived chat took a warm place: \(host.pages.keys.sorted())")
+        #expect(Set(host.pages.keys) == Set(warm), "an archived chat took a warm place: \(host.pages.keys.sorted())")
     }
 
     @Test func theLeastRecentlySeenChatGoesFirst() {

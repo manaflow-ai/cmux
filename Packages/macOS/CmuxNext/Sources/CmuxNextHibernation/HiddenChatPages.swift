@@ -85,11 +85,11 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     package static var keptRecheck: Double { 15 }
     /// How long a hidden, idle chat keeps its page at normal memory pressure: a look at another tab and
     /// back keeps it (a rebuilt page costs ~100 ms to its first content), anything longer gives it back.
-    package static var idleRelease: Double { 60 }
+    package static var idleRelease: Double { 300 }
     /// The same under warning memory pressure.
     package static var idleReleaseUnderWarning: Double { 30 }
     /// How many hidden idle chats, the most recently hidden, wait ``idleRelease`` (the class doc's warm set).
-    package static var warmHidden: Int { 2 }
+    package static var warmHidden: Int { 6 }
     /// This planner's idle wait at normal pressure, ``idleRelease`` (tests of the freeze alone set it past their clock).
     package var idleWait: Double = HiddenChatPages<Host>.idleRelease
     /// Tab `key` is the chat face of a session whose terminal face its pane draws now (Toggle Terminal and Chat): its
