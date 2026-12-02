@@ -21,9 +21,10 @@ final class GlobalSearchPanelCaptureManager {
     var terminalCaptureFingerprints: [UUID: UInt64] = [:]
     /// What each agent-session panel last indexed, to skip unchanged upserts.
     private var agentSessionIndexStates: [UUID: AgentSessionIndexState] = [:]
-    /// Terminal panels with a refresh in flight. `cancelCaptures` bumps the
-    /// generation, and a refresh that sees it moved after an await writes no
-    /// document or state back for a pane that closed under it.
+    /// Terminal panels with a refresh in flight. A newer refresh and
+    /// `cancelCaptures` each bump the generation, and a refresh that sees it
+    /// moved after an await writes no document or state back: not for a pane
+    /// that closed under it, and not the title it read before a rename.
     private var terminalRefreshEpochs: [UUID: TerminalRefreshEpoch] = [:]
 
     private struct TerminalRefreshEpoch {
@@ -92,6 +93,7 @@ final class GlobalSearchPanelCaptureManager {
 
     private func beginTerminalRefresh(forPanelID panelID: UUID) -> Int {
         var epoch = terminalRefreshEpochs[panelID] ?? TerminalRefreshEpoch()
+        epoch.generation += 1
         epoch.inFlight += 1
         terminalRefreshEpochs[panelID] = epoch
         return epoch.generation
@@ -103,8 +105,9 @@ final class GlobalSearchPanelCaptureManager {
         terminalRefreshEpochs[panelID] = epoch.inFlight > 0 ? epoch : nil
     }
 
-    /// Whether a terminal refresh may still write: its task isn't cancelled
-    /// and the panel's captures weren't cancelled since it began.
+    /// Whether a terminal refresh may still write: its task isn't cancelled,
+    /// and since it began no newer refresh started and the panel's captures
+    /// weren't cancelled.
     private func isCurrentTerminalRefresh(_ panelID: UUID, generation: Int) -> Bool {
         !Task.isCancelled && terminalRefreshEpochs[panelID]?.generation == generation
     }
