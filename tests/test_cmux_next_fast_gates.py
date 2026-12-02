@@ -3011,6 +3011,12 @@ class MergedTreeCompile(unittest.TestCase):
         self.jobs = self.doc["jobs"]
         self.module = load(SCRIPT)
 
+    def test_serial_rust_retry_uses_the_same_base_clippy_verdict(self):
+        steps = {step.get("id"): step for step in self.jobs["compile-rust"]["steps"]}
+        verdict = "${{ steps.base-verdict.outputs.file }}"
+        self.assertEqual(steps["compile"]["env"]["CMUX_CLIPPY_BASE_VERDICT"], verdict)
+        self.assertEqual(steps["compile-serial"]["env"].get("CMUX_CLIPPY_BASE_VERDICT"), verdict)
+
     def test_the_script_routes_what_the_compile_route_job_routes(self):
         run = next(s["run"] for s in self.jobs["compile-route"]["steps"] if s.get("id") == "route")
         self.assertIn(f"grep -qE '{self.module.SWIFT_COMPILE_PATHS}'", run)
