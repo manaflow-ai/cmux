@@ -39,7 +39,8 @@ export function useOpenLocalWorkspace() {
     localEnvironment.serverConfig !== null &&
     shellHasSnapshot;
 
-  const open = (request: DesktopAppActivationRequest) =>
+  // `replace`: the new thread replaces the current page in history (the cmux pane's landing).
+  const open = (request: DesktopAppActivationRequest, options?: { readonly replace?: boolean }) =>
     handleDesktopAppActivationRequest(request, {
       getTarget: () => {
         if (
@@ -94,7 +95,7 @@ export function useOpenLocalWorkspace() {
             input: { projectId: projectRef.projectId, archived: false },
           }).then((result) => reportProjectFailure(m(msg("Failed to unarchive project")), result));
         }
-        return openThread(projectRef);
+        return openThread(projectRef, options?.replace ? { replace: true } : undefined);
       },
     });
 

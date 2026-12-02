@@ -24,6 +24,15 @@ extension AgentPaneModel {
         return folders
     }
 
+    /// The folder the engine page opens a new chat in (``EngineBridge/workspaceFolder``): the person's
+    /// Choose Folder… pick, else the workspace's agent folder and its terminals' folders, else the
+    /// folder the tab was opened with. Never an agent-home folder. Nil when there is none: the
+    /// bridge then answers the home folder.
+    var engineFolder: String? {
+        let candidates = [chosenFolder].compactMap { $0 } + (workspaceRoots?() ?? []) + [seed?.knownCwd, tabsNewTabFolder].compactMap { $0 }
+        return candidates.first { !isAgentHome($0) }
+    }
+
     /// The new tab page's project scan and open folders: roots only when the user picks one.
     func gestureRoots() -> [String] {
         guard let newTab else { return [] }

@@ -12,9 +12,11 @@ nonisolated private let logger = Logger(subsystem: "com.cmuxterm.app.next", cate
 /// `window.__cmuxEngineBridge.receive(message)`:
 ///
 /// - page to host: `{type:"open", id, path}`, `{type:"send", id, data}`,
-///   `{type:"close", id, code?, reason?}`, `{type:"http", id, method, path, headers, body?, bodyEncoding?}`
+///   `{type:"close", id, code?, reason?}`, `{type:"http", id, method, path, headers, body?, bodyEncoding?}`,
+///   `{type:"workspace", id}` (the folder a new chat in this pane opens in, ``workspaceFolder``)
 /// - host to page: `{type:"open", id}`, `{type:"message", id, data}`, `{type:"close", id, code, reason}`,
-///   `{type:"error", id, message?}`, `{type:"http", id, status, headers, body?, bodyEncoding?}`
+///   `{type:"error", id, message?}`, `{type:"http", id, status, headers, body?, bodyEncoding?}`,
+///   `{type:"workspace", id?, folder, fromWorkspace}` (the answer; without an id, a change the host pushes)
 ///
 /// Only the main frame of the engine page (``pageScheme``://``pageHost``) is served. Paths are
 /// relative to the engine (`/ws?...`, `/api/...`); bodies, sockets and frames have caps. The
@@ -70,6 +72,11 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
             self.retried = retried
         }
     }
+
+    /// The pane's workspace folder: where a new chat in this pane opens (the folder a terminal in the
+    /// workspace uses), nil when the pane has none. The page gets the home folder then
+    /// (``currentWorkspaceFolder()``), never a project picker.
+    public var workspaceFolder: (@MainActor () -> String?)?
 
     public init(source: any EngineConnectionSource, limits: Limits = Limits()) {
         self.source = source
@@ -129,6 +136,7 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
         case "send": send(id: id, data: body["data"] as? String)
         case "close": close(id: id, code: (body["code"] as? NSNumber)?.intValue, reason: body["reason"] as? String)
         case "http": http(id: id, body: body)
+        case "workspace": deliver(workspaceMessage(id: id))
         default: deliver(["type": "error", "id": id, "message": "unknown message type"])
         }
     }
@@ -138,6 +146,31 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
         let origin = frame.securityOrigin
         return frame.isMainFrame && origin.protocol.lowercased() == pageScheme && origin.host.lowercased() == pageHost
             && origin.port == 0
+    }
+
+    /// The folder a new chat opens in: ``workspaceFolder`` when it names an existing folder on this
+    /// Mac, else the home folder. `fromWorkspace` says which.
+    public func currentWorkspaceFolder() -> (folder: String, fromWorkspace: Bool) {
+        if let folder = workspaceFolder?(), folder.hasPrefix("/") {
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue {
+                return (folder, true)
+            }
+        }
+        return (FileManager.default.homeDirectoryForCurrentUser.path, false)
+    }
+
+    /// Tells the page the pane's folder may have changed (a prewarmed pane adopted by a workspace).
+    /// The page moves an untouched new chat it opened to the new folder.
+    public func workspaceFolderChanged() {
+        deliver(workspaceMessage(id: nil))
+    }
+
+    private func workspaceMessage(id: String?) -> [String: Any] {
+        let (folder, fromWorkspace) = currentWorkspaceFolder()
+        var message: [String: Any] = ["type": "workspace", "folder": folder, "fromWorkspace": fromWorkspace]
+        if let id { message["id"] = id }
+        return message
     }
 
     /// Ids the page makes: letters, digits, `-` and `_`, 1 to 64 of them.

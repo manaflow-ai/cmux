@@ -1,3 +1,4 @@
+import CmuxNextEngine
 import Foundation
 
 extension AgentPaneView {
@@ -16,6 +17,8 @@ extension AgentPaneView {
         show(page, sending: model.newTabForPage)
         // The New Tab data a chat page was not sent (``AgentPaneShownPushes/push(_:to:newTabOnly:_:)``).
         shownPushes.flush(self)
+        // A prewarmed engine page opened its new chat before this tab had a workspace: it moves it there.
+        engineBridge?.workspaceFolderChanged()
     }
 
     /// A parked spare takes `page`, the context a Cmd-T would give it, before the key (NewTabSparePool), unless it
