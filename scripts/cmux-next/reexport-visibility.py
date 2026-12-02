@@ -11,8 +11,9 @@ Usage: reexport-visibility.py FILE.rs ...   (files under some crate's src/; othe
        reexport-visibility.py --tree [ROOT]   every .rs file under ROOT's Rust folders (RUST_DIRS)
 Prints `PATH:LINE: re-export of NAME is pub(...) but NAME is ...` per finding and exits 1 on any.
 It judges only what it can resolve: a `use` of a module file it finds and an item defined at that file's top level.
-A name that file binds twice, in two namespaces (a private `mod x;` beside `pub(crate) use x::x;`), passes when either
-binding is wide enough, as rustc's check does. Anything else (a glob, a macro, an item in an inline `mod`, a path to another crate) is skipped, never guessed.
+A name that file binds twice, in two namespaces (a private `mod x;` beside `pub(crate) use x::x;`), passes when
+either binding is wide enough, as rustc's check does. Anything else (a glob, a macro, an item in an inline `mod`, a
+path to another crate) is skipped, never guessed.
 """
 from __future__ import annotations
 
@@ -134,23 +135,35 @@ def bindings(text: str) -> dict[str, list[str | None]]:
     the value namespace), and hub/mod.rs re-exports it `pub(super)`. rustc refuses a re-export (E0364/E0365) only
     when no namespace's binding is as visible as it; the others are silently not re-exported. So check() passes a
     name when any of its bindings is wide enough. A name only a `use` binds is left out, as before: what that
-    `use` names is not resolved, so it is not judged."""
+    `use` names is not resolved, so it is not judged.
+
+    A second binding under a `#[cfg(...)]` is not counted (`#[cfg(test)] pub(crate) fn f()` after a private `fn f()`,
+    or `#[cfg(test)] pub(crate) use t::f;`): the build that has the wider one is not the build that has the first, so
+    the first is judged alone, as before."""
     found: dict[str, list[str | None]] = {}
     pattern = re.compile(r"^\s*(?:#\[[^\]]*\]\s*)*" + VIS + QUALIFIERS + ITEM_KINDS + r"\s+(\w+)")
-    starts, top = [], set()
+    cfg = re.compile(r"#\s*\[\s*cfg\s*\(")
+    lines = text.split("\n")
+    starts, top, gated = [], set(), set()
     depth = offset = 0
-    for index, line in enumerate(text.split("\n")):
+    for index, line in enumerate(lines):
         starts.append(offset)
         offset += len(line) + 1
         if depth == 0:
             top.add(index)
+            above = index - 1
+            while above >= 0 and lines[above].strip().startswith("#["):
+                above -= 1
+            if any(cfg.search(lines[i]) for i in range(above + 1, index)) or cfg.match(line.lstrip()):
+                gated.add(index)
             m = pattern.match(line)
-            if m:
+            if m and not (m.group(2) in found and index in gated):
                 found.setdefault(m.group(2), []).append(m.group(1).strip() if m.group(1) else None)
         depth = max(depth + line.count("{") - line.count("}"), 0)
     for m in USE.finditer(text):
-        if bisect.bisect_right(starts, m.start()) - 1 not in top:
-            continue  # a `use` inside an inline `mod`, a fn or an impl binds nothing in this file's module
+        index = bisect.bisect_right(starts, m.start()) - 1
+        if index not in top or index in gated:
+            continue  # a `use` inside an inline `mod`, a fn or an impl binds nothing here; a cfg'd one is not counted
         for _, _, bound in _expand(m.group(2)):
             if bound in found:
                 found[bound].append(m.group(1))
