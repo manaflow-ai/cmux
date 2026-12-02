@@ -717,6 +717,77 @@ class EnsureDeployTests(unittest.TestCase):
         self.assertIn("whose own guard run deploys it", lines[-1])
 
 
+class EnsureStagingTests(unittest.TestCase):
+    """cmux-staging's production target follows main too, and Vercel skipped the same main pushes there (none after
+    435d8365): ensure covers every project in deploy_guard.ensure_projects, waiting once."""
+
+    def test_config_lists_both_projects_with_their_production_domains(self) -> None:
+        self.assertEqual(CFG["deploy_guard"]["ensure_projects"],
+                         [{"project": "cmux", "domain": "cmux.com"},
+                          {"project": "cmux-staging", "domain": "cmux-staging.vercel.app"}])
+
+    def test_each_project_gets_its_own_deployment_after_one_wait(self) -> None:
+        api = FakeApi({r"/v6/deployments": {"deployments": []}})
+        now = [0.0]
+        served: list[str] = []
+
+        def serving(project: dict) -> str:
+            served.append(project["project"])
+            return "f" * 40
+
+        code, lines = guard.ensure_all(
+            CFG, SHA, "t", "team", 1144115288, serving, lambda a, b: a == "f" * 40, 60, lambda: None,
+            step_s=15, request=api, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
+        self.assertEqual(code, 0, lines)
+        self.assertEqual([b["name"] for b in api.bodies], ["cmux", "cmux-staging"])
+        self.assertEqual(served, ["cmux", "cmux-staging"])
+        lists = [url for method, url in api.calls if "/v6/deployments" in url]
+        self.assertEqual(len([u for u in lists if "projectId=cmux&" in u]), 5)  # waited 60 s
+        self.assertEqual(len([u for u in lists if "projectId=cmux-staging&" in u]), 1)  # no second wait
+
+    def run_all(self, listing: object, count_cancelled: bool = True) -> tuple[FakeApi, list[str], list[int]]:
+        api = FakeApi({r"/v6/deployments": listing})
+        now = [0.0]
+        heads: list[int] = []
+
+        def covering() -> None:
+            heads.append(1)
+
+        _, lines = guard.ensure_all(
+            CFG, SHA, "t", "team", 1144115288, lambda _t: "f" * 40, lambda a, b: a == "f" * 40, 60, covering,
+            count_cancelled=count_cancelled, step_s=15, request=api,
+            sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
+        return api, lines, heads
+
+    def test_staging_gets_what_is_left_of_one_wait(self) -> None:
+        # Vercel listed cmux's own deployment at once, staging's 30 s later: no second build of staging.
+        polls = {"cmux-staging": 0}
+
+        def listing(url: str) -> dict:
+            if "projectId=cmux&" in url:
+                return {"deployments": [CancelTests.dep("BUILDING")]}
+            polls["cmux-staging"] += 1
+            return {"deployments": [CancelTests.dep("BUILDING")] if polls["cmux-staging"] > 2 else []}
+
+        api, lines, heads = self.run_all(listing)
+        self.assertFalse([c for c in api.calls if c[0] == "POST"], lines)
+        self.assertEqual(polls["cmux-staging"], 3)
+
+    def test_the_head_is_read_once_and_a_re_run_ignores_cancels_only_in_cmux(self) -> None:
+        api, lines, heads = self.run_all({"deployments": [CancelTests.dep("CANCELED")]}, count_cancelled=False)
+        self.assertEqual([b["name"] for b in api.bodies], ["cmux"], lines)  # staging's CANCELED is its ignore step
+        self.assertEqual(len(heads), 1)
+
+    def test_the_staging_live_commit_is_read_from_its_own_domain(self) -> None:
+        live = {"target": "production", "name": "cmux-staging", "readyState": "READY",
+                "meta": {"githubCommitSha": SHA}}
+        api = FakeApi({r"/v13/deployments/cmux-staging\.vercel\.app": live})
+        staging = CFG["deploy_guard"]["ensure_projects"][1]
+        self.assertEqual(guard.live_production_sha(CFG, "t", "team", request=api, target=staging), SHA)
+        live["name"] = "cmux"
+        self.assertIsNone(guard.live_production_sha(CFG, "t", "team", request=api, target=staging))
+
+
 class WiringTests(unittest.TestCase):
     def test_config_names_known_deploys_and_teammates_with_ids(self) -> None:
         g = CFG["deploy_guard"]

@@ -378,10 +378,13 @@ def deployment_commit(deployment: dict) -> str | None:
     return None
 
 
-def live_production_sha(config: dict, token: str, team: str,
-                        request: Callable[..., object] | None = None) -> str | None:
-    """The commit the production domain serves now (its READY production deployment), or None."""
-    domain = config["deploy_guard"]["production_domain"]
+def live_production_sha(config: dict, token: str, team: str, request: Callable[..., object] | None = None,
+                        target: dict | None = None) -> str | None:
+    """The commit the production domain serves now (its READY production deployment), or None. TARGET: one of
+    deploy_guard.ensure_projects ({project, domain}); default the guarded cmux.com."""
+    guarded = config["deploy_guard"]
+    target = target or {"project": guarded["vercel_project"], "domain": guarded["production_domain"]}
+    domain = target["domain"]
     url = f"{VERCEL_API}/v13/deployments/{domain}?{urllib.parse.urlencode({'teamId': team})}"
     if request:
         live = request(url, token, accept="application/json")
@@ -389,7 +392,7 @@ def live_production_sha(config: dict, token: str, team: str,
         live = _request(url, token, accept="application/json", timeout=10, sleep=_no_wait)
     if not isinstance(live, dict) or live.get("target") != "production":
         return None
-    if live.get("name") != config["deploy_guard"]["vercel_project"]:
+    if live.get("name") != target["project"]:
         return None  # the domain moved to another project: its commit says nothing about classic's deploys
     if (live.get("readyState") or live.get("state")) != "READY":
         return None
@@ -471,9 +474,9 @@ def ensure_deploy(config: dict, sha: str, token: str, team: str, repo_id: int, s
                   precedes: Callable[[str, str], bool], wait_s: float, covering_head: Callable[[], str | None],
                   branch: str = "main",
                   count_cancelled: bool = True, step_s: float = 15, request: Callable[..., object] | None = None,
-                  sleep: Callable[[float], None] = time.sleep,
-                  clock: Callable[[], float] = time.monotonic) -> tuple[int, list[str]]:
-    """Make sure Vercel builds the push SHA the guard just approved. (exit code, lines).
+                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
+                  project: str | None = None) -> tuple[int, list[str]]:
+    """Make sure Vercel builds the push SHA the guard just approved, in PROJECT (default the guarded cmux).
 
     From 2026-11-22 Vercel's Git integration created no deployment at all for about two of three main pushes, in
     both projects linked to main; closing an open pull request whose head was main (#50837) and reconnecting the
@@ -486,10 +489,9 @@ def ensure_deploy(config: dict, sha: str, token: str, team: str, repo_id: int, s
     newer commit (that would roll production back), or while a production build of a newer commit is under way (it
     holds SHA; if its own guard refuses it, the next approved push carries SHA), or when BRANCH moved past SHA to a
     head with its own guard push run (COVERING_HEAD): that run deploys the head, so two builds never race to finish
-    in the wrong order. Only deploy_guard.vercel_project
-    (cmux.com) is covered: cmux-staging's production target takes hand deploys of branches and is not this guard's."""
+    in the wrong order. ensure_all runs this for every project in deploy_guard.ensure_projects."""
     request = request or _request
-    project = config["deploy_guard"]["vercel_project"]
+    project = project or config["deploy_guard"]["vercel_project"]
     query = urllib.parse.urlencode({"projectId": project, "teamId": team, "target": "production", "limit": 50})
     state = lambda d: d.get("state") or d.get("readyState")  # noqa: E731
     deadline = clock() + wait_s
@@ -500,9 +502,9 @@ def ensure_deploy(config: dict, sha: str, token: str, team: str, repo_id: int, s
         if ours:
             d = ours[0]
             if state(d) == "ERROR":
-                return 0, [f"::warning::Vercel's production build of {sha[:12]} failed ({d.get('uid')}); cmux.com "
-                           "does not have it"]
-            return 0, [f"::notice::Vercel made its own production deployment of {sha[:12]}: {d.get('uid')} "
+                return 0, [f"::warning::Vercel's production build of {sha[:12]} in {project} failed "
+                           f"({d.get('uid')}); {project} does not have it"]
+            return 0, [f"::notice::Vercel made its own {project} production deployment of {sha[:12]}: {d.get('uid')} "
                        f"({state(d)}{', skipped or cancelled' if state(d) == 'CANCELED' else ''})"]
         if clock() >= deadline:
             break
@@ -512,7 +514,7 @@ def ensure_deploy(config: dict, sha: str, token: str, team: str, repo_id: int, s
     except Unreadable:
         live = None  # Vercel's own integration builds every push whatever production serves
     if live and (live == sha or precedes(sha, live)):
-        return 0, [f"::notice::cmux.com already serves {live[:12]}, which holds {sha[:12]}"]
+        return 0, [f"::notice::{project} already serves {live[:12]}, which holds {sha[:12]}"]
     newer = [d for d in deployments if state(d) in CANCELLABLE and deployment_commit(d) not in (None, sha)
              and precedes(sha, deployment_commit(d))]
     if newer:
@@ -526,8 +528,40 @@ def ensure_deploy(config: dict, sha: str, token: str, team: str, repo_id: int, s
             "gitSource": {"type": "github", "repoId": repo_id, "ref": branch, "sha": sha}}
     created = request(f"{VERCEL_API}/v13/deployments?{urllib.parse.urlencode({'teamId': team})}", token,
                       method="POST", accept="application/json", body=body) or {}
-    return 0, [f"::notice::Vercel made no deployment of {sha[:12]} within {int(wait_s)} s; created "
+    return 0, [f"::notice::Vercel made no {project} deployment of {sha[:12]} within {int(wait_s)} s; created "
                f"{created.get('id')} (https://{created.get('url')}) from {branch} at {sha[:12]}"]
+
+
+def ensure_all(config: dict, sha: str, token: str, team: str, repo_id: int, serving: Callable[[dict], str | None],
+               precedes: Callable[[str, str], bool], wait_s: float, covering_head: Callable[[], str | None],
+               branch: str = "main", count_cancelled: bool = True, step_s: float = 15,
+               request: Callable[..., object] | None = None, sleep: Callable[[float], None] = time.sleep,
+               clock: Callable[[], float] = time.monotonic) -> tuple[int, list[str]]:
+    """ensure_deploy for every project in deploy_guard.ensure_projects (cmux.com, then cmux-staging, whose production
+    target also follows main, as it did when Vercel's Git integration deployed main: an approved main push replaces a
+    hand deploy there). One WAIT_S window from the start covers all of them: a project gets what is left of it. The
+    newer-head check is read once, so every project decides on the same answer. COUNT_CANCELLED applies only to the
+    guarded project (the only one the guard cancels in). A failure in one project does not stop the next."""
+    code, out = 0, []
+    deadline = clock() + wait_s
+    head: list[str | None] = []
+
+    def covering_once() -> str | None:
+        if not head:
+            head.append(covering_head())
+        return head[0]
+
+    guarded = config["deploy_guard"]["vercel_project"]
+    for target in config["deploy_guard"]["ensure_projects"]:
+        try:
+            one, lines = ensure_deploy(config, sha, token, team, repo_id, lambda t=target: serving(t), precedes,
+                                       max(0.0, deadline - clock()), covering_once, branch,
+                                       count_cancelled or target["project"] != guarded, step_s, request, sleep,
+                                       clock, project=target["project"])
+        except Exception as exc:  # noqa: BLE001
+            one, lines = 1, [f"::warning::Could not make sure {target['project']} deploys {sha[:12]} ({exc})"]
+        code, out = max(code, one), out + lines
+    return code, out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -616,12 +650,13 @@ def main(argv: list[str] | None = None) -> int:
                 runs = github.get(f"actions/workflows/{WORKFLOW}/runs?head_sha={head}&event=push", sleep=_no_wait)
                 return head if isinstance(runs, dict) and runs.get("workflow_runs") else None
 
-            code, lines = ensure_deploy(
-                config, args.sha, token, team, args.repo_id, lambda: live_production_sha(config, token, team),
+            code, lines = ensure_all(
+                config, args.sha, token, team, args.repo_id,
+                lambda target: live_production_sha(config, token, team, target=target),
                 lambda a, b: github.precedes(a, b, wait=False), args.wait, covering_head, args.branch,
                 count_cancelled=os.environ.get("GITHUB_RUN_ATTEMPT", "1") == "1")
         except Exception as exc:  # noqa: BLE001
-            print(f"::warning::Could not make sure Vercel deploys {args.sha[:12]} ({exc}); cmux.com may not have it")
+            print(f"::warning::Could not make sure Vercel deploys {args.sha[:12]} ({exc}); production may not have it")
             return 1
         for line in lines:
             print(line)

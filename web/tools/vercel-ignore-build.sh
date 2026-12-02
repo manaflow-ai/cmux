@@ -16,7 +16,8 @@
 # main pushes as updates of that pull request and skipped most of them
 # (2026-11-22 to 2026-12-02, #50837). Closing it and reconnecting both projects'
 # Git links did not bring them back, so after a passed push run the classic deploy
-# guard creates the production deployment from Git when Vercel made none.
+# guard creates the production deployment from Git when Vercel made none, in
+# cmux and cmux-staging (scripts/ci/classic-auto-deploy.json ensure_projects).
 
 previous_sha="${VERCEL_GIT_PREVIOUS_SHA:-}"
 current_sha="${VERCEL_GIT_COMMIT_SHA:-HEAD}"
