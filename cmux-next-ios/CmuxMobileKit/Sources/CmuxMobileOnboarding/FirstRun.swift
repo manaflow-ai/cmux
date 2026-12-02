@@ -19,21 +19,10 @@ private let theme = CmuxMobileTheme.standard
 struct IntroStep: View {
     let next: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var page: IntroTourPage.ID? = IntroStep.openingPage
-
-    /// The page the strip opens on: the first, or in DEBUG the one a capture names
-    /// (`-cmux-mobile-intro-page browser`). It is the state's first value, so the strip's first
-    /// layout is already at that page. Set later, from onAppear, the line and dots moved while
-    /// the strip could stay on its first page (round 7's dark capture of the agent page).
-    private static var openingPage: IntroTourPage.ID? {
-        #if DEBUG
-        if let name = UserDefaults.standard.string(forKey: "cmux-mobile-intro-page"),
-           IntroTourPage.all.contains(where: { $0.id == name }) {
-            return name
-        }
-        #endif
-        return IntroTourPage.all.first?.id
-    }
+    /// The strip always opens on its first page. Pages move only after the strip is laid out
+    /// (Continue, a swipe, a dot): a page set before its first layout was not reliably applied,
+    /// so the line and dot could name a page the strip was not showing (round 7, fleet captures).
+    @State private var page: IntroTourPage.ID? = IntroTourPage.all.first?.id
 
     /// The page after the current one, or nil on the last page (Continue then leaves). The
     /// strip's scroll position can read nil mid-bounce; that is the first page, not the last.
@@ -101,9 +90,8 @@ struct IntroStep: View {
                 // The next page peeks in: each page is the width less a margin on both sides.
                 let peek: CGFloat = min(56, proxy.size.width * 0.14)
                 ScrollView(.horizontal) {
-                    // Not lazy: four fixed pages, all laid out from the first pass, so the strip can
-                    // open at any of them. A lazy stack had not built the last page yet, and the
-                    // strip opened one page short of it (round 7's fleet run of the fix).
+                    // Not lazy: four fixed pages, all laid out, so a dot can jump to any page, the
+                    // last one included, and land on it exactly.
                     HStack(alignment: .top, spacing: 12) {
                         // visible-only: four fixed pages (IntroTourPage.all), never a growing list.
                         ForEach(IntroTourPage.all) { item in

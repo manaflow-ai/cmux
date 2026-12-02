@@ -104,30 +104,25 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
                       "Continue on the last page leaves the strip for the next step\n\(app.debugDescription)")
     }
 
-    /// Opened at a page (`-cmux-mobile-intro-page`, how the captures show one page), the strip
-    /// shows that page's screenshot under its line and dot, in light and dark. Round 7's capture
-    /// of the agent page in dark named the agent page over the terminal screenshot.
+    /// Each dot moves the strip to its page's screenshot, not only its line and dot, jumping
+    /// forward (to the last page) and back, in light and dark. Round 7's captures, which opened
+    /// the strip at a page before it was laid out, named one page over another's screenshot.
     @MainActor
-    func testFlowIntroOpensAtTheNamedPage() {
+    func testFlowIntroDotsShowTheirPage() {
         // Leave the simulator's look as it was: the flow tests after this one label shots by it.
         let before = XCUIDevice.shared.appearance
         defer { XCUIDevice.shared.appearance = before }
-        // In the capture harness's order: each page in light, then in dark.
-        for page in ["agent", "chief", "browser"] {
-            for look in Look.allCases {
-                XCUIDevice.shared.appearance = look.device
-                let app = launch(Self.firstRun + ["-cmuxMobile.settings.appearance", look.rawValue, "-cmux-mobile-intro-page", page])
-                let dot = app.buttons["setup.intro.dot.\(page)"]
-                XCTAssertTrue(dot.waitForExistence(timeout: 20), "intro, \(look)\n\(app.debugDescription)")
-                XCTAssertTrue(waitForSelected(dot), "the \(page) dot is chosen, \(look)")
-                // The harness's settle before its picture.
-                Self.pause(3)
-                if let miss = stripShows(app, page: page, timeout: 2) {
-                    attachShot(group: "flow", id: "intro-opened-at-\(page)", look: look, miss: miss)
+        for look in Look.allCases {
+            XCUIDevice.shared.appearance = look.device
+            let app = launch(Self.firstRun + ["-cmuxMobile.settings.appearance", look.rawValue])
+            XCTAssertTrue(app.buttons["setup.intro.dot.terminal"].waitForExistence(timeout: 20), "intro, \(look)\n\(app.debugDescription)")
+            for page in ["browser", "agent", "chief", "terminal"] {
+                if let miss = openIntroPage(app, page) {
+                    attachShot(group: "flow", id: "intro-dot-\(page)", look: look, miss: miss)
                     XCTFail("\(miss), \(look)")
                 }
-                app.terminate()
             }
+            app.terminate()
         }
     }
 
@@ -243,6 +238,16 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         return false
     }
 
+    /// Nil once the strip shows `page`, reached the way a person does: a tap on its dot.
+    @MainActor
+    private func openIntroPage(_ app: XCUIApplication, _ page: String) -> String? {
+        let dot = app.buttons["setup.intro.dot.\(page)"]
+        guard dot.waitForExistence(timeout: 20) else { return "no \(page) dot" }
+        dot.tap()
+        guard waitForSelected(dot) else { return "the \(page) dot did not become the current one" }
+        return stripShows(app, page: page)
+    }
+
     /// Nil once `page`'s screenshot sits in the middle of the strip, else why not: the line and
     /// the dots follow the strip's page, so they alone can name a page the strip is not showing.
     @MainActor
@@ -303,13 +308,13 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             Scene(group: g, id: "intro", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.wait(app.buttons["setup.intro.continue"], "intro")
             },
-            // Opened at a page, the strip shows that page's screenshot, not only its line and dot.
-            Scene(group: g, id: "intro-page-agent", args: Self.firstRun + ["-cmux-mobile-intro-page", "agent"], env: Self.mock,
-                  signedIn: false, settle: 3) { app in self.stripShows(app, page: "agent") },
-            Scene(group: g, id: "intro-page-chief", args: Self.firstRun + ["-cmux-mobile-intro-page", "chief"], env: Self.mock,
-                  signedIn: false, settle: 3) { app in self.stripShows(app, page: "chief") },
-            Scene(group: g, id: "intro-page-browser", args: Self.firstRun + ["-cmux-mobile-intro-page", "browser"], env: Self.mock,
-                  signedIn: false, settle: 3) { app in self.stripShows(app, page: "browser") },
+            // Each page through its dot, as a person reaches it; a miss if the strip doesn't show it.
+            Scene(group: g, id: "intro-page-agent", args: Self.firstRun, env: Self.mock,
+                  signedIn: false, settle: 3) { app in self.openIntroPage(app, "agent") },
+            Scene(group: g, id: "intro-page-chief", args: Self.firstRun, env: Self.mock,
+                  signedIn: false, settle: 3) { app in self.openIntroPage(app, "chief") },
+            Scene(group: g, id: "intro-page-browser", args: Self.firstRun, env: Self.mock,
+                  signedIn: false, settle: 3) { app in self.openIntroPage(app, "browser") },
             Scene(group: g, id: "intro-after-swipe", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.wait(app.scrollViews["setup.intro.tour"].firstMatch, "intro strip") },
@@ -334,10 +339,10 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
                     { C.wait(app.scrollViews["setup.teams.choose"], "team chooser") },
                 ])
             },
-            Scene(group: g, id: "team-after-last-continue", args: Self.firstRun + ["-cmux-mobile-intro-page", "browser"], env: Self.mock,
+            Scene(group: g, id: "team-after-last-continue", args: Self.firstRun, env: Self.mock,
                   signedIn: false, settle: 3) { app in
                 C.steps([
-                    { self.stripShows(app, page: "browser") },
+                    { self.openIntroPage(app, "browser") },
                     { C.tap(app.buttons["setup.intro.continue"], "intro Continue on the last page") },
                     { C.wait(app.scrollViews["setup.teams.choose"], "team chooser") },
                 ])
