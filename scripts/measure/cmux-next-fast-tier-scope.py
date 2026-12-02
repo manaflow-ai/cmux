@@ -3,9 +3,10 @@
 
 Checks both routing entry points for identical selections and reasons. Times
 suite lookup separately from the wider route and counts Swift directory walks
-and file reads across the registered suites.
+and file reads across the registered suites. A second comparison resolves
+100 suite filenames in the same source tree.
 
-Run: cmux-ci run --os linux --class light --measurement --script scripts/measure/cmux-next-fast-tier-scope.py --ref HEAD_SHA --arg=--base --arg=BASE_SHA
+Run with `python3 scripts/measure/cmux-next-fast-tier-scope.py --base BASE_SHA`.
 """
 
 import argparse
@@ -79,6 +80,25 @@ def measure(router, runner, samples):
     return verdict, {"median_ms": round(median(elapsed) * 1000, 2), "walks": walks, "swift_reads": reads}
 
 
+def measure_many_suites(base_router, router):
+    graph = router.load_graph(ROOT)
+    suites = set(sorted({
+        source.stem
+        for target in graph["targets"].values()
+        if target["kind"] == "test" and target.get("path")
+        for source in (ROOT / target["path"]).rglob("*.swift")
+    })[:100])
+
+    start = perf_counter()
+    before = {suite: base_router.suite_targets(ROOT, graph, suite) for suite in suites}
+    base_seconds = perf_counter() - start
+    start = perf_counter()
+    after = router.suite_targets(ROOT, graph, suites)
+    change_seconds = perf_counter() - start
+    return {"suites": len(suites), "same": before == after,
+            "before_seconds": round(base_seconds, 4), "after_seconds": round(change_seconds, 4)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", required=True, help="git revision of the earlier router and runner")
@@ -89,11 +109,15 @@ def main():
 
     base = subprocess.check_output(["git", "rev-parse", "--verify", f"{args.base}^{{commit}}"],
                                    cwd=ROOT, text=True).strip()
-    before, base_cost = measure(load(ROUTER, base), load(RUNNER, base), args.samples)
-    after, current_cost = measure(load(ROUTER, None), load(RUNNER, None), args.samples)
-    same = before == after
-    print(json.dumps({"base": base, "samples": args.samples, "same": same, "before": base_cost,
-                      "after": current_cost}, indent=2))
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    base_router = load(ROUTER, base)
+    router = load(ROUTER, None)
+    before, base_cost = measure(base_router, load(RUNNER, base), args.samples)
+    after, current_cost = measure(router, load(RUNNER, None), args.samples)
+    stress = measure_many_suites(base_router, router)
+    same = before == after and stress["same"]
+    print(json.dumps({"base": base, "head": head, "samples": args.samples, "same": same, "before": base_cost,
+                      "after": current_cost, "stress": stress}, indent=2))
     return 0 if same else 1
 
 
