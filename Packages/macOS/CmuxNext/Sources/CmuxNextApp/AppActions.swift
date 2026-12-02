@@ -114,6 +114,8 @@ enum AppActions {
         RemoteBrowserPages.bind(into: registry, context: context); laps.lap("RemoteBrowserPages.bind")
         ResourceHandlers.bind(into: registry, context: context); laps.lap("ResourceHandlers.bind")
         LinkHandlers.bind(into: registry, context: context); laps.lap("LinkHandlers.bind")
+        // Cloud VMs are disabled on this branch; keep the catalog action bound so HandlerCoverage passes.
+        registry.bind("palette.openCloudPane", unavailable: { "Cloud VMs are disabled on this branch." }) { _ in }
         if !deferring { bindDeferred(services, laps: laps) }
         // Last: a catalog row with a daemon request and no handler above sends it (cmux-action-catalog `Action::request`); deferring, a fallback the deferred binder replaces.
         registry.bindingFallbacks(deferring) { CatalogRequestHandlers(host: services).bind(into: registry); laps.lap("CatalogRequestHandlers"); HandlerPlaceholders.bind(into: registry); laps.lap("HandlerPlaceholders.bind") }

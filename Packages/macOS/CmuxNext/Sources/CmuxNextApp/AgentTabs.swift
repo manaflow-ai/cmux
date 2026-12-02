@@ -592,7 +592,10 @@ final class AgentTabStore {
         }
         // An existing chat of this Mac (a sidebar click, Open in Tab, a subagent's pane) adopts the
         // spare too: it is loaded and connected, and switches to the chat in place.
-        if let session = AgentPaneSpareAdoption(thisMac: kind == .local, session: sessions[tabKey] ?? record.session,
+        // Skip spare adoption when the bundled agent-server trajectory host is active, since
+        // spares host the cmux New Tab Page rather than an agent-server trajectory view.
+        if AgentServerEnvironment.resolve() == nil,
+           let session = AgentPaneSpareAdoption(thisMac: kind == .local, session: sessions[tabKey] ?? record.session,
                                                 newTabPage: newTabPages[tabKey] != nil, seeded: seed != nil,
                                                 wake: wakeStates[tabKey].map { !$0.holdsOnlyPlace } ?? false || relaunchWake.mayHold(tabKey.relaunchKeyCandidates))
             .adoptedCounting(relaunchWake: relaunchWake.mayHold(tabKey.relaunchKeyCandidates), chiefKeeps: chiefKeepsSession, into: retirer.sources),
@@ -766,7 +769,8 @@ final class AgentTabStore {
         AgentPaneNewTabFrame.shared.pageMade(model)
         model.linkScheme = linkScheme
         (model.readAloud, model.cloudMachines, model.remoteControl, model.transport.peerApprover) = (readAloud, cloudMachines, remoteControl, peerApprover)
-        guard let source, let view = AgentPaneView(model: model, source: source, renderRate: renderRate, pageHost: AgentPaneTunables.pageHost.value || AgentPaneTunables.chromium.value, shared: paneShared) else { return nil }
+        let usePageHost = (model.newTab != nil || AgentServerEnvironment.resolve() == nil) && (AgentPaneTunables.pageHost.value || AgentPaneTunables.chromium.value)
+        guard let source, let view = AgentPaneView(model: model, source: source, renderRate: renderRate, pageHost: usePageHost, shared: paneShared) else { return nil }
         DebugTimings.markLaunch("agent_pane.view_created")
         livePages.made(view)
         view.customization = customization.current

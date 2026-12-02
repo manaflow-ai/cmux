@@ -59,9 +59,10 @@ public final class AgentServerHost {
         runningServer?.loopbackOrigin
     }
 
-    /// Embed URL loaded directly by `AgentPaneView`:
-    /// `http://127.0.0.1:<port>/?cmuxEmbed=1#token=<desktopBootstrapToken>`.
-    public func embedURL(workspaceMode: String? = nil) -> URL? {
+    /// Embed URL loaded directly by `AgentPaneView` for the trajectory-only
+    /// chat pane (no T3 sidebar or workspace chrome):
+    /// `http://127.0.0.1:<port>/?cmuxEmbed=1[&cwd=...][&threadId=...]#token=<desktopBootstrapToken>`.
+    public func embedURL(cwd: String? = nil, threadId: String? = nil) -> URL? {
         guard let server = runningServer else { return nil }
         var components = URLComponents()
         components.scheme = "http"
@@ -69,8 +70,11 @@ public final class AgentServerHost {
         components.port = Int(server.port)
         components.path = "/"
         var queryItems = [URLQueryItem(name: "cmuxEmbed", value: "1")]
-        if let workspaceMode, !workspaceMode.isEmpty {
-            queryItems.append(URLQueryItem(name: "cmuxMode", value: workspaceMode))
+        if let cwd, !cwd.isEmpty {
+            queryItems.append(URLQueryItem(name: "cwd", value: cwd))
+        }
+        if let threadId, !threadId.isEmpty {
+            queryItems.append(URLQueryItem(name: "threadId", value: threadId))
         }
         components.queryItems = queryItems
         components.fragment = "token=\(server.bootstrapToken)"

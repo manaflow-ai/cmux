@@ -61,6 +61,10 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
         if pid != 0 { view?.knownWebContentPid = pid }
         view?.pageLoadedAgain()
         view?.applyTheme(force: true)
+        if view?.agentServerModeActive == true {
+            view?.model.paintedSettled = true
+            view?.model.markPainted()
+        }
         // The initial zoom can run before WebKit has a document. Reapply it after the
         // document exists so the interface scale and page scale are visible on first paint.
         view?.applyZoom()

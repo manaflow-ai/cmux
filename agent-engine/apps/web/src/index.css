@@ -1501,10 +1501,11 @@ html[data-theme-id="cmux"] {
   }
 }
 
-/* Embedded single-pane mode (?cmuxEmbed=1 or window.__CMUX_EMBED__): zero out
-   collapsed sidebar titlebar inset and standalone download chrome. */
+/* Embedded trajectory-only mode (?cmuxEmbed=1 or window.__CMUX_EMBED__): zero out
+   sidebar insets and topbar height so the extracted chat trajectory fills the cmux pane edge-to-edge. */
 html[data-cmux-embed="true"] {
   --workspace-titlebar-content-left: 0px;
+  --workspace-topbar-height: 0px;
 }
 
 /* Theme files are expressed in app color roles and mapped to the existing

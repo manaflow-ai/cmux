@@ -421,9 +421,10 @@ public final class AgentPaneView: NSView {
             webView.uiDelegate = fileChooser
             addSubview(webView)
             model.pageStamps.mark("webview_load")
-            source.load(into: webView)
-            if AgentServerEnvironment.resolve() != nil {
+            if model.newTab == nil, AgentServerEnvironment.resolve() != nil {
                 connectToAgentServer(.shared)
+            } else {
+                source.load(into: webView)
             }
         }
         beginLoadingState()

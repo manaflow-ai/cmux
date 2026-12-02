@@ -23,6 +23,7 @@ import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog"
 import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
+import { CmuxTrajectoryPane } from "../components/CmuxTrajectoryPane";
 import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
 import { DevReplayHost } from "../components/DevReplayHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
@@ -188,6 +189,19 @@ function RootRouteBranch() {
     return <Outlet />;
   }
 
+  const cmuxEmbed = isCmuxEmbedMode();
+  // Embedded trajectory-only mode inside cmux: mount ONLY the extracted chat
+  // trajectory + composer (zero T3 sidebar, header, welcome gate, drawers, or
+  // standalone workspace chrome).
+  if (cmuxEmbed && primaryEnvironmentAuthenticated) {
+    return (
+      <>
+        <CmuxTrajectoryPane />
+        <ConfirmDialogHost />
+      </>
+    );
+  }
+
   // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
   // first-run gate and the event router, whose first navigation would leave the page.
   const appHosts = (
@@ -214,11 +228,10 @@ function RootRouteBranch() {
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
   );
-  const cmuxEmbed = isCmuxEmbedMode();
   const appShell = (
     <CommandPalette>
-      {/* Setup starts with an empty workspace, and cmuxEmbed hides the standalone thread sidebar. */}
-      <AppSidebarLayout showSidebar={!isWelcome && !cmuxEmbed}>
+      {/* Setup starts with an empty workspace. */}
+      <AppSidebarLayout showSidebar={!isWelcome}>
         <Outlet />
       </AppSidebarLayout>
     </CommandPalette>

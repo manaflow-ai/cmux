@@ -31,8 +31,8 @@ extension AgentPaneView {
     }
 
     /// Installs the initial document-start theme script and loads the local
-    /// `AgentServerHost` web app directly in `webView`.
-    public func connectToAgentServer(_ host: AgentServerHost = .shared, workspaceMode: String? = "workspace") {
+    /// `AgentServerHost` trajectory-only chat pane directly in `webView`.
+    public func connectToAgentServer(_ host: AgentServerHost = .shared) {
         agentServerConnectTask?.cancel()
         pairIPhoneHost = host
         agentServerModeActive = true
@@ -56,8 +56,11 @@ extension AgentPaneView {
             do {
                 _ = try await host.ensureRunning()
                 try Task.checkCancellation()
-                guard !self.model.pageClosed, let url = host.embedURL(workspaceMode: workspaceMode) else { return }
-                Self.agentServerLogger.info("loading agent-server UI at 127.0.0.1:\(url.port ?? 0)")
+                let seedCwd = await self.model.seed?.peek()?.cwd
+                let cwd = seedCwd ?? self.model.chosenFolder ?? self.model.pickedFolder ?? self.model.workspaceRoots?().first
+                let threadId = self.model.sessionId
+                guard !self.model.pageClosed, let url = host.embedURL(cwd: cwd, threadId: threadId) else { return }
+                Self.agentServerLogger.info("loading agent-server trajectory pane at 127.0.0.1:\(url.port ?? 0)")
                 self.webView.load(URLRequest(url: url))
             } catch is CancellationError {
                 return

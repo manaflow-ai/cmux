@@ -5,17 +5,18 @@ declare global {
 }
 
 /**
- * True when agent-engine web is embedded as a single pane inside CmuxNext
- * (`?cmuxEmbed=1` or `window.__CMUX_EMBED__ === true`), unless explicitly overridden
- * by `?cmuxMode=workspace`.
+ * True when agent-engine web is embedded as a trajectory-only chat pane inside
+ * CmuxNext (`?cmuxEmbed=1` or `window.__CMUX_EMBED__ === true`).
+ *
+ * Embedded mode never mounts the standalone sidebar, workspace header,
+ * onboarding/welcome flow, command palette, or drawers — cmux owns all
+ * window/workspace/sidebar/tab chrome and uses agent-engine strictly for the
+ * chat trajectory and composer.
  */
 export function isCmuxEmbedMode(): boolean {
   if (typeof window === "undefined") return false;
   try {
     const params = new URLSearchParams(window.location.search);
-    if (params.get("cmuxMode") === "workspace" && params.get("cmuxEmbed") !== "1") {
-      return false;
-    }
     if (params.get("cmuxEmbed") === "1") {
       return true;
     }
@@ -26,6 +27,24 @@ export function isCmuxEmbedMode(): boolean {
     window.__CMUX_EMBED__ === true ||
     (typeof document !== "undefined" && document.documentElement.dataset.cmuxEmbed === "true")
   );
+}
+
+/**
+ * Reads optional trajectory launch parameters supplied by `AgentPaneView`
+ * (`?cmuxEmbed=1&cwd=...&threadId=...`).
+ */
+export function getCmuxEmbedParams(): { cwd: string | null; threadId: string | null } {
+  if (typeof window === "undefined") {
+    return { cwd: null, threadId: null };
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const cwd = params.get("cwd")?.trim() || null;
+    const threadId = params.get("threadId")?.trim() || null;
+    return { cwd, threadId };
+  } catch {
+    return { cwd: null, threadId: null };
+  }
 }
 
 /**
