@@ -332,11 +332,13 @@ git_q -C "$src" checkout -q --detach "$covered"
 RUN_ID=9 request --sha "$covered" --release-compile-green
 [[ "$status" == 0 ]] && dispatched "$covered" || fail "a superseded commit whose covering tip passed must be promoted:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "superseded by ${checked:0:12}" <<<"$out" || fail "the covering tip must be named in the precheck reason:" "$out"
+# A covering tip that failed or still runs leaves the superseded commit with no verdict (pending): it waits under
+# NIGHTLY_NEXT_PRECHECK_PENDING=wait; the default promotes a pending commit (#71437, the cases above).
 run_id=10
 for word in fail running; do
   echo "$word" > "$TMP/precheck/$checked"
-  RUN_ID=$run_id request --sha "$covered" --release-compile-green
-  [[ "$status" == 0 ]] && ! dispatched "$covered" || fail "a superseded commit whose covering tip is $word must wait:" "$out" "$(cat "$TMP/gh.log")"
+  RUN_ID=$run_id NIGHTLY_NEXT_PRECHECK_PENDING=wait request --sha "$covered" --release-compile-green
+  [[ "$status" == 0 ]] && ! dispatched "$covered" || fail "a superseded commit whose covering tip is $word must wait under NIGHTLY_NEXT_PRECHECK_PENDING=wait:" "$out" "$(cat "$TMP/gh.log")"
   grep -q "${covered:0:12}: not prechecked yet" <<<"$out" || fail "the $word covering tip must leave it pending:" "$out"
   run_id=$((run_id + 1))
 done
