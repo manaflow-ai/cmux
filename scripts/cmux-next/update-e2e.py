@@ -634,6 +634,19 @@ def draft(acp, session):
         return f"error: {error}"
 
 
+def warm_new_tab(work):
+    """One untimed message on a throwaway session before the update, so the timed send after it does not pay the
+    test agent's cold start (a loaded runner took 29 s for it, against the 30 s wait). Not a check."""
+    acp = Acpmux()
+    wait(acp.answers, 60)
+    acp.call("acp.trust.set", {"cwd": work, "level": "trusted"})
+    created = acp.call("session/new", {"cwd": work, "mcpServers": [], "_meta": {"acpmux": {"harness": FAKE_HARNESS}}}) or {}
+    session = created.get("sessionId")
+    if session:
+        acp.prompt(session, "warm up")
+        wait(lambda: "echo: warm up" in acp.text(session) and acp.status(session) != "running", 90)
+
+
 def new_tab_send(work):
     """A fresh session on the test agent, as a New Tab opens one, sent one message after the update:
     the agent must answer it. Recorded as one check."""
@@ -704,6 +717,8 @@ def main():
         app = App(path, config)
         launched = bool(app.launch(log))
         record("older build launched, control socket answers", launched)
+        if launched:
+            warm_new_tab(work)
         if not launched:
             # Nothing after this can say anything about the update: every later step would wait out its own
             # timeout (27 min in run 46852854854). Stop here, red, with the diagnostics above.
