@@ -17,8 +17,15 @@ pub(crate) struct Authority {
 impl Authority {
     /// The authority of this OS account: [`root_in`] its home, copied once from the folder the
     /// agent daemon kept ([`migrate_once`]).
+    ///
+    /// A share host on a per-build node home (`~/.acpmux/builds/<key>`: a DEV, staging, RC or
+    /// other non-NIGHTLY build) keeps its own record ([`build_root_in`]) and copies nothing: a
+    /// tagged build never reads NIGHTLY's record, and its grants never reach NIGHTLY's.
     pub(crate) fn current(legacy: PathBuf) -> Result<Self> {
         let home = account_home()?;
+        if let Some(key) = build_key(&home, &legacy) {
+            return Ok(Self { root: build_root_in(&home, &key), legacy });
+        }
         let root = root_in(&home);
         let old = crate::consent::resolve_supervised_home(&home).join("machine-consent");
         if let Err(why) = migrate_once(&old, &root) {
@@ -314,6 +321,24 @@ pub(crate) fn for_account(mut status: Value, account: Option<&str>) -> Value {
 /// `<home>/.cmux/share-host/machine-consent`, one per account, whatever the tag or environment.
 pub(crate) fn root_in(home: &Path) -> PathBuf {
     home.join(".cmux").join("share-host").join("machine-consent")
+}
+
+/// The consent record's folder of the build `key` for the OS account whose home is `home`:
+/// `<home>/.cmux/share-host/builds/<key>/machine-consent`.
+pub(crate) fn build_root_in(home: &Path, key: &str) -> PathBuf {
+    home.join(".cmux").join("share-host").join("builds").join(key).join("machine-consent")
+}
+
+/// The build key when `node_home` is exactly `<home>/.acpmux/builds/<key>` (cmux-agent-pane-policy
+/// `BuildIdentity::acpmux_home` for every build but NIGHTLY and an unbundled process), else None.
+/// Only that one shape counts, so an environment can pick another build's record and never
+/// NIGHTLY's or a path outside the account's own state.
+fn build_key(home: &Path, node_home: &Path) -> Option<String> {
+    if node_home.parent()? != crate::consent::default_home_in(home).join("builds") {
+        return None;
+    }
+    let key = node_home.file_name()?.to_str()?;
+    (!key.is_empty() && !key.starts_with('.')).then(|| key.to_owned())
 }
 
 /// Copies the consent record from `old` (the agent daemon's `~/.acpmux/machine-consent`) to `new`

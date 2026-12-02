@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextServer
 import CmuxNextWakeups
@@ -42,11 +43,23 @@ final class ShareHostConsentLine: JoinConsentLine {
         self.socket = socket
     }
 
-    /// The node home `~/.acpmux` from the user's password entry (`getpwuid`), as the launchd job's share
-    /// host resolves it (the share host's `ACPMUX_HOME` default).
+    /// This build's node home, under the user's home from the password entry (`getpwuid`): `~/.acpmux` for
+    /// NIGHTLY (the home the launchd job's share host serves), else `~/.acpmux/builds/<build key>`
+    /// (cmux-tui `BuildIdentity::acpmux_home`), so a DEV or other tagged build never binds NIGHTLY's socket
+    /// or runs its hub link.
     nonisolated static var nodeHome: String? {
         guard let home = getpwuid(geteuid())?.pointee.pw_dir else { return nil }
-        return String(cString: home) + "/.acpmux"
+        return nodeHome(userHome: String(cString: home), build: BuildIdentity(bundle: .main))
+    }
+
+    nonisolated static func nodeHome(userHome: String, build: BuildIdentity) -> String {
+        let shared = userHome + "/.acpmux"
+        return usesSharedNodeHome(build) ? shared : shared + "/builds/" + build.key
+    }
+
+    /// Whether `build` serves the shared node home `~/.acpmux` (NIGHTLY, or a process outside any bundle).
+    nonisolated static func usesSharedNodeHome(_ build: BuildIdentity) -> Bool {
+        build.keepsSharedRoots || build.kind == .unbundled
     }
 
     /// The device channel's socket: `<node home>/share-host/device.sock`.
@@ -184,8 +197,10 @@ final class ShareHostConsentLine: JoinConsentLine {
 
 /// The `cmux share-host serve --person-key-fd 0` this app starts when the share host on the socket cannot
 /// take its person key (an unsigned DEV share host, another install's, or none). It binds the device
-/// channel of the shared node home (`ACPMUX_HOME=~/.acpmux`) in place of the launchd job's, which this app
-/// boots out first (one share host per home) and bootstraps again when the app quits. Once per launch.
+/// channel of this build's node home (``ShareHostConsentLine/nodeHome``). Only NIGHTLY's is the shared
+/// `~/.acpmux` the launchd job serves: NIGHTLY boots that job out first (one share host per home) and
+/// bootstraps it again when the app quits. Any other build has a home of its own and never touches the
+/// job, NIGHTLY's socket or NIGHTLY's consent record. Once per launch.
 /// Known gap: after an app crash the child keeps running and the job stays out until the next launch or
 /// login (the share host has no exit-with-parent yet).
 @MainActor
@@ -208,14 +223,22 @@ final class ShareHostServeChild {
         tried = true
         let before = Self.inode(socketPath)
         // One share host per node home: the launchd job's stops while this app's runs (both would run the
-        // hub link for one device), and starts again when the app quits.
-        stoppedJob = Self.stopLaunchdJob()
+        // hub link for one device), and starts again when the app quits. Only when this app's node home is
+        // the job's: a build with its own home never stops a job it did not start.
+        if ShareHostConsentLine.usesSharedNodeHome(BuildIdentity(bundle: .main)) {
+            stoppedJob = Self.stopLaunchdJob()
+        }
         let process = Process()
         process.executableURL = cli
         process.arguments = ["share-host", "serve", "--person-key-fd", "0"]
-        // The same node home the launchd job serves (the child's own build home otherwise).
+        // This build's node home, named: never one inherited from another app's terminal.
         var environment = ProcessInfo.processInfo.environment
-        if let home = ShareHostConsentLine.nodeHome { environment["ACPMUX_HOME"] = home }
+        environment["ACPMUX_HOME"] = nil
+        guard let home = ShareHostConsentLine.nodeHome else {
+            restartLaunchdJob()
+            return false
+        }
+        environment["ACPMUX_HOME"] = home
         process.environment = environment
         let keyPipe = Pipe()
         process.standardInput = keyPipe

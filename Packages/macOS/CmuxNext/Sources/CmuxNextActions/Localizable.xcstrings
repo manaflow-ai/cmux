@@ -1,6 +1,24 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "removedFeature.unavailable": {
+      "comment": "Why an action whose feature this build removed (the Cloud page as a pane, the Artifacts page) cannot run.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build of cmux doesn't include this feature."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このビルドの cmux にはこの機能が含まれていません。"
+          }
+        }
+      }
+    },
     "argument.chatPriority": {
       "extractionState": "manual",
       "localizations": {
