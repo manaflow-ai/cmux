@@ -1558,7 +1558,7 @@ fn machine_gone(error: &Value) -> bool {
 
 fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
     let deadline = Deadline::of(request, runner.now());
-    let (mut progress, began) = (Progress::default(), stage_marks::Began::now());
+    let mut progress = Progress::default();
     let mut timed = Timed::new(runner);
     let mut outcome = steps(&mut timed, request, deadline, &mut progress);
     // Rollback follows a definitive refusal. Its receipt must survive a deadline crossed
@@ -1596,7 +1596,16 @@ fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
     // The stage trace (cmuxterm-hq#7415): each step's start and length, on a reply and on a failure alike.
     let stages = timed.stages();
     match &mut outcome {
-        Outcome::Done(answer) => stage_marks::finish(&mut timed, request, answer, stages, &began),
+        Outcome::Done(answer) => {
+            // The named marks, as cloud-journey.ts names them (start_stages.rs); `reply` once a turn's end was read.
+            let mut marks = super::start_stages::chat(&stages, &timed.marks, answer);
+            let now = timed.now();
+            if answer.get("turn").is_some() || answer.get("reply").is_some() {
+                marks.mark("reply", now);
+            }
+            answer.set("stages", marks.finish(now));
+            answer.set("stages_ms", stages);
+        }
         Outcome::Failed { error, .. } => {
             if let Some(details) = error.get_mut("details").and_then(Value::as_object_mut) {
                 details.insert("stages_ms".to_owned(), stages);
@@ -3591,7 +3600,6 @@ use chat_name::{name_refused, name_script};
 mod start_fault;
 use folder::local_folder;
 use internal::link_wait;
-mod stage_marks;
 mod support;
 mod timed;
 use timed::Timed;

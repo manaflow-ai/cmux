@@ -2533,7 +2533,7 @@ async fn dispatch_method(
         method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
             Ok(hub.list_counts())
         }
-        method::MUX_STATUS => Ok(super::shutdown_drain::status(hub).await),
+        method::MUX_STATUS => Ok(crate::update_pending::with(hub.status().await).await),
         // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {

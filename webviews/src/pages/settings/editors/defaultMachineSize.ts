@@ -74,15 +74,7 @@ function isSizeLocked(spec: CloudMachineSizeSpec, plan: CloudPlanLimits | null):
 export function defaultMachineSizeOptions(
   value: unknown,
   plan: CloudPlanLimits | null,
-): {
-  selected: string;
-  options: DefaultMachineSizeOption[];
-  selectedLockedPlan?: "Plus" | "Pro" | "Max";
-  /** No Cloud plan at all (`none` / `free`): Cloud itself is locked until cmux NEXT Plus. */
-  cloudLocked: boolean;
-} {
-  const planId = plan?.plan_id?.trim().toLowerCase();
-  const cloudLocked = planId === "none" || planId === "free";
+): { selected: string; options: DefaultMachineSizeOption[]; selectedLockedPlan?: "Plus" | "Pro" | "Max" } {
   const raw = typeof value === "string" && value !== "" ? value : DEFAULT_MACHINE_SIZE_AUTO;
   const known = CLOUD_MACHINE_SIZE_SPECS.some((spec) => spec.value === raw);
   const selected = known ? raw : DEFAULT_MACHINE_SIZE_AUTO;
@@ -99,7 +91,6 @@ export function defaultMachineSizeOptions(
   return {
     selected,
     options,
-    cloudLocked,
     ...(current?.locked && current.requiresPlan ? { selectedLockedPlan: current.requiresPlan } : {}),
   };
 }

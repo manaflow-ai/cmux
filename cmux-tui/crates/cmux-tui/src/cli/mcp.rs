@@ -49,7 +49,6 @@ mod pptx_view;
 mod remote_tools;
 mod render_tool;
 mod schema;
-mod scope;
 mod settings_tools;
 mod slides_tool;
 mod terminal_talk_tools;
@@ -59,7 +58,6 @@ mod token_tools;
 mod tool_list;
 mod transport;
 mod upstream;
-use scope::{ALLOWED_TOOLS_ENV, allowed_tools};
 mod upstream_listing;
 mod usage_insights_tool;
 mod v2_tools;
@@ -119,7 +117,6 @@ pub(super) fn workflow_command(global: GlobalArgs, arguments: Value) -> i32 {
     let output = global.output;
     let mut server = Server::new(LiveBackend { global }, None);
     server.allowed = allowed_tools(std::env::var_os(ALLOWED_TOOLS_ENV));
-    server.cloud_scoped = super::cloud_scope::applies();
     match server.call(&json!({"name":workflow_tools::NAME,"arguments":arguments})) {
         Ok(result) if result.get("isError").and_then(Value::as_bool) == Some(true) => {
             super::wire::print_local_error(
@@ -594,6 +591,26 @@ fn run(global: GlobalArgs, args: &[String]) -> i32 {
 /// (`CMUX_AGENT_SESSION`, acpmux `agent_tools.rs`).
 const AGENT_SESSION_ENV: &str = "CMUX_AGENT_SESSION";
 
+/// The env acpmux gives the cmux MCP server of a session whose preset names
+/// the tools it may use (acpmux `agent_tools::MCP_TOOLS_ENV`, the Chief's
+/// turns). Fail closed: an empty value allows no tool.
+const ALLOWED_TOOLS_ENV: &str = "CMUX_MCP_TOOLS";
+
+/// The allowlist in `value`, or `None` when the env is unset.
+fn allowed_tools(value: Option<std::ffi::OsString>) -> Option<BTreeSet<String>> {
+    let value = value?;
+    Some(
+        value
+            .to_str()
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
 /// Who started this `serve`, by the env acpmux gives the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Caller {
@@ -715,7 +732,6 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
     server.code_mode = code_mode;
     server.computer_use_only = computer_use_only;
     server.allowed = allowed_tools(std::env::var_os(ALLOWED_TOOLS_ENV));
-    server.cloud_scoped = super::cloud_scope::applies();
     // Behind acpmux's MCP gateway no notice of this server reaches the client, so a stored first
     // answer could never be corrected there; the gateway starts a chat from its own kept answers.
     server.exec_listings = upstream_listing::default_dir()
@@ -841,8 +857,6 @@ pub(super) struct Server<B> {
     /// `CMUX_MCP_TOOLS`: the only tools listed and callable. It turns code
     /// mode off (the few tools are listed directly).
     allowed: Option<BTreeSet<String>>,
-    /// An agent chat on a cmux Cloud machine: own tools only as `scope.rs` lists.
-    cloud_scoped: bool,
     /// Only the workflow host adapter can install this one-use operation.
     /// Script arguments never create an authenticated daemon activity.
     workflow_activity: Option<workflow::Internal>,
@@ -897,7 +911,6 @@ impl<B: Backend> Server<B> {
             code_mode: false,
             script_limits: code_mode::Limits::default(),
             allowed: None,
-            cloud_scoped: false,
             workflow_activity: None,
             upstreams: Vec::new(),
             defer: false,
@@ -1160,9 +1173,6 @@ impl<B: Backend> Server<B> {
         if let Some(allowed) = &self.allowed {
             tools.retain(|tool| tool["name"].as_str().is_some_and(|name| allowed.contains(name)));
         }
-        if self.cloud_scoped {
-            scope::retain_cloud(&mut tools, &self.upstreams);
-        }
         if self.computer_use_only {
             tools
                 .retain(|tool| tool["name"].as_str().is_some_and(code_mode::computer_use::is_tool));
@@ -1201,11 +1211,6 @@ impl<B: Backend> Server<B> {
     }
 
     fn tool_refusal(&self, name: &str) -> Option<Value> {
-        if self.cloud_scoped
-            && let Some(error) = scope::cloud_refusal(name, &self.upstreams)
-        {
-            return Some(tool_error(envelope(error, "not_run", None)));
-        }
         if let Some(path) = &self.config
             && let Some(message) = refusal(path)
         {

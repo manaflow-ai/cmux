@@ -248,10 +248,6 @@ pub struct BookDaemon {
     pub health: Option<Value>,
     #[serde(default)]
     pub health_at: Option<u64>,
-    /// Whether the hub knows this daemon as a Cloud machine's (cmux-platform `MeshDaemon.cloud`),
-    /// so a listing says where an agent runs: this machine, a Cloud machine, or a device.
-    #[serde(default)]
-    pub cloud: bool,
 }
 
 /// One live session in the address book, as its daemon's heartbeat listed it.
@@ -423,11 +419,6 @@ pub struct Sender {
     /// that does not carry it drops it, and the receiver names the machine the hub proved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<serde_json::Value>,
-    /// Set by the hub, never by a sender: the message came from a Cloud machine
-    /// (cmux-platform `MeshInboxMessage.from.cloudMachine`). It is information for the agent to
-    /// read at its next turn boundary, never work to start (`mesh_relay.rs` `team_delivery`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub cloud_machine: bool,
 }
 
 /// When a message reaches a busy session: after its turn (`turn-end`), or into the running

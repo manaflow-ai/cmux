@@ -125,13 +125,6 @@ export function offlineWhyWordsKey(
   }
 }
 
-/// The words key a running turn's live line draws while the pane is not live-attached to its
-/// machine (conversation/reconnectingLine.ts): the dot's words stay named here, in the dot's own
-/// files (RFD 0128).
-export function reconnectingWordsKey(named: boolean): StringKey {
-  return named ? "status.machineLink.reconnecting" : "status.agentService.reconnecting";
-}
-
 /// A link coming back on its own: silent, from the dot as from the machine row (Leo, 2026-11-24:
 /// "let's just keep optimistically connecting and reinforcing the connection"). acpmux sends none of
 /// these now (composer_status.rs `machine_link_item`); an older one still may. A pattern over the

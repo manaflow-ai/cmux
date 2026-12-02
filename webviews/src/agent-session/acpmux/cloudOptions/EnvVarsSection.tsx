@@ -1,9 +1,8 @@
 import { useEffect, useId, useState } from "react";
 import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
-import { Button } from "../../../ui/Button";
 import { Switch } from "../../../ui/Switch";
 import { openCloudEnvironment } from "../cloudEnvironment";
-import { AUTO_ENVIRONMENT, autoEditEnvironment } from "../cloudEnvironmentChoice";
+import { AUTO_ENVIRONMENT } from "../cloudEnvironmentChoice";
 import { useT } from "../i18n";
 import { postNative } from "../native";
 import {
@@ -28,10 +27,6 @@ export type EnvVarsSectionProps = CloudOptionsSectionProps & {
   environments?: readonly CloudEnvironment[];
   /// The host call, for tests; the app's by default.
   post?: Post;
-  /// Omit the redundant section heading when rendered inside the Environment variables submenu.
-  bare?: boolean;
-  /// Called before opening the Cloud Environment editor sheet (e.g. to close the parent menu).
-  onOpenEditor?: () => void;
 };
 
 type FolderState =
@@ -49,8 +44,6 @@ export function EnvVarsSection({
   cwd,
   environments,
   post = postNative,
-  bare = false,
-  onOpenEditor,
 }: EnvVarsSectionProps) {
   const t = useT();
   const id = useId();
@@ -93,16 +86,10 @@ export function EnvVarsSection({
   const allFolder = variables.length > 0 && variables.every((v) => folderPicked(value.envVars, v.name));
 
   return (
-    <section
-      className="acpmux-cloud-env"
-      aria-labelledby={bare ? undefined : `${id}-title`}
-      aria-label={bare ? t("cloudOptions.env.title") : undefined}
-    >
-      {!bare && (
-        <h3 id={`${id}-title`} className="acpmux-cloud-env-title">
-          {t("cloudOptions.env.title")}
-        </h3>
-      )}
+    <section className="acpmux-cloud-env" aria-labelledby={`${id}-title`}>
+      <h3 id={`${id}-title`} className="acpmux-cloud-env-title">
+        {t("cloudOptions.env.title")}
+      </h3>
 
       <div className="acpmux-cloud-env-row">
         <label htmlFor={`${id}-environment`}>{t("composer.environment")}</label>
@@ -119,22 +106,17 @@ export function EnvVarsSection({
             </option>
           ))}
         </select>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={disabled}
-          onClick={() => {
-            onOpenEditor?.();
-            const target = own ?? autoEditEnvironment(listed ?? []);
-            openCloudEnvironment({ ...(target ? { environmentId: target } : {}), section: "variables" });
-          }}
+        <button
+          type="button"
+          disabled={disabled || !own}
+          onClick={() => own && openCloudEnvironment({ environmentId: own, section: "variables" })}
         >
           {t("environment.edit")}
-        </Button>
+        </button>
       </div>
 
       {cwd && (
-        <fieldset className="acpmux-cloud-env-group" aria-labelledby={`${id}-folder`}>
+        <div className="acpmux-cloud-env-group" role="group" aria-labelledby={`${id}-folder`}>
           <div className="acpmux-cloud-env-group-head">
             <span id={`${id}-folder`}>{t("cloudOptions.env.folder")}</span>
             {variables.length > 1 && (
@@ -179,10 +161,10 @@ export function EnvVarsSection({
               <p className="acpmux-cloud-env-note">{t("cloudOptions.env.folderHint")}</p>
             </>
           )}
-        </fieldset>
+        </div>
       )}
 
-      <fieldset className="acpmux-cloud-env-group" aria-labelledby={`${id}-deps`}>
+      <div className="acpmux-cloud-env-group" role="group" aria-labelledby={`${id}-deps`}>
         <div className="acpmux-cloud-env-group-head">
           <span id={`${id}-deps`}>{t("cloudOptions.env.dependencies")}</span>
         </div>
@@ -210,7 +192,7 @@ export function EnvVarsSection({
             <p className="acpmux-cloud-env-note">{t("cloudOptions.env.dependencyHint")}</p>
           </>
         )}
-      </fieldset>
+      </div>
     </section>
   );
 }

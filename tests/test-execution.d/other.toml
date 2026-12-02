@@ -91,11 +91,6 @@ path = "tests/test_base_coalesce_record_dir.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_base_coalesce_until_done.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_coalesce_until_done.py"
-
-[[test]]
 path = "tests/test_base_merge_warning.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_merge_warning.py"

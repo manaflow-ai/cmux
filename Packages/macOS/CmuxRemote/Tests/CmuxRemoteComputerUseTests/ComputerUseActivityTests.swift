@@ -144,20 +144,4 @@ import Testing
         #expect(took9)
         #expect(activity.fields.first?["stopped"] == nil)
     }
-
-    @Test func clearEndsAllTrackedSessionsIncludingStoppedOnes() {
-        let rig = Rig(windows: [42: .init(id: "com.apple.TextEdit", name: "TextEdit", pid: 501)])
-        let reporter = rig.reporter()
-        reporter.noteCapture(.window(42))
-        reporter.noteCursor(cursor("click"))
-        reporter.noteStopped("s1", true)
-        let before = rig.written.count
-        reporter.clear()
-        #expect(rig.written.count == before + 1)
-        #expect(rig.written.last?["session"] as? String == "s1")
-        #expect(rig.written.last?["ended"] as? Bool == true)
-        #expect(reporter.window(of: "s1") == nil)
-        reporter.clear()
-        #expect(rig.written.count == before + 1, "a second clear emits nothing")
-    }
 }
