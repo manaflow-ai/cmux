@@ -21,30 +21,31 @@ import Testing
         }
     }
 
-    /// Lucas 2026-11-17: "the default omnibar should be the same as compact omnibar, we should match them exactly".
-    /// Every `omnibar*` size of Default is Compact's, and its toolbar glyphs resolve alike. Only the bar's height, its
-    /// corner, the URL text, the search glyph and the star differ (`defaultsOmnibarIsChromes`).
+    /// Default's toolbar glyphs and trailing sizes are Compact's (Lucas 2026-11-17); its location bar and popup are Chrome
+    /// 156's (`defaultsOmnibarIsChromes`, Chrome parity program 2026-12-02).
     @Test func defaultsOmnibarIsCompacts() {
         let cozy = DensityPreset.cozy.tokens, compact = DensityPreset.compact.tokens
-        let keys = compact.tokens.keys.filter { $0.hasPrefix("omnibar") && !["omnibarHeight", "omnibarCornerRadius", "omnibarFontSize", "omnibarIconSize", "omnibarStarGlyphSize"].contains($0) }
+        let keys = compact.tokens.keys.filter { $0.hasPrefix("omnibar") && Self.chromeOmnibar[$0] == nil && $0 != "omnibarStarGlyphSize" }
             + ["toolbarGlyphSize"]
-        #expect(keys.count > 10)
+        #expect(keys.count > 5)
         for key in keys { #expect(cozy.tokens[key] == compact.tokens[key], "omnibar token \(key)") }
         #expect(cozy.toolbarGlyphSize == compact.toolbarGlyphSize)
     }
 
-    /// Lucas 2026-11-17: "for chrome the omnibar should be 34px tall (chrome = default, but still same font size)".
-    /// Default's bar is Chrome's 34 pt with Helium's roundness (8 on 28: 9.5 pt), and the toolbar buttons are as tall.
-    /// Lucas 2026-11-17: "for default our font size has to be 1px taller in height": the URL's capitals are 11 pt, a
-    /// point over Compact's 10 (`HeliumToolbarSizeTests.theURLsCapitalsFillWholeRowsWithSmoothing`).
+    /// Default's location bar and suggestion popup: Google Chrome 156's (cmux-design-core `CHROME_OMNIBAR`; Chrome parity
+    /// program 2026-12-02, owner: "pixel perfect parity with chrome ... including omnibar while typing"): the 34 pt pill,
+    /// 14 px text, the 5 / 8 column (12 / 14 with the popup open), and the popup's frame and 40 pt rows.
+    static let chromeOmnibar: [String: Double] = [
+        "omnibarHeight": 34, "omnibarCornerRadius": 17, "omnibarFontSize": 14, "omnibarIconLeading": 5, "omnibarTextGap": 8,
+        "omnibarPopupIconLeading": 12, "omnibarPopupTextGap": 14, "omnibarIconViewSize": 24, "omnibarIconSize": 16,
+        "omnibarPopupCornerRadius": 16, "omnibarPopupTopOutset": 5, "omnibarPopupSideOutset": 6, "omnibarPopupRowHeight": 40,
+        "omnibarPopupRowGap": 0, "omnibarPopupRowCornerRadius": 20, "omnibarPopupBottomPadding": 10,
+    ]
+
     @Test func defaultsOmnibarIsChromes() {
         let tokens = DensityPreset.cozy.tokens
-        #expect(tokens.tokens["omnibarHeight"] == 34)
-        #expect(tokens.tokens["omnibarCornerRadius"] == 9.5)
+        for (key, value) in Self.chromeOmnibar { #expect(tokens.tokens[key] == value, "\(key)") }
         #expect(tokens.toolbarButtonSize == 34)
-        #expect(tokens.tokens["omnibarFontSize"] == (11 - 0.31) / 0.70459)
-        // Its search glyph is a little taller than Compact's too (`OmnibarCapitalsCenterTests.defaultsSearchGlyphIsALittleTaller`).
-        #expect((tokens.tokens["omnibarIconSize"] ?? 0) > (DensityPreset.compact.tokens.tokens["omnibarIconSize"] ?? 0))
     }
 
     /// Lucas 2026-11-17: Helium's location bar is 28 pt tall and ours was 26. Compact's bar is Helium's 28 pt with its
@@ -66,9 +67,11 @@ import Testing
         let tokens = preset.tokens
         let t = preset.scaleFactor
         func half(_ value: Double) -> Double { (value * 2).rounded() / 2 }
-        // Default alone sets its toolbar buttons' and star plate's sides (Compact's padding on its 34 pt bar). No density sets
-        // a gap of its own for the omnibar row: the strip padding is the one gap (Lawrence 2026-11-30).
-        let defaultOnly: Set = ["omnibarButtonSize", "omnibarStarPlateSize"]
+        // Default alone sets its toolbar buttons' and star plate's sides (Compact's padding on its 34 pt bar), and Chrome's
+        // popup-open indent and popup rows. No density sets a gap of its own for the omnibar row: the strip padding is the one
+        // gap (Lawrence 2026-11-30).
+        let defaultOnly: Set = ["omnibarButtonSize", "omnibarStarPlateSize", "omnibarPopupIconLeading", "omnibarPopupTextGap",
+                                "omnibarPopupRowHeight"]
         #expect(tokens.tokens["omnibarRowGap"] == nil && tokens.tokens["tabToOmnibarGap"] == nil)
         #expect(Set(tokens.tokens.keys).subtracting(defaultOnly) == Set(reference.tokens.keys).subtracting(defaultOnly))
         let rows: [DensityPreset: Double] = [.ultraCompact: 24, .compact: 28, .cozy: 30, .comfortable: 32, .spacious: 36]
@@ -89,11 +92,9 @@ import Testing
         // Default's omnibar is Compact's (`defaultsOmnibarIsCompacts`); everything else is Default's reference times t.
         let omnibarT = preset.omnibarScaleFactor
         func factor(_ key: String) -> Double { DensityPreset.isOmnibarToken(key) ? omnibarT : t }
-        // Default's bar is Chrome's 34 pt, its corner Helium's ratio on it (`defaultsOmnibarIsChromes`).
+        // Default's bar and popup are Chrome's (`defaultsOmnibarIsChromes`).
         let chromeBar: [String: Double] = preset == .cozy
-            ? ["omnibarHeight": 34, "omnibarCornerRadius": 9.5, "omnibarFontSize": (11 - 0.31) / 0.70459,
-               "omnibarIconSize": DensityPreset.cozy.tokens.tokens["omnibarIconSize"] ?? 0,
-               "omnibarStarGlyphSize": DensityPreset.cozy.tokens.tokens["omnibarStarGlyphSize"] ?? 0] : [:]
+            ? Self.chromeOmnibar.merging(["omnibarStarGlyphSize": DensityPreset.cozy.tokens.tokens["omnibarStarGlyphSize"] ?? 0]) { $1 } : [:]
         for (key, unscaled) in DensityPreset.referenceTokens.tokens where !exceptions.contains(key) {
             let value = try #require(tokens.tokens[key])
             let expected = chromeBar[key] ?? (fonts.contains(key) ? unscaled * factor(key) : half(unscaled * factor(key)))
@@ -126,7 +127,7 @@ import Testing
             for key in ["tabIconTitleGap", "sidebarIconGap", "omnibarTextGap"] {
                 let value = try #require(tokens.tokens[key])
                 let base = try #require(DensityPreset.referenceTokens.tokens[key])
-                #expect(value == half(base * factor(key)), "\(preset): \(key)")
+                #expect(value == (chromeBar[key] ?? half(base * factor(key))), "\(preset): \(key)")
             }
         }
     }
