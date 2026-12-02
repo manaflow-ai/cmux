@@ -102,6 +102,7 @@ enum AppActions {
         AgentConfigurationHandlers.bind(into: registry, context: context); laps.lap("AgentConfigurationHandlers.bind")
         AgentChatKeyHandlers.bind(into: registry, context: context); laps.lap("AgentChatKeyHandlers.bind")
         AccountHandlers.bind(into: registry, context: context); laps.lap("AccountHandlers.bind")
+        ArtifactsPageTab.bind(into: registry, context: context); laps.lap("ArtifactsPageTab.bind")
         DaemonStartupWait(daemon: services.daemon).bind(into: registry); laps.lap("DaemonStartupWait")
         RemoteHandlers.bind(into: registry, context: context); laps.lap("RemoteHandlers.bind")
         SSHTargetHandlers.bind(into: registry, context: context); laps.lap("SSHTargetHandlers.bind")

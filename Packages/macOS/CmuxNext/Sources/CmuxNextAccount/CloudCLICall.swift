@@ -160,16 +160,15 @@ public struct CloudCLICall: Sendable {
         return answer.ok ? nil : (answer.error?.code ?? answer.error?.kind ?? "transport", answer.error?.message ?? "")
     }
 
-    /// One Artifacts page read (`path`: `/v1/artifacts/tree`, `history` or `file`, and its `query`) of cmux-platform: the
-    /// cmux-cloud-api crate's `artifacts.read` (`artifacts.rs`) on this Mac's daemon at `socket`, which checks `args`,
-    /// sends the bearer only to the platform origin, follows no redirect, keeps no cache or cookie and stops at 60 s.
-    /// The platform's answer for every status; signed out, a 401. Throws when there is no platform origin, no
-    /// daemon, or the call fails.
+    /// One Artifacts page read (`path`: `/v1/artifacts/tree`, `history` or `file`, and its `query`) of cmux-platform
+    /// as the signed-in person: `cmux cloud artifacts-relay` (cmux-tui `cloud_artifacts_relay.rs`), which checks the
+    /// args, sends the bearer only to the platform origin, follows no redirect and stops at 60 s. The token goes on
+    /// stdin, never argv. The platform's answer for every status; signed out, a 401. Throws when there is no platform
+    /// origin or the call fails.
     @MainActor
-    public func artifactsRead(path: String, query: [URLQueryItem], signedIn auth: CloudAuth,
-                              socket: String) async throws -> ArtifactsAnswer {
-        guard auth.configuration.artifactsAPIBaseURL() != nil else { throw CloudCallRefusal(code: "no_platform", message: "") }
-        guard auth.isSignedIn else { return ArtifactsAnswer(status: 401, body: Data(), size: 0) }
+    public func artifactsRead(path: String, query: [URLQueryItem], signedIn auth: CloudAuth) async throws -> ArtifactsAnswer {
+        guard let origin = auth.configuration.artifactsAPIBaseURL() else { throw CloudCallRefusal(code: "no_platform", message: "") }
+        guard auth.isSignedIn, let credential = try? await auth.tokens().access else { return ArtifactsAnswer(status: 401, body: Data(), size: 0) }
         struct Answer: Decodable, Sendable {
             struct Body: Decodable, Sendable {
                 var status: Int
@@ -189,8 +188,17 @@ public struct CloudCLICall: Sendable {
             guard let value = item.value else { continue }
             call[item.name] = item.name == "limit" ? (Int(value) ?? 0) : value
         }
+        var envelope: [String: Any] = ["api": origin.absoluteString, "credential": credential, "args": call]
+        if let team = auth.teamID { envelope["team"] = team }
+        // main-actor-ok: one token, the origin and the page's few scalar args.
+        guard let stdin = try? JSONSerialization.data(withJSONObject: envelope) else { throw CloudCallRefusal(code: "transport", message: "") }
         // The Rust read stops at 60 s; this outlasts it so its own answer comes back.
-        let line = await cloudAPI("artifacts.read", args: call, signedIn: auth, socket: socket, timeout: .seconds(75))
+        let line: Data
+        do {
+            line = try await run(["cloud", "artifacts-relay"], stdin: stdin, timeout: .seconds(75))
+        } catch {
+            throw CloudCallRefusal(code: "transport", message: String(describing: error))
+        }
         guard let answer = await Self.answer(Answer.self, from: line) else { throw CloudCallRefusal(code: "transport", message: "") }
         guard answer.ok, let body = answer.body else {
             if answer.error?.kind == "not_signed_in" { return ArtifactsAnswer(status: 401, body: Data(), size: 0) }
