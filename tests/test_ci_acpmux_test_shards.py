@@ -19,6 +19,7 @@ shard. This checks that:
 
 from __future__ import annotations
 
+import importlib.util
 import pathlib
 import re
 import subprocess
@@ -42,7 +43,66 @@ def is_test_module(name: str, attrs: str) -> bool:
 
 
 TEST_ATTR = re.compile(r"^(\s*)#\[(?:test|tokio::test|rstest|test_case)\b", re.M)
-FN_SHARD = re.compile(r"#\[cfg\((?:acpmux_tests_(\w+)|all\(test, acpmux_tests_(\w+)\b[^\n]*)\)\]")
+FN_SHARD = re.compile(r"#\[cfg\((?:acpmux_tests_(\w+)|all\(test,\s*(?:[^\n]*?,\s*)?acpmux_tests_(\w+)\b[^\n]*)\)\]")
+
+
+def shard_in_cfg(cond: str) -> re.Match | None:
+    """Return the shard match when `cond` is `all(test, ...)` with a top-level `acpmux_tests_<shard>` arm."""
+    m = re.fullmatch(r"all\((.*)\)", cond.strip())
+    if not m:
+        return None
+    arms: list[str] = []
+    depth = 0
+    start = 0
+    inner = m.group(1)
+    for i, ch in enumerate(inner):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            arms.append(inner[start:i].strip())
+            start = i + 1
+    arms.append(inner[start:].strip())
+    if "test" not in arms:
+        return None
+    for arm in arms:
+        hit = re.fullmatch(r"acpmux_tests_(\w+)", arm)
+        if hit:
+            return hit
+    return None
+
+
+def check_gate_parser() -> list[str]:
+    """Self-test: shard gates with extra top-level cfgs (e.g. `all(test, unix, acpmux_tests_rest)`) match; negated/any arms do not."""
+    errs: list[str] = []
+    for cond, want in (
+        ("all(test, acpmux_tests_rest)", "rest"),
+        ("all(test, unix, acpmux_tests_rest)", "rest"),
+        ("all(test, not(windows), acpmux_tests_hub)", "hub"),
+        ("all(test, not(acpmux_tests_rest))", None),
+        ("all(test, any(unix, acpmux_tests_rest))", None),
+    ):
+        hit = shard_in_cfg(cond)
+        got = hit.group(1) if hit else None
+        if got != want:
+            errs.append(f"shard_in_cfg({cond!r}) = {got!r}, want {want!r}")
+
+    spec = importlib.util.spec_from_file_location("acpmux_test_shards", ROOT / "scripts/ci/acpmux-test-shards.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    for attr, want in (
+        ("#[cfg(all(test, acpmux_tests_rest))]", "rest"),
+        ("#[cfg(all(test, unix, acpmux_tests_rest))]", "rest"),
+        ("#[cfg(all(test, not(windows), acpmux_tests_hub))]", "hub"),
+        ("#[cfg(all(test, not(acpmux_tests_rest)))]", None),
+    ):
+        hit = mod.GATE.search(attr)
+        got = hit.group(1) if hit else None
+        if got != want:
+            errs.append(f"acpmux-test-shards.py GATE.search({attr!r}) = {got!r}, want {want!r}")
+    return errs
 
 
 def module_file(file: pathlib.Path, name: str, attrs: str) -> pathlib.Path | None:
@@ -147,7 +207,7 @@ def main() -> int:
                 spans.setdefault(file, []).append(inline_body(text, m.end() - 1))
             line = text.count("\n", 0, m.start()) + 1
             where = f"{file.relative_to(ROOT)}:{line}"
-            shard = re.match(r"all\(test, acpmux_tests_(\w+)\b", cond)
+            shard = shard_in_cfg(cond)
             if not shard and text[m.end() - 1] == ";":
                 child = module_file(file, name, attrs)
                 shard = inner_shard(child) if child else None
@@ -204,6 +264,8 @@ def main() -> int:
         if real not in declared and file.name not in ("lib.rs", "main.rs"):
             continue
         failures.extend(stray_test_fns(file, file.read_text(encoding="utf-8"), want, spans.get(file, [])))
+    failures.extend(check_gate_parser())
+
     if gated < 1000:
         failures.append(f"only {gated} gated test modules found; the scan no longer reads the crate")
 
