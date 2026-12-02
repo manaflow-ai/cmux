@@ -92,11 +92,3 @@ extension CreateTabGroupRequest: DaemonCreatingRequest {
         DaemonCreatedObject.made(by: "create-tab-group", CreatedReply(groupId: (response.group?.id ?? response.groupID)?.rawValue))
     }
 }
-
-extension NewConversationTabRequest: DaemonCreatingRequest {
-    /// The tab it made (an agent chat, an engine page, an app page), so `action.run`'s `created`
-    /// names it as a New Tab's. A replayed reply (a retry with the same mutation id) made nothing.
-    public func createdObjects(in response: Response) -> [DaemonCreatedObject] {
-        response.replayed ? [] : DaemonCreatedObject.made(by: "surface", CreatedReply(surface: response.surface.description))
-    }
-}

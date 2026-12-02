@@ -30,7 +30,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { buildThreadRouteParams, resolveThreadRouteTarget } from "../threadRoutes";
 import { isCmuxEngineBridgeAvailable } from "./bridgeTransport";
-import { CMUX_THREAD_ID, isCmuxEmbedded } from "./embed";
+import { CMUX_THREAD_ID, finishCmuxBootThread, isCmuxEmbedded } from "./embed";
 
 interface CmuxEngineHost {
   openThread(threadId: string): Promise<boolean>;
@@ -79,15 +79,17 @@ function primaryEnvironment(): Promise<EnvironmentId> {
 
 /**
  * Shows thread `threadId` of this computer's engine; true once its route resolved, false for an id
- * the engine never makes. `replace` takes the place of the current entry (the page's first location).
+ * the engine never makes. `replace` takes the place of the current entry (the page's first location);
+ * `stillWanted`, read once the environment is known, drops a move another one replaced meanwhile.
  */
 export async function openCmuxThread(
   router: AnyRouter,
   threadId: string,
-  options: { readonly replace?: boolean } = {},
+  options: { readonly replace?: boolean; readonly stillWanted?: () => boolean } = {},
 ): Promise<boolean> {
   if (!CMUX_THREAD_ID.test(threadId)) return false;
   const environmentId = await primaryEnvironment();
+  if (options.stillWanted !== undefined && !options.stillWanted()) return false;
   await router.navigate({
     to: "/$environmentId/$threadId",
     params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId as ThreadId)),
@@ -114,6 +116,9 @@ export function startCmuxHostLink(router: AppRouter): void {
         ? target.threadRef
         : null;
     const path = router.state.location.pathname;
+    // The page left its first location (the boot chat opened, a command, a redirect): a later
+    // visit to the index lands as usual.
+    if (path !== "/") finishCmuxBootThread();
     const key = `${path}\n${local?.threadId ?? ""}`;
     if (key === last) return;
     last = key;
@@ -136,9 +141,14 @@ export function startCmuxHostLink(router: AppRouter): void {
   });
 
   window.__cmuxEngineHost = {
-    openThread: (threadId) => openCmuxThread(router, threadId),
+    // A host command replaces the page's first location: the boot chat no longer opens.
+    openThread(threadId) {
+      finishCmuxBootThread();
+      return openCmuxThread(router, threadId);
+    },
     async navigate(path) {
       if (!isClientPath(path)) return false;
+      finishCmuxBootThread();
       await router.navigate({ href: path });
       return true;
     },

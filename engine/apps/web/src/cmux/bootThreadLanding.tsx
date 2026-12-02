@@ -8,7 +8,7 @@
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
-import { finishCmuxBootThread } from "./embed";
+import { cmuxBootThread, finishCmuxBootThread } from "./embed";
 import { openCmuxThread } from "./hostLink";
 
 export function CmuxBootThreadLanding({ threadId }: { readonly threadId: string }) {
@@ -19,7 +19,11 @@ export function CmuxBootThreadLanding({ threadId }: { readonly threadId: string 
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
-    void openCmuxThread(router, threadId, { replace: true }).finally(finishCmuxBootThread);
+    void openCmuxThread(router, threadId, {
+      replace: true,
+      // A host command that came first wins (hostLink.ts finishes the boot chat).
+      stillWanted: () => cmuxBootThread() === threadId,
+    }).finally(finishCmuxBootThread);
   }, [router, threadId]);
 
   return null;

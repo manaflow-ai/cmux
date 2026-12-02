@@ -28,8 +28,11 @@ public final class AgentPaneEngineLink {
     private weak var model: AgentPaneModel?
     /// Where the page is now; nil before the page booted.
     public private(set) var location: EnginePageLocation?
-    /// The target the last load's URL carried.
-    private var loaded: EnginePageTarget?
+    /// The target the page was given: the one its load URL carried, a command it acked, or the chat
+    /// it reported itself. Nil when it was given none (it lands in the workspace folder).
+    private var given: EnginePageTarget?
+    /// Commands sent and not answered yet.
+    private var sending = 0
 
     public init() {}
 
@@ -52,17 +55,32 @@ public final class AgentPaneEngineLink {
         return model?.seed?.engineRoute.map(EnginePageTarget.route)
     }
 
-    /// The target a page load opens on (each load, a reload after a crash too), recorded for the boot.
+    /// The target a page load opens on (each load, a reload after a crash too). What the URL could
+    /// not carry (``AgentPaneSource/enginePageURL(for:)`` fell back) counts as not given, so the
+    /// boot sends it.
     func loadTarget() -> EnginePageTarget? {
-        loaded = target
+        let wanted = target
+        let carried = wanted.map { AgentPaneSource.enginePageURL(for: $0) != AgentPaneSource.enginePageURL } ?? false
+        given = carried ? wanted : nil
         location = nil
-        return loaded
+        return wanted
     }
+
+    /// True while the pane holds a chat or page the page was not given yet, or a command to show
+    /// one is unanswered: the page's workspace landing waits (the bridge's `pending`), so it never
+    /// races the command. A later visit to the page's index lands as usual.
+    var holdsLanding: Bool { sending > 0 || (target != nil && target != given) }
 
     /// Shows `target` in the open page: one command, which the page answers once the route
     /// resolved. False when the page refused it or is gone; the command is not sent again.
     @discardableResult
     public func show(_ target: EnginePageTarget) async -> Bool {
+        sending += 1
+        defer { sending -= 1 }
+        return await deliver(target)
+    }
+
+    private func deliver(_ target: EnginePageTarget) async -> Bool {
         guard let bridge else { return false }
         let acked: Bool
         switch target {
@@ -78,13 +96,23 @@ public final class AgentPaneEngineLink {
         location = moved
         // The URL carried what the pane held at the load. A chat or page the pane got between the
         // load and the boot is a command to the open page.
-        if booted, let now = target, now != loaded, !Self.shows(moved, now) {
-            loaded = now
-            // task-owner: one command to this page; its ack (or none) is logged in show(_:)
-            Task { await self.show(now) }
+        if booted, let now = target, now != given, !Self.shows(moved, now) {
+            given = now
+            // Counted now, so the landing holds from this turn on.
+            sending += 1
+            // task-owner: one command to this page; its ack (or none) is logged in deliver(_:)
+            Task {
+                _ = await self.deliver(now)
+                self.sending -= 1
+            }
             return
         }
-        if let thread = moved.threadId { model?.adoptSession(thread) }
+        if let thread = moved.threadId {
+            model?.adoptSession(thread)
+            given = .thread(thread)
+        } else if let now = target, Self.shows(moved, now) {
+            given = now
+        }
     }
 
     /// True when the page at `location` shows `target` already.

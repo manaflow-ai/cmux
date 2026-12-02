@@ -325,7 +325,9 @@ public final class AgentPaneView: NSView {
             if case .engine = source, let engine = (model.host as? EngineHost)?.engine {
                 let bridge = EngineBridge(source: engine)
                 bridge.workspaceFolder = { [weak model] in model?.engineFolder }
-                bridge.workspacePending = { [weak model] in model?.engineFolderPending ?? false }
+                bridge.workspacePending = { [weak model, weak link = engineLink] in
+                    model?.engineFolderPending == true || link?.holdsLanding == true
+                }
                 bridge.install(on: webView)
                 engineLink.attach(bridge, model: model)
                 engineBridge = bridge

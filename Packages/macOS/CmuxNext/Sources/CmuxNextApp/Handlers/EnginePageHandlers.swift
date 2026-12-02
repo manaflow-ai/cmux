@@ -44,8 +44,9 @@ enum EnginePageHandlers {
             // agent) would only leave a hidden tab and report success.
             guard invocation.allowsViewChange else { return .refused(EngineChatStrings.pageNeedsWindow) }
             let path = route(invocation)
-            // The tab shows at once (the store's provisional tab, as New Agent Chat's); the answer
-            // names it (`tab`, `pane`, `workspace`) once the daemon created it.
+            // The tab shows once the store opened it (after a new workspace when none is open, and
+            // after the providers refresh for Check Agent), as New Agent Chat's placement does; the
+            // answer names it (`tab`, `pane`, `workspace`, `page`).
             return .applied(result: {
                 if refresh, let chats = EngineChats.shared {
                     _ = try? await chats.call("server.refreshProviders", EngineEmptyPayload())
@@ -73,6 +74,9 @@ enum EnginePageHandlers {
         do {
             let pending = try services.agentTabs.open(in: placement.pane.handle, of: daemon, seed: AgentPaneSeedSource(seed))
             let created = try await pending.value()
+            // `action.run`'s `created` names the page's tab, as a New Tab's (the store's
+            // new-conversation-tab request is not a creating request).
+            DaemonCommandScope.current?.noteCreated([DaemonCreatedObject(.tab, created.surface.description)])
             if reveal {
                 ActionRuns.reveal(created.surface, in: placement.pane, workspaceID: placement.workspace.id, context)
             }
