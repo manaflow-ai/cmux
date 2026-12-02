@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""No here-string (`<<<`) in the shell scripts under scripts/: each list goes in as `< <(printf '%s\\n' "$x")`.
+
+bash 5.1 and later write a here-string shorter than the pipe size they measured at build time into a pipe that the
+same process reads only after the write ends. On macOS 27, under memory pressure, a new pipe holds 512 bytes and does
+not grow while it holds data, so a here-string over 512 bytes blocks that write for good. Homebrew's bash 5.3 is the
+`bash` on PATH there (`#!/usr/bin/env bash`, `bash x.sh`): check-no-godfiles.sh's `done <<<"$files"` hung landing
+gates for 20 min to 3 h on 2026-12-02 with 8 --file paths (594 bytes). A process substitution has a writer of its
+own, which drains as the reader reads. macOS /bin/bash 3.2 and zsh use temporary files and do not hang; a script
+cannot know which bash runs it, so none of them uses a here-string.
+
+The check reads each shell file with tests/shell_tree.py: a hit is a `<<<` redirection the shell would perform, at
+any depth (command and process substitutions, and the text an eval, a trap or a shell's -c runs). Text that only
+looks like one (a merge marker `<<<<<<<` in a string, a `# <<< block` marker in quotes, a comment) is not. A file the
+parser cannot read is checked by text, comments dropped. A here-document's body is text, not shell, here: a script a
+test writes out with a here-document is read only if it is a shell file of its own.
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import shell_tree  # noqa: E402
+
+SHELL_SUFFIXES = (".sh", ".bash", ".bats")
+TEXT_HIT = re.compile(r"(?<!<)<<<(?!<)")
+
+
+def is_shell(path: Path) -> bool:
+    if path.suffix in SHELL_SUFFIXES:
+        return True
+    if path.suffix:
+        return False
+    try:
+        first = path.read_bytes()[:200].split(b"\n", 1)[0]
+    except OSError:
+        return False
+    return first.startswith(b"#!") and re.search(rb"\b(ba)?sh\b", first) is not None and b"zsh" not in first
+
+
+def hits(text: str) -> list[str]:
+    """Each here-string in TEXT, as 'line N' (or 'in a string' for one inside -c or eval text)."""
+    try:
+        script = shell_tree.parse(text)
+    except shell_tree.Unparsed:
+        return [f"line {n} (unparsed file, by text)" for n, ln in enumerate(shell_tree.code(text).splitlines(), 1)
+                if TEXT_HIT.search(ln)]
+    # Offsets of a redirection inside -c or eval text index that text, not the file's: name those by kind only.
+    in_file = {id(r) for cmd in shell_tree.commands(script, strings=False) for r in cmd.redirects}
+    return [f"line {text.count(chr(10), 0, r.target.start) + 1}" if id(r) in in_file else "in a -c, eval or trap string"
+            for cmd in shell_tree.commands(script) for r in cmd.redirects if r.op == "<<<"]
+
+
+def shell_files() -> list[Path]:
+    listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", "scripts"], capture_output=True,
+                            check=True).stdout.decode().split("\0")
+    return [ROOT / rel for rel in listed if rel and not (ROOT / rel).is_symlink() and (ROOT / rel).is_file()
+            and is_shell(ROOT / rel)]
+
+
+class NoHereStrings(unittest.TestCase):
+    def test_the_check_finds_here_strings_and_only_them(self) -> None:
+        cases = {
+            'grep -q x <<<"$report"\n': 1,
+            'while read -r l; do :; done <<< "$files"\n': 1,
+            'v="$(head -n1 <<<"$runs")"\n': 1,
+            "bash -c 'grep -q x <<<\"$y\"'\n": 1,
+            'diff <(sort <<<"$a") b\n': 1,
+            'grep -q x < <(printf \'%s\\n\' "$report")\n': 0,
+            "echo '<<<<<<< HEAD'\n": 0,
+            'begin="# <<< block $$"\n': 0,
+            "# a comment says <<< here\n": 0,
+            "cat <<'EOF'\nbody <<< text\nEOF\n": 0,
+        }
+        for text, want in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(len(hits(text)), want, hits(text))
+
+    def test_is_shell(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            for name, head, want in [("a.sh", "", True), ("b", "#!/usr/bin/env bash\n", True), ("c", "#!/bin/sh\n", True),
+                                     ("d", "#!/bin/zsh\n", False), ("e.py", "#!/usr/bin/env bash\n", False),
+                                     ("f", "#!/usr/bin/env python3\n", False)]:
+                p = Path(d) / name
+                p.write_text(head + "true\n")
+                self.assertEqual(is_shell(p), want, name)
+
+    def test_no_here_strings_in_scripts(self) -> None:
+        found = [f"{p.relative_to(ROOT)}: {h}" for p in shell_files() for h in hits(p.read_text(errors="replace"))]
+        self.assertEqual(found, [], f"{len(found)} here-strings; write `< <(printf '%s\\n' \"$x\")` "
+                                    "(see this test's docstring):\n" + "\n".join(found[:80]))
+
+
+if __name__ == "__main__":
+    unittest.main()
