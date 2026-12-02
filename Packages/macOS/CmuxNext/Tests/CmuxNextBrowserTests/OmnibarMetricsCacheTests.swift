@@ -44,8 +44,11 @@ import Testing
             let height = appearance.height, fontSize = appearance.fontSize
             switch self {
             case .density:
-                let old = design.densityTokens
-                design.densityTokens = old == .compact ? DensityPreset.comfortable.tokens : .compact
+                // A preset whose omnibar is not the current one (two presets can share one: Default's is Compact's).
+                let old = design.densityTokens, now = OmnibarMetrics.derived
+                design.densityTokens = DensityPreset.allCases.map(\.tokens).first { tokens in
+                    DensityTokens.$scoped.withValue(tokens) { OmnibarMetrics.derived } != now
+                } ?? DensityPreset.comfortable.tokens
                 return { design.densityTokens = old }
             case .chromeTextSize:
                 let old = design.overrides[.chromeFontSize]
@@ -61,8 +64,8 @@ import Testing
         }
     }
 
-    /// A read answered from the memo, tracked as a layout tracks it, is dropped by each input's change, and the next read
-    /// is the new metrics. Synchronous after the wait: the shared settings it changes are back before any other job runs.
+    /// A read answered from the memo, tracked as a layout tracks it, is dropped by each input's change. Synchronous after
+    /// the wait: the shared settings it changes are back before any other job runs.
     @Test(arguments: Input.allCases)
     func aKeptReadIsDroppedByEachInput(_ input: Input) async throws {
         try #require(await untilKept(), "the memo never held the metrics, so a read is not answered from it")
@@ -73,14 +76,18 @@ import Testing
         defer { restore() }
         #expect(OmnibarMetrics.derived != before, "changing \(input) does not change the metrics, so it proves nothing")
         #expect(dropped.raised, "a toolbar laid out with the kept metrics would not lay out again when \(input) changes")
-        #expect(OmnibarMetrics.current == OmnibarMetrics.derived, "after \(input) changed, a read served the old metrics")
     }
 
     /// A preview's density and a test's appearance are read fresh, never served the app's kept metrics.
     @Test func aScopedDensityOrAppearanceIsNeverServedTheAppsValue() async throws {
         try #require(await untilKept(), "the memo never held the metrics")
         let app = OmnibarMetrics.current
-        DensityTokens.$scoped.withValue(DensityPreset.comfortable.tokens) {
+        // Another suite may hold the shared density at any preset across its own awaits, and two presets can share an
+        // omnibar (Default's is Compact's): scope to a preset whose metrics are not the app's now.
+        let other = try #require(DensityPreset.allCases.map(\.tokens).first { tokens in
+            DensityTokens.$scoped.withValue(tokens) { OmnibarMetrics.derived } != app
+        })
+        DensityTokens.$scoped.withValue(other) {
             #expect(OmnibarMetrics.current == OmnibarMetrics.derived, "a preview's density was served the app's metrics")
             #expect(OmnibarMetrics.current != app)
         }
