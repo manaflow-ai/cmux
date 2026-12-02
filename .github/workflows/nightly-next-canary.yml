@@ -49,8 +49,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # The one cmux NIGHTLY feed (#36287). The /next/ appcast froze on 2026-11-05; verdicts stay in /next/.
   NIGHTLY_NEXT_FEED: https://files-next.cmux.com/nightly-next/appcast-arm64.xml
   # Bumping it canaries every feed build again.
@@ -76,7 +76,34 @@ jobs:
       checked: ${{ steps.seen.outputs.cache-hit }}
       mode: ${{ steps.mode.outputs.mode }}
     steps:
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the workspace (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          sparse: scripts/ci/nightly_next_canary_mode.py
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci/nightly_next_canary_mode.py
@@ -170,7 +197,38 @@ jobs:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
       # each github-script step that installs gh_budget_wait.cjs, waits through a rate limit or a
       # GitHub 5xx under the job's GH_BUDGET_WAIT_MAX_SECONDS, then fails loud.
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Checkout the GitHub API wait (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .gh-budget-tooling
+          sparse: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
       - name: Checkout the GitHub API wait
+        if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -184,7 +242,14 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
 
+      - name: Check out the workspace (host git mirror)
+        id: mirror-2
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-2.outputs.served != 'true'
         with:
           persist-credentials: false
 
@@ -244,8 +309,24 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$SHORT" =~ ^[0-9a-f]{7,40}$ ]] || { echo "invalid CMUXCommit '$SHORT'" >&2; exit 1; }
-          sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHORT" --jq .sha)"
-          git fetch --no-tags --depth=1 origin "$sha"
+          # Resolve the short CMUXCommit with git, not the REST API: run 46181800174 failed here when the shared
+          # REST limit reset 1,225 s out, past GH_BUDGET_WAIT_MAX_SECONDS, and the build went unsampled. A
+          # commits-only fetch (no trees, no blobs) of 60 days of the branches nightlies build from names every
+          # candidate; --shallow-since reaches past the shallow checkout this job starts from.
+          sha="$(git rev-parse --verify -q "$SHORT^{commit}" 2>/dev/null || true)"
+          # Into a fresh, empty bare repository, not this checkout: a filtered fetch into a repository that holds objects
+          # repacks its local links, which git 2.56.1 aborted ("BUG: builtin/pack-objects.c:5098", run 46272230052).
+          if [ -z "$sha" ]; then
+            hist="$RUNNER_TEMP/nightly-commit-history.git"
+            rm -rf "$hist"
+            git init -q --bare "$hist"
+            git -C "$hist" fetch --no-recurse-submodules --no-tags --filter=tree:0 --shallow-since=60.days.ago "$(git remote get-url origin)" \
+              +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next +refs/heads/main:refs/remotes/origin/main
+            sha="$(git -C "$hist" rev-parse --verify -q "$SHORT^{commit}" 2>/dev/null || true)"
+          fi
+          # A commit on neither branch (an off-branch release): the API is the last resort.
+          [ -n "$sha" ] || sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHORT" --jq .sha)"
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin "$sha"
           # The owned Macs keep this checkout between jobs but empty RUNNER_TEMP, so an earlier job's worktree
           # can still be registered here with its folder gone ("is a missing but already registered worktree",
           # run 44020590372). Remove one whose folder survived, then prune the rest.
@@ -289,12 +370,97 @@ jobs:
           echo "::error title=nightly-next canary::the feed's DMG for build $BUILD failed its Gatekeeper, ticket or build-number check"
 
       # Also when a check failed after the attach (the app output is then unset).
-      - name: Detach the DMG
+      # LaunchServices keeps a record of every app bundle the job copied or ran after RUNNER_TEMP
+      # is emptied, so a later lookup of the app by name or bundle id on this Mac could pick
+      # the dead copy: "The application "cmux NIGHTLY" can't be opened." (cmux12s, 2026-11-16).
+      # The job takes back its own records, by path, nested apps included, before the copies go.
+      - name: Detach the DMG and unregister the app copies
         if: always() && steps.app.outcome != 'skipped'
         run: |
+          lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          for root in "$RUNNER_TEMP/canary-app" "$RUNNER_TEMP/canary-mount"; do
+            [ -d "$root" ] || continue
+            find "$root" -type d -name '*.app' -print0 2>/dev/null \
+              | while IFS= read -r -d '' bundle; do "$lsregister" -u "$bundle" >/dev/null 2>&1 || true; done
+          done
+          rm -rf "$RUNNER_TEMP/canary-app"
           if [ -d "$RUNNER_TEMP/canary-mount" ]; then
             hdiutil detach "$RUNNER_TEMP/canary-mount" -force >/dev/null 2>&1 || true
           fi
+
+      # Advisory felt-latency sampling (cmux#53287): five warm terminal relaunches of the verified DMG, so each
+      # scheduled build gets a launch number. Every step is continue-on-error and none feeds outputs.verdict,
+      # so a harness error, a timeout or a slow build can never fail or hold the canary or Nightly's gate.
+      # The pinned Release harness keeps every build on the same workload.
+      - name: Check out the latency harness (host git mirror)
+        id: mirror-3
+        if: steps.mirror-action.outputs.ready == 'true' && (steps.run.outputs.verdict == 'pass' && github.event_name != 'pull_request')
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: eb38f56ac306114ff55f63898e0da1808cc9db27
+          path: felt-tools
+          sparse: |
+            scripts/ci
+            cmux-tui/crates/acpmux/tests
+      - name: Check out the latency harness
+        id: felt_tools
+        if: steps.mirror-3.outputs.served != 'true' && (steps.run.outputs.verdict == 'pass' && github.event_name != 'pull_request')
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: eb38f56ac306114ff55f63898e0da1808cc9db27
+          path: felt-tools
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+            cmux-tui/crates/acpmux/tests
+
+      - name: Sample five warm terminal relaunches of the verified DMG
+        id: sample
+        if: (steps.felt_tools.outcome == 'success' || steps.mirror-3.outputs.served == 'true')
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          source felt-tools/scripts/ci/lib/signing-runtime-guard.sh
+          cmux_signing_runtime_guard
+          out="$(mktemp -d "$RUNNER_TEMP/canary-tti.XXXXXX")"
+          chmod 0777 "$out" # the harness runs in the runner's Aqua session
+          echo "TTI_DIR=$out" >> "$GITHUB_ENV"
+          plan=warm:terminal,warm:terminal,warm:terminal,warm:terminal,warm:terminal
+          felt-tools/scripts/ci/frame-pacing/console-session.sh python3 -I \
+            "$GITHUB_WORKSPACE/felt-tools/scripts/ci/launch_tti_check.py" --dmg "$RUNNER_TEMP/canary.dmg" \
+            --workspaces 3 --chats 1 --input in_app --plan "$plan" --out "$out"
+
+      - name: Record the felt-latency reading
+        id: felt
+        if: always() && !cancelled() && steps.run.outputs.verdict == 'pass' && github.event_name != 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          HARNESS_OUTCOME: ${{ steps.sample.outcome }}
+          SHORT: ${{ steps.app.outputs.commit }}
+        run: |
+          set -euo pipefail
+          source_commit="$(git -C "$RUNNER_TEMP/build-src" rev-parse HEAD 2>/dev/null || echo "$SHORT")"
+          machine="$(sysctl -n hw.model)/$(sysctl -n machdep.cpu.brand_string)/$(sw_vers -buildVersion)"
+          python3 -I scripts/ci/nightly_next_canary_latency.py report \
+            --build "$BUILD" --source-commit "$source_commit" --machine "$machine" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --harness-outcome "$HARNESS_OUTCOME" --tti "${TTI_DIR:-$RUNNER_TEMP/no-tti}/tti.json" --out "$RUNNER_TEMP/canary-latency.json"
+
+      - name: Keep the measurements with this canary run
+        if: steps.felt.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: canary-latency-${{ env.BUILD }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/canary-latency.json
+          if-no-files-found: error
+          # The fleet board reads the newest scheduled runs' readings; two weeks covers its window.
+          retention-days: 14
 
       # Unregister the harness worktree so the next job on this runner starts clean, also after a failed or
       # timed-out canary (a cancelled job's is cleared by the prune before the next add).
@@ -308,6 +474,13 @@ jobs:
   # next to the cmux NEXT appcast in R2). The train's base is the newest feed
   # build whose verdict is `pass`; the Actions cache above only marks a build
   # checked, and it expires.
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   verdict:
     # The name carries the verdict: nightly-next-verdict.yml accepts a pass
     # only from a run with a `verdict pass <build>` job (a skip also leaves the
@@ -325,7 +498,38 @@ jobs:
       contents: read
       actions: write # dispatch nightly-next-verdict.yml
     steps:
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Checkout the GitHub API wait (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .gh-budget-tooling
+          sparse: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
       - name: Checkout the GitHub API wait
+        if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -401,7 +605,7 @@ jobs:
     needs: [pick, canary]
     if: always() && github.event_name != 'pull_request' && needs.canary.outputs.verdict == 'fail'
     # A scheduled run's on the pick's one-job VM (cmux-gcp-nightly-jit-x64); a dispatch's keeps Blacksmith.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'schedule' && 'cmux-gcp-nightly-jit-x64' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || contains(fromJSON('["cmux-gcp-secret-jit-x64","cmux-gcp-nightly-jit-x64"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
     timeout-minutes: 20
     permissions:
       contents: read # check out the GitHub API wait
@@ -414,7 +618,38 @@ jobs:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
       # each github-script step that installs gh_budget_wait.cjs, waits through a rate limit or a
       # GitHub 5xx under the job's GH_BUDGET_WAIT_MAX_SECONDS, then fails loud.
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Checkout the GitHub API wait (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .gh-budget-tooling
+          sparse: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
       - name: Checkout the GitHub API wait
+        if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
