@@ -1447,6 +1447,58 @@ class ZigProvisionTest(unittest.TestCase):
             hv.cargo_build_daemon(self.tree(), run=slow)
 
 
+class RecycledCheckoutTest(unittest.TestCase):
+    """rules_root and web_checkout move an existing worktree to the new commit instead of writing a new tree: fseventsd
+    counts every file a fresh checkout writes (cosmic-gray, 2026-12-01)."""
+
+    def make_repo(self, root: Path) -> tuple[Path, list[str]]:
+        repo = root / "repo"
+        repo.mkdir()
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t"}
+        def run(*a):
+            return subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True,
+                                  env=env).stdout.strip()
+        run("init", "-q")
+        heads = []
+        for n in range(3):
+            (repo / "scripts/ci").mkdir(parents=True, exist_ok=True)
+            (repo / hv.ROUTE).write_text(f"# {n}\n")
+            (repo / "other.txt").write_text(f"{n}\n")
+            run("add", "-A")
+            run("commit", "-qm", str(n))
+            heads.append(run("rev-parse", "HEAD"))
+        return repo, heads
+
+    def test_rules_root_reuses_the_oldest_tree_for_a_third_tip(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
+            repo, heads = self.make_repo(Path(tmp))
+            trees = []
+            for head in heads:
+                with unittest.mock.patch.object(hv, "base_tip", return_value=head):
+                    trees.append(hv.rules_root(repo))
+                os.utime(trees[-1], (len(trees) * 1000, len(trees) * 1000))
+            self.assertEqual(trees[2].name, heads[2])
+            self.assertEqual((trees[2] / hv.ROUTE).read_text(), "# 2\n")
+            self.assertFalse(trees[0].exists())
+            self.assertTrue(trees[1].exists())
+
+    def test_web_checkout_moves_a_pooled_tree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, heads = self.make_repo(Path(tmp))
+            pool = Path(tmp) / "pool"
+            with unittest.mock.patch.object(hv, "WEB_SPARSE", ["/*"]), \
+                    unittest.mock.patch.object(hv.subprocess, "run", return_value=unittest.mock.Mock(stdout="")):
+                first = hv.web_checkout(repo, heads[0], Path(tmp) / "s", pool)
+                marker = first / "marker"
+                marker.write_text("x")
+                second = hv.web_checkout(repo, heads[1], Path(tmp) / "s", pool)
+            self.assertEqual(first, second)
+            self.assertTrue(marker.exists())
+            self.assertEqual((second / "other.txt").read_text(), "1\n")
+
+
 class KeptWebTest(unittest.TestCase):
     # goal team-dev-build-is-swap, probe run 46182881121 (2026-11-28): a repeat `app try dir:` of the same tree
     # read apply 9.1 s, hashing the tree and copying in the bundles phase A had put into the same copy.

@@ -529,6 +529,25 @@ def needs_rules_root(repo: Path) -> bool:
                 and (repo / "cmux.xcodeproj/project.pbxproj").is_file())
 
 
+def recycle_rules_root(repo: Path, cache: Path, dest: Path, tip: str) -> bool:
+    """Moves the oldest kept rules worktree to DEST and checks TIP out there, once RULES_KEEP of them exist: git
+    rewrites only the files that differ between the two tips (tens), not the ~3.9k a fresh checkout writes, which
+    fseventsd counts one by one (cosmic-gray, 2026-12-01: this cache's trees were ~7k new paths in a 32k-event minute).
+    False when there is nothing to reuse or git refused: the caller makes a fresh one."""
+    old = sorted((p for p in cache.iterdir() if SHA.fullmatch(p.name) and (p / ROUTE).is_file()),
+                 key=lambda p: p.stat().st_mtime)
+    if len(old) < RULES_KEEP:
+        return False
+    try:
+        git(repo, "worktree", "move", str(old[0]), str(dest))
+        git(dest, "checkout", "-q", "--detach", tip)
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        git(repo, "worktree", "remove", "--force", str(dest), check=False)
+        shutil.rmtree(dest, ignore_errors=True)
+        return False
+    return (dest / ROUTE).is_file()
+
+
 def rules_root(repo: Path) -> Path:
     """A sparse worktree of REPO at origin/feat-cmux-next with RULES_SPARSE, made once per tip under the cache
     (the newest RULES_KEEP kept). It shares REPO's objects and refs, so git answers there as in REPO."""
@@ -541,9 +560,10 @@ def rules_root(repo: Path) -> Path:
         if not (dest / ROUTE).is_file():
             git(repo, "worktree", "remove", "--force", str(dest), check=False)
             shutil.rmtree(dest, ignore_errors=True)
-            git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(dest), tip)
-            git(dest, "sparse-checkout", "set", "--no-cone", *RULES_SPARSE)
-            git(dest, "checkout", "-q", tip)
+            if not recycle_rules_root(repo, cache, dest, tip):
+                git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(dest), tip)
+                git(dest, "sparse-checkout", "set", "--no-cone", *RULES_SPARSE)
+                git(dest, "checkout", "-q", tip)
         os.utime(dest)
         kept = sorted((p for p in cache.iterdir() if SHA.fullmatch(p.name)), key=lambda p: p.stat().st_mtime,
                       reverse=True)
@@ -997,7 +1017,8 @@ class Side:
             except (RuntimeError, OSError, ValueError, ImportError) as error:
                 errors.append(f"capture home cleanup: {error}")
         tree, repo = state.get("worktree"), state.get("repo")
-        if tree and repo:
+        if tree and repo and (cache_dir() / "web-trees") not in Path(tree).parents:
+            # A pooled tree (web_checkout) stays for the side's next look to move; a scratch one goes.
             git(Path(repo), "worktree", "remove", "--force", tree, check=False)
         with contextlib.suppress(LookError):
             self.remember(recorder_pid=None, recorder_name=None, worktree=None,
@@ -1797,12 +1818,24 @@ def published_web_key(repo: Path, planned: dict) -> str | None:
     return key if fetch_json(f"{WEB_BASE}/{key}/manifest.json") else None
 
 
-def web_checkout(repo: Path, head: str, scratch: Path) -> Path:
+def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None) -> Path:
     """A sparse checkout of HEAD with its webviews and every input its bundles import."""
-    tree = scratch / "web-tree"
-    git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), head)
-    git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
-    git(tree, "checkout", "-q", head)
+    tree = pool / "web-tree" if pool else scratch / "web-tree"
+    if pool and (tree / ".git").exists():
+        # The side's last tree, moved to HEAD: git rewrites only the files that differ, where a new worktree wrote
+        # every one of them (a fresh tree per look was the /var/folders churn fseventsd counted, 2026-12-01).
+        try:
+            git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
+            git(tree, "checkout", "-q", "--detach", head)
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            git(repo, "worktree", "remove", "--force", str(tree), check=False)
+            shutil.rmtree(tree, ignore_errors=True)
+    if not (tree / ".git").exists():
+        if pool:
+            pool.mkdir(parents=True, exist_ok=True)
+        git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), head)
+        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
+        git(tree, "checkout", "-q", head)
     named = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
                            capture_output=True, text=True, timeout=120).stdout.split()
     extra = [f"/{p.rstrip('/')}" for p in named if not p.startswith(":")]
@@ -2035,7 +2068,7 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
             merged = squash_landed(repo, planned.get("pr"))
         if head not in tips and not merged:
             raise LookError(f"{head[:12]} is on no branch of origin (a fork?): its dev server would run its code here")
-        tree = web_checkout(repo, head, scratch)
+        tree = web_checkout(repo, head, scratch, cache_dir() / "web-trees" / side.name)
         side.remember(worktree=str(tree), repo=str(repo))
     # A run's reused copy: the dev server the last run started for this checkout is still up (Side.stop kept it),
     # so web-overlay.sh finds it already running and only points the copy at it again.
