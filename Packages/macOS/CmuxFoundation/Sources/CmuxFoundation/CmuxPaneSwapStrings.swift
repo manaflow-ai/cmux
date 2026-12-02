@@ -3,30 +3,34 @@ import Foundation
 public struct CmuxPaneSwapStrings {
     public init() {}
     public var swapWithSession: String {
-        CmuxFoundationLocalization.string(
-            "paneSwap.swapWithSession",
-            defaultValue: "Swap With Session…"
+        String(
+            localized: "paneSwap.swapWithSession",
+            defaultValue: "Swap With Session…",
+            bundle: .module
         )
     }
 
     public var terminalPane: String {
-        CmuxFoundationLocalization.string(
-            "paneSwap.terminalPane",
-            defaultValue: "Terminal Pane"
+        String(
+            localized: "paneSwap.terminalPane",
+            defaultValue: "Terminal Pane",
+            bundle: .module
         )
     }
 
     public var source: String {
-        CmuxFoundationLocalization.string(
-            "paneSwap.source",
-            defaultValue: "Source"
+        String(
+            localized: "paneSwap.source",
+            defaultValue: "Source",
+            bundle: .module
         )
     }
 
     public var swapHere: String {
-        CmuxFoundationLocalization.string(
-            "paneSwap.swapHere",
-            defaultValue: "Swap Here"
+        String(
+            localized: "paneSwap.swapHere",
+            defaultValue: "Swap Here",
+            bundle: .module
         )
     }
 }

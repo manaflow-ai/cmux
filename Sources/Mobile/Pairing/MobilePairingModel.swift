@@ -298,10 +298,10 @@ final class MobilePairingModel {
                 localized: "mobile.pairing.target.internal",
                 defaultValue: "cmux INTERNAL"
             )
-        case "dev.cmux.app.classic":
+        case "dev.cmux.app.demo":
             return String(
-                localized: "mobile.pairing.target.classic",
-                defaultValue: "cmux CLASSIC"
+                localized: "mobile.pairing.target.demo",
+                defaultValue: "cmux DEMO"
             )
         default:
             let format = String(

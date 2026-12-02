@@ -5,7 +5,6 @@ import { assertAccountDeletionUserMutationAllowed } from "../account/deletionLoc
 import { allocateVmSlug } from "../vms/vmNaming";
 import { managedPublicationHostname, organizationSlugCandidate, validOrganizationSlug } from "./managedHostnames";
 import { PublicationConflictError, PublicationNotFoundError, type CloudVmPublicationTarget } from "./repository";
-import { publishVmRowsById } from "../vms/presencePublisher";
 
 type Tx = Parameters<Parameters<ReturnType<typeof cloudDb>["transaction"]>[0]>[0];
 
@@ -81,24 +80,12 @@ async function ensureVmSlug(tx: Tx, vm: typeof cloudVms.$inferSelect, scopeId: s
       ));
     return !!row;
   });
-  // Bump the row clock: the slug is list-visible and the presence Worker
-  // orders publications by `updated_at`.
-  await tx.update(cloudVms).set({ slug, updatedAt: new Date() }).where(eq(cloudVms.id, vm.id));
+  await tx.update(cloudVms).set({ slug }).where(eq(cloudVms.id, vm.id));
   return slug;
 }
 
 /** VM authorization and hostname reservation commit together. No managed domain row. */
 export async function reserveManagedPublication(input: ManagedPublicationInput): Promise<CloudVmPublicationTarget> {
-  const { slugAssigned, ...target } = await reserveManagedPublicationTx(input);
-  // A first publication assigns the machine's slug: tell the machines list
-  // once the row is committed (best-effort, after the response).
-  if (slugAssigned) void publishVmRowsById([target.vm.id]);
-  return target;
-}
-
-async function reserveManagedPublicationTx(
-  input: ManagedPublicationInput,
-): Promise<CloudVmPublicationTarget & { readonly slugAssigned: boolean }> {
   return cloudDb().transaction(async (tx) => {
     await assertAccountDeletionUserMutationAllowed(tx, input.ownerUserId);
     const { vm, scopeId } = await requireManagedVm(tx, input);
@@ -107,7 +94,6 @@ async function reserveManagedPublicationTx(
     }
     const orgSlug = await reserveOrganization(tx, input, scopeId);
     const vmSlug = await ensureVmSlug(tx, vm, scopeId);
-    const slugAssigned = vm.slug !== vmSlug;
     const hostname = managedPublicationHostname(vmSlug, orgSlug, input.port, input.generatedDomain);
     const [existing] = await tx.select().from(cloudVmPublications).where(and(
       eq(cloudVmPublications.hostname, hostname), isNull(cloudVmPublications.disabledAt),
@@ -115,7 +101,7 @@ async function reserveManagedPublicationTx(
     if (existing) {
       if (existing.vmId !== vm.id || existing.port !== input.port) throw new PublicationConflictError({ reason: "hostname_taken" });
       if (existing.state === "disabling") throw new PublicationConflictError({ reason: "publication_not_active" });
-      return { publication: existing, vm: { ...vm, slug: vmSlug }, domain: null, slugAssigned };
+      return { publication: existing, vm: { ...vm, slug: vmSlug }, domain: null };
     }
     const [publication] = await tx.insert(cloudVmPublications).values({
       ownerUserId: input.ownerUserId, vmId: vm.id, hostname, domainId: null,
@@ -123,6 +109,6 @@ async function reserveManagedPublicationTx(
       teamId: input.teamId, createdAt: input.now, updatedAt: input.now,
     }).onConflictDoNothing().returning();
     if (!publication) throw new PublicationConflictError({ reason: "hostname_taken" });
-    return { publication, vm: { ...vm, slug: vmSlug }, domain: null, slugAssigned };
+    return { publication, vm: { ...vm, slug: vmSlug }, domain: null };
   });
 }

@@ -1,5 +1,4 @@
 import { coderouterControlRoute } from "@/services/coderouter/requestTelemetry";
-import { defaultImportVisibility } from "@/services/coderouter/accountAccess";
 import {
   addAccount,
   parseCredential,
@@ -11,7 +10,6 @@ import {
 import { accountsWithUsage } from "../../../../services/coderouter/usage";
 import { CodexSignatureError } from "../../../../services/coderouter/codexSignature";
 import { captureCoderouterEvent } from "../../../../services/coderouter/analytics";
-import { isCoderouterViewOpenRequest } from "../../../../services/coderouter/viewAnalytics";
 import {
   addCoderouterBreadcrumb,
   reportCoderouterFailure,
@@ -48,21 +46,18 @@ async function handleGet(request: Request): Promise<Response> {
     timing("serialize", serializeMs),
     timing("total", performance.now() - startedAt),
   ].join(", ");
-  // Clients poll this list; only the request that opened the view counts.
-  if (isCoderouterViewOpenRequest(request)) {
-    captureCoderouterEvent({
-      event: "coderouter_account_status_viewed",
-      teamId: resolved.teamId,
-      properties: {
-        source: "native_api",
-        account_count: result.accounts.length,
-        account_error_count: result.accounts.filter(
-          (account) => "usageError" in account && Boolean(account.usageError),
-        ).length,
-        duration_ms: Math.round(performance.now() - startedAt),
-      },
-    });
-  }
+  captureCoderouterEvent({
+    event: "coderouter_account_status_viewed",
+    teamId: resolved.teamId,
+    properties: {
+      source: "native_api",
+      account_count: result.accounts.length,
+      account_error_count: result.accounts.filter(
+        (account) => "usageError" in account && Boolean(account.usageError),
+      ).length,
+      duration_ms: Math.round(performance.now() - startedAt),
+    },
+  });
   addCoderouterBreadcrumb("status", "Account status loaded", {
     account_count: result.accounts.length,
     duration_ms: Math.round(performance.now() - startedAt),
@@ -112,9 +107,7 @@ export function makeCoderouterAccountsPostHandler(
   } catch {
     return Response.json({ error: "invalid_request" }, { status: 400 });
   }
-  const requestedVisibility = value && typeof value === "object" && "visibility" in value
-    ? (value as { visibility: unknown }).visibility
-    : defaultImportVisibility(resolved.value.team.teamId, resolved.value.user.id);
+  const requestedVisibility = value && typeof value === "object" && "visibility" in value ? (value as { visibility: unknown }).visibility : "private";
   if (requestedVisibility !== "private" && requestedVisibility !== "team") return Response.json({ error: "invalid_visibility" }, { status: 400 });
   // A VM mutation is scoped to its provisioned pool. Private visibility would
   // create an account that the same machine could not subsequently read on an

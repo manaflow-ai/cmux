@@ -2261,7 +2261,7 @@ struct ComputerUseUXTests {
     }
 
     @Test func agentWrappersDeclareHostOwnedComputerUseOnboarding() throws {
-        let repositoryRoot = SwiftTestingAssertions.sourceURL()
+        let repositoryRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         for wrapperName in [
@@ -2448,7 +2448,7 @@ struct ComputerUseUXTests {
     }
 
     @Test func computerUseSchemaDeclaresPersistedKeys() throws {
-        let repositoryRoot = SwiftTestingAssertions.sourceURL()
+        let repositoryRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let schemaURL = repositoryRoot.appendingPathComponent("web/data/cmux.schema.json")

@@ -345,7 +345,8 @@ struct CompletedRestoredAgentGenerationTests {
     }
 
     private func expectedClaudeProjectDirectoryName(_ path: String) -> String {
-        expectedClaudeProjectSlug(path)
+        path.replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ".", with: "-")
     }
 
     private func writeClaudeTranscript(sessionId: String, transcriptURL: URL) throws {

@@ -199,7 +199,7 @@ extension View {
 }
 
 private struct SidebarImmediateObservationState: Equatable {
-    let titleRevision: UInt64
+    let customTitle: String?
     let customDescription: String?
     let isPinned: Bool
     let isMuted: Bool
@@ -207,7 +207,6 @@ private struct SidebarImmediateObservationState: Equatable {
     let latestConversationMessage: String?
     let latestSubmittedMessage: String?
     let latestSubmittedAt: Date?
-    let panelPrompts: [UUID: SidebarPanelPromptState]
     let taskStatusOverride: WorkspaceTaskStatusOverride?
     let statusHidden: Bool
     let checklist: [WorkspaceChecklistItem]
@@ -221,14 +220,12 @@ private struct SidebarObservationState: Equatable {
     let panelDirectoryDisplayLabels: [UUID: String]
     let directoryChangeRevision: UInt64
     let statusEntries: [String: SidebarStatusEntry]
-    let agentUsage: [String: SidebarAgentUsage]
     let metadataBlocks: [String: SidebarMetadataBlock]
     let logEntries: [SidebarLogEntry]
     let progress: SidebarProgressState?
     let gitBranch: SidebarGitBranchState?
     let panelGitBranches: [UUID: SidebarGitBranchState]
     let pullRequest: SidebarPullRequestState?
-    let manualPullRequest: SidebarPullRequestState?
     let panelPullRequests: [UUID: SidebarPullRequestState]
     let remoteConfiguration: WorkspaceRemoteConfiguration?
     let remoteConnectionState: WorkspaceRemoteConnectionState
@@ -253,22 +250,17 @@ extension Workspace {
         // Combine exposes up to four-way convenience publishers. Compose the
         // extra fields explicitly so adding a row-affecting property does not
         // require a non-existent ``CombineLatest5`` specialization.
-        // `setCustomTitle` writes customTitle before title. Observing
-        // `$customTitle` here would forward a leading event while title still
-        // has its old value, so the committed title publisher is the single
-        // rename invalidation source.
-        let workspaceFields = Publishers.CombineLatest3(
-            sidebarTitleDidChangePublisher,
+        let workspaceFields = Publishers.CombineLatest4(
+            $customTitle,
             $customDescription,
-            $isPinned
+            $isPinned,
+            $customColor
         )
-        .combineLatest($customColor)
         .combineLatest($isMuted)
-        let conversationFields = Publishers.CombineLatest4(
+        let conversationFields = Publishers.CombineLatest3(
             $latestConversationMessage,
             $latestSubmittedMessage,
-            $latestSubmittedAt,
-            sidebarMetadata.panelPromptsPublisher
+            $latestSubmittedAt
         )
         // Todo state is row-affecting (status pill, checklist progress) but
         // lives in its own sub-model, so fold its publishers in here the same
@@ -283,15 +275,14 @@ extension Workspace {
             .combineLatest(conversationFields, todoFields)
             .map { workspaceFields, conversationFields, todoFields in
                 SidebarImmediateObservationState(
-                    titleRevision: workspaceFields.0.0.0,
-                    customDescription: workspaceFields.0.0.1,
-                    isPinned: workspaceFields.0.0.2,
+                    customTitle: workspaceFields.0.0,
+                    customDescription: workspaceFields.0.1,
+                    isPinned: workspaceFields.0.2,
                     isMuted: workspaceFields.1,
-                    customColor: workspaceFields.0.1,
+                    customColor: workspaceFields.0.3,
                     latestConversationMessage: conversationFields.0,
                     latestSubmittedMessage: conversationFields.1,
                     latestSubmittedAt: conversationFields.2,
-                    panelPrompts: conversationFields.3,
                     taskStatusOverride: todoFields.0,
                     statusHidden: todoFields.1,
                     checklist: todoFields.2
@@ -355,15 +346,11 @@ extension Workspace {
             gitFields,
             remoteFields
         )
-            .combineLatest(
-                $listeningPorts,
-                sidebarMetadata.panelDirectoryDisplayLabelsPublisher,
-                sidebarMetadata.agentUsagePublisher
-            )
+            .combineLatest($listeningPorts, sidebarMetadata.panelDirectoryDisplayLabelsPublisher)
             .combineLatest(directoryChangeRevision)
             .compactMap { [weak self] values, directoryChangeRevision -> SidebarObservationState? in
                 guard let self else { return nil }
-                let (groupedFields, listeningPorts, panelDirectoryDisplayLabels, agentUsage) = values
+                let (groupedFields, listeningPorts, panelDirectoryDisplayLabels) = values
                 let workspaceFields = groupedFields.0
                 let metadataFields = groupedFields.1
                 let gitFields = groupedFields.2
@@ -376,14 +363,12 @@ extension Workspace {
                     panelDirectoryDisplayLabels: panelDirectoryDisplayLabels,
                     directoryChangeRevision: directoryChangeRevision,
                     statusEntries: metadataFields.0,
-                    agentUsage: agentUsage,
                     metadataBlocks: metadataFields.1,
                     logEntries: metadataFields.2,
                     progress: metadataFields.3,
                     gitBranch: gitFields.0,
                     panelGitBranches: gitFields.1,
                     pullRequest: gitFields.2,
-                    manualPullRequest: sidebarMetadata.manualPullRequest,
                     panelPullRequests: gitFields.3,
                     remoteConfiguration: remoteFields.0,
                     remoteConnectionState: remoteFields.1,

@@ -33,26 +33,23 @@ public struct SudoPrivilegedExecutor {
 
     /// Runs one internal root executor invocation.
     ///
-    /// - Parameter arguments: Byte count, absolute deadline, reviewed display name, reviewed
-    ///   script SHA-256, and control token.
+    /// - Parameter arguments: Byte count, absolute deadline, reviewed display name, and control token.
     /// - Returns: The script status or a reserved broker failure status.
     public func run(arguments: [String]) -> Int32 {
         guard effectiveUserID() == 0 else { return 126 }
-        guard arguments.count == 5,
+        guard arguments.count == 4,
               let byteCount = Int(arguments[0]),
               (0...SudoResourcePolicy.standard.maximumScriptBytes).contains(byteCount),
               let deadlineInterval = TimeInterval(arguments[1]),
               deadlineInterval.isFinite,
-              SudoSHA256.isValidHex(arguments[3]),
-              SudoExecutionControlMarkers.isValidToken(arguments[4]) else {
+              SudoExecutionControlMarkers.isValidToken(arguments[3]) else {
             return 2
         }
-        let controlMarkers = SudoExecutionControlMarkers(token: arguments[4])
+        let controlMarkers = SudoExecutionControlMarkers(token: arguments[3])
         let deadline = Date(timeIntervalSince1970: deadlineInterval)
         do {
             return try receiver.withReceivedDescriptor(
                 expectedByteCount: byteCount,
-                expectedSHA256: arguments[3],
                 deadline: deadline
             ) { descriptor in
                 resultCode(

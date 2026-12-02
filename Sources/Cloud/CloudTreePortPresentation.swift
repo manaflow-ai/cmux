@@ -1,9 +1,10 @@
 import CmuxSurfaceCatalogModel
 import Foundation
 
-/// Describes the port identity without adding an inline open action.
+/// Describes the in-app port action without presenting its routing address as a public link.
 struct CloudTreePortPresentation {
     let resource: SurfaceResource
+    let url: String?
 
     var title: String {
         guard let port = resource.id.forwardedPort ?? resource.port else { return resource.title }
@@ -11,11 +12,13 @@ struct CloudTreePortPresentation {
     }
 
     var detail: String? {
-        resource.detail
+        guard url != nil else { return resource.detail }
+        return String(localized: "cloudTree.port.openInCmux", defaultValue: "Open in cmux")
     }
 
     var toolTip: String? {
-        resource.detail
+        guard url != nil else { return resource.detail }
+        return String(localized: "cloudTree.port.openInCmux.help", defaultValue: "Open in cmux. No VPN setup needed.")
     }
 
     var accessibilityLabel: String {

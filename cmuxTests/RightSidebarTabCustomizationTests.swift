@@ -1,6 +1,4 @@
-import CmuxSidebar
 import Foundation
-import CmuxSidebar
 import XCTest
 
 #if canImport(cmux_DEV)
@@ -16,16 +14,21 @@ import XCTest
 final class RightSidebarTabCustomizationTests: XCTestCase {
     private var defaults: UserDefaults!
     private var suiteName: String!
+    private var savedCloudRemoteOverride: Bool?
 
     override func setUp() {
         super.setUp()
         suiteName = "RightSidebarTabCustomizationTests-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)
         defaults.removePersistentDomain(forName: suiteName)
+        let flag = CmuxFeatureFlags.cloudMachinesFlag
+        savedCloudRemoteOverride = CmuxFeatureFlags.shared.overrideValue(for: flag)
     }
 
     override func tearDown() {
         defaults.removePersistentDomain(forName: suiteName)
+        CmuxFeatureFlags.shared.setOverride(savedCloudRemoteOverride, for: CmuxFeatureFlags.cloudMachinesFlag)
+        savedCloudRemoteOverride = nil
         defaults = nil
         super.tearDown()
     }
@@ -57,6 +60,7 @@ final class RightSidebarTabCustomizationTests: XCTestCase {
     }
 
     func testVisibleModesDropUserHiddenTabs() {
+        CmuxFeatureFlags.shared.setOverride(true, for: CmuxFeatureFlags.cloudMachinesFlag)
         enableAllModeGates()
         XCTAssertTrue(RightSidebarTabPreferences.setHidden(true, mode: .find, defaults: defaults))
         XCTAssertEqual(
@@ -109,68 +113,23 @@ final class RightSidebarTabCustomizationTests: XCTestCase {
         )
     }
 
-    /// Four tabs: 40, 60, 40, 50 wide, 4pt apart, from x = 0.
-    private func modeBarFrames() -> [CGRect] {
-        var x: CGFloat = 0
-        return [40, 60, 40, 50].map { width in
-            defer { x += width + 4 }
-            return CGRect(x: x, y: 0, width: width, height: 24)
-        }
-    }
-
-    func testModeBarDragLayoutAtRestMovesNothing() throws {
-        let layout = try XCTUnwrap(RightSidebarModeBarDragLayout(frames: modeBarFrames(), source: 1))
-        XCTAssertEqual(layout.slot(translation: 0), 1)
-        XCTAssertEqual(layout.draggedOffset(translation: 0), 0)
-        XCTAssertEqual(layout.offsets(slot: 1), [0, 0, 0, 0])
-        XCTAssertEqual(layout.reordered(["a", "b", "c", "d"], slot: 1), ["a", "b", "c", "d"])
-    }
-
-    func testModeBarDragLayoutNeighbourGivesWayAtHalfTheNarrowerTab() throws {
-        // Dragging the 60pt tab right over the 40pt one: it moves once 20pt is covered.
-        let layout = try XCTUnwrap(RightSidebarModeBarDragLayout(frames: modeBarFrames(), source: 1))
-        XCTAssertEqual(layout.slot(translation: 23), 1, "covers 19pt of the 40pt neighbour")
-        XCTAssertEqual(layout.slot(translation: 25), 2, "covers 21pt")
-        let offsets = layout.offsets(slot: 2)
-        XCTAssertEqual(offsets[2], -64, "the neighbour shifts left by the dragged tab plus a gap")
-        XCTAssertEqual(offsets[1], 44, "the dragged tab would land after the neighbour")
-        XCTAssertEqual(offsets[0], 0)
-        XCTAssertEqual(offsets[3], 0)
-        XCTAssertEqual(layout.draggedOffset(translation: 25), 25, "the tab stays under the pointer")
+    func testModeBarReorderPolicyMovesDraggedPillOverTarget() {
+        let displayed: [RightSidebarMode] = [.files, .find, .sessions, .machines]
         XCTAssertEqual(
-            layout.reordered([RightSidebarMode.files, .find, .sessions, .machines], slot: 2),
-            [.files, .sessions, .find, .machines]
+            RightSidebarModeBarReorderPolicy.displayedOrder(moving: .machines, over: .files, in: displayed),
+            [.machines, .files, .find, .sessions]
         )
-    }
-
-    func testModeBarDragLayoutDraggingLeftShiftsTheTabsBefore() throws {
-        let layout = try XCTUnwrap(RightSidebarModeBarDragLayout(frames: modeBarFrames(), source: 3))
-        XCTAssertEqual(layout.slot(translation: -200), 0)
-        let offsets = layout.offsets(slot: 0)
-        XCTAssertEqual(offsets[3], -152, "the last tab lands at the bar's start")
-        XCTAssertEqual(offsets[0], 54)
-        XCTAssertEqual(offsets[1], 54)
-        XCTAssertEqual(offsets[2], 54)
-    }
-
-    func testModeBarDragLayoutResistsPastTheBarEnds() throws {
-        let layout = try XCTUnwrap(RightSidebarModeBarDragLayout(frames: modeBarFrames(), source: 0))
-        let left = layout.draggedOffset(translation: -100)
-        XCTAssertLessThan(left, 0)
-        XCTAssertGreaterThan(left, -RightSidebarModeBarDragLayout.overscrollLimit)
-        let right = layout.draggedOffset(translation: 1000)
-        XCTAssertGreaterThan(right, 162, "held at the bar's end (162pt) plus some give")
-        XCTAssertLessThan(right, 162 + RightSidebarModeBarDragLayout.overscrollLimit)
-        XCTAssertEqual(layout.slot(translation: 1000), 3)
-    }
-
-    func testModeBarDragLayoutLeavesTheBarOnlyWellOutsideIt() {
-        let tab = CGRect(x: 0, y: 7, width: 40, height: 24)
-        XCTAssertFalse(RightSidebarModeBarDragLayout.leavesBar(pointer: CGPoint(x: 1, y: 40), tabFrame: tab, barHeight: 38))
-        XCTAssertTrue(RightSidebarModeBarDragLayout.leavesBar(pointer: CGPoint(x: 1, y: 51), tabFrame: tab, barHeight: 38))
-        XCTAssertTrue(RightSidebarModeBarDragLayout.leavesBar(pointer: CGPoint(x: 1, y: -13), tabFrame: tab, barHeight: 38))
-        XCTAssertTrue(RightSidebarModeBarDragLayout.leavesBar(pointer: CGPoint(x: -1, y: 40), tabFrame: tab, barHeight: 38))
-        XCTAssertNil(RightSidebarModeBarDragLayout(frames: [], source: 0))
+        XCTAssertEqual(
+            RightSidebarModeBarReorderPolicy.displayedOrder(moving: .files, over: .sessions, in: displayed),
+            [.find, .sessions, .files, .machines]
+        )
+        XCTAssertNil(
+            RightSidebarModeBarReorderPolicy.displayedOrder(moving: .files, over: .files, in: displayed)
+        )
+        XCTAssertNil(
+            RightSidebarModeBarReorderPolicy.displayedOrder(moving: .feed, over: .files, in: displayed),
+            "a mode absent from the bar cannot reorder it"
+        )
     }
 
     func testResetRestoresCanonicalOrderAndVisibility() {
@@ -189,6 +148,7 @@ final class RightSidebarTabCustomizationTests: XCTestCase {
     /// With Feed and Dock hidden through the regular tab-visibility controls,
     /// Cloud is the 4th visible tab, so ctrl+4 must focus it.
     func testCloudDefaultsToControlFourWhenFeedAndDockAreHidden() {
+        CmuxFeatureFlags.shared.setOverride(true, for: CmuxFeatureFlags.cloudMachinesFlag)
         enableMachinesGate()
         XCTAssertTrue(RightSidebarTabPreferences.setHidden(true, mode: .feed, defaults: defaults))
         XCTAssertTrue(RightSidebarTabPreferences.setHidden(true, mode: .dock, defaults: defaults))
@@ -203,6 +163,7 @@ final class RightSidebarTabCustomizationTests: XCTestCase {
     }
 
     func testAllTabsVisibleKeepsHistoricDigits() {
+        CmuxFeatureFlags.shared.setOverride(true, for: CmuxFeatureFlags.cloudMachinesFlag)
         enableAllModeGates()
         let expected: [(RightSidebarMode, String)] = [
             (.files, "1"), (.find, "2"), (.sessions, "3"), (.feed, "4"), (.dock, "5"), (.machines, "6"),
@@ -217,6 +178,7 @@ final class RightSidebarTabCustomizationTests: XCTestCase {
     }
 
     func testHiddenTabDefaultsToUnboundAndLaterDigitsShift() {
+        CmuxFeatureFlags.shared.setOverride(true, for: CmuxFeatureFlags.cloudMachinesFlag)
         enableAllModeGates()
         RightSidebarTabPreferences.setHidden(true, mode: .find, defaults: defaults)
         XCTAssertEqual(
@@ -230,6 +192,7 @@ final class RightSidebarTabCustomizationTests: XCTestCase {
     }
 
     func testReorderMovesDigitsWithTheTabs() {
+        CmuxFeatureFlags.shared.setOverride(true, for: CmuxFeatureFlags.cloudMachinesFlag)
         enableAllModeGates()
         RightSidebarTabPreferences.move(.machines, offset: -5, defaults: defaults)
         XCTAssertEqual(

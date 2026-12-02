@@ -12,8 +12,8 @@ enum ReverseRelayControlMasterStartOutcome: Sendable {
 extension RemoteSessionCoordinator {
     /// Matches the connection-sharing defaults used by foreground authentication.
     var reverseRelayControlMasterSSHOptions: [String] {
-        configuration.mergingConnectionSharingDefaults(
-            connectionBroker.sharingOptions,
+        connectionBroker.sharingOptions.mergingDefaults(
+            into: configuration.sshOptions,
             routeSensitiveOptions: configuration.identityFile.map { ["IdentityFile=\($0)"] } ?? []
         )
     }

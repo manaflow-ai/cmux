@@ -98,17 +98,10 @@ extension TaskComposerSheet {
 
     var selectedModel: MobileTaskAgentModel? {
         guard let selectedModelID else { return nil }
-        // Prefer the live catalog's metadata when the selected id is present.
-        // Keep the persisted snapshot only while the current catalog has not
-        // rediscovered that id, so refreshed effort choices remain authoritative.
-        if let currentModel = modelAvailability.models.first(where: {
-            $0.id == selectedModelID
-        }) {
-            return currentModel
-        }
-        if let explicitlySelectedModel, explicitlySelectedModel.id == selectedModelID {
-            return explicitlySelectedModel
-        }
+        // Once a user chooses from a presented menu, that concrete selection
+        // owns the request until they change it. A later catalog replacement
+        // can change the available choices, but must not silently strip the
+        // already-visible model from submission.
         return availableModels.first { $0.id == selectedModelID }
     }
 
@@ -162,7 +155,6 @@ extension TaskComposerSheet {
             selectedEffortID = (model ?? modelAvailability.defaultModel)?.defaultEffortID
         }
         hasUserPickedModelOrEffort = true
-        persistPickerPreferences()
         store.recordAppEvent(
             .taskModelSelected,
             correlationID: selectedID
@@ -178,7 +170,6 @@ extension TaskComposerSheet {
             selectedEffortID = selectedID
         }
         hasUserPickedModelOrEffort = true
-        persistPickerPreferences()
     }
 
     func reconcileSelectedEffort() {

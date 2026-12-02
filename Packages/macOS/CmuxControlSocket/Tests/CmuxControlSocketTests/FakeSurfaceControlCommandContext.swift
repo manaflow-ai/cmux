@@ -10,8 +10,6 @@ final class FakeSurfaceControlCommandContext: ControlCommandContext {
     var createResolution: ControlSurfaceCreateResolution = .tabManagerUnavailable
     var createInputs: ControlSurfaceCreateInputs?
     var surfaceListSnapshot: ControlSurfaceListSnapshot?
-    var focusResolution: ControlSurfaceFocusResolution = .tabManagerUnavailable
-    var jumpToLastPromptResolution: ControlSurfaceFocusResolution?
     var closeResolution: ControlSurfaceCloseResolution = .tabManagerUnavailable
     var onSurfaceClose: (() -> Void)?
     var resumeResolution: ControlSurfaceResumeResolution = .surfaceNotFound
@@ -46,7 +44,7 @@ final class FakeSurfaceControlCommandContext: ControlCommandContext {
         .tabManagerUnavailable
     }
     func controlFocusWindow(id: UUID) -> Bool { false }
-    func controlCreateWindowAndActivate(title: String?) -> UUID? { nil }
+    func controlCreateWindowAndActivate() -> UUID? { nil }
     func controlCloseWindow(id: UUID) -> Bool { false }
     func controlAvailableDisplays() -> [ControlDisplayInfo] { [] }
     func controlWindowExists(id: UUID) -> Bool { false }
@@ -193,16 +191,5 @@ final class FakeSurfaceControlCommandContext: ControlCommandContext {
             stateRawValue
         )
         return reportShellStateResolution
-    }
-
-    func controlSurfaceFocus(
-        routing: ControlRoutingSelectors,
-        surfaceID: UUID
-    ) -> ControlSurfaceFocusResolution {
-        focusResolution
-    }
-
-    func controlSurfaceJumpToLastPrompt() -> ControlSurfaceFocusResolution? {
-        jumpToLastPromptResolution
     }
 }

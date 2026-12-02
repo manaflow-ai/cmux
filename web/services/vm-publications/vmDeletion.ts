@@ -65,10 +65,12 @@ export function teardownVmPublicationsForVmDeletion(
       });
     }
     // The freeze already moved every row to `disabling`; one provider listing
-    // removes the rules they own before any row is marked `disabled`.
+    // sweeps all of their hostnames before any row is marked `disabled`.
     const providerRules = freeze.publications.length === 0
       ? 0
-      : yield* provider.deletePublicationTlsRules(freeze.publications);
+      : yield* provider.deleteTlsRulesForHostnames(
+        freeze.publications.map((publication) => publication.hostname),
+      );
     for (const publication of freeze.publications) {
       yield* repository.finishDisablePublication({
         id: publication.publicationId,

@@ -35,7 +35,7 @@ public struct BrowserKeyboardEvent: Equatable, Sendable {
         }
     }
 
-    init(key: String, code: String, legacyKeyCode: Int, location: Int = 0) {
+    private init(key: String, code: String, legacyKeyCode: Int, location: Int = 0) {
         self.key = key
         self.code = code
         self.legacyKeyCode = legacyKeyCode

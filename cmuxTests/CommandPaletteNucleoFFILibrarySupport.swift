@@ -109,7 +109,7 @@ final class NucleoLibrary {
             )
         }
 
-        let sourceRoot = SwiftTestingAssertions.sourceURL()
+        let sourceRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let crateTarget = sourceRoot.appendingPathComponent("Native/CommandPaletteNucleoFFI/target")

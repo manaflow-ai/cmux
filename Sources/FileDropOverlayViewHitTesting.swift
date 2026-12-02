@@ -6,11 +6,11 @@ import WebKit
 extension FileDropOverlayView {
     func updateDragTarget(_ sender: any NSDraggingInfo, phase: String) -> NSDragOperation {
         let loc = sender.draggingLocation
-        let previousLookups = dragMoveLookups
-        dragMoveLookups = FileDropMoveLookups(location: loc, view: uncachedViewUnderPoint(loc))
-        defer { dragMoveLookups = previousLookups }
+        let previousHitTest = dragUpdateHitTest
+        dragUpdateHitTest = (loc, uncachedViewUnderPoint(loc))
+        defer { dragUpdateHitTest = previousHitTest }
         let hasLocalDraggingSource = sender.draggingSource != nil
-        let types = dragPasteboardTypes(sender)
+        let types = sender.draggingPasteboard.types
         let shouldCapture = DragOverlayRoutingPolicy.shouldCaptureFileDropDestination(
             pasteboardTypes: types,
             hasLocalDraggingSource: hasLocalDraggingSource
@@ -111,21 +111,10 @@ extension FileDropOverlayView {
         return types.map(\.rawValue).joined(separator: ",")
     }
 
-    /// The drag's pasteboard types, read from the pasteboard once per drag.
-    func dragPasteboardTypes(_ sender: any NSDraggingInfo) -> [NSPasteboard.PasteboardType]? {
-        let sequence = sender.draggingSequenceNumber
-        if let dragPasteboardTypes, dragPasteboardTypes.sequence == sequence {
-            return dragPasteboardTypes.types
-        }
-        let types = sender.draggingPasteboard.types
-        dragPasteboardTypes = (sequence, types)
-        return types
-    }
-
     func shouldRouteFileDropToTextDestination(_ sender: any NSDraggingInfo) -> Bool {
         let canDropAsText = textDropDestinationKindUnderPoint(sender.draggingLocation) != nil
         return DragOverlayRoutingPolicy.shouldRouteFileDropToTextDestination(
-            pasteboardTypes: dragPasteboardTypes(sender),
+            pasteboardTypes: sender.draggingPasteboard.types,
             modifierFlags: DragOverlayRoutingPolicy.currentModifierFlags,
             canDropAsText: canDropAsText
         )
@@ -135,7 +124,7 @@ extension FileDropOverlayView {
         sender: any NSDraggingInfo,
         pasteboardTypes: [NSPasteboard.PasteboardType]?
     ) {
-        guard DragOverlayRoutingPolicy.hasFileDropBehaviorPayload(pasteboardTypes) else {
+        guard DragOverlayRoutingPolicy.hasFileDropPayload(pasteboardTypes) else {
             hintPresentation.hideBadge()
             return
         }
@@ -224,26 +213,10 @@ extension FileDropOverlayView {
     }
 
     private func viewUnderPoint(_ windowPoint: NSPoint) -> NSView? {
-        if let dragMoveLookups, dragMoveLookups.location == windowPoint {
-            return dragMoveLookups.view
+        if let dragUpdateHitTest, dragUpdateHitTest.location == windowPoint {
+            return dragUpdateHitTest.view
         }
         return uncachedViewUnderPoint(windowPoint)
-    }
-
-    /// This move's answer for `key` at `windowPoint`, computed once per move.
-    /// Outside `updateDragTarget`, or at another point, it computes every time.
-    private func moveLookup<Value>(
-        _ key: WritableKeyPath<FileDropMoveLookups, Value??>,
-        at windowPoint: NSPoint,
-        _ compute: () -> Value?
-    ) -> Value? {
-        guard let lookups = dragMoveLookups, lookups.location == windowPoint else { return compute() }
-        if let known = lookups[keyPath: key] { return known }
-        let value = compute()
-        if dragMoveLookups?.location == windowPoint {
-            dragMoveLookups?[keyPath: key] = .some(value)
-        }
-        return value
     }
 
     private func uncachedViewUnderPoint(_ windowPoint: NSPoint) -> NSView? {
@@ -253,10 +226,6 @@ extension FileDropOverlayView {
     }
 
     private func editableTextViewUnderPoint(_ windowPoint: NSPoint) -> NSTextView? {
-        moveLookup(\.editableTextView, at: windowPoint) { uncachedEditableTextViewUnderPoint(windowPoint) }
-    }
-
-    private func uncachedEditableTextViewUnderPoint(_ windowPoint: NSPoint) -> NSTextView? {
         var current = viewUnderPoint(windowPoint)
         while let view = current {
             if let textView = view as? NSTextView, textView.isEditable {
@@ -290,10 +259,6 @@ extension FileDropOverlayView {
 
     /// Hit-tests the window to find a WKWebView (browser panel) under the cursor.
     func webViewUnderPoint(_ windowPoint: NSPoint) -> WKWebView? {
-        moveLookup(\.webView, at: windowPoint) { uncachedWebViewUnderPoint(windowPoint) }
-    }
-
-    private func uncachedWebViewUnderPoint(_ windowPoint: NSPoint) -> WKWebView? {
         if let window,
            let portalWebView = BrowserWindowPortalRegistry.webViewAtWindowPoint(windowPoint, in: window) {
             return portalWebView
@@ -437,10 +402,6 @@ extension FileDropOverlayView {
 #endif
     /// Hit-tests the window to find the GhosttyNSView under the cursor.
     func terminalUnderPoint(_ windowPoint: NSPoint) -> GhosttyNSView? {
-        moveLookup(\.terminal, at: windowPoint) { uncachedTerminalUnderPoint(windowPoint) }
-    }
-
-    private func uncachedTerminalUnderPoint(_ windowPoint: NSPoint) -> GhosttyNSView? {
         if let window,
            let portalTerminal = TerminalWindowPortalRegistry.terminalViewAtWindowPoint(windowPoint, in: window) {
             return portalTerminal
@@ -461,10 +422,6 @@ extension FileDropOverlayView {
     }
 
     func paneDropTargetUnderPoint(_ windowPoint: NSPoint) -> (any FileDropPaneTarget)? {
-        moveLookup(\.paneDropTarget, at: windowPoint) { uncachedPaneDropTargetUnderPoint(windowPoint) }
-    }
-
-    private func uncachedPaneDropTargetUnderPoint(_ windowPoint: NSPoint) -> (any FileDropPaneTarget)? {
         if let paneTarget = inlinePaneDropTargetUnderPoint(windowPoint) {
             return paneTarget
         }
@@ -502,21 +459,5 @@ extension FileDropOverlayView {
             }
         }
         return view as? PaneDropTargetView
-    }
-}
-
-/// The point lookups of one `FileDropOverlayView` drag move. A `nil` field is
-/// not looked up yet; `.some(nil)` is a lookup that found nothing.
-struct FileDropMoveLookups {
-    let location: NSPoint
-    let view: NSView?
-    var webView: WKWebView??
-    var terminal: GhosttyNSView??
-    var editableTextView: NSTextView??
-    var paneDropTarget: (any FileDropPaneTarget)??
-
-    init(location: NSPoint, view: NSView?) {
-        self.location = location
-        self.view = view
     }
 }

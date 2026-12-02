@@ -11,7 +11,6 @@ extension CmuxTuiSurfaceProvider {
         case remotePlacementUnavailable(String)
         case remoteTabNotFound(String)
         case terminalNotCreated(String)
-        case browserNotCreated
         /// The terminal's process already ended on the machine.
         case terminalExited(String)
         /// The daemon did not answer the resolver within the bounded retries.
@@ -20,7 +19,6 @@ extension CmuxTuiSurfaceProvider {
         case invalidSnapshot(String)
         case snapshotOnly(String)
         case stateUnavailable(String)
-        case tabStateUnavailable(String)
         case invalidPreviewURL
         /// No user-space WireGuard hub in this build (no bundled cmux-tui client).
         case hubUnavailable
@@ -34,13 +32,7 @@ extension CmuxTuiSurfaceProvider {
             case .machineAsleep(let id):
                 return "\(id) is asleep; open it (`cmux vm shell \(id)`) to wake it before listing its terminals."
             case .noWorkspaceOnMachine(let id):
-                return String(
-                    format: String(
-                        localized: "cloudTree.error.noWorkspaceOnMachine",
-                        defaultValue: "%@ has no remote workspace yet."
-                    ),
-                    id
-                )
+                return "\(id) has no cmux-tui workspace yet."
             case .remoteWorkspaceNotFound(let id):
                 return String(
                     format: String(
@@ -66,15 +58,7 @@ extension CmuxTuiSurfaceProvider {
                     id
                 )
             case .terminalNotCreated(let detail):
-                return String(
-                    format: String(
-                        localized: "cloudTree.error.terminalNotCreated",
-                        defaultValue: "The Cloud service did not report the new terminal: %@"
-                    ),
-                    Self.sanitizedDetail(detail)
-                )
-            case .browserNotCreated:
-                return String(localized: "cloud.browser.creationUnavailable", defaultValue: "Cloud browsers are unavailable on this machine. Refresh the machine and retry.")
+                return "cmux-tui did not report the new terminal: \(detail)"
             case .terminalExited(let id):
                 return String(
                     format: String(
@@ -93,18 +77,12 @@ extension CmuxTuiSurfaceProvider {
                     failure.localizedDescription
                 )
             case .invalidSnapshot(let id):
-                return String(
-                    format: String(
-                        localized: "cloudTree.error.invalidSnapshot",
-                        defaultValue: "The Cloud service returned an unversioned or malformed session snapshot for %@."
-                    ),
-                    id
-                )
+                return "cmux-tui returned an unversioned or malformed session snapshot for \(id)."
             case .snapshotOnly(let id):
                 return String(
                     format: String(
                         localized: "cloudTree.error.snapshotOnly",
-                        defaultValue: "%@ uses an older Cloud protocol. Refresh it to enable live sync and rename operations."
+                        defaultValue: "%@ uses an older cmux-tui protocol. Refresh it to enable live sync and rename operations."
                     ),
                     id
                 )
@@ -113,14 +91,6 @@ extension CmuxTuiSurfaceProvider {
                     format: String(
                         localized: "cloudTree.error.renameTerminalUnavailable",
                         defaultValue: "The current state for %@ is unavailable. Refresh and retry before renaming."
-                    ),
-                    id
-                )
-            case .tabStateUnavailable(let id):
-                return String(
-                    format: String(
-                        localized: "cloudTree.error.renameTabUnavailable",
-                        defaultValue: "The current state for tab %@ is unavailable. Refresh and retry before renaming."
                     ),
                     id
                 )
@@ -140,11 +110,6 @@ extension CmuxTuiSurfaceProvider {
                     defaultValue: "cmux could not build a local address for this port forward."
                 )
             }
-        }
-
-        private static func sanitizedDetail(_ detail: String) -> String {
-            let serviceName = String(localized: "cloud.service.name", defaultValue: "Cloud service")
-            return detail.replacingOccurrences(of: "cmux-tui", with: serviceName, options: [.caseInsensitive])
         }
     }
 

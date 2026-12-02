@@ -147,11 +147,7 @@ struct WorkspaceEnvironmentTests {
             focus: false,
             startupEnvironment: ["ONLY": "surface"]
         ))
-        // Every terminal carries its own stable surface identity.
-        #expect(second.surface.respawnAdditionalEnvironment == [
-            "ONLY": "surface",
-            "CMUX_STABLE_SURFACE_ID": second.stableSurfaceId.uuidString,
-        ])
+        #expect(second.surface.respawnAdditionalEnvironment == ["ONLY": "surface"])
     }
 
     // MARK: - Acceptance: persistence across session restore

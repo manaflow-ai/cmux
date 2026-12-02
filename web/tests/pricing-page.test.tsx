@@ -3,7 +3,7 @@ import { renderToReadableStream } from "react-dom/server";
 import { renderSettled } from "./helpers/render-settled";
 import { readInitialMain } from "./helpers/render-stream";
 
-import { appleSubscriptions, stripeSubscriptions } from "../db/schema";
+import { stripeSubscriptions } from "../db/schema";
 import enMessages from "../messages/en.json";
 import jaMessages from "../messages/ja.json";
 import { fallbackContentLocales } from "../i18n/locale-availability";
@@ -20,28 +20,14 @@ const realCreateAwsRdsIamPool = dbClientModule.createAwsRdsIamPool;
 
 let stackConfigured = false;
 let stripeSubscriptionRows: Array<Record<string, unknown>> = [];
-let appleRows: Array<Record<string, unknown>> = [];
-function rowsFor(table: unknown): Array<Record<string, unknown>> {
-  if (table === stripeSubscriptions) return stripeSubscriptionRows;
-  if (table === appleSubscriptions) return appleRows;
-  return [];
-}
-function appleMaxRow() {
-  return {
-    originalTransactionId: "otx-apple", planId: "max", status: "active", environment: "Production",
-    bundleId: "com.cmux.app", expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), gracePeriodExpiresAt: null,
-    autoRenewEnabled: true,
-  };
-}
 const proUser = {
   id: "user-pro",
   isAnonymous: false,
   primaryEmail: "pro@example.com",
-  clientReadOnlyMetadata: { cmuxPlan: "pro" } as Record<string, string>,
+  clientReadOnlyMetadata: { cmuxPlan: "pro" },
   update: mock(async () => undefined),
 };
-let currentUser: typeof proUser | null = proUser;
-const getUser = mock(async () => currentUser);
+const getUser = mock(async () => proUser);
 const redirect = mock((href: unknown) => {
   throw Object.assign(new Error("redirect"), { href });
 });
@@ -104,26 +90,28 @@ mock.module("../db/client", () => ({
   cloudDb: () => withAccountMutationLeaseSupport({
     select: () => ({
       from: (table: unknown) => ({
-        where: () => Object.assign(Promise.resolve(rowsFor(table)), {
-          limit: async () => rowsFor(table),
+        where: () => Object.assign(Promise.resolve(table === stripeSubscriptions ? stripeSubscriptionRows : []), {
+          limit: async () => (table === stripeSubscriptions ? stripeSubscriptionRows : []),
         }),
       }),
     }),
   }),
 }));
 
-const { default: PricingPage } = await import("../app/[locale]/(landing)/pricing/page");
+const { default: PricingPage } = await import("../app/[locale]/pricing/page");
 
 describe("localized pricing page", () => {
-  test("hides Go when the Go rollout is disabled", async () => {
+  test("hides Go and all annual offers when the Go rollout is disabled", async () => {
     const previous = process.env.CMUX_TEST_GO_PLAN_DISABLED;
     process.env.CMUX_TEST_GO_PLAN_DISABLED = "1";
     try {
       const html = await renderSettled(await PricingPage({ params: Promise.resolve({ locale: "en" }) }));
       expect(html).toContain("Get Pro");
       expect(html).toContain("Get Max");
-      expect(html).not.toContain("Get Plus");
+      expect(html).not.toContain("Get Go");
       expect(html).not.toContain("$10");
+      expect(html).not.toContain("Save 20%");
+      expect(html).not.toContain("interval=year");
       expect(html).toContain("25% repeat(5,15%)");
     } finally {
       if (previous === undefined) delete process.env.CMUX_TEST_GO_PLAN_DISABLED;
@@ -142,7 +130,7 @@ describe("localized pricing page", () => {
     try {
       const first = await readInitialMain(reader);
       expect(first.includes("$50") && first.includes("$200")).toBe(true);
-      expect(first.includes("Up to 5 Cloud VMs sharing 80 vCPUs and 160 GB RAM")).toBe(true);
+      expect(first.includes("Up to 50 Cloud VMs sharing 64 GB RAM and 16 vCPUs")).toBe(true);
       expect(first.includes("animate-pulse")).toBe(false);
       expect(first.includes("Current plan")).toBe(false);
     } finally {
@@ -167,15 +155,15 @@ describe("localized pricing page", () => {
     }
   });
 
-  test("offers yearly billing on Pro and Max", async () => {
+  test("shows monthly prices only even for old annual pricing links", async () => {
     const element = await PricingPage({ params: Promise.resolve({ locale: "en" }), searchParams: Promise.resolve({ interval: "year" }) });
     const html = (await renderSettled(element));
     expect(html).toContain("$50");
     expect(html).toContain("$200");
-    expect(html).not.toMatch(/billed yearly, save/);
-    expect(html).toContain("$40");
-    expect(html).toMatch(/interval(=|%3D|%253D)year/);
-    expect(html).not.toMatch(/plan=(go|team)[^"]*interval=year/);
+    expect(html).not.toContain('role="radiogroup"');
+    expect(html).not.toContain("Save 20%");
+    expect(html).not.toContain("interval=year");
+    expect(html).not.toContain("billed annually");
   });
 
   test("publishes pricing only in its fully authored English and Japanese catalogs", () => {
@@ -184,12 +172,10 @@ describe("localized pricing page", () => {
 
   test("keeps paid-plan copy flat: no metering, trials, or CodeRouter", () => {
     expect(enMessages.pricing.team.features).toEqual([
-      "Up to 5 Cloud VMs per paid seat, sharing 20 vCPUs and 40 GB RAM per paid seat across the team",
       "Centralized billing for your whole team",
       "Priority support",
     ]);
     expect(jaMessages.pricing.team.features).toEqual([
-      "有料シートごとに最大 5 台の Cloud VM、有料シートごとの 20 vCPU と 40 GB RAM をチーム全体で共有",
       "チーム全体の一元請求",
       "優先サポート",
     ]);
@@ -208,15 +194,15 @@ describe("localized pricing page", () => {
     });
     expect(
       enMessages.pricing.compare.rows.find(
-        (row) => row.label === "Saved Cloud VMs, including paused machines",
+        (row) => row.label === "Concurrent Cloud VMs",
       ),
     ).toEqual({
-      label: "Saved Cloud VMs, including paused machines",
+      label: "Concurrent Cloud VMs",
       go: "1",
       free: "false",
-      pro: "5",
-      max: "5",
-      team: "5 per paid seat",
+      pro: "50",
+      max: "50",
+      team: "50 per user",
       enterprise: "Custom",
     });
     expect(enMessages.dashboard.billing.free.upsellTitle).toBe(
@@ -255,10 +241,8 @@ describe("localized pricing page", () => {
   beforeEach(() => {
     process.env.CMUX_VAULT_ENABLED = "0";
     stackConfigured = false;
-    currentUser = proUser;
     stripeSubscriptionRows = [];
     getUser.mockClear();
-    getUser.mockImplementation(async () => currentUser);
     proUser.update.mockClear();
   });
 
@@ -279,20 +263,17 @@ describe("localized pricing page", () => {
     expect(html).toContain("/mo");
     expect(html).toContain("/user/mo");
     expect(html).toContain("$60/user/mo");
-    expect(html).toMatch(/>\$50</);
-    expect(html).not.toMatch(/>\$40</);
-    expect(html).not.toMatch(/plan%253Dpro[^"]*interval%253Dyear/);
     expect(html).toContain('href="/handler/sign-in?after_auth_return_to=');
     expect(html).toContain("plan%253Dpro");
     expect(html).toContain("plan%253Dteam");
     expect(html).toMatch(
-      /href="\/handler\/sign-in\?after_auth_return_to=[^"]*plan%253Dpro[^"]*"[^>]*class="[^"]*h-12 px-5 text-\[15px\][^"]*"[^>]*><span>Get Pro/,
+      /href="\/handler\/sign-in\?after_auth_return_to=[^"]*plan%253Dpro[^"]*"[^>]*class="[^"]*min-h-12 px-5 py-3 text-\[15px\][^"]*"[^>]*><span>Get Pro/,
     );
     expect(html).toMatch(
-      /href="\/handler\/sign-in\?after_auth_return_to=[^"]*plan%253Dteam[^"]*"[^>]*class="[^"]*h-12 px-5 text-\[15px\][^"]*"[^>]*><span>Get Teams/,
+      /href="\/handler\/sign-in\?after_auth_return_to=[^"]*plan%253Dteam[^"]*"[^>]*class="[^"]*min-h-12 px-5 py-3 text-\[15px\][^"]*"[^>]*><span>Get Teams/,
     );
     expect(html).toMatch(
-      /href="\/handler\/sign-in\?after_auth_return_to=[^"]*plan%253Dmax[^"]*"[^>]*class="[^"]*h-12 px-5 text-\[15px\][^"]*"[^>]*><span>Get Max/,
+      /href="\/handler\/sign-in\?after_auth_return_to=[^"]*plan%253Dmax[^"]*"[^>]*class="[^"]*min-h-12 px-5 py-3 text-\[15px\][^"]*"[^>]*><span>Get Max/,
     );
     expect(html).toContain('<p class="mt-5 text-sm font-medium">Includes:</p>');
     expect(html).not.toContain('style="min-height:4rem"');
@@ -302,30 +283,28 @@ describe("localized pricing page", () => {
     expect(html).not.toContain("cmux Vault");
   });
 
-  test("sells Max monthly or yearly with the annual discount, between Pro and Team", async () => {
+  test("sells Max at $200/mo on a monthly-only checkout link, between Pro and Team", async () => {
     const element = await PricingPage({
       params: Promise.resolve({ locale: "en" }),
       searchParams: Promise.resolve({ interval: "year" }),
     });
     const html = (await renderSettled(element));
 
-    // The annual selector applies to Max as well as Pro.
+    // The annual selector must not touch Max: no interval on its checkout
+    // link and no "billed yearly" label on its card or table column.
     expect(html).toContain(
       "plan%253Dmax%2526cmux_external_browser",
     );
     expect(html).toContain(
       "plan%253Dmax%2526cmux_external_browser",
     );
-    expect(html).toMatch(/plan%253Dmax[^\"]*interval%253Dyear/);
+    expect(html).not.toMatch(/plan%253Dmax[^\"]*interval%253D/);
     expect(html).toContain("$200");
-    expect(html).toContain("$160");
-    expect(html).toContain("Yearly");
-    expect(html).toContain("Up to 5 Cloud VMs sharing 80 vCPUs and 160 GB RAM");
-    expect(html).toContain("Get Plus");
-    expect(html).toContain("$15");
-    expect(html).toContain("No monthly hour cap");
-    expect(html).toContain("1 saved VM total, including paused machines");
-    expect(html).toContain("2–8 vCPU · 4–16 GiB RAM · 16–128 GiB disk");
+    expect(html).toContain("$200 /mo");
+    expect(html).not.toContain("$200/mo, billed yearly");
+    expect(html).toContain("Up to 50 Cloud VMs sharing 64 GB RAM and 16 vCPUs");
+    expect(html).toContain("Get Go");
+    expect(html).toContain("2 vCPU, 4 GiB RAM, and 16 GiB disk");
     expect(html).toContain("For individuals");
     expect(html).toContain("For teams and businesses");
     expect(html).toContain("Largest Cloud VM");
@@ -377,116 +356,10 @@ describe("localized pricing page", () => {
     const card = Array.from(html.matchAll(/aria-labelledby="individual-pricing-category"[\s\S]*?<\/section>/g), (match) => match[0]).find((section) => section.includes("Manage billing")) ?? "";
     expect(card.match(/Current plan/g)).toHaveLength(1);
     expect(card.includes("Manage billing")).toBe(true);
-    // The checkout endpoint routes an active Pro subscription to the portal
-    // upgrade flow while also handling granted Pro users without a customer.
-    expect(card).toContain("/api/billing/checkout?plan=max");
-    expect(html).not.toContain("/api/billing/portal?flow=switch_plan");
+    // A Pro subscriber can still upgrade: the Max card keeps its checkout
+    // link (the server routes an active Pro subscription to the portal).
+    expect(html).toContain("/api/billing/portal?flow=switch_plan&amp;plan=max");
     expect(html).toMatch(/plan=max[^"]*"[^>]*><span>Get Max/);
-  });
-
-  test("routes a granted Pro user's Max CTA through checkout", async () => {
-    stackConfigured = true;
-    currentUser = { ...proUser, clientReadOnlyMetadata: { cmuxVmPlan: "pro" } };
-
-    const html = await renderSettled(
-      await PricingPage({ params: Promise.resolve({ locale: "en" }) }),
-    );
-    const card = Array.from(
-      html.matchAll(/aria-labelledby="individual-pricing-category"[\s\S]*?<\/section>/g),
-      (match) => match[0],
-    ).find((section) => section.includes("Current plan")) ?? "";
-    expect(card).toContain("Current plan");
-    // A grant has no Stripe customer, so there is no billing portal to open.
-    expect(card).not.toContain('href="/api/billing/portal"');
-    expect(card).toMatch(/href="[^"]*\/api\/billing\/checkout\?plan=max[^"]*"[^>]*><span>Get Max/);
-    expect(card).not.toContain("/api/billing/portal?flow=switch_plan");
-  });
-
-  test("a past-due Pro subscriber is sent to fix the payment, not offered Max", async () => {
-    stackConfigured = true;
-    stripeSubscriptionRows = [{ id: "sub_123", plan: "pro", status: "past_due" }];
-
-    const html = await renderSettled(
-      await PricingPage({ params: Promise.resolve({ locale: "en" }) }),
-    );
-
-    // The personalized card set, not the signed-out streaming fallback.
-    const card = Array.from(
-      html.matchAll(/aria-labelledby="individual-pricing-category"[\s\S]*?<\/section>/g),
-      (match) => match[0],
-    ).find((section) => section.includes("Current plan")) ?? "";
-    expect(card).toContain("Current plan");
-    expect(card).not.toContain("Get Max");
-    expect(card).not.toContain("plan=max");
-    expect(card.match(/href="\/api\/billing\/portal"/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
-  });
-
-  test("an App Store subscriber who also pays Stripe keeps Stripe's Manage billing", async () => {
-    stackConfigured = true;
-    stripeSubscriptionRows = [{ id: "sub_123", plan: "pro" }];
-    appleRows = [appleMaxRow()];
-
-    const element = await PricingPage({ params: Promise.resolve({ locale: "en" }) });
-    const html = (await renderSettled(element));
-    appleRows = [];
-
-    expect(html).toContain("Manage in the App Store");
-    expect(html).toContain('href="/api/billing/portal"');
-    expect(html).toContain("Manage billing");
-  });
-
-  describe("Plus card for every visitor", () => {
-    async function plusCardFor(setup: () => void) {
-      stackConfigured = true;
-      setup();
-      const html = await renderSettled(
-        await PricingPage({ params: Promise.resolve({ locale: "en" }) }),
-      );
-      const cards = plusCards(html);
-      expect(cards.length).toBeGreaterThan(0);
-      return { html, card: cards[cards.length - 1] };
-    }
-    const freeUser = () => {
-      currentUser = { ...proUser, id: "user-free", clientReadOnlyMetadata: {} };
-    };
-
-    test("a signed-out visitor gets Plus with sign-in before checkout", async () => {
-      const { card } = await plusCardFor(() => { currentUser = null; });
-      expect(card).toContain("$15");
-      expect(card).toMatch(/href="\/handler\/sign-in\?after_auth_return_to=[^"]*plan%253Dgo[^"]*"[^>]*><span>Get Plus/);
-      expect(card).not.toContain("Current plan");
-    });
-
-    test("a Free user gets Plus checkout", async () => {
-      const { card } = await plusCardFor(freeUser);
-      expect(card).toContain("$15");
-      expect(card).toMatch(/href="[^"]*\/api\/billing\/checkout\?plan=go[^"]*"[^>]*><span>Get Plus/);
-      expect(card).not.toContain("Current plan");
-    });
-
-    test("a Plus subscriber keeps Current plan on the Plus card", async () => {
-      const { card } = await plusCardFor(() => {
-        stripeSubscriptionRows = [{ id: "sub_go", plan: "go" }];
-      });
-      expect(card).toContain("Current plan");
-      expect(card).not.toContain("Get Plus");
-    });
-
-    for (const plan of ["pro", "max"] as const) {
-      test(`a ${plan} subscriber sees the same Plus card as a Free user`, async () => {
-        const { card: freeCard } = await plusCardFor(freeUser);
-        const { html, card } = await plusCardFor(() => {
-          currentUser = proUser;
-          stripeSubscriptionRows = [{ id: `sub_${plan}`, plan }];
-        });
-        // The personalized cards rendered: the subscriber's own plan is current.
-        expect(html).toContain("Current plan");
-        expect(card).toBe(freeCard);
-        expect(card).toContain("Get Plus");
-        expect(card).not.toContain("Current plan");
-        expect(html).toContain("25% repeat(6,12.5%)");
-      });
-    }
   });
 
   test("renders monthly offers for an old annual link", async () => {
@@ -544,7 +417,7 @@ describe("localized pricing page", () => {
     expect(html).toContain("$50");
     expect(html).toContain("$60");
     expect(html).toContain(
-      "Up to 5 Cloud VMs sharing 20 vCPUs and 40 GB RAM",
+      "Up to 50 Cloud VMs, with 24 GB RAM and 6 vCPUs shared across all VMs",
     );
     expect(html).toContain("Unlimited workspaces");
     expect(html).not.toContain("Unlimited active Cloud VMs");
@@ -563,15 +436,6 @@ describe("localized pricing page", () => {
     expect(html).toContain('hidden=""');
   });
 });
-
-/** Each Plus plan card in render order; the last is the personalized one. */
-function plusCards(html: string): string[] {
-  const cardStart = '<div class="relative flex h-full min-w-0 flex-col';
-  const cards = html.split(cardStart).slice(1).map((rest) => cardStart + rest);
-  return cards
-    .filter((card) => card.includes(">Plus</h2>"))
-    .map((card) => card.slice(0, card.indexOf("</section>") === -1 ? undefined : card.indexOf("</section>")));
-}
 
 function translator(namespace?: string) {
   const root = namespace ? valueAtPath(enMessages, namespace) : enMessages;

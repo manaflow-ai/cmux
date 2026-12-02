@@ -1,5 +1,4 @@
 import AppKit
-import CmuxFoundation
 import CmuxSimulator
 import Foundation
 
@@ -9,13 +8,9 @@ private let simulatorDroppedMediaExtensions = Set([
 ])
 
 // `@TaskLocal` storage is necessarily type-scoped; the struct carries no
-// domain behavior and exists only to bind the task-local key. A UUID has a
-// run-time size, so it is bound by reference: macOS 14's back-deployed
-// TaskLocal fallback aborts on dynamically sized async payloads.
+// domain behavior and exists only to bind the task-local key.
 private struct SimulatorControlActionTaskContext {
-    @TaskLocal static var boundToken: TaskLocalReference<UUID>?
-
-    static var token: UUID? { boundToken?.value }
+    @TaskLocal static var token: UUID?
 }
 
 extension SimulatorPaneCoordinator {
@@ -41,7 +36,7 @@ extension SimulatorPaneCoordinator {
         controlActionTaskTokens[key] = token
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            await SimulatorControlActionTaskContext.$boundToken.withReferencedValue(token) {
+            await SimulatorControlActionTaskContext.$token.withValue(token) {
                 if !Task.isCancelled { await operation(self) }
             }
             guard self.controlActionTaskTokens[key] == token else { return }

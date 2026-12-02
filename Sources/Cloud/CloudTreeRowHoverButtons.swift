@@ -1,44 +1,42 @@
 import CmuxCloud
-import AppKit
-import CmuxAppKitSupportUI
 import SwiftUI
 
 struct CloudTreeRowHoverButtons: View {
     let kind: CloudTreeNode.Kind
-    /// The row's node id, for the "⋯" button's context menu. A machine still
-    /// finishing its create keeps its pending id, so it can't be rebuilt from
-    /// the machine alone.
-    var nodeID = ""
     let machineActions: MachineRowActions
     let nodeActions: CloudTreeNodeActions
 
     var body: some View {
         switch kind {
-        // The section headers' refresh icons sit after their counts
-        // (`CloudTreeSectionRefreshHeader`), not with these buttons.
         case .devicesSection(let section):
-            CloudTreeDevicesMenuButton(section: section, nodeActions: nodeActions)
-        case .coderouterSection:
-            MachinesChromeIconButton(
-                symbolName: "questionmark.circle",
-                accessibilityLabel: String(localized: "coderouter.guide.open", defaultValue: "What Is coderouter?"),
-                isBusy: false
-            ) {
-                nodeActions.showRowGuide(nodeID)
+            Menu {
+                DevicesSidebarControls(
+                    discoveryEnabled: section.discoveryEnabled,
+                    incomingAccessEnabled: section.incomingAccessEnabled,
+                    discoveryManaged: section.discoveryManaged,
+                    incomingAccessManaged: section.incomingAccessManaged,
+                    unavailable: !section.available,
+                    setDiscovery: { nodeActions.setDeviceDiscovery($0) },
+                    setIncomingAccess: { nodeActions.setDeviceIncomingAccess($0) }
+                )
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 20)
+                    .contentShape(Rectangle())
             }
-            .help(CoderouterGuideView.summary)
-            .accessibilityIdentifier("CoderouterGuideButton")
-        case .coderouterAccount(let account):
-            xmark(String(localized: "coderouter.removeAccount", defaultValue: "Remove Account…")) {
-                nodeActions.removeCoderouterAccount(account)
-            }
-        case .coderouterProviderGroup(let provider, _):
-            if provider.canAdd {
-                plus(provider.newAccountTitle) {
-                    nodeActions.addCoderouterAccount(provider)
-                }
-            }
-        case .cloudMachinesSection(let canCreateMachine, _, _):
+            // A plain button menu keeps the label's 22×20 frame as the control,
+            // matching the Cloud Machines "+" in size and hit area; the
+            // borderless style shrinks it to the symbol.
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(String(localized: "devices.manage", defaultValue: "Manage My Devices"))
+            .accessibilityLabel(String(localized: "devices.manage", defaultValue: "Manage My Devices"))
+            .accessibilityIdentifier("DevicesOptionsMenu")
+        case .cloudMachinesSection(let canCreateMachine, _):
             if canCreateMachine {
                 plus(String(localized: "machines.new", defaultValue: "New Machine")) {
                     nodeActions.newMachine()
@@ -46,26 +44,12 @@ struct CloudTreeRowHoverButtons: View {
                 .accessibilityIdentifier("CloudMachinesNewMachineButton")
             }
         case .machine(let machine, _):
-            // Always visible: New Workspace, and the machine's full context
-            // menu (Delete lives there). An expired machine's + offers the
-            // upgrade, matching its menu.
-            HStack(spacing: 2) {
-                plus(String(localized: "cloudTree.menu.newWorkspace", defaultValue: "New Workspace")) {
-                    if machine.freeAccess == .expired {
-                        machineActions.promptUpgrade()
-                    } else {
-                        nodeActions.newWorkspace(.cloud(machine.id))
-                    }
-                }
-                .accessibilityIdentifier("CloudMachineNewWorkspaceButton")
-                MachinesChromeIconButton(
-                    symbolName: "ellipsis",
-                    accessibilityLabel: String(localized: "cloudTree.machine.moreActions", defaultValue: "More Actions"),
-                    isBusy: false
-                ) {
-                    nodeActions.showRowMenu(nodeID)
-                }
-                .accessibilityIdentifier("CloudMachineMoreActionsButton")
+            MachinesChromeIconButton(
+                symbolName: "trash",
+                accessibilityLabel: String(localized: "machines.row.delete", defaultValue: "Delete Machine"),
+                isBusy: false
+            ) {
+                machineActions.confirmDelete(machine.id)
             }
         case .pendingMachine(let operation):
             // A running create can be cancelled from the row; a failed create
@@ -105,9 +89,7 @@ struct CloudTreeRowHoverButtons: View {
             }
         case .displaysPool(let machine, _, let canCreate):
             plus(String(localized: "cloudTree.menu.newDisplay", defaultValue: "New Display")) {
-                Self.performDisplayCreationIfAvailable(canCreate, unavailable: {
-                    nodeActions.showHint(CloudGuestDisplaySnapshot.unavailableMessage)
-                }) {
+                Self.performDisplayCreationIfAvailable(canCreate) {
                     nodeActions.newDisplay(machine)
                 }
             }
@@ -127,27 +109,15 @@ struct CloudTreeRowHoverButtons: View {
                     nodeActions.newTerminal(machine, workspace.id)
                 }
                 if !machine.isLocal {
-                    xmark(String(localized: "cloudTree.row.closeWorkspace", defaultValue: "Close Workspace…")) {
+                    xmark(String(localized: "cloudTree.row.closeWorkspace", defaultValue: "Close Workspace\u{2026}")) {
                         nodeActions.closeWorkspace(machine, workspace)
                     }
                 }
             }
         case .terminal(let row):
             if !row.resource.machine.isLocal {
-                if let view = row.remoteView {
-                    xmark(String(localized: "cloudTree.menu.closeTab", defaultValue: "Close Tab…")) {
-                        nodeActions.closeRemoteTab(row.resource.id, view)
-                    }
-                } else {
-                    xmark(String(localized: "cloudTree.menu.killTerminal", defaultValue: "Kill Terminal\u{2026}")) {
-                        nodeActions.closeTerminal(row.resource.id)
-                    }
-                }
-            }
-        case .display(let resource, _, let remoteView):
-            if let remoteView, remoteView.isCloudDisplayMembershipView {
-                xmark(String(localized: "cloudTree.menu.removeDisplayFromWorkspace", defaultValue: "Remove from Workspace")) {
-                    nodeActions.removeDisplayFromWorkspace(resource, remoteView)
+                xmark(String(localized: "cloudTree.menu.killTerminal", defaultValue: "Kill Terminal\u{2026}")) {
+                    nodeActions.closeTerminal(row.resource.id)
                 }
             }
         default:
@@ -160,11 +130,7 @@ struct CloudTreeRowHoverButtons: View {
         switch kind {
         case .machine, .localMachine, .terminalsPool, .displaysPool, .workspacesGroup, .workspace, .devicesSection:
             return true
-        case .coderouterProviderGroup(let provider, _):
-            return provider.canAdd
-        case .coderouterSection, .coderouterAccount:
-            return true
-        case .cloudMachinesSection(let canCreateMachine, _, _):
+        case .cloudMachinesSection(let canCreateMachine, _):
             return canCreateMachine
         case .pendingMachine:
             return true
@@ -172,20 +138,6 @@ struct CloudTreeRowHoverButtons: View {
             return row.canCreateWorkspacesAndTerminals
         case .terminal(let row):
             return !row.resource.machine.isLocal
-        case .display(_, _, let remoteView):
-            return remoteView?.isCloudDisplayMembershipView == true
-        default:
-            return false
-        }
-    }
-
-    /// True when the row's buttons stay visible without hover. Machine rows
-    /// keep their actions on screen, and the CodeRouter guide stays visible so
-    /// the feature can explain itself before an account is configured.
-    static func showsAtRest(for kind: CloudTreeNode.Kind) -> Bool {
-        switch kind {
-        case .machine, .coderouterSection:
-            return true
         default:
             return false
         }
@@ -195,15 +147,8 @@ struct CloudTreeRowHoverButtons: View {
     /// so its unavailable state can explain itself on hover. Keep that visual
     /// affordance from dispatching a create operation until the snapshot says
     /// the machine can accept one.
-    static func performDisplayCreationIfAvailable(
-        _ canCreate: Bool,
-        unavailable: () -> Void = {},
-        action: () -> Void
-    ) {
-        guard canCreate else {
-            unavailable()
-            return
-        }
+    static func performDisplayCreationIfAvailable(_ canCreate: Bool, action: () -> Void) {
+        guard canCreate else { return }
         action()
     }
 
@@ -213,55 +158,5 @@ struct CloudTreeRowHoverButtons: View {
 
     private func xmark(_ label: String, action: @escaping () -> Void) -> some View {
         MachinesChromeIconButton(symbolName: "xmark", accessibilityLabel: label, isBusy: false, action: action)
-    }
-}
-
-/// The My Devices header's "..." menu. Same size, tint and hover fill as the
-/// Cloud Machines "+" (`MachinesChromeIconButton`), so both headers hover alike.
-private struct CloudTreeDevicesMenuButton: View {
-    let section: CloudTreeDevicesSection
-    let nodeActions: CloudTreeNodeActions
-    @State private var isHovered = false
-
-    var body: some View {
-        Menu {
-            DevicesSidebarControls(
-                discoveryEnabled: section.discoveryEnabled,
-                incomingAccessEnabled: section.incomingAccessEnabled,
-                discoveryManaged: section.discoveryManaged,
-                incomingAccessManaged: section.incomingAccessManaged,
-                unavailable: !section.available,
-                setDiscovery: { nodeActions.setDeviceDiscovery($0) },
-                setIncomingAccess: { nodeActions.setDeviceIncomingAccess($0) }
-            )
-        } label: {
-            CmuxResolvedIconImage(request: CmuxResolvedIconRequest(
-                source: .systemSymbol(name: "ellipsis", accessibilityDescription: nil),
-                size: NSSize(width: 22, height: 20),
-                tintColor: isHovered ? .labelColor : .secondaryLabelColor,
-                symbolWeight: .medium,
-                fallbackSource: .systemSymbol(name: "ellipsis", accessibilityDescription: nil),
-                symbolPointSize: 11,
-                centersVisibleContent: true
-            ))
-                .frame(width: 22, height: 20)
-                .background(
-                    RoundedRectangle(cornerRadius: RightSidebarChromeMetrics.buttonCornerRadius, style: .continuous)
-                        .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
-                )
-                .contentShape(Rectangle())
-        }
-        // A plain button menu keeps the label's 22×20 frame as the control,
-        // matching the Cloud Machines "+" in size and hit area; the
-        // borderless style shrinks it to the symbol.
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .onHover { isHovered = $0 }
-        .help(String(localized: "devices.manage", defaultValue: "Manage My Devices"))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(String(localized: "devices.manage", defaultValue: "Manage My Devices"))
-        .accessibilityIdentifier("DevicesOptionsMenu")
     }
 }

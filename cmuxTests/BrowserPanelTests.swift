@@ -10,7 +10,6 @@ import Darwin
 import Testing
 import CMUXMobileCore
 import CmuxBrowser
-import CmuxCore
 
 #if canImport(cmux_DEV)
 @testable import cmux_DEV
@@ -271,8 +270,16 @@ private func makeHiddenWebViewDiscardBlockerSnapshot(
 
 @MainActor
 private func withHiddenWebViewDiscardPolicyEnabled(_ body: () -> Void) {
-    let previousValues = enableHiddenWebViewDiscardTimerPolicy()
-    defer { restoreHiddenWebViewDiscardPolicy(previousValues) }
+    let defaults = UserDefaults.standard
+    let previousEnabled = defaults.object(forKey: BrowserHiddenWebViewDiscardPolicy.enabledKey)
+    defaults.set(true, forKey: BrowserHiddenWebViewDiscardPolicy.enabledKey)
+    defer {
+        if let previousEnabled {
+            defaults.set(previousEnabled, forKey: BrowserHiddenWebViewDiscardPolicy.enabledKey)
+        } else {
+            defaults.removeObject(forKey: BrowserHiddenWebViewDiscardPolicy.enabledKey)
+        }
+    }
     body()
 }
 
@@ -322,15 +329,22 @@ struct BrowserHiddenWebViewDiscardMediaPlaybackTests {
 
 @MainActor
 final class BrowserHiddenWebViewDiscardManagerTests: XCTestCase {
-    private var previousPolicyValues: [String: Any] = [:]
+    private var previousEnabled: Any?
 
     override func setUp() {
         super.setUp()
-        previousPolicyValues = enableHiddenWebViewDiscardTimerPolicy()
+        let defaults = UserDefaults.standard
+        previousEnabled = defaults.object(forKey: BrowserHiddenWebViewDiscardPolicy.enabledKey)
+        defaults.set(true, forKey: BrowserHiddenWebViewDiscardPolicy.enabledKey)
     }
 
     override func tearDown() {
-        restoreHiddenWebViewDiscardPolicy(previousPolicyValues)
+        let defaults = UserDefaults.standard
+        if let previousEnabled {
+            defaults.set(previousEnabled, forKey: BrowserHiddenWebViewDiscardPolicy.enabledKey)
+        } else {
+            defaults.removeObject(forKey: BrowserHiddenWebViewDiscardPolicy.enabledKey)
+        }
         super.tearDown()
     }
 
@@ -775,40 +789,6 @@ final class BrowserPanelFileSystemAccessBridgeTests: XCTestCase {
 
 @MainActor
 final class BrowserPanelInitialNavigationTests: XCTestCase {
-    /// #18249: in a managed SSH workspace only loopback URLs belong to the SSH
-    /// host. Public and private-network pages load from this Mac directly.
-    func testSSHTuiWorkspaceLoadsNonLoopbackPagesFromThisMac() throws {
-        let panel = BrowserPanel(workspaceId: UUID(), renderInitialNavigation: false, isRemoteWorkspace: true)
-        for raw in ["https://example.com/", "http://10.0.0.5:8080/", "about:blank"] {
-            let url = try XCTUnwrap(URL(string: raw))
-            XCTAssertNil(panel.sshLoopbackServiceURL(for: url), raw)
-        }
-    }
-
-    /// Loopback URLs in a managed SSH workspace name the SSH host's service, so
-    /// they are routed there and never load a same-port service on this Mac.
-    func testSSHTuiWorkspaceRoutesEveryLoopbackSpellingToTheSSHHost() throws {
-        let panel = BrowserPanel(workspaceId: UUID(), renderInitialNavigation: false, isRemoteWorkspace: true)
-        for raw in ["http://localhost:3000/", "http://127.0.0.1:3000/", "http://[::1]:3000/", "http://0.0.0.0:3000/"] {
-            let url = try XCTUnwrap(URL(string: raw))
-            XCTAssertEqual(panel.sshLoopbackServiceURL(for: url), url, raw)
-        }
-    }
-
-    /// SSH machines advertise 127.0.0.1; `localhost` and `::1` name the same
-    /// service and must route to the machine that owns the browser.
-    func testLoopbackSpellingsRouteToTheOwningSSHMachine() {
-        let selector = PrivateAddressRouteSelector<String>()
-        let addresses = ["ssh:a": "127.0.0.1", "ssh:b": "127.0.0.1", "vm": "10.8.0.5"]
-        for host in ["localhost", "LOCALHOST", "127.0.0.1", "::1", "0.0.0.0"] {
-            let routeHost = BrowserPanel.privateAddressRouteHost(host)
-            XCTAssertEqual(selector.machine(forHost: routeHost, owner: "ssh:b", addresses: addresses), "ssh:b", host)
-            XCTAssertNil(selector.machine(forHost: routeHost, owner: nil, addresses: addresses), host)
-            XCTAssertNil(selector.machine(forHost: routeHost, owner: "vm", addresses: addresses), host)
-        }
-        XCTAssertEqual(BrowserPanel.privateAddressRouteHost("10.8.0.5"), "10.8.0.5")
-    }
-
     func testInitialURLCanBePreservedWithoutRenderingWebView() throws {
         let url = try XCTUnwrap(URL(string: "https://example.com/custom-layout"))
         let panel = BrowserPanel(
@@ -1292,14 +1272,14 @@ final class BrowserPanelReactGrabBridgeTests: XCTestCase {
         defer { NotificationCenter.default.removeObserver(observer) }
 
         panel.armReactGrabRoundTrip(returnTo: terminalId)
-        XCTAssertEqual(panel.reactGrabPasteback.armedReturnPanelId, terminalId)
-        let token = try XCTUnwrap(panel.reactGrabPasteback.tokenForRelaySync)
+        XCTAssertEqual(panel.pendingReactGrabReturnTargetPanelId, terminalId)
+        let token = try XCTUnwrap(panel.pendingReactGrabRoundTripToken)
 
-        panel.handleReactGrabBridgeMessage(.copySuccess(content: "<button>Save</button>", token: token), isMainFrame: true)
+        panel.handleReactGrabBridgeMessage(.copySuccess(content: "<button>Save</button>", token: token))
 
         wait(for: [expectation], timeout: 1.0)
-        XCTAssertNil(panel.reactGrabPasteback.armedReturnPanelId)
-        XCTAssertNil(panel.reactGrabPasteback.tokenForRelaySync)
+        XCTAssertNil(panel.pendingReactGrabReturnTargetPanelId)
+        XCTAssertNil(panel.pendingReactGrabRoundTripToken)
     }
 
     func testInactiveStateKeepsPendingTargetUntilCopySuccess() throws {
@@ -1323,19 +1303,19 @@ final class BrowserPanelReactGrabBridgeTests: XCTestCase {
         defer { NotificationCenter.default.removeObserver(observer) }
 
         panel.armReactGrabRoundTrip(returnTo: terminalId)
-        XCTAssertEqual(panel.reactGrabPasteback.armedReturnPanelId, terminalId)
-        let token = try XCTUnwrap(panel.reactGrabPasteback.tokenForRelaySync)
+        XCTAssertEqual(panel.pendingReactGrabReturnTargetPanelId, terminalId)
+        let token = try XCTUnwrap(panel.pendingReactGrabRoundTripToken)
 
-        panel.handleReactGrabBridgeMessage(.stateChange(isActive: false), isMainFrame: true)
+        panel.handleReactGrabBridgeMessage(.stateChange(isActive: false))
 
-        XCTAssertEqual(panel.reactGrabPasteback.armedReturnPanelId, terminalId)
+        XCTAssertEqual(panel.pendingReactGrabReturnTargetPanelId, terminalId)
         XCTAssertFalse(panel.isReactGrabActive)
 
-        panel.handleReactGrabBridgeMessage(.copySuccess(content: "<button>Save</button>", token: token), isMainFrame: true)
+        panel.handleReactGrabBridgeMessage(.copySuccess(content: "<button>Save</button>", token: token))
 
         wait(for: [expectation], timeout: 1.0)
-        XCTAssertNil(panel.reactGrabPasteback.armedReturnPanelId)
-        XCTAssertNil(panel.reactGrabPasteback.tokenForRelaySync)
+        XCTAssertNil(panel.pendingReactGrabReturnTargetPanelId)
+        XCTAssertNil(panel.pendingReactGrabRoundTripToken)
     }
 
     func testResetStateCanPreservePendingTargetUntilCopySuccess() throws {
@@ -1359,8 +1339,8 @@ final class BrowserPanelReactGrabBridgeTests: XCTestCase {
         defer { NotificationCenter.default.removeObserver(observer) }
 
         panel.armReactGrabRoundTrip(returnTo: terminalId)
-        panel.handleReactGrabBridgeMessage(.stateChange(isActive: true), isMainFrame: true)
-        let token = try XCTUnwrap(panel.reactGrabPasteback.tokenForRelaySync)
+        panel.handleReactGrabBridgeMessage(.stateChange(isActive: true))
+        let token = try XCTUnwrap(panel.pendingReactGrabRoundTripToken)
 
         panel.resetReactGrabState(
             preserveRoundTrip: true,
@@ -1368,13 +1348,13 @@ final class BrowserPanelReactGrabBridgeTests: XCTestCase {
         )
 
         XCTAssertFalse(panel.isReactGrabActive)
-        XCTAssertEqual(panel.reactGrabPasteback.armedReturnPanelId, terminalId)
+        XCTAssertEqual(panel.pendingReactGrabReturnTargetPanelId, terminalId)
 
-        panel.handleReactGrabBridgeMessage(.copySuccess(content: "<button>Save</button>", token: token), isMainFrame: true)
+        panel.handleReactGrabBridgeMessage(.copySuccess(content: "<button>Save</button>", token: token))
 
         wait(for: [expectation], timeout: 1.0)
-        XCTAssertNil(panel.reactGrabPasteback.armedReturnPanelId)
-        XCTAssertNil(panel.reactGrabPasteback.tokenForRelaySync)
+        XCTAssertNil(panel.pendingReactGrabReturnTargetPanelId)
+        XCTAssertNil(panel.pendingReactGrabRoundTripToken)
     }
 
     func testMismatchedCopyTokenDropsPastebackAndClearsPendingTarget() {
@@ -1393,14 +1373,14 @@ final class BrowserPanelReactGrabBridgeTests: XCTestCase {
         defer { NotificationCenter.default.removeObserver(observer) }
 
         panel.armReactGrabRoundTrip(returnTo: terminalId)
-        XCTAssertEqual(panel.reactGrabPasteback.armedReturnPanelId, terminalId)
-        XCTAssertNotNil(panel.reactGrabPasteback.tokenForRelaySync)
+        XCTAssertEqual(panel.pendingReactGrabReturnTargetPanelId, terminalId)
+        XCTAssertNotNil(panel.pendingReactGrabRoundTripToken)
 
-        panel.handleReactGrabBridgeMessage(.copySuccess(content: "<button>Save</button>", token: nil), isMainFrame: true)
+        panel.handleReactGrabBridgeMessage(.copySuccess(content: "<button>Save</button>", token: nil))
 
         wait(for: [invertedExpectation], timeout: 0.1)
-        XCTAssertNil(panel.reactGrabPasteback.armedReturnPanelId)
-        XCTAssertNil(panel.reactGrabPasteback.tokenForRelaySync)
+        XCTAssertNil(panel.pendingReactGrabReturnTargetPanelId)
+        XCTAssertNil(panel.pendingReactGrabRoundTripToken)
     }
 
     func testCopySuccessStripsDangerousInvisibleScalarsBeforePastebackNotification() throws {
@@ -1421,77 +1401,34 @@ final class BrowserPanelReactGrabBridgeTests: XCTestCase {
         defer { NotificationCenter.default.removeObserver(observer) }
 
         panel.armReactGrabRoundTrip(returnTo: terminalId)
-        let token = try XCTUnwrap(panel.reactGrabPasteback.tokenForRelaySync)
+        let token = try XCTUnwrap(panel.pendingReactGrabRoundTripToken)
 
-        panel.handleReactGrabBridgeMessage(.copySuccess(content: rawContent, token: token), isMainFrame: true)
+        panel.handleReactGrabBridgeMessage(.copySuccess(content: rawContent, token: token))
 
         wait(for: [expectation], timeout: 1.0)
     }
 
-    func testSubframeCopySuccessIsDroppedAndKeepsTheArm() {
-        let terminalId = UUID()
-        let panel = BrowserPanel(workspaceId: UUID())
-        let invertedExpectation = expectation(description: "react grab pasteback notification")
-        invertedExpectation.isInverted = true
-
-        let observer = NotificationCenter.default.addObserver(
-            forName: .reactGrabDidCopySelection,
-            object: nil,
-            queue: .main
-        ) { _ in
-            invertedExpectation.fulfill()
-        }
-        defer { NotificationCenter.default.removeObserver(observer) }
-
-        panel.armReactGrabRoundTrip(returnTo: terminalId)
-        let token = panel.reactGrabPasteback.tokenForRelaySync
-
-        panel.handleReactGrabBridgeMessage(
-            .copySuccess(content: "<button>Save</button>", token: token),
-            isMainFrame: false
-        )
-
-        wait(for: [invertedExpectation], timeout: 0.1)
-        XCTAssertEqual(panel.reactGrabPasteback.armedReturnPanelId, terminalId)
-        XCTAssertEqual(panel.reactGrabPasteback.tokenForRelaySync, token)
-    }
-
-    func testEnsureReactGrabActiveSyncsRelayTokenWhenAlreadyActive() async throws {
+    func testEnsureReactGrabActiveRefreshesBridgeSessionTokenWhenAlreadyActive() async throws {
         let panel = BrowserPanel(workspaceId: UUID())
 
-        // Stand in for the relay inside the isolated content world. The real
-        // relay install is idempotent and keeps this test-owned anchor, whose
-        // sync captures the token for read-back. Page-world scripts never see
-        // this world or the token.
-        _ = try await panel.webView.evaluateJavaScript(
+        _ = try await panel.evaluateJavaScript(
             """
-            window.__cmuxReactGrabRelay = {
-                sync: function(token) {
-                    window.__cmuxTestRoundTripToken = token;
-                    return true;
-                }
+            window['\(panel.reactGrabBridgeSessionUpdaterName)'] = function(token) {
+                window.__cmuxTestRoundTripToken = token;
+                return true;
             };
             true;
-            """,
-            contentWorld: BrowserPanel.reactGrabContentWorld
+            """
         )
 
-        panel.handleReactGrabBridgeMessage(.stateChange(isActive: true), isMainFrame: true)
+        panel.handleReactGrabBridgeMessage(.stateChange(isActive: true))
         panel.armReactGrabRoundTrip(returnTo: UUID())
-        let token = try XCTUnwrap(panel.reactGrabPasteback.tokenForRelaySync)
+        let token = try XCTUnwrap(panel.pendingReactGrabRoundTripToken)
 
         await panel.ensureReactGrabActive()
 
-        let refreshedToken = try await panel.webView.evaluateJavaScript(
-            "window.__cmuxTestRoundTripToken",
-            contentWorld: BrowserPanel.reactGrabContentWorld
-        ) as? String
+        let refreshedToken = try await panel.evaluateJavaScript("window.__cmuxTestRoundTripToken") as? String
         XCTAssertEqual(refreshedToken, token)
-
-        let pageWorldLeak = try await panel.evaluateJavaScript(
-            "typeof window.__cmuxReactGrabRelay"
-        ) as? String
-        XCTAssertEqual(pageWorldLeak, "undefined")
     }
 }
 

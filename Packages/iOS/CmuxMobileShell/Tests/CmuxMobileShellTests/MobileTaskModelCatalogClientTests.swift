@@ -119,30 +119,18 @@ struct MobileTaskModelCatalogClientTests {
         #expect(await probe.requestCount == 2)
     }
 
-    @Test func prefetchRejectsAnInvalidPresentProviderInsteadOfSilentlySkippingIt() async {
-        let client = MobileTaskModelCatalogClient(endpoint: endpoint) { _ in
-            Data(#"{"schemaVersion":1,"providers":{"claude":{"models":[]},"codex":{"models":[{"id":"gpt","label":"GPT"}]}}}"#.utf8)
-        }
-
-        await #expect(throws: Error.self) {
-            try await client.allResults()
-        }
-    }
-
     @MainActor
-    @Test func authoritativeHostCatalogPerformsZeroBackendRequests() async throws {
+    @Test func authoritativeHostCatalogPerformsZeroBackendRequests() async {
         let probe = MobileTaskModelCatalogProbe(responses: [
             catalogData(claude: [("backend-next-999", "Backend Next 999")]),
         ])
-        let store = try await makeRoutingConnectedStore(
-            router: RoutingHostRouter(),
-            hostCapabilities: [],
+        let store = MobileShellComposite(
             taskModelCatalogClient: makeClient(probe: probe)
         )
 
         await store.refreshTaskModels(
             provider: .claude,
-            macDeviceID: "test-mac",
+            macDeviceID: "mac-host",
             hostResult: MobileTaskModelListResult(
                 models: [
                     MobileTaskAgentModel(
@@ -156,12 +144,12 @@ struct MobileTaskModelCatalogClientTests {
 
         #expect(store.discoveredTaskModels(
             provider: .claude,
-            macDeviceID: "test-mac",
+            macDeviceID: "mac-host",
             instanceTag: nil
         )?.map(\.id) == ["host-next-999"])
         #expect(store.taskModelListSource(
             provider: .claude,
-            macDeviceID: "test-mac",
+            macDeviceID: "mac-host",
             instanceTag: nil
         ) == .discovered)
         #expect(await probe.requestCount == 0)

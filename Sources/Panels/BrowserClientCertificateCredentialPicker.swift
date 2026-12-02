@@ -21,7 +21,7 @@ import WebKit
     func selectCredential(
         for protectionSpace: URLProtectionSpace,
         candidates: [BrowserClientCertificateCredentialCandidate],
-        registerCancelPrompt: BrowserClientCertificateAuthenticationHandler.PromptCancellationRegistration? = nil,
+        registerCancelPrompt: ((@escaping () -> Void) -> Void)? = nil,
         completion: @escaping (BrowserClientCertificateCredentialCandidate?) -> Void
     ) {
         guard !candidates.isEmpty else {

@@ -117,15 +117,9 @@ extension CmuxSettingsFileStore {
     /// Creates the process store wired to the host's shared reload coordinator.
     static var appLive: CmuxSettingsFileStore {
         CmuxSettingsFileStore(
-            languageSettingsStore: LanguageSettingsStore(defaults: .standard, domainName: ProcessDefaultsDomain.name),
+            languageSettingsStore: LanguageSettingsStore(defaults: .standard),
             onWatchedFileReload: { source in
-                AppDelegate.shared?.reloadCmuxConfigStores(source: source)
-            },
-            onConfigurationIssue: { messages in
-                AppDelegate.shared?.cmuxConfigDiagnosticsDidReload(
-                    source: CmuxSettingsFileStore.defaultPrimaryPath,
-                    messages: messages
-                )
+                AppDelegate.shared?.reconcileSocketListenerConfiguration(source: source)
             }
         )
     }

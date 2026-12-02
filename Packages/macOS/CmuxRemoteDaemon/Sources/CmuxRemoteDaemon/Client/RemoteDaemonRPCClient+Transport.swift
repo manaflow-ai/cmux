@@ -2,7 +2,6 @@ import Darwin
 internal import Foundation
 internal import CmuxCore
 internal import CmuxFoundation
-import Network
 
 // Transport bring-up for the three daemon paths (stdio exec, baked-VM socket
 // forward, websocket). Faithful lift; argument composition lives on
@@ -211,16 +210,22 @@ extension RemoteDaemonRPCClient {
             request.setValue(value, forHTTPHeaderField: key)
         }
 
-        let connection = try RemoteDaemonWebSocketConnection(request: request, callbackQueue: stateQueue)
-        guard connection.waitForOpen(timeout: 15.0) else {
-            connection.cancel()
+        let delegate = RemoteDaemonWebSocketDelegate()
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        let task = session.webSocketTask(with: request)
+        task.resume()
+        guard delegate.waitForOpen(timeout: 15.0) else {
+            task.cancel(with: .goingAway, reason: nil)
+            session.invalidateAndCancel()
             throw NSError(domain: "cmux.remote.daemon.rpc", code: 25, userInfo: [
                 NSLocalizedDescriptionKey: "timed out opening daemon websocket",
             ])
         }
 
         stateQueue.sync {
-            self.webSocketConnection = connection
+            self.webSocketSession = session
+            self.webSocketTask = task
+            self.webSocketDelegate = delegate
             self.markTransportOpenLocked()
             self.startWebSocketKeepaliveLocked()
         }

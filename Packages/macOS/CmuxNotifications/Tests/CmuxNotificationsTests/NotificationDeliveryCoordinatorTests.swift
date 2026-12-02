@@ -122,9 +122,6 @@ private final class FakeTerminalReplying: NotificationTerminalReplying {
     }
 
     var succeeds = true
-    var suspendsReply = false
-    private var replyCompletion: CheckedContinuation<Void, Never>?
-    private var replyStarted: CheckedContinuation<Void, Never>?
     private(set) var replies: [Reply] = []
 
     func sendReply(
@@ -132,31 +129,14 @@ private final class FakeTerminalReplying: NotificationTerminalReplying {
         tabId: UUID,
         surfaceId: UUID?,
         retargetsToLiveSurfaceOwner: Bool
-    ) async -> Bool {
+    ) -> Bool {
         replies.append(.init(
             text: text,
             tabId: tabId,
             surfaceId: surfaceId,
             retargetsToLiveSurfaceOwner: retargetsToLiveSurfaceOwner
         ))
-        if suspendsReply {
-            await withCheckedContinuation { continuation in
-                replyCompletion = continuation
-                replyStarted?.resume()
-                replyStarted = nil
-            }
-        }
         return succeeds
-    }
-
-    func waitForReply() async {
-        guard replyCompletion == nil else { return }
-        await withCheckedContinuation { replyStarted = $0 }
-    }
-
-    func finishReply() {
-        replyCompletion?.resume()
-        replyCompletion = nil
     }
 }
 
@@ -330,7 +310,7 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("Feed permission always falls back to once when always is unsupported")
-    func feedPermissionAlwaysFallsBackToOnce() async {
+    func feedPermissionAlwaysFallsBackToOnce() {
         let feed = FakeFeedReplying()
         feed.capabilitiesByRequestId["req-1"] = NotificationFeedPermissionCapabilities(
             supportsOnce: true,
@@ -339,7 +319,7 @@ struct NotificationDeliveryCoordinatorTests {
         )
         let coordinator = makeCoordinator(feedReplying: feed)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "CMUXFeedPermissionOnceAlways",
             actionIdentifier: "feed.permission.always",
             requestIdentifier: "feed.req-1",
@@ -350,7 +330,7 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("Feed permission action is consumed without reply when requested mode is unsupported")
-    func feedPermissionUnsupportedModeDoesNotReply() async {
+    func feedPermissionUnsupportedModeDoesNotReply() {
         let feed = FakeFeedReplying()
         feed.capabilitiesByRequestId["req-1"] = NotificationFeedPermissionCapabilities(
             supportsOnce: true,
@@ -359,7 +339,7 @@ struct NotificationDeliveryCoordinatorTests {
         )
         let coordinator = makeCoordinator(feedReplying: feed)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "CMUXFeedPermissionAll",
             actionIdentifier: "feed.permission.all",
             requestIdentifier: "feed.req-1",
@@ -370,12 +350,12 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("Feed response without request id is consumed before terminal routing")
-    func feedMissingRequestIdIsConsumed() async {
+    func feedMissingRequestIdIsConsumed() {
         let terminal = FakeTerminalNavigation()
         let feed = FakeFeedReplying()
         let coordinator = makeCoordinator(terminalNavigation: terminal, feedReplying: feed)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "CMUXFeedQuestion",
             actionIdentifier: UNNotificationDefaultActionIdentifier,
             requestIdentifier: "feed.missing",
@@ -387,11 +367,11 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("Feed question default response activates the app")
-    func feedQuestionDefaultActivatesApp() async {
+    func feedQuestionDefaultActivatesApp() {
         let activation = FakeApplicationActivation()
         let coordinator = makeCoordinator(applicationActivation: activation)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "CMUXFeedQuestion",
             actionIdentifier: UNNotificationDefaultActionIdentifier,
             requestIdentifier: "feed.req-2",
@@ -407,7 +387,7 @@ struct NotificationDeliveryCoordinatorTests {
         "CMUXFeedQuestion",
         "CMUXFeedQuestion.req-3",
     ])
-    func feedDefaultOpensWorkstream(categoryIdentifier: String) async {
+    func feedDefaultOpensWorkstream(categoryIdentifier: String) {
         let activation = FakeApplicationActivation()
         let feed = FakeFeedReplying()
         let terminal = FakeTerminalNavigation()
@@ -417,7 +397,7 @@ struct NotificationDeliveryCoordinatorTests {
             applicationActivation: activation
         )
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: categoryIdentifier,
             actionIdentifier: UNNotificationDefaultActionIdentifier,
             requestIdentifier: "feed.req-3",
@@ -431,12 +411,12 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("Feed banner click without a workstream only activates the app")
-    func feedDefaultWithoutWorkstreamActivatesOnly() async {
+    func feedDefaultWithoutWorkstreamActivatesOnly() {
         let activation = FakeApplicationActivation()
         let feed = FakeFeedReplying()
         let coordinator = makeCoordinator(feedReplying: feed, applicationActivation: activation)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "CMUXFeedPermission",
             actionIdentifier: UNNotificationDefaultActionIdentifier,
             requestIdentifier: "feed.req-4",
@@ -448,12 +428,12 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("Feed banner dismiss neither activates the app nor opens the workstream")
-    func feedDismissDoesNotActivate() async {
+    func feedDismissDoesNotActivate() {
         let activation = FakeApplicationActivation()
         let feed = FakeFeedReplying()
         let coordinator = makeCoordinator(feedReplying: feed, applicationActivation: activation)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "CMUXFeedPermission",
             actionIdentifier: UNNotificationDismissActionIdentifier,
             requestIdentifier: "feed.req-5",
@@ -466,11 +446,11 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("exit-plan revise sends manual mode with trimmed feedback")
-    func exitPlanReviseSendsFeedback() async {
+    func exitPlanReviseSendsFeedback() {
         let feed = FakeFeedReplying()
         let coordinator = makeCoordinator(feedReplying: feed)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "CMUXFeedExitPlan",
             actionIdentifier: "feed.exit_plan.revise",
             requestIdentifier: "feed.req-revise",
@@ -484,12 +464,12 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("exit-plan revise with empty feedback opens the app, never approves")
-    func exitPlanReviseEmptyFeedbackDoesNotApprove() async {
+    func exitPlanReviseEmptyFeedbackDoesNotApprove() {
         let feed = FakeFeedReplying()
         let activation = FakeApplicationActivation()
         let coordinator = makeCoordinator(feedReplying: feed, applicationActivation: activation)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "CMUXFeedExitPlan",
             actionIdentifier: "feed.exit_plan.revise",
             requestIdentifier: "feed.req-revise",
@@ -502,11 +482,11 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("dynamic question option sends the matching option id")
-    func dynamicQuestionOptionSendsSelection() async {
+    func dynamicQuestionOptionSendsSelection() {
         let feed = FakeFeedReplying()
         let coordinator = makeCoordinator(feedReplying: feed)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "CMUXFeedQuestion.req-question",
             actionIdentifier: "feed.question.option.1",
             requestIdentifier: "feed.req-question",
@@ -522,11 +502,11 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("dynamic question other sends raw user text")
-    func dynamicQuestionOtherSendsRawText() async {
+    func dynamicQuestionOtherSendsRawText() {
         let feed = FakeFeedReplying()
         let coordinator = makeCoordinator(feedReplying: feed)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "CMUXFeedQuestion.req-question",
             actionIdentifier: "feed.question.other",
             requestIdentifier: "feed.req-question",
@@ -540,7 +520,7 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("malformed dynamic question action activates the app without replying")
-    func malformedDynamicQuestionActivatesApp() async {
+    func malformedDynamicQuestionActivatesApp() {
         let feed = FakeFeedReplying()
         let activation = FakeApplicationActivation()
         let coordinator = makeCoordinator(
@@ -548,7 +528,7 @@ struct NotificationDeliveryCoordinatorTests {
             applicationActivation: activation
         )
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "CMUXFeedQuestion.req-question",
             actionIdentifier: "feed.question.option.9",
             requestIdentifier: "feed.req-question",
@@ -563,7 +543,7 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("terminal text reply sends to exact surface and marks read")
-    func terminalTextReplySendsAndMarksRead() async {
+    func terminalTextReplySendsAndMarksRead() {
         let terminal = FakeTerminalNavigation()
         let replying = FakeTerminalReplying()
         let tabId = UUID()
@@ -571,7 +551,7 @@ struct NotificationDeliveryCoordinatorTests {
         let notificationId = UUID()
         let coordinator = makeCoordinator(terminalNavigation: terminal, terminalReplying: replying)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "terminal.textReply",
             actionIdentifier: "terminal.reply",
             requestIdentifier: notificationId.uuidString,
@@ -593,42 +573,15 @@ struct NotificationDeliveryCoordinatorTests {
         #expect(terminal.storedOpens.isEmpty)
     }
 
-    @Test("notification replies await terminal delivery before read or fallback", arguments: [true, false])
-    func terminalReplyWaitsForDelivery(succeeds: Bool) async {
-        let terminal = FakeTerminalNavigation()
-        let replying = FakeTerminalReplying()
-        replying.suspendsReply = true
-        replying.succeeds = succeeds
-        let notificationId = UUID()
-        let coordinator = makeCoordinator(terminalNavigation: terminal, terminalReplying: replying)
-        let delivery = Task { @MainActor in
-            await coordinator.handle(NotificationDeliveryResponse(
-                categoryIdentifier: "terminal.textReply",
-                actionIdentifier: "terminal.reply",
-                requestIdentifier: notificationId.uuidString,
-                userInfo: ["tabId": UUID().uuidString, "surfaceId": UUID().uuidString],
-                userText: "continue"
-            ))
-        }
-
-        await replying.waitForReply()
-        #expect(terminal.markedReadIds.isEmpty)
-        #expect(terminal.storedOpens.isEmpty)
-        replying.finishReply()
-        await delivery.value
-        #expect(terminal.markedReadIds == (succeeds ? [notificationId] : []))
-        #expect(terminal.storedOpens.count == (succeeds ? 0 : 1))
-    }
-
     @Test("empty terminal text reply falls back to opening")
-    func emptyTerminalTextReplyOpens() async {
+    func emptyTerminalTextReplyOpens() {
         let terminal = FakeTerminalNavigation()
         let replying = FakeTerminalReplying()
         let tabId = UUID()
         let notificationId = UUID()
         let coordinator = makeCoordinator(terminalNavigation: terminal, terminalReplying: replying)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "terminal.textReply",
             actionIdentifier: "terminal.reply",
             requestIdentifier: notificationId.uuidString,
@@ -653,13 +606,13 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("terminal default response with click action performs and marks read")
-    func terminalDefaultClickActionPerformsAndMarksRead() async {
+    func terminalDefaultClickActionPerformsAndMarksRead() {
         let terminal = FakeTerminalNavigation()
         let notificationId = UUID()
         let tabId = UUID()
         let coordinator = makeCoordinator(terminalNavigation: terminal)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "terminal.category",
             actionIdentifier: UNNotificationDefaultActionIdentifier,
             requestIdentifier: notificationId.uuidString,
@@ -676,14 +629,14 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("terminal default response opens stored notification using notificationId fallback")
-    func terminalDefaultOpensStoredNotification() async {
+    func terminalDefaultOpensStoredNotification() {
         let terminal = FakeTerminalNavigation()
         let tabId = UUID()
         let surfaceId = UUID()
         let notificationId = UUID()
         let coordinator = makeCoordinator(terminalNavigation: terminal)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "terminal.category",
             actionIdentifier: "terminal.show",
             requestIdentifier: "not-a-uuid",
@@ -703,7 +656,7 @@ struct NotificationDeliveryCoordinatorTests {
         #expect(terminal.opens.isEmpty)
         #expect(terminal.markedReadIds.isEmpty)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "terminal.category",
             actionIdentifier: "terminal.show",
             requestIdentifier: UUID().uuidString,
@@ -717,13 +670,13 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("terminal default response without notification id opens raw tab and surface")
-    func terminalDefaultWithoutNotificationIdOpensTarget() async {
+    func terminalDefaultWithoutNotificationIdOpensTarget() {
         let terminal = FakeTerminalNavigation()
         let tabId = UUID()
         let surfaceId = UUID()
         let coordinator = makeCoordinator(terminalNavigation: terminal)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "terminal.category",
             actionIdentifier: "terminal.show",
             requestIdentifier: "not-a-uuid",
@@ -739,13 +692,13 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("terminal dismiss marks notification read using request identifier")
-    func terminalDismissMarksRead() async {
+    func terminalDismissMarksRead() {
         let terminal = FakeTerminalNavigation()
         let tabId = UUID()
         let notificationId = UUID()
         let coordinator = makeCoordinator(terminalNavigation: terminal)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "terminal.category",
             actionIdentifier: UNNotificationDismissActionIdentifier,
             requestIdentifier: notificationId.uuidString,
@@ -757,12 +710,12 @@ struct NotificationDeliveryCoordinatorTests {
     }
 
     @Test("terminal dismiss marks notification read without requiring tab id")
-    func terminalDismissMarksReadWithoutTabId() async {
+    func terminalDismissMarksReadWithoutTabId() {
         let terminal = FakeTerminalNavigation()
         let notificationId = UUID()
         let coordinator = makeCoordinator(terminalNavigation: terminal)
 
-        await coordinator.handle(NotificationDeliveryResponse(
+        coordinator.handle(NotificationDeliveryResponse(
             categoryIdentifier: "terminal.category",
             actionIdentifier: UNNotificationDismissActionIdentifier,
             requestIdentifier: notificationId.uuidString,

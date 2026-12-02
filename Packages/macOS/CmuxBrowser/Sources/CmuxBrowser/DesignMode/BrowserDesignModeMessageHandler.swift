@@ -40,36 +40,50 @@ public final class BrowserDesignModeMessageHandler: NSObject, WKScriptMessageHan
               let body = message.body as? [String: Any],
               let type = body["type"] as? String else { return }
         if type == "exit_requested" {
-            Task { @MainActor [onExitRequested] in onExitRequested() }
+            MainActor.assumeIsolated { [onExitRequested] in
+                onExitRequested()
+            }
             return
         }
         if type == "prompt_reset" {
-            Task { @MainActor [onPromptReset] in onPromptReset() }
+            MainActor.assumeIsolated { [onPromptReset] in
+                onPromptReset()
+            }
             return
         }
         if type == "interaction_mode_changed", let mode = body["mode"] as? String {
-            Task { @MainActor [onInteractionModeChanged] in onInteractionModeChanged(mode) }
+            MainActor.assumeIsolated { [onInteractionModeChanged] in
+                onInteractionModeChanged(mode)
+            }
             return
         }
         if type == "annotation_drawing", let id = body["id"] as? String {
-            Task { @MainActor [onAnnotationDrawing] in onAnnotationDrawing(id) }
+            MainActor.assumeIsolated { [onAnnotationDrawing] in
+                onAnnotationDrawing(id)
+            }
             return
         }
         if type == "annotation_cancelled", let id = body["id"] as? String {
-            Task { @MainActor [onAnnotationCancelled] in onAnnotationCancelled(id) }
+            MainActor.assumeIsolated { [onAnnotationCancelled] in
+                onAnnotationCancelled(id)
+            }
             return
         }
         if type == "annotation_capture_requested",
            let request = body["request"],
            JSONSerialization.isValidJSONObject(request),
            let data = try? JSONSerialization.data(withJSONObject: request) {
-            Task { @MainActor [onAnnotationCaptureRequested] in onAnnotationCaptureRequested(data) }
+            MainActor.assumeIsolated { [onAnnotationCaptureRequested] in
+                onAnnotationCaptureRequested(data)
+            }
             return
         }
         guard type == "snapshot",
               let snapshot = body["snapshot"],
               JSONSerialization.isValidJSONObject(snapshot),
               let data = try? JSONSerialization.data(withJSONObject: snapshot) else { return }
-        Task { @MainActor [onSnapshot] in onSnapshot(data) }
+        MainActor.assumeIsolated { [onSnapshot] in
+            onSnapshot(data)
+        }
     }
 }

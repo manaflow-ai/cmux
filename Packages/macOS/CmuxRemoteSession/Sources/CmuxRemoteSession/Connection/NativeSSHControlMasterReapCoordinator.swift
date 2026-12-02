@@ -125,7 +125,9 @@ final class NativeSSHControlMasterReapCoordinator {
             sharingOptions: sharingOptions
         )
         let resolvedOptions = resolver.replacingControlPath(
-            in: configuration.mergingConnectionSharingDefaults(sharingOptions),
+            in: sharingOptions.mergingDefaults(
+                into: configuration.sshOptions
+            ),
             with: resolvedControlPath
         )
         let probeRequest = RemoteProcessRequest(

@@ -4,9 +4,8 @@ import SwiftUI
 
 /// **Keyboard Shortcuts** section — mirrors the legacy in-app
 /// section: one `SettingsCard` containing the base keymap picker,
-/// the chord docs link, the Reset Defaults action, a search row (text plus a
-/// press-the-keys detector), and a per-action recorder row for every matching
-/// `ShortcutAction` (using the new package recorder).
+/// the chord docs link, the Reset Defaults action, and a per-action recorder row for
+/// every `ShortcutAction` (using the new package recorder).
 @MainActor
 public struct KeyboardShortcutsSection: View {
     private let hostActions: SettingsHostActions
@@ -68,7 +67,7 @@ public struct KeyboardShortcutsSection: View {
                 SettingsCardDivider()
                 resetDefaultsRow
                 SettingsCardDivider()
-                ShortcutListSearchAndRows(model: model)
+                ShortcutListStableLazyView(model: model)
             }
             .settingsSearchAnchors(["setting:keyboardShortcuts:shortcuts"])
             Text(String(localized: "settings.shortcuts.recordHint", defaultValue: "Click a shortcut value to record. Use X to unbind; it changes to restore after a clear."))
@@ -80,20 +79,6 @@ public struct KeyboardShortcutsSection: View {
         .task {
             model.startObserving()
             paneResizeStep.startObserving()
-        }
-    }
-
-    /// Keeps shortcut search state below the full Keyboard Shortcuts section so
-    /// typing does not reevaluate the surrounding Settings card.
-    @MainActor
-    private struct ShortcutListSearchAndRows: View {
-        let model: ShortcutListModel
-        @State private var query = ShortcutListSearchQuery()
-
-        var body: some View {
-            ShortcutListSearchBar(query: $query, hasChord: { model.hasChord(startingWith: $0) })
-            SettingsCardDivider()
-            ShortcutListStableLazyView(model: model, query: query)
         }
     }
 

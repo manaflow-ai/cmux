@@ -88,7 +88,7 @@ struct SidebarWorkspaceContextMenuWindowTargetsTests {
             groupId: nil,
             index: 0,
             workspaceCount: 1,
-            workspace: SidebarWorkspaceSnapshotTests.snapshot(),
+            workspace: SidebarWorkspaceSnapshotRefreshPolicyTests.snapshot(),
             isActive: true,
             isMultiSelected: false,
             hasUserCustomTitle: false,
@@ -127,7 +127,6 @@ struct SidebarWorkspaceContextMenuWindowTargetsTests {
                 canMarkUnread: false,
                 hasLatestNotification: false,
                 allNotificationsMuted: false,
-                hasManualCustomColor: false,
                 notifications: []
             )
         )

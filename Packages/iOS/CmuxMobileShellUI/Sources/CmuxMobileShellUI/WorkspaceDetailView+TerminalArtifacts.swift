@@ -49,7 +49,6 @@ extension WorkspaceDetailView {
         terminalFilesChipEnabled: isTerminalFilesChipEnabled,
         showMissingFiles: showMissingFiles,
         useLegacyTerminalSizing: displaySettings.useLegacyTerminalSizing,
-        handoffTerminalSizingWhenInactive: displaySettings.handoffTerminalSizingWhenInactive,
         sessionArtifactCountEnabled: !isSSH && store.supportsChatArtifactGallery,
         visibleArtifactCount: visibleArtifactCount,
         sshFilesChipEnabled: isSSH,
@@ -87,7 +86,9 @@ extension WorkspaceDetailView {
                 artifactGalleryRefreshSignal = signal
             }
         },
-        onSharedSizingChipTapped: presentTerminalSizeSheet
+        onSharedSizingChipTapped: {
+            isTerminalSizeSheetPresented = true
+        }
     )
     .popover(
         isPresented: terminalArtifactFilesPresentation.isPresented,

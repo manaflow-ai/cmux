@@ -229,7 +229,7 @@ struct CommandPaletteInteractionMonitorTests {
             onDismiss: { _ in }
         )
 
-        weak var weakMonitor = monitor
+        weak let weakMonitor = monitor
         monitor = nil
 
         #expect(weakMonitor == nil)

@@ -77,8 +77,7 @@ extension SurfaceCatalog {
 
     func ownershipRejection(for resources: [SurfaceResourceID], policy: SurfaceOwnershipPolicy) -> SurfaceTransferRejection? {
         guard policy.cloudMachine != nil else { return nil }
-        guard !resources.isEmpty else { return policy.rejection(for: nil) }
-        return resources.compactMap { policy.rejection(for: machineOwningResource($0), kind: $0.kind) }.first
+        return policy.rejection(for: resources.map(machineOwningResource))
     }
 
     /// A legacy SSH projection is catalogued by its local PTY, while the live

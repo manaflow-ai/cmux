@@ -25,11 +25,6 @@ extension AgentLaunchCommandSnapshot {
            !path.isEmpty {
             selectedEnvironment["PATH"] = path
         }
-        if let stableSurfaceId = environment["CMUX_STABLE_SURFACE_ID"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           UUID(uuidString: stableSurfaceId) != nil {
-            selectedEnvironment["CMUX_STABLE_SURFACE_ID"] = stableSurfaceId
-        }
         self.init(
             launcher: launcher,
             executablePath: executablePath,
@@ -658,12 +653,25 @@ extension SurfaceResumeBindingIndex {
                   let processArguments = processArgumentsProvider(process.pid) else {
                 continue
             }
-            guard let binding = ProcessDetectedTerminalBinding.binding(
+            let binding: SurfaceResumeBindingSnapshot?
+            if let tmuxBinding = TmuxResumeParser.binding(
                 processName: process.name,
                 processPath: process.path,
-                processArguments: processArguments,
+                arguments: processArguments.arguments,
+                environment: processArguments.environment,
                 capturedAt: capturedAt
-            ) else { continue }
+            ) {
+                binding = tmuxBinding
+            } else {
+                binding = TerminalSSHSessionDetector.resumeBinding(
+                    processName: process.name,
+                    processPath: process.path,
+                    arguments: processArguments.arguments,
+                    environment: processArguments.environment,
+                    capturedAt: capturedAt
+                )
+            }
+            guard let binding else { continue }
             guard process.pid > (selectedPIDByPanel[panelKey] ?? Int.min) else {
                 continue
             }
@@ -781,7 +789,7 @@ private extension CmuxVaultAgentSessionIDSource {
     }
 }
 
-extension CmuxTopProcessSnapshot {
+private extension CmuxTopProcessSnapshot {
     func cmuxScopedProcessIDsByPanelKey() -> [RestorableAgentSessionIndex.PanelKey: Set<Int>] {
         var result: [RestorableAgentSessionIndex.PanelKey: Set<Int>] = [:]
         for process in cmuxScopedProcesses() {

@@ -58,8 +58,7 @@ fn browser_frame_from_capture(session_id: &str, captured: CapturedFrame) -> Brow
 
 pub struct BrowserFrameStream {
     pub slot: Arc<Mutex<BrowserAttachUpdate>>,
-    /// Coalescing wake; a stream interrupt can also wake it.
-    pub notify: crate::stream_interrupt::SignalReceiver,
+    pub notify: Receiver<()>,
 }
 
 pub(crate) type BrowserResizeOutcome = Result<(), Arc<str>>;
@@ -73,7 +72,7 @@ pub(crate) struct PendingBrowserResize {
 
 struct BrowserFrameTap {
     slot: Arc<Mutex<BrowserAttachUpdate>>,
-    notify: crate::stream_interrupt::SignalSender,
+    notify: SyncSender<()>,
 }
 
 #[derive(Debug, Default)]
@@ -2462,7 +2461,7 @@ impl BrowserSurface {
     }
 
     pub fn attach_frames(&self) -> (BrowserAttachState, BrowserFrameStream) {
-        let (tx, rx) = crate::stream_interrupt::signal();
+        let (tx, rx) = sync_channel(1);
         let slot = Arc::new(Mutex::new(BrowserAttachUpdate::default()));
         let mut state = self.state.lock().unwrap();
         let pointer_frame_floor_seq = self.exported_pointer_frame_floor_seq_locked(&state);

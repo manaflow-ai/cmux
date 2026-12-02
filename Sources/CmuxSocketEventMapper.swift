@@ -14,17 +14,10 @@ enum CmuxSocketEventMapper {
         guard command.hasPrefix("{"),
               let requestData = command.data(using: .utf8),
               let request = try? JSONSerialization.jsonObject(with: requestData) as? [String: Any],
-              let rawMethod = request["method"] as? String else {
+              let method = request["method"] as? String else {
             return false
         }
-        // ControlRequestParser trims method names before dispatch. Keep event
-        // classification on the same canonical value so a whitespace-wrapped
-        // handoff can never enter a normal event path.
-        let method = rawMethod.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard method != "events.stream",
-              method != "coderouter.handoff.complete" else {
-            return true
-        }
+        guard method != "events.stream" else { return true }
         guard let mapping = domainEventMapping(forV2Method: method) else {
             return true
         }
@@ -130,8 +123,6 @@ enum CmuxSocketEventMapper {
             return DomainEventMapping(name: "notification.open_requested", category: "notification", params: .unchanged)
         case "notification.jump_to_unread":
             return DomainEventMapping(name: "notification.jump_to_unread_requested", category: "notification", params: .unchanged)
-        case "surface.jump_to_last_prompt":
-            return DomainEventMapping(name: "surface.jump_to_last_prompt_requested", category: "surface", params: .unchanged)
         case "feed.permission.reply", "feed.question.reply", "feed.exit_plan.reply":
             return DomainEventMapping(name: "feed.item.resolved", category: "feed", params: .unchanged)
         case "app.focus_override.set":

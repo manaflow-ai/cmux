@@ -74,8 +74,6 @@ struct RightSidebarPanelView: View {
     let onOpenFilePreview: (String) -> Void
     let onOpenAsPane: (RightSidebarMode) -> Void
     let onClose: () -> Void
-    let cloudActivationCoordinator: CloudActivationCoordinator = AppDelegate.shared?.cloudActivationCoordinator
-        ?? CloudActivationCoordinator.unconfigured()
     /// Live data context for the Custom mode's JS/Swift sidebar (built by the
     /// window's ContentView, which owns the unread model this view never sees).
     let customSidebarDataContext: (Date) -> [String: SwiftValue]
@@ -87,10 +85,7 @@ struct RightSidebarPanelView: View {
     @State private var focusShortcutHintMonitor = WindowScopedShortcutHintModifierMonitor(activation: .commandOnly)
     @State private var closeShortcutHintMonitor = WindowScopedShortcutHintModifierMonitor(activation: .commandOnly)
     @State private var hasMountedRightSidebarContent = false
-    @State private var modeBarDrag = RightSidebarModeBarDragController()
-    @State private var modeBarWidthReport = RightSidebarModeBarWidthReport()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var modeBarSelectionNamespace
+    @State private var draggingModeBarMode: RightSidebarMode?
     @State private var keyboardShortcutSettingsObserver = KeyboardShortcutSettingsObserver.shared
     private let alwaysShowShortcutHints = ShortcutHintDebugSettings().alwaysShowHints
     private let closeShortcutHintXOffset = ShortcutHintDebugSettings.defaultRightSidebarCloseHintX
@@ -100,6 +95,8 @@ struct RightSidebarPanelView: View {
     @LiveSetting(\.shortcuts.showModifierHoldHints) private var showModifierHoldHints
     @AppStorage(RightSidebarBetaFeatureSettings.feedEnabledKey)
     private var feedEnabled = RightSidebarBetaFeatureSettings.defaultFeedEnabled
+    @AppStorage(RightSidebarBetaFeatureSettings.cloudMachinesEnabledKey)
+    private var cloudMachinesBetaEnabled = RightSidebarBetaFeatureSettings.defaultCloudMachinesEnabled
     @LiveSetting(\.customSidebars.renderer) private var customSidebarRenderer
     /// The right rail's OWN worker client. Never share the left sidebar's:
     /// the remote host swaps files in place on one client, so a shared client
@@ -117,7 +114,7 @@ struct RightSidebarPanelView: View {
         _ = managedPolicyRevision
         return RightSidebarMode.availableModes(
             feedEnabled: feedEnabled,
-            machinesEnabled: CloudMachinesFeature.isAvailable
+            machinesEnabled: CloudMachinesFeature.isEnabled
         )
     }
 
@@ -194,12 +191,13 @@ struct RightSidebarPanelView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("RightSidebar")
         .onAppear {
-            modeBarWidthReport.onChange = { [fileExplorerState] in fileExplorerState.modeBarMinimumWidth = $0 }
             startShortcutHintMonitorsIfNeeded()
             if fileExplorerState.isVisible { hasMountedRightSidebarContent = true }
             fileExplorerState.refreshModeAvailability()
         }
-        .onDisappear { stopShortcutHintMonitors() }
+        .onDisappear {
+            stopShortcutHintMonitors()
+        }
         .onChange(of: showModifierHoldHints) { _, _ in
             startShortcutHintMonitorsIfNeeded()
         }
@@ -208,6 +206,7 @@ struct RightSidebarPanelView: View {
             else { fileExplorerState.cloudTeamPickerPresentation.isPresented = false }
         }
         .onChange(of: feedEnabled) { _, _ in refreshModeAvailabilityAndFocusIfNeeded() }
+        .onChange(of: cloudMachinesBetaEnabled) { _, _ in refreshModeAvailabilityAndFocusIfNeeded() }
         .onReceive(NotificationCenter.default.publisher(for: RightSidebarTabPreferences.didChangeNotification)) { _ in
             refreshModeAvailabilityAndFocusIfNeeded()
         }
@@ -225,52 +224,48 @@ struct RightSidebarPanelView: View {
 
             HStack(spacing: RightSidebarChromeMetrics.headerControlSpacing) {
                 let displayedModes = availableModes
-                RightSidebarModeBarTabsLayout(spacing: RightSidebarChromeMetrics.headerControlSpacing, widthReport: modeBarWidthReport) {
-                    ForEach(modeBarItems) { item in
-                        let shortcut = item.shortcutAction.map { KeyboardShortcutSettings.shortcut(for: $0) } ?? .unbound
-                        ModeBarButton(
-                            item: item,
-                            isSelected: item.isSelected(
-                                mode: fileExplorerState.mode
-                            ),
-                            isDragged: modeBarDrag.isLifted(item.mode),
-                            badgeCount: item.mode == .feed ? feedPendingCount : 0,
-                            shortcutHint: shortcut,
-                            showsShortcutHint: ShortcutHintTitlebarPolicy.shouldShow(
-                                shortcut: shortcut,
-                                alwaysShowShortcutHints: alwaysShowShortcutHints,
-                                modifierPressed: modeShortcutHintMonitor.isModifierPressed,
-                                modifierHoldHintsEnabled: showModifierHoldHints
-                            ),
-                            selectionNamespace: modeBarSelectionNamespace
-                        ) {
-                            let mode = item.mode
-                            if AppDelegate.shared?.focusRightSidebarInActiveMainWindow(
-                                mode: mode,
-                                focusFirstItem: true,
-                                preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
-                            ) != true {
-                                selectMode(mode)
-                            }
-                        }
-                        .modifier(RightSidebarModeBarTabDrag(
-                            mode: item.mode, displayedModes: displayedModes,
-                            barHeight: titlebarHeight, controller: modeBarDrag
-                        ))
-                        .layoutValue(
-                            key: RightSidebarModeBarTabSelectedKey.self,
-                            // Give the dragged tab the same full-label slot as
-                            // the focused tab, even when it started unfocused.
-                            value: item.isSelected(mode: fileExplorerState.mode) || modeBarDrag.isLifted(item.mode)
+                ForEach(modeBarItems) { item in
+                    let shortcut = item.shortcutAction.map { KeyboardShortcutSettings.shortcut(for: $0) } ?? .unbound
+                    ModeBarButton(
+                        item: item,
+                        isSelected: item.isSelected(
+                            mode: fileExplorerState.mode
+                        ),
+                        badgeCount: item.mode == .feed ? feedPendingCount : 0,
+                        shortcutHint: shortcut,
+                        showsShortcutHint: ShortcutHintTitlebarPolicy.shouldShow(
+                            shortcut: shortcut,
+                            alwaysShowShortcutHints: alwaysShowShortcutHints,
+                            modifierPressed: modeShortcutHintMonitor.isModifierPressed,
+                            modifierHoldHintsEnabled: showModifierHoldHints
                         )
+                    ) {
+                        let mode = item.mode
+                        if AppDelegate.shared?.focusRightSidebarInActiveMainWindow(
+                            mode: mode,
+                            focusFirstItem: true,
+                            preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
+                        ) != true {
+                            selectMode(mode)
+                        }
                     }
+                    .onDrag {
+                        draggingModeBarMode = item.mode
+                        return RightSidebarModeDragPayload.provider(for: item.mode)
+                    }
+                    .onDrop(
+                        of: [RightSidebarModeDragPayload.dropContentType],
+                        delegate: RightSidebarModeBarDropDelegate(
+                            targetMode: item.mode,
+                            displayedModes: displayedModes,
+                            draggingMode: $draggingModeBarMode
+                        )
+                    )
                 }
-                .animation(reduceMotion ? nil : ModeBarButton.switchAnimation, value: fileExplorerState.mode)
-                .background(RightSidebarModeBarDragAnchorView(anchor: modeBarDrag.anchor))
-                .coordinateSpace(.named(RightSidebarModeBarDragController.coordinateSpace))
-                .layoutPriority(1)
                 Spacer(minLength: 0)
-                openAsPaneButton(mode: fileExplorerState.mode)
+                if fileExplorerState.mode.canOpenAsPane, fileExplorerState.mode.isAvailable() {
+                    openAsPaneButton(mode: fileExplorerState.mode)
+                }
                 closeButton
             }
         }
@@ -313,12 +308,8 @@ struct RightSidebarPanelView: View {
         }
     }
 
-    /// Stays in place in modes that can't open as a pane (Dock, Feed),
-    /// disabled with a tooltip saying why, so the tabs keep the same width
-    /// in every mode and switching doesn't jump their layout.
     private func openAsPaneButton(mode: RightSidebarMode) -> some View {
-        let canOpen = mode.canOpenAsPane && mode.isAvailable()
-        return Button {
+        Button {
             onOpenAsPane(mode)
         } label: {
             HeaderChromeIconStyle.symbol("rectangle.split.2x1")
@@ -328,21 +319,12 @@ struct RightSidebarPanelView: View {
             width: RightSidebarChromeMetrics.headerControlSize,
             height: RightSidebarChromeMetrics.headerControlSize
         )
-        .disabled(!canOpen)
         .reportRightSidebarChromeNamedGeometryForBonsplitUITest(
             keyPrefix: "rightSidebarHeaderOpenAsPane",
             isVisible: true
         )
         .rightSidebarHeaderControlAlignment()
-        // Outside `.disabled` so the tooltip still shows on Dock and Feed.
-        .safeHelp(
-            canOpen
-                ? String(localized: "rightSidebar.openAsPane.tooltip", defaultValue: "Open as pane")
-                : String.localizedStringWithFormat(
-                    String(localized: "rightSidebar.openAsPane.unavailableTooltip", defaultValue: "%@ can’t open as a pane"),
-                    mode.label
-                )
-        )
+        .safeHelp(String(localized: "rightSidebar.openAsPane.tooltip", defaultValue: "Open as pane"))
         .accessibilityLabel(
             String.localizedStringWithFormat(
                 String(localized: "rightSidebar.openAsPane.accessibilityLabel", defaultValue: "Open %@ as Pane"),
@@ -484,9 +466,7 @@ struct RightSidebarPanelView: View {
                     machinePinStore: AppDelegate.shared?.cloudMachinePinStore,
                     devicesModel: devicesModel,
                     tabManager: tabManager,
-                    teamPickerPresentation: fileExplorerState.cloudTeamPickerPresentation,
-                    activationCoordinator: cloudActivationCoordinator,
-                    coderouterStore: tabManager.coderouterAccountStore
+                    teamPickerPresentation: fileExplorerState.cloudTeamPickerPresentation
                 )
             case .customSidebar:
                 customSidebarPanel
@@ -682,6 +662,63 @@ extension NSView {
             }
             view = current.superview
         }
+        return true
+    }
+}
+
+/// Pure hover-reorder math for the mode bar, kept UI-free so unit tests cover
+/// the move without a drag session.
+enum RightSidebarModeBarReorderPolicy {
+    /// The displayed order after dragging `dragged` over `target`, or nil when
+    /// the hover changes nothing (same pill, or either mode absent).
+    static func displayedOrder(
+        moving dragged: RightSidebarMode,
+        over target: RightSidebarMode,
+        in displayed: [RightSidebarMode]
+    ) -> [RightSidebarMode]? {
+        guard dragged != target,
+              let from = displayed.firstIndex(of: dragged),
+              let to = displayed.firstIndex(of: target),
+              from != to else {
+            return nil
+        }
+        var next = displayed
+        next.remove(at: from)
+        next.insert(dragged, at: to)
+        return next
+    }
+}
+
+/// Reorders the mode bar while a pill drags across its siblings. Like the
+/// workspace-tab reorder, the order commits live on every hover step
+/// (`RightSidebarTabPreferences` is the single mutation path and its change
+/// notification re-renders the bar), so there is no separate cancel state to
+/// reconcile.
+struct RightSidebarModeBarDropDelegate: DropDelegate {
+    let targetMode: RightSidebarMode
+    let displayedModes: [RightSidebarMode]
+    @Binding var draggingMode: RightSidebarMode?
+
+    func dropEntered(info: DropInfo) {
+        guard let dragging = draggingMode,
+              let next = RightSidebarModeBarReorderPolicy.displayedOrder(
+                moving: dragging,
+                over: targetMode,
+                in: displayedModes
+              ) else {
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.15)) {
+            RightSidebarTabPreferences.setDisplayedOrder(next)
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingMode = nil
         return true
     }
 }

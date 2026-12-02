@@ -92,7 +92,6 @@ function enrollmentRepo(): VmRepositoryShape {
     lastConfigIssuedAt: new Date(),
     revokedAt: null,
   };
-  let inserted = false;
   return {
     findNetwork: () => Effect.succeed(personalNetwork),
     upsertNetwork: () => Effect.succeed(personalNetwork),
@@ -102,9 +101,8 @@ function enrollmentRepo(): VmRepositoryShape {
     upsertAccessGrantSession: () => Effect.void,
     claimAccessGrantMutation: () => Effect.succeed(true),
     releaseAccessGrantMutation: () => Effect.void,
-    // The inserted row is the live one afterwards, as in the table.
-    findTunnel: () => Effect.sync(() => (inserted ? tunnelRow : null)),
-    insertTunnel: () => Effect.sync(() => { inserted = true; return tunnelRow; }),
+    findTunnel: () => Effect.succeed(null),
+    insertTunnel: () => Effect.succeed(tunnelRow),
     updateTunnel: () => Effect.succeed(tunnelRow),
     revokeTunnel: () => Effect.succeed(true),
     listUserTunnels: () => Effect.succeed([tunnelRow]),
@@ -112,7 +110,7 @@ function enrollmentRepo(): VmRepositoryShape {
     listAccessGrantSessionIds: () => Effect.succeed([]),
     renameAccessGrant: () => Effect.succeed(null),
     listUserAccessGrants: () => Effect.succeed([]),
-    revokeAccessGrant: () => Effect.succeed({ revoked: true, stackSessionIds: [] }),
+    revokeAccessGrant: () => Effect.succeed(true),
   } as unknown as VmRepositoryShape;
 }
 
@@ -138,9 +136,6 @@ function createRepo(): VmRepositoryShape {
     failureCode: null,
     failureMessage: null,
     providerMetadata: {},
-    networkPolicy: null,
-    networkPolicyStatus: null,
-    agentUpdates: null,
   };
   return {
     beginCreate: () => Effect.succeed({ inserted: true, vm }),

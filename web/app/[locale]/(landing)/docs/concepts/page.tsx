@@ -4,7 +4,6 @@ import { DocsSchema } from "../docs-schema";
 import { DocsLink as Link } from "@/app/[locale]/components/docs-link";
 import { CodeBlock } from "@/app/[locale]/components/code-block";
 import { DocsHeading } from "@/app/[locale]/components/docs-heading";
-import { shortcutComboText } from "@/data/cmux-shortcuts";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
@@ -77,7 +76,7 @@ export default function ConceptsPage() {
             new: "⌘N",
             jump: "⌘1–⌘9",
             close: "⌘⇧W",
-            prevNext: `${shortcutComboText("prevSidebarTab")} / ${shortcutComboText("nextSidebarTab")}`,
+            prevNext: "⌃⌘[ / ⌃⌘]",
           })}
         </strong>
       </p>
@@ -96,8 +95,8 @@ export default function ConceptsPage() {
       <p>
         {t("surfaceDesc", {
           new: "⌘T",
-          prev: shortcutComboText("prevSurface"),
-          next: shortcutComboText("nextSurface"),
+          prev: "⌘[",
+          next: "⌘]",
           jump: "⌃1–⌃9",
         })}
       </p>

@@ -16,7 +16,7 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
     /// Discovery's stable tmux session id (`$N`), seeded at creation so id-based
     /// de-dup works before the control stream reports `connection.sessionId`.
     let seededSessionId: Int?
-    let connection: any RemoteTmuxSessionSource
+    let connection: RemoteTmuxControlConnection
     let onControlPaneRemoved: (PaneID, UUID?) -> Void
     let onControlSurfaceRemoved: (UUID) -> Void
 
@@ -147,10 +147,6 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
     var pendingPaneSeedDeadlineIDs: [Int: UUID] = [:]
     /// Panes whose expired delivery needs one fresh full seed after a later ready frame.
     var deferredFullPaneReseeds: Set<Int> = []
-    /// Surface progress may launch one deferred full seed before the first
-    /// rendered frame. Coalesce later timeout/callback cycles until the grid is
-    /// ready so an unrenderable pane cannot start captures indefinitely.
-    var deferredFullPaneReseedAttemptsBeforeGrid: Set<Int> = []
     /// Pane-local frame demand stays retained until this pane renders or leaves.
     var paneSeedFrameDemandReleases: [Int: () -> Void] = [:]
     var paneSeedFrameObserverTokens: [Int: NSObjectProtocol] = [:]
@@ -158,9 +154,8 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
     var paneSeedReadinessObserverTokens: [NSObjectProtocol] = []
     /// Per-window renderers, created from each window's first published layout.
     var windowMirrorByWindowId: [Int: RemoteTmuxWindowMirror] = [:]
-    private let agentStatusProjector = RemoteTmuxAgentStatusProjector()
     private var pendingExplicitFocusWindowId: Int?
-    private var observerToken: UUID?
+    private var observerToken: RemoteTmuxControlConnection.ObserverToken?
     private var paneInputForwarder: RemoteTmuxPaneInputForwarder?
 
     /// Snapshots the session's ordered input seam for a Ghostty I/O callback.
@@ -177,7 +172,7 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
         host: RemoteTmuxHost,
         sessionName: String,
         seededSessionId: Int? = nil,
-        connection: any RemoteTmuxSessionSource,
+        connection: RemoteTmuxControlConnection,
         tabManager: TabManager,
         workspace: Workspace,
         pendingPaneSeedByteLimit: Int = RemoteTmuxControlConnection.maximumPendingPaneSeedBytes,
@@ -195,7 +190,6 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
         self.workspace = workspace
         self.defaultPanelIds = Array(workspace.panels.keys)
         workspace.remoteTmuxSessionMirror = self
-        workspace.syncRemoteRelayIDAliasesToController()
         self.paneInputForwarder = RemoteTmuxPaneInputForwarder(
             isActive: connection.connectionState == .connected,
             onInput: { [weak self] input, paneID in
@@ -204,13 +198,13 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
             onOverflow: { [weak self] in
                 guard let self else { return }
                 self.connection.record("manual-input-backpressure")
-                self.connection.beginReconnecting(preservingBackoff: false)
+                self.connection.beginReconnecting()
             }
         )
 
         // Register as one of possibly several observers — never overwrite a
         // single shared closure on the connection.
-        self.observerToken = connection.addObserver(RemoteTmuxSessionObservers(
+        self.observerToken = connection.addObserver(
             onPaneOutput: { [weak self] paneId, data in
                 self?.routeOutput(paneId: paneId, data: data)
             },
@@ -232,9 +226,6 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
             onSessionChanged: { [weak self] oldName, newName in
                 self?.handleSessionNameChanged(oldName: oldName, newName: newName)
             },
-            onPaneAgent: { [weak self] _, _ in
-                self?.refreshAgentStatus()
-            },
             onTopologyChanged: { [weak self] in
                 self?.rebuild()
             },
@@ -242,7 +233,6 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
                 self?.forceResizeAllVisibleMirrors()
             },
             onExit: { [weak self] in
-                self?.clearAgentStatus()
                 self?.handleConnectionExited()
             },
             onConnectionStateChanged: { [weak self] state in
@@ -253,7 +243,6 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
                 // Resetting on the disconnect edge is ordering-independent (no output
                 // arrives while not connected).
                 if state != .connected {
-                    self?.clearAgentStatus()
                     self?.titleFilters.removeAll()
                     self?.notificationFilters.removeAll()
                     self?.clearPendingPaneSeedDeliveries()
@@ -261,34 +250,9 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
                         $0.cancelPendingControlPaneFocus()
                     }
                 }
-                // Reaching `.connected` is the only thing that proves the login worked, so
-                // it is what ends the host's outstanding login offer. Releasing it on a
-                // resume *attempt* instead meant a reconnect that failed authentication
-                // again opened another login tab, once per retry.
-                if state == .connected, let self {
-                    AppDelegate.shared?.remoteTmuxController.noteMirrorConnected(host: self.host)
-                }
-            },
-            onAuthRequired: { [weak self] sshArgv in
-                self?.handleReconnectNeedsAuthentication(sshArgv: sshArgv) ?? false
             }
-        ))
+        )
         rebuild()
-    }
-
-    /// A reconnect stopped because the host wants interactive authentication that a
-    /// pipe-backed reconnect cannot service (a password, MFA, a security-key touch).
-    ///
-    /// The mirror is frozen but ALIVE — the tmux session and every mirrored workspace
-    /// are intact — so nothing is torn down here. The controller surfaces a login the
-    /// user can complete; finishing it opens the shared ControlMaster and the parked
-    /// connection resumes over it.
-    /// - Returns: whether a login was actually put in front of the user. `false` means the
-    ///   caller must fall back to retrying, or the host is stranded with nothing pending.
-    private func handleReconnectNeedsAuthentication(sshArgv: [String]) -> Bool {
-        AppDelegate.shared?.remoteTmuxController.presentReconnectAuthentication(
-            host: host, sshArgv: sshArgv
-        ) ?? false
     }
 
     /// The remote session ended for good (its last tmux window was killed, it was
@@ -325,7 +289,6 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
     /// renderers (called when the mirror is torn down so its callbacks
     /// don't linger on a shared connection and its pane surfaces don't leak).
     func detachObserver() {
-        clearAgentStatus()
         clearPendingPaneSeedDeliveries()
         if let observerToken {
             connection.removeObserver(observerToken)
@@ -335,7 +298,6 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
         workspace?.remoteTmuxWindowOrderSync = nil
         if workspace?.remoteTmuxSessionMirror === self {
             workspace?.remoteTmuxSessionMirror = nil
-            workspace?.syncRemoteRelayIDAliasesToController()
         }
         // Detach owns the whole mirror set, so prune the sizing ledger once.
         // Each mirror's teardown then sees no claim and avoids rescanning the
@@ -348,7 +310,6 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
         windowMirrorByWindowId.removeAll()
         windowIdByPanel.removeAll()
         windowIdByPane.removeAll()
-
     }
 
     /// The tmux window id (if any) whose layout currently contains `paneId`.
@@ -443,9 +404,8 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
         // already matches, so this no-ops there.
         let desiredPanelOrder = connection.windowOrder.compactMap { panelIdByWindow[$0] }
         if desiredPanelOrder.count > 1 {
-            workspace.reorderRemoteTmuxMirrorTabs(toPanelOrder: desiredPanelOrder, keepingInPlace: panelsWithoutWindow)
+            workspace.reorderRemoteTmuxMirrorTabs(toPanelOrder: desiredPanelOrder)
         }
-        refreshAgentStatus()
     }
 
     /// Applies explicit focus only after the corresponding mirror tab exists and
@@ -527,20 +487,6 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
               let mirror = windowMirrorByWindowId[windowId] else { return }
         mirror.surface(forPane: paneId)?.setManualIONoReflow(noReflow)
         mirror.updatePaneTitle(paneId)
-    }
-
-    private func refreshAgentStatus() {
-        guard let workspace else { return }
-        agentStatusProjector.reconcile(
-            statuses: connection.paneAgentStatuses,
-            panelByPane: windowIdByPane.compactMapValues { panelIdByWindow[$0] },
-            workspace: workspace
-        )
-    }
-
-    private func clearAgentStatus() {
-        guard let workspace else { return }
-        agentStatusProjector.reconcile(statuses: [:], panelByPane: [:], workspace: workspace)
     }
 
     /// Updates only the mirror-owned tab for a pane whose tmux title changed.

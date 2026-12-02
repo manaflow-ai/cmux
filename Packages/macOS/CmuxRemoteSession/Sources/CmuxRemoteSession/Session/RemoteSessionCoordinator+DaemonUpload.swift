@@ -50,7 +50,7 @@ extension RemoteSessionCoordinator {
 
         let mkdirScript = "mkdir -p \(remoteDirectory.shellSingleQuoted) && " +
             Self.remoteDaemonTemporaryCleanupScript(remotePath: remotePath)
-        let mkdirCommand = RemotePOSIXShellCommand(script: mkdirScript).commandLine
+        let mkdirCommand = "sh -c \(mkdirScript.shellSingleQuoted)"
         let mkdirResult: RemoteCommandResult
         do {
             mkdirResult = try sshExec(
@@ -160,7 +160,7 @@ extension RemoteSessionCoordinator {
         trap - HUP INT TERM
         exit "$cat_status"
         """
-        let uploadCommand = RemotePOSIXShellCommand(script: uploadScript).commandLine
+        let uploadCommand = "sh -c \(uploadScript.shellSingleQuoted)"
         let uploadResult: RemoteCommandResult
         do {
             uploadResult = try sshExec(
@@ -206,7 +206,7 @@ extension RemoteSessionCoordinator {
             expectedByteCount: artifact.byteCount,
             expectedSHA256: artifact.sha256
         )
-        let finalizeCommand = RemotePOSIXShellCommand(script: finalizeScript).commandLine
+        let finalizeCommand = "sh -c \(finalizeScript.shellSingleQuoted)"
         let finalizeResult: RemoteCommandResult
         do {
             finalizeResult = try sshExec(
@@ -365,7 +365,7 @@ extension RemoteSessionCoordinator {
             remotePath: remotePath,
             currentTemporaryPath: currentTemporaryPath
         )
-        let cleanupCommand = RemotePOSIXShellCommand(script: cleanupScript).commandLine
+        let cleanupCommand = "sh -c \(cleanupScript.shellSingleQuoted)"
         do {
             let result = try sshExec(
                 arguments: daemonBootstrapSSHArguments() + ["--", configuration.destination, cleanupCommand],

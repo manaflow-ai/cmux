@@ -1,4 +1,4 @@
-#if DEBUG && canImport(Darwin)
+#if DEBUG
 import Darwin
 import Foundation
 import Testing

@@ -51,7 +51,7 @@ struct UpdateErrorView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .updatePrimaryButtonStyle()
+                .buttonStyle(.borderedProminent)
                 .controlSize(.small)
             }
 

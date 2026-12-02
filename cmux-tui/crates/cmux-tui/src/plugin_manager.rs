@@ -42,7 +42,7 @@ impl PluginKind {
         }
     }
 
-    pub(crate) fn command_prefix(self) -> &'static str {
+    fn command_prefix(self) -> &'static str {
         match self {
             Self::Sidebar => "cmux sidebar plugin",
             Self::Agent => "cmux agent plugin",

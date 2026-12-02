@@ -8,7 +8,6 @@ public struct CloudMachineCreateCompletion: Sendable {
     let failureOutput: String
     let machineID: String?
     let workspaceID: UUID?
-    let refusalCode: String?
 
     /// Captures the authoritative receipt and safe presentation of a process result.
     ///
@@ -19,18 +18,12 @@ public struct CloudMachineCreateCompletion: Sendable {
     ///   - failureOutput: Already redacted and localized error text for presentation.
     ///   - machineID: Authoritative machine receipt, if present.
     ///   - workspaceID: Local workspace receipt, if opening succeeded.
-    ///   - refusalCode: The server's refusal code, read by the launcher from
-    ///     the error itself, never from display text; nil when there is none.
-    public init(
-        succeeded: Bool, wasCancelled: Bool, output: String, failureOutput: String,
-        machineID: String?, workspaceID: UUID?, refusalCode: String? = nil
-    ) {
+    public init(succeeded: Bool, wasCancelled: Bool, output: String, failureOutput: String, machineID: String?, workspaceID: UUID?) {
         self.succeeded = succeeded
         self.wasCancelled = wasCancelled
         self.output = output
         self.failureOutput = failureOutput
         self.machineID = machineID
         self.workspaceID = workspaceID
-        self.refusalCode = refusalCode
     }
 }

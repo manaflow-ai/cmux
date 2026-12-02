@@ -115,14 +115,26 @@ struct CustomSidebarPanelView: View {
             )
         }
         let selectedWorkspace = tabManager.tabs.first { $0.id == selectedId }
-        return ContentView.customSidebarDataContext(
+        let groups = tabManager.workspaceGroups.map { group in
+            CustomSidebarGroupSnapshot(
+                id: group.id,
+                name: group.name,
+                isCollapsed: group.isCollapsed,
+                isPinned: group.isPinned,
+                anchorWorkspaceId: group.anchorWorkspaceId,
+                customColor: group.customColor,
+                iconSymbol: group.iconSymbol
+            )
+        }
+        let snapshot = CustomSidebarContextSnapshot(
             workspaces: workspaces,
-            workspaceGroups: tabManager.workspaceGroups,
+            groups: groups,
             selectedWorkspaceId: selectedId,
             selectedWorkspaceTitle: selectedWorkspace?.customTitle ?? selectedWorkspace?.title ?? "",
             totalUnreadCount: sidebarUnread.totalUnreadCount,
             now: now
         )
+        return CustomSidebarDataContextBuilder().dataContext(for: snapshot)
     }
 
     private func requestPanelFocusIfNeeded() {
@@ -135,10 +147,10 @@ struct CustomSidebarPanelView: View {
         if shouldAnimateFocusFlash, let focusFlashStartedAt {
             TimelineView(TmuxWorkspacePaneFlashTimelineSchedule(startDate: focusFlashStartedAt)) { timeline in
                 WorkspaceAttentionFlashRingView(
-                    opacity: FocusFlashPattern.current.opacity(at: timeline.date.timeIntervalSince(focusFlashStartedAt))
+                    opacity: FocusFlashPattern.opacity(at: timeline.date.timeIntervalSince(focusFlashStartedAt))
                 )
                 .onChange(of: timeline.date) { _, date in
-                    if date.timeIntervalSince(focusFlashStartedAt) >= FocusFlashPattern.current.duration {
+                    if date.timeIntervalSince(focusFlashStartedAt) >= FocusFlashPattern.duration {
                         completedFocusFlashStartedAt = focusFlashStartedAt
                     }
                 }
@@ -151,6 +163,6 @@ struct CustomSidebarPanelView: View {
     private var shouldAnimateFocusFlash: Bool {
         guard let focusFlashStartedAt else { return false }
         guard completedFocusFlashStartedAt != focusFlashStartedAt else { return false }
-        return Date() <= focusFlashStartedAt.addingTimeInterval(FocusFlashPattern.current.duration)
+        return Date() <= focusFlashStartedAt.addingTimeInterval(FocusFlashPattern.duration)
     }
 }

@@ -2,21 +2,6 @@
 
 import PackageDescription
 
-// Linux lacks Apple-only APIs this package uses: CmuxLinuxCompat supplies
-// stand-ins (os Logger, `Darwin.`-qualified libc, String(localized:)).
-// Apple builds never see this dependency.
-#if os(Linux)
-let packageDependencies: [Package.Dependency] = [
-    .package(path: "../../Shared/CmuxLinuxCompat"),
-]
-let targetDependencies: [Target.Dependency] = [
-    .product(name: "CmuxLinuxCompat", package: "CmuxLinuxCompat"),
-]
-#else
-let packageDependencies: [Package.Dependency] = []
-let targetDependencies: [Target.Dependency] = []
-#endif
-
 // `CmuxMobileAnalytics` is the concrete product and operational telemetry
 // infrastructure: the fire-and-forget `AnalyticsEmitter` actor, pure
 // sessionization and connection-edge throttle logic, and separate HTTP clients
@@ -37,13 +22,13 @@ let package = Package(
             targets: ["CmuxMobileAnalytics"]
         ),
     ],
-    dependencies: packageDependencies + [
+    dependencies: [
         .package(path: "../../Shared/CMUXMobileCore"),
     ],
     targets: [
         .target(
             name: "CmuxMobileAnalytics",
-            dependencies: targetDependencies + [
+            dependencies: [
                 "CMUXMobileCore",
             ],
             swiftSettings: [
@@ -54,7 +39,7 @@ let package = Package(
         ),
         .testTarget(
             name: "CmuxMobileAnalyticsTests",
-            dependencies: targetDependencies + [
+            dependencies: [
                 "CMUXMobileCore",
                 "CmuxMobileAnalytics",
             ],

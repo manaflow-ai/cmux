@@ -305,8 +305,7 @@ extension CmuxWebView {
         )
     }
 
-    fileprivate func handleScriptedDownloadMessage(_ body: [String: Any], frame: WKFrameInfo) {
-        let isMainFrame = frame.isMainFrame
+    fileprivate func handleScriptedDownloadMessage(_ body: [String: Any], isMainFrame: Bool) {
         let expectedToken = objc_getAssociatedObject(
             configuration.userContentController,
             &Self.scriptedDownloadTokenKey
@@ -359,13 +358,12 @@ extension CmuxWebView {
             return
         }
 
-        startScriptedDownload(url, suggestedFilename: suggestedFilename, initiator: frame)
+        startScriptedDownload(url, suggestedFilename: suggestedFilename)
     }
 
     private func startScriptedDownload(
         _ url: URL,
-        suggestedFilename: String?,
-        initiator: WKFrameInfo
+        suggestedFilename: String?
     ) {
         guard Self.isScriptedDownloadSupportedURL(url) else {
 #if DEBUG
@@ -375,9 +373,8 @@ extension CmuxWebView {
         }
         let traceID = Self.makeContextDownloadTraceID(prefix: "scriptdl")
         debugContextDownload("browser.scriptdl.start trace=\(traceID) scheme=\(url.scheme ?? "nil")")
-        let routed = (cmuxDownloadDelegate as? any BrowserScriptedDownloadRouting)?.routesScriptedDownloadsThroughWebKit == true
-        if routed || url.scheme?.caseInsensitiveCompare("blob") == .orderedSame {
-            startScriptedWebKitDownload(url, suggestedFilename: suggestedFilename, initiator: initiator, traceID: traceID)
+        if url.scheme?.caseInsensitiveCompare("blob") == .orderedSame {
+            startScriptedWebKitDownload(url, suggestedFilename: suggestedFilename, traceID: traceID)
             return
         }
         downloadURLViaSession(
@@ -398,7 +395,6 @@ extension CmuxWebView {
     private func startScriptedWebKitDownload(
         _ url: URL,
         suggestedFilename: String?,
-        initiator: WKFrameInfo,
         traceID: String
     ) {
         guard let downloadDelegate = cmuxDownloadDelegate else {
@@ -415,9 +411,6 @@ extension CmuxWebView {
                 if let browserDownloadDelegate = downloadDelegate as? any BrowserSuggestedFilenameOverriding {
                     browserDownloadDelegate.setSuggestedFilenameOverride(suggestedFilename, for: download)
                 }
-                // The frame that asked for it, bound before WebKit asks for
-                // a destination, so a REPL session judges its document.
-                (downloadDelegate as? any BrowserScriptedDownloadRouting)?.scriptedDownloadStarted(download, url: url, initiator: initiator)
                 download.delegate = downloadDelegate
             }
         } else {
@@ -486,8 +479,8 @@ private final class ScriptedDownloadMessageHandler: NSObject, WKScriptMessageHan
               let body = message.body as? [String: Any] else {
             return
         }
-        Task { @MainActor in
-            webView.handleScriptedDownloadMessage(body, frame: message.frameInfo)
+        MainActor.assumeIsolated {
+            webView.handleScriptedDownloadMessage(body, isMainFrame: message.frameInfo.isMainFrame)
         }
     }
 }

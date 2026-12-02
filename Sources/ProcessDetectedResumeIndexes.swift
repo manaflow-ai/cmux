@@ -37,7 +37,6 @@ struct ProcessDetectedResumeIndexes: Sendable {
         homeDirectory: String = NSHomeDirectory(),
         fileManager: FileManager = .default,
         ttyDeviceBindings: [SurfaceResumeBindingIndex.PanelKey: Int64] = [:],
-        processSnapshotService: ProcessSnapshotService<CmuxTopProcessCapture, CmuxTopProcessFields>? = nil,
         deadline: Duration = .seconds(5),
         onWorkerCreated: @escaping @MainActor @Sendable (
             Task<ProcessDetectedResumeIndexes, Never>
@@ -61,8 +60,7 @@ struct ProcessDetectedResumeIndexes: Sendable {
             let result = await loadFreshOnWorker(
                 homeDirectory: homeDirectory,
                 fileManager: fileManager,
-                ttyDeviceBindings: ttyDeviceBindings,
-                processSnapshotService: processSnapshotService
+                ttyDeviceBindings: ttyDeviceBindings
             )
             workerFinishedContinuation.yield(())
             return result
@@ -114,14 +112,12 @@ struct ProcessDetectedResumeIndexes: Sendable {
     /// exceeded its deadline, and for the synchronous update-relaunch save.
     /// No surface scan ran, so the binding index is unavailable rather than an
     /// empty clean scan: a clean scan would retire every agent-hook binding the
-    /// cached agent index has not seen yet. For the same reason the agent
-    /// index is marked incomplete, so a session the cache has not seen is not
-    /// saved as stopped (#20186).
+    /// cached agent index has not seen yet.
     static func cached(
         restorableAgentIndex: RestorableAgentSessionIndex
     ) -> ProcessDetectedResumeIndexes {
         ProcessDetectedResumeIndexes(
-            restorableAgentIndex: restorableAgentIndex.markingIncomplete(),
+            restorableAgentIndex: restorableAgentIndex,
             surfaceResumeBindingIndex: .unavailable
         )
     }
@@ -188,5 +184,29 @@ struct ProcessDetectedResumeIndexes: Sendable {
             restorableAgentIndex: restorableAgentIndex,
             surfaceResumeBindingIndex: SurfaceResumeBindingIndex(bindingsByPanel: detectedBindings.mapValues(\.binding))
         )
+    }
+}
+
+/// Resume indexes captured fresh just before an update relaunch. The relaunch save runs
+/// synchronously in Sparkle's callback, where it can only use the cached indexes; those miss an
+/// agent session started since the last scan, which would then be saved as not running and
+/// would not resume after the update.
+struct UpdateRelaunchIndexCapture {
+    /// How long a capture stays usable. The relaunch follows it within a second or two; an
+    /// older capture belongs to a relaunch that did not happen.
+    static let lifetime: TimeInterval = 30
+
+    private var captured: (indexes: ProcessDetectedResumeIndexes, capturedAt: TimeInterval)?
+
+    mutating func store(_ indexes: ProcessDetectedResumeIndexes, capturedAt: TimeInterval) {
+        captured = (indexes, capturedAt)
+    }
+
+    /// Returns the capture if it is recent enough to describe the sessions being saved, and
+    /// clears it either way.
+    mutating func take(now: TimeInterval) -> ProcessDetectedResumeIndexes? {
+        defer { captured = nil }
+        guard let captured, now - captured.capturedAt <= Self.lifetime else { return nil }
+        return captured.indexes
     }
 }

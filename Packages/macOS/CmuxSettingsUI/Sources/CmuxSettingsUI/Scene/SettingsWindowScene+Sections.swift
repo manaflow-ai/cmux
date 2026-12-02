@@ -72,11 +72,10 @@ extension SettingsWindowRoot {
         }
 
         slot(.cloudMachines, proxy: proxy) {
-            // `DisableCloud` (MDM) controls administrator availability; the
-            // local first-use marker controls whether Cloud work may run.
+            // `DisableCloud` (MDM) and the rollout gate: no Cloud pane at all
+            // while unavailable, not just no placeholder.
             if isCloudSectionAvailable {
                 CloudMachinesSection(hostActions: hostActions)
-                    .id(cloudSectionIdentity)
             }
         }
 

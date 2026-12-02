@@ -37,16 +37,17 @@ pub(super) fn restore_public_projections(
                 .or_else(|| state.terminal_catalog.get(terminal_id).map(|surface| surface.id))
         });
         let level = notification_level(&notification.level)?;
-        // Durable notifications can outlive their terminal. Keep their
-        // history, but only restore an unread marker while its terminal exists.
-        if notification.unread
-            && surface.is_some()
-            && let Some(terminal_id) = notification.terminal_id.clone()
-        {
-            terminal_notifications.insert(
-                terminal_id,
-                SurfaceNotification { notification: numeric_id, level, unread: true },
-            );
+        if notification.unread {
+            let terminal_id = notification
+                .terminal_id
+                .clone()
+                .context("terminal notification omitted its terminal identity")?;
+            if surface.is_some() {
+                terminal_notifications.insert(
+                    terminal_id,
+                    SurfaceNotification { notification: numeric_id, level, unread: true },
+                );
+            }
         }
         if !notification.read_by.is_empty() {
             notification_reads.insert(
@@ -78,7 +79,6 @@ pub(super) fn restore_public_projections(
                 session_id: hook_state.agent_session_id,
                 sequence: hook_state.applied_sequence,
                 ended: hook_state.ended,
-                order: hook_state.order,
             },
         );
     }
@@ -99,7 +99,6 @@ pub(super) fn restore_public_projections(
                     session_id: legacy_hook_session_id(&agent.terminal_id, value),
                     sequence: value,
                     ended: ended.is_some(),
-                    order: crate::agent_hooks::HookOrderStamp::default(),
                 });
             }
         }
@@ -113,7 +112,6 @@ pub(super) fn restore_public_projections(
                 session_id: legacy_hook_session_id(&agent.terminal_id, 0),
                 sequence: 0,
                 ended: true,
-                order: crate::agent_hooks::HookOrderStamp::default(),
             });
             continue;
         }
@@ -264,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn unread_projection_without_terminal_identity_restores_history_without_badge() {
+    fn unread_projection_without_terminal_identity_is_rejected() {
         let projections = RegistryPublicProjections {
             notifications: vec![RegistryNotificationProjection {
                 id: NotificationPublicId::parse("notification_00000000000000000000000000000002")
@@ -284,10 +282,8 @@ mod tests {
             frontend_projections: Vec::new(),
         };
 
-        let restored = restore_public_projections(&empty_state(), projections).unwrap();
-        assert_eq!(restored.notification_ledger.len(), 1);
-        assert_eq!(restored.notification_ledger[0].terminal_id, None);
-        assert!(restored.terminal_notifications.is_empty());
+        let error = restore_public_projections(&empty_state(), projections).unwrap_err();
+        assert!(error.to_string().contains("omitted its terminal identity"));
     }
 
     #[test]

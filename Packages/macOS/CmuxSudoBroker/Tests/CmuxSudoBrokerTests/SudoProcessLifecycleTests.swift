@@ -66,8 +66,7 @@ struct SudoProcessLifecycleTests {
         )
 
         let receivedBytes = try receiver.withReceivedDescriptor(
-            expectedByteCount: reviewedBytes.count,
-            expectedSHA256: SudoSHA256.hex(reviewedBytes)
+            expectedByteCount: reviewedBytes.count
         ) { descriptor in
             try SudoReviewedScriptReader(descriptor: descriptor).read()
         }
@@ -403,7 +402,7 @@ struct SudoProcessLifecycleTests {
         let runner = SudoExecutionRunner(
             paths: fixture.paths,
             expectedParentExecutableURL: URL(fileURLWithPath: "/not/the/test-parent"),
-            helperPolicy: .testPolicy(),
+            privilegedHelperExecutableURL: URL(fileURLWithPath: "/usr/bin/false"),
             messages: .testMessages,
             pamConfiguration: SudoPAMConfiguration(
                 fileURL: fixture.root.appendingPathComponent("missing-pam")
@@ -436,7 +435,7 @@ struct SudoProcessLifecycleTests {
         let runner = SudoExecutionRunner(
             paths: paths,
             expectedParentExecutableURL: URL(fileURLWithPath: "/not/the/test-parent"),
-            helperPolicy: .testPolicy(),
+            privilegedHelperExecutableURL: URL(fileURLWithPath: "/usr/bin/false"),
             messages: .testMessages
         )
 

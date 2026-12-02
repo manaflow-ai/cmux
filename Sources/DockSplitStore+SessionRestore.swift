@@ -1,9 +1,7 @@
 import Bonsplit
-import CMUXAgentLaunch
 import CmuxTerminal
 import CmuxTerminalCore
 import CmuxWorkspaces
-import CmuxHomeCore
 import Foundation
 
 extension DockSplitStore {
@@ -40,31 +38,15 @@ extension DockSplitStore {
 
         let layoutCodec = SessionSplitContainerLayoutCodec(controller: bonsplitController)
         let scaffold = withProgrammaticDockSplit { layoutCodec.restoreScaffold(snapshot.layout) }
-        let panelSnapshotsById = Dictionary(
-            snapshot.panels.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let panelSnapshotsById = Dictionary(uniqueKeysWithValues: snapshot.panels.map { ($0.id, $0) })
         let restorableAgentIndex = restoreAgentIndex(for: snapshot.panels)
-        // One pane per live Claude background session reattaches; plan the
-        // whole Dock up front so the others never resume it.
-        let claudeBackgroundRestores = AgentSessionAutoResumeSettings.isEnabled(
-            defaults: agentSessionAutoResumeDefaults
-        )
-            ? Workspace.claudeBackgroundAttachRestores(
-                panels: snapshot.panels,
-                skipsRemoteTerminals: false
-            )
-            : [:]
         var oldToNewPanelIds: [UUID: UUID] = [:]
         var restoredPanelIds: Set<UUID> = []
 
         for leaf in scaffold.leaves {
             _ = bonsplitController.setFullWidthTabMode(false, inPane: leaf.paneId)
-            var restoredPanelIdsInLeaf: Set<UUID> = []
             let desiredPanelIds = leaf.snapshot.panelIds.filter {
-                panelSnapshotsById[$0] != nil &&
-                    restoredPanelIdsInLeaf.insert($0).inserted &&
-                    !restoredPanelIds.contains($0)
+                panelSnapshotsById[$0] != nil && !restoredPanelIds.contains($0)
             }
             var createdPanelIds: [UUID] = []
             for oldPanelId in desiredPanelIds {
@@ -78,8 +60,7 @@ extension DockSplitStore {
                             snapshot.sourceWorkspaceIdsByPanelId?[oldPanelId],
                           sourceWorkspaceResolver: sourceWorkspaceResolver,
                           deferBrowserPanel: deferBrowserPanels,
-                          restorableAgentIndex: restorableAgentIndex,
-                          claudeBackgroundRestores: claudeBackgroundRestores
+                          restorableAgentIndex: restorableAgentIndex
                       ) else {
                     continue
                 }
@@ -162,10 +143,9 @@ extension DockSplitStore {
         sourceSnapshotWorkspaceId: UUID?,
         sourceWorkspaceResolver: (UUID) -> Workspace?,
         deferBrowserPanel: Bool = false,
-        restorableAgentIndex: RestorableAgentSessionIndex? = nil,
-        claudeBackgroundRestores: [UUID: ClaudeBackgroundAttachRestore]? = nil
+        restorableAgentIndex: RestorableAgentSessionIndex? = nil
     ) -> UUID? {
-        guard acceptsRestoredDisplay(snapshot), snapshot.type != .chief || ChiefSettings.isEnabled else { return nil }
+        guard acceptsRestoredDisplay(snapshot) else { return nil }
         if (!deferBrowserPanel || snapshot.type != .browser),
            let sourceWorkspaceId,
            let sourceWorkspace = sourceWorkspaceResolver(sourceWorkspaceId),
@@ -174,8 +154,7 @@ extension DockSplitStore {
                snapshotWorkspaceId:
                 sourceSnapshotWorkspaceId ?? sourceWorkspaceId,
                excludingStableIdentities: excludingStableIdentities,
-               restorableAgentIndex: restorableAgentIndex,
-               claudeBackgroundRestores: claudeBackgroundRestores
+               restorableAgentIndex: restorableAgentIndex
            ) {
             let restoredPanelId = attachDetachedSurface(detached, inPane: paneId, focus: false)
             if let restoredPanelId {
@@ -202,8 +181,7 @@ extension DockSplitStore {
                 from: snapshot,
                 inPane: paneId,
                 excludingStableIdentities: excludingStableIdentities,
-                restorableAgentIndex: restorableAgentIndex,
-                claudeBackgroundRestores: claudeBackgroundRestores
+                restorableAgentIndex: restorableAgentIndex
             )
         case .browser:
             if deferBrowserPanel,
@@ -239,20 +217,6 @@ extension DockSplitStore {
                 inPane: paneId,
                 excludingStableIdentities: excludingStableIdentities
             )
-        case .chief:
-            guard ChiefSettings.isEnabled, let chiefSnapshot = snapshot.chief else { return nil }
-            let panel = ChiefPanel(
-                id: panels[snapshot.id] == nil ? snapshot.id : UUID(),
-                conversationID: chiefSnapshot.conversationID.map(ConversationID.init(rawValue:))
-            )
-            guard attachSessionRestoredPanel(panel, snapshot: snapshot, inPane: paneId) != nil else {
-                return nil
-            }
-            if let stableSurfaceId = snapshot.stableSurfaceId,
-               !excludingStableIdentities.contains(stableSurfaceId) {
-                panel.adoptStableSurfaceId(stableSurfaceId)
-            }
-            return panel.id
         default:
             return nil
         }
@@ -262,8 +226,7 @@ extension DockSplitStore {
         from snapshot: SessionPanelSnapshot,
         inPane paneId: PaneID,
         excludingStableIdentities: Set<UUID>,
-        restorableAgentIndex: RestorableAgentSessionIndex?,
-        claudeBackgroundRestores: [UUID: ClaudeBackgroundAttachRestore]?
+        restorableAgentIndex: RestorableAgentSessionIndex?
     ) -> UUID? {
         let snapshot = Workspace.repairedLegacyHermesSessionPanelSnapshot(
             snapshot,
@@ -316,33 +279,9 @@ extension DockSplitStore {
             nil
         }
         let agentWasRunning = terminalSnapshot.wasAgentRunning ?? true
-        let autoResumeAgentSessions = AgentSessionAutoResumeSettings.isEnabled(
+        let shouldAutoResumeAgent = AgentSessionAutoResumeSettings.isEnabled(
             defaults: agentSessionAutoResumeDefaults
-        )
-        // A Claude background session lives on in Claude's daemon. One pane
-        // reattaches its viewer; no pane starts `claude --resume` as a second
-        // writer. A Dock restore pass plans every pane up front; a single
-        // reopened panel is planned here.
-        let claudeBackgroundRestore = autoResumeAgentSessions &&
-            terminalSnapshot.isRemoteTerminal != true
-            ? (claudeBackgroundRestores ?? Workspace.claudeBackgroundAttachRestores(
-                panels: [snapshot],
-                skipsRemoteTerminals: false
-            ))[snapshot.id]
-            : nil
-        let claudeBackgroundAttach = claudeBackgroundRestore?.attach
-        let suppressesResumeForBackgroundSession = claudeBackgroundRestore != nil
-        let shouldAutoResumeNormallyEndedClaude =
-            terminalSnapshot.isRemoteTerminal != true &&
-            SessionRestorableAgentSnapshot.shouldAutoResumeNormallyEndedClaude(
-                restorableAgent: restorableAgent,
-                resumeBinding: resumeBinding,
-                wasAgentRunning: terminalSnapshot.wasAgentRunning
-            )
-        // Match workspace restore: keep the cmux restore execution boundary.
-        let shouldAutoResumeAgent = autoResumeAgentSessions &&
-            (agentWasRunning || shouldAutoResumeNormallyEndedClaude) &&
-            !suppressesResumeForBackgroundSession
+        ) && agentWasRunning
         let usesExecutionAdmission = terminalSnapshot.isRemoteTerminal != true &&
             (restorableAgentCanAutoResume || resumeBinding?.isAgentHookBinding == true)
         let shouldCheckAgentOwnership = shouldAutoResumeAgent && !usesExecutionAdmission &&
@@ -390,7 +329,6 @@ extension DockSplitStore {
         let restoreStartupBlocked = restoreIndexUnavailable || restoreOwnershipAmbiguous ||
             stablePanelHasUncertainProcess
         let resumeBindingForStartup = hibernation != nil ||
-            suppressesResumeForBackgroundSession ||
             restoreStartupBlocked ||
             liveSessionOwner != nil ||
             stablePanelHasLiveProcess ||
@@ -433,7 +371,6 @@ extension DockSplitStore {
             ?? (!restoreStartupBlocked &&
                 liveSessionOwner == nil &&
                 !stablePanelHasLiveProcess &&
-                !suppressesResumeForBackgroundSession &&
                 restorableAgent == nil && bindingLaunch == nil
                 ? policy.restorableTmuxStartCommand(terminalSnapshot.tmuxStartCommand)
                 : nil)
@@ -492,8 +429,7 @@ extension DockSplitStore {
         let initialCommand = tmuxLauncher
         let initialInput = bindingLaunch?.initialInput ??
             agentLaunch?.initialInput ??
-            deferredAgentResumeStartupInput ??
-            claudeBackgroundAttach?.startupInput
+            deferredAgentResumeStartupInput
         let willRunAgentInput =
             agentLaunch?.initialInput != nil ||
             (bindingLaunch?.initialInput != nil && resumeBinding?.isAgentHookBinding == true) ||
@@ -510,7 +446,7 @@ extension DockSplitStore {
             hasRestorableAgent: restorableAgent != nil,
             tmuxStartCommand: restoredTmuxStartCommand,
             hasResumeStartupWork: bindingLaunch != nil || agentLaunch != nil ||
-                deferredAgentResumeStartupInput != nil || claudeBackgroundAttach != nil
+                deferredAgentResumeStartupInput != nil
         )
         let restoredScrollback = shouldReplayScrollback ? terminalSnapshot.scrollback : nil
         let replayFileURL = SessionScrollbackReplayStore.replayFileURL(for: restoredScrollback)
@@ -543,9 +479,6 @@ extension DockSplitStore {
             tmuxStartCommand: restoredTmuxStartCommand,
             initialInput: initialInput,
             additionalEnvironment: replayEnvironment,
-            stableSurfaceId: snapshot.stableSurfaceId.flatMap {
-                excludingStableIdentities.contains($0) ? nil : $0
-            },
             focusPlacement: .rightSidebarDock,
             isRemoteTerminal: terminalSnapshot.isRemoteTerminal == true,
             runtimeSpawnPolicy: terminalStartupRestoreCoordinator.runtimeSpawnPolicy(
@@ -565,12 +498,16 @@ extension DockSplitStore {
             panelId: terminal.id,
             internallySeededInput: initialInput
         )
-        terminal.restoreRecovery.restore(from: terminalSnapshot.restoreRecovery)
         if willRunAgentInput {
             // Keep the typed resume selector so the shell-state handler can
             // replay it if the login shell drops the typeahead.
             restoredAgentLifecycle.registerStartupInput(initialInput, panelId: terminal.id)
         }
+        UpdateRelaunchContinuationNudges.shared.registerRestoredPanel(
+            terminal.id,
+            snapshot: terminalSnapshot,
+            resumesAgent: willRunAgentInput
+        )
         if let stableSurfaceId = snapshot.stableSurfaceId,
            !excludingStableIdentities.contains(stableSurfaceId) {
             terminal.adoptStableSurfaceId(stableSurfaceId)
@@ -590,14 +527,11 @@ extension DockSplitStore {
             panel: terminal,
             snapshot: restorableAgent,
             resumeBinding: resumeBinding,
-            // The daemon still owns the session; offering a manual resume
-            // would invite a second writer.
-            manualResumeAvailable: !suppressesResumeForBackgroundSession && (restorableAgent != nil ||
-                (managedResumeBinding ?? resumeBinding)?.isAgentHookBinding == true),
+            manualResumeAvailable: restorableAgent != nil ||
+                (managedResumeBinding ?? resumeBinding)?.isAgentHookBinding == true,
             willRunStartupInput: willRunAgentInput,
             resumeWorkingDirectory: resumeSessionWorkingDirectory,
             agentSessionAlreadyActive: liveSessionOwner != nil ||
-                suppressesResumeForBackgroundSession ||
                 (deferredAgentResumeAdmission
                     ? true
                     : (restoreIndexUnavailable ? false : agentSessionAlreadyActive)),
@@ -613,28 +547,14 @@ extension DockSplitStore {
                 processID: liveSessionOwner.processID
             )
         }
-        if let claudeBackgroundRestore {
-            StartupBreadcrumbLog.append(
-                "dock.session.restore.panel.claudeBackgroundAttach",
-                fields: [
-                    "workspace": workspaceId.uuidString,
-                    "panel": terminal.id.uuidString,
-                    "session": String(claudeBackgroundRestore.registration.sessionID.prefix(8)),
-                    "daemonPid": String(claudeBackgroundRestore.registration.processID),
-                    "attach": claudeBackgroundAttach == nil ? "0" : "1",
-                    "viewer": terminalSnapshot.claudeBackgroundViewer == nil ? "0" : "1"
-                ]
-            )
-        }
         if deferredAgentResumeAdmission {
-            terminal.restoreRecovery.markCheckingPreservingFailure()
+            terminal.restoreRecovery.state = .checking
             deferAgentResumeRestore(
                 panelId: terminal.id,
                 restore: DeferredAgentResumeRestore(
                     stablePanelID: snapshot.id,
                     restorableAgent: restorableAgent,
                     resumeBinding: resumeBinding,
-                    tmuxStartCommand: localTmuxStartCommand,
                     restoresRemoteWorkspaceTerminalSnapshot: false,
                     remoteResumeContext: resumeBinding?.launchFlavor.remoteContext,
                     workingDirectory: workingDirectory,
@@ -779,7 +699,6 @@ extension DockSplitStore {
             title: title,
             hasCustomTitle: snapshot.customTitle != nil,
             icon: panel.displayIcon,
-            iconAsset: panel is ChiefPanel ? ChiefPanel.iconAssetName : nil,
             kind: Self.surfaceKind(for: panel),
             isDirty: panel.isDirty,
             showsNotificationBadge: snapshot.isManuallyUnread,

@@ -168,10 +168,6 @@ struct MarkdownWebRenderer: NSViewRepresentable {
         private var lastFontFamily: String = ""
         private var lastFontSize: Double = MarkdownFontSizeSettings.defaultPointSize
         private var lastMaxContentWidth: Double = MarkdownMaxWidthSettings.defaultCSSPixels
-        /// Added to local image URLs on every render. WebKit caches images by
-        /// URL, so `reloadLocalImages()` bumps it to load files that changed
-        /// on disk, and later renders keep the new URLs.
-        private var localImageRevision = 0
         private var isLoaded = false
         private var isShellLoading = false
         private var webContentProcessRecoveryAttempts = 0
@@ -199,13 +195,6 @@ struct MarkdownWebRenderer: NSViewRepresentable {
             }
         }
         private var imageLoads: [ObjectIdentifier: ImageLoad] = [:]
-        /// Remote images the reader approved in the current shell document.
-        /// The scheme handler fetches only these exact URLs.
-        private var remoteImageApprovals = MarkdownRemoteImageApprovals()
-        /// Base URL of the shell document being loaded, consumed by the first
-        /// main-frame navigation decision after `loadShell`.
-        private var pendingShellBaseURL: URL?
-        private let navigationPolicy = MarkdownViewerNavigationPolicy()
 
 #if DEBUG
         var isShellLoadingForTesting: Bool {
@@ -300,8 +289,6 @@ struct MarkdownWebRenderer: NSViewRepresentable {
             shellWasHealthyWhenDetached = false
             cancelImageLoads()
             requestedLibs.removeAll()
-            remoteImageApprovals.revokeAll()
-            pendingShellBaseURL = nil
         }
 
         func loadShell(theme: MarkdownWebTheme, initialMarkdown: String) {
@@ -311,10 +298,8 @@ struct MarkdownWebRenderer: NSViewRepresentable {
             requestedLibs.removeAll()
             isLoaded = false
             isShellLoading = true
-            remoteImageApprovals.revokeAll()
             let html = MarkdownViewerAssets.shared.shellHTML(isDark: theme.isDark)
             let baseURL = URL(fileURLWithPath: filePath)
-            pendingShellBaseURL = baseURL
 #if DEBUG
             NSLog("MarkdownPanel.loadShell filePath=\(filePath) baseURL=\(baseURL.absoluteString) htmlBytes=\(html.utf8.count)")
 #endif
@@ -358,20 +343,6 @@ struct MarkdownWebRenderer: NSViewRepresentable {
                     loadShell(theme: theme, initialMarkdown: markdown)
                 }
             }
-        }
-
-        /// Points the page's local images at new URLs so WebKit loads them
-        /// again. Refresh needs this when an image changed on disk but the
-        /// Markdown text did not, which `update(markdown:theme:)` ignores.
-        func reloadLocalImages() {
-            localImageRevision += 1
-            // A shell that is still loading picks up the new revision when
-            // `didFinish` renders the document.
-            guard isLoaded, let webView else { return }
-            webView.evaluateJavaScript(
-                "window.__cmuxReloadLocalImages && window.__cmuxReloadLocalImages(\(localImageRevision));",
-                completionHandler: nil
-            )
         }
 
         func renderedHTML(markdown: String? = nil) async -> String? {
@@ -443,7 +414,7 @@ struct MarkdownWebRenderer: NSViewRepresentable {
 #if DEBUG
             NSLog("MarkdownPanel.pushMarkdown bytes=\(markdown.utf8.count)")
 #endif
-            guard let js = Self.renderMarkdownScript(markdown, localImageRevision: localImageRevision) else { return }
+            guard let js = Self.renderMarkdownScript(markdown) else { return }
             webView.evaluateJavaScript(js) { [weak self] _, error in
 #if DEBUG
                 if let error {
@@ -458,7 +429,7 @@ struct MarkdownWebRenderer: NSViewRepresentable {
 
         private func renderMarkdownForExport(_ markdown: String) async -> Bool {
             guard let webView, isLoaded else { return false }
-            guard let js = Self.renderMarkdownScript(markdown, localImageRevision: localImageRevision) else { return false }
+            guard let js = Self.renderMarkdownScript(markdown) else { return false }
             do {
                 _ = try await webView.evaluateJavaScript(js)
                 lastMarkdown = markdown
@@ -472,15 +443,15 @@ struct MarkdownWebRenderer: NSViewRepresentable {
             }
         }
 
-        private static func renderMarkdownScript(_ markdown: String, localImageRevision: Int) -> String? {
+        private static func renderMarkdownScript(_ markdown: String) -> String? {
             // Send the raw markdown through a JSON literal so we don't have
             // to hand-escape backticks/backslashes/quotes for JS.
             guard let data = try? JSONSerialization.data(withJSONObject: [markdown]),
                   let arrayLiteral = String(data: data, encoding: .utf8) else { return nil }
             return """
-            (function(md, localImageRevision) {
+            (function(md) {
               if (window.__cmuxRenderMarkdown) {
-                window.__cmuxRenderMarkdown(md, localImageRevision);
+                window.__cmuxRenderMarkdown(md);
                 return;
               }
               var el = document.getElementById('content') || document.body;
@@ -490,7 +461,7 @@ struct MarkdownWebRenderer: NSViewRepresentable {
                 return div.innerHTML;
               }
               el.innerHTML = '<pre style=\"color:#f85149;white-space:pre-wrap\">Markdown renderer failed to initialize. Showing raw source.\\n\\n' + esc(md) + '</pre>';
-            })(\(arrayLiteral)[0], \(localImageRevision));
+            })(\(arrayLiteral)[0]);
             """
         }
 
@@ -520,13 +491,6 @@ struct MarkdownWebRenderer: NSViewRepresentable {
                     if let resolved = resolvedMarkdownFilePath(rawPath) {
                         openMarkdownFile(resolved)
                     }
-                case "approveRemoteImage":
-                    guard let rawURL = body["url"] as? String else { return }
-                    approveRemoteImage(rawURL)
-                case "openRemoteImage":
-                    guard let rawURL = body["url"] as? String,
-                          let url = MarkdownRemoteImageApprovals.openableRemoteImageURL(rawURL) else { return }
-                    handleExternalLink(url)
                 default:
                     break
                 }
@@ -534,20 +498,6 @@ struct MarkdownWebRenderer: NSViewRepresentable {
         }
 
         private var requestedLibs: Set<String> = []
-
-        /// Records the reader's "Load this image" choice for exactly `rawURL`
-        /// and tells the shell whether it may now request that image.
-        private func approveRemoteImage(_ rawURL: String) {
-            let approved = remoteImageApprovals.approve(rawURL) != nil
-            guard let webView,
-                  let data = try? JSONSerialization.data(withJSONObject: [rawURL]),
-                  let literal = String(data: data, encoding: .utf8) else { return }
-            let callback = approved ? "__cmuxRemoteImageApproved" : "__cmuxRemoteImageRejected"
-            webView.evaluateJavaScript(
-                "window.\(callback) && window.\(callback)(\(literal)[0]);",
-                completionHandler: nil
-            )
-        }
 
         // MARK: WKURLSchemeHandler
 
@@ -620,7 +570,7 @@ struct MarkdownWebRenderer: NSViewRepresentable {
             }
 
             if scheme == MarkdownWebRenderer.remoteImageURLScheme {
-                let remoteURL = remoteImageApprovals.approvedRemoteImageURL(for: requestURL)
+                let remoteURL = MarkdownRemoteImageSecurity().remoteImageURL(from: requestURL)
                 return Task.detached(priority: .userInitiated) {
                     guard let remoteURL,
                           let fetched = await MarkdownRemoteImageFetcher().fetch(remoteURL) else {
@@ -884,38 +834,25 @@ struct MarkdownWebRenderer: NSViewRepresentable {
                 label: "MarkdownWebRenderer.Coordinator.navigationAction"
             ).closure
 
-            // The shell load (loadHTMLString) is the only navigation allowed
-            // without user activation. Activated links route through the cmux
-            // tab/browser machinery; everything else rendered content might
-            // trigger (script navigation, forms, refresh) is cancelled.
-            let url = navigationAction.request.url
-            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
-            var isShellDocumentLoad = false
-            if isMainFrame, let shellBaseURL = pendingShellBaseURL {
-                pendingShellBaseURL = nil
-                isShellDocumentLoad = url.map {
-                    navigationPolicy.isShellDocumentURL($0, shellBaseURL: shellBaseURL)
-                } ?? false
-            }
-            let decision = navigationPolicy.decide(
-                url: url,
-                isUserLinkActivation: navigationAction.navigationType == .linkActivated,
-                isMainFrame: isMainFrame,
-                isInPageFragment: url.map(isInPageFragment) ?? false,
-                isShellDocumentLoad: isShellDocumentLoad
-            )
+            // The first load (loadHTMLString) has navigationType = .other —
+            // allow it. Anything the user clicks (links, anchors, ...) we
+            // route through the cmux tab/browser machinery.
+            if navigationAction.navigationType == .linkActivated,
+               let url = navigationAction.request.url {
 #if DEBUG
-            NSLog("MarkdownPanel.nav type=\(navigationAction.navigationType.rawValue) url=\(url?.absoluteString ?? "nil") decision=\(decision)")
+                NSLog("MarkdownPanel.nav linkActivated url=\(url.absoluteString)")
 #endif
-            switch decision {
-            case .allow:
-                decisionHandler(.allow)
-            case .openExternally(let externalURL):
-                handleExternalLink(externalURL)
+                if isInPageFragment(url) {
+                    // Same-document fragment navigation (heading anchors)
+                    // scrolls the panel — keep it native.
+                    decisionHandler(.allow)
+                    return
+                }
+                handleExternalLink(url)
                 decisionHandler(.cancel)
-            case .cancel:
-                decisionHandler(.cancel)
+                return
             }
+            decisionHandler(.allow)
         }
 
         func webView(
@@ -924,15 +861,8 @@ struct MarkdownWebRenderer: NSViewRepresentable {
             for navigationAction: WKNavigationAction,
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
-            // target=_blank links from inside the rendered markdown. Script
-            // `window.open` calls are not user link activations and are dropped.
-            if case .openExternally(let url) = navigationPolicy.decide(
-                url: navigationAction.request.url,
-                isUserLinkActivation: navigationAction.navigationType == .linkActivated,
-                isMainFrame: true,
-                isInPageFragment: false,
-                isShellDocumentLoad: false
-            ) {
+            // target=_blank / window.open from inside the rendered markdown.
+            if let url = navigationAction.request.url {
                 handleExternalLink(url)
             }
             return nil
@@ -943,9 +873,8 @@ struct MarkdownWebRenderer: NSViewRepresentable {
         /// Route a clicked link to a brand-new cmux browser tab in the same
         /// pane as this markdown panel — mirroring how Browser panels open
         /// child links via `openLinkInNewTab`. Falls back to the system
-        /// browser when the in-app browser is disabled, the browser link
-        /// settings send the URL out, or the panel can't be located in any
-        /// workspace.
+        /// browser only when the in-app browser is disabled or the panel
+        /// can't be located in any workspace.
         private func handleExternalLink(_ url: URL) {
 #if DEBUG
             NSLog("MarkdownPanel.handleExternalLink url=\(url.absoluteString)")
@@ -967,9 +896,7 @@ struct MarkdownWebRenderer: NSViewRepresentable {
                 return
             }
 
-            // The browser link settings (external-open rules, embedded-browser
-            // host list) apply here exactly as they do to terminal links.
-            guard BrowserExternalNavigationHandler().markdownLinkDestination(for: url) == .embeddedBrowser else {
+            guard BrowserAvailabilitySettings.isEnabled() else {
                 NSWorkspace.shared.open(url)
                 return
             }

@@ -1,4 +1,8 @@
-import { hostedSubrouterBaseURL } from "./constants";
+import { env } from "../../app/env";
+import {
+  defaultHostedSubrouterURL,
+  hostedSubrouterBaseURL,
+} from "./constants";
 import type {
   SubrouterAccount,
   SubrouterAccountInput,
@@ -66,38 +70,20 @@ export function createHostedSubrouterClient(options: {
   readonly tenantDeleteToken?: string;
   readonly fetch?: typeof fetch;
 } = {}): HostedSubrouterClient {
+  const baseUrl = hostedSubrouterBaseURL(
+    options.baseUrl ?? env.SUBROUTER_HOSTED_URL ?? defaultHostedSubrouterURL(),
+  );
+  const fetchImpl = options.fetch ?? fetch;
   // Read lazily from process.env, not the validated `env` object: t3-env
   // freezes values at first import, but tenant-control configuration must be
-  // observable per client construction (env.ts still validates the token on
+  // observable per client construction (env.ts still validates presence on
   // Vercel non-preview deployments).
-  //
-  // There is no default service URL. The hosted deployments behind the old
-  // defaults (sr.cmux.com and staging.sr.cmux.com) were retired, so a
-  // deployment without SUBROUTER_HOSTED_URL reports the hosted service as not
-  // configured and makes no outbound request.
-  const configuredBaseUrl = (
-    options.baseUrl ?? process.env.SUBROUTER_HOSTED_URL ?? ""
-  ).trim();
-  const baseUrl = configuredBaseUrl
-    ? hostedSubrouterBaseURL(configuredBaseUrl)
-    : null;
-  const fetchImpl = options.fetch ?? fetch;
   const tenantDeleteToken = (
     options.tenantDeleteToken ??
     process.env.SUBROUTER_STACK_TENANT_DELETE_TOKEN ??
     ""
   ).trim();
-  const requireBaseUrl = (): string => {
-    if (baseUrl === null) {
-      throw new HostedSubrouterError(
-        "hosted Subrouter is not configured",
-        503,
-      );
-    }
-    return baseUrl;
-  };
   const assertTenantControlConfigured = (): void => {
-    requireBaseUrl();
     if (!tenantDeleteToken) {
       throw new HostedSubrouterError(
         "hosted Subrouter tenant control is not configured",
@@ -113,7 +99,7 @@ export function createHostedSubrouterClient(options: {
   ): Promise<unknown> => {
     const headers = new Headers(init.headers);
     headers.set("authorization", `Bearer ${tenantKey}`);
-    return requestJson(fetchImpl, `${requireBaseUrl()}${path}`, { ...init, headers });
+    return requestJson(fetchImpl, `${baseUrl}${path}`, { ...init, headers });
   };
   const tenantRequestResponse = (
     tenantKey: string,
@@ -122,7 +108,7 @@ export function createHostedSubrouterClient(options: {
   ): Promise<Response> => {
     const headers = new Headers(init.headers);
     headers.set("authorization", `Bearer ${tenantKey}`);
-    return requestResponse(fetchImpl, `${requireBaseUrl()}${path}`, { ...init, headers });
+    return requestResponse(fetchImpl, `${baseUrl}${path}`, { ...init, headers });
   };
   const tenantRequestWithoutResponse = async (
     tenantKey: string,
@@ -155,7 +141,7 @@ export function createHostedSubrouterClient(options: {
   };
 
   return {
-    tenantControlConfigured: baseUrl !== null && tenantDeleteToken.length > 0,
+    tenantControlConfigured: tenantDeleteToken.length > 0,
     assertTenantDeletionConfigured: assertTenantControlConfigured,
     exchangeTeam: async (accessToken, team) => {
       assertTenantControlConfigured();
@@ -169,7 +155,7 @@ export function createHostedSubrouterClient(options: {
       }
       const response = await requestJson(
         fetchImpl,
-        `${requireBaseUrl()}/_subrouter/auth/stack`,
+        `${baseUrl}/_subrouter/auth/stack`,
         {
           method: "POST",
           headers: {
@@ -204,7 +190,7 @@ export function createHostedSubrouterClient(options: {
       assertTenantControlConfigured();
       const upstreamResponse = await requestResponse(
         fetchImpl,
-        `${requireBaseUrl()}/_subrouter/auth/stack/tenant`,
+        `${baseUrl}/_subrouter/auth/stack/tenant`,
         {
           method: "DELETE",
           headers: {

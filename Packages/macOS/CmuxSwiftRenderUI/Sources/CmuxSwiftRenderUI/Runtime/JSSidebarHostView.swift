@@ -113,12 +113,7 @@ final class JSSidebarEngine {
                window.firstResponder is NSTextView {
                 window.makeFirstResponder(nil)
             }
-            // A click may focus a text field its handler creates (a rename
-            // editor), but only if focus stays put; see SceneAutofocusGate.
-            guard let self, let runtime = self.runtime else { return }
-            runtime.store.autofocusGate.deliver(event) {
-                runtime.dispatchEvent(nodeId: nodeId, event: event, payload: payload)
-            }
+            self?.runtime?.dispatchEvent(nodeId: nodeId, event: event, payload: payload)
         }
     }
 

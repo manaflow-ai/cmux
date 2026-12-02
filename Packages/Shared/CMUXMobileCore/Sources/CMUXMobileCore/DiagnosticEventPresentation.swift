@@ -1452,7 +1452,7 @@ public struct DiagnosticEventPresentation: Sendable {
 
     private func localized(
         _ key: StaticString,
-        defaultValue: DiagnosticLocalization.DefaultValue
+        defaultValue: String.LocalizationValue
     ) -> String {
         localization.string(key, defaultValue: defaultValue)
     }

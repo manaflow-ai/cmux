@@ -44,8 +44,7 @@ final class RecordingReverseRelayLauncher:
         launchContinuation.yield(RecordedReverseRelayLaunch(
             arguments: arguments,
             localRelayPort: localRelayPort,
-            startupMarker: startupMarker,
-            environment: environment
+            startupMarker: startupMarker
         ))
         lock.withLock {
             _launchCount += 1

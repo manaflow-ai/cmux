@@ -149,8 +149,7 @@ extension ControlNotificationContext {
         title: String,
         subtitle: String,
         body: String,
-        replyShapeWire: String?,
-        effects: ControlNotificationEffectsPatch?
+        replyShapeWire: String?
     ) -> ControlNotificationCreateResolution { .tabManagerUnavailable }
 
     func controlNotificationCreateForSurface(
@@ -159,8 +158,7 @@ extension ControlNotificationContext {
         title: String,
         subtitle: String,
         body: String,
-        replyShapeWire: String?,
-        effects: ControlNotificationEffectsPatch?
+        replyShapeWire: String?
     ) -> ControlNotificationTargetedDeliveryResolution { .tabManagerUnavailable }
 
     func controlNotificationCreateForTarget(
@@ -170,8 +168,7 @@ extension ControlNotificationContext {
         title: String,
         subtitle: String,
         body: String,
-        replyShapeWire: String?,
-        effects: ControlNotificationEffectsPatch?
+        replyShapeWire: String?
     ) -> ControlNotificationTargetedDeliveryResolution { .tabManagerUnavailable }
 
     func controlNotificationList() -> [ControlNotificationSnapshot] { [] }
@@ -260,7 +257,7 @@ extension ControlWorkspaceGroupContext {
     func controlDeleteWorkspaceGroup(routing: ControlRoutingSelectors, groupID: UUID) -> Int? { nil }
     func controlRenameWorkspaceGroup(routing: ControlRoutingSelectors, groupID: UUID, name: String) -> Bool? { nil }
     func controlSetWorkspaceGroupCollapsed(routing: ControlRoutingSelectors, groupID: UUID, isCollapsed: Bool) -> Bool? { nil }
-    func controlSetWorkspaceGroupPinned(routing: ControlRoutingSelectors, groupID: UUID, isPinned: Bool) -> ControlWorkspaceGroupPinResolution { .tabManagerUnavailable }
+    func controlSetWorkspaceGroupPinned(routing: ControlRoutingSelectors, groupID: UUID, isPinned: Bool) -> Bool? { nil }
 
     func controlAddWorkspaceToGroup(routing: ControlRoutingSelectors, groupID: UUID, workspaceID: UUID, placement: WorkspaceGroupNewPlacement?, referenceWorkspaceID: UUID?) -> ControlWorkspaceGroupAddResolution { .tabManagerUnavailable }
 

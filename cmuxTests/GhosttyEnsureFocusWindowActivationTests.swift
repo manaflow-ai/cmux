@@ -31,8 +31,7 @@ struct GhosttyEnsureFocusWindowActivationTests {
                 targetTabManager: activeManager,
                 keyWindow: targetWindow,
                 mainWindow: targetWindow,
-                targetWindow: targetWindow,
-                applicationIsActive: true
+                targetWindow: targetWindow
             )
         )
         #expect(!shouldAllowEnsureFocusWindowActivation(
@@ -40,23 +39,7 @@ struct GhosttyEnsureFocusWindowActivationTests {
             targetTabManager: otherManager,
             keyWindow: otherWindow,
             mainWindow: otherWindow,
-            targetWindow: targetWindow,
-            applicationIsActive: true
-        ))
-    }
-
-    @Test
-    func blocksDeferredActivationWhenApplicationIsInactive() {
-        let manager = TabManager()
-        let targetWindow = NSWindow()
-
-        #expect(!shouldAllowEnsureFocusWindowActivation(
-            activeTabManager: manager,
-            targetTabManager: manager,
-            keyWindow: targetWindow,
-            mainWindow: targetWindow,
-            targetWindow: targetWindow,
-            applicationIsActive: false
+            targetWindow: targetWindow
         ))
     }
 
@@ -71,8 +54,7 @@ struct GhosttyEnsureFocusWindowActivationTests {
                 targetTabManager: targetManager,
                 keyWindow: nil,
                 mainWindow: nil,
-                targetWindow: targetWindow,
-                applicationIsActive: true
+                targetWindow: targetWindow
             )
         )
         #expect(!shouldAllowEnsureFocusWindowActivation(
@@ -80,16 +62,14 @@ struct GhosttyEnsureFocusWindowActivationTests {
             targetTabManager: targetManager,
             keyWindow: NSWindow(),
             mainWindow: nil,
-            targetWindow: targetWindow,
-            applicationIsActive: true
+            targetWindow: targetWindow
         ))
         #expect(!shouldAllowEnsureFocusWindowActivation(
             activeTabManager: nil,
             targetTabManager: targetManager,
             keyWindow: nil,
             mainWindow: NSWindow(),
-            targetWindow: targetWindow,
-            applicationIsActive: true
+            targetWindow: targetWindow
         ))
     }
 

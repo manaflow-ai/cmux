@@ -1,5 +1,3 @@
-import CmuxCloudResizeCore
-import CMUXMobileCore
 import Foundation
 
 /// The active plan: its machine ceiling, tier and free-access window.
@@ -10,8 +8,7 @@ public struct MachinePlanSnapshot: Equatable, Sendable {
         planId: String,
         freeAccessWindowDays: Int = 0,
         freeAccessExpiresAt: Date? = nil,
-        freeAccessBanner: FreeAccessBanner = .none,
-        resourcePool: CloudVMResourcePool? = nil
+        freeAccessBanner: FreeAccessBanner = .none
     ) {
         self.activeCount = activeCount
         self.maxActiveVms = maxActiveVms
@@ -19,7 +16,6 @@ public struct MachinePlanSnapshot: Equatable, Sendable {
         self.freeAccessWindowDays = freeAccessWindowDays
         self.freeAccessExpiresAt = freeAccessExpiresAt
         self.freeAccessBanner = freeAccessBanner
-        self.resourcePool = resourcePool
     }
 
     public let activeCount: Int
@@ -31,13 +27,10 @@ public struct MachinePlanSnapshot: Equatable, Sendable {
     /// Earliest free-access expiry across the fleet (server value when present).
     public var freeAccessExpiresAt: Date? = nil
     public var freeAccessBanner: FreeAccessBanner = .none
-    /// The vCPU and memory pool every active machine shares; nil for plans
-    /// without a pool (Go, free) and control planes that predate it.
-    public var resourcePool: CloudVMResourcePool? = nil
 
     /// The count the Cloud Machines header shows, and whether it is at the ceiling.
     public var usage: CloudMachinesUsage {
-        CloudMachinesUsage(activeCount: activeCount, maxActiveVms: maxActiveVms, isPaidPlan: isPaidPlan, resourcePool: resourcePool)
+        CloudMachinesUsage(activeCount: activeCount, maxActiveVms: maxActiveVms, isPaidPlan: isPaidPlan)
     }
     /// An uncapped plan is never at the limit.
     public var isAtLimit: Bool { usage.isAtLimit }
@@ -45,21 +38,6 @@ public struct MachinePlanSnapshot: Equatable, Sendable {
     /// ids fail closed here too, so a stale metadata value cannot hide the
     /// upgrade affordance after the server returns `vm_requires_pro`.
     public var isPaidPlan: Bool { Self.isPaidPlanID(planId) }
-
-    /// Whether a plan with more machines exists to upgrade to. Every tier
-    /// from Pro up (Pro, Team, Founders, Max) sells the same machine count, so
-    /// only Free, Go and an unknown id can move up.
-    public var hasHigherPlan: Bool {
-        guard let tier = CmuxPlanTier(planID: planId) else { return true }
-        return !tier.includesPro
-    }
-
-    /// Whether Max is a larger plan for shared vCPU and memory capacity.
-    /// Team and Founders have the same active-machine tier as Max but can still
-    /// upgrade their shared pool to Max capacity.
-    public var hasHigherResourcePoolPlan: Bool {
-        planId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "max"
-    }
 
     public static func isPaidPlanID(_ planId: String) -> Bool {
         switch planId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {

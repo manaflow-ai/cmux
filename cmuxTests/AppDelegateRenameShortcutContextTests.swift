@@ -333,7 +333,7 @@ struct AppDelegateRenameShortcutContextTests {
 #endif
 
             #expect(workspace.focusedPanelId == browserPanelId)
-            #expect(browserPanel.reactGrabPasteback.armedReturnPanelId == terminalPanelId)
+            #expect(browserPanel.pendingReactGrabReturnTargetPanelId == terminalPanelId)
         }
     }
 

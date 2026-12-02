@@ -55,9 +55,7 @@ export const teamDetailSchema = z.object({
     planId: z.string().nullable(),
     seats: z.number().nullable(),
     memberCount: z.number(),
-    memberLimit: z.number().nullable(),
     hasActiveSubscription: z.boolean(),
-    enterpriseLabel: z.string().nullable(),
   }),
 }) satisfies z.ZodType<TeamDetail>;
 

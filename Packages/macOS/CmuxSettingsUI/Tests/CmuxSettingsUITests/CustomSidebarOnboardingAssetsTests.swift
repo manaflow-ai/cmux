@@ -12,7 +12,7 @@ struct CustomSidebarOnboardingAssetsTests {
         #expect(template.source.contains("ForEach(workspaces)"))
     }
 
-    @Test(arguments: ["agents-board", "btop-agents", "panel-sessions", "panel-subagents", "panel-todo", "workspaces"])
+    @Test(arguments: ["focus", "activity"])
     func loadsBundledExample(id: String) throws {
         let template = try #require(CustomSidebarOnboardingAssets().exampleTemplate(id: id))
 

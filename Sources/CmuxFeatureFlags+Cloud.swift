@@ -1,9 +1,10 @@
 import Foundation
 
 extension CmuxFeatureFlags {
-    // Legacy compatibility definition for tagged debug tooling and migration
-    // of persisted overrides. It is intentionally excluded from `allFlags`,
-    // so production Cloud availability never reads or delivers this key.
+    // FLAG(key: cloud-machines-enabled-release, owner: austinwang,
+    //      reviewBy: 2026-10-01, defaultWhenUnavailable: cloudMachinesDefault)
+    // Remote kill switch for the macOS Cloud integration. DEBUG keeps the fallback
+    // enabled for dogfood; release keeps Cloud unavailable until rollout.
     nonisolated static let cloudMachinesFlag = CmuxFeatureFlagDefinition(
         key: "cloud-machines-enabled-release",
         title: String(localized: "featureFlags.cloudMachines.title", defaultValue: "Cloud Machines"),

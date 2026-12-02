@@ -34,15 +34,6 @@ extension TerminalController {
         )
     }
 
-    /// Surface types a Dock create accepts: terminal and browser, plus Chief
-    /// while Chief is on.
-    static func dockAcceptsSurfaceType(
-        _ panelType: PanelType,
-        chiefEnabled: Bool = ChiefSettings.isEnabled
-    ) -> Bool {
-        panelType == .terminal || panelType == .browser || (panelType == .chief && chiefEnabled)
-    }
-
     func validateDockCreateRouting<Resolution>(
         routing: ControlRoutingSelectors,
         tabManager: TabManager,
@@ -51,8 +42,7 @@ extension TerminalController {
         workspaceNotFound: Resolution,
         conflictingSelectors: (String) -> Resolution
     ) -> Resolution? {
-        // Refused here, before any Dock reveal, while Chief is off.
-        guard Self.dockAcceptsSurfaceType(panelType) else {
+        guard panelType == .terminal || panelType == .browser else {
             return unsupportedType(panelType.rawValue, dockUnsupportedSurfaceTypeMessage())
         }
         guard let dockOwnerId = windowDockOwnerIdForCreateRouting(routing, tabManager: tabManager) else {
@@ -88,14 +78,7 @@ extension TerminalController {
     }
 
     func dockUnsupportedSurfaceTypeMessage() -> String {
-        // Name Chief only while it's on.
-        guard ChiefSettings.isEnabled else {
-            return String(
-                localized: "dock.error.unsupportedSurfaceType.terminalBrowser",
-                defaultValue: "Dock placement supports terminal and browser surfaces"
-            )
-        }
-        return String(localized: "dock.error.unsupportedSurfaceType", defaultValue: "Dock placement supports terminal, browser, and Chief surfaces")
+        String(localized: "dock.error.unsupportedSurfaceType", defaultValue: "Dock placement supports only terminal and browser surfaces")
     }
 
     func dockUnavailableMessage() -> String {
@@ -117,7 +100,6 @@ extension TerminalController {
         tabManager: TabManager,
         panelType: PanelType,
         url: URL?,
-        preferredProfileID: UUID? = nil,
         inputs: ControlSurfaceCreateInputs
     ) -> ControlSurfaceCreateResolution {
         if let invalid = validateDockSurfaceCreateRouting(routing: routing, tabManager: tabManager, panelType: panelType) {
@@ -133,7 +115,7 @@ extension TerminalController {
             return .paneNotFound
         }
         let focus = v2FocusAllowed(requested: inputs.requestedFocus)
-        let kind: DockSurfaceKind = panelType == .browser ? .browser : (panelType == .chief ? .chief : .terminal)
+        let kind: DockSurfaceKind = (panelType == .browser) ? .browser : .terminal
         if focus {
             // Creation is authoritative; revealing its secondary focus request
             // is best-effort when the Dock host is still mounting.
@@ -149,9 +131,7 @@ extension TerminalController {
             tmuxStartCommand: kind == .terminal ? inputs.tmuxStartCommand : nil,
             initialInput: kind == .terminal ? inputs.initialInput : nil,
             focus: false,
-            preferredProfileID: kind == .browser ? preferredProfileID : nil,
-            preloadInitialNavigationInBackground: kind == .browser,
-            conversationID: nil
+            preloadInitialNavigationInBackground: kind == .browser
         )
         guard let newPanelId else {
             return .createFailed
@@ -389,9 +369,6 @@ extension TerminalController {
         }
         guard windowDock.containsPanel(surfaceId) else {
             return .closeFailed(surfaceId)
-        }
-        if let message = browserReplTabRefusalMessage(surfaceId) {
-            return .denied(surfaceId, message: message)
         }
         if !force,
            let panel = windowDock.panel(for: TabID(uuid: surfaceId)),

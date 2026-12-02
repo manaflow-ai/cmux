@@ -112,8 +112,7 @@ private struct CloudTreeStyleGalleryColumn: View {
                     catalog: { SurfaceCatalog.shared },
                     selectedWorkspaceID: { AppDelegate.shared?.tabManager?.selectedTabId },
                     selectLocalWorkspace: { workspaceID in
-                        guard let app = AppDelegate.shared else { return }
-                        app.selectCloudTreeLocalWorkspace(workspaceID, from: app.tabManager)
+                        AppDelegate.shared?.tabManager?.selectedTabId = workspaceID
                     },
                     onWillMutate: { _ in },
                     onDidMutate: {},

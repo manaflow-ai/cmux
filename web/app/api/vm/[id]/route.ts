@@ -21,10 +21,6 @@ import { publicationErrorResponse } from "../publications/routeShared";
 import { vmModelPlaneRevoker } from "../../../../services/vms/modelPlaneGateway";
 
 
-// Mirrors VM_ROUTE_DEADLINES (services/vms/routeDeadline.ts): work past the
-// route's answer deadline continues through after() until this limit.
-export const maxDuration = 300;
-
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -47,7 +43,7 @@ export async function GET(
         // A status read is how a gone machine is usually noticed first, and the
         // row it retires is one no destroy or cron pass can revisit.
         modelPlane: vmModelPlaneRevoker(),
-      }), { request, readDeadline: { operation: "getVm" } });
+      }), { request });
       if (!run.ok) return run.response;
       const vm = run.value;
       // The same machine shape `GET /api/vm` lists: `kind` is what the client
@@ -73,13 +69,6 @@ export async function GET(
           caller: user,
         })),
         address: { ipv4: vm.addressIpv4 ?? null, ipv6: vm.addressIpv6 ?? null },
-        agentUpdates: vm.agentUpdates,
-        idlePauseMinutes: vm.idlePauseMinutes,
-        idlePause: vm.idlePause,
-        pauseReason: vm.pauseReason,
-        // Contract recorded when the provider attached cmux-tui. This is
-        // rollout metadata, not a live daemon probe.
-        cmuxTuiContract: vm.cmuxTuiContract,
       });
     },
   );
@@ -119,7 +108,7 @@ export async function PATCH(
         teamIds: user.teamIds,
         providerVmId: id,
         displayName,
-      }), { request, deadline: { operation: "rename" } });
+      }), { request });
       if (!run.ok) return run.response;
       const vm = run.value;
       return jsonResponse({
@@ -164,7 +153,7 @@ export async function DELETE(
         teamIds: user.teamIds,
         providerVmId: id,
         modelPlane: vmModelPlaneRevoker(),
-      }), { request, deadline: { operation: "destroy" } });
+      }), { request });
       if (!run.ok) return run.response;
       return jsonResponse({ ok: true });
     },

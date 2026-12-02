@@ -12,23 +12,20 @@ struct CloudTreeDevicesEmptyView: View {
     @Environment(\.cmuxGlobalFontMagnificationPercent) private var magnification
     @State private var hoveredAction: String?
 
-    /// The actual status and action heights, plus the 2 pt inset above and below.
+    /// One row height per inline row, plus the 2 pt inset above and below.
     static func rowHeight(for section: CloudTreeDevicesSection, style: CloudTreeStyle) -> CGFloat {
-        let emptyRowCount = section.count == 0 ? 1 : 0
-        let actionRowCount = section.inlineRowCount - emptyRowCount
-        return CGFloat(actionRowCount) * style.rowHeight
-            + CGFloat(emptyRowCount) * style.emptyStateRowHeight + 4
+        CGFloat(section.inlineRowCount) * style.rowHeight + 4
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if section.count == 0 {
-                Text(String(localized: "cloudTree.devices.empty", defaultValue: "No devices yet"))
+                Text(String(localized: "devices.empty.title", defaultValue: "No other Macs yet"))
                     .cmuxFont(size: style.detailSize, design: style.fontDesign)
                     .foregroundStyle(.secondary)
                     .padding(.leading, scaled(textInset))
                     .padding(.trailing, scaled(style.rowGrid.trailingPadding))
-                    .frame(height: scaled(style.emptyStateRowHeight))
+                    .frame(height: scaled(style.rowHeight))
             }
             actionRow(
                 section.discoveryControl,
@@ -63,11 +60,8 @@ struct CloudTreeDevicesEmptyView: View {
                 title: control.title, titleDimmed: !hovered
             ) {
                 if control.isOn {
-                    CmuxSystemSymbolImage(
-                        magnified: "checkmark",
-                        pointSize: style.detailSize,
-                        tint: Color(nsColor: .labelColor)
-                    )
+                    Image(systemName: "checkmark")
+                        .cmuxFont(size: style.detailSize, design: style.fontDesign)
                         .accessibilityHidden(true)
                 }
             }

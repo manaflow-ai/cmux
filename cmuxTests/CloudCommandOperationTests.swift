@@ -30,7 +30,7 @@ import Testing
             do {
                 _ = try await command.value
                 Issue.record("a command deadline must fail the operation")
-            } catch CloudMachineLink.LinkError.requestTimedOut {}
+            } catch CloudMachineLink.LinkError.timedOut {}
         }
         let failed = try #require(recorder.operations.first)
         #expect(!failed.isRunning)
@@ -38,7 +38,7 @@ import Testing
         #expect(failed.failure == .timeout)
         #expect(failed.steps.first?.failure == .timeout)
         #expect(failed.isVisibleInMachinesPanel)
-        #expect(CloudTuiDaemonAnswer(error: CloudMachineLink.LinkError.requestTimedOut).isRetryable)
+        #expect(CloudTuiDaemonAnswer(error: CloudMachineLink.LinkError.timedOut).isRetryable)
 
         let success = recorder.begin(.workspace)
         await recorder.finish(success)

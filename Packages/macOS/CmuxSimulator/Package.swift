@@ -48,11 +48,7 @@ let package = Package(
         ),
         .target(
             name: "CmuxSimulatorUI",
-            dependencies: [
-                "CmuxSimulator",
-                "CmuxSimulatorSystem",
-                .product(name: "CmuxFoundation", package: "CmuxFoundation"),
-            ],
+            dependencies: ["CmuxSimulator", "CmuxSimulatorSystem"],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
             ],

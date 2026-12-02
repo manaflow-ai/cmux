@@ -77,8 +77,7 @@ export type AuditedDocsPageKey =
   | "cloudTroubleshooting"
   | "coderouterOverview"
   | "coderouterAgents"
-  | "coderouterCli"
-  | "cloudSecurity";
+  | "coderouterCli";
 
 const conciseTitleLocales = new Set(["ja", "zh-CN", "zh-TW", "ko"]);
 

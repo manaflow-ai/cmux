@@ -30,22 +30,11 @@ public struct MobileBrowserDialogQueue: Equatable, Sendable {
         return dialogs.remove(at: index)
     }
 
-    /// Claims matching dialogs in one pass before any completion can run.
-    /// - Parameter predicate: Selects dialogs to claim; defaults to all dialogs.
+    /// Claims every unresolved dialog during panel teardown.
     /// - Returns: Dialogs claimed in presentation order.
-    public mutating func claimAll(
-        where predicate: (MobileBrowserDialogEvent) -> Bool = { _ in true }
-    ) -> [MobileBrowserDialogEvent] {
-        var claimed: [MobileBrowserDialogEvent] = []
-        var remaining: [MobileBrowserDialogEvent] = []
-        for dialog in dialogs {
-            if predicate(dialog) {
-                claimed.append(dialog)
-            } else {
-                remaining.append(dialog)
-            }
-        }
-        dialogs = remaining
+    public mutating func claimAll() -> [MobileBrowserDialogEvent] {
+        let claimed = dialogs
+        dialogs.removeAll()
         return claimed
     }
 }

@@ -10,12 +10,10 @@
 // wrapper records the route in ClickHouse. PostHog receives only operational
 // exceptions:
 //
-// - `$exception` (Error Tracking) for operator and upstream faults,
-//   fingerprinted by outcome, stage and provider and labeled
-//   `operation: coderouter.<surface>`, `error` level when the fault is ours
-//   (RDS, config, crash), `warning` when an upstream provider caused it. A
-//   caller or tenant fault (no account added, every account cooling down) is
-//   the customer's own state: it is answered and kept in ClickHouse only.
+// - `$exception` (Error Tracking) for every failure that is not the caller's
+//   fault, fingerprinted by outcome, stage and provider, `error` level when the
+//   fault is ours (RDS, config, crash), `warning` when an upstream provider or
+//   the tenant's account state caused it.
 //
 // The ledger request id (`x-coderouter-request-id` on every response) is the
 // ClickHouse `request_id`, so one id joins the customer's report, the
@@ -87,7 +85,6 @@ export type CoderouterSurface =
   | "vm_usage"
   | "vm_reflection"
   | "vm_reflection_name"
-  | "vm_reflection_kind"
   | "analytics"
   | "health";
 
@@ -237,20 +234,6 @@ export function recordCoderouterIdentity(
   }
 }
 
-/**
- * Puts the refusal reason on the active route span, so a flood of 401s can be
- * split by cause in Axiom (`cmux.coderouter.auth_failure_detail`).
- */
-export function recordCoderouterAuthFailure(reason: string, detail: string | undefined, keyId?: string): void {
-  const span = trace.getActiveSpan();
-  if (!span) return;
-  setSpanAttributes(span, {
-    "cmux.coderouter.auth_failure": reason,
-    "cmux.coderouter.auth_failure_detail": detail,
-    "cmux.coderouter.auth_key_id": keyId,
-  });
-}
-
 /** Marks the start of credential authentication on the active request. */
 export function recordCoderouterAuthStarted(): void {
   const context = storage.getStore();
@@ -359,7 +342,7 @@ export function traceEvents(
     ? derivedOutcome(context, input)
     : context.outcome;
   const fault = classifyCoderouterFault(outcome);
-  const shouldEmitException = isExceptionFault(fault);
+  const shouldEmitException = fault !== "none" && fault !== "caller";
   const attribution = coderouterAttribution(context);
   const teamId = attribution.teamId;
   const userId = attribution.stackUserId;
@@ -377,11 +360,6 @@ export function traceEvents(
   appendCoderouterSpanEvents(events, context, userId, teamId);
   if (shouldEmitException) appendCoderouterExceptionEvent(events, context, input, outcome, fault, userId, teamId, common);
   return events;
-}
-
-/** Faults that file a PostHog Error Tracking issue: ours and our providers'. */
-function isExceptionFault(fault: CoderouterFault): boolean {
-  return fault === "operator" || fault === "upstream";
 }
 
 function coderouterCommonProperties(
@@ -518,7 +496,6 @@ function appendCoderouterExceptionEvent(
     properties: {
       ...common,
       ...(cause ? safeCauseProperties(cause) : {}),
-      operation: `coderouter.${context.surface}`,
       coderouter_route: context.route,
       $ai_trace_id: context.requestId,
     },

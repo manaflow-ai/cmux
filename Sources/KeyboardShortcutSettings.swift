@@ -42,29 +42,8 @@ enum KeyboardShortcutSettings {
 
     static var settingsVisibleActions: [Action] {
         orderedSettingsVisibleActions(
-            from: publicShortcutActions.filter { $0 != .showHideAllWindows && isOffered($0) }
+            from: publicShortcutActions.filter { $0 != .showHideAllWindows }
         )
-    }
-
-    /// False for an action whose feature the build doesn't offer now: Open
-    /// Chief while Chief's release flag is off. Such an action is hidden from
-    /// settings and never reported as a conflict.
-    static func isOffered(_ action: Action, isChiefAvailable: Bool = ChiefSettings.isAvailable) -> Bool {
-        action != .openChief || isChiefAvailable
-    }
-
-    /// Tells the Settings package which shortcuts the build doesn't offer.
-    /// Runs before the Settings search index is built, so its text leaves
-    /// them out too.
-    static func installSettingsAvailabilityProvider() {
-        ShortcutAction.setHostUnavailableActionsProvider {
-            unavailableSettingsActions(isChiefAvailable: ChiefSettings.isAvailable)
-        }
-    }
-
-    /// The Settings package's view of ``isOffered(_:isChiefAvailable:)``.
-    static func unavailableSettingsActions(isChiefAvailable: Bool) -> Set<ShortcutAction> {
-        isChiefAvailable ? [] : [.openChief]
     }
 
     private static func orderedSettingsVisibleActions(from actions: [Action]) -> [Action] {
@@ -113,10 +92,7 @@ enum KeyboardShortcutSettings {
         case quit
         // Titlebar / primary UI
         case toggleSidebar
-        case focusSidebar
-        case showWindowHints
         case newTab
-        case newLocalWorkspace
         case newBrowserWorkspace
         case newCloudWorkspace
         case newCloudMachine
@@ -125,14 +101,11 @@ enum KeyboardShortcutSettings {
         case reopenPreviousSession
         case goToWorkspace
         case commandPalette
-        case agentInbox
-        case openChief
         case commandPaletteNext
         case commandPalettePrevious
         case sendFeedback
         case showNotifications
         case jumpToUnread
-        case jumpToLastPrompt
         case toggleUnread
         case markOldestUnreadAndJumpNext
         case markAllNotificationsRead
@@ -161,8 +134,6 @@ enum KeyboardShortcutSettings {
         case focusHistoryBack
         case focusHistoryForward
         case focusHistoryLast
-        case focusHistoryLastSurface
-        case focusHistoryLastWorkspace
         case selectWorkspaceByNumber
         case renameTab
         case renameWorkspace
@@ -191,8 +162,9 @@ enum KeyboardShortcutSettings {
         case focusUp
         case focusDown
         case focusPreviousPane
-        case focusNextPane, focusPaneByNumber
-        case splitRight, splitDown, toggleSplitZoom, newPaneAutoLayout
+        case focusNextPane
+        case splitRight
+        case splitDown, toggleSplitZoom, newPaneAutoLayout
         case increaseWorkspaceTerminalFontSize
         case decreaseWorkspaceTerminalFontSize
         case resetWorkspaceTerminalFontSize
@@ -275,10 +247,7 @@ enum KeyboardShortcutSettings {
             case .toggleFullScreen: return String(localized: "command.toggleFullScreen.title", defaultValue: "Toggle Full Screen")
             case .quit: return String(localized: "menu.quitCmux", defaultValue: "Quit cmux")
             case .toggleSidebar: return String(localized: "shortcut.toggleLeftSidebar.label", defaultValue: "Toggle Left Sidebar")
-            case .focusSidebar: return String(localized: "shortcut.focusSidebar.label", defaultValue: "Focus Sidebar")
-            case .showWindowHints: return String(localized: "shortcut.showWindowHints.label", defaultValue: "Click by Hint")
             case .newTab: return String(localized: "shortcut.newWorkspace.label", defaultValue: "New Workspace")
-            case .newLocalWorkspace: return String(localized: "shortcut.newLocalWorkspace.label", defaultValue: "New Local Workspace")
             case .newBrowserWorkspace: return String(localized: "shortcut.newBrowserWorkspace.label", defaultValue: "New Browser Workspace")
             case .newCloudWorkspace: return String(localized: "shortcut.newCloudWorkspace.label", defaultValue: "New Cloud Workspace")
             case .newCloudMachine: return String(localized: "shortcut.newCloudMachine.label", defaultValue: "New Cloud Machine")
@@ -287,14 +256,11 @@ enum KeyboardShortcutSettings {
             case .reopenPreviousSession: return String(localized: "shortcut.reopenPreviousSession.label", defaultValue: "Restore Previous App Launch")
             case .goToWorkspace: return String(localized: "menu.file.goToWorkspace", defaultValue: "Go to Workspace…")
             case .commandPalette: return String(localized: "menu.file.commandPalette", defaultValue: "Command Palette…")
-            case .agentInbox: return String(localized: "shortcut.agentInbox.label", defaultValue: "Show Agent Inbox")
-            case .openChief: return String(localized: "shortcut.openChief.label", defaultValue: "Open Chief")
             case .commandPaletteNext: return String(localized: "shortcut.commandPaletteNext.label", defaultValue: "Command Palette: Next")
             case .commandPalettePrevious: return String(localized: "shortcut.commandPalettePrevious.label", defaultValue: "Command Palette: Previous")
             case .sendFeedback: return String(localized: "sidebar.help.sendFeedback", defaultValue: "Send Feedback")
             case .showNotifications: return String(localized: "shortcut.showNotifications.label", defaultValue: "Show Notifications")
             case .jumpToUnread: return String(localized: "shortcut.jumpToUnread.label", defaultValue: "Jump to Latest Unread")
-            case .jumpToLastPrompt: return String(localized: "shortcut.jumpToLastPrompt.label", defaultValue: "Jump to Last Prompt")
             case .toggleUnread: return String(localized: "shortcut.toggleUnread.label", defaultValue: "Toggle Unread")
             case .markOldestUnreadAndJumpNext:
                 return String(localized: "shortcut.markOldestUnreadAndJumpNext.label", defaultValue: "Mark as Oldest Unread and Jump to Next Latest Unread")
@@ -330,8 +296,6 @@ enum KeyboardShortcutSettings {
             case .focusHistoryBack: return String(localized: "shortcut.focusHistoryBack.label", defaultValue: "Focus Back")
             case .focusHistoryForward: return String(localized: "shortcut.focusHistoryForward.label", defaultValue: "Focus Forward")
             case .focusHistoryLast: return String(localized: "shortcut.focusHistoryLast.label", defaultValue: "Focus Last")
-            case .focusHistoryLastSurface: return String(localized: "shortcut.focusHistoryLastSurface.label", defaultValue: "Focus Last Surface")
-            case .focusHistoryLastWorkspace: return String(localized: "shortcut.focusHistoryLastWorkspace.label", defaultValue: "Focus Last Workspace")
             case .selectWorkspaceByNumber: return String(localized: "shortcut.selectWorkspaceByNumber.label", defaultValue: "Select Workspace 1…9")
             case .renameTab: return String(localized: "shortcut.renameTab.label", defaultValue: "Rename Tab")
             case .renameWorkspace: return String(localized: "shortcut.renameWorkspace.label", defaultValue: "Rename Workspace")
@@ -362,7 +326,6 @@ enum KeyboardShortcutSettings {
             case .focusDown: return String(localized: "shortcut.focusPaneDown.label", defaultValue: "Focus Pane Down")
             case .focusPreviousPane: return String(localized: "shortcut.focusPreviousPane.label", defaultValue: "Focus Previous Pane")
             case .focusNextPane: return String(localized: "shortcut.focusNextPane.label", defaultValue: "Focus Next Pane")
-            case .focusPaneByNumber: return String(localized: "shortcut.focusPaneByNumber.label", defaultValue: "Focus Pane 1…9")
             case .splitRight: return String(localized: "shortcut.splitRight.label", defaultValue: "Split Right")
             case .splitDown: return String(localized: "shortcut.splitDown.label", defaultValue: "Split Down")
             case .newPaneAutoLayout: return String(localized: "shortcut.newPaneAutoLayout.label", defaultValue: "New Pane (Auto Layout)")
@@ -477,31 +440,18 @@ enum KeyboardShortcutSettings {
                 return StoredShortcut(key: "q", command: true, shift: false, option: false, control: false)
             case .toggleSidebar:
                 return StoredShortcut(key: "b", command: true, shift: false, option: false, control: false)
-            // Unbound by default (added without a call; people bind it).
-            case .focusSidebar:
-                return .unbound
-            case .showWindowHints:
-                return StoredShortcut(key: "j", command: true, shift: false, option: false, control: false)
             case .newTab:
                 return StoredShortcut(key: "n", command: true, shift: false, option: false, control: false)
-            case .newLocalWorkspace:
-                // Control+Option+Cmd+N: the local-workspace escape hatch, next to
-                // New Workspace (Cmd+N), New Window (Cmd+Shift+N), and New Browser
-                // Workspace (Option+Cmd+N). Control+Cmd+N belongs to New Pane (Auto
-                // Layout); this one is unused by cmux defaults and is not an
-                // AppKit-reserved keystroke.
-                return StoredShortcut(key: "n", command: true, shift: false, option: true, control: true)
             case .newBrowserWorkspace:
                 // Option+Cmd+N: sits next to New Workspace (Cmd+N) and New Window (Cmd+Shift+N)
                 // without colliding with any cmux default or an AppKit-reserved keystroke.
                 return StoredShortcut(key: "n", command: true, shift: false, option: true, control: false)
             case .newCloudWorkspace:
-                // Cmd+Y creates a Cloud workspace on the last usable Cloud
-                // context, falling back to the New Cloud Machine flow.
-                return StoredShortcut(key: "y", command: true, shift: false, option: false, control: false)
-            case .newCloudMachine:
-                // Shift+Cmd+Y always opens the New Cloud Machine flow.
+                // Shift+Cmd+Y: free in cmux and in AppKit's standard menus, so the
+                // plus menu, File menu, and palette can all advertise it.
                 return StoredShortcut(key: "y", command: true, shift: true, option: false, control: false)
+            case .newCloudMachine:
+                return StoredShortcut(key: "y", command: true, shift: false, option: false, control: false)
             case .saveLayoutTemplate:
                 return StoredShortcut(key: "s", command: true, shift: false, option: false, control: true)
             case .openFolder:
@@ -512,10 +462,6 @@ enum KeyboardShortcutSettings {
                 return StoredShortcut(key: "p", command: true, shift: false, option: false, control: false)
             case .commandPalette:
                 return StoredShortcut(key: "p", command: true, shift: true, option: false, control: false)
-            case .agentInbox:
-                return StoredShortcut(key: "i", command: true, shift: true, option: false, control: false)
-            case .openChief:
-                return StoredShortcut(key: "c", command: true, shift: true, option: false, control: false)
             case .commandPaletteNext:
                 return StoredShortcut(key: "n", command: false, shift: false, option: false, control: true)
             case .commandPalettePrevious:
@@ -526,8 +472,6 @@ enum KeyboardShortcutSettings {
                 return StoredShortcut(key: "i", command: true, shift: false, option: false, control: false)
             case .jumpToUnread:
                 return StoredShortcut(key: "u", command: true, shift: true, option: false, control: false)
-            case .jumpToLastPrompt:
-                return StoredShortcut(key: "b", command: true, shift: true, option: false, control: false)
             case .toggleUnread:
                 return StoredShortcut(key: "u", command: true, shift: false, option: true, control: false)
             case .markOldestUnreadAndJumpNext:
@@ -562,7 +506,7 @@ enum KeyboardShortcutSettings {
                 return StoredShortcut(key: "[", command: true, shift: false, option: false, control: false)
             case .focusHistoryForward:
                 return StoredShortcut(key: "]", command: true, shift: false, option: false, control: false)
-            case .focusHistoryLast, .focusHistoryLastSurface, .focusHistoryLastWorkspace:
+            case .focusHistoryLast:
                 return .unbound
             case .renameTab:
                 return StoredShortcut(key: "r", command: true, shift: false, option: false, control: false)
@@ -616,9 +560,8 @@ enum KeyboardShortcutSettings {
             // now that ⌘[ / ⌘] reach global focus history.
             case .focusPreviousPane, .focusNextPane:
                 return .unbound
-            // Unbound by default (added without a call; people bind it).
-            case .focusPaneByNumber: return .unbound
-            case .splitRight: return StoredShortcut(key: "d", command: true, shift: false, option: false, control: false)
+            case .splitRight:
+                return StoredShortcut(key: "d", command: true, shift: false, option: false, control: false)
             case .splitDown: return StoredShortcut(key: "d", command: true, shift: true, option: false, control: false)
             case .newPaneAutoLayout: return StoredShortcut(key: "n", command: true, shift: false, option: false, control: true)
             case .toggleSplitZoom: return StoredShortcut(key: "\r", command: true, shift: true, option: false, control: false)
@@ -902,7 +845,7 @@ enum KeyboardShortcutSettings {
                 )
             case .globalSearch:
                 return .accepted(shortcut)
-            case .selectSurfaceByNumber, .selectWorkspaceByNumber, .focusPaneByNumber:
+            case .selectSurfaceByNumber, .selectWorkspaceByNumber:
                 return resolvedNumberedDigitShortcut(shortcut)
             default:
                 return .accepted(shortcut)
@@ -958,13 +901,11 @@ enum KeyboardShortcutSettings {
         return normalized
     }
 
-    static func conflictingAction(
+    private static func conflictingAction(
         for proposedShortcut: StoredShortcut,
-        excluding currentAction: Action,
-        isChiefAvailable: Bool = ChiefSettings.isAvailable
+        excluding currentAction: Action
     ) -> Action? {
-        for action in Action.allCases
-        where action != currentAction && isOffered(action, isChiefAvailable: isChiefAvailable) {
+        for action in Action.allCases where action != currentAction {
             let configuredShortcut = shortcut(for: action)
             if action.conflicts(
                 with: proposedShortcut,
@@ -1743,11 +1684,6 @@ struct ShortcutStroke: Equatable, Hashable {
         )
     }
 
-    /// Whether a key press matches this stroke.
-    ///
-    /// Matches by recorded key code, then by character from the event or the
-    /// layout, and finally by the shortcut key's US ANSI position, unless the
-    /// pressed key types a different shortcut character.
     func matches(
         keyCode: UInt16,
         modifierFlags: NSEvent.ModifierFlags,
@@ -1814,24 +1750,6 @@ struct ShortcutStroke: Equatable, Hashable {
             eventKeyCode: keyCode
         ) {
             return true
-        }
-
-        // The ANSI fallback assumes the pressed key sits where US keyboards put the
-        // shortcut key. When the key types a different shortcut character on the
-        // active layout, that character is what the user meant. Dvorak and German
-        // QWERTZ type "=" or "+" on the US "]" key, so Cmd-= must not match Cmd-].
-        // With Shift the key is judged by its unshifted character, since shifted
-        // symbols (German Shift-, types ";") say little about the key's identity.
-        // Number-row keys keep matching digit shortcuts by position, and non-Latin
-        // input keeps the fallback, as the rules above and below already allow.
-        if eventCharsAreASCII,
-           !(shortcutKeyIsDigit && Self.digitForNumberKeyCode(keyCode) != nil) {
-            let unshiftedCharacter = flags.contains(.shift)
-                ? layoutCharacterProvider(keyCode, modifierFlags.subtracting(.shift))
-                : Self.printableASCIICharacter(eventCharacter) ?? layoutCharacter
-            if let typedKey = Self.shortcutKey(typedAs: unshiftedCharacter), typedKey != shortcutKey {
-                return false
-            }
         }
 
         let allowANSIKeyCodeFallback = flags.contains(.control)
@@ -2006,34 +1924,6 @@ struct ShortcutStroke: Equatable, Hashable {
             applyShiftSymbolNormalization: applyShiftSymbolNormalization,
             eventKeyCode: eventKeyCode
         ) == shortcutKey
-    }
-
-    /// The character when it is a single printable ASCII character, else nil.
-    private static func printableASCIICharacter(_ character: String?) -> String? {
-        guard let character,
-              character.count == 1,
-              character.unicodeScalars.allSatisfy({ scalar in
-                  scalar.isASCII && !CharacterSet.controlCharacters.contains(scalar)
-              }) else {
-            return nil
-        }
-        return character
-    }
-
-    /// The shortcut key a pressed key stands for when it types `character`
-    /// without Shift, or nil when that character is not a shortcut key.
-    ///
-    /// The grave accent is excluded: Spanish and Italian type it as a dead key
-    /// on the US "[" key, which is not a deliberate choice of a Cmd-` shortcut.
-    static func shortcutKey(typedAs character: String?) -> String? {
-        guard let character = printableASCIICharacter(character) else { return nil }
-        let normalized = normalizedShortcutEventCharacter(
-            character,
-            applyShiftSymbolNormalization: false,
-            eventKeyCode: 0
-        )
-        guard normalized != "`", keyCodeForShortcutKey(normalized) != nil else { return nil }
-        return normalized
     }
 
     private static func keyCodeForShortcutKey(_ key: String) -> UInt16? {

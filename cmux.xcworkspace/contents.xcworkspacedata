@@ -14,9 +14,6 @@
          location = "group:CmuxAgentChat">
       </FileRef>
       <FileRef
-         location = "group:CmuxAgentQuestion">
-      </FileRef>
-      <FileRef
          location = "group:CmuxAPIClient">
       </FileRef>
       <FileRef
@@ -32,22 +29,10 @@
          location = "group:CmuxGhosttyKit">
       </FileRef>
       <FileRef
-         location = "group:CmuxHomeCore">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxHomeRender">
-      </FileRef>
-      <FileRef
          location = "group:CmuxIrohTransport">
       </FileRef>
       <FileRef
          location = "group:CmuxIrxTransport">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxLinuxCompat">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxMessagesLab">
       </FileRef>
       <FileRef
          location = "group:CMUXMobileCore">
@@ -63,9 +48,6 @@
       </FileRef>
       <FileRef
          location = "group:CmuxSyntaxHighlighting">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxTerminalClient">
       </FileRef>
       <FileRef
          location = "group:CmuxTerminalPrediction">
@@ -87,13 +69,7 @@
          location = "group:CmuxAgentChatUI">
       </FileRef>
       <FileRef
-         location = "group:CmuxConversation">
-      </FileRef>
-      <FileRef
          location = "group:CmuxMobileAnalytics">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxMobileBilling">
       </FileRef>
       <FileRef
          location = "group:CmuxMobileBrowser">
@@ -106,15 +82,6 @@
       </FileRef>
       <FileRef
          location = "group:CmuxMobileChanges">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxMobileCloud">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxMobileCloudBridge">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxMobileCloudUI">
       </FileRef>
       <FileRef
          location = "group:CmuxMobileCrashReporting">
@@ -169,9 +136,6 @@
       location = "container:Packages/macOS"
       name = "Packages (macOS)">
       <FileRef
-         location = "group:CmuxAgentDeliveryCore">
-      </FileRef>
-      <FileRef
          location = "group:CmuxAgentJournal">
       </FileRef>
       <FileRef
@@ -193,9 +157,6 @@
          location = "group:CmuxCanvasUI">
       </FileRef>
       <FileRef
-         location = "group:CmuxChief">
-      </FileRef>
-      <FileRef
          location = "group:CmuxCloud">
       </FileRef>
       <FileRef
@@ -206,9 +167,6 @@
       </FileRef>
       <FileRef
          location = "group:CmuxCloudMachines">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxCloudResizeCore">
       </FileRef>
       <FileRef
          location = "group:CmuxCloudTui">
@@ -250,16 +208,10 @@
          location = "group:CmuxGit">
       </FileRef>
       <FileRef
-         location = "group:CmuxHerdrResume">
-      </FileRef>
-      <FileRef
          location = "group:CmuxHive">
       </FileRef>
       <FileRef
          location = "group:CmuxLiveEval">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxMemoryPressure">
       </FileRef>
       <FileRef
          location = "group:CmuxMobileHost">
@@ -272,9 +224,6 @@
       </FileRef>
       <FileRef
          location = "group:CmuxPhonePush">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxProductAnalytics">
       </FileRef>
       <FileRef
          location = "group:CMUXProjectModel">
@@ -310,9 +259,6 @@
          location = "group:CmuxSimulator">
       </FileRef>
       <FileRef
-         location = "group:CmuxSSHClipboardTrust">
-      </FileRef>
-      <FileRef
          location = "group:CmuxSudoBroker">
       </FileRef>
       <FileRef
@@ -341,9 +287,6 @@
       </FileRef>
       <FileRef
          location = "group:CmuxTestSupport">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxTextActions">
       </FileRef>
       <FileRef
          location = "group:CmuxUpdater">

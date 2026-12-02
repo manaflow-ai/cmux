@@ -21,8 +21,8 @@ struct CloudTreeDisclosureIntentTests {
         let tree = try tree(fixture)
         var refreshes = 0
         fixture.coordinator.nodeActions.refreshMachine = { _ in refreshes += 1 }
-        tree.outline.expandItem(tree.folder)
-        tree.outline.collapseItem(tree.otherFolder)
+        tree.outline.expandItem(tree.resources)
+        tree.outline.collapseItem(tree.ports)
         let events = Counter()
         let token = NotificationCenter.default.addUserDefaultsObserver(object: fixture.defaults) { events.count += 1 }
         defer { NotificationCenter.default.removeObserver(token) }
@@ -32,26 +32,25 @@ struct CloudTreeDisclosureIntentTests {
         #expect(fixture.defaults.object(forKey: "cloudTree.collapsedMachineIDs") == nil)
         let restored = CloudTreeExpansionStore(defaults: fixture.defaults)
         #expect(restored.isExpanded(tree.machine))
-        #expect(restored.isExpanded(tree.folder))
-        #expect(!restored.isExpanded(tree.otherFolder))
+        #expect(restored.isExpanded(tree.resources))
+        #expect(!restored.isExpanded(tree.ports))
         tree.outline.expandItem(tree.section)
         #expect(events.count == 2)
         #expect(tree.outline.isItemExpanded(tree.machine))
-        #expect(tree.outline.isItemExpanded(tree.folder))
-        #expect(!tree.outline.isItemExpanded(tree.otherFolder))
+        #expect(tree.outline.isItemExpanded(tree.resources))
+        #expect(!tree.outline.isItemExpanded(tree.ports))
         #expect(refreshes == 0, "Revealing an already-open group is not a new discovery request")
 
-        tree.outline.selectRowIndexes(IndexSet(integer: tree.outline.row(forItem: tree.otherFolder)), byExtendingSelection: false)
+        tree.outline.selectRowIndexes(IndexSet(integer: tree.outline.row(forItem: tree.ports)), byExtendingSelection: false)
         fixture.coordinator.performDisclosure(.expand)
-        #expect(tree.outline.isItemExpanded(tree.otherFolder))
-        #expect(refreshes == 0, "A workspace folder asks for no refresh; Ports and Displays refresh when their tab opens")
+        #expect(refreshes == 1, "An explicit Ports expansion still discovers ports")
     }
 
     @Test func explicitRecursiveActionsPersistEachChangedKeyOnce() throws {
         let fixture = CloudSidebarOrderingFixture()
         defer { fixture.close() }
         let tree = try tree(fixture)
-        tree.outline.expandItem(tree.folder)
+        tree.outline.expandItem(tree.resources)
         let events = Counter()
         let token = NotificationCenter.default.addUserDefaultsObserver(object: fixture.defaults) { events.count += 1 }
         defer { NotificationCenter.default.removeObserver(token) }
@@ -62,16 +61,16 @@ struct CloudTreeDisclosureIntentTests {
         #expect(events.count == 3, "Machine, collapsed-node and expanded-node keys each change once")
         let collapsed = CloudTreeExpansionStore(defaults: fixture.defaults)
         #expect(!collapsed.isExpanded(tree.machine))
-        #expect(!collapsed.isExpanded(tree.otherFolder))
-        #expect(!collapsed.isExpanded(tree.folder))
+        #expect(!collapsed.isExpanded(tree.ports))
+        #expect(!collapsed.isExpanded(tree.resources))
         events.count = 0
         tree.outline.expandItem(tree.section, expandChildren: true)
         #expect(events.count == 3)
-        #expect(refreshes == 0, "Workspace folders request no machine refresh")
+        #expect(refreshes == 1, "Ports and Displays share one machine discovery request")
         let expanded = CloudTreeExpansionStore(defaults: fixture.defaults)
         #expect(expanded.isExpanded(tree.machine))
-        #expect(expanded.isExpanded(tree.otherFolder))
-        #expect(expanded.isExpanded(tree.folder))
+        #expect(expanded.isExpanded(tree.ports))
+        #expect(expanded.isExpanded(tree.resources))
     }
 
     @Test func nativeDisclosureControlPersistsOnlyTheClickedItem() throws {
@@ -95,61 +94,8 @@ struct CloudTreeDisclosureIntentTests {
         #expect(fixture.defaults.object(forKey: "cloudTree.collapsedMachineIDs") == nil)
     }
 
-    @Test func rapidMultiClickRowActivationStillTogglesDisclosureRows() throws {
-        let fixture = CloudSidebarOrderingFixture()
-        defer { fixture.close() }
-        let tree = try tree(fixture)
-        let row = tree.outline.row(forItem: tree.section)
-        tree.outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        #expect(tree.outline.isItemExpanded(tree.section))
-
-        // A fast pointer sequence can deliver the outline action while the
-        // current event already carries the combined click count. Disclosure
-        // rows must still honor that activation.
-        try sendPointerAction(tree.outline.action, from: tree.outline, clickCount: 2)
-        #expect(!tree.outline.isItemExpanded(tree.section))
-        try sendPointerAction(tree.outline.action, from: tree.outline, clickCount: 3)
-        #expect(tree.outline.isItemExpanded(tree.section))
-    }
-
-    @Test func fastDoubleClickActivationStillTogglesDisclosureRows() throws {
-        let fixture = CloudSidebarOrderingFixture()
-        defer { fixture.close() }
-        let tree = try tree(fixture)
-        let row = tree.outline.row(forItem: tree.section)
-        tree.outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        #expect(tree.outline.isItemExpanded(tree.section))
-
-        // NSOutlineView routes the second click of a double-click through
-        // doubleAction. Disclosure rows must honor that activation too.
-        try sendPointerAction(tree.outline.doubleAction, from: tree.outline, clickCount: 2)
-        #expect(!tree.outline.isItemExpanded(tree.section))
-    }
-
     private func descendants(of view: NSView) -> [NSView] {
         view.subviews.flatMap { [$0] + descendants(of: $0) }
-    }
-
-    private func sendPointerAction(_ action: Selector?, from outline: NSOutlineView, clickCount: Int) throws {
-        let action = try #require(action)
-        let event = try #require(NSEvent.mouseEvent(
-            with: .leftMouseUp,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: 0,
-            context: nil,
-            eventNumber: 0,
-            clickCount: clickCount,
-            pressure: 0
-        ))
-        NSApp.postEvent(event, atStart: true)
-        let dequeued = try #require(NSApp.nextEvent(
-            matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true
-        ))
-        try #require(dequeued.clickCount == clickCount)
-        try #require(NSApp.currentEvent === dequeued)
-        #expect(NSApp.sendAction(action, to: outline.target, from: outline))
     }
 
     @Test func nestedBatchesAndNetNoOpsDoNotWrite() throws {
@@ -171,7 +117,7 @@ struct CloudTreeDisclosureIntentTests {
 
     private func tree(_ fixture: CloudSidebarOrderingFixture) throws -> (
         outline: CloudTreeNSOutlineView, section: CloudTreeNode, machine: CloudTreeNode,
-        otherFolder: CloudTreeNode, folder: CloudTreeNode
+        ports: CloudTreeNode, resources: CloudTreeNode
     ) {
         fixture.coordinator.update(inputs: .init(
             machines: [], snapshot: fixture.snapshot(), source: .cloudWithDevicesSection
@@ -179,11 +125,9 @@ struct CloudTreeDisclosureIntentTests {
         let outline = try #require(fixture.coordinator.outlineView)
         let section = try #require(fixture.coordinator.nodes.first)
         let machine = try #require(section.children.first)
-        // The workspace folders start closed under the machine; Ports,
-        // Terminals, Displays and Resources are tabs on the machine's tab row.
-        let folders = machine.children.filter { $0.structureTag == "workspace" }
-        try #require(folders.count == 2)
-        return (outline, section, machine, folders[1], folders[0])
+        let ports = try #require(machine.children.first { $0.structureTag == "portsGroup" })
+        let resources = try #require(machine.children.first { $0.structureTag == "resourcesPool" })
+        return (outline, section, machine, ports, resources)
     }
 
     @MainActor private final class Counter { var count = 0 }

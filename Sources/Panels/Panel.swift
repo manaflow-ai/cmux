@@ -16,13 +16,11 @@ public enum PanelType: String, Codable, CaseIterable, Sendable {
     case project
     case extensionBrowser
     case workspaceTodo
-    case coderouterGuide
     case notifications
     case cloudVMLoading
     case mobilePairing
     case accountSignIn
     case cloudVPNSetup
-    case chief
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
@@ -51,10 +49,6 @@ public enum PanelType: String, Codable, CaseIterable, Sendable {
             self = .workspaceTodo
             return
         }
-        if rawValue.lowercased() == Self.coderouterGuide.rawValue.lowercased() {
-            self = .coderouterGuide
-            return
-        }
         if rawValue.lowercased() == Self.notifications.rawValue.lowercased() {
             self = .notifications
             return
@@ -73,10 +67,6 @@ public enum PanelType: String, Codable, CaseIterable, Sendable {
         }
         if rawValue.lowercased() == Self.cloudVPNSetup.rawValue.lowercased() {
             self = .cloudVPNSetup
-            return
-        }
-        if rawValue.lowercased() == Self.chief.rawValue.lowercased() {
-            self = .chief
             return
         }
         throw DecodingError.dataCorruptedError(
@@ -262,37 +252,15 @@ struct FocusFlashSegment: Equatable {
     let curve: FocusFlashCurve
 }
 
-/// The attention flash shape. One short pulse by default: enough to say where
-/// focus or attention landed without replaying a blink on every move between
-/// panes. `notifications.paneFlashDoubleBlink` restores the older double blink.
-struct FocusFlashPattern: Equatable {
-    let values: [Double]
-    let keyTimes: [Double]
-    let duration: TimeInterval
-    let curves: [FocusFlashCurve]
-
-    static let pulse = FocusFlashPattern(
-        values: [0, 1, 0],
-        keyTimes: [0, 0.3, 1],
-        duration: 0.6,
-        curves: [.easeOut, .easeIn]
-    )
-    static let doubleBlink = FocusFlashPattern(
-        values: [0, 1, 0, 1, 0],
-        keyTimes: [0, 0.25, 0.5, 0.75, 1],
-        duration: 0.9,
-        curves: [.easeOut, .easeIn, .easeOut, .easeIn]
-    )
-
-    /// The shape the user has chosen, read when a flash starts.
-    static var current: FocusFlashPattern {
-        NotificationPaneFlashSettings.usesDoubleBlink() ? doubleBlink : pulse
-    }
-
+enum FocusFlashPattern {
+    static let values: [Double] = [0, 1, 0, 1, 0]
+    static let keyTimes: [Double] = [0, 0.25, 0.5, 0.75, 1]
+    static let duration: TimeInterval = 0.9
+    static let curves: [FocusFlashCurve] = [.easeOut, .easeIn, .easeOut, .easeIn]
     static let ringInset: Double = Double(PanelOverlayRingMetrics.inset)
     static let ringCornerRadius: Double = Double(PanelOverlayRingMetrics.cornerRadius)
 
-    var segments: [FocusFlashSegment] {
+    static var segments: [FocusFlashSegment] {
         let stepCount = min(curves.count, values.count - 1, keyTimes.count - 1)
         return (0..<stepCount).map { index in
             let startTime = keyTimes[index]
@@ -306,10 +274,10 @@ struct FocusFlashPattern: Equatable {
         }
     }
 
-    func opacity(at elapsed: TimeInterval) -> Double {
+    static func opacity(at elapsed: TimeInterval) -> Double {
         guard elapsed >= 0, elapsed <= duration else { return 0 }
 
-        for index in 0..<min(curves.count, values.count - 1, keyTimes.count - 1) {
+        for index in 0..<segments.count {
             let startTime = keyTimes[index] * duration
             let endTime = keyTimes[index + 1] * duration
             if elapsed > endTime {
@@ -318,7 +286,7 @@ struct FocusFlashPattern: Equatable {
 
             let segmentDuration = max(endTime - startTime, 0.0001)
             let rawProgress = max(0, min(1, (elapsed - startTime) / segmentDuration))
-            let curvedProgress = Self.interpolatedProgress(rawProgress, curve: curves[index])
+            let curvedProgress = interpolatedProgress(rawProgress, curve: curves[index])
             let startOpacity = values[index]
             let endOpacity = values[index + 1]
             return startOpacity + ((endOpacity - startOpacity) * curvedProgress)

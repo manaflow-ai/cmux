@@ -16,7 +16,7 @@ import Testing
 /// (`SidebarWorkspaceChecklistDisplayPolicy`).
 struct WorkspaceTodoSidebarModelTests {
     private static var repoRoot: URL {
-        SwiftTestingAssertions.sourceURL()
+        URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // cmuxTests
             .deletingLastPathComponent() // repo root
     }

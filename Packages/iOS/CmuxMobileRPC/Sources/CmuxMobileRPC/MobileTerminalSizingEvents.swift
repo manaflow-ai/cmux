@@ -56,15 +56,19 @@ public struct MobileTerminalDetachedEvent: Decodable, Sendable, Equatable {
         let actor = try? container.decodeIfPresent(TerminalDetachActor.self, forKey: .by)
         reason = TerminalDetachReason(wireValue: rawReason, by: actor)
         let rawAt = try? container.decodeIfPresent(String.self, forKey: .at)
-        let dateParser = MobileRPCISO8601DateParser(injectedInto: decoder)
-        at = rawAt.flatMap(dateParser.date(from:))
+        at = rawAt.flatMap(Self.parseDate)
     }
 
     /// Parses ISO 8601 with or without fractional seconds.
     /// - Parameter raw: The wire timestamp.
     /// - Returns: The date, or `nil` when unparseable.
     public static func parseDate(_ raw: String) -> Date? {
-        MobileRPCISO8601DateParser().date(from: raw)
+        let withFraction = ISO8601DateFormatter()
+        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = withFraction.date(from: raw) { return date }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: raw)
     }
 
     /// Decodes the event payload.
@@ -72,7 +76,7 @@ public struct MobileTerminalDetachedEvent: Decodable, Sendable, Equatable {
     /// - Returns: The event.
     /// - Throws: A decoding error when the payload is malformed.
     public static func decode(_ data: Data) throws -> MobileTerminalDetachedEvent {
-        try MobileRPCISO8601DateParser().decoder().decode(Self.self, from: data)
+        try JSONDecoder().decode(Self.self, from: data)
     }
 }
 

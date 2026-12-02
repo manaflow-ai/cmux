@@ -15,51 +15,6 @@ struct SidebarWorkspaceSnapshotFactory {
     let workspace: Workspace
     let settings: SidebarTabItemSettingsSnapshot
     let showsAgentActivity: Bool
-    /// Resolved per-host origin color (hex), or nil when the beta flag is off or
-    /// the workspace has no host. Resolved by the caller above the row boundary
-    /// and passed in as a plain value; a manual `workspace.customColor` still wins.
-    var originColorHex: String? = nil
-    /// Remote host to name after the title because another workspace shares it (beta), else nil.
-    /// Resolved by the caller over the whole workspace list, since it depends on the other titles.
-    var hostTitleSuffix: String? = nil
-    let catalog: SurfaceCatalog
-
-    /// Builds snapshots from the app's shared surface catalog.
-    @MainActor
-    init(
-        workspace: Workspace,
-        settings: SidebarTabItemSettingsSnapshot,
-        showsAgentActivity: Bool,
-        originColorHex: String? = nil,
-        hostTitleSuffix: String? = nil
-    ) {
-        self.init(
-            workspace: workspace,
-            settings: settings,
-            showsAgentActivity: showsAgentActivity,
-            originColorHex: originColorHex,
-            hostTitleSuffix: hostTitleSuffix,
-            catalog: SurfaceCatalog.shared
-        )
-    }
-
-    /// Builds snapshots from an explicit catalog, including isolated test catalogs.
-    @MainActor
-    init(
-        workspace: Workspace,
-        settings: SidebarTabItemSettingsSnapshot,
-        showsAgentActivity: Bool,
-        originColorHex: String? = nil,
-        hostTitleSuffix: String? = nil,
-        catalog: SurfaceCatalog
-    ) {
-        self.workspace = workspace
-        self.settings = settings
-        self.showsAgentActivity = showsAgentActivity
-        self.originColorHex = originColorHex
-        self.hostTitleSuffix = hostTitleSuffix
-        self.catalog = catalog
-    }
 
     /// Creates the current immutable presentation snapshot for the workspace row.
     func makeSnapshot() -> SidebarWorkspaceSnapshotBuilder.Snapshot {
@@ -71,14 +26,7 @@ struct SidebarWorkspaceSnapshotFactory {
         let showsBranchDirectoryRows = detailVisibility.showsBranchDirectory && !settings.compactsAgentStatus
         let showsPullRequestRows = detailVisibility.showsPullRequests && !settings.compactsAgentStatus
         let orderedPanelIds = workspace.sidebarOrderedPanelIds()
-        let cloud = CloudWorkspaceSidebarPresentation(
-            workspace: workspace,
-            orderedPanelIDs: orderedPanelIds,
-            usesLastSegmentPath: settings.usesLastSegmentPath,
-            catalog: catalog
-        )
-        let hasCloudProjection = workspace.cloudVMID != nil
-            || workspace.cloudBindingState.projectedResources.values.contains { $0.machine.cloudMachineID != nil }
+        let cloud = CloudWorkspaceSidebarPresentation(workspace: workspace, orderedPanelIDs: orderedPanelIds, usesLastSegmentPath: settings.usesLastSegmentPath)
         let taskStatusInput = SidebarWorkspaceTaskStatusSnapshot.capture(workspace: workspace, orderedPanelIds: orderedPanelIds)
         let compactGitBranchSummaryText: String? = {
             guard showsBranchDirectoryRows,
@@ -93,8 +41,7 @@ struct SidebarWorkspaceSnapshotFactory {
                   settings.branchDirectory.branchLayout == .inline else {
                 return []
             }
-            let candidates = cloud?.directoryCandidates ?? (hasCloudProjection ? [] : compactDirectoryCandidatesList(orderedPanelIds: orderedPanelIds))
-            return Self.droppingTitleEcho(candidates, title: workspace.title)
+            return cloud?.directoryCandidates ?? compactDirectoryCandidatesList(orderedPanelIds: orderedPanelIds)
         }()
         let compactBranchDirectoryCandidates = compactBranchDirectoryCandidatesList(
             gitSummary: compactGitBranchSummaryText,
@@ -106,14 +53,7 @@ struct SidebarWorkspaceSnapshotFactory {
                 return []
             }
             if let cloud { return [.init(branch: nil, directoryCandidates: cloud.directoryCandidates)] }
-            if hasCloudProjection { return [] }
-            // A lone directory line that only repeats the title ("~" under "~") says nothing.
-            let lines = verticalBranchDirectoryLines(orderedPanelIds: orderedPanelIds)
-            if lines.count == 1, let line = lines.first, line.branch == nil,
-               Self.droppingTitleEcho(line.directoryCandidates, title: workspace.title).isEmpty {
-                return []
-            }
-            return lines
+            return verticalBranchDirectoryLines(orderedPanelIds: orderedPanelIds)
         }()
         let pullRequestRows: [SidebarWorkspaceSnapshotBuilder.PullRequestDisplay] = {
             guard showsPullRequestRows else { return [] }
@@ -155,7 +95,7 @@ struct SidebarWorkspaceSnapshotFactory {
                 // The directory toggle itself, like the branch and PR ones, so
                 // the tooltip keeps it under Hide All Details.
                 directory: settings.details.showBranchDirectory
-                    ? (cloud?.directoryCandidates ?? (hasCloudProjection ? [] : compactDirectoryCandidatesList(orderedPanelIds: orderedPanelIds))).first
+                    ? (cloud?.directoryCandidates ?? compactDirectoryCandidatesList(orderedPanelIds: orderedPanelIds)).first
                     : nil,
                 orderedPanelIds: orderedPanelIds
             ))
@@ -166,10 +106,7 @@ struct SidebarWorkspaceSnapshotFactory {
             customDescription: settings.showsWorkspaceDescription ? visibleCustomDescription : nil,
             isPinned: workspace.isPinned,
             isMuted: workspace.isMuted,
-            // A manual workspace color always wins; the per-host origin color
-            // (nil when the flag is off) is the fallback.
-            customColorHex: workspace.customColor ?? originColorHex,
-            hasManualCustomColor: workspace.customColor != nil,
+            customColorHex: workspace.customColor,
             cloudWorkspaceLabel: cloud?.isDeviceWorkspace == true ? nil : cloud?.machineLabel,
             remoteWorkspaceSidebarText: remoteWorkspaceSidebarText,
             remoteConnectionStatusText: remoteConnectionStatusText,
@@ -179,20 +116,7 @@ struct SidebarWorkspaceSnapshotFactory {
                     || workspace.remoteConnectionState == .disconnected),
             copyableSidebarSSHError: copyableSidebarSSHError,
             latestConversationMessage: workspace.latestConversationMessage,
-            // `SidebarAgentUsageFormatter()` reads `Locale.current`, so it is
-            // built only when usage is actually shown; this runs for every row
-            // on every sidebar rebuild. Decorates `statusEntries.rows` rather
-            // than the unpartitioned list so compact status still folds the
-            // agent rows away: with compaction on, the folded agent entries
-            // carry no usage text because they are no longer rows.
-            metadataEntries: detailVisibility.showsMetadata
-                ? (detailVisibility.showsAgentUsage
-                    ? SidebarAgentUsageFormatter().decorate(
-                        statusEntries.rows,
-                        usageByStatusKey: workspace.sidebarMetadata.agentUsageByStatusKey
-                    )
-                    : statusEntries.rows)
-                : [],
+            metadataEntries: detailVisibility.showsMetadata ? statusEntries.rows : [],
             metadataBlocks: detailVisibility.showsMetadata
                 ? workspace.sidebarMetadataBlocksInDisplayOrder()
                 : [],
@@ -218,27 +142,17 @@ struct SidebarWorkspaceSnapshotFactory {
             checklistFirstUncheckedText: checklistProgress.firstUncheckedText,
             taskStatusInput: taskStatusInput,
             deviceWorkspaceLabel: cloud?.deviceLabel,
-            compactStatusGlyph: compactStatusGlyph,
-            hostTitleSuffix: hostTitleSuffix
+            compactStatusGlyph: compactStatusGlyph
         )
     }
 
     private var presentationKey: SidebarWorkspaceSnapshotBuilder.PresentationKey {
-        Self.presentationKey(
-            settings: settings,
-            showsAgentActivity: showsAgentActivity,
-            customColorHex: workspace.customColor ?? originColorHex,
-            hasManualCustomColor: workspace.customColor != nil,
-            hostTitleSuffix: hostTitleSuffix
-        )
+        Self.presentationKey(settings: settings, showsAgentActivity: showsAgentActivity)
     }
 
     static func presentationKey(
         settings: SidebarTabItemSettingsSnapshot,
-        showsAgentActivity: Bool,
-        customColorHex: String?,
-        hasManualCustomColor: Bool = false,
-        hostTitleSuffix: String? = nil
+        showsAgentActivity: Bool
     ) -> SidebarWorkspaceSnapshotBuilder.PresentationKey {
         SidebarWorkspaceSnapshotBuilder.PresentationKey(
             showsWorkspaceDescription: settings.showsWorkspaceDescription,
@@ -248,10 +162,7 @@ struct SidebarWorkspaceSnapshotFactory {
             showsAgentActivity: showsAgentActivity,
             compactsAgentStatus: settings.compactsAgentStatus,
             compactStatusIcons: settings.compactStatusIcons,
-            visibleAuxiliaryDetails: settings.visibleAuxiliaryDetails,
-            customColorHex: customColorHex,
-            hasManualCustomColor: hasManualCustomColor,
-            hostTitleSuffix: hostTitleSuffix
+            visibleAuxiliaryDetails: settings.visibleAuxiliaryDetails
         )
     }
 
@@ -363,14 +274,6 @@ struct SidebarWorkspaceSnapshotFactory {
             locale: .current,
             target
         )
-    }
-
-    /// No directory subtitle when its only text is the title itself (a workspace titled by its
-    /// shell's `~` shows "~" once, not "~" over "~").
-    static func droppingTitleEcho(_ candidates: [String], title: String) -> [String] {
-        let shown = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !shown.isEmpty, !candidates.isEmpty, candidates.allSatisfy({ $0 == shown }) else { return candidates }
-        return []
     }
 
     private func compactBranchDirectoryCandidatesList(

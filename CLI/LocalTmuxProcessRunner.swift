@@ -13,29 +13,18 @@ struct LocalTmuxProcessResult: Sendable {
 }
 
 /// Runs short-lived tmux control commands without inheriting cmux socket secrets.
-/// local-zellij runs zellij through it with its own failure messages.
 struct LocalTmuxProcessRunner {
     let executablePath: String
     let environment: [String: String]
-    private let runFailedMessage: () -> String
-    private let timedOutMessage: () -> String
 
     private let maxCapturedOutputBytes = 8 * 1024 * 1024
     private let commandTimeout: TimeInterval = 30
 
     init(
         executablePath: String,
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        runFailedMessage: @escaping () -> String = {
-            String(localized: "cli.localTmux.error.runFailed", defaultValue: "local-tmux could not run tmux")
-        },
-        timedOutMessage: @escaping () -> String = {
-            String(localized: "cli.localTmux.error.timedOut", defaultValue: "local-tmux command timed out")
-        }
+        environment: [String: String] = ProcessInfo.processInfo.environment
     ) {
         self.executablePath = executablePath
-        self.runFailedMessage = runFailedMessage
-        self.timedOutMessage = timedOutMessage
         var sanitized = environment
         sanitized.removeValue(forKey: "TMUX")
         sanitized.removeValue(forKey: "CMUX_SOCKET_PASSWORD")
@@ -63,7 +52,8 @@ struct LocalTmuxProcessRunner {
         do {
             try process.run()
         } catch {
-            throw CLIError(message: runFailedMessage(), exitCode: 127)
+            let message = String(localized: "cli.localTmux.error.runFailed", defaultValue: "local-tmux could not run tmux")
+            throw CLIError(message: message, exitCode: 127)
         }
 
         let stdoutFileHandle = stdoutPipe.fileHandleForReading
@@ -174,7 +164,7 @@ struct LocalTmuxProcessRunner {
             )
         }
         if didTimeout {
-            let timeoutMessage = timedOutMessage()
+            let timeoutMessage = String(localized: "cli.localTmux.error.timedOut", defaultValue: "local-tmux command timed out")
             stderrData.append(contentsOf: Data("\n\(timeoutMessage)\n".utf8))
         }
 

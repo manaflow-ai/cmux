@@ -9,10 +9,7 @@ private final class WeakOmnibarNativeTextField {
     }
 }
 
-// AppKit calls the interaction view from hit-testing and responder routing.
-// Keep the registry main-thread confined by ownership, but do not mark it
-// MainActor-isolated: those framework callbacks do not carry Swift's actor
-// executor token even when they arrive on the main thread.
+@MainActor
 final class BrowserOmnibarNativeFieldRegistry {
     static let shared = BrowserOmnibarNativeFieldRegistry()
 
@@ -99,33 +96,29 @@ final class BrowserOmnibarNativeFieldRegistry {
     }
 }
 
-// SwiftUI/AppKit can invoke hitTest while reconnecting a hosted view. The view
-// is main-thread-owned by its representable, but the override itself must stay
-// available to AppKit without a MainActor executor check. Each override below
-// is explicitly `nonisolated`; NSView inherits `@MainActor` from NSResponder
-// in the Swift 6 SDK even when this class has no explicit actor annotation.
+@MainActor
 final class BrowserOmnibarInteractionView: NSView {
     var panelId: UUID?
     private var trackingArea: NSTrackingArea?
 
-    nonisolated override var isFlipped: Bool { true }
-    nonisolated override var mouseDownCanMoveWindow: Bool { false }
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
 
-    nonisolated override init(frame frameRect: NSRect) {
+    override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         setAccessibilityElement(false)
     }
 
-    nonisolated required init?(coder: NSCoder) {
+    required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    nonisolated override func resetCursorRects() {
+    override func resetCursorRects() {
         super.resetCursorRects()
         addCursorRect(bounds, cursor: .iBeam)
     }
 
-    nonisolated override func updateTrackingAreas() {
+    override func updateTrackingAreas() {
         if let trackingArea {
             removeTrackingArea(trackingArea)
         }
@@ -143,7 +136,7 @@ final class BrowserOmnibarInteractionView: NSView {
         super.updateTrackingAreas()
     }
 
-    nonisolated override func hitTest(_ point: NSPoint) -> NSView? {
+    override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, alphaValue > 0, bounds.contains(point) else { return nil }
         guard BrowserOmnibarNativeFieldRegistry.shared.field(for: panelId, in: window) != nil else {
             return nil
@@ -151,86 +144,86 @@ final class BrowserOmnibarInteractionView: NSView {
         return self
     }
 
-    nonisolated override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
     }
 
-    nonisolated override func cursorUpdate(with event: NSEvent) {
+    override func cursorUpdate(with event: NSEvent) {
         setIBeamCursor()
     }
 
-    nonisolated override func mouseEntered(with event: NSEvent) {
+    override func mouseEntered(with event: NSEvent) {
         setIBeamCursor()
     }
 
-    nonisolated override func mouseMoved(with event: NSEvent) {
+    override func mouseMoved(with event: NSEvent) {
         setIBeamCursor()
     }
 
-    nonisolated override func mouseExited(with event: NSEvent) {
+    override func mouseExited(with event: NSEvent) {
         NSCursor.arrow.set()
     }
 
-    nonisolated override func mouseDown(with event: NSEvent) {
+    override func mouseDown(with event: NSEvent) {
         forwardMouseEvent(event) { field, event in
             field.mouseDown(with: event)
         }
     }
 
-    nonisolated override func mouseDragged(with event: NSEvent) {
+    override func mouseDragged(with event: NSEvent) {
         forwardMouseEvent(event) { field, event in
             field.mouseDragged(with: event)
         }
     }
 
-    nonisolated override func mouseUp(with event: NSEvent) {
+    override func mouseUp(with event: NSEvent) {
         forwardMouseEvent(event) { field, event in
             field.mouseUp(with: event)
         }
     }
 
-    nonisolated override func rightMouseDown(with event: NSEvent) {
+    override func rightMouseDown(with event: NSEvent) {
         forwardMouseEvent(event) { field, event in
             field.rightMouseDown(with: event)
         }
     }
 
-    nonisolated override func rightMouseDragged(with event: NSEvent) {
+    override func rightMouseDragged(with event: NSEvent) {
         forwardMouseEvent(event) { field, event in
             field.rightMouseDragged(with: event)
         }
     }
 
-    nonisolated override func rightMouseUp(with event: NSEvent) {
+    override func rightMouseUp(with event: NSEvent) {
         forwardMouseEvent(event) { field, event in
             field.rightMouseUp(with: event)
         }
     }
 
-    nonisolated override func otherMouseDown(with event: NSEvent) {
+    override func otherMouseDown(with event: NSEvent) {
         forwardMouseEvent(event) { field, event in
             field.otherMouseDown(with: event)
         }
     }
 
-    nonisolated override func otherMouseDragged(with event: NSEvent) {
+    override func otherMouseDragged(with event: NSEvent) {
         forwardMouseEvent(event) { field, event in
             field.otherMouseDragged(with: event)
         }
     }
 
-    nonisolated override func otherMouseUp(with event: NSEvent) {
+    override func otherMouseUp(with event: NSEvent) {
         forwardMouseEvent(event) { field, event in
             field.otherMouseUp(with: event)
         }
     }
 
-    nonisolated override func setFrameSize(_ newSize: NSSize) {
+    override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         window?.invalidateCursorRects(for: self)
     }
 
-    nonisolated override func viewDidMoveToWindow() {
+    override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         window?.invalidateCursorRects(for: self)
     }

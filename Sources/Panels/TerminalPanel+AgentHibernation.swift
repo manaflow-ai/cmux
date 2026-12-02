@@ -47,8 +47,7 @@ extension TerminalPanel {
     func beginAgentHibernationTermination(
         agent: SessionRestorableAgentSnapshot,
         lastActivityAt: Date,
-        committedAt: Date = .now,
-        processExitFence: (@Sendable () async -> Bool)? = nil
+        committedAt: Date = .now
     ) -> Bool {
         guard case .live = agentHibernationPhase else { return false }
         onRequestAgentHibernationTerminationRetry = nil
@@ -58,8 +57,7 @@ extension TerminalPanel {
             lastActivityAt: lastActivityAt
         )
         guard suspendRuntimeForAgentHibernation(
-            reason: "agentHibernation.terminating",
-            processExitFence: processExitFence
+            reason: "agentHibernation.terminating"
         ) else {
             return false
         }
@@ -121,14 +119,8 @@ extension TerminalPanel {
         }
     }
 
-    private func suspendRuntimeForAgentHibernation(
-        reason: String,
-        processExitFence: (@Sendable () async -> Bool)? = nil
-    ) -> Bool {
-        guard surface.suspendRuntimeSurfaceForAgentHibernation(
-            reason: reason,
-            processExitFence: processExitFence
-        ) else {
+    private func suspendRuntimeForAgentHibernation(reason: String) -> Bool {
+        guard surface.suspendRuntimeSurfaceForAgentHibernation(reason: reason) else {
             return false
         }
         unfocus()

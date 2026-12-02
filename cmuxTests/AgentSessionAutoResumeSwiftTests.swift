@@ -1764,7 +1764,8 @@ struct AgentSessionAutoResumeSwiftTests {
     }
 
     private func expectedClaudeProjectDirName(_ path: String) -> String {
-        expectedClaudeProjectSlug(path)
+        path.replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ".", with: "-")
     }
 
     private func writeClaudeTranscript(sessionId: String, transcriptURL: URL) throws {

@@ -34,7 +34,7 @@ import Testing
             "com.cmux.app",
             "dev.cmux.app.beta",
             "dev.cmux.app.internal",
-            "dev.cmux.app.classic",
+            "dev.cmux.app.demo",
         ]
         for bundleIdentifier in bundleIdentifiers {
             let targetNamespace = try #require(MobileIOSAppNamespace(

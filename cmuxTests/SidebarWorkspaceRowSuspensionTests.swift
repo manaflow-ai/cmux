@@ -16,16 +16,13 @@ struct SidebarWorkspaceRowSuspensionTests {
         SidebarWorkspaceSnapshotBuilder.Snapshot(
             presentationKey: SidebarWorkspaceSnapshotFactory.presentationKey(
                 settings: SidebarTabItemSettingsSnapshot(defaults: UserDefaults(suiteName: UUID().uuidString)!),
-                showsAgentActivity: false,
-                customColorHex: nil
+                showsAgentActivity: false
             ),
             title: "Workspace",
             customDescription: customDescription,
             isPinned: false,
             isMuted: false,
-            customColorHex: nil,
-            hasManualCustomColor: false,
-            cloudWorkspaceLabel: nil,
+            customColorHex: nil, cloudWorkspaceLabel: nil,
             remoteWorkspaceSidebarText: nil,
             remoteConnectionStatusText: "",
             remoteStateHelpText: "",

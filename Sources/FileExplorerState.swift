@@ -1,5 +1,4 @@
 import AppKit
-import CmuxProductAnalytics
 import SwiftUI
 
 // MARK: - State (visibility toggle)
@@ -25,10 +24,6 @@ final class FileExplorerState: ObservableObject {
     @Published var width: CGFloat {
         didSet { defaults.set(Double(width), forKey: "fileExplorer.width") }
     }
-    /// The width the mode bar needs for the selected tab's full name, the other
-    /// tabs as icons, and its trailing controls; the right sidebar never gets
-    /// narrower. Not persisted.
-    @Published var modeBarMinimumWidth: CGFloat = 0
 
     /// Proportion of sidebar height allocated to the tab list (0.0-1.0).
     /// The file explorer gets the remaining space below.
@@ -56,15 +51,9 @@ final class FileExplorerState: ObservableObject {
     @MainActor lazy var cloudTeamPickerPresentation = CloudTeamPickerPresentation()
 
     /// Active mode for the right sidebar (file tree, search, sessions, or enabled beta modes).
-    /// Explicit sets come from people and their tools (tab bar, palette, CLI);
-    /// restore and preference changes go through `refreshModeAvailability`.
     var mode: RightSidebarMode {
         get { storedMode }
-        set {
-            let previous = storedMode
-            setMode(newValue)
-            if isVisible, storedMode != previous { ProductAnalytics.app.featureUsed(storedMode.productFeature) }
-        }
+        set { setMode(newValue) }
     }
 
     var customSidebarName: String? {
@@ -114,11 +103,8 @@ final class FileExplorerState: ObservableObject {
         setVisible(!isVisible)
     }
 
-    /// The person's show/hide (toggle, shortcut, menu). Narrow-window
-    /// auto-collapse sets `isVisible` directly and is not counted as use.
     func setVisible(_ nextValue: Bool) {
         guard isVisible != nextValue else { return }
-        if nextValue { ProductAnalytics.app.featureUsed(storedMode.productFeature) }
 
         // Suppress both SwiftUI transactions and AppKit/Core Animation implicit layout changes.
         NSAnimationContext.beginGrouping()

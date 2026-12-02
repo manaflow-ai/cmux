@@ -36,10 +36,7 @@ let package = Package(
         ),
         .testTarget(
             name: "CmuxAuthRuntimeTests",
-            dependencies: [
-                "CmuxAuthRuntime",
-                .product(name: "StackAuth", package: "stack-auth-swift-sdk-prerelease"),
-            ],
+            dependencies: ["CmuxAuthRuntime"],
             swiftSettings: [
                 .define("CMUX_DEV_AUTH", .when(configuration: .debug)),
                 .swiftLanguageMode(.v6),

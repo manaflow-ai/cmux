@@ -82,20 +82,6 @@ struct WorkspaceRemoteConfigurationNormalizationTests {
         #expect(WorkspaceRemoteConfiguration.hasSSHOptionKey(options, key: "SERVERALIVEINTERVAL"))
         #expect(!WorkspaceRemoteConfiguration.hasSSHOptionKey(options, key: "ControlPath"))
     }
-
-    @Test("validated restore agent paths are not rechecked against the process filesystem")
-    func validatedRestoreAgentPathWins() {
-        let path = "/tmp/cmux-test-current-agent.sock"
-        #expect(WorkspaceRemoteConfiguration.resolvedAgentSocketPath(
-            sshOptions: [],
-            explicitAgentSocketPath: path,
-            explicitAgentSocketPathAlreadyValidated: true
-        ) == path)
-        #expect(WorkspaceRemoteConfiguration.resolvedAgentSocketPath(
-            sshOptions: [],
-            explicitAgentSocketPath: path
-        ) == nil)
-    }
 }
 
 @Suite("WorkspaceRemoteConfiguration value behavior")
@@ -429,10 +415,9 @@ struct WorkspaceRemoteConfigurationValueTests {
         #expect(snapshot?.persistentDaemonSlot == nil)
     }
 
-    /// Terminal overlays stay narrow while standalone SSH children receive a complete environment.
     @Test("sshTerminalStartupEnvironment carries SSH_AUTH_SOCK only when an agent socket exists")
     func startupEnvironment() {
         #expect(makeConfiguration().sshTerminalStartupEnvironment == nil)
-        #expect(makeConfiguration().sshProcessEnvironment != nil)
+        #expect(makeConfiguration().sshProcessEnvironment == nil)
     }
 }

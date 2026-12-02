@@ -1,31 +1,21 @@
 import Foundation
 
-/// Describes the PTY transfer into the root-staged, signature-verified bundled executor.
+/// Describes the PTY transfer into the root-owned bundled executor.
 struct SudoReviewedScriptTransport: Sendable, Equatable {
     let reviewedScript: Data
     let approvedScriptURL: URL
-    let privilegedHelper: SudoVerifiedHelper
-    let staging: SudoHelperStagingCommand
+    let privilegedHelperExecutableURL: URL
     let deadline: Date
-    let controlMarkers: SudoExecutionControlMarkers
+    let controlToken: String
 
-    /// Arguments passed to the staged executor after the hidden command.
-    var executorArguments: [String] {
+    var shellArguments: [String] {
         [
+            privilegedHelperExecutableURL.standardizedFileURL.path,
             SudoPrivilegedExecutor.hiddenCommand,
             String(reviewedScript.count),
             String(deadline.timeIntervalSince1970),
             approvedScriptURL.standardizedFileURL.path,
-            SudoSHA256.hex(reviewedScript),
-            controlMarkers.token,
+            controlToken,
         ]
-    }
-
-    var shellArguments: [String] {
-        staging.arguments(
-            helper: privilegedHelper,
-            failureMarker: controlMarkers.transportFailed,
-            helperArguments: executorArguments
-        )
     }
 }

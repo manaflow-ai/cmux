@@ -70,15 +70,11 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="cmux-shim-root-") as td:
         root = Path(td)
-        app_root = root / "app installed"
-        managed_parent = app_root / "cmux-cli-shims"
-        managed_root = managed_parent / SURFACE_ID
+        managed_root = root / "app installed" / "cmux-cli-shims" / SURFACE_ID
         changed_tmpdir = root / "profile tmp"
         wrapper = root / "cmux-claude-wrapper"
-        app_root.mkdir(mode=0o700)
-        managed_parent.mkdir(mode=0o700)
-        managed_root.mkdir(mode=0o700)
-        changed_tmpdir.mkdir(mode=0o700)
+        managed_root.mkdir(parents=True)
+        changed_tmpdir.mkdir()
         make_executable(wrapper)
 
         env = {

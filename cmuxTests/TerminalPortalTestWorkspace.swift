@@ -40,11 +40,7 @@ final class TerminalPortalTestWorkspace {
     }
 
     func tearDown() {
-        // The initial workspace owns a default TerminalPanel that is not part
-        // of an individual portal fixture's tracked surfaces. Finalize the
-        // manager as a closing window so pending selection/materialization
-        // work cannot start a replacement runtime after panel teardown.
-        manager.closeWorkspacesForTesting()
+        manager.tabs.forEach { $0.teardownAllPanels() }
         appDelegate.unregisterMainWindowContextForTesting(windowId: windowID)
         appDelegate.forgetRecoverableMainWindowRoute(windowId: windowID)
         AppDelegate.shared = previousAppDelegate

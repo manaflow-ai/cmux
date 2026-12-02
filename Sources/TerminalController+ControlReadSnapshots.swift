@@ -59,9 +59,7 @@ extension TerminalController {
         socketReadSnapshotStore.publish(
             ControlReadSnapshot(generation: nextGeneration, responses: responses)
         )
-        if AppDelegate.shared?.didCompleteInitialSessionRestore == true {
-            controlCommandCoordinator.markHandleTopologyRefreshCompleted()
-        }
+        controlCommandCoordinator.markHandleTopologyRefreshCompleted()
     }
 }
 

@@ -26,7 +26,7 @@ extension RemoteSessionCoordinator {
         bootstrapRemoteTTYFetchInFlight = true
         defer { bootstrapRemoteTTYFetchInFlight = false }
 
-        let command = RemotePOSIXShellCommand(script: "tty_path=\"$HOME/.cmux/relay/\(relayPort).tty\"; if [ -r \"$tty_path\" ]; then cat \"$tty_path\"; fi").commandLine
+        let command = "sh -c \("tty_path=\"$HOME/.cmux/relay/\(relayPort).tty\"; if [ -r \"$tty_path\" ]; then cat \"$tty_path\"; fi".shellSingleQuoted)"
         do {
             let result = try sshExec(
                 arguments: sshCommonArguments(batchMode: true) + ["--", configuration.destination, command],

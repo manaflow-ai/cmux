@@ -8,14 +8,11 @@ extension CMUXCLI {
         configuredRemoteCommand: String?,
         client: SocketClient,
         jsonOutput: Bool,
-        idFormat: CLIIDFormat,
-        routeIdentifier: String? = nil
+        idFormat: CLIIDFormat
     ) throws {
         var params: [String: Any] = [
             "destination": options.destination,
-            "ssh_options": SSHConnectionSharingOptions().optionsForTUIHandoff(
-                options.sshOptions, routeIdentifier: routeIdentifier
-            ),
+            "ssh_options": options.sshOptions,
             "focus": !options.noFocus,
             "operation_id": UUID().uuidString.lowercased(),
         ]

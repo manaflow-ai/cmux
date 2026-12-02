@@ -10,7 +10,7 @@ public struct SudoCLICommand {
     private let requesterCommand: String
     private let launcher: any SudoAppLaunching
     private let setupLauncher: any SudoTouchIDSetupLaunching
-    private let helperResolver: any SudoBundledHelperResolving
+    private let setupHelperURL: URL
     private let io: SudoCLIIO
     private let messages: SudoCLIMessages
     private let failureMessages: SudoFailureMessages
@@ -25,14 +25,12 @@ public struct SudoCLICommand {
     ///   - currentDirectoryURL: The script working directory.
     ///   - requesterIdentity: The generation-qualified process requesting execution.
     ///   - requesterCommand: The requester name shown during approval.
-    ///   - helperPolicy: The pinned signing identity that authenticates bundled setup helpers.
     public init(
         paths: SudoBrokerPaths,
         appBundleURL: URL,
         currentDirectoryURL: URL,
         requesterIdentity: SudoProcessIdentity,
-        requesterCommand: String,
-        helperPolicy: SudoBundledHelperPolicy
+        requesterCommand: String
     ) {
         let inspector = SystemSudoProcessInspector()
         store = SudoSpoolStore(paths: paths)
@@ -45,7 +43,10 @@ public struct SudoCLICommand {
             signaler: SystemSudoProcessSignaler()
         )
         setupLauncher = SystemSudoTouchIDSetupLauncher()
-        helperResolver = SudoBundledHelperResolver(policy: helperPolicy)
+        setupHelperURL = appBundleURL.appendingPathComponent(
+            "Contents/Resources/bin/setup-pam-tid.sh",
+            isDirectory: false
+        )
         io = .live
         messages = SudoCLIMessages()
         failureMessages = .localized
@@ -61,7 +62,7 @@ public struct SudoCLICommand {
         requesterCommand: String,
         launcher: any SudoAppLaunching,
         setupLauncher: any SudoTouchIDSetupLaunching = SystemSudoTouchIDSetupLauncher(),
-        helperResolver: any SudoBundledHelperResolving = SudoUnavailableHelperResolver(),
+        setupHelperURL: URL? = nil,
         io: SudoCLIIO,
         messages: SudoCLIMessages = SudoCLIMessages(),
         failureMessages: SudoFailureMessages,
@@ -75,7 +76,10 @@ public struct SudoCLICommand {
         self.requesterCommand = requesterCommand
         self.launcher = launcher
         self.setupLauncher = setupLauncher
-        self.helperResolver = helperResolver
+        self.setupHelperURL = setupHelperURL ?? appBundleURL.appendingPathComponent(
+            "Contents/Resources/bin/setup-pam-tid.sh",
+            isDirectory: false
+        )
         self.io = io
         self.messages = messages
         self.failureMessages = failureMessages
@@ -113,8 +117,7 @@ public struct SudoCLICommand {
                 )
             }
             do {
-                let helper = try helperResolver.touchIDSetupScript()
-                return try setupLauncher.run(helper: helper)
+                return try setupLauncher.run(helperURL: setupHelperURL)
             } catch {
                 throw SudoCLICommandError(message: messages.touchIDSetupFailed)
             }

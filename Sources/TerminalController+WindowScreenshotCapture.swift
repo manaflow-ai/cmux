@@ -41,12 +41,9 @@ extension TerminalController {
                 mainWindow: NSApp.mainWindow,
                 terminalWindow: self.tabManager?.window
             )
-            guard let selected = window else { return nil }
-            // A window-modal sheet is what the person sees; when the app is
-            // not active its parent stays key, so capture the sheet directly.
-            let target = selected.attachedSheet.flatMap { $0.isVisible ? $0 : nil } ?? selected
+            guard let window else { return nil }
             return WindowScreenshotTarget(
-                windowNumber: target.windowNumber
+                windowNumber: window.windowNumber
             )?.windowID
         }
         guard let captureTarget else {

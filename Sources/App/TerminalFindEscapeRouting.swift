@@ -12,15 +12,14 @@ func cmuxCloseFocusedTerminalFindForEscape(event: NSEvent, appDelegate: AppDeleg
     if shortcutWindow?.firstResponder is TextBoxInputTextView {
         return false
     }
-    let focusedFindField = cmuxFindTextFieldOwner(for: shortcutWindow?.firstResponder)
+    let terminalFindFieldOwnsResponder = cmuxFindTextFieldOwner(for: shortcutWindow?.firstResponder)?
+        .identifier?.rawValue == "TerminalFindSearchTextField"
     let targetTabManager = appDelegate.synchronizeActiveMainWindowContext(preferredWindow: shortcutWindow)
 
     guard let panel = (targetTabManager ?? appDelegate.tabManager)?.selectedTerminalPanel,
           panel.searchState != nil,
-          // A find field outside this panel (another window or pane) closes its own find.
-          focusedFindField.map({ $0.isDescendant(of: panel.hostedView) }) ?? true,
           !shortcutResponderHasMarkedText(shortcutWindow?.firstResponder),
-          focusedFindField != nil || appDelegate.allowsTerminalKeyboardFocus(
+          terminalFindFieldOwnsResponder || appDelegate.allowsTerminalKeyboardFocus(
               workspaceId: panel.workspaceId,
               panelId: panel.id,
               in: shortcutWindow

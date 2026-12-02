@@ -1,4 +1,3 @@
-import CmuxCloudResizeCore
 import CmuxSurfaceCatalogModel
 import Foundation
 
@@ -19,8 +18,6 @@ public enum MachineSnapshotBuilder: Sendable {
                 activity: activity(fromStatus: info.status),
                 createdAt: nil,
                 label: info.name == id ? nil : info.name,
-                usesResourcePool: CloudVMResourcePool.usesResourcePool(forStatus: info.status),
-                occupiesMachineSlot: VMListPage.occupiesMachineSlot(forStatus: info.status),
                 privateAddress: info.privateAddress
             )
         }
@@ -40,7 +37,7 @@ public enum MachineSnapshotBuilder: Sendable {
         let freeAccess = summary.freeAccessExpiresAt.map { expiresAt in
             freeAccessState(expiresAt: Date(timeIntervalSince1970: TimeInterval(expiresAt) / 1000), now: now)
         } ?? freeAccessState(createdAt: createdAt, windowDays: freeAccessWindowDays, now: now)
-        var snapshot = MachineSnapshot(
+        return MachineSnapshot(
             id: summary.id,
             provider: summary.provider,
             image: summary.image,
@@ -53,14 +50,8 @@ public enum MachineSnapshotBuilder: Sendable {
             slug: summary.slug,
             freeAccess: freeAccess,
             stats: summary.capabilities.stats ? previousStats : nil,
-            resourceReservation: summary.resourceReservation,
-            resourcePoolClaim: summary.resourcePoolClaim,
-            usesResourcePool: CloudVMResourcePool.usesResourcePool(forStatus: summary.status),
-            occupiesMachineSlot: VMListPage.occupiesMachineSlot(forStatus: summary.status),
             privateAddress: summary.preferredPrivateAddress
         )
-        snapshot.agentUpdates = summary.agentUpdates
-        return snapshot
     }
 
     /// Row state from a known expiry instant.
@@ -172,20 +163,6 @@ public enum MachineSnapshotBuilder: Sendable {
         }
     }
 
-    /// Updates only one machine's user label while a rename command is in flight.
-    public static func applyingLabel(
-        to snapshots: [MachineSnapshot],
-        machineID: String,
-        label: String?
-    ) -> [MachineSnapshot] {
-        snapshots.map { snapshot in
-            guard snapshot.id == machineID else { return snapshot }
-            var next = snapshot
-            next.label = label
-            return next
-        }
-    }
-
     /// Recomputes only the free-access facet of existing snapshots against a
     /// fresh clock — no network, stats and identity preserved.
     public static func applyingFreeAccess(
@@ -211,11 +188,6 @@ public enum MachineSnapshotBuilder: Sendable {
         }
     }
 
-    /// Saved machines that occupy a plan slot, including paused machines.
-    public static func activeCount(of machines: [MachineSnapshot]) -> Int {
-        machines.count(where: \.occupiesMachineSlot)
-    }
-
     public static func planSnapshot(
         activeCount: Int,
         limits: VMPlanLimits?,
@@ -231,8 +203,7 @@ public enum MachineSnapshotBuilder: Sendable {
             planId: limits.planId,
             freeAccessWindowDays: limits.freeAccessWindowDays,
             freeAccessExpiresAt: expiresAt,
-            freeAccessBanner: freeAccessBanner(expiresAt: expiresAt, isPaidPlan: isPaidPlan, now: now),
-            resourcePool: limits.resourcePool
+            freeAccessBanner: freeAccessBanner(expiresAt: expiresAt, isPaidPlan: isPaidPlan, now: now)
         )
     }
 }

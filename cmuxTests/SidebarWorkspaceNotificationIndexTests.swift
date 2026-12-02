@@ -140,8 +140,7 @@ struct SidebarWorkspaceContextMenuTargetAggregateTests {
                 isMultiSelected: true,
                 isRemote: true,
                 remoteState: .disconnected,
-                settings: settings,
-                hasManualCustomColor: true
+                settings: settings
             ),
             singleWorkspaceId: Self.rowInput(
                 workspaceId: singleWorkspaceId,
@@ -175,9 +174,6 @@ struct SidebarWorkspaceContextMenuTargetAggregateTests {
         )
 
         let selected = list.selectedContextMenuTargetAggregate
-        #expect(selected.hasManualCustomColor)
-        let clickedOriginTintRow = try #require(rows[connectingWorkspaceId])
-        #expect(clickedOriginTintRow.rowSnapshot(list: list).contextMenu.hasManualCustomColor)
         #expect(selected.targetWorkspaceIds == [connectingWorkspaceId, disconnectedWorkspaceId])
         #expect(selected.remoteTargetWorkspaceIds == [connectingWorkspaceId, disconnectedWorkspaceId])
         #expect(!selected.allRemoteTargetsConnecting)
@@ -210,15 +206,14 @@ struct SidebarWorkspaceContextMenuTargetAggregateTests {
         isMultiSelected: Bool,
         isRemote: Bool,
         remoteState: WorkspaceRemoteConnectionState,
-        settings: SidebarTabItemSettingsSnapshot,
-        hasManualCustomColor: Bool = false
+        settings: SidebarTabItemSettingsSnapshot
     ) -> SidebarWorkspaceRowInput {
         SidebarWorkspaceRowInput(
             workspaceId: workspaceId,
             groupId: groupId,
             index: 0,
             workspaceCount: 3,
-            workspace: SidebarWorkspaceSnapshotTests.snapshot(),
+            workspace: SidebarWorkspaceSnapshotRefreshPolicyTests.snapshot(),
             isActive: false,
             isMultiSelected: isMultiSelected,
             hasUserCustomTitle: false,
@@ -246,8 +241,7 @@ struct SidebarWorkspaceContextMenuTargetAggregateTests {
             contextMenuPinState: nil,
             inferredTaskStatus: .todo,
             activeTodoOverride: nil,
-            isTodoStatusHidden: false,
-            hasManualCustomColor: hasManualCustomColor
+            isTodoStatusHidden: false
         )
     }
 

@@ -6,47 +6,36 @@ import SwiftUI
 /// panel shows from the moment the sheet's Create is pressed until the fleet
 /// list returns the real machine. Mirrors ``CloudTreeMachineRowContent``'s
 /// two layouts so the row sits in the same column grid as its neighbours;
-/// a spinner while running, or a warning once failed, follows the name.
+/// the leading slot carries a spinner while running and a warning once
+/// failed.
 struct CloudTreePendingMachineRowContent: View {
     let operation: MachineCreateOperation
     var style: CloudTreeStyle = CloudTreeStyleStore.current
     @Environment(\.cmuxGlobalFontMagnificationPercent) private var magnification
 
     var body: some View {
-        if operation.failureOutput != nil {
-            failureRow
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(operation.summaryLine)
-        } else {
-            pendingRow
-        }
-    }
-
-    @ViewBuilder
-    private var pendingRow: some View {
         switch style.machineRowLayout {
         case .singleLine:
             CloudTreeMachineBand(style: style) {
-                // Centered, not baseline-aligned: the glyph has no text
-                // baseline, so on a baseline it drops below the name.
-                HStack(alignment: .center, spacing: style.rowGrid.dotGap) {
-                    name
-                    statusGlyph
-                    status
-                        .layoutPriority(1)
+                HStack(alignment: .center, spacing: scaled(style.iconGap)) {
+                    leadingGlyph
+                        .frame(width: scaled(max(style.iconSlot, style.iconSize)), alignment: .center)
+                    HStack(alignment: .firstTextBaseline, spacing: style.rowGrid.dotGap) {
+                        name
+                        status
+                    }
                     Spacer(minLength: style.rowGrid.trailingGap)
                 }
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(operation.summaryLine)
         case .twoLine:
-            HStack(alignment: .top, spacing: 0) {
+            HStack(alignment: .top, spacing: scaled(style.iconGap)) {
+                leadingGlyph
+                    .frame(width: scaled(max(style.iconSlot, style.iconSize)), height: scaled(style.machineNameLineHeight), alignment: .center)
                 VStack(alignment: .leading, spacing: scaled(style.rowGrid.machineLineSpacing)) {
-                    HStack(alignment: .center, spacing: style.rowGrid.dotGap) {
-                        name
-                        statusGlyph
-                    }
-                    .frame(height: scaled(style.machineNameLineHeight))
+                    name
+                        .frame(height: scaled(style.machineNameLineHeight))
                     status
                         .frame(height: scaled(style.machineSubtitleLineHeight))
                 }
@@ -59,26 +48,8 @@ struct CloudTreePendingMachineRowContent: View {
         }
     }
 
-    /// A failed create has no machine identity to show. Rendering the request
-    /// placeholder beside the failure duplicates the same row's meaning and
-    /// leaves a truncated `New…` label before the useful error text.
-    private var failureRow: some View {
-        CloudTreeMachineBand(style: style) {
-            HStack(alignment: .center, spacing: style.rowGrid.dotGap) {
-                statusGlyph
-                status
-                    .layoutPriority(1)
-                Spacer(minLength: style.rowGrid.trailingGap)
-            }
-            .frame(height: scaled(style.machineNameLineHeight))
-        }
-    }
-
-    /// Progress or failure, drawn after the name rather than in a leading slot:
-    /// the name sits on the column the created machine's row will use, so it
-    /// does not jump when the fleet list returns the real machine.
     @ViewBuilder
-    private var statusGlyph: some View {
+    private var leadingGlyph: some View {
         if operation.isRunning || operation.isReconciling {
             ProgressView()
                 .controlSize(.mini)

@@ -1,7 +1,7 @@
 internal import Foundation
 
 // Timer-backed keepalive for non-websocket daemon transports. WebSocket uses
-// its own ping path in RemoteDaemonRPCClient+Events.swift.
+// URLSession's ping path in RemoteDaemonRPCClient+Events.swift.
 extension RemoteDaemonRPCClient {
     func startTransportKeepalive() {
         stateQueue.sync {
@@ -31,7 +31,7 @@ extension RemoteDaemonRPCClient {
     }
 
     func sendTransportKeepaliveLocked() {
-        guard !isClosed, webSocketConnection == nil else {
+        guard !isClosed, webSocketTask == nil else {
             stopTransportKeepaliveLocked()
             return
         }

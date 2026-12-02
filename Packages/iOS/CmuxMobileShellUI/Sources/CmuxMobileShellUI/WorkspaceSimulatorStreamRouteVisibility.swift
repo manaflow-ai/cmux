@@ -14,29 +14,20 @@ extension WorkspaceShellView {
         compactNavigationPath: [MobileWorkspacePreview.ID],
         notificationNavigationPath: [MobileWorkspacePreview.ID],
         workspaceSearchNavigationPath: [MobileWorkspacePreview.ID],
-        notificationSearchNavigationPath: [MobileWorkspacePreview.ID],
-        feedNavigationPath: [MobileWorkspacePreview.ID] = []
+        notificationSearchNavigationPath: [MobileWorkspacePreview.ID]
     ) -> MobileWorkspacePreview.ID? {
-        guard selectedPrimaryTab != .cloud else { return nil }
-        // Workspace and notification tabs show the selected split detail.
+        // Split navigation always presents the selected workspace in the
+        // detail column, regardless of which destination the sidebar shows.
         guard usesCompactStack else {
             return selectedWorkspaceID
         }
         switch selectedPrimaryTab {
-        case .home:
-            return nil
         case .workspaces:
             return compactNavigationPath.last
-        case .feed:
-            return feedNavigationPath.last
         case .notifications:
             return notificationNavigationPath.last
-        case .cloud:
-            return nil
         case .search:
             switch searchScope {
-            case .feed:
-                return nil
             case .workspaces:
                 return workspaceSearchNavigationPath.last
             case .notifications:

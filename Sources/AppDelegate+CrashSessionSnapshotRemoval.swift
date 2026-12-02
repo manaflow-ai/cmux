@@ -55,10 +55,6 @@ extension AppDelegate {
             // here, and the next autosave would replace it. Copy it aside.
             sessionSnapshotStore.preserveNewerSchemaSnapshot(fileURL: primaryURL)
             sessionSnapshotStore.preserveNewerSchemaSnapshot(fileURL: backupURL)
-            // Any other unrestorable snapshot is copied aside too, so a later
-            // autosave cannot destroy data a fixed build could still recover.
-            sessionSnapshotStore.preserveUnusableSnapshot(fileURL: primaryURL)
-            sessionSnapshotStore.preserveUnusableSnapshot(fileURL: backupURL)
         }
     }
 
@@ -135,21 +131,26 @@ extension AppDelegate {
         }
     }
 
+    private nonisolated static var crashOnlyPrimarySnapshotRemovalDefaultsKey: String {
+        "cmux.session.crashOnlyPrimarySnapshotRemoval.v1"
+    }
+
     nonisolated static func markCrashOnlyPrimarySnapshotRemoval(
         defaults: UserDefaults = .standard
     ) {
-        SessionSnapshotPersistenceWriter.markCrashOnlyPrimarySnapshotRemoval(defaults: defaults)
+        defaults.setIfChanged(true, forKey: crashOnlyPrimarySnapshotRemovalDefaultsKey)
     }
 
     nonisolated static func hasCrashOnlyPrimarySnapshotRemovalMarker(
         defaults: UserDefaults = .standard
     ) -> Bool {
-        SessionSnapshotPersistenceWriter.hasCrashOnlyPrimarySnapshotRemovalMarker(defaults: defaults)
+        defaults.bool(forKey: crashOnlyPrimarySnapshotRemovalDefaultsKey)
     }
 
     nonisolated static func clearCrashOnlyPrimarySnapshotRemovalMarker(
         defaults: UserDefaults = .standard
     ) {
-        SessionSnapshotPersistenceWriter.clearCrashOnlyPrimarySnapshotRemovalMarker(defaults: defaults)
+        // Called on every autosave write; skip the no-op removal notification.
+        defaults.removeObjectIfPresent(forKey: crashOnlyPrimarySnapshotRemovalDefaultsKey)
     }
 }

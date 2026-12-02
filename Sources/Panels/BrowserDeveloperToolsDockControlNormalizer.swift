@@ -1,5 +1,4 @@
 import AppKit
-import CmuxBrowser
 import WebKit
 
 @MainActor

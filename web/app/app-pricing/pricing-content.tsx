@@ -7,10 +7,7 @@ import {
   MAX_PLAN_ID,
   GO_PLAN_ID,
   PRO_PLAN_ID,
-  type BillingManagementKind,
-  type PersonalBillingSource,
 } from "../../services/billing/pro";
-import { APPLE_MANAGE_SUBSCRIPTIONS_URL } from "../../services/billing/apple/config";
 import enMessages from "../../messages/en.json";
 import {
   appPricingCheckoutURL,
@@ -33,7 +30,6 @@ import {
   PricingCategorySection,
   PricingCompareTable,
   PrimaryLink,
-  ResumePlanButton,
   SecondaryLink,
   visibleCompareRows,
   visibleFaqItems,
@@ -42,7 +38,6 @@ import {
   type FaqItem,
 } from "../components/pricing-shared";
 import { PricingCheckoutButton } from "../components/pricing-checkout";
-import { ProPlanCard } from "../components/pro-plan-card";
 import {
   MAX_PRICING_USD,
   GO_PRICING_USD,
@@ -83,7 +78,7 @@ export function AppPricingContent({
   // subscriber's plan current; only the Max card does.
   const isMax = snapshot.planId === MAX_PLAN_ID;
   const isGo = snapshot.planId === GO_PLAN_ID;
-  const showGo = isGo || goPlanEnabled;
+  const showGo = isGo || (goPlanEnabled && !snapshot.isPro);
   const isProCurrent = snapshot.isPro && !isMax && !isGo;
   const requestOrigin = appPricingRequestOrigin(headersList);
   const cmuxScheme = validatedNativeCallbackScheme(
@@ -91,30 +86,19 @@ export function AppPricingContent({
     appPricingRequest(headersList),
   );
   const appStorePaymentGated = isAppStoreDistributionMode(params);
-  // An App Store subscriber manages personal plans in the App Store, never
-  // through Stripe checkout or a portal plan switch it has no customer for.
-  const appStoreManaged = snapshot.billingSource === "apple" && !appStorePaymentGated;
   const proAction = personalPlanActionState({
     isCurrent: isProCurrent,
     appStorePaymentGated,
-    appStoreManaged,
     manageBilling: (canManageBilling && !isGo) || isMax,
   });
   // A Pro subscriber keeps the Max checkout link; the server routes an active
-  // Pro subscription to the plan switch. A failed payment is fixed in the
-  // portal first.
-  const maxNeedsPaymentFix = snapshot.isPro && !isMax && snapshot.paymentPastDue === true;
+  // Pro subscription to the Stripe portal upgrade flow.
   const maxAction = personalPlanActionState({
     isCurrent: isMax,
     appStorePaymentGated,
-    appStoreManaged,
-    manageBilling: canManageBilling && (!snapshot.isPro || maxNeedsPaymentFix),
+    manageBilling: canManageBilling && !snapshot.isPro,
   });
   const portalVisible = canManageBilling && !appStorePaymentGated;
-  // While a cancellation is scheduled the current plan's action is Resume.
-  const resumeLabel = (plan: string) => snapshot.cancelScheduled
-    ? pricingMessage(pricing.resumePlan, { plan })
-    : undefined;
   // The app that opened this page tags it with the button it came from and
   // its release channel; forward that to checkout. An app build that predates
   // the tags still counts as an app-originated checkout.
@@ -123,16 +107,13 @@ export function AppPricingContent({
     [CHECKOUT_CLIENT_PARAM]: appStorePaymentGated ? "ios" : "mac",
     ...checkoutAttributionParamsFrom(params),
   };
-  const proCheckoutHrefs = {
-    month: appPricingCheckoutURL("pro", requestOrigin, cmuxScheme, "month", attribution),
-    year: appPricingCheckoutURL("pro", requestOrigin, cmuxScheme, "year", attribution),
-  };
-  const proAnnualLabelSet = {
-    billingPeriod: pricing.billingPeriod,
-    yearly: pricing.pro.annual.yearly,
-    monthly: pricing.monthly,
-    perMonth: pricing.perMonth,
-  };
+  const proCheckoutHref = appPricingCheckoutURL(
+    "pro",
+    requestOrigin,
+    cmuxScheme,
+    "month",
+    attribution,
+  );
   const teamCheckoutHref = appPricingCheckoutURL(
     "team",
     requestOrigin,
@@ -140,13 +121,19 @@ export function AppPricingContent({
     "month",
     attribution,
   );
-  // The checkout endpoint decides whether this is a new purchase or a switch
-  // of an existing subscription. Pro access alone does not mean a Stripe
-  // customer exists (an operator grant has none).
-  const maxCheckoutHrefs = {
-    month: appPricingCheckoutURL("max", requestOrigin, cmuxScheme, "month", attribution),
-    year: appPricingCheckoutURL("max", requestOrigin, cmuxScheme, "year", attribution),
-  };
+  // Max is monthly only: one checkout link, no interval parameter.
+  const maxCheckoutHref =
+    snapshot.isPro && !isMax
+      ? withExternalBrowserIntent(
+          `/api/billing/portal?flow=switch_plan&plan=max&cmux_source=${encodeURIComponent(CHECKOUT_SOURCE_APP_PRICING)}&cmux_client=${encodeURIComponent(appStorePaymentGated ? "ios" : "mac")}`,
+        )
+      : appPricingCheckoutURL(
+          "max",
+          requestOrigin,
+          cmuxScheme,
+          undefined,
+          attribution,
+        );
   const maxComparePrice = `$${MAX_PRICING_USD.month.billedAmount} ${pricing.perMonth}`;
   const signInHref = appPricingSignInHref(cmuxScheme, params);
   const banner = pending
@@ -220,13 +207,9 @@ export function AppPricingContent({
             ) : null
           }
         >
-          {appStoreManaged ? (
-            <AppStoreManageAction portalVisible={portalVisible} />
-          ) : isGo ? (
+          {isGo ? (
             <div className="space-y-2">
-              {portalVisible && snapshot.cancelScheduled ? (
-                <ResumePlanButton>{resumeLabel(pricing.go.name)}</ResumePlanButton>
-              ) : portalVisible ? (
+              {portalVisible ? (
                 <SecondaryLink href="/api/billing/portal">
                   {pricing.manageBilling}
                 </SecondaryLink>
@@ -257,67 +240,63 @@ export function AppPricingContent({
         </PlanCard>
       ) : null}
 
-      {/* Pro: sold monthly or yearly. */}
-      <ProPlanCard
+      <PlanCard
         name={pricing.pro.name}
-        surface="app_pricing"
-        monthlyOnly={isGo}
-        initialInterval={firstParam(params.interval) === "year" ? "year" : "month"}
-        labels={proAnnualLabelSet}
-        checkoutHrefs={proCheckoutHrefs}
-        location="app_pricing"
-        requiresSignIn={!pending && !snapshot.authenticated}
-        ctaLabel={pricing.pro.cta}
+        price={`$${PRO_PRICING_USD.month.billedAmount}`}
+        period={pricing.perMonth}
         badge={
           isProCurrent ? (
             <CurrentPlanBadge>{pricing.currentPlan}</CurrentPlanBadge>
           ) : null
         }
-        action={proAction === "checkout" ? undefined : (
-          <PersonalPlanAction
-            state={proAction}
-            unavailableLabel={pending ? pricing.pro.cta : undefined}
-            portalVisible={portalVisible}
-            resumeLabel={resumeLabel(pricing.pro.name)}
-            checkout={null}
-          />
-        )}
       >
+        <PersonalPlanAction
+          state={proAction}
+          unavailableLabel={pending ? pricing.pro.cta : undefined}
+          portalVisible={portalVisible}
+          checkout={
+            <PricingCheckoutButton
+              href={proCheckoutHref}
+              requiresSignIn={!pending && !snapshot.authenticated}
+              location="app_pricing"
+            >
+              {pricing.pro.cta}
+            </PricingCheckoutButton>
+          }
+        />
         <p className="mt-5 text-sm font-medium">{pricing.pro.featuresLead}</p>
         <FeatureList items={proFeatures} />
-      </ProPlanCard>
+      </PlanCard>
 
-      {/* Max: larger machines with the same 20% annual discount as Pro. */}
-      <ProPlanCard
+      {/* Max: larger machines on the monthly personal plan. */}
+      <PlanCard
         name={pricing.max.name}
-        plan="max"
-        pricing={MAX_PRICING_USD}
-        surface="app_pricing"
-        monthlyOnly={false}
-        initialInterval={firstParam(params.interval) === "year" ? "year" : "month"}
-        labels={proAnnualLabelSet}
-        checkoutHrefs={maxCheckoutHrefs}
-        location="app_pricing"
-        requiresSignIn={!pending && !snapshot.authenticated}
-        ctaLabel={pricing.max.cta}
+        price={`$${MAX_PRICING_USD.month.billedAmount}`}
+        period={pricing.perMonth}
         badge={
           isMax ? (
             <CurrentPlanBadge>{pricing.currentPlan}</CurrentPlanBadge>
           ) : null
         }
-        action={maxAction === "checkout" ? undefined : (
-          <PersonalPlanAction
+      >
+        <PersonalPlanAction
           state={maxAction}
           unavailableLabel={pending ? pricing.max.cta : undefined}
           portalVisible={portalVisible}
-          resumeLabel={resumeLabel(pricing.max.name)}
-          checkout={null}
-          />
-        )}
-      >
+          checkout={
+            <PricingCheckoutButton
+              href={maxCheckoutHref}
+              requiresSignIn={!pending && !snapshot.authenticated}
+              location="app_pricing"
+              plan="max"
+            >
+              {pricing.max.cta}
+            </PricingCheckoutButton>
+          }
+        />
         <p className="mt-5 text-sm font-medium">{pricing.max.featuresLead}</p>
         <FeatureList items={pricing.max.features} />
-      </ProPlanCard>
+      </PlanCard>
     </PricingCategorySection>
   );
   const comparison = (
@@ -458,32 +437,23 @@ export type AppPlanSnapshot = {
   developmentPro: boolean;
   planId: string;
   isPro: boolean;
-  billingManagement: BillingManagementKind;
-  /** An App Store subscriber manages personal plans in the App Store. */
-  billingSource?: PersonalBillingSource;
-  /** The Stripe subscription ends at period end; pricing offers Resume. */
-  cancelScheduled?: boolean;
-  /** The Stripe subscription has a failed payment to fix before a switch. */
-  paymentPastDue?: boolean;
+  billingManagement: "stripe" | "none";
   email: string | null;
 };
 
 type PersonalPlanActionState =
-  "app_store" | "current" | "unavailable" | "manage" | "checkout";
+  "current" | "unavailable" | "manage" | "checkout";
 
 /** Which action a personal plan card (Pro, Max) offers the signed-in account. */
 function personalPlanActionState({
   isCurrent,
   appStorePaymentGated,
-  appStoreManaged,
   manageBilling,
 }: {
   isCurrent: boolean;
   appStorePaymentGated: boolean;
-  appStoreManaged: boolean;
   manageBilling: boolean;
 }): PersonalPlanActionState {
-  if (appStoreManaged) return "app_store";
   if (isCurrent) return "current";
   // Apple 3.1.1: no external billing or purchase links inside App Store builds.
   if (appStorePaymentGated) return "unavailable";
@@ -495,23 +465,15 @@ function PersonalPlanAction({
   state,
   portalVisible,
   unavailableLabel,
-  resumeLabel,
   checkout,
 }: {
   state: PersonalPlanActionState;
   portalVisible: boolean;
   unavailableLabel?: string;
-  /** Set while the current plan's cancellation is scheduled. */
-  resumeLabel?: string;
   checkout: ReactNode;
 }) {
   switch (state) {
-    case "app_store":
-      return <AppStoreManageAction portalVisible={portalVisible} />;
     case "current":
-      if (portalVisible && resumeLabel) {
-        return <ResumePlanButton>{resumeLabel}</ResumePlanButton>;
-      }
       return portalVisible ? (
         <SecondaryLink href="/api/billing/portal">
           {pricing.manageBilling}
@@ -532,45 +494,15 @@ function PersonalPlanAction({
   }
 }
 
-/** "Manage in the App Store", plus Stripe's portal while a Stripe subscription still bills. */
-function AppStoreManageAction({ portalVisible }: { portalVisible: boolean }) {
-  return (
-    <div className="space-y-2">
-      <SecondaryLink href={APPLE_MANAGE_SUBSCRIPTIONS_URL}>
-        {pricing.manageInAppStore}
-      </SecondaryLink>
-      {portalVisible ? (
-        <SecondaryLink href="/api/billing/portal">
-          {pricing.manageBilling}
-        </SecondaryLink>
-      ) : null}
-    </div>
-  );
-}
-
 type BillingBannerModel = {
   message: string;
   action?: { href: string; label: string };
 };
 
-/** The page's own sign-in link, built from the request before the page renders. */
-export function appPricingRequestSignInHref(
-  params: Record<string, string | string[] | undefined>,
-  headersList: Headers,
-): string {
-  const cmuxScheme = validatedNativeCallbackScheme(
-    firstParam(params.cmux_scheme),
-    appPricingRequest(headersList),
-  );
-  return appPricingSignInHref(cmuxScheme, params);
-}
-
 /// In-webview sign-in that also signs the native app in: Stack sign-in sets
 /// the webview's session cookies, then /handler/after-sign-in hands tokens to
-/// the app through its <scheme>://auth-callback URL. The app applies this
-/// stateless callback without a prompt only when its embedded browser delivers
-/// it (same-origin, user-activated link); from any other route the user must
-/// approve it in a native dialog.
+/// the app through its <scheme>://auth-callback URL. The stateless callback is
+/// accepted by the app's fallback path (HostBrowserSignInFlow.handleCallbackURL).
 /// web_return_to lets the embedded browser navigate back to this pricing page
 /// (with its appearance params intact) once the app has consumed the callback.
 function appPricingSignInHref(

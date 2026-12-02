@@ -8,8 +8,7 @@ extension CanvasRootView {
         minimapAccessibilityLabel: String = "",
         minimapAccessibilityHelp: String = "",
         callbacks: CanvasHostCallbacks,
-        themeProvider: @escaping () -> CanvasTheme,
-        themeChangeSignals: [CanvasThemeChangeSignal] = []
+        themeProvider: @escaping () -> CanvasTheme
     ) {
         self.init(
             model: model,
@@ -18,7 +17,6 @@ extension CanvasRootView {
             minimapAccessibilityHelp: minimapAccessibilityHelp,
             callbacks: callbacks,
             themeProvider: themeProvider,
-            themeChangeSignals: themeChangeSignals,
             minimapClock: ContinuousClock()
         )
     }

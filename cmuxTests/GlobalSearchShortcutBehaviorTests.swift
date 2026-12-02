@@ -39,10 +39,8 @@ extension GlobalSearchShortcutBehaviorTests {
         let window = try makeMainWindow(appDelegate: appDelegate)
         defer { closeWindow(window, appDelegate: appDelegate) }
 
-        // Plain Command-U: no default claims it (Command-J is click-by-hint
-        // since #19338), so setShortcut keeps it.
         let shortcut = StoredShortcut(
-            key: "u",
+            key: "j",
             command: true,
             shift: false,
             option: false,
@@ -60,9 +58,9 @@ extension GlobalSearchShortcutBehaviorTests {
 
         NSApp.sendEvent(
             try makeKeyDownEvent(
-                key: "u",
+                key: "j",
                 modifiers: [.command],
-                keyCode: 32,
+                keyCode: 38,
                 windowNumber: popoverWindow.windowNumber
             )
         )

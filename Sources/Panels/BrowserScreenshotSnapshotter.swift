@@ -605,7 +605,7 @@ enum BrowserScreenshotWebViewSnapshotter {
         }
 
         let timer = Timer(timeInterval: timeout, repeats: false) { _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 finish(.failure(BrowserScreenshotError.automationTimedOut))
             }
         }
@@ -1120,20 +1120,26 @@ private final class BrowserScreenshotExpectedURLWaiter: @unchecked Sendable {
 
         urlObservation = webView.observe(\.url, options: [.new]) { [weak self] _, _ in
             guard let self else { return }
-            Task { @MainActor [weak self] in
-                self?.finishIfReady()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.finishIfReady()
+                }
             }
         }
         loadingObservation = webView.observe(\.isLoading, options: [.new]) { [weak self] _, _ in
             guard let self else { return }
-            Task { @MainActor [weak self] in
-                self?.finishIfReady()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.finishIfReady()
+                }
             }
         }
         let timer = Timer(timeInterval: timeout, repeats: false) { [weak self] _ in
             guard let self else { return }
-            Task { @MainActor [weak self] in
-                self?.finish(.failure(BrowserScreenshotError.emptySnapshot))
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.finish(.failure(BrowserScreenshotError.emptySnapshot))
+                }
             }
         }
         timeoutTimer = timer

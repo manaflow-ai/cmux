@@ -15,7 +15,7 @@ public import CmuxCore
 /// Isolation design (two serial queues + blocking semaphores, deliberately
 /// not an actor):
 /// - **Who mutates:** all transport state (`process`, pipes/handles, the
-///   socket-forward directory, websocket connection, `isClosed`,
+///   socket-forward directory, websocket task/session/delegate, `isClosed`,
 ///   `shouldReportTermination`,
 ///   `stdoutBuffer`, `stderrBuffer`, and both subscription maps) is confined
 ///   to `stateQueue`; readability/termination/receive callbacks hop onto it
@@ -74,6 +74,7 @@ public final class RemoteDaemonRPCClient: @unchecked Sendable {
     /// Package-owned NSError metadata key for the daemon's structured RPC error code.
     static let rpcErrorCodeUserInfoKey = "cmux.remote.daemon.rpc.error_code"
     static let maxCloudCLIRequestsInFlight = 4
+
     /// Returns the daemon's structured RPC error code preserved on `error`.
     ///
     /// RPC callers should classify this stable code before consulting the
@@ -130,7 +131,9 @@ public final class RemoteDaemonRPCClient: @unchecked Sendable {
     var stdoutHandle: FileHandle?
     var stderrHandle: FileHandle?
     var forwardSocketDirectory: RemoteDaemonForwardSocketDirectory?
-    var webSocketConnection: RemoteDaemonWebSocketConnection?
+    var webSocketSession: URLSession?
+    var webSocketTask: URLSessionWebSocketTask?
+    var webSocketDelegate: RemoteDaemonWebSocketDelegate?
     var webSocketKeepaliveTimer: (any DispatchSourceTimer)?
     var webSocketKeepaliveTimeoutWorkItem: DispatchWorkItem?
     var webSocketKeepaliveInFlight = false
@@ -278,13 +281,13 @@ public final class RemoteDaemonRPCClient: @unchecked Sendable {
     }
 
     func stop(suppressTerminationCallback: Bool) {
-        let captured: (Process?, FileHandle?, FileHandle?, FileHandle?, RemoteDaemonWebSocketConnection?, Bool, String) = stateQueue.sync {
+        let captured: (Process?, FileHandle?, FileHandle?, FileHandle?, URLSessionWebSocketTask?, URLSession?, Bool, String) = stateQueue.sync {
             let detail = Self.bestErrorLine(stderr: stderrBuffer) ?? "daemon transport stopped"
             let shouldNotify = !suppressTerminationCallback && !isClosed
             shouldReportTermination = !suppressTerminationCallback
             removeForwardSocketDirectoryLocked()
             if isClosed {
-                return (nil, nil, nil, nil, nil, false, detail)
+                return (nil, nil, nil, nil, nil, nil, false, detail)
             }
 
             isClosed = true
@@ -293,7 +296,8 @@ public final class RemoteDaemonRPCClient: @unchecked Sendable {
             let capturedStdin = stdinHandle
             let capturedStdout = stdoutHandle
             let capturedStderr = stderrHandle
-            let capturedWebSocketConnection = webSocketConnection
+            let capturedWebSocketTask = webSocketTask
+            let capturedWebSocketSession = webSocketSession
 
             stopWebSocketKeepaliveLocked()
             stopTransportKeepaliveLocked()
@@ -304,7 +308,9 @@ public final class RemoteDaemonRPCClient: @unchecked Sendable {
             stdinHandle = nil
             stdoutHandle = nil
             stderrHandle = nil
-            webSocketConnection = nil
+            webSocketTask = nil
+            webSocketSession = nil
+            webSocketDelegate = nil
             streamSubscriptions.removeAll(keepingCapacity: false)
             failPTYSubscriptionsLocked(detail)
             return (
@@ -312,7 +318,8 @@ public final class RemoteDaemonRPCClient: @unchecked Sendable {
                 capturedStdin,
                 capturedStdout,
                 capturedStderr,
-                capturedWebSocketConnection,
+                capturedWebSocketTask,
+                capturedWebSocketSession,
                 shouldNotify,
                 detail
             )
@@ -326,9 +333,10 @@ public final class RemoteDaemonRPCClient: @unchecked Sendable {
         if let process = captured.0, process.isRunning {
             process.terminate()
         }
-        captured.4?.cancel()
-        if captured.5 {
-            onUnexpectedTermination(captured.6)
+        captured.4?.cancel(with: .normalClosure, reason: nil)
+        captured.5?.invalidateAndCancel()
+        if captured.6 {
+            onUnexpectedTermination(captured.7)
         }
     }
 

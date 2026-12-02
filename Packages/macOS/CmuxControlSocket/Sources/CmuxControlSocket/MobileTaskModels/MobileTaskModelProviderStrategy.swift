@@ -42,15 +42,10 @@ public struct MobileTaskModelProviderStrategy: Sendable {
     /// local debug catalog with an owned cache fallback, and OpenCode exposes
     /// `opencode models`. No product-owned list participates in this result.
     ///
-    /// - Parameters:
-    ///   - provider: Provider whose model list is requested.
-    ///   - claudeExecutable: Host-configured Claude executable, passed as one
-    ///     shell argument. Defaults to login-shell lookup of claude and is
-    ///     ignored for other providers.
+    /// - Parameter provider: Provider whose model list is requested.
     /// - Returns: Models plus the strategy source.
     public func models(
-        for provider: MobileTaskModelProvider,
-        claudeExecutable: String = "claude"
+        for provider: MobileTaskModelProvider
     ) async -> MobileTaskModelListResult {
         switch provider {
         case .openCode:
@@ -89,9 +84,8 @@ public struct MobileTaskModelProviderStrategy: Sendable {
             }
             return discovered(models, defaultModel: defaultModel)
         case .claude:
-            let executable = "'" + claudeExecutable.replacingOccurrences(of: "'", with: "'\\''") + "'"
             let output = await commandRunner(
-                Self.claudeModelListCommand(executable: executable),
+                Self.claudeModelListCommand,
                 .seconds(30)
             )
             let models = output.map(parser.claudeModels(from:)) ?? []
@@ -99,8 +93,7 @@ public struct MobileTaskModelProviderStrategy: Sendable {
             guard !models.isEmpty || defaultModel != nil else {
                 return await failedDiscovery(
                     for: provider,
-                    commandReturnedOutput: output != nil,
-                    executable: executable
+                    commandReturnedOutput: output != nil
                 )
             }
             return discovered(models, defaultModel: defaultModel)
@@ -109,15 +102,14 @@ public struct MobileTaskModelProviderStrategy: Sendable {
 
     private func failedDiscovery(
         for provider: MobileTaskModelProvider,
-        commandReturnedOutput: Bool,
-        executable: String? = nil
+        commandReturnedOutput: Bool
     ) async -> MobileTaskModelListResult {
         let error: MobileTaskModelListError
         if commandReturnedOutput {
             error = .queryFailed
         } else {
             let availability = await commandRunner(
-                "command -v \(executable ?? provider.rawValue)",
+                "command -v \(provider.rawValue)",
                 .seconds(2)
             )
             error = availability == nil ? .providerUnavailable : .queryFailed
@@ -154,10 +146,8 @@ public struct MobileTaskModelProviderStrategy: Sendable {
         return models.first { $0.id == configuredID }
     }
 
-    private static func claudeModelListCommand(executable: String) -> String {
-        #"""
-        set -o pipefail
-        /usr/bin/printf '%s\n' '{"type":"control_request","request_id":"cmux-list-options","request":{"subtype":"list_models"}}' | CLAUDE_CODE_ENTRYPOINT=cmux-task-models \#(executable) -p --input-format stream-json --output-format stream-json --include-partial-messages --verbose
-        """#
-    }
+    private static let claudeModelListCommand = #"""
+    set -o pipefail
+    /usr/bin/printf '%s\n' '{"type":"control_request","request_id":"cmux-list-options","request":{"subtype":"list_models"}}' | /usr/bin/env CLAUDE_CODE_ENTRYPOINT=cmux-task-models claude -p --input-format stream-json --output-format stream-json --include-partial-messages --verbose
+    """#
 }

@@ -11,7 +11,6 @@ extension Workspace {
         unreadCount: Int
     ) -> CustomSidebarWorkspaceSnapshot {
         let focusedPanelId = focusedPanelId
-        let displayTitle = customTitle ?? title
         let firstBranch = sidebarGitBranchesInDisplayOrder().first
         let progress = self.progress.map {
             CustomSidebarWorkspaceSnapshot.Progress(value: $0.value, label: $0.label)
@@ -25,7 +24,7 @@ extension Workspace {
         }
         return CustomSidebarWorkspaceSnapshot(
             id: id,
-            title: displayTitle,
+            title: customTitle ?? title,
             isSelected: id == selectedId,
             isPinned: isPinned,
             index: index,
@@ -47,21 +46,8 @@ extension Workspace {
             latestSubmittedAt: latestSubmittedAt,
             remote: remote,
             agents: customSidebarAgentSnapshots(),
-            groupId: groupId,
-            taskStatus: effectiveTaskStatus.rawValue,
-            emoji: Self.customSidebarLeadingEmoji(in: displayTitle)
+            groupId: groupId
         )
-    }
-
-    /// Returns the first grapheme when a workspace display title starts with
-    /// an emoji. The custom-sidebar context keeps the full title and exposes
-    /// this optional projection so a sidebar can render the emoji separately.
-    private static func customSidebarLeadingEmoji(in title: String) -> String? {
-        guard let first = title.first,
-              first.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation }) else {
-            return nil
-        }
-        return String(first)
     }
 
     /// At most this many agent sessions are projected per workspace; the
@@ -81,11 +67,11 @@ extension Workspace {
         guard let service = TerminalController.shared.agentChatTranscriptService else { return [] }
         let records = service.sessionRecords(workspaceID: nil)
         guard !records.isEmpty else { return [] }
-        var localPanelIds: Set<UUID> = []
+        var surfaceIdByPanelId: [UUID: UUID] = [:]
         for paneId in bonsplitController.allPaneIds {
             for tab in bonsplitController.tabs(inPane: paneId) {
                 guard let panelId = panelIdFromSurfaceId(tab.id) else { continue }
-                localPanelIds.insert(panelId)
+                surfaceIdByPanelId[panelId] = tab.id.uuid
             }
         }
         let workspaceIdString = id.uuidString
@@ -93,7 +79,7 @@ extension Workspace {
         for record in records {
             let panelId = record.surfaceID.flatMap(UUID.init(uuidString:))
             if let panelId {
-                guard localPanelIds.contains(panelId) else { continue }
+                guard surfaceIdByPanelId[panelId] != nil else { continue }
             } else {
                 guard record.workspaceID == workspaceIdString else { continue }
             }
@@ -123,7 +109,7 @@ extension Workspace {
                     lastActivityAt: record.lastActivityAt,
                     title: record.title,
                     panelId: panelId,
-                    surfaceId: panelId.flatMap { customSidebarFocusSurfaceId(panelId: $0) },
+                    surfaceId: panelId.flatMap { surfaceIdByPanelId[$0] },
                     workingDirectory: record.workingDirectory,
                     transcriptPath: record.transcriptPath,
                     pid: record.pid,
@@ -143,23 +129,17 @@ extension Workspace {
         return agents
     }
 
-    /// The id `surface.focus` accepts for a tab's panel, shared by tab and
-    /// agent snapshots. A mirror without a projection has no focus target.
-    private func customSidebarFocusSurfaceId(panelId: UUID) -> UUID? {
-        isRemoteTmuxControlContainer(panelId)
-            ? activeRemoteTmuxControlSurfaceProjection(containerPanelID: panelId)?.surfaceID
-            : panelId
-    }
-
     private func customSidebarSurfaceSnapshots(focusedPanelId: UUID?) -> [CustomSidebarSurfaceSnapshot] {
         var surfaces: [CustomSidebarSurfaceSnapshot] = []
         for paneId in bonsplitController.allPaneIds {
             for tab in bonsplitController.tabs(inPane: paneId) {
                 guard let panelId = panelIdFromSurfaceId(tab.id) else { continue }
                 // Keep tab identity stable, but expose only IDs accepted by surface.*.
-                let focusSurfaceId = customSidebarFocusSurfaceId(panelId: panelId)
+                // A mirror without a projection stays visible without a focus target.
+                let focusSurfaceId = isRemoteTmuxControlContainer(panelId)
+                    ? activeRemoteTmuxControlSurfaceProjection(containerPanelID: panelId)?.surfaceID
+                    : panelId
                 let git = reportedPanelGitBranch(panelId: panelId)
-                let prompt = panelPrompts[panelId]
                 surfaces.append(
                     CustomSidebarSurfaceSnapshot(
                         panelId: panelId,
@@ -170,10 +150,7 @@ extension Workspace {
                         directory: reportedPanelDirectory(panelId: panelId),
                         gitBranch: git?.branch,
                         gitIsDirty: git?.isDirty ?? false,
-                        listeningPorts: surfaceListeningPorts[panelId] ?? [],
-                        latestSubmittedMessage: prompt?.message,
-                        latestSubmittedAt: prompt?.submittedAt,
-                        hasUnreadNotification: hasUnreadNotification(panelId: panelId)
+                        listeningPorts: surfaceListeningPorts[panelId] ?? []
                     )
                 )
             }

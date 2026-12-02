@@ -1,5 +1,4 @@
 import Foundation
-import CmuxMemoryPressure
 
 @MainActor
 final class BrowserHiddenWebViewMemoryPressureResponder: MemoryPressureResponder {
@@ -7,15 +6,17 @@ final class BrowserHiddenWebViewMemoryPressureResponder: MemoryPressureResponder
     let memoryPressureMinimumSeverity: MemoryPressureSeverity = .warning
     let memoryPressurePriority = 90
 
-    private let browserPanels: @MainActor () -> [BrowserPanel]
+    private let tabManagers: @MainActor () -> [TabManager]
 
-    init(browserPanels: @escaping @MainActor () -> [BrowserPanel]) {
-        self.browserPanels = browserPanels
+    init(tabManagers: @escaping @MainActor () -> [TabManager]) {
+        self.tabManagers = tabManagers
     }
 
     func shedMemory(for snapshot: MemoryPressureSnapshot) -> MemoryPressureShedResult {
-        let discardedCount = browserPanels().reduce(0) { count, panel in
-            panel.discardHiddenWebViewForSystemMemoryPressure(now: snapshot.sampledAt) ? count + 1 : count
+        let discardedCount = tabManagers().reduce(0) { count, manager in
+            count + manager.discardHiddenBrowserWebViewsForSystemMemoryPressure(
+                now: snapshot.sampledAt
+            )
         }
         return MemoryPressureShedResult(
             reclaimedItemCount: discardedCount,

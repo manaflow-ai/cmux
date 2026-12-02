@@ -36,8 +36,7 @@ struct SudoExecutionCommand: Sendable, Equatable {
     static func sudo(
         approvedScriptURL: URL,
         reviewedScript: Data,
-        privilegedHelper: SudoVerifiedHelper,
-        staging: SudoHelperStagingCommand = SudoHelperStagingCommand(),
+        privilegedHelperExecutableURL: URL,
         deadline: Date,
         currentDirectoryURL: URL,
         outputURL: URL,
@@ -47,10 +46,9 @@ struct SudoExecutionCommand: Sendable, Equatable {
         let transport = SudoReviewedScriptTransport(
             reviewedScript: reviewedScript,
             approvedScriptURL: approvedScriptURL,
-            privilegedHelper: privilegedHelper,
-            staging: staging,
+            privilegedHelperExecutableURL: privilegedHelperExecutableURL,
             deadline: deadline,
-            controlMarkers: controlMarkers
+            controlToken: controlMarkers.token
         )
         return SudoExecutionCommand(
             executableURL: URL(fileURLWithPath: "/usr/bin/script"),

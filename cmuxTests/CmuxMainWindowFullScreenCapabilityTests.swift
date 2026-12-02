@@ -22,8 +22,8 @@ struct CmuxMainWindowFullScreenCapabilityTests {
     //
     // A CmuxMainWindow must therefore *declare* `.fullScreenPrimary` itself so
     // native fullscreen is reachable regardless of the OS's implicit default.
-    // Full Screen Tile remains available so other apps, such as Simulator,
-    // can be tiled with a fullscreen cmux window.
+    // It must also opt out of Full Screen Tile so Mission Control and Space
+    // navigation remain available while cmux is fullscreen.
     @Test func mainWindowDeclaresFullScreenPrimaryCapability() {
         let window = CmuxMainWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
@@ -46,8 +46,8 @@ struct CmuxMainWindowFullScreenCapabilityTests {
             "Main window must never carry .fullScreenNone, which suppresses native fullscreen"
         )
         #expect(
-            !window.collectionBehavior.contains(.fullScreenDisallowsTiling),
-            "Main window must allow Full Screen Tile so other apps can join its fullscreen Space"
+            window.collectionBehavior.contains(.fullScreenDisallowsTiling),
+            "Main window must disallow Full Screen Tile so native fullscreen does not trap Space navigation"
         )
     }
 
@@ -57,12 +57,14 @@ struct CmuxMainWindowFullScreenCapabilityTests {
     @Test func canonicalBehaviorAddsFullScreenPrimaryToEmptyBehavior() {
         let result = CmuxMainWindow.canonicalCollectionBehavior([])
         #expect(result.contains(.fullScreenPrimary))
+        #expect(result.contains(.fullScreenDisallowsTiling))
         #expect(!result.contains(.fullScreenNone))
     }
 
     @Test func canonicalBehaviorDropsStaleFullScreenNone() {
         let result = CmuxMainWindow.canonicalCollectionBehavior([.fullScreenNone])
         #expect(result.contains(.fullScreenPrimary))
+        #expect(result.contains(.fullScreenDisallowsTiling))
         #expect(!result.contains(.fullScreenNone))
     }
 
@@ -70,6 +72,7 @@ struct CmuxMainWindowFullScreenCapabilityTests {
         let base: NSWindow.CollectionBehavior = [.moveToActiveSpace]
         let result = CmuxMainWindow.canonicalCollectionBehavior(base)
         #expect(result.contains(.fullScreenPrimary))
+        #expect(result.contains(.fullScreenDisallowsTiling))
         #expect(result.contains(.moveToActiveSpace))
     }
 

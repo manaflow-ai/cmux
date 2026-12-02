@@ -14,16 +14,15 @@ extension SimulatorRemoteSurfaceView {
     func installStagePointerMonitor(for window: NSWindow) {
         guard isPointerInputEnabled else { return }
         removeStagePointerMonitor()
-        let windowIdentifier = ObjectIdentifier(window)
         stagePointerMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
-        ) { [weak self] event in
+        ) { [weak self, weak window] event in
             guard let self,
-                  let eventWindow = event.window,
-                  ObjectIdentifier(eventWindow) == windowIdentifier,
-                  self.window === eventWindow,
+                  let window,
+                  self.window === window,
+                  event.window === window,
                   self.isPointerInputEnabled,
-                  eventWindow.isVisible,
+                  window.isVisible,
                   !self.isHiddenOrHasHiddenAncestor,
                   !self.visibleRect.isEmpty
             else { return event }

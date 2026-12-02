@@ -112,7 +112,6 @@ describe("chatmux machines in request authentication", () => {
       kind: "team-machine",
       teamId: "team-a",
       machineId: "chatmux:vm-123",
-      ownerId: "user-1",
     });
   });
 
@@ -127,7 +126,7 @@ describe("chatmux machines in request authentication", () => {
           return { teamId: "t", stackUserId: "u" };
         },
       );
-      expect(result).toEqual({ ok: false, reason: "invalid_route_token", detail: "chatmux_unverified" });
+      expect(result).toEqual({ ok: false, reason: "invalid_route_token" });
       expect(lookups).toBe(0);
     }
   });

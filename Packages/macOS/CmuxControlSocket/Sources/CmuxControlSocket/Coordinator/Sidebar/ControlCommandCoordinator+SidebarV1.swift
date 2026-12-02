@@ -48,7 +48,6 @@ extension ControlCommandCoordinator {
         switch command {
         case "sidebar_state": return sidebarState(args)
         case "reset_sidebar": return sidebarReset(args)
-        case "left_sidebar": return sidebarLeftSidebar(args)
         case "right_sidebar": return sidebarRightSidebar(args)
         case "list_panes": return sidebarListPanes()
         case "list_pane_surfaces": return sidebarListPaneSurfaces(args)
@@ -61,8 +60,6 @@ extension ControlCommandCoordinator {
         case "reload_config": return sidebarReloadConfig(args)
         case "refresh_surfaces": return sidebarRefreshSurfaces()
         case "surface_health": return sidebarSurfaceHealth(args)
-        case "report_workspace_pr": return sidebarReportWorkspacePullRequest(args, context: context)
-        case "clear_workspace_pr": return sidebarClearWorkspacePullRequest(args, context: context)
         default: return nil
         }
     }

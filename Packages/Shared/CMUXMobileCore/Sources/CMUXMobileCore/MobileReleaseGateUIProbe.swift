@@ -92,11 +92,9 @@ public final class MobileReleaseGateUIProbe {
         if row.select() {
             rows.removeAll()
         } else {
-            // Cached rows can render before their Mac transport is connected.
-            // Keep the observed appearance time and retry selection when the
-            // live row is updated, instead of discarding the evidence and
-            // measuring only the slower authenticated snapshot.
+            measured.removeAll()
             phase = .awaitingSelection
+            rows.removeValue(forKey: id)
         }
     }
 

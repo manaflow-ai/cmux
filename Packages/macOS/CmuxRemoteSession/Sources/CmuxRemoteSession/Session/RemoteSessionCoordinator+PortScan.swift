@@ -272,7 +272,7 @@ extension RemoteSessionCoordinator {
             excluding: excludedRemoteScanPorts(),
             protecting: protectedPortsByTTY
         )
-        let command = RemotePOSIXShellCommand(script: script).commandLine
+        let command = "sh -c \(script.shellSingleQuoted)"
         let result = try sshExec(
             arguments: sshCommonArguments(batchMode: true) + ["--", configuration.destination, command],
             timeout: 8
@@ -380,7 +380,7 @@ extension RemoteSessionCoordinator {
             return
         }
 
-        let command = RemotePOSIXShellCommand(script: Self.remoteAllPortsScanScript(excluding: excludedRemoteScanPorts())).commandLine
+        let command = "sh -c \(Self.remoteAllPortsScanScript(excluding: excludedRemoteScanPorts()).shellSingleQuoted)"
         do {
             let result = try sshExec(
                 arguments: sshCommonArguments(batchMode: true) + ["--", configuration.destination, command],

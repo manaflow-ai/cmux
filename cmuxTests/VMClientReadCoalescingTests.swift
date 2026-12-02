@@ -64,8 +64,10 @@ struct VMClientReadCoalescingTests {
         let model = MachinesPanelViewModel(client: fixture.client, isCloudEnabled: { true })
         model.startPolling()
         await CloudRefreshURLProtocol.waitUntilStarted()
+        model.beginOperation("fixture operation")
         let stopBaseline = await CloudRefreshURLProtocol.currentStopCount()
         model.stopPolling()
+        model.endOperation()
         await CloudRefreshURLProtocol.waitUntilStopped(after: stopBaseline)
         #expect(!model.isLoading)
         #expect(model.machines.isEmpty)
@@ -233,14 +235,8 @@ struct VMClientReadCoalescingTests {
         let fixture = try await CloudRefreshFixture.make(isDisabledByManagedPolicy: { true }, isCloudEnabled: { false })
         defer { fixture.session.invalidateAndCancel() }
         await CloudRefreshURLProtocol.reset()
-        // Both of this build's roles are sent: one DELETE per tunnel, never one for the whole Mac.
-        let revoked = try await fixture.client.revokeTunnelRoles([
-            CloudTunnelRole(deviceFingerprint: "fixture-terminal", purpose: .terminal),
-            CloudTunnelRole(deviceFingerprint: "fixture-browser", purpose: .browser),
-        ])
-        #expect(revoked)
-        #expect(await CloudRefreshURLProtocol.requestCounts() == ["/api/vm/tunnel": 2])
-        #expect(try await fixture.client.revokeTunnelRoles([]) == false)
+        try await fixture.client.revokeCloudAccess(deviceID: "fixture-device")
+        #expect(await CloudRefreshURLProtocol.requestCounts() == ["/api/vm/tunnel": 1])
     }
 
     @Test("A list delayed beyond a polling interval stays owned and stops when hidden")

@@ -63,15 +63,13 @@ enum CmuxSettingActionRunner {
         }
         let alert = confirmationAlert(for: change, title: title)
         if let window = presentingWindow ?? NSApp.keyWindow ?? NSApp.mainWindow {
-            let windowIdentifier = ObjectIdentifier(window)
-            alert.beginSheetModal(for: window) { response in
+            alert.beginSheetModal(for: window) { [weak window] response in
                 guard response == .alertFirstButtonReturn else { return }
-                let liveWindow = NSApp.windows.first { ObjectIdentifier($0) == windowIdentifier }
                 apply(
                     change,
                     globalConfigPath: globalConfigPath,
                     settingPresets: settingPresets,
-                    presentingWindow: liveWindow
+                    presentingWindow: window
                 )
             }
         } else if alert.runModal() == .alertFirstButtonReturn {

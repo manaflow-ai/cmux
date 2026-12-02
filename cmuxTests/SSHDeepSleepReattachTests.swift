@@ -294,12 +294,7 @@ struct SSHDeepSleepReattachTests {
             detail: "Connected to Cloud VM",
             target: "cloud-vm"
         )
-        // The public reconnect command is correctly gated when Cloud is disabled
-        // on a CI runner. Exercise the persistent reattach operation directly.
-        #expect(workspace.reattachPersistentRemotePTYPanels(
-            requestedSurfaceId: panel.id,
-            restartEndedSessions: true
-        ).contains(panel.id))
+        #expect(workspace.reconnectRemoteConnection(surfaceId: panel.id))
 
         let restarted = try #require(workspace.terminalPanel(for: panel.id))
         #expect(restarted.surface !== panel.surface)

@@ -25,20 +25,19 @@ struct SingleInstanceConflictPolicyTests {
         )
     }
 
-    @Test("a same-bundle relaunch leaves the existing instance alone")
-    func sameBundleYields() {
+    @Test("the same bundle relaunching itself replaces the older instance")
+    func sameBundleReplaces() {
         let sameWithSlash = URL(fileURLWithPath: "/Applications/./cmux.app/", isDirectory: true)
         #expect(
             SingleInstanceConflictPolicy(environment: [:]).action(currentBundleURL: stable, existingBundleURL: sameWithSlash)
-                == .yieldToExisting
+                == .replaceExisting
         )
-        #expect(SingleInstanceConflictPolicy.isSameBundle(stable, sameWithSlash))
     }
 
     @Test("the explicit override restores replace-anything")
     func overrideReplaces() {
         #expect(
-            SingleInstanceConflictPolicy(environment: [SingleInstanceConflictPolicy.allowReplacingEnvironmentKey: "1"]).action(currentBundleURL: localRelease, existingBundleURL: nil) == .replaceExisting
+            SingleInstanceConflictPolicy(environment: [SingleInstanceConflictPolicy.allowReplacingEnvironmentKey: "1"]).action(currentBundleURL: localRelease, existingBundleURL: stable) == .replaceExisting
         )
     }
 }

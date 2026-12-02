@@ -51,18 +51,13 @@ extension AppDelegate {
             },
             openDesktop: { id in _ = window(); rowActions.openDesktop(id) },
             runCommand: { id, verb in _ = window(); rowActions.runCommand(id, verb) },
-            promptRename: { machine in _ = window(); rowActions.promptRename(machine) },
+            promptRename: { id, label in _ = window(); rowActions.promptRename(id, label) },
             copyToPasteboard: { text in
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
             },
-            confirmDelete: { machine in _ = window(); rowActions.confirmDelete(machine) },
-            promptUpgrade: { _ = window(); rowActions.promptUpgrade() },
-            fork: { machine in
-                if !NewMachineSheetPresenter.shared.startFork(
-                    sourceMachineID: machine.id, sourceName: machine.displayName, preferredWindow: window()
-                ) { NSSound.beep() }
-            }
+            confirmDelete: { id in _ = window(); rowActions.confirmDelete(id) },
+            promptUpgrade: { _ = window(); rowActions.promptUpgrade() }
         )
         return CloudMenuActions(
             signIn: { [weak self] in

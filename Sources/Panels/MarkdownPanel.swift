@@ -470,12 +470,10 @@ final class MarkdownPanel: Panel, ObservableObject, FilePreviewTextEditingPanel 
         }
     }
 
-    /// Re-reads the file without discarding an unsaved TextEdit buffer, and
-    /// reloads local images, which can change on disk while the text stays the same.
+    /// Re-reads the file without discarding an unsaved TextEdit buffer.
     @discardableResult
     func reloadFromDisk() -> Task<Void, Never> {
-        rendererSession.reloadLocalImages()
-        return loadFileContent(replacingDirtyContent: false)
+        loadFileContent(replacingDirtyContent: false)
     }
 
     func attachTextView(_ textView: NSTextView) {

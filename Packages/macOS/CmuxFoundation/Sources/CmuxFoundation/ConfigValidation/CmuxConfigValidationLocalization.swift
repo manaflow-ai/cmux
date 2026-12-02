@@ -6,7 +6,7 @@ public struct CmuxConfigValidationLocalization {
         _ key: StaticString,
         defaultValue: String
     ) -> String {
-        CmuxFoundationLocalization.string(key, defaultValue: defaultValue)
+        String(localized: key, defaultValue: String.LocalizationValue(stringLiteral: defaultValue), bundle: .module)
     }
 
     public func format(

@@ -14755,9 +14755,7 @@ const FakeCancelDelivery = enum {
     malformed_known_item,
 };
 
-// Well above the stream test's request timeout so a loaded CI host (the
-// persistent cmux-linux pool) cannot reorder the two.
-const fake_delayed_stream_wait_ms: u64 = 200;
+const fake_delayed_stream_wait_ms: u64 = 15;
 
 const fake_layout_json =
     "{\"version\":1," ++
@@ -17267,8 +17265,7 @@ test "timed out wait exit cancels once and reuses its control connection" {
     defer shared.deinit();
     const connection = try fakeConnection(std.testing.allocator, &shared);
     var client = Client.init(std.testing.allocator, connection, .{
-        // The cancel after the timed-out wait gets this same budget; at 2 ms a loaded runner overran it and closed the client.
-        .timeout_ms = 50,
+        .timeout_ms = 2,
     });
     defer client.deinit();
     const session_id = try SessionId.parse(
@@ -17917,9 +17914,7 @@ test "wait cancel false drains the raced response before reuse" {
     defer shared.deinit();
     const connection = try fakeConnection(std.testing.allocator, &shared);
     var client = Client.init(std.testing.allocator, connection, .{
-        // The cancel and the raced reply must finish inside this budget too;
-        // 2 ms failed on a loaded persistent CI host.
-        .timeout_ms = 50,
+        .timeout_ms = 2,
     });
     defer client.deinit();
     const session_id = try SessionId.parse(
@@ -17960,8 +17955,7 @@ test "wait cancel false rejects a malformed raced result" {
     defer shared.deinit();
     const connection = try fakeConnection(std.testing.allocator, &shared);
     var client = Client.init(std.testing.allocator, connection, .{
-        // The cancel after the timed-out wait gets this same budget; at 2 ms a loaded runner overran it and closed the client.
-        .timeout_ms = 50,
+        .timeout_ms = 2,
     });
     defer client.deinit();
     const terminal_id = try TerminalId.parse(
@@ -17990,8 +17984,7 @@ test "malformed wait cleanup preserves timeout and fail closes once" {
     defer shared.deinit();
     const connection = try fakeConnection(std.testing.allocator, &shared);
     var client = Client.init(std.testing.allocator, connection, .{
-        // The cancel after the timed-out wait gets this same budget; at 2 ms a loaded runner overran it and closed the client.
-        .timeout_ms = 50,
+        .timeout_ms = 2,
     });
     defer client.deinit();
     const terminal_id = try TerminalId.parse(
@@ -20395,7 +20388,7 @@ test "acknowledged public stream survives beyond request timeout" {
         std.testing.allocator,
         &control_shared,
     );
-    const request_timeout_ms: u32 = 50;
+    const request_timeout_ms: u32 = 2;
     var client = Client.init(std.testing.allocator, connection, .{
         .timeout_ms = request_timeout_ms,
         .stream_factory = .{
@@ -20891,7 +20884,7 @@ test "cancel has one total deadline across stale and fragmented reads" {
             .allocator = std.testing.allocator,
             .mode = .success,
             .cancel_delivery = delivery,
-            .cancel_read_delay_ms = 30,
+            .cancel_read_delay_ms = 12,
         };
         defer stream_shared.deinit();
         var factory_state = StreamFactoryState{
@@ -20902,9 +20895,7 @@ test "cancel has one total deadline across stale and fragmented reads" {
             &control_shared,
         );
         var client = Client.init(std.testing.allocator, connection, .{
-            // Four 30 ms reads fit the budget; at 40/12 a loaded runner spent it all
-            // on the first read and never made a second.
-            .timeout_ms = 120,
+            .timeout_ms = 40,
             .stream_factory = .{
                 .context = &factory_state,
                 .openFn = StreamFactoryState.open,

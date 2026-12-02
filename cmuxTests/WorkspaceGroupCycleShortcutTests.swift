@@ -31,17 +31,6 @@ struct WorkspaceGroupCycleShortcutTests {
 
     @Test func configuredActionsCycleMembersWithoutSelectingAnchor() async throws {
         let appDelegate = try #require(AppDelegate.shared)
-        let defaults = UserDefaults.standard
-        let chiefEnabledKey = ChiefCatalogSection().enabled.userDefaultsKey
-        let originalChiefEnabled = defaults.object(forKey: chiefEnabledKey)
-        ChiefSettings.setEnabled(false, in: defaults)
-        defer {
-            if let originalChiefEnabled {
-                defaults.set(originalChiefEnabled, forKey: chiefEnabledKey)
-            } else {
-                defaults.removeObject(forKey: chiefEnabledKey)
-            }
-        }
         let originalSettingsFileStore = KeyboardShortcutSettings.installIsolatedTestFileStore(
             prefix: "cmux-workspace-group-cycle"
         )
@@ -76,9 +65,10 @@ struct WorkspaceGroupCycleShortcutTests {
         let ungroupedWorkspace = try #require(manager.selectedWorkspace)
         let firstMember = try #require(manager.addWorkspaceIfActive(select: false, placementOverride: .end))
         let secondMember = try #require(manager.addWorkspaceIfActive(select: false, placementOverride: .end))
-        let groupId = try #require(manager.createWorkspaceGroup(name: "Grouped"))
-        manager.addWorkspaceToGroup(workspaceId: firstMember.id, groupId: groupId)
-        manager.addWorkspaceToGroup(workspaceId: secondMember.id, groupId: groupId)
+        let groupId = try #require(manager.createWorkspaceGroup(
+            name: "Grouped",
+            childWorkspaceIds: [firstMember.id, secondMember.id]
+        ))
         let group = try #require(manager.workspaceGroups.first { $0.id == groupId })
         let anchor = try #require(manager.tabs.first { $0.id == group.anchorWorkspaceId })
 

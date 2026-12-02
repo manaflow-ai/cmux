@@ -10,7 +10,6 @@ extension CmuxVaultAgentRegistration {
         if self == Self.builtInAntigravity { return .antigravity }
         if self == Self.builtInGrok { return .grok }
         if self == Self.builtInKimi { return .kimi }
-        if self == Self.builtInMuse { return .muse }
         return nil
     }
 }

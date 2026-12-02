@@ -52,7 +52,6 @@ public enum ShortcutKeymapPreset: String, CaseIterable, Sendable {
                 .selectSurfaceByNumber: .stroke("cmd+1"),
                 .selectWorkspaceByNumber: .stroke("cmd+opt+1"),
                 .toggleTerminalCopyMode: .stroke("cmd+shift+c"),
-                .openChief: .unbound,
                 .resizePaneLeft: .stroke("cmd+ctrl+left"),
                 .resizePaneRight: .stroke("cmd+ctrl+right"),
                 .resizePaneUp: .stroke("cmd+ctrl+up"),
@@ -62,7 +61,6 @@ public enum ShortcutKeymapPreset: String, CaseIterable, Sendable {
             return [
                 .closeOtherTabsInPane: .stroke("cmd+opt+w"),
                 .renameTab: .stroke("cmd+shift+i"),
-                .agentInbox: .unbound,
             ]
         case .tmux:
             let prefix = "ctrl+b"

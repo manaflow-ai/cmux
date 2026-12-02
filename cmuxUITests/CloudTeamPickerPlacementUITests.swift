@@ -2,6 +2,7 @@ import XCTest
 
 final class CloudTeamPickerPlacementUITests: XCTestCase {
     private let flagKeys = [
+        "cmux.flags.override.cloud-machines-enabled-release",
         "cmux.flags.override.sidebar-account-button-enabled-release",
     ]
     private let teamPickerShortcutKey = "shortcut.openTeamPicker"
@@ -380,7 +381,7 @@ final class CloudTeamPickerPlacementUITests: XCTestCase {
         }
         app.launchArguments += [
             "-workspacePresentationMode", "standard",
-            "-cloud.beta.machines.enabled", cloudEnabled ? "<true/>" : "<false/>",
+            "-cloud.beta.machines.enabled", cloudEnabled ? "YES" : "NO",
             "-fileExplorer.isVisible", sidebarVisible ? "YES" : "NO",
             "-rightSidebar.mode", "files",
             "-menuBarOnly", "false",

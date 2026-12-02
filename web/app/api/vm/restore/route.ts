@@ -1,4 +1,3 @@
-import * as Effect from "effect/Effect";
 import { vmClientRoutesTeamNetworks, vmTeamDirectory } from "../../../../services/vms/teamDirectory";
 import { assertVmCreateEnabled } from "../../../../services/vms/config";
 import { defaultProviderId, vmCapabilitiesFor } from "../../../../services/vms/drivers";
@@ -8,7 +7,6 @@ import { vmModelPlaneGatewayFor } from "../../../../services/vms/modelPlaneGatew
 import {
   jsonResponse,
   requestedVmTeamIdFromRequest,
-  runAfterResponse,
   vmCreateLikeErrorResponders,
   vmErrorResponse,
   withAuthedVmApiRoute,
@@ -114,7 +112,6 @@ export async function POST(request: Request): Promise<Response> {
         billingTeamId: entitlements.billingTeamId,
         billingPlanId: entitlements.planId,
         maxActiveVms: entitlements.maxActiveVms,
-        entitlementOverride: entitlements.entitlementOverride,
         provider,
         snapshotId,
         idempotencyKey,
@@ -125,15 +122,12 @@ export async function POST(request: Request): Promise<Response> {
           stackUserId: user.id,
         }),
         timing,
-        // The guest vm-kind write runs after the answer, kept alive by the platform.
-        deferAfterResponse: (work) => runAfterResponse(() => Effect.runPromise(work)),
       }), {
         request,
-        deadline: { operation: "restore" },
         onError: vmCreateLikeErrorResponders({
           operation: "restore",
           planId: entitlements.planId,
-          retryAction: "Run `cmux vm ls`, then delete a VM with `cmux vm rm <id>` before restoring another.",
+          retryAction: "Run `cmux vm ls`, then delete an active VM with `cmux vm rm <id>` before restoring another.",
         }),
       });
       if (!run.ok) return run.response;

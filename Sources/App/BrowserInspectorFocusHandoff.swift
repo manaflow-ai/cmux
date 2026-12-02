@@ -28,7 +28,7 @@ extension AppDelegate {
     }
 
     func browserPanelOwningInspectorResponder(_ responder: NSResponder) -> BrowserPanel? {
-        for browserPanel in allLiveBrowserPanels() {
+        for browserPanel in browserPanelsForInspectorFocusHandoff() {
             guard let frontendWebView = browserPanel.webView.cmuxInspectorFrontendWebView(),
                   browserInspectorResponder(responder, belongsTo: frontendWebView) else {
                 continue

@@ -29,7 +29,7 @@ extension AppDelegate {
     func canMoveBonsplitTab(tabId: UUID, toWorkspace targetWorkspaceId: UUID) -> Bool {
         guard locateContainerSurface(tabId: tabId) != nil,
               let destination = workspaceFor(tabId: targetWorkspaceId) else { return false }
-        return ownershipRejection(forBonsplitTab: tabId, policy: destination.surfaceOwnershipPolicy) == nil
+        return destination.surfaceOwnershipPolicy.rejection(for: machineOwningBonsplitTab(tabId)) == nil
     }
 
     func workspaceMoveTargets(forSurface panelId: UUID) -> [WorkspaceMoveTarget] {

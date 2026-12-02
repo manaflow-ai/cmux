@@ -155,16 +155,11 @@ extension TabItemView {
 
         Menu(String(localized: "contextMenu.workspaceColor", defaultValue: "Workspace Color")) {
             let tabColorPalette = WorkspaceTabColorSettings.palette()
-            // The menu edits persisted manual colors. An origin tint is only a
-            // rendering fallback and must not appear selected or prefill the
-            // custom-color editor as though the user chose it.
-            let currentColorHex = (workspaceSnapshot.hasManualCustomColor ? workspaceSnapshot.customColorHex : nil).flatMap {
+            let currentColorHex = workspaceSnapshot.customColorHex.flatMap {
                 WorkspaceTabColorSettings.normalizedHex($0)
             }
 
-            // Gate on the MANUAL color, not the effective row color: an
-            // origin-tinted row with no manual color has nothing to clear.
-            if context.hasManualCustomColor {
+            if workspaceSnapshot.customColorHex != nil {
                 Button {
                     applyTabColor(nil, targetIds: targetIds)
                 } label: {
@@ -244,10 +239,6 @@ extension TabItemView {
             }
         }
         .disabled(targetIds.isEmpty)
-
-        if !isMulti {
-            WorkspaceMergeIntoMenu(sourceWorkspaceId: snapshot.workspaceId)
-        }
 
         Divider()
 

@@ -65,15 +65,19 @@ struct AppDelegateTerminalTypingShortcutFastPathTests {
         let appDelegate = try #require(AppDelegate.shared)
         appDelegate.debugResetShortcutRoutingStateForTesting()
 
-        let fixture = try TerminalFocusTestFixture()
+        let windowId = appDelegate.createMainWindow()
         defer {
-            fixture.tearDown()
+            closeWindow(withId: windowId)
             appDelegate.debugResetShortcutRoutingStateForTesting()
         }
-        let terminalWindow = fixture.window
+
+        let terminalWindow = try #require(findMainWindow(withId: windowId))
         let contentView = try #require(terminalWindow.contentView)
         appDelegate.debugSetShortcutRoutingFocusedWindowForTesting(terminalWindow)
-        let terminalPanel = fixture.panel
+        let manager = try #require(appDelegate.tabManagerFor(windowId: windowId))
+        let workspace = try #require(manager.selectedWorkspace)
+        let panelId = try #require(workspace.focusedPanelId)
+        let terminalPanel = try #require(workspace.terminalPanel(for: panelId))
         let textBoxView = TextBoxInputTextView(
             frame: NSRect(x: 0, y: 0, width: 240, height: 30)
         )

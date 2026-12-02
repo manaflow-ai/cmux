@@ -146,19 +146,6 @@ extension ControlSidebarContext {
 
     nonisolated func controlSidebarIsValidPullRequestState(_ raw: String) -> Bool { false }
 
-    nonisolated func controlSidebarManualPullRequestError(invalidTarget: Bool) -> String { "ERROR: invalid handoff" }
-
-    func controlSidebarAttachManualPullRequest(
-        tabArg: String?,
-        number: Int,
-        label: String,
-        url: URL,
-        statusRawValue: String,
-        branch: String?
-    ) -> Bool { false }
-
-    func controlSidebarClearManualPullRequest(tabArg: String?) -> Bool { false }
-
     nonisolated func controlSidebarSchedulePanelPullRequestUpdate(
         target: ControlSidebarPanelMutationTarget,
         number: Int,
@@ -214,10 +201,6 @@ extension ControlSidebarContext {
 
     func controlSidebarStateSnapshot(tabArg: String?) -> ControlSidebarStateSnapshot? { nil }
     func controlSidebarReset(tabArg: String?) -> Bool { false }
-
-    func controlSidebarApplyLeftSidebarRemoteCommand(tokens: [String]) -> ControlSidebarLeftSidebarResolution {
-        .failure(message: "")
-    }
 
     func controlSidebarApplyRightSidebarRemoteCommand(tokens: [String]) -> ControlSidebarRightSidebarResolution {
         .failure(message: "")

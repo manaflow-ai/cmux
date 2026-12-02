@@ -30,7 +30,7 @@ export async function GET(
         teamIds: user.teamIds,
         providerVmId: id,
         modelPlane: vmModelPlaneRevoker(),
-      }), { request, readDeadline: { operation: "stats" } });
+      }), { request });
       if (!run.ok) return run.response;
       return jsonResponse(run.value);
     },

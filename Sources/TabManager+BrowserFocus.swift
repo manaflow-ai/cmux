@@ -72,21 +72,18 @@ extension TabManager {
     @discardableResult
     func zoomInFocusedBrowserOrTextFilePreview() -> Bool {
         if let result = performFocusedTextFilePreviewZoom({ $0.zoomTextPreviewIn() }) { return result }
-        if let result = performFocusedBrowserZoom({ $0.zoomIn() }) { return result }
-        return performFocusedTerminalFontSizeAction("increase_font_size:1") ?? false
+        return zoomInFocusedBrowser()
     }
 
     @discardableResult
     func zoomOutFocusedBrowserOrTextFilePreview() -> Bool {
         if let result = performFocusedTextFilePreviewZoom({ $0.zoomTextPreviewOut() }) { return result }
-        if let result = performFocusedBrowserZoom({ $0.zoomOut() }) { return result }
-        return performFocusedTerminalFontSizeAction("decrease_font_size:1") ?? false
+        return zoomOutFocusedBrowser()
     }
 
     @discardableResult
     func resetZoomFocusedBrowserOrTextFilePreview() -> Bool {
         if let result = performFocusedTextFilePreviewZoom({ $0.resetTextPreviewZoom() }) { return result }
-        if let result = performFocusedBrowserZoom({ $0.resetZoom() }) { return result }
-        return performFocusedTerminalFontSizeAction("reset_font_size") ?? false
+        return resetZoomFocusedBrowser()
     }
 }

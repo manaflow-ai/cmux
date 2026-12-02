@@ -335,9 +335,8 @@ final class WindowDecorationsController {
         }
         #endif
 
-        let windowIdentifier = ObjectIdentifier(window)
-        Task { @MainActor in
-            guard let window = NSApp.windows.first(where: { ObjectIdentifier($0) == windowIdentifier }),
+        Task { @MainActor [weak window] in
+            guard let window,
                   let appDelegate = AppDelegate.shared,
                   let context = appDelegate.prepareSenderRelativeMainWindowAction(in: window) else {
                 return
@@ -354,8 +353,7 @@ final class WindowDecorationsController {
             case .newTab:
                 _ = appDelegate.performNewWorkspaceAction(
                     tabManager: context.tabManager,
-                    debugSource: "titlebar.minimalSidebarControl",
-                    localOnly: true
+                    debugSource: "titlebar.minimalSidebarControl"
                 )
             case .newWorkspaceMenu:
                 if let anchorView {
@@ -423,11 +421,9 @@ final class WindowDecorationsController {
         target.isEnabled = true
         target.requiresRevealedState = true
         target.telemetryPrefix = "minimalSidebarTitlebarClickTarget"
-        let windowIdentifier = ObjectIdentifier(window)
-        target.onAction = { [weak self, weak target] slot, _, locationInWindow in
+        target.onAction = { [weak self, weak window, weak target] slot, _, locationInWindow in
             let anchorView = target
-            guard let self,
-                  let window = NSApp.windows.first(where: { ObjectIdentifier($0) == windowIdentifier }) else { return }
+            guard let self, let window else { return }
             self.performMinimalModeSidebarControlAction(
                 slot,
                 window: window,
@@ -477,10 +473,6 @@ final class WindowDecorationsController {
 
     private func shouldHideTrafficLights(for window: NSWindow) -> Bool {
         if window.isSheet {
-            return true
-        }
-        // The Cloud welcome's own × (and Escape) closes it.
-        if window.identifier?.rawValue == "cmux.cloud.welcome" {
             return true
         }
         if window.styleMask.contains(.docModalWindow) {

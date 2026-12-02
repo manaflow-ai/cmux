@@ -1,5 +1,4 @@
 import CmuxCloud
-import Bonsplit
 import CmuxSurfaceCatalogModel
 import Foundation
 
@@ -14,26 +13,15 @@ extension DockSplitStore {
         return surfaceOwnershipPolicy.rejection(for: nil) == nil
     }
 
-    func surfaceDropRejection(
-        _ transfer: PaneDragTransfer,
-        source: PaneTransferSourceResolver.Source,
-        policy: SurfaceOwnershipPolicy? = nil
-    ) -> SurfaceTransferRejection? {
-        let ownershipPolicy = policy ?? surfaceOwnershipPolicy
+    func surfaceDropRejection(_ transfer: PaneDragTransfer, source: PaneTransferSourceResolver.Source) -> SurfaceTransferRejection? {
         switch source {
         case .surfaceResources(let group):
-            return SurfaceCatalog.shared.ownershipRejection(for: group.resources, policy: ownershipPolicy)
+            return SurfaceCatalog.shared.ownershipRejection(for: group.resources, policy: surfaceOwnershipPolicy)
         case .surface:
-            guard transfer.isFromCurrentProcess else { return ownershipPolicy.rejection(for: nil) }
-            // A Dock surface split or reordered within this Dock stays on its machine.
-            if surfaceIdToPanelId[TabID(uuid: transfer.tabId)] != nil { return nil }
-            guard let app = AppDelegate.shared else { return ownershipPolicy.rejection(for: nil) }
-            return app.ownershipRejection(forBonsplitTab: transfer.tabId, policy: ownershipPolicy)
-        case .vaultSession, .filePreview, .rightSidebarTool, .chiefConversation:
-            return ownershipPolicy.rejection(for: .local)
-        case .workspaceMerge:
-            // The Dock declines a merged workspace quietly (no reason to show).
-            return nil
+            let machine = transfer.isFromCurrentProcess ? AppDelegate.shared?.machineOwningBonsplitTab(transfer.tabId) : nil
+            return surfaceOwnershipPolicy.rejection(for: machine)
+        case .vaultSession, .filePreview, .rightSidebarTool:
+            return surfaceOwnershipPolicy.rejection(for: .local)
         }
     }
 
@@ -41,12 +29,12 @@ extension DockSplitStore {
         if transfer.origin == .dock(workspaceId) { return true }
         return surfaceOwnershipPolicy.rejection(for: transfer.surfaceMachine
             ?? SurfaceCatalog.shared.machineOwningPanel(transfer.panelId)
-            ?? transfer.panel.transferredSurfaceMachine, kind: AppDelegate.shared?.surfaceResourceKind(for: transfer.panel)) == nil
+            ?? transfer.panel.transferredSurfaceMachine) == nil
     }
 
     func acceptsRestoredDisplay(_ snapshot: SessionPanelSnapshot) -> Bool {
         if let resource = snapshot.browser?.cloudResource {
-            return surfaceOwnershipPolicy.rejection(for: resource.machine, kind: resource.kind) == nil
+            return surfaceOwnershipPolicy.rejection(for: resource.machine) == nil
         }
         if let raw = snapshot.browser?.urlString, URL(string: raw)?.path == "/vnc.html" {
             return scope == .global || surfaceOwnershipPolicy.rejection(for: nil) == nil

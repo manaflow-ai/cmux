@@ -88,8 +88,7 @@ extension FeedCoordinator {
             requestId: event.requestId,
             ppid: event.ppid,
             receivedAt: event.receivedAt,
-            extraFieldsJSON: event.extraFieldsJSON,
-            isIdleReminder: event.isIdleReminder
+            extraFieldsJSON: event.extraFieldsJSON
         )
     }
 

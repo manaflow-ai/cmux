@@ -26,7 +26,6 @@ export function PlanPicker({
   periodEnd,
   canManagePayment,
   currentPrice,
-  initialSwitch,
 }: {
   readonly cards: readonly PlanCard[];
   readonly scope: PickerScope;
@@ -41,20 +40,11 @@ export function PlanPicker({
    */
   /** The current subscription's own Stripe price; null when granted; undefined for the list price. */
   readonly currentPrice?: SubscriptionPrice | null;
-  /**
-   * Opens the dialog that moves to this plan when its card offers one: the
-   * switch dialog, or, for a Founder returning to Pro, the cancel dialog.
-   */
-  readonly initialSwitch?: SwitchPlanId;
 }) {
   const t = useTranslations("dashboard.billing.picker");
   const locale = useLocale();
-  const [switchTo, setSwitchTo] = useState<SwitchPlanId | null>(() =>
-    cards.some((card) => card.action.kind === "switch" && card.action.plan === initialSwitch) ? initialSwitch ?? null : null);
-  const [cancelling, setCancelling] = useState(() =>
-    cards.some((card) => card.id === initialSwitch && card.action.kind === "cancel"));
-  // A Founder keeps Pro after cancelling, whichever card offers the cancel.
-  const cancelKeepsPro = cards.some((card) => card.action.kind === "cancel" && card.action.keepsPro === true);
+  const [switchTo, setSwitchTo] = useState<SwitchPlanId | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const resume = useResumePlan();
   const teamId = scope.kind === "team" ? scope.teamId : undefined;
   const periodDate = formatBillingDate(periodEnd, locale);
@@ -104,8 +94,7 @@ export function PlanPicker({
       case "cancel":
         return (
           <button type="button" onClick={() => setCancelling(true)} className={settingsButtonClass("secondary", "sm")}>
-            {/* A Founder returns to Pro by ending the plan above it. */}
-            {card.id === "free" ? t("cancelPlan") : t("switchTo", { plan: name })}
+            {t("cancelPlan")}
           </button>
         );
       case "unavailable":
@@ -148,14 +137,7 @@ export function PlanPicker({
 
       <ChangePlanDialog plan={switchTo} onOpenChange={(open) => { if (!open) setSwitchTo(null); }} />
       {paidCurrent ? (
-        <CancelPlanDialog
-          open={cancelling}
-          onOpenChange={setCancelling}
-          plan={paidCurrent}
-          endsOn={periodDate}
-          teamId={teamId}
-          keepsPro={cancelKeepsPro}
-        />
+        <CancelPlanDialog open={cancelling} onOpenChange={setCancelling} plan={paidCurrent} endsOn={periodDate} teamId={teamId} />
       ) : null}
     </section>
   );

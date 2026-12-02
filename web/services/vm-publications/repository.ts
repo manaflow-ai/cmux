@@ -81,10 +81,6 @@ export type CloudVmPublicationAccountDeletionTarget = {
   readonly provider: ProviderId;
   readonly hostname: string;
   readonly providerTlsRuleId: string | null;
-  /** The VM the publication's rules land on; scopes hostname cleanup to it. */
-  readonly providerVmId: string | null;
-  /** Whether this row holds the hostname claim; only then may it sweep by hostname. */
-  readonly hostnameClaimed: boolean;
 };
 
 export type CloudVmPublicationVmDeletionTarget =
@@ -127,22 +123,6 @@ export class PublicationNotFoundError extends Data.TaggedError(
   readonly resource: "domain" | "publication" | "vm";
 }> {}
 
-/**
- * The provisioning state machine, enforced by the repository updates:
- *
- * - `provisioning` with no rule: a provider failure (domain verification,
- *   forward auth, rule create) moves it to `unavailable`
- *   (`markPublicationUnavailable`).
- * - `provisioning` with a recorded rule: it waits for its certificate; a
- *   later failure (certificate status) leaves it `provisioning`.
- * - `unavailable`: PATCH refuses it (`publication_failed`); verify and zone
- *   verification retry it. Recording a rule moves it back to `provisioning`
- *   (`recordProvisioningTlsRule`), and activation moves it to `active`
- *   (`activatePublication`). Every move is guarded by `routing_revision`.
- * - Delete moves any of them through `disabling` to `disabled`.
- */
-export const PUBLICATION_PROVISIONING_STATES = ["provisioning", "unavailable"] as const;
-
 export type PublicationConflictReason =
   | "organization_slug_reserved"
   | "organization_slug_taken"
@@ -153,8 +133,6 @@ export type PublicationConflictReason =
   | "provider_rule_in_use"
   | "invalid_access_policy"
   | "publication_not_active"
-  /** Provisioning failed at the provider; the row is `unavailable` until deleted or re-verified. */
-  | "publication_failed"
   | "publication_revision_changed"
   | "vm_publication_frozen"
   | "publication_operation_lost"
@@ -1543,8 +1521,6 @@ export function makeCloudVmPublicationRepository(getDb: typeof cloudDb): CloudVm
               provider: cloudVms.provider,
               hostname: cloudVmPublications.hostname,
               providerTlsRuleId: cloudVmPublications.providerTlsRuleId,
-              providerVmId: cloudVms.providerVmId,
-              hostnameClaimed: sql<boolean>`${cloudVmPublications.hostnameClaimedAt} is not null`,
               state: cloudVmPublications.state,
             })
             .from(cloudVmPublications)
@@ -1591,17 +1567,11 @@ export function makeCloudVmPublicationRepository(getDb: typeof cloudDb): CloudVm
                 reason: "invalid_access_policy",
               });
             }
-            // Recording a rule is progress: an `unavailable` row returns to
-            // `provisioning` (see PUBLICATION_PROVISIONING_STATES), and the
-            // state change bumps the routing revision it was guarded by.
-            const recovering = publication.state === "unavailable";
             const [updated] = await tx
               .update(cloudVmPublications)
               .set({
                 providerTlsRuleId: input.providerTlsRuleId,
                 providerForwardAuthId: input.providerForwardAuthId,
-                state: "provisioning",
-                ...(recovering ? { routingRevision: publication.routingRevision + 1 } : {}),
                 updatedAt: input.now,
               })
               .where(eq(cloudVmPublications.id, publication.id))
@@ -1745,11 +1715,6 @@ export function makeCloudVmPublicationRepository(getDb: typeof cloudDb): CloudVm
               reason: "publication_not_active",
             });
           }
-          // Only a row still provisioning with no recorded rule becomes
-          // unavailable (see PUBLICATION_PROVISIONING_STATES). Once a rule is
-          // recorded, a later failure leaves the row provisioning, waiting
-          // for its certificate; an active or already unavailable row is left
-          // as it is.
           const [updated] = await tx
             .update(cloudVmPublications)
             .set({
@@ -1757,13 +1722,10 @@ export function makeCloudVmPublicationRepository(getDb: typeof cloudDb): CloudVm
               routingRevision: publication.routingRevision + 1,
               updatedAt: input.now,
             })
-            .where(and(
-              eq(cloudVmPublications.id, publication.id),
-              eq(cloudVmPublications.state, "provisioning"),
-              isNull(cloudVmPublications.providerTlsRuleId),
-            ))
+            .where(eq(cloudVmPublications.id, publication.id))
             .returning();
-          if (!updated) return publication;
+          if (!updated)
+            throw new Error("publication unavailable update returned no row");
           return updated;
         });
       }),
@@ -1931,8 +1893,6 @@ export function makeCloudVmPublicationRepository(getDb: typeof cloudDb): CloudVm
               provider: cloudVms.provider,
               hostname: cloudVmPublications.hostname,
               providerTlsRuleId: cloudVmPublications.providerTlsRuleId,
-              providerVmId: cloudVms.providerVmId,
-              hostnameClaimed: sql<boolean>`${cloudVmPublications.hostnameClaimedAt} is not null`,
             })
             .from(cloudVmPublications)
             .leftJoin(

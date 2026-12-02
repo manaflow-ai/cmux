@@ -6,9 +6,9 @@ import Foundation
 /// Batched port scanner that replaces per-shell `ps + lsof` scanning.
 ///
 /// Each shell sends a lightweight `report_tty` + `ports_kick` over the socket.
-/// PortScanner coalesces kicks across all panels, then reads the processes on
-/// every panel's terminal and each PID's listening sockets straight from the
-/// kernel in one pass. A scan spawns no subprocesses.
+/// PortScanner coalesces kicks across all panels, then runs a single
+/// `ps -t <ttys>` plus a kernel lookup of each PID's listening sockets covering
+/// every panel that needs scanning.
 ///
 /// Kick → coalesce → burst flow:
 /// 1. `kick()` adds panel to `pendingKicks` set
@@ -20,7 +20,7 @@ import Foundation
 final class PortScanner: @unchecked Sendable {
     static let shared = PortScanner()
 
-    let processTable: any PortProcessTableReading
+    let commandRunner: any CommandRunning
 
     /// Callback delivers `(workspaceId, panelId, ports)` on the main actor.
     @MainActor var onPortsUpdated: (@MainActor (_ workspaceId: UUID, _ panelId: UUID, _ ports: [Int]) -> Void)?
@@ -97,7 +97,7 @@ final class PortScanner: @unchecked Sendable {
     // MARK: - Public API
 
     init(
-        processTable: any PortProcessTableReading = KernelPortProcessTable(),
+        commandRunner: any CommandRunning = CommandRunner(),
         processIdentityProvider: @escaping @Sendable (pid_t) -> AgentPIDProcessIdentity? = {
             AgentPIDProcessIdentity(pid: $0)
         },
@@ -113,7 +113,7 @@ final class PortScanner: @unchecked Sendable {
         burstOffsets: [TimeInterval] = PortScanner.defaultBurstOffsets,
         coalesceDelay: TimeInterval = PortScanner.defaultCoalesceDelay
     ) {
-        self.processTable = processTable
+        self.commandRunner = commandRunner
         self.burstOffsets = burstOffsets
         self.coalesceDelay = coalesceDelay
         self.processIdentityProvider = processIdentityProvider
@@ -190,31 +190,15 @@ final class PortScanner: @unchecked Sendable {
             guard scanningEnabled else { return }
             let key = PanelKey(workspaceId: workspaceId, panelId: panelId)
             guard ttyNames[key] != nil else { return }
-            enqueueKicksLocked([key])
+            pendingKicks.insert(key)
+            scansRemainingForPendingKicks = Self.minimumScansPerKick
+
+            if !burstActive {
+                startCoalesce()
+            }
+            // If a burst is active, its later scans pay down this count. A
+            // follow-up burst starts when too few scans remained.
         }
-    }
-
-    /// Queues `keys` for the scans a kick owes. Already on `queue`.
-    private func enqueueKicksLocked(_ keys: [PanelKey]) {
-        pendingKicks.formUnion(keys)
-        scansRemainingForPendingKicks = Self.minimumScansPerKick
-
-        if !burstActive {
-            startCoalesce()
-        }
-        // If a burst is active, its later scans pay down this count. A
-        // follow-up burst starts when too few scans remained.
-    }
-
-    /// Which of a panel's listeners badge it depends on which processes are
-    /// agent roots, so a root registered or removed makes the ports the panel
-    /// last published stale. Rescans the workspace's panels instead of waiting
-    /// for a command to kick them. Already on `queue`.
-    private func kickPanelsLocked(inWorkspace workspaceId: UUID) {
-        guard scanningEnabled else { return }
-        let keys = ttyNames.keys.filter { $0.workspaceId == workspaceId }
-        guard !keys.isEmpty else { return }
-        enqueueKicksLocked(keys)
     }
 
     @MainActor
@@ -454,15 +438,15 @@ final class PortScanner: @unchecked Sendable {
         let uniqueTTYs = Set(panelSnapshot.values)
         let ttyList = uniqueTTYs.joined(separator: ",")
 
-        // 1. Processes on each panel's terminal, read from the kernel.
+        // 1. ps -t tty1,tty2,... -o pid=,tty=
         async let agentProcessScanTask = expandAgentProcessTree(
             agentRootsByWorkspace: agentRootsByWorkspace
         )
-        let terminalProcessScan = ttyList.isEmpty
+        let psScan = ttyList.isEmpty
             ? (values: [Int: String](), completeness: PortScanCompleteness.complete)
-            : await readTerminalProcesses(ttyList: ttyList)
+            : await runPS(ttyList: ttyList)
         let agentProcessScan = await agentProcessScanTask
-        let pidToTTY = terminalProcessScan.values
+        let pidToTTY = psScan.values
         let capturedPanelPIDs = capturePIDIdentities(Set(pidToTTY.keys))
         let capturedAgentPIDs = captureAgentPIDIdentities(
             ownershipByPID: agentProcessScan.values,
@@ -491,7 +475,7 @@ final class PortScanner: @unchecked Sendable {
             let panelCompletenessByKey = Self.panelCompletenessByKey(
                 panelTTYs: panelSnapshot,
                 pidToTTY: pidToTTY,
-                psCompleteness: terminalProcessScan.completeness,
+                psCompleteness: psScan.completeness,
                 lsofScan: panelLsofEvidence
             )
             queue.async { [weak self] in
@@ -520,7 +504,7 @@ final class PortScanner: @unchecked Sendable {
             return
         }
 
-        // 2. Listening TCP sockets for every PID, read from the kernel.
+        // 2. lsof -nP -a -p <all_pids> -iTCP -sTCP:LISTEN -F pn
         let pidsCsv = allPids.sorted().map(String.init).joined(separator: ",")
         let lsofScan = scanListeningPorts(pidsCsv: pidsCsv)
         let pidToPorts = lsofScan.values
@@ -532,7 +516,7 @@ final class PortScanner: @unchecked Sendable {
         )
         let refreshedPanelProcessScan = capturedPanelPIDs.identitiesByPID.isEmpty
             ? (values: [Int: String](), completeness: PortScanCompleteness.complete)
-            : await readTerminalProcesses(ttyList: ttyList)
+            : await runPS(ttyList: ttyList)
         let revalidatedPanelPIDs = revalidatePanelPIDOwnership(
             capturedPIDToTTY: pidToTTY,
             capturedIdentitiesByPID: capturedPanelPIDs.identitiesByPID,
@@ -542,11 +526,7 @@ final class PortScanner: @unchecked Sendable {
         let finalizedAgentPIDs = await finalizedAgentPIDTask
         let agentOwnershipByPID = finalizedAgentPIDs.ownershipByPID
 
-        // 3. Join: PID→TTY + PID→ports → TTY→ports. Agent-root-owned ports
-        // (validated by identity, not raw PID) are excluded so a foreground
-        // agent's own listeners never badge its panel; its child processes
-        // still contribute ports normally.
-        let agentRootPIDs = finalizedAgentPIDs.rootPIDs
+        // 3. Join: PID→TTY + PID→ports → TTY→ports
         var portsByTTY: [String: Set<Int>] = [:]
         var panelPortOwnersByKey: [PanelKey: [Int: Set<AgentPIDProcessIdentity>]] = [:]
         let panelKeysByTTY = panelSnapshot.reduce(into: [String: [PanelKey]]()) { result, entry in
@@ -560,7 +540,7 @@ final class PortScanner: @unchecked Sendable {
             }
         }
         for (pid, ports) in pidToPorts {
-            guard !agentRootPIDs.contains(pid), let tty = validPIDToTTY[pid] else { continue }
+            guard let tty = validPIDToTTY[pid] else { continue }
             portsByTTY[tty, default: []].formUnion(ports)
             guard let identity = capturedPanelPIDs.identitiesByPID[pid] else { continue }
             for key in panelKeysByTTY[tty] ?? [] {
@@ -580,7 +560,7 @@ final class PortScanner: @unchecked Sendable {
             }
         }
         for (pid, ports) in pidToPorts {
-            guard !agentRootPIDs.contains(pid), let ownership = agentOwnershipByPID[pid] else { continue }
+            guard let ownership = agentOwnershipByPID[pid] else { continue }
             for workspaceId in ownership {
                 agentPortsByWorkspace[workspaceId, default: []].formUnion(ports)
                 guard let identity = capturedAgentPIDs.identitiesByPID[pid] else { continue }
@@ -631,7 +611,7 @@ final class PortScanner: @unchecked Sendable {
             panelTTYs: panelSnapshot,
             pidToTTY: pidToTTY,
             psCompleteness: Self.combinedCompleteness(
-                terminalProcessScan.completeness,
+                psScan.completeness,
                 refreshedPanelProcessScan.completeness
             ),
             lsofScan: panelProcessScopeEvidence
@@ -640,7 +620,7 @@ final class PortScanner: @unchecked Sendable {
             panelTTYs: panelSnapshot,
             pidToTTY: pidToTTY,
             psCompleteness: Self.combinedCompleteness(
-                terminalProcessScan.completeness,
+                psScan.completeness,
                 refreshedPanelProcessScan.completeness
             ),
             lsofScan: panelLsofEvidence
@@ -728,12 +708,9 @@ final class PortScanner: @unchecked Sendable {
         revision: UInt64
     ) {
         agentRevisionByWorkspace[workspaceId] = revision
-        let rootsChanged = agentTrackingState.replaceRoots(agentRoots, workspaceId: workspaceId)
-        if rootsChanged, !agentRoots.isEmpty {
+        if agentTrackingState.replaceRoots(agentRoots, workspaceId: workspaceId),
+           !agentRoots.isEmpty {
             agentSnapshotReplacementState.begin(workspaceId: workspaceId)
-        }
-        if rootsChanged {
-            kickPanelsLocked(inWorkspace: workspaceId)
         }
         if agentRoots.isEmpty {
             trackedAgentWorkspaces.remove(workspaceId)
@@ -880,7 +857,6 @@ final class PortScanner: @unchecked Sendable {
                 workspaceIds: request.workspaceIds
             )
             let agentOwnershipByPID = finalizedAgentPIDs.ownershipByPID
-            let agentRootPIDs = finalizedAgentPIDs.rootPIDs
             var agentPortsByWorkspace: [UUID: Set<Int>] = [:]
             var agentPortOwnersByWorkspace: [UUID: [Int: Set<AgentPIDProcessIdentity>]] = [:]
             var agentProcessIdentitiesByWorkspace: [UUID: Set<AgentPIDProcessIdentity>] = [:]
@@ -891,7 +867,7 @@ final class PortScanner: @unchecked Sendable {
                 }
             }
             for (pid, ports) in pidToPorts {
-                guard !agentRootPIDs.contains(pid), let ownership = agentOwnershipByPID[pid] else { continue }
+                guard let ownership = agentOwnershipByPID[pid] else { continue }
                 for targetWorkspaceId in ownership {
                     agentPortsByWorkspace[targetWorkspaceId, default: []].formUnion(ports)
                     guard let identity = capturedAgentPIDs.identitiesByPID[pid] else { continue }

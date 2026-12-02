@@ -45,8 +45,7 @@ extension CmuxTuiSurfaceProvider {
             diskUsedMb: stats?.diskUsedMb,
             remoteWorkspaces: remoteWorkspaces,
             privateAddress: summary.preferredPrivateAddress,
-            portDiscoveryState: portDiscoveryState,
-            cpus: stats?.cpus
+            portDiscoveryState: portDiscoveryState
         )
     }
 

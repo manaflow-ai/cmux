@@ -16,10 +16,6 @@ extension CmuxTuiSurfaceProvider {
         state: CloudVMState?
     ) -> [SurfaceResource] {
         var merged = resources
-        var mergedIndex: [SurfaceResourceID: Int] = [:]
-        for (index, resource) in merged.enumerated() {
-            mergedIndex[resource.id] = index
-        }
         var completed: [SurfaceResourceID] = []
         for (resourceID, pending) in pendingRemoteCreations where resourceID.machine == machine {
             if let state {
@@ -42,7 +38,7 @@ extension CmuxTuiSurfaceProvider {
                     continue
                 }
             }
-            mergePendingCreation(pending, into: &merged, index: &mergedIndex)
+            mergePendingCreation(pending, into: &merged)
         }
         for resourceID in completed {
             pendingRemoteCreations.removeValue(forKey: resourceID)
@@ -54,34 +50,26 @@ extension CmuxTuiSurfaceProvider {
         _ pending: PendingRemoteCreation,
         in state: CloudVMState
     ) -> Bool {
-        let resourceVisible: Bool = switch pending.resource.kind {
-        case .terminal: state.lookupIndex.terminal(id: pending.resource.id.key) != nil
-        case .browser: state.lookupIndex.browser(id: pending.resource.id.key) != nil
-        case .display: false
-        }
-        guard resourceVisible else { return false }
+        guard state.lookupIndex.terminal(id: pending.resource.id.key) != nil else { return false }
         guard let tabID = pending.tabID else { return true }
         return state.lookupIndex.tab(id: tabID) != nil
     }
 
     private func mergePendingCreation(
         _ pending: PendingRemoteCreation,
-        into resources: inout [SurfaceResource],
-        index: inout [SurfaceResourceID: Int]
+        into resources: inout [SurfaceResource]
     ) {
         guard let pendingView = pending.resource.remoteViews?.first else {
-            if index[pending.resource.id] == nil {
-                index[pending.resource.id] = resources.count
+            if !resources.contains(where: { $0.id == pending.resource.id }) {
                 resources.append(pending.resource)
             }
             return
         }
-        guard let resourceIndex = index[pending.resource.id] else {
-            index[pending.resource.id] = resources.count
+        guard let index = resources.firstIndex(where: { $0.id == pending.resource.id }) else {
             resources.append(pending.resource)
             return
         }
-        var resource = resources[resourceIndex]
+        var resource = resources[index]
         var views = resource.remoteViews ?? []
         if !views.contains(where: { $0.tabID == pendingView.tabID }) {
             views.append(pendingView)
@@ -90,7 +78,7 @@ extension CmuxTuiSurfaceProvider {
                 resource.remoteWorkspace = pendingView.workspace
             }
         }
-        resources[resourceIndex] = resource
+        resources[index] = resource
     }
 
     func remoteWorkspaces(for state: CloudVMState?) -> [SurfaceRemoteWorkspace]? {
@@ -107,7 +95,7 @@ extension CmuxTuiSurfaceProvider {
     func pendingMutationMetadata() -> [CloudVMPendingMutation] {
         var writes = pendingRemoteCreations.map { resourceID, pending in
             CloudVMPendingMutation(
-                kind: pending.resource.kind == .browser ? .browserCreate : .terminalCreate,
+                kind: .terminalCreate,
                 resource: resourceID,
                 remoteWorkspaceID: pending.resource.remoteWorkspace?.id,
                 remoteTabID: pending.tabID,

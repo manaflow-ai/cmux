@@ -23,7 +23,6 @@ extension SurfaceCatalog {
     /// cached value. A requested launch directory or a stale graph with no accepted cwd remains
     /// unavailable.
     func resourceForPresentation(_ resource: SurfaceResource) -> SurfaceResource {
-        if resource.kind == .browser { return resourceWithCloudBrowserDocument(resource) }
         // Cloud VM freshness is tracked in `cloudStateObservations`; device
         // mirrors receive their directory from the synced workspace record and
         // intentionally have no CloudVM observation to consult.
@@ -37,35 +36,13 @@ extension SurfaceCatalog {
     /// Projects accepted directory and machine metadata independently from name reconciliation.
     /// The catalog remains authoritative; Workspace owns only the UI-facing projection.
     func updateCloudDirectoryMetadata(on machine: SurfaceMachineID, affectedResourceIDs: Set<SurfaceResourceID>? = nil) {
-        guard !machine.isLocal else { return }
-        let machineProjections = projections.filter {
+        let projectedWorkspaceIDs = Set(projections.filter {
             $0.resource.machine == machine && (affectedResourceIDs?.contains($0.resource) ?? true)
-        }
-        let projectedWorkspaceIDs = Set(machineProjections.map(\.workspaceID))
+        }.map(\.workspaceID))
         if let affectedResourceIDs {
-            // Group the complete projection set once. The workspace updater
-            // needs all of a workspace's rows to preserve existing bindings,
-            // but an incremental resource update must not rescan and sort the
-            // global projection list once per affected workspace.
-            let recordsByWorkspace = Dictionary(grouping: projections.filter { !$0.resource.machine.isLocal }) {
-                $0.workspaceID
-            }.mapValues { projections in
-                projections.map {
-                    SurfaceProjectionRecord(
-                        panelID: $0.panelID,
-                        resource: $0.resource,
-                        remoteWorkspaceID: $0.remoteWorkspaceID,
-                        remoteTabID: $0.remoteTabID
-                    )
-                }
-            }
             for id in projectedWorkspaceIDs {
                 guard let workspace = cloudWorkspaceRenameService.environment.workspace(id) else { continue }
-                updateCloudDirectoryMetadata(
-                    in: workspace,
-                    affectedResourceIDs: affectedResourceIDs,
-                    projected: recordsByWorkspace[id] ?? []
-                )
+                updateCloudDirectoryMetadata(in: workspace, affectedResourceIDs: affectedResourceIDs)
             }
             return
         }
@@ -81,14 +58,9 @@ extension SurfaceCatalog {
         updateCloudDirectoryMetadata(in: workspace)
     }
 
-    private func updateCloudDirectoryMetadata(
-        in workspace: Workspace,
-        affectedResourceIDs: Set<SurfaceResourceID>? = nil,
-        projected suppliedProjections: [SurfaceProjectionRecord]? = nil
-    ) {
+    private func updateCloudDirectoryMetadata(in workspace: Workspace, affectedResourceIDs: Set<SurfaceResourceID>? = nil) {
         // Saved projections establish ownership even before their provider rediscovers the resource.
-        let projected = (suppliedProjections ?? projectionRecords(forWorkspace: workspace.id))
-            .filter { !$0.resource.machine.isLocal }
+        let projected = projectionRecords(forWorkspace: workspace.id).filter { !$0.resource.machine.isLocal }
         let resourcesByPanel = Dictionary(projected.map { ($0.panelID, $0.resource) }, uniquingKeysWith: { first, _ in first })
         var machineIDs = Set(projected.map { $0.resource.machine.rawValue })
         if let id = workspace.cloudVMID { machineIDs.insert(id) }
@@ -97,16 +69,7 @@ extension SurfaceCatalog {
         })
         let previous = workspace.cloudBindingState.projectedResources
         let previousHostLabel = workspace.hostLabel
-        // The sidebar hides a panel whose terminal row is missing or still launching, so the row's
-        // arrival and readiness are presentation inputs even when the projection, names and cwd
-        // stay the same. Without them the workspace row stays blank until an unrelated change.
-        let terminalLifecycles = Dictionary(projected.compactMap { projection -> (UUID, SurfaceLifecycle)? in
-            guard let resource = resources[projection.resource], resource.kind == .terminal else { return nil }
-            return (projection.panelID, resource.lifecycle)
-        }, uniquingKeysWith: { first, _ in first })
-        workspace.cloudBindingState.updateCatalogMetadata(
-            resources: resourcesByPanel, machineNames: names, terminalLifecycles: terminalLifecycles
-        )
+        workspace.cloudBindingState.updateCatalogMetadata(resources: resourcesByPanel, machineNames: names)
         if workspace.hostLabel != previousHostLabel {
             workspace.owningTabManager?.workspaceHostLabelDidChange(workspace)
         }
