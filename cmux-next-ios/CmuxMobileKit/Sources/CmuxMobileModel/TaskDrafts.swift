@@ -205,19 +205,17 @@ public final class TaskDraftStore {
     public func load() async {
         guard let disk else { return }
         if let loading { return await loading.value }
-        let asking = Set(drafts.map(\.id)).union(unwrittenDeletes)
         let limit = limit
         let task = Task { [weak self] in
-            let read = await disk.readHead(limit: limit, asking: asking)
+            let read = await disk.readHead(limit: limit)
             guard let self else { return }
             switch read {
-            case let .head(head, total, present):
+            case let .head(head, onDisk):
                 // A save made before the read wins over its older copy on disk.
                 let held = Set(self.drafts.map(\.id)).union(self.unwritten.keys)
                 let fresh = head.filter { !held.contains($0.id) && !self.unwrittenDeletes.contains($0.id) }
                 self.drafts = (self.drafts + fresh).sorted(by: SavedTaskDraft.newestFirst)
-                self.count = total + held.filter { !present.contains($0) }.count
-                    - self.unwrittenDeletes.filter { present.contains($0) }.count
+                self.count = onDisk.count + held.subtracting(onDisk).count - self.unwrittenDeletes.intersection(onDisk).count
                 self.trim()
             case .unreadable:
                 // Kept as it is (and a copy beside it): this launch's drafts stay in memory only.
@@ -458,8 +456,8 @@ actor TaskDraftDisk {
     }
 
     enum HeadRead {
-        /// The newest drafts, how many there are, and which of the ids asked about are there.
-        case head([SavedTaskDraft], total: Int, present: Set<UUID>)
+        /// The newest drafts, and every draft's id (the store counts them; then they go).
+        case head([SavedTaskDraft], ids: Set<UUID>)
         case unreadable
     }
 
@@ -488,11 +486,11 @@ actor TaskDraftDisk {
         init(from decoder: any Decoder) throws { draft = try? SavedTaskDraft(from: decoder) }
     }
 
-    /// The newest `limit` drafts and the count, for the store's first read.
-    func readHead(limit: Int, asking: Set<UUID>) -> HeadRead {
+    /// The newest `limit` drafts and every draft's id, for the store's first read.
+    func readHead(limit: Int) -> HeadRead {
         guard case .drafts(let all) = readIndex() else { return .unreadable }
         let sorted = all.sorted(by: SavedTaskDraft.newestFirst)
-        return .head(Array(sorted.prefix(limit)), total: sorted.count, present: asking.intersection(sorted.map(\.id)))
+        return .head(Array(sorted.prefix(limit)), ids: Set(sorted.map(\.id)))
     }
 
     /// One draft, read back to resume it.
