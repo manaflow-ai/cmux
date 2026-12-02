@@ -7,14 +7,8 @@ import Testing
 /// Leo, 2026-11-24: "holy shit this is a huge problem in ios... wer need to chase all these
 /// placeholders doen and prevent them". A chat screen the phone has seen before draws what it
 /// last had and updates in place; a placeholder shows only when nothing was ever kept.
-///
-/// The time limit is wall-clock and only the backstop: on a CI runner the whole test process can
-/// stall for 30 to 50 s (AwakeDeadline's note), and a one-minute limit leaves little room past
-/// that (a test here ran past it with no failed expectation: post-merge batch run 46579463204,
-/// job 142410358854). The waits below bound a hang themselves, in time awake, and name what they
-/// waited for.
 @MainActor
-@Suite(.serialized, .timeLimit(.minutes(2))) struct ChatDrawsKeptNotLoadingTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct ChatDrawsKeptNotLoadingTests {
     static let at = Date(timeIntervalSince1970: 1_700_000_000)
 
     static func summary(_ id: String) -> AgentSessionSummary {
@@ -53,6 +47,11 @@ import Testing
         }, truncated: false)
     }
 
+    func settle(_ done: () -> Bool) async {
+        // The suite's time limit bounds a hang.
+        while !done(), !Task.isCancelled { await Task.yield() } // test: polls the condition
+    }
+
     /// Replay Conversation opened again plays the recording it had at once, before the Mac's copy
     /// is read: no "Loading this chat's history…" over a chat replayed before.
     @Test func aReplayOpenedAgainDrawsItsKeptRecordingWhileTheMacsIsRead() async {
@@ -63,7 +62,7 @@ import Testing
 
         let first = ChatReplayPlayer()
         let firstLoad = Task { await first.load(chat) }
-        await yieldUntil("the first replay to ask the Mac for its recording") { source.isWaiting }
+        await settle { source.isWaiting }
         #expect(first.state == .loading, "never replayed: nothing kept stands in")
         source.release()
         await firstLoad.value
@@ -74,7 +73,7 @@ import Testing
         source.answer = Self.recording(prompts: 5)
         let again = ChatReplayPlayer()
         let againLoad = Task { await again.load(chat) }
-        await yieldUntil("the replay opened again to ask the Mac for its recording") { source.isWaiting }
+        await settle { source.isWaiting }
         #expect(again.state == .ready, "the kept recording, not a spinner")
         #expect(again.recording.steps.count == 3)
         #expect(again.store != nil)
