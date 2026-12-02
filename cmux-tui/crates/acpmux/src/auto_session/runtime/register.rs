@@ -19,10 +19,9 @@
 use cmux_auto_session::AutoCloud;
 use cmux_auto_session::cloud::AutoCloudError;
 use cmux_auto_session::holder::{Event, State};
-use cmux_auto_session::wire::{MoveTo, SessionView};
+use cmux_auto_session::wire::SessionView;
 
 use super::chats::Opening;
-use super::moves::move_error;
 use super::run::Loop;
 use super::switch::answer;
 use super::tasks::{cloud_error, row};
@@ -75,11 +74,6 @@ impl<C: AutoCloud + 'static> Loop<C> {
             let failed = refused.or(signed_out.filter(|_| keep == Some(true)));
             match (failed, kept, keep) {
                 (Some(error), _, _) => answer(Some(reply), Err(cloud_error(error))),
-                // A chat asked into the Cloud that the store did not take: say why, not "ok"
-                // (the caller would only see a chat with no epoch, and no reason).
-                (None, _, Some(true)) if let Err(error) = &result => {
-                    answer(Some(reply), Err(move_error(error, MoveTo::Cloud)));
-                }
                 // The registration that was answered said otherwise: ask now, and answer then.
                 (None, Some(kept), Some(keep)) if kept != keep => {
                     self.ask_keep(id, keep, Some(reply));
