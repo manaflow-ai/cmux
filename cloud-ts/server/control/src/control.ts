@@ -14,7 +14,7 @@ import type {
   ThreadInfo,
   ToMachine,
 } from "@cloud-ts/protocol";
-import type { HarnessInfo, PromptPart, SessionResume } from "@cloud-ts/protocol";
+import type { HarnessInfo, LinkSeq, PromptPart, SessionResume } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { compact, type Store } from "./db.ts";
@@ -83,6 +83,8 @@ export class Control {
   readonly machines = new Map<string, Machine>();
   private links = new Map<string, Link>();
   private linkWaiters = new Map<string, ((l: Link) => void)[]>();
+  /** The last numbered session message taken from each machine (see LinkSeq). */
+  private linkSeq = new Map<string, LinkSeq>();
   private threads = new Map<string, ThreadInfo>();
   private bySession = new Map<string, string>(); // sessionId -> threadId
   private subs = new Map<string, Set<Subscriber>>(); // threadId -> subscribers
@@ -258,6 +260,7 @@ export class Control {
     if (!m) return;
     await this.o.driver.destroy(m.providerId);
     this.links.delete(id);
+    this.linkSeq.delete(id);
     this.setMachine(m, { state: "deleted" });
     this.machines.delete(id);
     this.refillPool();
@@ -339,11 +342,18 @@ export class Control {
   onMachineMessage(machineId: string, link: Link, msg: FromMachine) {
     const m = this.machines.get(machineId);
     if (!m) return;
+    if ((msg.op === "session.event" || msg.op === "session.ready") && msg.seq) {
+      // Sent again after a redial: taken already.
+      const last = this.linkSeq.get(machineId);
+      if (last && last[0] === msg.seq[0] && msg.seq[1] <= last[1]) return;
+      this.linkSeq.set(machineId, msg.seq);
+    }
     switch (msg.op) {
       case "hello": {
         link.warm = msg.warm;
         if (msg.harnesses) link.harnesses = msg.harnesses;
         this.links.set(machineId, link);
+        link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null });
         if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
         for (const w of this.linkWaiters.get(machineId) ?? []) w(link);
         this.linkWaiters.delete(machineId);

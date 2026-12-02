@@ -819,14 +819,18 @@ if (REAL)
     const body = { model: CLAUDE_MODEL, max_tokens: 16, system: "You are Claude Code, Anthropic's official CLI for Claude.", messages: [{ role: "user", content: "What is 6 times 7? Answer with the number only." }] };
     await j(["machine", "files", "put", "route-body.json", "--machine", m.name], { stdin: JSON.stringify(body) });
     const call = 'curl -sS "$ANTHROPIC_BASE_URL/v1/messages" -H "authorization: Bearer $ANTHROPIC_AUTH_TOKEN" -H "anthropic-version: 2023-06-01" -H "content-type: application/json" -d @route-body.json';
-    const out = (await cli(["machine", "exec", m.name, "--", call])).stdout;
-    const answer = (() => {
+    // A test tunnel in front of the control plane can answer with its own error page: ask again then.
+    let out = "";
+    let answer = "";
+    for (let i = 0; i < 4 && !answer; i++) {
+      if (i) await Bun.sleep(3000);
+      out = (await cli(["machine", "exec", m.name, "--", call])).stdout;
       try {
-        return (JSON.parse(out) as { content?: { text?: string }[] }).content?.map((c) => c.text ?? "").join("") ?? "";
+        answer = (JSON.parse(out) as { content?: { text?: string }[] }).content?.map((c) => c.text ?? "").join("") ?? "";
       } catch {
-        return "";
+        if (!REAL) break;
       }
-    })();
+    }
     has(answer, "42", `the model's answer on the machine (${out.slice(0, 300)})`);
     const u = await until(async () => {
       const x = await j(["usage", "--by", "machine", "--rows"]);

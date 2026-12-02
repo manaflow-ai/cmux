@@ -92,9 +92,26 @@ const terms = new Map<string, { proc: ReturnType<typeof Bun.spawn> }>();
 
 let ws: WebSocket | null = null;
 const outbox: string[] = [];
+// Session messages are numbered and the last ones kept. A link that dies loses what was in
+// flight (the socket still reads as open), and a chat whose turn end was lost reads as working
+// for ever. After a hello the control plane says the last one it has (link.seq), and the later
+// ones go again.
+const EPOCH = crypto.randomUUID().slice(0, 8);
+const RECENT_MAX = 4000;
+const recent: { n: number; s: string; sent: boolean }[] = [];
+let seqN = 0;
 function send(m: FromMachine) {
+  const open = !!ws && ws.readyState === WebSocket.OPEN;
+  if (m.op === "session.event" || m.op === "session.ready") {
+    const n = ++seqN;
+    const s = JSON.stringify({ ...m, seq: [EPOCH, n] });
+    recent.push({ n, s, sent: open });
+    if (recent.length > RECENT_MAX) recent.shift();
+    if (open) ws!.send(s);
+    return;
+  }
   const s = JSON.stringify(m);
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(s);
+  if (open) ws!.send(s);
   else outbox.push(s);
 }
 
@@ -224,6 +241,12 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
       connecting = false;
       dbg("hello sent");
       for (const s of outbox.splice(0)) sock.send(s);
+      // What no socket ever took goes now; what one took and the control plane lacks, on its link.seq.
+      for (const r of recent) {
+        if (r.sent) continue;
+        r.sent = true;
+        sock.send(r.s);
+      }
     };
     sock.onmessage = (e) => {
       if (typeof e.data === "string") return void handle(parse<ToMachine>(e.data));
@@ -278,6 +301,8 @@ function bind(next: Identity) {
   // Dial at once; whether the file is this host's is checked while the socket connects (a
   // clone starts with its source's file on disk, and must not say hello with it).
   const owns = soon(next);
+  // Another machine's identity (a clone of a snapshot): its source's messages are not this one's to send.
+  if (id && id.machineId !== next.machineId) recent.length = 0;
   boundRaw = key;
   if (next.t0) bootT0 = next.t0;
   id = next;
@@ -384,6 +409,13 @@ async function handle(m: ToMachine) {
   switch (m.op) {
     case "ping":
       return send({ op: "pong", at: m.at });
+    case "link.seq": {
+      // It knows this process's messages up to a count: the later ones were lost with a link.
+      // It knows none of them (it started again): nothing to compare with, nothing is sent twice.
+      if (!m.seq || m.seq[0] !== EPOCH || !ws || ws.readyState !== WebSocket.OPEN) return;
+      for (const r of recent) if (r.n > m.seq[1]) ws.send(r.s);
+      return;
+    }
     case "session.start": {
       const host = hosts[m.agent];
       if (!host) return sessionError(m.sessionId, `no harness ${m.agent} on this machine`);
