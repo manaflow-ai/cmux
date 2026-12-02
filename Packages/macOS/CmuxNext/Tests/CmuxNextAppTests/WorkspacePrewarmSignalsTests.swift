@@ -43,12 +43,14 @@ struct WorkspacePrewarmSignalsTests {
     @Test func aKeyRunThroughWorkspacesAttachesNothingUntilTheShownOneRests() async throws {
         try await LargeSessionWindowFixture.withController(.large) { store, controller in
             controller.prewarm.budgetOverride = Self.roomy
+            try await Self.pastTheDwell() // the fixture's own first show rests and may count once
+            let before = controller.prewarm.counts["step"] ?? 0
             for number in 3...8 { // one turn: a held Next Workspace key
                 controller.services.windows.show(workspaceID: try Self.workspace(number, in: store).id, in: controller.state, from: .thisWindow)
             }
-            #expect(controller.prewarm.counts["step"] == nil, "a run attached ahead before it rested: \(controller.prewarm.counts)")
+            #expect((controller.prewarm.counts["step"] ?? 0) == before, "a run attached ahead before it rested: \(controller.prewarm.counts)")
             try await Self.pastTheDwell()
-            #expect(controller.prewarm.counts["step"] == 1, "the rested workspace's neighbors did not attach ahead once: \(controller.prewarm.counts)")
+            #expect(controller.prewarm.counts["step"] == before + 1, "the rested workspace's neighbors did not attach ahead once: \(controller.prewarm.counts)")
             #expect(!controller.services.cache.attachAhead.keys.isEmpty, "no terminal attached ahead")
         }
     }

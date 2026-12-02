@@ -38,7 +38,7 @@ starts nothing:
 | A strip tab shows in the focused pane and stays (Ctrl-Tab, Select Tab N, a click) | The tabs beside it attach ahead. | `selectGate`, the dwell. |
 | Command or Control held on purpose (the digit chips show) | The workspaces the Cmd-digits select attach their first shown terminal ahead, then the strip tabs the digits select. | The chips' own 0.3 s intentional hold; once per hold. |
 | The pointer rests on a tab row in the sidebar | That tab's terminal attaches ahead (beside the agent chat's read-ahead). | `sidebarTabGate`, the dwell. |
-| A terminal tab not on screen asks for attention (a finished turn, a question) | It attaches ahead: its banner, dot or row is the likely next click. | One per delivered notification; a tab with a surface is refused. |
+| A terminal tab not on screen asks for attention (a finished turn, a question) | It attaches ahead: its banner, dot or row is the likely next click. | One per notification that posts; at most 4 held for attention (oldest goes), a tab with a surface is refused. |
 
 - **Attach ahead**: a hidden daemon attachment (socket and replay, no surface), taken by the surface when it comes
   (`TerminalAttachAhead`, 16 at most app-wide). Hidden: a failed attach waits for an event, never retries.
@@ -66,7 +66,7 @@ starts nothing:
   cap, so a workspace of many panes started more attachments than its row allowed.
 - Accuracy (`WorkspacePrewarmAccuracy`): each rest's guess ends as a hit (its workspace showed within the grace) or a
   miss. After 6 misses in a row (reading the sidebar, hovering for hover cards) rests stop premounting views, the costly
-  lever, and keep the cheap ones; the next hit turns mounts back on.
+  lever, and keep the cheap ones; the next hit turns mounts back on, and the rests before it (the scan that led to it) never count as misses.
 - A warm-up not shown within 30 s (`WorkspacePrewarmBudget.grace`) goes: its view is torn down, its attachments
   closed. One `DemandTimer` holds the next grace end; no polling.
 - Past the view cap the oldest goes (first in, first out). A closed or moved workspace's view goes at the next show
@@ -97,4 +97,4 @@ starts nothing:
 - `CmuxNextSidebar/Views/SidebarListView+HoverPrefetch.swift`: an arrow step reports the row it heads for through `onHoverWorkspace`; `workspaceListOrder`.
 - `CmuxNextApp/Screens/ScreenBarController.swift`: screen tab hover.
 - `CmuxNextApp/Focus/WindowShortcutHints.swift`: a hold's digit targets. `CmuxNextApp/SidebarBridge.swift`: sidebar tab rows.
-  `CmuxNextApp/Notifications/NotificationCenterService.swift`: attention. `CmuxNextApp/Control/DebugWorkspacePrewarm.swift`: the readout.
+  `CmuxNextApp/Notifications/NotificationCenterService.swift`: attention. `CmuxNextApp/Control/DebugHibernationControl.swift`: the readout.

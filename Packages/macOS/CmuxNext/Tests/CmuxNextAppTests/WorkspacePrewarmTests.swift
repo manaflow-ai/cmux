@@ -106,7 +106,7 @@ struct WorkspacePrewarmTests {
             try await Task.sleep(for: HoverWakeIntent.dwell * 3)
             await LargeSessionWindowFixture.drainMain()
             #expect(controller.prewarm.views.isEmpty, "a sweep premounted \(controller.prewarm.views.keys.sorted())")
-            #expect(controller.prewarm.counts.isEmpty, "a sweep started an intent: \(controller.prewarm.counts)")
+            #expect(controller.prewarm.counts["row"] == nil, "a sweep started an intent: \(controller.prewarm.counts)") // the shown workspace's own rest may count "step"
         }
     }
 
@@ -116,7 +116,7 @@ struct WorkspacePrewarmTests {
             let shown = try #require(controller.state.workspaceID)
             controller.prewarm.intent(shown, cause: "row")
             await LargeSessionWindowFixture.drainMain()
-            #expect(controller.prewarm.views.isEmpty && controller.prewarm.counts.isEmpty)
+            #expect(controller.prewarm.views.isEmpty && controller.prewarm.counts["row"] == nil)
         }
     }
 

@@ -81,6 +81,9 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     private var sidebarTabGate: HoverWakeGate?
     /// Workspaces a rest pointed at, not shown yet: a show within the grace is a hit, the grace's end a miss.
     private var intended = WorkspacePrewarmLedger()
+    /// Tabs attached ahead because they asked for attention, oldest first: at most 4 of the app's 16, so a burst of
+    /// agent notifications never pushes out the attachments a rest or a waiting pane started.
+    private var attentionAttached = WorkspacePrewarmLedger()
     /// Whether the rests lead to clicks; turns the costly lever (a premounted view) off while they do not.
     package private(set) var accuracy = WorkspacePrewarmAccuracy()
     /// Set by ``dropAll()`` (the window closed, memory pressure): a mount step queued before it builds nothing.
@@ -157,7 +160,7 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     /// the dwell (a keyboard step through workspaces passes on), its sidebar neighbors attach ahead. O(1) now.
     package func didShow(_ id: String) {
         if intended.contains(id) {
-            intended.remove(id)
+            _ = intended.remove(where: { _ in true }) // the rests before the hit were the scan that led to it: never misses
             accuracy.hit()
         }
         shownGate?.note(.workspace(id, window: ""))
@@ -200,7 +203,8 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     /// Terminal tab `key` asked for attention while not on screen (a finished turn, a question, a bell): a click on its
     /// banner, dot or row is likely next, so it attaches ahead. One attachment, no view.
     package func attention(_ key: String) {
-        attachOne(key, cause: "attention")
+        guard attachOne(key, cause: "attention") else { return }
+        for gone in attentionAttached.add(key, at: .now, capacity: 4) { hooks.dropAttach(gone) }
     }
 
     // MARK: Intents
@@ -265,10 +269,12 @@ package final class WorkspacePrewarmer<View: AnyObject> {
         return started
     }
 
-    private func attachOne(_ key: String, cause: String) {
-        guard budget.attaches > 0, hooks.attachTab(key) else { return }
+    @discardableResult
+    private func attachOne(_ key: String, cause: String) -> Bool {
+        guard budget.attaches > 0, hooks.attachTab(key) else { return false }
         counts[cause, default: 0] += 1
         started([key])
+        return true
     }
 
     private func screenIntent(_ screen: String) {
@@ -349,6 +355,7 @@ package final class WorkspacePrewarmer<View: AnyObject> {
         _ = intended.remove(where: { _ in true }) // let go by the app, not missed by the person
         for id in Array(views.keys) { drop(id) }
         for key in attached.remove(where: { _ in true }) { hooks.dropAttach(key) }
+        _ = attentionAttached.remove(where: { _ in true })
         graceTimer.cancel()
     }
 
@@ -369,7 +376,7 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     /// Tests: the grace ends now.
     package func graceEnded(at now: ContinuousClock.Instant = .now) {
         for id in mounted.expire(at: now, grace: WorkspacePrewarmBudget.grace).gone { drop(id) }
-        for key in attached.expire(at: now, grace: WorkspacePrewarmBudget.grace).gone { hooks.dropAttach(key) }
+        for key in attached.expire(at: now, grace: WorkspacePrewarmBudget.grace).gone { hooks.dropAttach(key); attentionAttached.remove(key) }
         for _ in intended.expire(at: now, grace: WorkspacePrewarmBudget.grace).gone { accuracy.miss() }
         armGrace()
     }
