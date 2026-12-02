@@ -76,6 +76,11 @@ export const turnEndFoldLook = defineExperiment({
       label: "Anchored",
       description: "Fade, with the view scrolled so the row under its center stays where the reader saw it.",
     },
+    "anchored-snap": {
+      label: "Anchored, at once",
+      description:
+        "No motion: the fold closes in one frame with no space held, and the row under the view's center stays where the reader saw it.",
+    },
     snapshot: {
       label: "Snapshot dissolve",
       description:

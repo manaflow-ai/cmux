@@ -350,6 +350,10 @@ export default componentEntry<{
     "edge-long": { props: { variant: "edge", long: true }, play: runToFold },
     anchored: { props: { variant: "anchored" }, play: runToFold },
     "anchored-long": { props: { variant: "anchored", long: true }, play: runToFold },
+    // Leo, 2026-11-30: "EITHER KEEP THE RENDER OR REMOVE THE SPACE IT AND ITS ICONS WOULDVE TAKEN UP".
+    // Beside `fade` (shipped) and `anchored`: the fold in one frame, the reader's row held in place.
+    "anchored-snap": { props: { variant: "anchored-snap" }, play: runToFold },
+    "anchored-snap-long": { props: { variant: "anchored-snap", long: true }, play: runToFold },
     wipe: { props: { variant: "wipe" }, play: runToFold },
     "wipe-long": { props: { variant: "wipe", long: true }, play: runToFold },
     snapshot: { props: { variant: "snapshot" }, play: runToFold },

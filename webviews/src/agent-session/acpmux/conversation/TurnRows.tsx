@@ -629,6 +629,12 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
     !row.githubConnect
   )
     return null;
+  // A failed turn's row stays in sight at rest only while it still says the turn failed (its card) or
+  // offers its way out (Retry). Once the card went, a turn that did work keeps its row like any other
+  // turn's, shown on hover: its Copy, Fork and Pin held in sight at rest under no card were icons with
+  // nothing above them (Leo, 2026-11-30, ask-8789813421: "EITHER KEEP THE RENDER OR REMOVE THE SPACE
+  // IT AND ITS ICONS WOULDVE TAKEN UP").
+  const failedInSight = failed && !waiting && (showsCard || !!footerRetry || !!retryModels || !!row.githubConnect);
   // A failure reads as the turn's answer does: its own block above the footer row, never squeezed
   // into it (Codex, Claude desktop). The row is one quiet line under the answer's left edge; it
   // shows on hover or keyboard focus, and always for a failed turn (VirtualTranscript marks the
@@ -665,7 +671,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
       )}
       <div
         className={
-          failed && !waiting
+          failedInSight
             ? "cv-turn-actions cv-turn-actions--failed"
             : isEmptyFooter(row.resumable ? { ...row, resumable: undefined } : row)
               ? "cv-turn-actions cv-turn-actions--empty"
