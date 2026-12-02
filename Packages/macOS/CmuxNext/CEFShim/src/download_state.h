@@ -170,6 +170,9 @@ class PendingPopups {
   // Chrome's user-activation lifetime (a gesture is spent after that).
   static constexpr int64_t kLifetimeMs = 5000;
   static constexpr size_t kLimit = 8;
+  // The popup id of a link the page opened through Chromium's OpenURLFromTab
+  // (a Command-click or middle click on a link): it has no popup id.
+  static constexpr int kLinkOpen = -1;
 
   void Remember(int opener, PendingPopup popup) {
     Expire(popup.at_ms);
@@ -244,5 +247,22 @@ class PendingPopups {
 
   std::vector<Entry> entries_;
 };
+
+// What a tab Chromium created itself says at its AFTER_CREATED: b's packing,
+// opener << 32 | user_gesture << 16 | disposition, with the popup's window
+// features and target URL. `opener` is the new tab's opener (0 when it has
+// none) and `visible` its pending URL. A tab with no opener gets 0.
+inline int64_t TakeCreatedBy(PendingPopups& popups, int opener, const std::string& visible, int64_t now_ms,
+                             std::string* features, std::string* url) {
+  if (opener <= 0) return 0;
+  int disposition = 0;
+  PendingPopup popup;
+  if (popups.Take(opener, visible, now_ms, &popup)) {
+    disposition = (popup.disposition & 0xffff) | (popup.user_gesture ? 1 << 16 : 0);
+    *features = popup.features;
+    *url = popup.url;
+  }
+  return (static_cast<int64_t>(opener) << 32) | static_cast<uint32_t>(disposition);
+}
 
 }  // namespace cmux_shim

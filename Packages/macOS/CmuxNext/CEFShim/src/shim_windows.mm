@@ -73,10 +73,6 @@ void AbortPopup(int opener, int popup_id) {
 }
 
 int64_t TakePopup(CefRefPtr<CefBrowser> browser, std::string* features, std::string* url) {
-  const int opener = browser->GetHost()->GetOpenerIdentifier();
-  if (opener <= 0) {
-    return 0;
-  }
   // The new tab's pending navigation is the popup's target, when Chromium
   // already shows it. A tab with no visible URL here takes no popup
   // (PendingPopups::Take): no disposition, no user gesture.
@@ -84,14 +80,7 @@ int64_t TakePopup(CefRefPtr<CefBrowser> browser, std::string* features, std::str
   if (CefRefPtr<CefNavigationEntry> entry = browser->GetHost()->GetVisibleNavigationEntry()) {
     visible = entry->GetURL().ToString();
   }
-  int disposition = 0;
-  PendingPopup popup;
-  if (pending_popups().Take(opener, visible, NowMs(), &popup)) {
-    disposition = (popup.disposition & 0xffff) | (popup.user_gesture ? 1 << 16 : 0);
-    *features = popup.features;
-    *url = popup.url;
-  }
-  return (static_cast<int64_t>(opener) << 32) | static_cast<uint32_t>(disposition);
+  return TakeCreatedBy(pending_popups(), browser->GetHost()->GetOpenerIdentifier(), visible, NowMs(), features, url);
 }
 
 void ForgetPopups(int opener) {

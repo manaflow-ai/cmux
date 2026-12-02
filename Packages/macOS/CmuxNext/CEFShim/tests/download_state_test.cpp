@@ -10,6 +10,7 @@ using cmux_shim::DownloadTable;
 using cmux_shim::IsDownloadableUrl;
 using cmux_shim::PendingPopup;
 using cmux_shim::PendingPopups;
+using cmux_shim::TakeCreatedBy;
 
 static int failures = 0;
 static int cases = 0;
@@ -193,6 +194,38 @@ static void StalePopupsExpire() {
   Check(popups.Take(6, "https://c.com/", 90001, &got) && got.popup_id == 4, "other openers keep theirs");
 }
 
+// User 2026-12-01: "cmd click on links behavior in chrome views is bad, rn it opens new tab and immediately switches
+// to it". A Command-click (or middle click) on a link reaches the shim through OpenURLFromTab, not OnBeforePopup, and
+// the tab Chromium then makes has no opener: its AFTER_CREATED must still carry the page that asked, the click's
+// disposition (NEW_BACKGROUND_TAB, 4) and its gesture, or the App opens it as a selected tab.
+static void ALinkOpenGoesWithTheTabItMade() {
+  PendingPopups popups;
+  popups.Remember(5, Popup(PendingPopups::kLinkOpen, "https://mail.example/2", 4, true, 1000));
+  std::string features, url;
+  const int64_t packed = TakeCreatedBy(popups, 0, "https://mail.example/2", 1100, &features, &url);
+  Check(packed >> 32 == 5, "the tab names the page whose link made it");
+  Check((packed & 0xffff) == 4 && ((packed >> 16) & 1) == 1, "with the click's background-tab disposition and gesture");
+  Check(url == "https://mail.example/2", "and the link's URL");
+  Check(TakeCreatedBy(popups, 0, "https://mail.example/2", 1100, &features, &url) == 0, "taken once");
+}
+
+// A link open goes only with a tab of its own URL and no opener of another page; a page's popup never goes with a
+// tab that has no opener.
+static void ALinkOpenTakesNoOtherTab() {
+  PendingPopups popups;
+  popups.Remember(5, Popup(PendingPopups::kLinkOpen, "https://mail.example/3", 4, true, 0));
+  popups.Remember(6, Popup(9, "https://popup.example/", 3, true, 0));
+  std::string features, url;
+  Check(TakeCreatedBy(popups, 0, "https://other.example/", 10, &features, &url) == 0, "another URL takes nothing");
+  Check(TakeCreatedBy(popups, 0, "", 10, &features, &url) == 0, "an unknown URL takes nothing");
+  Check(TakeCreatedBy(popups, 0, "https://popup.example/", 10, &features, &url) == 0,
+        "a popup goes only with a tab its own page opened");
+  const int64_t own = TakeCreatedBy(popups, 6, "https://popup.example/", 10, &features, &url);
+  Check(own >> 32 == 6 && (own & 0xffff) == 3, "the popup's own tab still takes it");
+  const int64_t link = TakeCreatedBy(popups, 0, "https://mail.example/3", PendingPopups::kLifetimeMs + 1, &features, &url);
+  Check(link == 0, "a link open past its lifetime is gone");
+}
+
 int main() {
   TokensAreUniqueAcrossProfiles();
   TokensAreNeverReused();
@@ -206,6 +239,8 @@ int main() {
   APopupLivesFiveSeconds();
   RefusedPopupsDrop();
   StalePopupsExpire();
+  ALinkOpenGoesWithTheTabItMade();
+  ALinkOpenTakesNoOtherTab();
   std::printf("%d/%d cases passed\n", cases - failures, cases);
   return failures == 0 ? 0 : 1;
 }
