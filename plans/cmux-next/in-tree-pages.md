@@ -121,17 +121,25 @@ off,intree`, `overlay-live-check.py --in-tree on|off`, `split-resize-bench.py --
 through `CMUX_IN_TREE_PAGES` (and the tunables file where it writes one), reads `debug.cef in_tree` back, refuses a
 run whose app reports another mode, and records both in its JSON (`scripts/cmux-next/in_tree_mode.py`).
 
-Harnesses that drive a page's own window (`debug.key` or `debug.mouse` scroll with `target: page`, `debug.first_click
-make_key: page`, `child_windows`, a plane in the overlay panel) launch with `CMUX_IN_TREE_PAGES=0` on the path that needs
+Harnesses that drive a page's own window (`debug.key` or `debug.mouse` scroll with `target: page`, `debug.key
+key_window: page`, `perf.drive.keys`, `debug.first_click make_key: page`, `child_windows`, the `debug.motion` page
+sampler, a plane in the overlay panel) launch with `CMUX_IN_TREE_PAGES=0` on the path that needs
 it and stop when the app reports in-tree pages active (or does not answer); an engine without the calls
 (`unsupported_fork`) counts as off. The media tours that key a page (`scripts/cmux-next/media/tours/`: composer-status-dot,
 image-copy-menu, key-style-vim-newtab, new-tab-resume, new-tab-return-navigates, new-tab-slash-menu) set it in their
-`env`. They drop that pin once `debug.key` and `debug.mouse` scroll have in-tree routes (the page click has one).
+`env`. They drop that pin once those routes have in-tree forms (the page click has one).
+
+Swift suites that test the child-window path (page child windows, divider catchers, the overlay panel and the dialogs
+and toasts on it) carry `.inTreePagesOff`, and suites that set the switch in their bodies carry `.inTreePagesHeld`
+(`Tests/CmuxNextTestSupport/PinnedSwitch.swift`). Pinned tests share one slot and run in parallel with the mode off; a
+held test takes the slot alone, so a test that turns the mode on never runs beside one that needs it off.
 
 ## Left now that the mode is the default
 
-- `debug.key {"target":"page"}` and `debug.mouse {"action":"scroll","target":"page"}` in-tree routes, then the
-  harnesses above measure the default. Until then the capture states
+- In-tree routes for `debug.key {"target":"page"}`, `debug.key {"key_window":"page"}`, `debug.mouse
+  {"action":"scroll","target":"page"}` and `perf.drive.keys` (PerfKeyDriver types only into a key window with a
+  parent), then the harnesses above (typing-frame-bench's agentpane, update-harness idle_e2e, chats-felt-fleet's key
+  drive among them) measure the default. Until then the capture states
   `scripts/cmux-next/media/states/browser-shortcuts-{cmd-b,focus-mode,in-focus-mode}.json` fail their page keys on an
   in-tree build (`cmux-ci capture --state` sets no in-tree pin for them), so they wait on these routes.
 - The `debug.motion` page sampler (`CEFHostView+MotionSample`) reads a page's child window or layer-hosted root only.

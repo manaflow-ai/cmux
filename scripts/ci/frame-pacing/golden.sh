@@ -76,7 +76,8 @@ printf '{}\n' > "$out/cmux-next.json"
 rm -f "$socket"
 # In-tree Chromium pages off (on by default): the page sampler (debug.motion, CEFHostView+MotionSample) finds a page by
 # its child window or a layer-hosted root, and in tree there is neither, so the Chromium gestures would time nothing.
-# in-tree.json records the mode the app ran (debug.cef in_tree). plans/cmux-next/in-tree-pages.md, follow-ups.
+# One launch drives every scenario, so the whole run is off. in-tree.json records the mode the app reports
+# (debug.cef in_tree); a run whose app reports another one is not driven. plans/cmux-next/in-tree-pages.md, follow-ups.
 env CMUX_TAG="$tag" CMUX_IN_TREE_PAGES=0 CMUX_NEXT_AGENT_PANE_MOCK=1 CMUX_NEXT_SOCKET_MODE=automation CMUX_NEXT_NO_ACTIVATE=1 \
   CMUX_DEV_BACKEND_MODE=local CMUX_NEXT_AGENT_PANE_FULL_RATE=1 CMUX_NEXT_CONFIG_FILE="$out/cmux-next.json" \
   CMUX_NEXT_TEST_WINDOW_SCREEN=last CMUX_NEXT_TEST_WINDOW_FRAME=80,80,1100,720 \
@@ -90,5 +91,10 @@ fi
 python3 "$here/app-rpc.py" "$socket" debug.cef 2>/dev/null \
   | python3 -c 'import json, sys; print(json.dumps({"in_tree_requested": "off", "in_tree": json.load(sys.stdin).get("in_tree")}))' \
   >"$out/in-tree.json" || printf '{"in_tree_requested": "off", "in_tree": null}\n' >"$out/in-tree.json"
+# "off" at once with the switch off (the engine is not waited for); "pending" or "on" means the switch did not land.
+if ! python3 -c 'import json, sys; m = json.load(open(sys.argv[1])).get("in_tree"); sys.exit(0 if m == "off" or str(m).startswith("unsupported_fork") else 1)' "$out/in-tree.json"; then
+  echo "error: the app reports in-tree pages $(cat "$out/in-tree.json"), not off: the Chromium gestures would time nothing" | tee "$out/error.txt"
+  exit 0
+fi
 # golden.py drive waits for the window and for the launch layout to settle before its first scenario.
 python3 "$here/golden.py" drive "$socket" "$out"

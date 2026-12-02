@@ -7,7 +7,7 @@ import Testing
 ///
 /// Read from the sources: a file that makes a panel, window, popover or sheet and puts a web page in it, and every
 /// card of the floating web card panel (``WebCard``), must be one listed here with its reason.
-struct NoWebViewDialogsTests {
+@Suite(.inTreePagesOff) struct NoWebViewDialogsTests {
     static let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("Sources")
 
