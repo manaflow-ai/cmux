@@ -169,6 +169,7 @@
   border-radius: var(--nt-omni-btn-r); /* radius-allow: matches native BrowserChromeView toolbar button radius */
   background: transparent;
   color: var(--nt-omni-toolbar-icon);
+  cursor: pointer;
   touch-action: manipulation;
   transition: background-color var(--nt-omni-quick), color var(--nt-omni-quick);
 }
@@ -176,6 +177,7 @@
 .nt-omnibar-tbtn:disabled {
   color: var(--nt-omni-toolbar-icon);
   opacity: 0.35;
+  cursor: default;
 }
 @media (hover: hover) and (pointer: fine) {
   .nt-omnibar-tbtn:not(:disabled):hover {
@@ -265,6 +267,7 @@
   border-radius: 7px;
   background: transparent;
   color: var(--nt-omni-bar-icon);
+  cursor: pointer;
   touch-action: manipulation;
   transition: background-color var(--nt-omni-quick), color var(--nt-omni-quick);
 }
@@ -347,6 +350,7 @@
   font: 400 var(--nt-omni-input-fs)/1 var(--font-ui);
   letter-spacing: 0;
   text-align: left;
+  cursor: pointer;
   white-space: nowrap;
   touch-action: manipulation;
   box-sizing: border-box;
