@@ -343,11 +343,12 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
     }
 
     /// The frames (window coordinates) of the toasts drawn over `window`, by any host (diagnostics: `debug.toast`).
+    /// They are under the overlay root, which is the panel's content view or, with in-tree pages, a view on the window.
     public static func drawnToastFrames(in window: NSWindow) -> [NSRect] {
         var found: [NSRect] = []
-        var pending: [NSView] = WindowOverlayHost.existingHost(for: window)?.panel.contentView.map { [$0] } ?? []
+        var pending: [NSView] = WindowOverlayHost.existingHost(for: window).map { [$0.panel.root] } ?? []
         while let view = pending.popLast() {
-            // The overlay panel's coordinates are the window's own (WindowOverlayHost.layout).
+            // The overlay panel's coordinates are the window's own (WindowOverlayHost.layout), as are the root's on it.
             if let toast = view as? CmuxToastView { found.append(toast.convert(toast.bounds, to: nil)) } else { pending.append(contentsOf: view.subviews) }
         }
         return found

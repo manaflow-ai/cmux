@@ -135,6 +135,22 @@ import Testing
         }
     }
 
+    /// `debug.toast` reports the toasts drawn over a window from the overlay root, wherever it is: on the window with the
+    /// mode on (the panel then keeps an empty content view, and the report was empty), in the panel with it off.
+    @Test(arguments: [true, false]) func theToastReportFindsTheToastInEitherMode(inTree on: Bool) throws {
+        try Self.inTree(on) {
+            let window = Self.window()
+            defer { window.close() }
+            let host = WindowOverlayHost.host(for: window)
+            let toast = CmuxToastView(toast: CmuxToast(id: "t", message: "Saved"))
+            toast.frame = NSRect(x: 0, y: 0, width: 200, height: 60)
+            let handle = host.present(toast, options: OverlayOptions(kind: .toast, anchor: NSRect(x: 600, y: 400, width: 1, height: 1)))
+            defer { handle.dismiss() }
+            #expect(host.isRootInWindow == on)
+            #expect(CmuxToastOverlayHost.drawnToastFrames(in: window) == [toast.convert(toast.bounds, to: nil)])
+        }
+    }
+
     /// Nothing is taken from below in the mode: the window's own dispatch is the only route.
     @Test func noEventIsTakenFromBelow() throws {
         try Self.inTree {
