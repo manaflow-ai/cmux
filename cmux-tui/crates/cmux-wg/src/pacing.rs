@@ -389,7 +389,7 @@ impl Pacer {
         for (flow, c) in &self.connections {
             let _ = write!(
                 out,
-                " [{}:{}->{}:{} q={} free_in_ms={} emitted={:?} max={:?} una={:?} una_win={:?} rcv_max={:?} dwin={:?} srtt={:?} seen_ago_ms={}]",
+                " [{}:{}->{}:{} q={} free_in_ms={} emitted={:?} max={:?} una={:?} una_win={:?} rcv_max={:?} srtt={:?} seen_ago_ms={}]",
                 flow.0,
                 flow.1,
                 flow.2,
@@ -401,7 +401,6 @@ impl Pacer {
                 c.snd_una,
                 c.una_window,
                 c.rcv_max,
-                c.delay.window(),
                 c.srtt,
                 now.saturating_duration_since(c.last_seen).as_millis()
             );
