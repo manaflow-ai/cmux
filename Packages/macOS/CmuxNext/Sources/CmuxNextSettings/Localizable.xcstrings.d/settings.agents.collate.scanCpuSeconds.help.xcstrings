@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.agents.collate.scanCpuSeconds.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A search that runs past this much CPU time is stopped. 0 is no limit."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "يتم إيقاف البحث الذي يتجاوز هذا القدر من وقت المعالج. القيمة 0 تعني بلا حد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Pretraga koja premaši ovoliko CPU vremena se zaustavlja. 0 znači bez ograničenja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "En søgning, der bruger mere CPU-tid end dette, stoppes. 0 er ingen grænse."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Eine Suche, die mehr CPU-Zeit braucht, wird gestoppt. 0 bedeutet kein Limit."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Una búsqueda que supera este tiempo de CPU se detiene. 0 es sin límite."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Une recherche qui dépasse ce temps CPU est arrêtée. 0 signifie aucune limite."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Una ricerca che supera questo tempo di CPU viene fermata. 0 significa nessun limite."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この CPU 時間を超えた検索は停止されます。0 は無制限です。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ការស្វែងរកដែលប្រើពេល CPU លើសនេះនឹងត្រូវបញ្ឈប់។ 0 គឺគ្មានដែនកំណត់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "이 CPU 시간을 넘긴 검색은 중지됩니다. 0은 제한 없음입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Et søk som bruker mer CPU-tid enn dette, stoppes. 0 er ingen grense."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wyszukiwanie, które przekroczy ten czas CPU, zostaje zatrzymane. 0 oznacza brak limitu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Uma busca que passar deste tempo de CPU é interrompida. 0 é sem limite."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Поиск, превысивший это время CPU, останавливается. 0 — без ограничения."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "การค้นหาที่ใช้เวลา CPU เกินค่านี้จะถูกหยุด 0 คือไม่จำกัด"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu kadar CPU süresini aşan arama durdurulur. 0 sınırsız demektir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Пошук, що перевищив цей час CPU, зупиняється. 0 — без обмеження."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tìm kiếm chạy quá thời gian CPU này sẽ bị dừng. 0 là không giới hạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "超过此 CPU 时间的搜索会被停止。0 表示不限制。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "超過此 CPU 時間的搜尋會被停止。0 表示不限制。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

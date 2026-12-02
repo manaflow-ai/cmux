@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.agents.collate.enabled.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agents asking for the same git fetch get one, and big searches take turns instead of all running at once."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "الوكلاء الذين يطلبون git fetch نفسه يحصلون على واحد، وعمليات البحث الكبيرة تتناوب بدلاً من أن تعمل كلها معاً."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenti koji traže isti git fetch dobiju jedan, a velike pretrage se smjenjuju umjesto da sve rade odjednom."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenter, der beder om samme git fetch, får ét, og store søgninger skiftes i stedet for at køre på én gang."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenten, die denselben git fetch anfordern, erhalten einen, und große Suchen wechseln sich ab, statt alle gleichzeitig zu laufen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Los agentes que piden el mismo git fetch reciben uno, y las búsquedas grandes se turnan en lugar de ejecutarse todas a la vez."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Les agents qui demandent le même git fetch en obtiennent un seul, et les grandes recherches passent à tour de rôle au lieu de toutes s’exécuter en même temps."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Gli agenti che chiedono lo stesso git fetch ne ottengono uno e le ricerche grandi si alternano invece di partire tutte insieme."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同じ git fetch を求めるエージェントには 1 回だけ実行し、大きな検索は一斉に走らせず順番に実行します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ភ្នាក់ងារដែលស្នើ git fetch ដូចគ្នាទទួលបានតែមួយ ហើយការស្វែងរកធំៗដំណើរការម្តងមួយៗជំនួសឱ្យដំណើរការព្រមគ្នា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "같은 git fetch를 요청하는 에이전트는 한 번만 실행하고, 큰 검색은 한꺼번에 실행하지 않고 차례로 실행합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenter som ber om samme git fetch får én, og store søk bytter på i stedet for å kjøre samtidig."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenci proszący o ten sam git fetch dostają jeden, a duże wyszukiwania działają po kolei zamiast wszystkie naraz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agentes que pedem o mesmo git fetch recebem um só, e buscas grandes se revezam em vez de rodarem todas ao mesmo tempo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Агенты, запрашивающие один и тот же git fetch, получают один, а большие поиски выполняются по очереди, а не все сразу."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เอเจนต์ที่ขอ git fetch เดียวกันจะได้รับเพียงครั้งเดียว และการค้นหาขนาดใหญ่จะผลัดกันทำงานแทนที่จะรันพร้อมกันทั้งหมด"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Aynı git fetch'i isteyen ajanlar tek bir tane alır, büyük aramalar hepsi birden çalışmak yerine sırayla çalışır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Агенти, що просять той самий git fetch, отримують один, а великі пошуки виконуються по черзі, а не всі одразу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Các tác tử yêu cầu cùng một git fetch chỉ nhận một lần, và các tìm kiếm lớn chạy lần lượt thay vì cùng lúc."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "请求相同 git fetch 的智能体只执行一次,大型搜索轮流运行而不是同时运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "要求相同 git fetch 的代理只會執行一次,大型搜尋會輪流執行,而非同時執行。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
