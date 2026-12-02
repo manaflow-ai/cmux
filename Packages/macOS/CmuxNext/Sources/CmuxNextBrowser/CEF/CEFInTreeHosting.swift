@@ -285,7 +285,7 @@ final class CEFInTreeHosting {
             fallBack?()
         } else {
             // The retry comes at the next show, or at the end of the next run-loop turn when no show comes first: a
-            // host Chromium never shows again (a docked DevTools' own host view) waited for a show forever, its page
+            // host Chromium never shows again (a docked DevTools host view) waited for a show forever, its page
             // blank, never falling back (live step 0c505ae5: DevTools drew 3 colours, hosted 0 pages, in tree).
             retryArmed = true
             schedule { [weak self] in
@@ -416,7 +416,7 @@ final class CEFInTreeHosting {
         }
     }
 
-    /// Gives the hosting's page the keyboard on cmux's behalf (a docked DevTools' own host): Chromium's focus call and
+    /// Gives the hosting's page the keyboard on cmux's behalf (a docked DevTools host): Chromium's focus call and
     /// the move of the window's first responder to the page view, both inside one grant the window's gate lets through.
     /// - Returns: Whether the page view is the window's first responder after it.
     @discardableResult
