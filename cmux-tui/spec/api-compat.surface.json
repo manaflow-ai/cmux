@@ -18558,6 +18558,20 @@
         "nullable": true
       }
     },
+    "request:set-terminal-notify-when-done": {
+      "/on": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/surface": {
+        "ty": "uint64",
+        "nullable": true
+      },
+      "/terminal": {
+        "ty": "string",
+        "nullable": true
+      }
+    },
     "request:set-terminal-tail-pin": {
       "/pinned": {
         "ty": "boolean",
@@ -29952,6 +29966,16 @@
       "/data/terminal_resource_id": {
         "ty": "string",
         "nullable": true
+      }
+    },
+    "response:set-terminal-notify-when-done": {
+      "/data/on": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/data/terminal": {
+        "ty": "string",
+        "required": true
       }
     },
     "response:set-terminal-tail-pin": {

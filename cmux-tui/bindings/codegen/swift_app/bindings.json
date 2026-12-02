@@ -2522,6 +2522,33 @@
           },
           "response": "SetTerminalKeepResult"
         },
+        "set-terminal-notify-when-done": {
+          "name": "SetTerminalNotifyWhenDoneRequest",
+          "doc": [
+            "Arms (`on: true`) or disarms one hosted terminal's one-shot command-finish watch",
+            "(`terminal-notify-when-done-v1`, Notify When Command Finishes): the next command its shell",
+            "finishes posts one terminal notification, then the watch disarms. Name it by `surface` (a PTY",
+            "tab showing it) or `terminal` (its public `term_` id), exactly one."
+          ],
+          "order": [
+            "target",
+            "on"
+          ],
+          "one_of": {
+            "cases": {
+              "surface": {},
+              "terminal": {
+                "type": "ResourceID"
+              }
+            }
+          },
+          "initializer": {
+            "labels": {
+              "target": "_"
+            }
+          },
+          "response": "SetTerminalNotifyWhenDoneResult"
+        },
         "set-terminal-tail-pin": {
           "name": "SetTerminalTailPinRequest",
           "doc": [
@@ -2652,6 +2679,23 @@
               "doc": [
                 "The terminal's public id (`term_…`, a separate random id), which",
                 "`attach-identity-v1` resolves."
+              ]
+            }
+          }
+        },
+        "SetTerminalNotifyWhenDoneResult": {
+          "result": "set-terminal-notify-when-done",
+          "doc": [
+            "`set-terminal-notify-when-done` data."
+          ],
+          "order": [
+            "terminal",
+            "on"
+          ],
+          "fields": {
+            "terminal": {
+              "doc": [
+                "The terminal's public id (`term_…`)."
               ]
             }
           }
