@@ -186,7 +186,7 @@ fn workspace_menus_are_one_level_deep_with_a_flat_more() {
     }
     let shown = context_menus::referenced_ids(&menu.entries);
     assert!(!shown.contains(&"notifications.setWorkspaceSound"), "Notification Sound is back");
-    assert!(!shown.iter().any(|id| *id == "workspace.closeAll"), "Close All is back");
+    assert!(!shown.contains(&"workspace.closeAll"), "Close All is back");
 }
 
 /// A debug-build-only action places itself in no menu, so Release and Debug builds share one tree.
