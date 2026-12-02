@@ -1322,3 +1322,20 @@ async fn claude_token_begin_and_wait_add_a_connection_by_reference_only() {
         token_wait_reply(None, &d.home, &chatgpt::Status::Failed("no_url".into()), &sources);
     assert_eq!(failed, json!({"status": "failed", "connection": null, "error": "no_url"}));
 }
+
+#[test]
+fn antigravity_sign_in_lists_antigravity_not_gemini_cli() {
+    let row = |id: &str| conn(id, "native-login", true, &[]);
+    let ids = |rows: Vec<Connection>| rows.into_iter().map(|r| r.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(superseded_gemini(vec![
+            row("antigravity-login"),
+            row("gemini-login"),
+            row("cursor-native-login")
+        ])),
+        ["antigravity-login", "cursor-native-login"]
+    );
+    // Gemini CLI alone (no Antigravity sign-in) still lists.
+    assert_eq!(ids(superseded_gemini(vec![row("gemini-login")])), ["gemini-login"]);
+    assert_eq!(NATIVE_SIGN_INS[0], (Agent::Antigravity, "antigravity-login", "Antigravity"));
+}

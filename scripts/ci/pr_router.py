@@ -569,9 +569,22 @@ def nightly_gate_on() -> bool:
     return os.environ.get("CI_NIGHTLY_GATE_ON_LAND", "").strip() != "0"
 
 
+# An unreadable step table used to route no nightly gate (fail open): from #67120 the route job's sparse checkout
+# lacked a step's `inputs_from` file (ci/test-reads.txt), ci_steps.load raised, and every affected-tier landing ran
+# only phone-speed-icount, so #67655 and #67751 merged red past next-base-red-classifier. A table that does not load
+# now runs the gate jobs' whole route (fail closed); test_every_sparse_table_checkout_loads_the_table is the detector.
+def table_error(table: Path | None = None) -> str:
+    """Why the step table does not load, or "" when it does."""
+    try:
+        ci_steps.load(table or ci_steps.TABLE)
+    except Exception as err:  # noqa: BLE001
+        return str(err) or type(err).__name__
+    return ""
+
+
 def nightly_gates(config: dict, files: list[str] | None, table: Path | None = None) -> list[str]:
     """The nightly-mirroring steps of CONFIG's table jobs FILES route. Unknown files route every such step; an
-    unreadable table routes none here (the full tier and the post-merge batch still run it)."""
+    unreadable table routes none here, and nightly_gate_table then runs those jobs' whole route (fail closed)."""
     jobs = [job for job in config.get("table_jobs", []) if job in NIGHTLY_GATE_JOBS]
     if not jobs:
         return []
@@ -601,6 +614,9 @@ def landing_gates(config: dict, files: list[str] | None, table: Path | None = No
             if name not in gates:
                 gates.append(name)
             reasons.append(f"phone speed gate: runs only {name}")
+        broken = table_error(table)
+        if broken:
+            reasons = [f"step table does not load ({broken}): runs the whole {', '.join(NIGHTLY_GATE_JOBS)} route"]
     return gates, "; ".join(reasons)
 
 
@@ -1077,6 +1093,9 @@ def nightly_gate_table(callees: dict, files: list[str] | None, decided: tuple[st
     only = [step for name, config in sorted(callees.items()) if name in start
             for step in landing_gates(config, files)[0]]
     jobs = [job for job in NIGHTLY_GATE_JOBS if only and job not in table]
+    if jobs and table_error():
+        # Fail closed: an unreadable table cannot say which gates FILES route, so the gate jobs run their whole route.
+        return table + jobs, []
     return (table + jobs, only) if jobs else (table, [])
 
 

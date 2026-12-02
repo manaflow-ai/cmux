@@ -54,14 +54,14 @@ const usage: CloudUsage = {
   stripe_mode: "test",
 };
 
-async function open(provider: MockCloudProvider) {
+async function open(provider: InstanceType<typeof MockCloudProvider>) {
   const store = new CloudStore(provider);
   const unsubscribe = store.subscribe(() => undefined);
   await settle();
   return { store, unsubscribe };
 }
 
-const panel = (store: CloudStore) =>
+const panel = (store: InstanceType<typeof CloudStore>) =>
   renderToStaticMarkup(<AccountPanel store={store} state={store.getSnapshot()} strings={strings} />);
 
 test("meters convert seconds to the units they are priced in and keep the server's dollars", () => {

@@ -345,13 +345,17 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
 /// Waits before each read again of a signed-in reply whose plan is `unknown`. The app answers `unknown` while it
 /// is still loading the account (a cold start's kept list, a list not loaded yet, a plan read that failed), and the
 /// New Tab page reads only once on mount: without these the AutoCloud gate (autoCloud.ts) stays shut all session.
+/// Past the last wait it keeps reading every PLAN_REREAD_STEADY_MS while the plan stays unknown: a plan read that
+/// fails for longer than a minute (RFD 0072 run B readback 46321542327) no longer hides Runs On for good.
 export const PLAN_REREAD_MS = [2_000, 4_000, 8_000, 16_000, 32_000];
+export const PLAN_REREAD_STEADY_MS = 60_000;
 type PlanRereadSchedule = (run: () => void, ms: number) => () => void;
 const timerSchedule: PlanRereadSchedule = (run, ms) => {
   const timer = setTimeout(run, ms);
   return () => clearTimeout(timer);
 };
 let planRereadDelays: readonly number[] = PLAN_REREAD_MS;
+let planRereadSteady = PLAN_REREAD_STEADY_MS;
 let planRereadSchedule: PlanRereadSchedule = timerSchedule;
 let planRereads = 0;
 let cancelPendingReread: (() => void) | undefined;
@@ -361,16 +365,15 @@ function cancelPlanReread(): void {
   cancelPendingReread = undefined;
 }
 
-/// After a current reply: `unknown` while signed in schedules the next read (at most PLAN_REREAD_MS.length in a
-/// row); any other answer stops and resets them. A team change or reset in between drops the pending read.
+/// After a current reply: `unknown` while signed in schedules the next read (PLAN_REREAD_MS, then every
+/// PLAN_REREAD_STEADY_MS); any other answer stops and resets them. A team change or reset in between drops the pending read.
 function rereadUnknownPlan(call: Call, unknown: boolean): void {
   cancelPlanReread();
   if (!unknown) {
     planRereads = 0;
     return;
   }
-  const wait = planRereadDelays[planRereads];
-  if (wait === undefined) return;
+  const wait = planRereadDelays[planRereads] ?? planRereadSteady;
   planRereads += 1;
   const asked = generation;
   cancelPendingReread = planRereadSchedule(() => {
@@ -561,6 +564,7 @@ export function resetPlanRereadForTest(schedule: PlanRereadSchedule = timerSched
   cancelPlanReread();
   planRereads = 0;
   planRereadDelays = PLAN_REREAD_MS;
+  planRereadSteady = PLAN_REREAD_STEADY_MS;
   planRereadSchedule = schedule;
 }
 

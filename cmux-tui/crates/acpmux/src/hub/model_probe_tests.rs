@@ -298,24 +298,24 @@ async fn a_kept_lists_background_probe_waits_for_the_first_read() {
 
     let next = hub(&["acme-acp"]);
     next.begin_startup(false);
-    // No list yet: its probe starts at once.
+    // No list yet: its background probe waits too (a new VM's first seconds).
     assert_eq!(next.model_lists.acp_freshness("acme"), Freshness::Missing);
-    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", false)).await.is_ok());
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe(false)).await.is_err());
 
     next.load_acp_cache_from(dir.path().to_path_buf()).await;
     assert_eq!(next.model_lists.acp_freshness("acme"), Freshness::Stale);
     // Served from disk: the background probe waits; a probe someone waits on (Refresh) does not.
-    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", false)).await.is_err());
-    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", true)).await.is_ok());
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe(false)).await.is_err());
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe(true)).await.is_ok());
 
     // The picker reads the lists (served from disk at once): the probe may start now.
     let waiting = {
         let hub = next.clone();
-        tokio::spawn(async move { hub.wait_kept_list_probe("acme", false).await })
+        tokio::spawn(async move { hub.wait_kept_list_probe(false).await })
     };
     assert_eq!(model_ids(&next).await, vec!["m-one".to_owned()]);
     assert!(tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await.is_ok());
-    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", false)).await.is_ok());
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe(false)).await.is_ok());
 }
 
 /// Nobody reads the lists: the kept list's probe starts `KEPT_LIST_PROBE_DEFER` after startup.
@@ -328,9 +328,54 @@ async fn a_kept_lists_probe_starts_after_the_startup_bound_unread() {
     next.load_acp_cache_from(dir.path().to_path_buf()).await;
     next.open_kept_list_probes_after(KEPT_LIST_PROBE_DEFER);
     let early = KEPT_LIST_PROBE_DEFER - std::time::Duration::from_secs(1);
-    assert!(tokio::time::timeout(early, next.wait_kept_list_probe("acme", false)).await.is_err());
+    assert!(tokio::time::timeout(early, next.wait_kept_list_probe(false)).await.is_err());
     let rest = std::time::Duration::from_secs(2);
-    assert!(tokio::time::timeout(rest, next.wait_kept_list_probe("acme", false)).await.is_ok());
+    assert!(tokio::time::timeout(rest, next.wait_kept_list_probe(false)).await.is_ok());
+}
+
+/// A new 2-CPU Cloud VM has no kept list: its `gemini` model probe started at once and held a
+/// whole core 19 s into the machine's life. With an empty cache and nobody reading the lists, no
+/// background probe starts before the startup bound; at the bound it does.
+#[tokio::test(start_paused = true)]
+async fn an_empty_caches_probe_waits_for_the_startup_bound_unread() {
+    let next = hub(&["acme-acp"]);
+    next.begin_startup(false);
+    assert_eq!(next.model_lists.acp_freshness("acme"), Freshness::Missing);
+    let waiting = {
+        let hub = next.clone();
+        tokio::spawn(async move { hub.wait_kept_list_probe(false).await })
+    };
+    tokio::task::yield_now().await;
+    next.open_kept_list_probes_after(KEPT_LIST_PROBE_DEFER);
+    tokio::time::sleep(KEPT_LIST_PROBE_DEFER - std::time::Duration::from_secs(1)).await;
+    assert!(!waiting.is_finished(), "an empty cache's probe started before the bound, unread");
+    assert!(tokio::time::timeout(std::time::Duration::from_secs(2), waiting).await.is_ok());
+}
+
+/// Empty cache, and a read of the lists arrives (a picker, a chat's start): the probe starts at
+/// once, and the read itself is answered at once ("default" until the probe answers).
+#[tokio::test]
+async fn an_empty_caches_probe_starts_at_once_on_the_first_read() {
+    let short = std::time::Duration::from_millis(50);
+    for read_by_chat_start in [false, true] {
+        let next = hub(&["acme-acp"]);
+        next.begin_startup(false);
+        next.open_kept_list_probes_after(KEPT_LIST_PROBE_DEFER);
+        assert_eq!(next.model_lists.acp_freshness("acme"), Freshness::Missing);
+        let waiting = {
+            let hub = next.clone();
+            tokio::spawn(async move { hub.wait_kept_list_probe(false).await })
+        };
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+        if read_by_chat_start {
+            assert!(tokio::time::timeout(short, next.catalog_ids("acme")).await.is_ok());
+        } else {
+            assert!(tokio::time::timeout(short, next.models_catalog()).await.is_ok());
+        }
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await.is_ok());
+        assert!(tokio::time::timeout(short, next.wait_kept_list_probe(false)).await.is_ok());
+    }
 }
 
 /// Outside a daemon start (a test hub, a library caller) nothing waits.
@@ -341,7 +386,7 @@ async fn without_a_daemon_start_a_kept_lists_probe_never_waits() {
     let next = hub(&["acme-acp"]);
     next.load_acp_cache_from(dir.path().to_path_buf()).await;
     let short = std::time::Duration::from_millis(50);
-    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", false)).await.is_ok());
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe(false)).await.is_ok());
 }
 
 fn hub_with_harnesses(harnesses: Value) -> Arc<Hub> {
@@ -588,7 +633,7 @@ async fn idle_wake_a_probe_waiting_before_the_bound_is_set_starts_at_the_bound()
     next.load_acp_cache_from(dir.path().to_path_buf()).await;
     let waiting = {
         let hub = next.clone();
-        tokio::spawn(async move { hub.wait_kept_list_probe("acme", false).await })
+        tokio::spawn(async move { hub.wait_kept_list_probe(false).await })
     };
     tokio::task::yield_now().await;
     next.open_kept_list_probes_after(KEPT_LIST_PROBE_DEFER);

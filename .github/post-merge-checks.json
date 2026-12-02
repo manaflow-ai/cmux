@@ -296,10 +296,6 @@
       "kind": "publish",
       "why": "publishes the base's cmux-tui clippy target as the seed for cold clippy-changed runs"
     },
-    "cmux-vmd-host-artifacts.yml": {
-      "kind": "publish",
-      "why": "publishes the microVM host bundle (cmux-vmd, Firecracker, kernel, rootfs) to R2 from the base"
-    },
     "ios-fast-verdict-dispatch.yml": {
       "kind": "publish",
       "why": "a recovery bot that re-answers a stale cmux/ios-fast pending; the push only registers it for dispatch"
@@ -323,10 +319,6 @@
     "rivals-nightly.yml": {
       "kind": "publish",
       "why": "records the rivals head-to-head on the bench Mac from the base and publishes the page to R2 (rivals/v1); a measurement, not a verdict on a change"
-    },
-    "vmd-snapshot-store.yml": {
-      "kind": "publish",
-      "why": "provisions the cmux-vmd snapshot store R2 bucket and checks it from the base"
     },
     "vault-edge-e2e.yml": {
       "kind": "publish",

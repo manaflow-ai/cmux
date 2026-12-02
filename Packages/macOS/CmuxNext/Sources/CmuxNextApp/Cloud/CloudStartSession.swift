@@ -280,7 +280,7 @@ struct CloudStartSession {
                     ? credentials.launchCredentialOrMachineRoute(for: choice, harness: agent, model: model)
                     : credentials.launchCredential(chat: opened.key, machine: id, harness: agent, model: model))
                 guard account == services.cloud.account else { throw CancellationError() }
-                return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? model) }
+                return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? model, connection: credentials.credentialBinding($0) ?? $0.connectionID) }
             }) { logger.info("cloud start-session prewarm: \($0, privacy: .public)") }
             // The start reads the tab as the machine's tree lists it (`tabKey` is the store's id); a slow link lists it late, so 60 s, not 10 (a working start failed "not connected").
             let listed = await CloudWait.holds(within: .seconds(60)) { [services] in services.locateTab(tabKey, onMachine: id) != nil }

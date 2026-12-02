@@ -281,7 +281,7 @@ struct CloudStartChat {
                 ? credentials.launchCredentialOrMachineRoute(for: choice, harness: start.harness, model: start.model)
                 : credentials.launchCredential(chat: opened.key, machine: machineID, harness: start.harness, model: start.model))
             guard account == services.cloud.account else { throw CancellationError() }
-            return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? start.model) }
+            return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? start.model, connection: credentials.credentialBinding($0) ?? $0.connectionID) }
         }) { logger.info("cloud start prewarm: \($0, privacy: .public)") }
         if let gateway { _ = await gateway.value } // a first turn through this Mac's gateway waits for it here, after the tab, trust and prewarm
         try Self.checkAccount(origin.account, now: services.cloud.account, listCurrent: services.cloud.hasLoadedCurrentMachines)

@@ -45,7 +45,6 @@
 use super::transfer_precopy::PREFIX_SCHEMA;
 use super::*;
 use crate::hub::transfer_out::{bundle_files, inside, transfers_dir};
-use crate::pack_counters;
 use cmux_session_pack as pack;
 
 /// The one file of a history export's manifest: a session-pack bundle.
@@ -53,13 +52,10 @@ pub(in crate::hub) const HISTORY_FILE: &str = "events/history.cspb";
 
 #[path = "pack_as_it_grows.rs"]
 mod pack_as_it_grows;
-#[path = "pack_reuse.rs"]
-mod pack_reuse;
 #[path = "pack_trust.rs"]
 mod pack_trust;
 #[path = "pack_whole.rs"]
 mod pack_whole;
-pub(in crate::hub) use pack_reuse::{pack_reuse, unchanged_stats};
 use pack_whole::{Counted, PackScratch};
 /// Each chat's newest history-later prepare's pack ([`Hub::prepack_history`]): the seq it packs
 /// through, and its result once done.
@@ -517,7 +513,6 @@ impl Hub {
         store: &pack::Store,
         work: &Path,
     ) -> anyhow::Result<(pack::Manifest, pack::PackStats, String)> {
-        let _timer = pack_counters::PackTimer::start();
         crate::home_fs::create_dirs(work)?;
         if let Some(kept) = self.pack_kept_through(session, through, store, work)? {
             return Ok(kept);
@@ -556,23 +551,9 @@ impl Hub {
             .collect();
         let Some(last) = candidates.last().and_then(|s| s.seq) else { return Ok(None) };
         let trusted = self.pack_trusted(&session.id, store, stamp);
-        // Already through `through`, and nothing changed since: nothing to write or encode (a
-        // compaction's outline or an export after a seal, an export asked twice).
-        if trusted && self.pack_current(&session.id, store, &manifest, through) {
-            let digest = self
-                .digest_at(&session.id, through)
-                .map_err(|e| anyhow::anyhow!("{}", e.message))?
-                .ok_or_else(|| anyhow::anyhow!("the log here holds no record at seq {through}"))?;
-            if self.store.log_stamp(&session.id)? == stamp {
-                pack_counters::PACKS_UNCHANGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let stats = unchanged_stats(&manifest);
-                return Ok(Some((manifest, stats, digest)));
-            }
-        }
         let keep = if trusted {
             candidates.len()
         } else {
-            pack_counters::WHOLE_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let mut check = pack::SegmentCheck::new(&candidates);
             let checked = {
                 let mut out = std::io::BufWriter::with_capacity(1 << 20, &mut check);
@@ -667,9 +648,6 @@ impl Hub {
         use std::io::Write as _;
         let (mut last, mut digest, mut failed) = (after, String::new(), None::<anyhow::Error>);
         let mut capped = false;
-        let (written_before, mut lines, mut rewritten) = (out.1, 0u64, 0u64);
-        let mut scratch = Vec::new();
-        let reuse = pack_reuse();
         // In passes of at most WRITE_LINES_PASS records, each a scan of its own: a scan holds the
         // store's fork-view lock (`store/fork_view.rs` `dropping`, one for every chat) shared for
         // its whole run, a cold archive commit waits for it exclusively, and every read of any
@@ -716,9 +694,7 @@ impl Hub {
                                     &head.kind,
                                     head.msg.get(),
                                 )
-                                && if reuse {
-                                    head.writes_back(line, &mut scratch)
-                                } else {
+                                && {
                                     again.clear();
                                     serde_json::to_writer(&mut again, head).is_ok() && again == line
                                 } =>
@@ -726,7 +702,6 @@ impl Hub {
                             out.write_all(line)?;
                         }
                         _ => {
-                            rewritten += 1;
                             let mut e = serde_json::from_slice::<EventRecord>(line)?;
                             if at_end {
                                 digest = crate::sha256::sha256_hex(&serde_json::to_vec(&e)?);
@@ -742,7 +717,6 @@ impl Hub {
                     failed = Some(e);
                 }
                 seen += 1;
-                lines += 1;
                 let more = failed.is_none() && !at_end;
                 if more && out.1 >= cap {
                     capped = true;
@@ -758,13 +732,6 @@ impl Hub {
             if failed.is_some() || capped || ended || last == from {
                 break;
             }
-        }
-        {
-            use crate::pack_counters as c;
-            use std::sync::atomic::Ordering::Relaxed;
-            c::RENDERED_BYTES.fetch_add(out.1.saturating_sub(written_before), Relaxed);
-            c::RENDERED_LINES.fetch_add(lines, Relaxed);
-            c::REWRITTEN_LINES.fetch_add(rewritten, Relaxed);
         }
         if let Some(e) = failed {
             return Err(e);
@@ -955,9 +922,6 @@ mod emit_lines_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "pack_through_kept_tests.rs"]
 mod kept_tests;
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "pack_reuse_tests.rs"]
-mod reuse_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_history_tests.rs"]
 mod tests;

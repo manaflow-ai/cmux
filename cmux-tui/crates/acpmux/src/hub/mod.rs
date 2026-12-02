@@ -1446,7 +1446,7 @@ pub struct Hub {
     /// spawns wait for it; every other request is answered at once.
     pub(super) startup_ready: tokio::sync::watch::Sender<bool>,
     /// False from `begin_startup` until the model list is first read or `KEPT_LIST_PROBE_DEFER`
-    /// after startup: background probes of lists already served wait for it (`model_probe.rs`).
+    /// after startup: background model probes, list kept or missing, wait (`model_probe.rs`).
     pub(super) kept_list_probes: tokio::sync::watch::Sender<bool>,
     /// When `kept_list_probes` opens unread: a deadline the waiting probes sleep to, not a task.
     pub(super) kept_list_probe_bound: StdMutex<Option<tokio::time::Instant>>,

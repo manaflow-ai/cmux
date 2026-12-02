@@ -3654,7 +3654,8 @@ function measuredRowHeight(
   const entry = preparedRow(cache, row.id);
   const pasted = row.kind === "user" && Boolean(row.pasted?.length);
   // Whether the reader opened the prompt's fold (PromptText.tsx `prompt:${rowId}`); open, a paste draws whole.
-  const promptOpen = row.kind === "user" && disclosureOpen(sessionId, `prompt:${row.id}`);
+  // The bubble draws under no chat's disclosure provider (rows/MessageRow.tsx): its fold is on the shared key.
+  const promptOpen = row.kind === "user" && disclosureOpen(undefined, `prompt:${row.id}`);
   // A huge prompt opens collapsed to its first lines (conversation/PromptText.tsx): height is those lines plus Show more, never a lex of megabytes.
   // A prompt in parts is huge by its typed parts alone (a paste is a chip).
   if (

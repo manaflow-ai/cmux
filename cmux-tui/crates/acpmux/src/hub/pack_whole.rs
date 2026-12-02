@@ -59,11 +59,6 @@ impl Hub {
         let (mut after_seq, mut after_line, mut piece) = (0u64, 0u64, whole_piece());
         let mut total = pack::PackStats::default();
         let mut first = true;
-        // Each piece's sealed segments are trusted as it ends, while nothing rewrote the log:
-        // a whole pack cut short (a relaunch, a NIGHTLY's take-over) goes on from its last piece
-        // in the next daemon, instead of rendering and hashing the log from its start again.
-        let stamp = self.store.log_stamp(&session.id)?;
-        crate::pack_counters::WHOLE_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         loop {
             let (last, digest, capped) =
                 self.write_lines_capped(session, after_seq, through, lines, piece)?;
@@ -87,12 +82,6 @@ impl Hub {
             total.encoded_bytes += stats.encoded_bytes;
             total.new_chunks += stats.new_chunks;
             total.new_bytes += stats.new_bytes;
-            // The last piece too: a compaction's outline or an export that packed whole is
-            // trusted after, as a seal's whole pack is (`seal_pack`); before, the next outline of
-            // a chat no seal had trusted checked the whole log again.
-            if super::pack_reuse() && self.store.log_stamp(&session.id)? == stamp {
-                self.trust_pack(&session.id, store, stamp, &manifest);
-            }
             if !capped {
                 return Ok((manifest, total, digest));
             }

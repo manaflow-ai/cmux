@@ -11,6 +11,11 @@ Every script that sends `settings.set` uses `settings_set` here; tests/test_cont
 (RawSettingsSetIsRetried) fails on a script that sends it raw.
 
     settings_set(lambda method, params: rpc(sock, method, params, timeout=30), "appearance.theme", "Dark")
+
+A write still refused at the bound is a daemon that never connected, not a slow one: the #64610 look then failed
+three times as "settings are not available (after 55 tries, 60.1 s)", which names no cause. So the give-up reply
+carries the app's own account of its daemon (`debug.daemon`: startup, connection and why, the last start's
+failure), and `failure` writes it into the one line a look logs.
 """
 from __future__ import annotations
 
@@ -42,6 +47,40 @@ def settings_set(call: Callable[[str, dict], dict], path: Any, value: Any, *, ex
         reply = call("settings.set", params)
         reply = reply if isinstance(reply, dict) else {"error": f"not a reply: {reply!r}"}
         waited = clock() - start
-        if not unavailable(reply.get("error")) or waited >= seconds:
+        if not unavailable(reply.get("error")):
             return {**reply, "attempts": attempts, "waited_s": round(waited, 1)}
+        if waited >= seconds:
+            return {**reply, "attempts": attempts, "waited_s": round(waited, 1), "daemon": daemon_report(call)}
         sleep(RETRY_SECONDS)
+
+
+# The `debug.daemon` fields that say why a daemon is not connected (DaemonService+DebugControl.swift).
+WHY_FIELDS = ("startup", "startup_error", "connection", "connection_reason", "pid", "answering")
+WHY_RECOVERY = ("start_failure", "start_failure_detail", "restart_failure")
+
+
+def daemon_report(call: Callable[[str, dict], dict]) -> str:
+    """The app's own account of its daemon, one line: `debug.daemon`'s startup, connection and their reasons and
+    the last start's failure, or why it could not say (a build without the debug hooks answers an error)."""
+    try:
+        reply = call("debug.daemon", {})
+    except Exception as error:  # noqa: BLE001 - a diagnostic: any failure becomes its own text
+        return f"debug.daemon failed: {type(error).__name__}: {error}"
+    if not isinstance(reply, dict):
+        return f"debug.daemon answered {reply!r}"
+    if "error" in reply:
+        return f"debug.daemon: {reply['error']}"
+    report = reply.get("result", reply)
+    if not isinstance(report, dict):
+        return f"debug.daemon answered {report!r}"
+    parts = [f"{key}={report[key]}" for key in WHY_FIELDS if key in report]
+    recovery = report.get("recovery") if isinstance(report.get("recovery"), dict) else {}
+    parts += [f"{key}={recovery[key]}" for key in WHY_RECOVERY if key in recovery]
+    return ", ".join(parts) or f"debug.daemon answered {report!r}"
+
+
+def failure(what: str, answer: dict) -> str:
+    """The one line a caller logs for a `settings_set` reply with "error": the error, how long it tried and, when
+    the writer never connected, what the app says of its daemon."""
+    line = f"{what}: {answer['error']} (after {answer.get('attempts')} tries, {answer.get('waited_s')} s)"
+    return f"{line}; daemon: {answer['daemon']}" if answer.get("daemon") else line

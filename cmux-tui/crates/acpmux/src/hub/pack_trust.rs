@@ -17,15 +17,6 @@
 //! segment sealed after it was extended from it at the same stamp. Any failed seal, a purged or
 //! moved chat, and a history that arrived (`unpack_staged`) forget it, on disk too.
 //!
-//! A kept trust also holds in a daemon of another build when both write a chat's lines by the
-//! same rules ([`PACK_LINE_RULES`], pinned by `pack_reuse_tests.rs`): a NIGHTLY that
-//! changed nothing of them does not render and hash every packed chat's whole log again at its
-//! first seal or compaction. Before, every install did, on two threads at a whole core each
-//! (cosmic-gray, 2026-11-30: `acpmux-pack-grow` and `acpmux-compaction-outline`, 2,316 of 2,316
-//! samples each). The kept trust also names every segment of the pack, the open tail too
-//! (`all_hash`): a pack asked through the seq the pack already ends at, at the same stamp, finds
-//! nothing to do ([`Hub::pack_current`]).
-//!
 //! The seal scratch folders in the pack store are named for their owner pid
 //! (`work-<pid>-<uuid>`), and one whose owner is gone, or one named before that and older than
 //! this daemon, is removed at the next seal of the chat and at hub start
@@ -34,13 +25,8 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 
-/// The version of the rules a chat's lines are written by for its pack (`transfer_history.rs`
-/// `emit_lines`: the line format, `display_logged`): a kept trust of the same rules holds in any
-/// build. A change to those lines bumps it (`pack_reuse_tests.rs` fails until it does).
-pub(in crate::hub) const PACK_LINE_RULES: u32 = 1;
-
 /// The kept trust's file in a chat's pack store.
-pub(super) const TRUST_FILE: &str = "checked.json";
+const TRUST_FILE: &str = "checked.json";
 
 /// What `checked.json` holds.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,27 +40,6 @@ struct KeptTrust {
     sealed: usize,
     /// SHA-256 of their `raw_hash`es, one a line.
     sealed_hash: String,
-    /// The [`PACK_LINE_RULES`] of the build that checked them (none from a build before it).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    rules: Option<u32>,
-    /// The same hash of every segment of the pack, the open tail too, as it was trusted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    all_hash: Option<String>,
-}
-
-/// The hash [`sealed_hash`] makes of every segment of `manifest`, sealed or not.
-fn all_hash(manifest: &pack::Manifest) -> String {
-    let mut joined = String::with_capacity(manifest.segments.len() * 65);
-    for segment in &manifest.segments {
-        joined.push_str(&segment.raw_hash);
-        joined.push('\n');
-    }
-    crate::sha256::sha256_hex(joined.as_bytes())
-}
-
-fn read_kept(store: &pack::Store) -> Option<KeptTrust> {
-    let bytes = std::fs::read(store.root().join(TRUST_FILE)).ok()?;
-    serde_json::from_slice::<KeptTrust>(&bytes).ok()
 }
 
 /// The hash of the manifest's first `n` segments, when there are that many and all are sealed.
@@ -105,10 +70,11 @@ impl Hub {
         if self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).get(id) == Some(&stamp) {
             return true;
         }
-        let Some(kept) = read_kept(store) else { return false };
-        let same_lines = build_kept() == Some(kept.build.as_str())
-            || (super::pack_reuse() && kept.rules == Some(PACK_LINE_RULES));
-        if kept.stamp != stamp || !same_lines {
+        let kept = std::fs::read(store.root().join(TRUST_FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<KeptTrust>(&bytes).ok());
+        let Some(kept) = kept else { return false };
+        if kept.stamp != stamp || build_kept() != Some(kept.build.as_str()) {
             return false;
         }
         let Ok(Some(manifest)) = pack::Manifest::load(store, id) else { return false };
@@ -131,15 +97,8 @@ impl Hub {
         self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned(), stamp);
         let path = store.root().join(TRUST_FILE);
         let sealed = manifest.segments.iter().take_while(|s| s.sealed).count();
-        // Kept by the rules its lines are written by; an unstamped build's only with them.
-        let build = build_kept().or(super::pack_reuse().then(crate::build_info::build));
-        let kept = build.zip(sealed_hash(manifest, sealed)).map(|(build, sealed_hash)| KeptTrust {
-            stamp,
-            build: build.to_owned(),
-            sealed,
-            sealed_hash,
-            rules: Some(PACK_LINE_RULES),
-            all_hash: Some(all_hash(manifest)),
+        let kept = build_kept().zip(sealed_hash(manifest, sealed)).map(|(build, sealed_hash)| {
+            KeptTrust { stamp, build: build.to_owned(), sealed, sealed_hash }
         });
         let written = match kept {
             Some(kept) => serde_json::to_vec(&kept)
@@ -151,32 +110,6 @@ impl Hub {
             // The next daemon checks the segments again; nothing is trusted wrongly.
             tracing::debug!(session = %id, "chat pack trust not kept: {error}");
         }
-    }
-
-    /// Whether chat `id`'s pack `manifest` in `store`, trusted at the log's stamp, already ends at
-    /// seq `through` and is, every segment of it, the pack a trusted pack made: packing through
-    /// `through` again would make the same pack. The caller has checked the trust
-    /// ([`Self::pack_trusted`]) and holds the chat's `PackTurn`.
-    pub(in crate::hub) fn pack_current(
-        &self,
-        id: &str,
-        store: &pack::Store,
-        manifest: &pack::Manifest,
-        through: u64,
-    ) -> bool {
-        if !super::pack_reuse() {
-            return false;
-        }
-        let ends =
-            manifest.segments.last().and_then(|s| s.seq).is_some_and(|(_, hi)| hi == through);
-        if !ends {
-            return false;
-        }
-        let trusted_at =
-            self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied();
-        let Some(kept) = read_kept(store) else { return false };
-        // The kept file is the one the trust at this stamp wrote, of this very pack.
-        Some(kept.stamp) == trusted_at && kept.all_hash.is_some_and(|h| h == all_hash(manifest))
     }
 
     /// Forgets the trust in chat `id`'s sealed segments, this daemon's and the kept one.

@@ -136,7 +136,6 @@ impl Hub {
         // The turn comes first, so a seal already running for this chat cannot put back the
         // entry this one drops below.
         let _turn = PackTurn::take(id);
-        let _timer = crate::pack_counters::PackTimer::start();
         let session = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
         let Some(session) = session else {
             self.forget_pack_trust(id);
@@ -167,16 +166,6 @@ impl Hub {
         };
         // Trusted by this daemon or kept by an earlier one (`pack_trust.rs`).
         let checked = self.pack_trusted(id, &store, stamp);
-        // Nothing stored since the pack this daemon trusts: no seal to make (a wake for a chat
-        // an export or a compaction's outline already packed through its last record).
-        if checked
-            && let Ok(Some(manifest)) = pack::Manifest::load(&store, id)
-            && self.pack_current(id, &store, &manifest, through)
-        {
-            crate::pack_counters::PACKS_UNCHANGED.fetch_add(1, Ordering::Relaxed);
-            let stats = super::unchanged_stats(&manifest);
-            return Ok(Some(Sealed { manifest, stats, extended: true }));
-        }
         // A gone daemon's scratch first: one cut short by a relaunch is not left behind.
         super::pack_trust::sweep_pack_work_in(store.root());
         let work = PackScratch(super::pack_trust::pack_work_dir(store.root()));

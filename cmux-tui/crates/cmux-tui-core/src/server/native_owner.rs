@@ -190,6 +190,7 @@ const CAPABILITIES: &[&str] = &[
     agent_session_attach::member::AGENT_SESSION_STEER_CAPABILITY,
     agent_session_attach::member::AGENT_SESSION_QUEUE_DECISION_CAPABILITY,
     AGENT_SESSION_FORK_CAPABILITY,
+    agent_session_attach::AGENT_SESSION_FORK_LIVE_CAPABILITY,
     agent_session_attach::AGENT_SESSION_SIDE_CAPABILITY,
     agent_transfer::AGENT_TRANSFER_CAPABILITY,
     agent_transfer::AGENT_TRANSFER_VM_KIND_CAPABILITY,
@@ -334,13 +335,16 @@ fn handshake(mux: &Arc<Mux>, client: u64, command: &str, fields: Value) -> anyho
         let params: Identify = serde_json::from_value(fields)?;
         let mut identity =
             identify_reply::identify(mux, params.machine_metadata, params.revisions)?;
-        identity["capabilities"] = json!(
+        let capabilities = json!(
             identify_capabilities(mux)
                 .into_iter()
                 .filter(|cap| CAPABILITIES.contains(cap)
                     || mux.endpoint_start_harnesses().contains(cap))
                 .collect::<Vec<_>>()
         );
+        if let Some(fields) = identity.as_object_mut() {
+            fields.insert("capabilities".into(), capabilities);
+        }
         return Ok(identity);
     }
     let params: ClientInfo = serde_json::from_value(fields)?;

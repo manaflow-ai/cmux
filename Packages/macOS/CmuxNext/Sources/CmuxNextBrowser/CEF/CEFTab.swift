@@ -263,6 +263,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// entry). Renderer debug URLs (chrome://crash) never commit.
     @ObservationIgnored var committedURL: URL?
     @ObservationIgnored var firstCommittedURL: URL?
+    /// An adopted page's one commit check (`CEFPaneHost.adoptPlaceholder`): its deadline, which the first commit cancels.
+    @ObservationIgnored var adoptedCommitCheck: DemandTimer?
     /// The first address the tab was asked to load, before any redirect: the page the app opened it for
     /// (``BrowserExternalApps/noteFlowPage(_:)``), which a redirect may never commit.
     @ObservationIgnored var firstRequestedURL: URL?

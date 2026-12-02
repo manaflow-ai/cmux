@@ -264,7 +264,11 @@ public final class AgentPaneView: NSView {
             // A chat's drawn copy is kept only outside incognito (``AgentPaneChatSnapshots``).
             let keepsSnapshots = { @MainActor [weak model] in model?.sendIsIncognito.map { !$0() } ?? false }
             provider.keepsChatSnapshots = keepsSnapshots
-            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: keepsSnapshots)
+            // A page that opens on a subagent draws none of its chat's copy or kept tail: those are the
+            // chat's view (its hat, its rail, its rows at another width). The loading state covers the
+            // pane until the page draws the subagent.
+            let servesChatCopy = { @MainActor [weak model] in model.map { !$0.opensOnSubagent } == true && keepsSnapshots() }
+            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: servesChatCopy)
             pageResources = resources
             guard let page = AgentPanePageHost.makePage(root: index.deletingLastPathComponent(), testRoot: testRoot, provider: provider, renderRate: renderRate,
                                                                  chromium: chromium, panelProvider: panelProvider, resources: resources, chatModel: model)

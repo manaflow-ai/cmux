@@ -1,4 +1,7 @@
 import CmuxConnectivityTelemetry
+#if canImport(CmuxMobileLinkFFI)
+import func CmuxMobileLinkFFI.setAppBackgrounded
+#endif
 import class CmuxMobileModel.ConnectTimeline
 import enum CmuxMobileModel.DeveloperOptions
 import enum CmuxMobileModel.UserFacingError
@@ -54,6 +57,8 @@ public final class LinkController {
     @ObservationIgnored private let events: LinkConnectivityEvents
     @ObservationIgnored private var dialTask: Task<Void, Never>?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
+    /// The foreground stall bound of the dial in flight (``LinkMachine/Effect/dialDeadline(generation:after:)``).
+    @ObservationIgnored private var stallTask: Task<Void, Never>?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     /// A heartbeat is armed: it probes the link on its beats.
@@ -362,6 +367,7 @@ public final class LinkController {
         case .close:
             closeStandby()
             dialTask?.cancel()
+            stallTask?.cancel()
             watchTask?.cancel()
             heartbeatTask?.cancel()
             probeTask?.cancel()
@@ -379,6 +385,7 @@ public final class LinkController {
         case .dial(let generation, let macID, let transport):
             dialTask?.cancel()
             retryTask?.cancel()
+            stallTask?.cancel()
             guard var endpoint = endpoint(macID) else {
                 events.dialSkipped(macID: macID)
                 send(.dialFailed(generation: generation, reason: "not registered yet"))
@@ -442,6 +449,13 @@ public final class LinkController {
                     }
                     self?.send(.dialFailed(generation: generation, reason: Self.reason(error)))
                 }
+            }
+        case .dialDeadline(let generation, let delay):
+            stallTask?.cancel()
+            let clock = clock
+            stallTask = Task { [weak self] in
+                do { try await clock.sleep(for: delay) } catch { return }
+                self?.send(.dialStalled(generation: generation))
             }
         case .scheduleRetry(let generation, let delay):
             retryTask?.cancel()
@@ -672,6 +686,10 @@ public final class LinkController {
 
     private func applyForegroundProbe() {
         link?.setForegroundProbe(onScreen && !machine.isBackgrounded)
+        #if canImport(CmuxMobileLinkFFI)
+        // Rust stops the 750 ms direct re-probe while backgrounded (`set_app_backgrounded`).
+        setAppBackgrounded(backgrounded: machine.isBackgrounded)
+        #endif
     }
 
     /// The keyboard is coming up over this link's terminal or chat: the

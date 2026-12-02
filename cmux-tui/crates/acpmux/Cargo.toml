@@ -43,6 +43,12 @@ harness = false
 name = "stderr_clean"
 harness = false
 
+# Log bytes and lines a minute under a replayed daemon log, repeat limiter off and on
+# (benches/log_volume.rs).
+[[bench]]
+name = "log_volume"
+harness = false
+
 [features]
 default = ["build-id"]
 # The stamped build id (acpmux-build-id) as the default of `hub::build()`.

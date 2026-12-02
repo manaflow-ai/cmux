@@ -203,7 +203,7 @@ export const providerCatalog: readonly CatalogProvider[] = [
   },
   {
     id: "antigravity",
-    dialog: dialog("gemini-login", "Antigravity", "local"),
+    dialog: dialog("antigravity", "Antigravity", "local"),
     name: "Antigravity",
     group: "subscriptions",
     kind: "subscription",
@@ -286,6 +286,21 @@ export const providerCatalog: readonly CatalogProvider[] = [
     families: ["codex"],
     detectedOnly: true,
     cloud: true,
+  },
+  {
+    id: "antigravity-login",
+    dialog: dialog("antigravity", "Antigravity", "local"),
+    name: "Antigravity",
+    group: "subscriptions",
+    kind: "subscription",
+    signIn: "antigravity",
+    baseUrl: "https://accounts.google.com",
+    keyUrl: null,
+    docsUrl: "https://antigravity.google/docs/ide/extensions/acp",
+    mark: { agent: "antigravity" },
+    families: ["antigravity"],
+    detectedOnly: true,
+    cloud: false,
   },
   {
     id: "gemini-login",
@@ -792,6 +807,7 @@ const LAB_SEARCH_TERMS: Readonly<Record<string, readonly string[]>> = {
   gemini: ["google", "antigravity"],
   "vertex-express": ["google", "gemini"],
   "gemini-login": ["google"],
+  "antigravity-login": ["google", "gemini", "agy"],
   grok: ["xai"],
   xai: ["grok", "supergrok"],
   copilot: ["github", "microsoft"],
@@ -822,6 +838,14 @@ export function searchProviders(query: string): CatalogProvider[] {
       .toLowerCase();
     return terms.every((term) => search.includes(term));
   });
+}
+
+/** A Google sign-in on this Mac runs the Antigravity CLI's own (`cmux harness login -- antigravity`, agy's
+ * Google OAuth), never Gemini CLI's: Gemini CLI gave way to Antigravity (Leo, 2026-11-30). */
+export const MAC_GOOGLE_SIGN_IN_HARNESS = "antigravity";
+
+export function isGoogleSignIn(signIn: ModelDeviceProvider | LocalSignIn): signIn is "gemini" | "antigravity" {
+  return signIn === "gemini" || signIn === "antigravity";
 }
 
 export function isDeviceSignIn(signIn: ModelDeviceProvider | LocalSignIn): signIn is ModelDeviceProvider {

@@ -95,6 +95,19 @@ target_is_warm() {
   [[ -d "$1" ]] && [[ -n "$(find "$1" -maxdepth 4 -type d -name .fingerprint -print -quit 2>/dev/null)" ]]
 }
 
+# An overlay older than CMUX_CLIPPY_SEED_STALE_MIN minutes (240; a restore takes under 2) beside the target or in this
+# TMPDIR is a dead run's: a SIGKILL or a lost runner skips the EXIT trap. Only this script's own names are touched.
+sweep_stale_overlays() {
+  # Both homes an overlay has: beside the target (.clippy-seed-ws.*) and $TMPDIR (clippy-seed-ws.*, the fallback).
+  local min="${CMUX_CLIPPY_SEED_STALE_MIN:-240}" dir
+  [[ "$min" =~ ^[0-9]+$ ]] || return 0
+  for dir in "${1:-}" "${TMPDIR:-/tmp}"; do
+    [[ -n "$dir" && -d "$dir" ]] || continue
+    find "$dir" -maxdepth 1 \( -name 'clippy-seed-ws.??????*' -o -name '.clippy-seed-ws.??????*' \) -user "$(id -u)" \
+      -mmin "+$min" -exec rm -rf -- {} + 2>/dev/null || true
+  done
+}
+
 restore() {
   local target="${1:-}" start=$SECONDS inputs overlay stamp
   [[ -n "$target" ]] || { echo "usage: $0 restore TARGET" >&2; return 2; }
@@ -109,9 +122,20 @@ restore() {
   # The writer is a Linux X64 runner; a fleet step has no RUNNER_OS or RUNNER_ARCH.
   export CI_CACHE_R2_NAMESPACE="${CI_CACHE_R2_NAMESPACE:-Linux-X64}"
   inputs="$(seed_inputs)" || { echo "clippy base seed: miss (no key: $?)"; return 0; }
-  overlay="$(mktemp -d "${TMPDIR:-/tmp}/clippy-seed-ws.XXXXXX")" || return 0
-  stamp="$overlay.stamp"
+  # The overlay holds a whole workspace delta (11-13 GB). It was never removed: ovh-2's runner2 tmp held two,
+  # 24 GB together, while the host sat at 91-100% full (2026-11-30). It goes on every exit now, a killed run's
+  # included (TERM, INT, HUP exit through the EXIT trap); one a SIGKILL left behind is swept by age on the next restore.
   mkdir -p "$target"
+  # The delta next to the target, on its filesystem: cargo-target-delta.sh apply hard-links it in (cp -a --link) and
+  # falls back to copying every byte when that fails across filesystems. From $TMPDIR the 77,774-file delta was copied,
+  # 54 s and 52 s of the 273 s and 194 s restores (compile jobs 142203384937, 142203935658, 2026-11-30).
+  local beside
+  beside="$(dirname -- "$(realpath -m -- "$target")")"
+  sweep_stale_overlays "$beside"
+  overlay="$(mktemp -d "$beside/.clippy-seed-ws.XXXXXX" 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/clippy-seed-ws.XXXXXX")" || return 0
+  stamp="$overlay.stamp"
+  trap 'rm -rf -- "$overlay" "$stamp" "$stamp.list"' EXIT
+  trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
   bash "$here/r2-cache.sh" restore "$target" "cmux-tui-clippy-seed-deps-v2-$inputs" "cmux-tui-clippy-seed-deps-v2-" \
     || echo "clippy base seed: dependency entry not restored"
   bash "$here/r2-cache.sh" restore "$overlay" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-" \
@@ -124,7 +148,7 @@ restore() {
   else
     echo "clippy base seed: delta not applied"
   fi
-  rm -f -- "$stamp" "$stamp.list"
+  rm -rf -- "$overlay" "$stamp" "$stamp.list"
   # The seed is the base's `--workspace` resolve: cmux-tui-clippy-changed.py lints with `--workspace` over it once
   # (a `-p` subset resolves other features and rebuilt 44 crates on #48371), and consumes this marker.
   # Only with the workspace delta: on the dependencies alone `--workspace` would check every member from nothing.

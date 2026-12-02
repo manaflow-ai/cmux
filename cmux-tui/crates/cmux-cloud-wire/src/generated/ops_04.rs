@@ -660,10 +660,16 @@ wire_op! {
     }
 }
 
+wire_enum! {
+    ConversationCreateParamsKind {
+        Group = "group",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ConversationCreateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<LitGroup>,
+    pub kind: Option<ConversationCreateParamsKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub participants: Vec<HomeParticipantInput>,
@@ -762,9 +768,15 @@ wire_op! {
     }
 }
 
+wire_enum! {
+    ConversationImportParamsSourceKind {
+        Mac = "mac",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ConversationImportParamsSource {
-    pub kind: LitMac,
+    pub kind: ConversationImportParamsSourceKind,
     pub host: String,
     pub local_id: String,
 }
@@ -885,20 +897,4 @@ pub struct ConversationMembersResult {
     pub member_count: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<i64>,
-}
-
-wire_errors! {
-    /// The error codes conversation.members declares.
-    ConversationMembersError {
-        Archived = "archived",
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        Forbidden = "forbidden",
-        IdempotencyConflict = "idempotency.conflict",
-        KindForbids = "kind_forbids",
-        NotParticipant = "not_participant",
-        OwnerUnreachable = "owner.unreachable",
-        UnknownConversation = "unknown_conversation",
-        ValidationInvalid = "validation.invalid",
-    }
 }

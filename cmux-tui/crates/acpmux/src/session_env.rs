@@ -43,6 +43,16 @@ pub const ALLOWED_KEYS: &[&str] = &[
     "CMUX_CHIEF_PARTICIPANT",
 ];
 
+/// The key the daemon itself sets on an ephemeral session (`server/ephemeral.rs`,
+/// `session/new`), never a client: not in [`ALLOWED_KEYS`]. Its one-shot hooks read it, and
+/// the summary's `ephemeral` ([`ephemeral`]) comes from it, so the mark survives a restart.
+pub const EPHEMERAL: &str = "ACPMUX_SESSION_EPHEMERAL";
+
+/// Whether `env` (a session's stored env) marks an ephemeral session.
+pub fn ephemeral(env: &BTreeMap<String, String>) -> bool {
+    env.get(EPHEMERAL).is_some_and(|v| v == "1")
+}
+
 /// Most keys one request may set.
 pub const MAX_KEYS: usize = 8;
 /// Longest value, in bytes.

@@ -372,17 +372,28 @@ pub(super) fn shown_in_workspace(snapshot: &Value, topology: &Value, chat: &str)
             _ => false,
         }
     }
-    let ours: HashSet<&str> = snapshot["workspaces"]
+    // The daemon's workspace `id` is its own resource id; the app's is its public `ws_<hex>` of
+    // its model key. The two meet only on the key: the daemon's `extra.key` against the app's
+    // `key` (or `id`, the same UUID spelled without dashes), compared as `workspace_key` does
+    // (probe cloud-session-move-to-local-production read chat.out_of_scope on a shown tab).
+    let ours: HashSet<String> = snapshot["workspaces"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|workspace| workspace["id"].as_str())
+        .flat_map(|workspace| [workspace["extra"]["key"].as_str(), workspace["id"].as_str()])
+        .flatten()
+        .map(|id| workspace_key(id.strip_prefix("ws_").unwrap_or(id)))
         .collect();
     topology["workspaces"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|workspace| workspace["id"].as_str().is_some_and(|id| ours.contains(id)))
+        .filter(|workspace| {
+            [workspace["key"].as_str(), workspace["id"].as_str()]
+                .into_iter()
+                .flatten()
+                .any(|id| ours.contains(&workspace_key(id.strip_prefix("ws_").unwrap_or(id))))
+        })
         .any(|workspace| shows(workspace, chat))
 }
 

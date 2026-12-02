@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 import Foundation
 
 /// How a tab joins this host's live Chromium window (`addToWindow`): it takes the spare page made
@@ -62,12 +63,18 @@ extension CEFPaneHost {
             self.runtime.shim?.loadURL(browser, url)
             // The safety net: a first navigation that never committed loads once more, so the worst case is a slow
             // open, never an empty tab. Once only, never after a commit, never over another address the tab was
-            // sent to meanwhile: no second load of a page that opened.
-            try? await Task.sleep(for: budget)
-            guard self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed, tab.committedURL == nil,
-                  Self.isSameAddress(tab.state.url, url) else { return }
-            CEFPageFreeze.devTools.thaw(browser, runtime: self.runtime)
-            self.runtime.shim?.loadURL(browser, url)
+            // sent to meanwhile: no second load of a page that opened. A one-shot deadline the tab holds, which its
+            // commit cancels (`CEFTab.adoptedCommitCheck`), so a page that opened wakes nothing.
+            let check = DemandTimer(owner: "CEFPaneHost.adoptedCommit")
+            tab.adoptedCommitCheck = check
+            check.schedule(after: budget, reason: "adopted page commit check") { @MainActor [weak self, weak tab] in
+                guard let self, let tab, tab.adoptedCommitCheck === check else { return }
+                tab.adoptedCommitCheck = nil
+                guard self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed, tab.committedURL == nil,
+                      Self.isSameAddress(tab.state.url, url) else { return }
+                CEFPageFreeze.devTools.thaw(browser, runtime: self.runtime)
+                self.runtime.shim?.loadURL(browser, url)
+            }
         }
         // Never inside Chromium's creation stack (this may run inside OnAfterCreated, `windowCreated`).
         endOfTurn { [weak self] in self?.adoptParkedTabs() }

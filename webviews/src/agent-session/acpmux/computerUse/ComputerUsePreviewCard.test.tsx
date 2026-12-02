@@ -16,13 +16,14 @@ const icon = "data:image/png;base64,AA==";
 const running: ComputerUsePreview = { session: "cua_t1", app: "Calculator", done: false, frame };
 const markup = (preview: ComputerUsePreview) =>
   renderToStaticMarkup(<ComputerUsePreviewCard preview={preview} onClose={() => undefined} />);
-/// The markup with the card's moving, full size and chip on (Labs > Show Preview Features).
+/// The markup with the card's moving, full size and chip on.
 const movableMarkup = (preview: ComputerUsePreview) => {
+  const previous = computerUsePreviewControls();
   setComputerUsePreviewControls(true);
   try {
     return markup(preview);
   } finally {
-    setComputerUsePreviewControls(false);
+    setComputerUsePreviewControls(previous);
   }
 };
 
@@ -150,11 +151,17 @@ test("a hidden card is only the Show Preview chip, at the card's place", () => {
 });
 
 test("with the Labs controls off the card stays the top right one: no place, no full size, no chip", () => {
-  const moved = markup({ ...running, place: { x: 0.25, y: 0.5, size: "full" } });
-  expect(moved).toMatch(/^<div class="acpmux-cu-preview">/);
-  expect(moved).not.toContain("acpmux-cu-preview__full");
-  expect(markup({ ...running, place: { x: 0, y: 1, size: "large" } })).toContain("data-expanded");
-  expect(markup({ ...running, hidden: true })).toBe("");
+  const previous = computerUsePreviewControls();
+  setComputerUsePreviewControls(false);
+  try {
+    const moved = markup({ ...running, place: { x: 0.25, y: 0.5, size: "full" } });
+    expect(moved).toMatch(/^<div class="acpmux-cu-preview">/);
+    expect(moved).not.toContain("acpmux-cu-preview__full");
+    expect(markup({ ...running, place: { x: 0, y: 1, size: "large" } })).toContain("data-expanded");
+    expect(markup({ ...running, hidden: true })).toBe("");
+  } finally {
+    setComputerUsePreviewControls(previous);
+  }
 });
 
 test("a release before the drag rerenders sends the last pointer position to the host", async () => {
