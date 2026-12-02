@@ -408,7 +408,11 @@ public struct WorkspaceInbox: Hashable, Sendable {
             // Not in scope: in no list before or after.
             guard scope.macID == nil || scope.macID == ws.macID, let mac = byID[ws.macID] else { continue }
             guard mac.isOnline else { return nil }
-            if (was.sidebarIndex == nil) != (ws.sidebarIndex == nil) || was.group?.id != ws.group?.id { return nil }
+            // Any change of the row's group, not only its id, builds whole: the group's header
+            // (its fold, name and color) and whether its rows show come from the section's
+            // `group`, which a row patched in place leaves as it was. Comparing ids alone let a
+            // Collapse / Expand tap change the rows and nothing on screen (cmux#47342 regression).
+            if (was.sidebarIndex == nil) != (ws.sidebarIndex == nil) || was.group != ws.group { return nil }
             let oldStatus = statuses[id]
             let matches = Self.matches(ws, macName: mac.name, query)
             var newStatus: WorkspaceStatus?

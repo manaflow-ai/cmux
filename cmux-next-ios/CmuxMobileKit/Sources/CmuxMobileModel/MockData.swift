@@ -169,7 +169,15 @@ extension AppStore {
             Workspace(id: "ws-bare-2", macID: "mac-studio", title: "notes to self", directory: "",
                       tabs: [WorkspaceTab(id: "t-bare-2", kind: .terminal, title: "zsh")], lastActivityAt: ago(20)),
         ] : []
-        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: (terminalAgents + workspaces + bare).enumerated().map { Self.mockLinkIDs($1, index: $0) }, feed: feed,
+        // CMUX_MOBILE_MOCK_GROUPS=1 (or `many`): the Mac Studio's rows in its sidebar order, some
+        // in workspace groups (one folded, one with no workspace), as the group UI tests read them.
+        let groups = MockWorkspaceGroups.current
+        var all = terminalAgents + workspaces + bare
+        if !groups.isEmpty {
+            all += MockWorkspaceGroups.members(groups, now: now)
+            for i in all.indices { all[i].sidebarIndex = i }
+        }
+        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all.enumerated().map { Self.mockLinkIDs($1, index: $0) }, feed: feed,
                         tabMemory: tabMemory)
     }
 
@@ -188,6 +196,51 @@ extension AppStore {
                 harnessSession: tab.isAgent ? "mock-\(tab.id)" : nil)
         }
         return workspace
+    }
+}
+
+/// Mock workspace groups on the Mac Studio (`CMUX_MOBILE_MOCK_GROUPS`): `1` gives Frontend (open,
+/// two workspaces), Infra (folded, one) and Ideas (no workspace yet); `many` adds eight more, each
+/// with two workspaces, every other one folded. Unset: none.
+public enum MockWorkspaceGroups {
+    public static let macID = "mac-studio"
+
+    public static var current: [MacWorkspaceGroup] {
+        groups(ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_GROUPS"])
+    }
+
+    static func groups(_ setting: String?) -> [MacWorkspaceGroup] {
+        guard let setting, !setting.isEmpty, setting != "0" else { return [] }
+        var groups = [
+            MacWorkspaceGroup(id: "grp-frontend", name: "Frontend", color: "blue", index: 0),
+            MacWorkspaceGroup(id: "grp-infra", name: "Infra", color: "orange", isCollapsed: true, index: 1),
+            MacWorkspaceGroup(id: "grp-ideas", name: "Ideas", color: "purple", index: 2),
+        ]
+        if setting == "many" {
+            groups += (1...8).map { n in
+                MacWorkspaceGroup(id: "grp-many-\(n)", name: "Group \(n)", color: ["green", "red", "yellow", "pink"][n % 4],
+                                  isCollapsed: n % 2 == 0, index: 2 + n)
+            }
+        }
+        return groups
+    }
+
+    /// The groups' workspaces (Ideas has none), in sidebar order.
+    static func members(_ groups: [MacWorkspaceGroup], now: Date) -> [Workspace] {
+        var rows: [Workspace] = []
+        for group in groups where group.id != "grp-ideas" {
+            let count = group.id == "grp-frontend" || group.id.hasPrefix("grp-many") ? 2 : 1
+            for n in 1...count {
+                let id = "ws-\(group.id)-\(n)"
+                var ws = Workspace(id: id, macID: macID, title: "\(group.name.lowercased()) \(n)",
+                                   directory: "~/Development/\(group.name.lowercased())", branch: "main",
+                                   tabs: [WorkspaceTab(id: "t-\(id)", kind: .terminal, title: "zsh")],
+                                   lastActivityAt: now.addingTimeInterval(-Double(60 * (rows.count + 30))))
+                ws.group = group
+                rows.append(ws)
+            }
+        }
+        return rows
     }
 }
 #endif
