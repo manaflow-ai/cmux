@@ -94,18 +94,18 @@ CMUX_PARSE_ROOT="$work/tree" CMUX_PARSE_BASH="$PARSE_BASH" \
   || { cat "$work/skip.out"; fail "a bash32-parse: skip script was parsed"; }
 grep -q 'Skipped scripts/measure/study.sh' "$work/skip.out" || { cat "$work/skip.out"; fail "the skip is not named"; }
 
-# 2b. --every (the bash 3.2 guard's job and the step table's bash32-scripts step) fails on a bash 4 feature in any
-#     script a job runs, whatever its name: cmux#68321's mapfile in scripts/ci/ios_fast_verdict.sh parsed, passed the
-#     old name filter (*mac*), and failed on every fleet Mac (run 46529920060: "mapfile: command not found").
+# 2b. --every (the bash 3.2 guard's job and the step table's bash32-scripts step) reads every shell script in the tree
+#     and fails on a bash 4 feature, whatever the script's name or caller: cmux#68321's mapfile in
+#     scripts/ci/ios_fast_verdict.sh parsed, passed the old name filter (*mac*), and failed on every fleet Mac (run
+#     46529920060: "mapfile: command not found").
 rm -rf "$work/tree"
-mkdir -p "$work/tree/scripts/ci" "$work/tree/scripts/tools" "$work/tree/.github/workflows" "$work/tree/ci"
+mkdir -p "$work/tree/scripts/ci" "$work/tree/tools/deep/er" "$work/tree/web/services/vms/images/devbox"
 printf '#!/usr/bin/env bash\necho ok\n' >"$work/tree/scripts/ci/good.sh"
-every() { # expected-status out-file [FILE ...]
+every() { # expected-status out-file
   local want="$1" out="$2" status
-  shift 2
   set +e
   CMUX_PARSE_ROOT="$work/tree" CMUX_PARSE_BASH="$PARSE_BASH" \
-    "$ROOT_DIR/scripts/ci/check-bash32-parse.sh" --every "$@" >"$out" 2>&1
+    "$ROOT_DIR/scripts/ci/check-bash32-parse.sh" --every >"$out" 2>&1
   status=$?
   set -e
   if [ "$want" = pass ] && [ "$status" -ne 0 ]; then cat "$out"; fail "--every refused $(basename "$out" .out)"; fi
@@ -113,61 +113,109 @@ every() { # expected-status out-file [FILE ...]
   return 0
 }
 every pass "$work/clean.out"
-# The ios-fast line itself, and each other bash 4 feature, one script at a time.
+feature="$work/tree/tools/deep/er/feature.sh"
+# The ios-fast line itself, and each other bash 4 feature, one script at a time, in a script nothing names (a sibling
+# run through $SCRIPT_DIR, or `source`d, is no different).
 while IFS='|' read -r name line; do
-  printf '#!/usr/bin/env bash\nset -uo pipefail\nf=/dev/null\n%s\n' "$line" >"$work/tree/scripts/ci/feature.sh"
+  printf '#!/usr/bin/env bash\nset -uo pipefail\nf=/dev/null\n%s\n' "$line" >"$feature"
   every fail "$work/feature-$name.out"
-  grep -q 'scripts/ci/feature.sh,line=4::' "$work/feature-$name.out" \
+  grep -q 'tools/deep/er/feature.sh,line=4::' "$work/feature-$name.out" \
     || { cat "$work/feature-$name.out"; fail "$name: the file and line are not named"; }
 done <<'CASES'
 mapfile|    mapfile -t failed_ids < "$failed_file"
 readarray|readarray -t lines < "$f"
+ifs-mapfile|IFS= mapfile -t x < "$f"
+builtin-mapfile|builtin mapfile -t x < "$f"
+command-readarray|command readarray -t x < "$f"
 declare-A|declare -A seen=()
 local-n|f() { local -n ref=$1; }
+local-dash|f() { local -; set -x; }
 lower|x="${x,,}"
 upper|echo "${want^^}"
+first-upper|echo "${want^}"
+positional|mode="${1,,}"
+all-args|all="${@^^}"
 pipe-amp|make |& tee log
+pipe-amp-tight|make 2>&1|&tee log
 append-amp|make &>> log
 wait-n|wait -n || true
 neg-index|echo "${a[-1]}"
+neg-assign|a[-1]=x
 named-fd|exec {lock}>"$f.lock"
 coproc|coproc cat
 test-v|[[ -v name ]] && echo set
+test-v-and|[[ -n "$f" && -v name ]] && echo set
+read-N|read -N 1 c
 printf-T|printf '%(%H)T\n' -1
 transform|echo "${x@Q}"
+bash-c|nohup bash -c 'mapfile -t skips < "$1/skips"; echo "${skips[@]}"' _ "$f" &
 CASES
-# A heredoc's Python body is data, an expansion in an unquoted heredoc is not, a comment is prose, and a line marked
-# ok or a script marked skip is left alone.
-cat >"$work/tree/scripts/ci/feature.sh" <<'SH'
+# A heredoc fed to bash is a script.
+cat >"$feature" <<'SH'
+#!/usr/bin/env bash
+bash <<'X'
+mapfile -t q < f
+X
+SH
+every fail "$work/bash-heredoc.out"
+grep -q 'feature.sh,line=3::' "$work/bash-heredoc.out" || { cat "$work/bash-heredoc.out"; fail "a heredoc fed to bash is not read"; }
+# A heredoc's Python body is data, an escaped \$ in an unquoted heredoc is text, a comment is prose, quoted text is
+# prose (an awk program over several lines too), `command -v` after [[ ]] is not test -v, and a line marked ok is left
+# alone.
+cat >"$feature" <<'SH'
 #!/usr/bin/env bash
 # mapfile -t lines < "$f" and declare -A in a comment
 python3 - <<'PY'
 print("mapfile |& declare -A %(x)T")
 PY
 echo "$(( 1 << 3 ))"
+echo "use 2>&1 | instead of |& here, and avoid &>>"
+msg='printf %(%H)T is bash 4.2'
+step="$(awk '
+  in_step && /^ - (name:|&)/ { x=1 }
+' f)"
+cat >shim <<EOF
+s=\$EPOCHREALTIME
+EOF
+[[ -n "$x" ]] && command -v grep >/dev/null
 wait -n || true  # bash32-parse: ok (behind a Linux memory budget)
 SH
 every pass "$work/data.out"
-printf '#!/usr/bin/env bash\ncat <<EOF\n${x,,}\nEOF\n' >"$work/tree/scripts/ci/feature.sh"  # bash32-parse: ok (test data)
+# An expansion in an unquoted heredoc's body is live.
+cat >"$feature" <<'SH'
+#!/usr/bin/env bash
+cat <<EOF
+${x,,}
+EOF
+SH
 every fail "$work/heredoc.out"
-printf '#!/usr/bin/env bash\n# bash32-parse: skip (Linux only)\ndeclare -A m=()\n' >"$work/tree/scripts/ci/feature.sh"
+# A script marked skip, a zsh script and the Linux VM images are not read.
+printf '#!/usr/bin/env bash\n# bash32-parse: skip (Linux only)\ndeclare -A m=()\n' >"$feature"
 every pass "$work/skip-every.out"
-grep -q 'Skipped scripts/ci/feature.sh' "$work/skip-every.out" || { cat "$work/skip-every.out"; fail "the skip is not named"; }
-rm "$work/tree/scripts/ci/feature.sh"
-# Outside scripts/ci: a script a FILE (a workflow, a composite action, a step table file) names, and one that script
-# runs in turn, are read too; one nothing names is not.
-mkdir -p "$work/tree/ci/steps.d"
-printf '#!/usr/bin/env bash\nbash scripts/tools/deep.sh\n' >"$work/tree/scripts/tools/named.sh"
-printf '#!/usr/bin/env bash\nmapfile -t x < /dev/null\n' >"$work/tree/scripts/tools/deep.sh"
-printf '#!/usr/bin/env bash\nmapfile -t x < /dev/null\n' >"$work/tree/scripts/tools/unnamed.sh"
-printf 'jobs:\n  a:\n    steps:\n      - run: ./scripts/tools/named.sh\n' >"$work/tree/.github/workflows/w.yml"
-every fail "$work/closure.out" .github/workflows/w.yml
-grep -q 'scripts/tools/deep.sh,line=2::' "$work/closure.out" || { cat "$work/closure.out"; fail "a script a named script runs is not read"; }
-if grep -q 'unnamed.sh' "$work/closure.out"; then cat "$work/closure.out"; fail "a script nothing names was read"; fi
-printf '[step.s]\nrun = """\nbash "$root/scripts/tools/named.sh"\n"""\n' >"$work/tree/ci/steps.d/s.toml"
-every fail "$work/table.out" ci/steps.d/s.toml
-grep -q 'scripts/tools/deep.sh' "$work/table.out" || { cat "$work/table.out"; fail "the step table's script is not read"; }
-rm "$work/tree/ci/steps.d/s.toml" "$work/tree/.github/workflows/w.yml"
+grep -q 'Skipped tools/deep/er/feature.sh' "$work/skip-every.out" || { cat "$work/skip-every.out"; fail "the skip is not named"; }
+printf '#!/bin/zsh\nfor f in *.pid(N); do :; done\n' >"$feature"
+every pass "$work/zsh.out"
+printf '#!/usr/bin/env bash\ndeclare -A m=()\n' >"$work/tree/web/services/vms/images/devbox/start.sh"
+every pass "$work/image.out"
+rm "$feature" "$work/tree/web/services/vms/images/devbox/start.sh"
+# In a checkout: an untracked script is not read, and a tracked one a sparse checkout leaves off disk fails the check
+# (passing without reading it says nothing; cmux#71998's first run passed that way).
+if command -v git >/dev/null 2>&1; then
+  printf '#!/usr/bin/env bash\necho fine\n' >"$work/tree/tools/deep/er/kept.sh"
+  git -C "$work/tree" init -q
+  git -C "$work/tree" add -A
+  git -C "$work/tree" -c user.name=t -c user.email=t@example.com commit -q -m tree
+  every pass "$work/git.out"
+  printf '#!/usr/bin/env bash\nmapfile -t x < /dev/null\n' >"$work/tree/tools/deep/er/untracked.sh"
+  every pass "$work/untracked.out"
+  rm "$work/tree/tools/deep/er/untracked.sh"
+  git -C "$work/tree" update-index --skip-worktree tools/deep/er/kept.sh
+  rm "$work/tree/tools/deep/er/kept.sh"
+  every fail "$work/sparse.out"
+  grep -q 'not on disk' "$work/sparse.out" && grep -q 'tools/deep/er/kept.sh' "$work/sparse.out" \
+    || { cat "$work/sparse.out"; fail "a tracked script missing from disk is not named"; }
+  rm -rf "$work/tree/.git"
+fi
 # The default mode (the nightly's and stable's signing steps) keeps its old reach: a scripts/ci file not named for
 # the Mac may still call mapfile there (the nightly checks an older build tree with this file's newer rules).
 printf '#!/usr/bin/env bash\nmapfile -t x < /dev/null\n' >"$work/tree/scripts/ci/plain.sh"
