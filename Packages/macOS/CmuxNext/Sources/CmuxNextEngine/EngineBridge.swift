@@ -129,6 +129,7 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
         case "send": send(id: id, data: body["data"] as? String)
         case "close": close(id: id, code: (body["code"] as? NSNumber)?.intValue, reason: body["reason"] as? String)
         case "http": http(id: id, body: body)
+        case "location": onLocation?(EnginePageLocation(body))
         default: deliver(["type": "error", "id": id, "message": "unknown message type"])
         }
     }
@@ -409,6 +410,32 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
 
     /// Hands `message` to the page. Calls go out in order on the main actor, so the page gets each
     /// socket's messages in the order they came.
+    // MARK: - The pane's own link (cmux/hostLink.ts)
+
+    /// The page showed a route (`location`, after each one): the pane records the chat it shows.
+    public var onLocation: ((EnginePageLocation) -> Void)?
+
+    /// Shows thread `id` of this computer's engine in the page (`__cmuxEngineHost.openThread`).
+    public func openThread(_ id: String) {
+        callHost("openThread", id)
+    }
+
+    /// Shows one of the engine client's own pages in the page (`__cmuxEngineHost.navigate`), a
+    /// path on its origin such as `/usage` or `/settings/providers`.
+    public func navigate(_ path: String) {
+        callHost("navigate", path)
+    }
+
+    private func callHost(_ method: String, _ argument: String) {
+        guard let webView else { return }
+        webView.callAsyncJavaScript("window.__cmuxEngineHost?.[f](a)", arguments: ["f": method, "a": argument],
+                                    in: nil, in: .page) { result in
+            if case .failure(let error) = result {
+                logger.debug("engine page call \(method, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
     private func deliver(_ message: [String: Any]) {
         guard let webView else { return }
         webView.callAsyncJavaScript("window.__cmuxEngineBridge?.receive(m)", arguments: ["m": message],
@@ -474,5 +501,28 @@ nonisolated final class EngineSocketEvents: NSObject, URLSessionWebSocketDelegat
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+}
+
+/// Where the engine page is (its `location` message): its path, and the thread it shows when that
+/// is a thread of this computer's engine.
+public nonisolated struct EnginePageLocation: Sendable, Equatable {
+    public var path: String
+    /// A thread of this computer's engine; nil for a draft, a page, or another machine's thread.
+    public var threadId: String?
+    /// The first location of a page load: the page just booted (on its index unless told otherwise).
+    public var boot: Bool
+
+    public init(path: String, threadId: String?, boot: Bool = false) {
+        self.path = path
+        self.threadId = threadId
+        self.boot = boot
+    }
+
+    init(_ body: [String: Any]) {
+        path = String((body["path"] as? String ?? "").prefix(2048))
+        let thread = body["threadId"] as? String
+        threadId = thread.flatMap { (1...200).contains($0.utf8.count) ? $0 : nil }
+        boot = body["boot"] as? Bool ?? false
     }
 }
