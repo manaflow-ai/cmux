@@ -65,7 +65,7 @@ export function serve(control: Control, o: ServerOpts) {
         if (srv.upgrade(req, { data: { kind: "live" as const, principal } })) return undefined;
         return new Response("upgrade failed", { status: 400 });
       }
-      return (await dispatch(compiled, control, req, o.apiToken)) ?? new Response("not found", { status: 404 });
+      return (await dispatch(compiled, control, req, o.apiToken, (r, s) => srv.timeout(r, s))) ?? new Response("not found", { status: 404 });
     },
     websocket: {
       data: {} as WsData,
