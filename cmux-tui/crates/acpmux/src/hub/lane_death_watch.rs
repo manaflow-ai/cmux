@@ -171,12 +171,10 @@ impl Hub {
     ///
     /// An `unreachable` row is this daemon's link gone stale. Before its lane is told dead, each
     /// machine is read over a fresh ssh login (`Peer::second_route_answers`). One that answers is
-    /// up (degraded): the peer is asked to reconnect now and no death is told. One the probe ran
-    /// against and found silent is dead. One with no probe (no ssh route, a timeout, no data)
-    /// is unknown and told as unknown, never as a dead machine
-    /// (`lane_death_watch::second_route_verdict`).
+    /// up: the verdict is "peer link down, machine up", the peer is asked to reconnect now, and no
+    /// death is told (the next pass reads again, and the row reads alive when the link is back).
+    /// One that does not answer stays as it was: unknown, told with the notice's own hedged line.
     async fn without_link_only_deaths(self: &Arc<Self>, notices: Vec<Notice>) -> Vec<Notice> {
-        use crate::lane_death_watch::SecondRoute;
         let mut hosts: Vec<String> =
             notices.iter().filter(|n| n.dead.host_down).map(|n| n.host.clone()).collect();
         hosts.sort();
@@ -188,36 +186,29 @@ impl Hub {
         for host in hosts {
             let Some(peer) = self.peer_by_name(&host) else { continue };
             probes.spawn(async move {
-                let read = match peer.second_route_answers().await {
-                    Some(true) => SecondRoute::Answers,
-                    Some(false) => SecondRoute::Silent,
-                    None => SecondRoute::Unknown,
-                };
-                if read == SecondRoute::Answers {
+                let up = peer.second_route_answers().await == Some(true);
+                if up {
                     peer.want();
                 }
-                (host, read)
+                (host, up)
             });
         }
-        let mut read = HashMap::new();
-        while let Some(joined) = probes.join_next().await {
-            if let Ok((host, r)) = joined {
-                read.insert(host, r);
-            }
+        let mut up = std::collections::HashSet::new();
+        while let Some(Ok((host, true))) = probes.join_next().await {
+            up.insert(host);
         }
-        crate::lane_death_watch::second_route_verdict(notices, |host| {
-            let r = read.get(host).copied().unwrap_or(SecondRoute::Unknown);
-            match r {
-                SecondRoute::Answers => tracing::info!(host = %host,
-                    "lane-death-false: its machine answers a second route (degraded); this \
-                     daemon's link is down, not the machine; reconnecting, no death told"),
-                SecondRoute::Unknown => tracing::info!(host = %host,
-                    "lane-death-unknown: no second route to its machine could be read; told as \
-                     unknown, not dead"),
-                SecondRoute::Silent => {}
-            }
-            r
-        })
+        notices
+            .into_iter()
+            .filter(|n| {
+                let link_only = n.dead.host_down && up.contains(&n.host);
+                if link_only {
+                    tracing::info!(lane = %n.key, host = %n.host,
+                        "lane-death-false: its machine answers a second route; this daemon's \
+                         link is down, not the machine; reconnecting, no death told");
+                }
+                !link_only
+            })
+            .collect()
     }
 
     /// Whether machine `host`, whose rows here read `unreachable`, answers on a route other than
