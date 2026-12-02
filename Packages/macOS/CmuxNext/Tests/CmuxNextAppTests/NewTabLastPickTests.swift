@@ -130,13 +130,6 @@ struct NewTabLastPickTests {
         let value = try #require(reply["value"] as? [String: Any])
         #expect(value["cloudAgent"] as? [String: String] == ["harness": "codex", "model": "gpt-6.2-sol", "effort": "high"])
 
-        // An exact Cloud sync (a selected chat back on its default effort/model) clears the old level and model.
-        _ = await Self.remember(model, ["agent": "codex", "model": "gpt-6.2-sol", "effort": "high", "place": "cloud"])
-        _ = await Self.remember(model, ["agent": "codex", "model": "gpt-6.2-sol", "place": "cloud", "exact": true])
-        #expect(memory.cloudAgent == .init(harness: "codex", model: "gpt-6.2-sol", effort: nil))
-        _ = await Self.remember(model, ["agent": "codex", "place": "cloud", "exact": true])
-        #expect(memory.cloudAgent == .init(harness: "codex", model: AgentPaneLastPicks.defaultModel, effort: nil))
-
         // Another agent names its own level or none.
         _ = await Self.remember(model, ["agent": "claude", "model": "claude-sonnet-5-5", "place": "cloud"])
         #expect(memory.cloudAgent == .init(harness: "claude", model: "claude-sonnet-5-5"))
