@@ -75,7 +75,7 @@ GATEWAY_MAC = frozenset({
     "nightly-pr-build.yml#swift-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
     "cmux-next.yml#release-compile-fleet",
-    # Existing NEXT push and DEV fleet clients use the same gateway route (#72420).
+    # Existing NEXT push and DEV fleet clients use the same gateway route.
     "cmux-next.yml#daemon-test-fleet",
     "cmux-next.yml#dev-release-fleet",
     "cmux-next.yml#swift-test-fleet",
