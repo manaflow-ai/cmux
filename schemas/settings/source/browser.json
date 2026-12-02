@@ -396,6 +396,68 @@
           ]
         },
         {
+          "key": "browser.agents.driveIndicator",
+          "note": "RFD 0125 D7.5: what a browser pane shows while an agent drives it (holds its automation lease): the D1 ring on the profile button in the agent's color, a 2 pt pane border in that color, and a Stop control that ends the agent's control of the tab and revokes its live leases. Three gallery variants; off by default until the person picks one (UI hold).",
+          "title": {
+            "key": "settings.browser.agentsDriveIndicator",
+            "text": "Show When an Agent Drives a Tab"
+          },
+          "help": {
+            "key": "settings.browser.agentsDriveIndicator.help",
+            "text": "Marks a browser tab an agent controls in the agent's color, with a Stop button."
+          },
+          "kind": "choice",
+          "swift_owner": "BrowserAgentDriveSetting",
+          "swift_enum": {
+            "name": "BrowserAgentDriveIndicator"
+          },
+          "choices": [
+            {
+              "value": "off",
+              "title": {
+                "key": "settings.choice.agentDriveOff",
+                "text": "Off"
+              },
+              "note": "Nothing more than the agent's cursor."
+            },
+            {
+              "value": "ringBorderStop",
+              "title": {
+                "key": "settings.choice.agentDriveRingBorderStop",
+                "text": "Ring, Border and Stop"
+              },
+              "note": "RFD 0125 D7.5 as written: the profile button's ring, the 2 pt pane border and Stop."
+            },
+            {
+              "value": "borderStop",
+              "title": {
+                "key": "settings.choice.agentDriveBorderStop",
+                "text": "Border and Stop"
+              },
+              "note": "The pane border and Stop; the profile button stays plain."
+            },
+            {
+              "value": "ringStop",
+              "title": {
+                "key": "settings.choice.agentDriveRingStop",
+                "text": "Ring and Stop"
+              },
+              "note": "The profile button's ring and Stop; no pane border."
+            }
+          ],
+          "default": "off",
+          "keywords": [
+            "agent",
+            "automation",
+            "control",
+            "lease",
+            "stop",
+            "border",
+            "ring",
+            "indicator"
+          ]
+        },
+        {
           "key": "browser.agentMouse.motion",
           "note": "How an agent's pointer moves in browser tabs.",
           "title": {

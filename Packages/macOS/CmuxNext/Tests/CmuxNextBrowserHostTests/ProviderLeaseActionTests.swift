@@ -27,4 +27,15 @@ import Testing
     @Test func opsAreTheHostsNames() {
         #expect(ProviderLeaseAction.allCases.map(\.rawValue) == ["take_over", "hand_back", "stop"])
     }
+
+    /// Stop All (RFD 0125 D7.5) is one target-less `lease.user` frame whose op lease_wire.rs reads as
+    /// `LeaseOp::StopAll`; it is no per-lease action, so the badge never offers it.
+    @Test func stopAllIsOneTargetlessFrame() throws {
+        let frame = ProviderFrame.leaseUser(op: BrowserHostProvider.stopAllOp, targetID: nil, actor: nil)
+        let object = ProviderCodec.jsonObject(frame)
+        #expect(object["op"] as? String == "stop_all")
+        #expect(object["targetId"] == nil)
+        #expect(try ProviderCodec.decode(JSONSerialization.data(withJSONObject: object)) == frame)
+        #expect(!ProviderLeaseAction.allCases.map(\.rawValue).contains("stop_all"))
+    }
 }

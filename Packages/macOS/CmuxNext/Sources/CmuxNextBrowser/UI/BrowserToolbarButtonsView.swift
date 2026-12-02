@@ -32,6 +32,30 @@ public final class BrowserToolbarButtonsView: NSStackView {
         avatar.show(profileBadge)
         profileAvatar = avatar
         button.glyphReplacement = avatar
+        applyAgentRing()
+    }
+
+    /// RFD 0125 D7.5: an agent drives the tab: the D1 ring in its color around the profile button's
+    /// avatar (or the button, with no avatar); nil, none.
+    var agentRingColor: NSColor? {
+        didSet { if agentRingColor != oldValue { applyAgentRing() } }
+    }
+
+    private func applyAgentRing() {
+        guard let button = buttons[.profile] else { return }
+        let ringed: NSView = profileAvatar.map { $0 } ?? button
+        for view in [profileAvatar, button].compactMap({ $0 }) where view !== ringed { view.layer?.borderWidth = 0 }
+        ringed.wantsLayer = true
+        if ringed === button { ringed.layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: min(button.bounds.width, button.bounds.height)) }
+        ringed.layer?.borderWidth = agentRingColor == nil ? 0 : Metrics.lineWidth(2)
+        ringed.layer?.borderColor = agentRingColor?.cgColor
+    }
+
+    /// The profile button's ring color shown now (tests).
+    var shownAgentRing: CGColor? {
+        let ringed: NSView? = profileAvatar ?? buttons[.profile]
+        guard let layer = ringed?.layer, layer.borderWidth > 0 else { return nil }
+        return layer.borderColor
     }
     /// The App's downloads, read while rendering so an observable list
     /// redraws the button as downloads start and end. Set after `bind`, so

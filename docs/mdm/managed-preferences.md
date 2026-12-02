@@ -733,6 +733,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `browser.import.cookieSync` | boolean | `true` |  | Keep Imported Cookies in Sync. Brings over changed cookies from the browser you imported from. Stays on this Mac. |
 | `browser.showAgentCursor` | boolean | `true` |  | Show Agent Cursor. Shows an agent's cursor, clicks and typing in browser tabs. Passwords show dots. |
 | `browser.agents.openSignedOut` | boolean | `false` |  | Open Agent Tabs Signed Out. Agent tabs open in the Agents profile, signed in nowhere, until you lend a site. Off, they use the workspace's profile. |
+| `browser.agents.driveIndicator` | string | `"off"` | `off`, `ringBorderStop`, `borderStop`, `ringStop` | Show When an Agent Drives a Tab. Marks a browser tab an agent controls in the agent's color, with a Stop button. |
 | `browser.agentMouse.motion` | string | `"human"` | `human`, `instant` | Agent Pointer Motion. Human moves along a curve and pauses before clicks; Instant jumps. |
 | `browser.agentMouse.maxMoveMs` | real | `350` | 60 to 1000 | Longest Agent Pointer Move. The longest time one agent pointer move takes with human motion. Short moves take less. |
 | `browser.builtInAdBlocker` | boolean | `true` |  | Built-in uBlock Origin. Blocks ads and trackers in Chromium tabs. Takes effect after cmux restarts. |

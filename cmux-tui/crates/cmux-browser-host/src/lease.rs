@@ -36,6 +36,10 @@ pub enum LeaseOp {
     Stop {
         target: String,
     },
+    /// Host-local, not in the shared vectors (RFD 0125 D7.5): the person's
+    /// Stop All in the browser profile menu, one click. Every lease ends and
+    /// every holder's principal is stopped, as one `stop` per target would.
+    StopAll,
     /// The person allows a stopped principal again (`allow {actor}` in the
     /// shared vectors; the principal is an `on_behalf_of` or an `actor`).
     Allow {
@@ -159,6 +163,20 @@ impl LeaseTable {
         self.leases.get(target)
     }
 
+    /// The sessions a person's stop ends (`Stop` on a held target, or
+    /// `StopAll`), each once, before the op applies: the host revokes their
+    /// live browser grants too (RFD 0125 D7.5). Any other op ends none.
+    pub fn stopped_sessions(&self, op: &LeaseOp) -> Vec<String> {
+        let sessions: BTreeSet<String> = match op {
+            LeaseOp::Stop { target } => {
+                self.leases.get(target).map(|r| r.lease.session.clone()).into_iter().collect()
+            }
+            LeaseOp::StopAll => self.leases.values().map(|r| r.lease.session.clone()).collect(),
+            _ => BTreeSet::new(),
+        };
+        sessions.into_iter().collect()
+    }
+
     /// Applies one operation at `now_ms`; on success returns the frames
     /// for every target whose rendered lease changed (target order).
     pub fn apply(
@@ -172,6 +190,7 @@ impl LeaseTable {
             LeaseOp::TakeOver { .. }
                 | LeaseOp::HandBack { .. }
                 | LeaseOp::Stop { .. }
+                | LeaseOp::StopAll
                 | LeaseOp::Allow { .. }
         );
         if user_op && caller.origin != "user" {
@@ -270,6 +289,12 @@ impl LeaseTable {
                 let record = self.leases.remove(target).ok_or(LeaseError::NoLease)?;
                 let lease = record.lease;
                 self.stopped.insert(lease.on_behalf_of.unwrap_or(lease.actor));
+            }
+            LeaseOp::StopAll => {
+                for (_, record) in std::mem::take(&mut self.leases) {
+                    let lease = record.lease;
+                    self.stopped.insert(lease.on_behalf_of.unwrap_or(lease.actor));
+                }
             }
             LeaseOp::Allow { actor } => {
                 self.stopped.remove(actor);

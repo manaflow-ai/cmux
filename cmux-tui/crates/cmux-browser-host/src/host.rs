@@ -304,6 +304,7 @@ impl Host {
         // Events reach the session through a slot filled after the VM exists.
         let slot: EventSlot = Arc::new(Mutex::new(None));
         let sink_slot = slot.clone();
+        let sink_name = name.to_owned();
         let sink: crate::driver::EventSink = Arc::new(move |event: DriverEvent| {
             if let Some((gate, tx)) =
                 sink_slot.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
@@ -312,6 +313,16 @@ impl Host {
                 if event.name == crate::driver::POLICY_LOG_EVENT {
                     gate.log_policy(event.payload);
                     return;
+                }
+                // A person stopped this session (RFD 0125 D7.5): its live
+                // browser grants go with its control of the tab.
+                if event.name == crate::provider_link::LEASE_STOPPED {
+                    if event.payload.get("session").and_then(Value::as_str)
+                        != Some(sink_name.as_str())
+                    {
+                        return;
+                    }
+                    gate.revoke_leases();
                 }
                 let payload = gate.mask_event(&event.name, &event.payload);
                 let _ = tx.send(DriverEvent { name: event.name, payload });

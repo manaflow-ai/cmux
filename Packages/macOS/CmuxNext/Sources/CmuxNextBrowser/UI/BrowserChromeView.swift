@@ -43,11 +43,11 @@ public final class BrowserChromeView: NSView {
         didSet {
             guard showsFocusModeIndicator != oldValue else { return }
             if !showsFocusModeIndicator { focusModeExitArmed = false }
-            contentContainer.layer?.borderWidth = Metrics.lineWidth(showsFocusModeIndicator ? 2 : 0)
-            updateColors()
+            agentMarks.updatePageBorder()
             updateFocusModeBadge()
         }
     }
+    public private(set) lazy var agentMarks = BrowserAgentMarks(chrome: self) // RFD 0125 D7.5 (BrowserAgentDrive.swift)
 
     /// The first Escape of focus mode's Esc Esc exit was pressed: the badge
     /// reads "Esc again to exit".
@@ -519,7 +519,7 @@ public final class BrowserChromeView: NSView {
             toolbar.layer?.backgroundColor = Palette.surfaceOverride(.browserChrome)?.cgColor ?? card
             // The bar under the toolbar (the bookmarks bar) is the same band: it takes the toolbar's fill.
             accessoryBar.layer?.backgroundColor = toolbar.layer?.backgroundColor
-            contentContainer.layer?.borderColor = Palette.separator.cgColor
+            contentContainer.layer?.borderColor = agentMarks.borderColor ?? Palette.separator.cgColor
         }
     }
 }

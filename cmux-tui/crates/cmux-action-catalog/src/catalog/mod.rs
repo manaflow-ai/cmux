@@ -21,6 +21,7 @@ mod automations;
 mod backdrop;
 mod bookmark;
 mod browser;
+mod browser_agents;
 mod browser_chrome;
 mod browser_hit;
 mod browser_profile;
@@ -119,6 +120,7 @@ pub static GROUPS: &[&[Action]] = &[
     screen_group::ACTIONS,
     terminal::ACTIONS,
     browser::ACTIONS,
+    browser_agents::ACTIONS,
     browser_toolbar::ACTIONS,
     browser_chrome::ACTIONS,
     browser_hit::ACTIONS,

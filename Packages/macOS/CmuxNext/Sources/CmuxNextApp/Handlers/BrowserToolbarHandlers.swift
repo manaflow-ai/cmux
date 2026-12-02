@@ -137,7 +137,7 @@ enum BrowserToolbarHandlers {
             profiles: profiles.ordered.map { record in (record.id, style != nil ? record.name : record.icon.map { "\($0)  \(record.name)" } ?? record.name) },
             profileActions: !incognito, header: header, workspace: incognito ? nil : workspace, style: style ?? .list,
             account: style == nil ? nil : services.menuBarAccount.map { ($0.lines.last ?? "", services.menuBarAvatar) },
-            images: style == nil ? [:] : BrowserProfileBadge.menuImages(profiles.ordered))
+            images: style == nil ? [:] : BrowserProfileBadge.menuImages(profiles.ordered), agentsDriving: services.browserHost?.provider.agentsDriving ?? false)
     }
 
     /// The More menu (cx-6qwm, `ActionRegistry.makeBrowserMoreMenu`) on glass, as ChatGPT Atlas's: the hidden toolbar

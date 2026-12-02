@@ -3583,6 +3583,18 @@
       "title" : "Agent Pointer Motion",
       "type" : "string"
     },
+    "browser.agents.driveIndicator" : {
+      "default" : "off",
+      "description" : "Marks a browser tab an agent controls in the agent's color, with a Stop button.",
+      "enum" : [
+        "off",
+        "ringBorderStop",
+        "borderStop",
+        "ringStop"
+      ],
+      "title" : "Show When an Agent Drives a Tab",
+      "type" : "string"
+    },
     "browser.agents.openSignedOut" : {
       "default" : false,
       "description" : "Agent tabs open in the Agents profile, signed in nowhere, until you lend a site. Off, they use the workspace's profile.",

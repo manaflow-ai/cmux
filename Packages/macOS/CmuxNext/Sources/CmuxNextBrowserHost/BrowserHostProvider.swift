@@ -210,6 +210,21 @@ public final class BrowserHostProvider {
         return true
     }
 
+    /// The wire op of Stop All (RFD 0125 D7.5): cmux-browser-host's `LeaseOp::StopAll`.
+    public static let stopAllOp = "stop_all"
+
+    /// The browser profile menu's Stop All: every agent's control of every tab ends and its live leases are
+    /// revoked, in one frame. False with no live link or no lease held.
+    @discardableResult
+    public func requestStopAll() -> Bool {
+        guard !leases.isEmpty, connection != nil else { return false }
+        send(.leaseUser(op: Self.stopAllOp, targetID: nil, actor: nil))
+        return true
+    }
+
+    /// Whether any agent drives a tab now (the profile menu shows Stop All then).
+    public var agentsDriving: Bool { !leases.isEmpty }
+
     // MARK: Connection lifecycle
 
     /// Starts a new connection attempt, replacing any current link.
