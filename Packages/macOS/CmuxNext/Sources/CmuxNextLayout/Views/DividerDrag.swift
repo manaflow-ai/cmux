@@ -122,12 +122,39 @@ struct DividerDrag {
         screen.context.requestFrames()
     }
 
+    /// `CMUX_NEXT_DRAG_LATE_LATCH=1` (default off, lockstep resize): the frame tick of a divider drag writes the live
+    /// pointer instead of the last delivered event's point (``latched(event:live:buttonDown:)``). Off until a
+    /// before/after pair under CPU load is measured (scripts/measure/split-spring.sh --cpu-load=AVG).
+    nonisolated static let lateLatch = ProcessInfo.processInfo.environment["CMUX_NEXT_DRAG_LATE_LATCH"] == "1"
+
     /// The frame tick (`LayoutFrameInput`): writes the pointer and keys the drag's events left waiting, once.
+    ///
+    /// Late latch, behind ``lateLatch`` (games read the mouse at the last moment before a frame; Leo: "i want all our
+    /// resizing at any cpu to be able to happen in lockstep"): the point written is where the pointer is now, not
+    /// where the last delivered event saw it. On a busy main thread the moves queue behind other work, so the newest
+    /// event can be frames old when the tick runs; the live pointer is what the person sees, and the divider and every
+    /// pane land on it in this frame. A drag whose events have caught up writes the same point; one with no physical
+    /// button down (a synthetic drag) writes its events' point as before.
     func applyWaiting() { // perf-hot: 4ms motion-frame
         guard let drag = screen.activeDrag, drag.waiting else { return }
         screen.activeDrag?.waiting = false
-        apply(at: drag.lastWindowPoint, phase: .changed)
+        var point = drag.lastWindowPoint
+        if Self.lateLatch, drag.pointer != nil, let window = screen.window,
+           let live = Self.latched(event: point, live: window.mouseLocationOutsideOfEventStream,
+                                   buttonDown: NSEvent.pressedMouseButtons & 1 != 0) {
+            point = live
+            screen.activeDrag?.lastWindowPoint = live
+            screen.activeDrag?.sample(contentPoint(fromWindow: live, kind: drag.kind), at: CACurrentMediaTime())
+        }
+        apply(at: point, phase: .changed)
         screen.noteDragChange() // the drag's first change: its commit is its first frame, later ones its moves
+    }
+
+    /// The live pointer (window coordinates) when it is ahead of the last event's `event` point by more than a quarter
+    /// point while the left button is down; nil to keep the event's point.
+    nonisolated static func latched(event: NSPoint, live: NSPoint, buttonDown: Bool) -> NSPoint? {
+        guard buttonDown, live.x.isFinite, live.y.isFinite, hypot(live.x - event.x, live.y - event.y) > 0.25 else { return nil }
+        return live
     }
 
     /// Writes this frame's values. A split or column the drag set before and does not set now goes
