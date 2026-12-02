@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import ObjectiveC
 import Testing
 
 /// startup-under-100ms: the launch's first window layout pass (about 100 ms of a 120-workspace relaunch, nothing marked
@@ -20,7 +21,7 @@ struct FirstLayoutPassAttributionTests {
 
     final class SlowChild: NSView {
         override func layout() {
-            super.layout()
+            // This override is invisible to the base implementation's layout counter.
             usleep(20_000)
         }
     }
@@ -41,11 +42,13 @@ struct FirstLayoutPassAttributionTests {
         window.contentView?.addSubview(parent)
         parent.needsLayout = true
 
-        #expect(guardian.beginFirstPassAttribution())
-        let began = CACurrentMediaTime()
-        window.layoutIfNeeded()
-        guardian.endFirstPassAttribution(seconds: CACurrentMediaTime() - began)
-        #expect(!guardian.beginFirstPassAttribution()) // once per launch
+        let method = class_getInstanceMethod(SlowChild.self, #selector(NSView.layout))
+        let original = method.map { unsafeBitCast(method_getImplementation($0), to: UInt.self) }
+        guardian.timingFirstPass(in: window, includeOverrides: true) { window.layoutIfNeeded() }
+        // The original override is back before any subsequent window layout.
+        #expect(original != nil)
+        #expect(method.map { unsafeBitCast(method_getImplementation($0), to: UInt.self) } == original)
+        guardian.timingFirstPass(in: window, includeOverrides: true) { window.layoutIfNeeded() }
 
         #expect(handed.count == 1)
         let times = handed.first ?? [:]
@@ -54,5 +57,7 @@ struct FirstLayoutPassAttributionTests {
         #expect(childMs >= 18)
         #expect(parentMs >= 6 && parentMs < 18) // its child's 20 ms is not counted twice
         #expect(times["layout.(outside view layout)"] != nil)
+        #expect(guardian.passesByClass.contains { $0.viewClass == "SlowParent" })
+        #expect(!guardian.passesByClass.contains { $0.viewClass == "SlowChild" })
     }
 }

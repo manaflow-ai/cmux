@@ -178,7 +178,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DebugTimings.markReveal(services.launchReveal)
         services.launchReveal.firstFrame = firstFrame // the views' own launch work waits on it (FirstFrameHold)
         // This launch's times and stages (LaunchStages), in every build, for `cmux app launch-times` (CMUX-571): after the first frame, at Home's reveal or 10 s on (a relaunch into another workspace never shows Home).
-        let binderLaps = LaunchBinderLaps(), firstPass = LayoutPassTimes(); LayoutPassGuard.shared.onFirstPass = firstPass.set // the first layout pass's view classes join the binders
+        let binderLaps = LaunchBinderLaps(), firstPass = LayoutPassTimes()
+        LayoutPassGuard.shared.onFirstPass = { times in
+            firstPass.set(times)
+            let sink = LaunchMarkSink.shared
+            guard sink.isActive else { return }
+            // A terminal can take input before the launch-times row is written. Stream the slowest
+            // classes on both launch surfaces, including the time the view methods didn't account for.
+            let outside = "layout.(outside view layout)"
+            if let ms = times[outside] { sink.write(name: "first_pass_ms.\(outside)", ms: ms) }
+            let slowest = times.filter { $0.key != outside }.sorted { $0.value > $1.value }.prefix(LaunchTimesRecord.binderCount)
+            for (name, ms) in slowest { sink.write(name: "first_pass_ms.\(name)", ms: ms) }
+        }
         if let bundleID = environment.launch.bundleID, let file = LaunchTimesFile.app(bundleID: bundleID) {
             let recorder = LaunchTimesRecorder(file: file, work: services.work, info: Bundle.main.infoDictionary ?? [:], listen: AgentPaneLaunchTimings.shared.listen, marks: DebugTimings.launchMarkTimes, binders: { binderLaps.times().merging(firstPass.times()) { $0 + $1 } }) { StagedUpdatePrewarm.consumeLaunchVerdict(build: $0, bundleIdentifier: bundleID).record }
             firstFrame.whenOpen { [launchReveal = services.launchReveal, weak services] in launchReveal.whenReady(.home, orAfter: .seconds(10)) { recorder.write(marks: DebugTimings.launchMarkTimes(), workspaces: services?.daemon.store.workspaces.count) } }
