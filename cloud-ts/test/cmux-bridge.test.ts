@@ -465,7 +465,8 @@ test("a rich turn reaches cmux whole: plan, tool calls with diff, locations and 
   expect(of("tool_call", "sub-read")[0]).toMatchObject({ kind: "read", status: "completed", content: [{ type: "content", content: { type: "text", text: "file body" } }], _meta: { claudeCode: { toolName: "Read", parentToolUseId: "task1" } } }); // prettier-ignore
 
   expect(of("usage_update")[0]).toMatchObject({ used: 1200, size: 200000, cost: { amount: 0.01, currency: "USD" }, _meta: { "_claude/model": "alpha-1" } });
-  expect(of("session_info_update")[0]).toMatchObject({ title: "A rich turn", updatedAt: "2026-12-01T00:00:00Z" });
+  // (The bridge's own `session_info_update`s say where the thread is and carry no title: cmux-bridge-auth.test.ts.)
+  expect(of("session_info_update").find((u) => u.title !== undefined)).toMatchObject({ title: "A rich turn", updatedAt: "2026-12-01T00:00:00Z" });
   expect(of("available_commands_update").at(-1)!.availableCommands).toEqual([
     { name: "compact", description: "Summarize the conversation", input: null },
     { name: "review", description: "Review changes", input: { hint: "optional instructions" } },

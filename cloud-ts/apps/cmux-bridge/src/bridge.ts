@@ -18,6 +18,7 @@ import type {
   ToolContent,
 } from "@cloud-ts/protocol";
 import { SIZES } from "@cloud-ts/protocol";
+import { type AccountAuth, accountAuth } from "./auth.ts";
 import { type Json, RpcError, type RpcPeer } from "./rpc.ts";
 import { type SessionRecord, SessionStore } from "./state.ts";
 
@@ -45,6 +46,10 @@ export type BridgeOptions = {
   token?: string;
   /** The team to act in, for a credential that is not bound to one (an account JWT). */
   team?: string;
+  /** With no `token`: the command that prints the cmux account's token (auth.ts). */
+  tokenCommand?: string[];
+  /** The shell command that opens a thread's machine terminal, less its `--thread ID` (config.ts `terminalCommand`). */
+  terminalCommand?: string;
   /** Harness a new chat runs on the machine unless the chat picks another. */
   agent: AgentKind;
   size: MachineSize;
@@ -125,6 +130,7 @@ type Session = SessionRecord & {
 
 export class Bridge {
   private readonly client: CloudClient;
+  private readonly auth: AccountAuth;
   private live: LiveSocket | null = null;
   private readonly store: SessionStore;
   private readonly sessions = new Map<string, Session>();
@@ -138,7 +144,9 @@ export class Bridge {
     private readonly peer: RpcPeer,
     private readonly o: BridgeOptions,
   ) {
-    this.client = new CloudClient({ baseUrl: o.baseUrl, token: o.token, team: o.team });
+    const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team };
+    this.auth = accountAuth(opts, o.tokenCommand, { log: o.log });
+    this.client = new CloudClient(opts);
     this.store = new SessionStore(o.statePath);
     peer.onRequest = (method, params) => this.onRequest(method, params);
     peer.onNotify = (method, params) => this.onNotify(method, params);
@@ -146,6 +154,7 @@ export class Bridge {
   }
 
   close() {
+    this.auth.close();
     this.live?.close();
     this.live = null;
     for (const s of this.sessions.values()) {
@@ -331,8 +340,19 @@ export class Bridge {
         machineId: s.thread?.machineId ?? null,
         marks: s.thread?.marks ?? null,
         stage: s.stage ?? null,
+        status: s.thread?.status ?? null,
+        terminal: s.threadId && this.o.terminalCommand ? `${this.o.terminalCommand} --thread ${s.threadId}` : null,
       },
     };
+  }
+
+  /** Tells cmux where the chat's thread is (its start stage, status, machine): the start card and the chat's chrome read it. */
+  private announce(s: Session) {
+    this.update(s, { sessionUpdate: "session_info_update", _meta: this.meta(s) });
+  }
+
+  private failure(e: unknown): string {
+    return cloudMessage(e, this.o.baseUrl, this.auth.byCommand ? (this.auth.signedOut ? "signed-out" : "account") : "token");
   }
 
   private async setOption(p: Json, key: "mode" | "model" | "effort" | "size" | "config", value: string, configId = "") {
@@ -384,7 +404,7 @@ export class Bridge {
     } catch (e) {
       if (s.configuring) clearTimeout(s.configuring.timer);
       s.configuring = undefined;
-      throw e instanceof RpcError ? e : new RpcError(-32603, cloudMessage(e, this.o.baseUrl));
+      throw e instanceof RpcError ? e : new RpcError(-32603, this.failure(e));
     }
   }
 
@@ -456,6 +476,7 @@ export class Bridge {
         this.byThread.set(thread.id, s);
         this.persist(s);
         this.subscribe(s, 0);
+        this.announce(s);
         if (turn.cancelled) void this.client.cancel(thread.id).catch(() => {});
       } else {
         // Events of earlier turns are already shown: only what follows this prompt is new.
@@ -464,7 +485,7 @@ export class Bridge {
       }
     } catch (e) {
       s.turn = undefined;
-      throw new RpcError(-32603, cloudMessage(e, this.o.baseUrl));
+      throw new RpcError(-32603, this.failure(e));
     }
     return done.finally(() => {
       if (turn.timer) clearTimeout(turn.timer);
@@ -557,7 +578,7 @@ export class Bridge {
       try {
         s.thread = await this.client.thread(s.threadId);
       } catch (e) {
-        throw new RpcError(-32603, cloudMessage(e, this.o.baseUrl));
+        throw new RpcError(-32603, this.failure(e));
       }
       if (replay || !s.subscribed) {
         const loaded = new Promise<void>((resolve, reject) => {
@@ -603,7 +624,9 @@ export class Bridge {
       case "thread": {
         const s = this.byThread.get(m.thread.id);
         if (!s) return;
+        const was = s.thread;
         s.thread = m.thread;
+        if (was?.status !== m.thread.status || was?.machineId !== m.thread.machineId) this.announce(s);
         if (m.thread.status === "error" && s.turn) this.endTurn(s, "error");
         return;
       }
@@ -758,6 +781,10 @@ export class Bridge {
         // The stage of a start (machine, clone, harness), for the start card.
         if (ev.status === "starting" && ev.detail) s.stage = ev.detail;
         else if (ev.status !== "starting") s.stage = undefined;
+        if (live) {
+          if (s.thread) s.thread = { ...s.thread, status: ev.status };
+          this.announce(s);
+        }
         if (live && ev.status === "idle" && s.turn?.stop !== undefined) this.endTurn(s, s.turn.stop);
         return;
       // `queue` is the machine's own queue (cmux queues before the bridge), `resolved` a card
@@ -998,8 +1025,12 @@ function optionKind(id: string, label: string): string {
   return always ? "allow_always" : "allow_once";
 }
 
-function cloudMessage(e: unknown, baseUrl: string): string {
-  if (e instanceof CloudError) return e.status === 401 ? "Cloud v2 refused the sign-in (check the token)" : e.message;
+function cloudMessage(e: unknown, baseUrl: string, how: "token" | "account" | "signed-out" = "token"): string {
+  if (e instanceof CloudError && e.status === 401) {
+    if (how === "signed-out") return "Sign in to cmux to use Cloud v2";
+    return how === "account" ? "Cloud v2 did not accept this cmux account" : "Cloud v2 refused the sign-in (check the token)";
+  }
+  if (e instanceof CloudError) return e.message;
   const m = e instanceof Error ? e.message : String(e);
   return /connect|ECONNREFUSED|fetch/i.test(m) ? `Cloud v2 is not reachable at ${baseUrl}` : m;
 }

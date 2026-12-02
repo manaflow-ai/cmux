@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { CloudClient } from "@cloud-ts/client";
 import type { FromControl } from "@cloud-ts/protocol";
+import { accountAuth } from "./auth.ts";
 import { DEFAULT_URL, HARNESS_ID, optionsFromEnv } from "./config.ts";
 import { SessionStore } from "./state.ts";
 
@@ -95,7 +96,9 @@ function flags(argv: string[]): Record<string, string | true> {
 
 async function term(f: Record<string, string | true>) {
   const o = optionsFromEnv({ ...process.env, ...(typeof f.url === "string" ? { CMUX_CLOUD_V2_URL: f.url } : {}) });
-  const client = new CloudClient({ baseUrl: o.baseUrl, token: o.token });
+  const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team };
+  accountAuth(opts, o.tokenCommand);
+  const client = new CloudClient(opts);
   let machineId = typeof f.machine === "string" ? f.machine : undefined;
   let threadId = typeof f.thread === "string" ? f.thread : undefined;
   if (typeof f.session === "string") threadId = new SessionStore(o.statePath).get(f.session)?.threadId;
