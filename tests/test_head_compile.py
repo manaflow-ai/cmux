@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -238,17 +239,22 @@ controller: pool-overflow ci-step ended failure
 cmux-ci: step 9f2c41 failed on pool-step-overflow: pool-overflow ci-step ended failure
 """
 SPILL_LOG_RED = "".join(f"2026-12-02T21:12:58.{i:07d}Z {line}\n" for i, line in enumerate(RAN_RED.splitlines()[1:-2]))
-# A fake cmux-ci: `run` (the linux leg) and `compile-check` (the app leg) each print their FAKE_* file and exit with
-# its FAKE_*_CODE; `wait ID --full-log PATH` writes FAKE_LOG to PATH when FAKE_FULL is 1 (else exits 74, no whole
-# log), and `log ID` prints FAKE_LOG.
+# A fake cmux-ci, logging each call's first two words to FAKE_CALLS: `run` (the linux leg) and `compile-check` (the
+# app leg) each print their FAKE_* file and exit with its FAKE_*_CODE; `wait ID --full-log PATH` writes FAKE_LOG to
+# PATH when FAKE_FULL is 1 (else exits 74, no whole log), after hanging FAKE_WAIT_HANG seconds when set; `log ID`
+# prints FAKE_LOG only when no whole log came (FAKE_FULL 0), so a test with a whole log passes only through `wait`.
 FAKE_CLIENT = """#!/bin/bash
+echo "$1 $2" >> "$FAKE_CALLS"
 case "$1" in
   run) cat "$FAKE_RUN"; exit "$FAKE_RUN_CODE" ;;
   compile-check) cat "$FAKE_APP"; exit "$FAKE_APP_CODE" ;;
   wait) [[ "$2" == 9f2c41 && "$3" == --full-log ]] || exit 2
+        [[ -z "${FAKE_WAIT_HANG:-}" ]] || exec sleep "$FAKE_WAIT_HANG"
         [[ "$FAKE_FULL" == 1 ]] || exit 74
         cp "$FAKE_LOG" "$4"; exit 1 ;;
-  log) [[ "$2" == 9f2c41 ]] || exit 2; cat "$FAKE_LOG"; exit 0 ;;
+  log) [[ "$2" == 9f2c41 ]] || exit 2
+       if [[ "$FAKE_FULL" == 1 ]]; then echo "fake cmux-ci: log read although wait --full-log wrote the whole log"; exit 1; fi
+       cat "$FAKE_LOG"; exit 0 ;;
 esac
 exit 2
 """
@@ -280,9 +286,13 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         env = {**os.environ, "CMUX_CI_CLIENT": str(self.client), "FAKE_RUN": str(self.dir / "run.txt"),
                "FAKE_RUN_CODE": str(run[0]), "FAKE_APP": str(self.dir / "app.txt"), "FAKE_APP_CODE": str(app[0]),
                "FAKE_LOG": str(self.dir / "log.txt"), "FAKE_FULL": "1" if full else "0", "RUNNER_TEMP": str(self.dir),
-               "GITHUB_OUTPUT": str(self.dir / "github-output")}
+               "GITHUB_OUTPUT": str(self.dir / "github-output"), "FAKE_CALLS": str(self.dir / "calls.txt")}
         env.pop("HEAD_COMPILE", None)
         return env
+
+    def calls(self) -> list[str]:
+        path = self.dir / "calls.txt"
+        return path.read_text().splitlines() if path.exists() else []
 
     def head_compile(self, checks: str, env: dict[str, str]) -> subprocess.CompletedProcess:
         return subprocess.run(["bash", str(ROOT / "scripts/ci/head-compile.sh"), "f" * 40, "a" * 40, checks],
@@ -425,6 +435,7 @@ class HeadCompileReadsTheClient(unittest.TestCase):
 
     def test_a_spilled_steps_red_is_read_from_its_whole_log(self):
         done = self.head_compile("linux", self.env((1, SPILLED), log=SPILL_LOG_RED))
+        self.assertEqual([c for c in self.calls() if not c.startswith("run ")], ["wait 9f2c41"], done.stdout)
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertIn("ran on the overflow pool", done.stdout)
         self.assertIn("linux red", done.stdout)
@@ -479,10 +490,69 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         done = self.head_compile("linux", self.env((1, stale)))
         self.assertEqual(done.returncode, 1, done.stdout)
 
+    # Red only on positive evidence: a source error or cargo-locks' stale line. Whatever else failed under a RED (the
+    # network, the compiler wrapper, a crashed check, a fault no list names) is no verdict. Review of #73049 at
+    # db5cb3b8 (FIX): each of these read red, and head_compile.py would have blamed a merge for them.
+    def test_a_network_failure_under_a_red_is_no_verdict(self):
+        offline = KILLED_RED.replace("every Cargo.lock matches its manifests pass", "every Cargo.lock matches its manifests FAIL (exit 2)").replace(
+            "   Compiling cmux-tui-lib v0.1.0\nerror: could not compile `cmux-tui-lib` (lib)\n\nCaused by:\n"
+            "  process didn't exit successfully: `rustc --crate-name cmux_tui_lib` (signal: 9, SIGKILL: kill)\n",
+            "error: failed to download from `https://index.crates.io/se/rd/serde`\n\nCaused by:\n"
+            "  [28] Timeout was reached (Connection timed out after 30001 milliseconds)\n")
+        self.assertNotIn("SIGKILL", offline)
+        done = self.head_compile("linux", self.env((1, offline)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("linux red", done.stdout)
+
+    def test_a_compiler_wrapper_failure_under_a_red_is_no_verdict(self):
+        wrapper = KILLED_RED.replace(
+            "  process didn't exit successfully: `rustc --crate-name cmux_tui_lib` (signal: 9, SIGKILL: kill)\n",
+            "  process didn't exit successfully: `sccache rustc --crate-name cmux_tui_lib` (exit status: 2)\n"
+            "  --- stderr\n  sccache: error: Server startup failed: cache storage failed to read: Unexpected (temporary)\n")
+        self.assertNotIn("SIGKILL", wrapper)
+        done = self.head_compile("linux", self.env((1, wrapper)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+
+    def test_a_crashed_lock_check_beside_a_passing_cargo_check_is_no_verdict(self):
+        crashed = RAN_RED.replace("every Cargo.lock matches its manifests pass", "every Cargo.lock matches its manifests FAIL (exit 1)").replace(
+            "cargo check --workspace --all-targets --locked (cmux-tui) FAIL (exit 101)",
+            "cargo check --workspace --all-targets --locked (cmux-tui) pass").replace(
+            "crates/cmux-cloud-api/src/lib.rs:240:31: error[E0308]: mismatched types\n",
+            "Traceback (most recent call last):\nsubprocess.CalledProcessError: Command '['git', 'ls-files']' returned non-zero exit status 128.\n").replace(
+            "error: could not compile `cmux-cloud-api` (lib) due to 1 previous error\n", "")
+        done = self.head_compile("linux", self.env((1, crashed)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("linux red", done.stdout)
+
+    def test_a_coded_rustc_error_without_a_span_is_red(self):
+        # rustc prints some errors with no path (a crate-level error); its code is the evidence, as in the build legs'
+        # compile_error (RUSTC_ERROR outside RUNNER_CODES).
+        spanless = RAN_RED.replace("crates/cmux-cloud-api/src/lib.rs:240:31: error[E0308]: mismatched types",
+                                   "error[E0601]: `main` function not found in crate `cmux_cloud_api`")
+        done = self.head_compile("linux", self.env((1, spanless)))
+        self.assertEqual(done.returncode, 1, done.stdout)
+
+    def test_a_cancelled_spilled_step_is_not_waited_for(self):
+        # The controller stores no job log for a cancelled step (step_spill_full_log.go): `wait --full-log` would sit
+        # its whole 600 s for nothing. Only a spilled step that failed is read.
+        cancelled = SPILLED.replace("failed on pool-step-overflow", "cancelled on pool-step-overflow")
+        done = self.head_compile("linux", self.env((1, cancelled), log=SPILL_LOG_RED))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertEqual([c for c in self.calls() if not c.startswith("run ")], [], done.stdout)
+
+    def test_a_spill_log_that_never_comes_is_given_up_on_in_bounded_time(self):
+        # cmux-tui-compile-beside.sh runs this inside a 25-minute job: the spill reads are bounded
+        # (HEAD_COMPILE_SPILL_WAIT each), so a hung read is no verdict, not a job killed with no verdict at all.
+        env = {**self.env((1, SPILLED), log=SPILL_LOG_RED, full=False), "FAKE_WAIT_HANG": "50", "HEAD_COMPILE_SPILL_WAIT": "2"}
+        started = time.monotonic()
+        done = self.head_compile("linux", env)
+        self.assertLess(time.monotonic() - started, 30, done.stdout)
+        self.assertEqual(done.returncode, 1, done.stdout)  # the bounded wait gave up, then `cmux-ci log` read the RED
+
     def test_the_lines_read_here_are_the_ones_head_check_prints(self):
-        # The contract: head-check ends in finish, whose RED line is the one head-compile.sh reads; its two steps keep
-        # the names the summary rows are read by; cargo-locks prints the stale line read here; the runner fault codes
-        # are the build legs' own.
+        # The contract: head-check ends in finish, whose RED line is the one head-compile.sh reads; it runs cargo-locks
+        # (whose stale line is read here) and cargo check (whose short-format errors are); the runner fault codes are
+        # the build legs' own.
         script = (ROOT / "scripts/ci/feat-parity-check.sh").read_text()
         reader = (ROOT / "scripts/ci/head-compile.sh").read_text()
         self.assertIn('echo "feat-parity-check: RED (first red step exit $first_rc)"', script)
@@ -495,9 +565,9 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         self.assertIn('step "every Cargo.lock matches its manifests"', head_check)
         self.assertIn('step "cargo check --workspace --all-targets --locked (cmux-tui)"', head_check)
         self.assertIn("/^feat-parity-check: RED /", reader)
-        self.assertIn("/^every Cargo\\.lock matches its manifests +FAIL \\(exit 2\\)/", reader)
-        self.assertIn("/^cargo check --workspace --all-targets --locked \\(cmux-tui\\) +FAIL /", reader)
-        self.assertIn("Cargo.lock: does not match its manifests", (ROOT / "scripts/cmux-next/cargo-locks.py").read_text())
+        self.assertIn("/^stale: ([^ ]*\\/)?Cargo\\.lock: does not match its manifests/", reader)
+        self.assertIn("""print(f"stale: {root + '/' if root else ''}Cargo.lock: does not match its manifests ({why})")""",
+                      (ROOT / "scripts/cmux-next/cargo-locks.py").read_text())
         retry = (ROOT / "scripts/ci/cmux_tui_linux_retry_plan.py").read_text()
         codes = re.search(r'RUNNER_CODES = frozenset\(\{([^}]*)\}\)', retry).group(1)
         self.assertEqual(sorted(re.findall(r'"(\d{4})"', codes)), ["0460", "0461", "0462", "0463", "0464", "0514", "0519",
