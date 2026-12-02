@@ -405,25 +405,115 @@ const machine: Record<string, Cmd> = {
     },
   },
   ssh: {
-    spec: { ...MACHINE, print: "b" },
+    spec: { ...MACHINE, print: "b", ttl: "s" },
     async run(c) {
-      const r = await c.ops.machineSsh({ machine: machineSel(c) });
-      if (c.json || c.flags.print) return r;
-      const args = ["ssh", "-p", String(r.port)];
-      let identity = r.identity_file;
-      if (!identity && r.private_key) {
-        const { configDir } = await import("./config.ts");
-        const { mkdirSync, writeFileSync } = await import("node:fs");
-        mkdirSync(`${configDir()}/keys`, { recursive: true, mode: 0o700 });
-        identity = `${configDir()}/keys/${r.machine_id}`;
-        writeFileSync(identity, r.private_key, { mode: 0o600 });
-      }
-      if (identity) args.push("-i", identity, "-o", "IdentitiesOnly=yes");
-      if (r.proxy_command) args.push("-o", `ProxyCommand=${r.proxy_command}`);
-      args.push(`${r.user}@${r.host}`, ...(c.rest ?? []));
-      return Bun.spawn(args, { stdin: "inherit", stdout: "inherit", stderr: "inherit" }).exited;
+      const m = await c.ops.machine(machineSel(c));
+      if (m.state === "paused") await c.ops.machineResume({ machine: m.id });
+      const r = await c.ops.machineSsh({ machine: m.id, ttl_s: c.flags.ttl ? seconds(String(c.flags.ttl), "--ttl") : undefined });
+      const { writeSshConfig } = await import("./ssh.ts");
+      const config = writeSshConfig(r, c.cfg, str(c.flags["token-file"]));
+      // The key stays in the config folder; the answer only says how to use it.
+      const out = { machine_id: r.machine_id, host: r.host, user: r.user, expires_at: r.expires_at, config, command: `ssh -F ${config} ${r.host}`, via: r.via };
+      if (c.json || c.flags.print) return out;
+      return Bun.spawn(["ssh", "-F", config, r.host, ...(c.rest ?? [])], { stdin: "inherit", stdout: "inherit", stderr: "inherit" }).exited;
     },
-    text: (r) => `ssh -p ${r.port} ${r.user}@${r.host}`,
+    text: (r) => String(r.command),
+  },
+  // What ssh runs as its ProxyCommand: stdin/stdout to the machine's sshd, or to a port on it.
+  "ssh-proxy": {
+    spec: MACHINE,
+    async run(c) {
+      const id = machineSel(c);
+      if (!id) throw usage("usage: cloud-ts machine ssh-proxy MACHINE_ID [PORT]");
+      const { sshProxy } = await import("./ssh.ts");
+      return sshProxy({ baseUrl: c.cfg.url, token: c.cfg.token, machineId: id, port: c.pos[1] ? integer(c.pos[1], "the port") : undefined });
+    },
+  },
+  forward: {
+    spec: MACHINE,
+    async run(c) {
+      // `forward [NAME] LOCAL:REMOTE`; LOCAL 0 picks a free port.
+      const spec = c.pos.at(-1) ?? "";
+      const m = /^(\d+):(\d+)$/.exec(spec);
+      if (!m) throw usage("usage: cloud-ts machine forward [NAME|ID] LOCAL_PORT:REMOTE_PORT");
+      const machine = await c.ops.machine(str(c.flags.machine) ?? (c.pos.length > 1 ? c.pos[0] : undefined));
+      if (machine.state === "paused") await c.ops.machineResume({ machine: machine.id });
+      const { forward } = await import("./ssh.ts");
+      return forward({
+        baseUrl: c.cfg.url,
+        token: c.cfg.token,
+        machineId: machine.id,
+        local: Number(m[1]),
+        remote: Number(m[2]),
+        onListening: (port) => void process.stdout.write(c.json ? `${JSON.stringify({ machine_id: machine.id, local_port: port, remote_port: Number(m[2]) })}\n` : `127.0.0.1:${port} -> ${machine.name}:${m[2]}\n`),
+      });
+    },
+  },
+  files: {
+    spec: { ...MACHINE, recursive: "b", r: "=recursive", overwrite: "b", append: "b", base64: "b", "max-bytes": "s", out: "s", o: "=out", from: "s" },
+    async run(c) {
+      const [sub, a, b] = c.pos;
+      const machine = str(c.flags.machine) ?? str(c.flags.target);
+      const need = (v: string | undefined, u: string) => {
+        if (v === undefined) throw usage(`usage: cloud-ts machine files ${u} --machine NAME`);
+        return v;
+      };
+      switch (sub) {
+        case "ls":
+        case "list":
+          return c.ops.fileList({ machine, path: a ?? "" });
+        case "stat":
+          return c.ops.fileStat({ machine, path: need(a, "stat PATH") });
+        case "cat":
+        case "read": {
+          const path = need(a, "cat PATH");
+          if (c.json) return c.ops.fileRead({ machine, path, encoding: c.flags.base64 ? "base64" : "utf8", max_bytes: c.flags["max-bytes"] ? integer(String(c.flags["max-bytes"]), "--max-bytes") : undefined });
+          process.stdout.write(await c.ops.fileBytes({ machine, path }));
+          return EXIT.ok;
+        }
+        case "get":
+        case "download": {
+          const path = need(a, "get PATH [LOCAL_PATH]");
+          const dest = str(c.flags.out) ?? b ?? path.split("/").pop()!;
+          const bytes = await c.ops.fileBytes({ machine, path });
+          await Bun.write(dest, bytes);
+          return { path, saved_to: dest, size: bytes.length };
+        }
+        case "put":
+        case "write":
+        case "upload": {
+          // `put REMOTE_PATH` reads stdin; `put LOCAL_PATH REMOTE_PATH` (or --from LOCAL) sends a file.
+          const local = str(c.flags.from) ?? (b !== undefined ? a : undefined);
+          const path = need(b ?? a, "put [LOCAL_PATH] REMOTE_PATH");
+          const content = local !== undefined ? new Uint8Array(await Bun.file(local).arrayBuffer()) : new Uint8Array(await Bun.stdin.bytes());
+          return c.ops.fileWrite({ machine, path, content, append: !!c.flags.append });
+        }
+        case "mkdir":
+          return c.ops.fileMkdir({ machine, path: need(a, "mkdir PATH") });
+        case "rm":
+        case "delete":
+          return c.ops.fileDelete({ machine, path: need(a, "rm PATH [--recursive]"), recursive: !!c.flags.recursive });
+        case "mv":
+        case "rename":
+          return c.ops.fileRename({ machine, from: need(a, "mv FROM TO"), to: need(b, "mv FROM TO"), overwrite: !!c.flags.overwrite });
+      }
+      throw usage("usage: cloud-ts machine files ls [PATH] | stat PATH | cat PATH | get PATH [LOCAL] | put [LOCAL] PATH | mkdir PATH | rm PATH | mv FROM TO  [--machine NAME]");
+    },
+    text(r) {
+      if (Array.isArray(r.entries)) return table(r.entries as Result[], ["type", "size", "name"]);
+      return lines(r);
+    },
+  },
+  term: {
+    spec: MACHINE,
+    async run(c) {
+      const [sub, id] = c.pos;
+      const machine = str(c.flags.machine) ?? str(c.flags.target);
+      if (sub === undefined || sub === "ls" || sub === "list") return c.ops.terminalList({ machine });
+      if (sub === "kill" && id) return c.ops.terminalKill({ machine, terminal: id });
+      throw usage("usage: cloud-ts machine term ls | kill TERMINAL_ID  [--machine NAME]");
+    },
+    text: (r) => (Array.isArray(r.terminals) ? table(r.terminals as Result[], ["terminal_id", "command", "cwd", "viewers", "exited"]) : lines(r)),
   },
   resize: {
     spec: { ...MACHINE, size: "s" },
@@ -508,6 +598,104 @@ const MACHINE_ALIAS: Record<string, string> = {
 const whoLine = (r: Result) => `${r.email ?? r.user_id} (team ${r.team_name ?? r.team_id}, ${r.role}) on ${r.server}`;
 
 const top: Record<string, Cmd> = {
+  usage: {
+    spec: { thread: "s", machine: "s", by: "s", since: "s", rows: "b" },
+    run: (c) =>
+      c.ops.modelUsage({
+        thread: str(c.flags.thread),
+        machine: str(c.flags.machine),
+        group_by: str(c.flags.by),
+        since_ms: c.flags.since ? Date.now() - seconds(String(c.flags.since), "--since") * 1000 : undefined,
+        rows: !!c.flags.rows,
+      }),
+    text: (r) =>
+      [`requests: ${r.requests}  input: ${r.input_tokens}  output: ${r.output_tokens}  cache read: ${r.cache_read_tokens}  cache write: ${r.cache_write_tokens}`, table(r.groups as Result[], ["key", "requests", "input_tokens", "output_tokens"])]
+        .filter(Boolean)
+        .join("\n"),
+  },
+  host: {
+    spec: { thread: "s", id: "s", name: "s" },
+    async run(c) {
+      const [sub] = c.pos;
+      if (sub === undefined || sub === "ls" || sub === "list") return c.ops.hostList();
+      if (sub === "calls") return c.ops.hostCalls({ thread: str(c.flags.thread) });
+      if (sub === "serve") {
+        // This computer as a host, with the one operation that is safe for any caller: a
+        // notification, shown here as a line on stdout. Runs until killed.
+        const { serveHost } = await import("../../../packages/client/src/host.ts");
+        const say = (o: Result) => void process.stdout.write(c.json ? `${JSON.stringify(o)}\n` : `${Object.values(o).join("  ")}\n`);
+        const h = serveHost(new CloudClient({ baseUrl: c.cfg.url, token: c.cfg.token }), {
+          hostId: str(c.flags.id),
+          name: str(c.flags.name),
+          operations: {
+            "notification.create": {
+              description: "Show a notification on the person's computer",
+              params: ["title", "body"],
+              handler: (p, call) => {
+                say({ event: "notification", thread_id: call.threadId, title: String(p.title ?? ""), body: String(p.body ?? "") });
+                return { shown: true };
+              },
+            },
+          },
+          onCall: (e) => e.status !== "ok" && say({ event: "refused", operation: e.call.operation, code: e.status }),
+        });
+        await h.ready;
+        say({ event: "serving", host_id: h.hostId, operations: "notification.create" });
+        await new Promise<void>((res) => {
+          for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => res());
+        });
+        h.stop();
+        return EXIT.ok;
+      }
+      throw usage("usage: cloud-ts host ls | calls [--thread THREAD] | serve [--id ID] [--name NAME]");
+    },
+    text(r) {
+      if (Array.isArray(r.hosts)) return table(r.hosts as Result[], ["host_id", "name", "operations"]);
+      if (Array.isArray(r.calls)) return table(r.calls as Result[], ["call_id", "thread_id", "operation", "status", "ms"]);
+      return lines(r);
+    },
+  },
+  move: {
+    spec: { cwd: "s", agent: "s", session: "s", home: "s", "host-id": "s", title: "s", prompt: "s", size: "s", machine: "s", model: "s", checkpoint: "b", force: "b", interrupt: "b" },
+    async run(c) {
+      const [sub, id] = c.pos;
+      const f = c.flags;
+      if (sub === undefined || sub === "ls" || sub === "list") return c.ops.moveList();
+      const mv = await import("../../../packages/client/src/move.ts");
+      const { moveView } = await import("../../../packages/client/src/ops.ts");
+      const client = new CloudClient({ baseUrl: c.cfg.url, token: c.cfg.token });
+      try {
+        if (sub === "to-cloud" || sub === "up") {
+          // A local harness session (stop it first), or a chat that has been in Cloud before.
+          const agent = str(f.agent);
+          const session = str(f.session);
+          if (!id && !(agent && session)) throw usage("usage: cloud-ts move to-cloud (CHAT | --agent claude|codex --session SESSION_ID [--cwd DIR]) [--prompt TEXT] [--size SIZE] [--checkpoint]");
+          const target = id ?? { cwd: str(f.cwd) ?? process.cwd(), agent: agent as "claude", agentSessionId: session!, title: str(f.title), home: str(f.home), hostId: str(f["host-id"]) };
+          const r = await mv.moveToCloud(client, target, {
+            activate: !f.checkpoint,
+            size: str(f.size) as undefined,
+            machineId: str(f.machine),
+            model: str(f.model),
+            prompt: str(f.prompt),
+            home: str(f.home),
+            hostId: str(f["host-id"]),
+          });
+          if (r.thread) setLastChat(c.cfg.url, r.thread.id);
+          return { ...moveView(r.chat), machine_id: r.thread?.machineId ?? null, skipped: r.skipped, bundle_bytes: r.bundleBytes };
+        }
+        if (sub === "back" || sub === "down") {
+          if (!id) throw usage("usage: cloud-ts move back CHAT|THREAD [--cwd DIR] [--force] [--interrupt]");
+          const r = await mv.bringBack(client, id === "last" ? threadSel(c, undefined) : id, { cwd: str(f.cwd), home: str(f.home), force: !!f.force, interrupt: !!f.interrupt });
+          return { ...moveView(r.chat), cwd: r.cwd, backup_ref: r.backupRef, transcript: r.transcript };
+        }
+      } catch (e) {
+        if (e instanceof mv.MoveError) throw new OpError(`move.${e.code}`, e.message, EXIT.failed);
+        throw e;
+      }
+      throw usage("usage: cloud-ts move ls | to-cloud … | back CHAT|THREAD");
+    },
+    text: (r) => (Array.isArray(r.chats) ? table(r.chats as Result[], ["chat_id", "place", "agent", "thread_id", "local_cwd"]) : lines(r)),
+  },
   whoami: {
     run: async (c) => ({ ...(await c.ops.whoami()), token: c.cfg.tokenSource }),
     text: (r) => (r.signed_in ? whoLine(r) : `not signed in to ${r.server}`),

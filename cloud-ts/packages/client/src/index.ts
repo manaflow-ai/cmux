@@ -37,6 +37,16 @@ export class CloudClient {
     return (j ?? {}) as T;
   }
 
+  /** A route whose request or answer body is bytes, not JSON (file contents). Throws on a non-2xx answer. */
+  async raw(method: string, path: string, body?: Uint8Array | string): Promise<Response> {
+    const h: Record<string, string> = {};
+    if (this.o.token) h.authorization = `Bearer ${this.o.token}`;
+    const r = await (this.o.fetch ?? fetch)(`${this.o.baseUrl}${path}`, { method, headers: h, body: body as BodyInit | undefined });
+    if (r.ok) return r;
+    const j = (await r.json().catch(() => null)) as { error?: string } | null;
+    throw new CloudError(r.status, j?.error ?? r.statusText, (r.status === 404 || r.status === 405) && j === null);
+  }
+
   machines() {
     return this.call<{ machines: MachineInfo[] }>("GET", "/v1/machines").then((r) => r.machines);
   }

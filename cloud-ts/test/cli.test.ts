@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { MCP_TOOLS } from "../packages/client/src/mcp.ts";
+import { FEATURES } from "../server/control/src/features/index.ts";
 import { start } from "../server/control/src/main.ts";
 
 // The CLI as a subprocess, and the MCP server over stdio and HTTP, against a real control
@@ -128,13 +129,46 @@ test("machine verbs: new, ls, exec, pause, resume, snapshot, rm, and exit codes"
   expect(gone.json()).toMatchObject({ ok: false, error: { code: "machine.not_found" } });
 });
 
-test("a verb whose route no merged area has says so and exits 6", async () => {
-  const m = (await cli(["machine", "new", "--name", "later", "--json"])).json<{ machine_id: string }>();
-  // SSH belongs to the terminals area, which this server does not have yet.
-  const r = await cli(["machine", "ssh", "later", "--json"]);
-  expect(r.code).toBe(6);
-  expect(r.json<{ error: { code: string } }>().error.code).toBe("server.unavailable");
-  expect(r.stderr).toContain("not available on this server");
+test("a verb whose feature the server lacks says so and exits 6", async () => {
+  // A control plane built without the SSH feature: the route does not exist there at all.
+  const bare = await start({ port: 0, dataDir: `${data}-c`, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: FEATURES.filter((f) => f.name !== "net") });
+  try {
+    const m = (await cli(["machine", "new", "--name", "later", "--json"], { url: bare.url })).json<{ machine_id: string }>();
+    const r = await cli(["machine", "ssh", "later", "--json"], { url: bare.url });
+    expect(r.code).toBe(6);
+    expect(r.json<{ error: { code: string } }>().error.code).toBe("server.unavailable");
+    expect(r.stderr).toContain("not available on this server");
+    await cli(["machine", "rm", m.machine_id, "--yes"], { url: bare.url });
+  } finally {
+    bare.stop();
+    rmSync(`${data}-c`, { recursive: true, force: true });
+  }
+});
+
+test("files, terminals and ssh reach the machine through the stream features", async () => {
+  const m = (await cli(["machine", "new", "--name", "box", "--json"])).json<{ machine_id: string }>();
+  const ok = async (args: string[], stdin?: string) => {
+    const r = await cli([...args, "--json"], { stdin });
+    expect([args.join(" "), r.code, r.stderr]).toEqual([args.join(" "), 0, ""]);
+    return r.json<Record<string, any>>();
+  };
+  expect(await ok(["machine", "files", "put", "notes/a.txt", "--machine", "box"], "hello file\n")).toMatchObject({ size: 11 });
+  expect((await ok(["machine", "files", "ls", "notes", "--machine", "box"])).entries).toMatchObject([{ name: "a.txt", type: "file", size: 11 }]);
+  expect(await ok(["machine", "files", "cat", "notes/a.txt", "--machine", "box"])).toMatchObject({ content: "hello file\n", truncated: false });
+  expect((await cli(["machine", "files", "cat", "notes/a.txt", "--machine", "box"])).stdout).toBe("hello file\n");
+  await ok(["machine", "files", "mv", "notes/a.txt", "notes/b.txt", "--machine", "box"]);
+  expect(await ok(["machine", "files", "stat", "notes/b.txt", "--machine", "box"])).toMatchObject({ name: "b.txt", size: 11 });
+  await ok(["machine", "files", "rm", "notes", "--recursive", "--machine", "box"]);
+  expect((await cli(["machine", "files", "stat", "notes/b.txt", "--machine", "box", "--json"])).code).toBe(5);
+
+  expect((await ok(["machine", "term", "ls", "--machine", "box"])).terminals).toEqual([]);
+
+  const ssh = await ok(["machine", "ssh", "box", "--print"]);
+  expect(ssh.command).toBe(`ssh -F ${ssh.config} ${ssh.host}`);
+  const conf = readFileSync(ssh.config, "utf8");
+  expect(conf).toContain(`machine ssh-proxy ${m.machine_id}`);
+  expect(conf).not.toContain("sekret");
+  expect(ssh.private_key).toBeUndefined();
   await cli(["machine", "rm", m.machine_id, "--yes"]);
 });
 

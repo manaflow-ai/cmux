@@ -30,7 +30,15 @@ MACHINES (cloud-ts machine --help; \`vm\` is the same)
   machine ssh [NAME] [-- ARGS...]       ssh to the machine
   machine resize | rename | keep | keep-warm | ttl | fork | restore | spares
   machine snapshot [NAME] | snapshot ls | snapshot restore ID | snapshot rm ID
+  machine files ls | cat | get | put | mkdir | rm | mv     Files on a machine
+  machine term ls | kill                Terminals open on a machine
+  machine forward [NAME] LOCAL:REMOTE   A local port tunnelled to a port on the machine
   limits        The team's machine caps and what is used
+  usage         Model requests and tokens used through the model route
+
+THIS COMPUTER AND CLOUD
+  move ls | to-cloud | back             Move a local agent session to Cloud, bring it back
+  host ls | calls | serve               Let Cloud chats call an allowed operation here
 
 REPOS AND ENVIRONMENTS (cloud-ts env --help)
   start-chat --repo OWNER/NAME[@REF]|URL    Clone on the machine and start there
@@ -125,7 +133,15 @@ const MACHINE = `usage: cloud-ts machine ls [--all] [--json]
        cloud-ts machine rm [NAME|ID] [--yes] [--json]
        cloud-ts machine exec [NAME|ID] [--cwd DIR] -- COMMAND...
        cloud-ts machine shell [NAME|ID]
-       cloud-ts machine ssh [NAME|ID] [--print] [-- SSH_ARGS...]
+       cloud-ts machine ssh [NAME|ID] [--print] [--ttl DURATION] [-- SSH_ARGS...]
+       cloud-ts machine forward [NAME|ID] LOCAL_PORT:REMOTE_PORT
+       cloud-ts machine files ls [PATH] | stat PATH | cat PATH | get PATH [LOCAL] | put [LOCAL] PATH
+                              | mkdir PATH | rm PATH [--recursive] | mv FROM TO   [--machine NAME]
+       cloud-ts machine term ls | kill TERMINAL_ID [--machine NAME]
+       cloud-ts usage [--thread THREAD] [--machine NAME] [--by thread|user|model|day|machine] [--since DURATION]
+       cloud-ts move ls | to-cloud --agent claude|codex --session ID [--cwd DIR] [--prompt TEXT] [--checkpoint]
+                     | back CHAT|THREAD [--cwd DIR] [--force] [--interrupt]
+       cloud-ts host ls | calls [--thread THREAD] | serve [--id ID] [--name NAME]
        cloud-ts machine resize [NAME|ID] --size SIZE
        cloud-ts machine rename [NAME|ID] NEW_NAME
        cloud-ts machine keep [NAME|ID] [--for DURATION] [--off]
@@ -149,7 +165,15 @@ one. start is resume and stop is pause: a paused machine keeps its memory and di
               exit_code, stdout, stderr and exits 0
   shell       An interactive terminal: raw mode, resizes follow the window, Enter ~ . detaches.
               With piped stdin the bytes go to the shell and end-of-input closes it
-  ssh         Runs ssh with the machine's address and key; --print (or --json) only shows them
+  ssh         Gets a short-lived key and runs ssh through the control plane (the machine has no
+              inbound port); --print (or --json) writes the ssh config and shows the command,
+              which also works for scp and rsync: scp -F CONFIG file m:
+  forward     Listens on 127.0.0.1:LOCAL_PORT until interrupted; LOCAL_PORT 0 picks a free port
+  files       Paths are absolute or relative to the machine's home; put reads stdin without LOCAL
+  move        to-cloud copies the folder's git state and the harness transcript to a machine and
+              resumes the session there (stop the local harness first); back brings both home
+  host serve  Registers this computer as your host with one operation, notification.create,
+              which prints the notification here
   keep        Never idle-paused and never deleted automatically; --for ends the keep after that
               long, --off ends it now (\`pin\` too)
   ttl         Delete the machine by itself after this long; off clears it

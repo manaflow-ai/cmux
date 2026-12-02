@@ -12,6 +12,11 @@ import type {
   ThreadInfo,
   ToControl,
 } from "@cloud-ts/protocol";
+import type { FsEntry, FsListed } from "@cloud-ts/protocol/ext/fs";
+import type { ModelUsageResponse } from "@cloud-ts/protocol/ext/model-route";
+import type { MoveChat } from "@cloud-ts/protocol/ext/move";
+import type { SshAccess } from "@cloud-ts/protocol/ext/net";
+import type { TermInfo } from "@cloud-ts/protocol/ext/term";
 import type { ApiToken, DevicePollResponse, DeviceStartResponse, Me, Member, Invite, TeamWithRole } from "@cloud-ts/protocol/ext/auth";
 import type { EnvironmentBuild, EnvironmentBuildResponse, EnvironmentInfo } from "@cloud-ts/protocol/ext/env";
 import type { GithubConnectResponse, GithubReposResponse, GithubStatus, GithubThreadStatus } from "@cloud-ts/protocol/ext/github";
@@ -247,6 +252,21 @@ class Turn {
 const settled = (s: TurnState) => s === "ended" || s === "failed" || s === "permission_waiting" || s === "ready";
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const round = (n: number) => Math.round(n * 10) / 10;
+
+const fileView = (e: FsEntry) => ({ name: e.name, path: e.path, type: e.type, size: e.size, mtime: e.mtime, mode: e.mode, ...(e.target ? { target: e.target } : {}) });
+
+export const moveView = (c: MoveChat) => ({
+  chat_id: c.id,
+  place: c.place,
+  thread_id: c.threadId,
+  agent: c.agent,
+  agent_session_id: c.agentSessionId,
+  title: c.title,
+  local_cwd: c.localCwd,
+  host_id: c.hostId,
+  has_checkpoint: c.hasCheckpoint,
+  policy: c.policy,
+});
 
 export class Ops {
   constructor(
@@ -709,14 +729,168 @@ export class Ops {
     };
   }
 
-  /** What `ssh` needs to reach the machine (terminals/SSH workstream). */
-  async machineSsh(a: { machine?: string }) {
+  /**
+   * A login to the machine's sshd that expires by itself. The machine has no inbound port:
+   * ssh reaches it through a tunnel on the live socket (`cloud-ts machine ssh` sets that up).
+   */
+  async machineSsh(a: { machine?: string; ttl_s?: number; public_key?: string }) {
     const m = await this.machine(a.machine);
-    const r = await this.area<{ host: string; port?: number; user?: string; identityFile?: string; privateKey?: string; proxyCommand?: string }>(
-      `POST /v1/machines/${m.id}/ssh`,
-      {},
+    const r = await this.area<SshAccess>(`POST /v1/machines/${m.id}/ssh`, { ttlSec: a.ttl_s, publicKey: a.public_key });
+    return {
+      machine_id: m.id,
+      host: r.host,
+      user: r.user,
+      port: r.port,
+      mode: r.mode,
+      expires_at: r.expiresAt,
+      public_key: r.publicKey,
+      private_key: r.privateKey,
+      known_hosts: r.knownHosts,
+      via: "tunnel" as const,
+    };
+  }
+
+  // ---------- files and terminals on a machine ----------
+
+  private async filesRoute(machine: string | undefined, op: string, path?: string) {
+    const m = await this.machine(machine);
+    return { m, route: `/v1/machines/${m.id}/files/${op}${path === undefined ? "" : `?path=${encodeURIComponent(path)}`}` };
+  }
+
+  async fileList(a: { machine?: string; path?: string }) {
+    const { m, route } = await this.filesRoute(a.machine, "list", a.path ?? "");
+    const r = await this.area<FsListed>(`GET ${route}`);
+    return { machine_id: m.id, path: r.path, entries: r.entries.map(fileView), truncated: r.truncated };
+  }
+
+  async fileStat(a: { machine?: string; path: string }) {
+    const { m, route } = await this.filesRoute(a.machine, "stat", a.path);
+    return { machine_id: m.id, ...fileView(await this.area<FsEntry>(`GET ${route}`)) };
+  }
+
+  /** A file's bytes (for a CLI that writes them out). */
+  async fileBytes(a: { machine?: string; path: string }): Promise<Uint8Array> {
+    const { route } = await this.filesRoute(a.machine, "content", a.path);
+    try {
+      return new Uint8Array(await (await this.client.raw("GET", route)).arrayBuffer());
+    } catch (e) {
+      throw toOpError(e, `GET ${route.replace(/\?.*$/, "")}`, true);
+    }
+  }
+
+  /** A file's contents as text (or base64), at most `max_bytes` of it (default 256 KiB). */
+  async fileRead(a: { machine?: string; path: string; encoding?: string; max_bytes?: number; offset?: number }) {
+    const max = Math.max(1, Math.min(a.max_bytes ?? 256 * 1024, 8 * 1024 * 1024));
+    const { m, route } = await this.filesRoute(a.machine, "content", a.path);
+    let r: Response;
+    try {
+      r = await this.client.raw("GET", `${route}&offset=${a.offset ?? 0}&length=${max}`);
+    } catch (e) {
+      throw toOpError(e, `GET ${route.replace(/\?.*$/, "")}`, true);
+    }
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    const size = Number(r.headers.get("x-file-size") ?? bytes.length);
+    const base64 = a.encoding === "base64";
+    return {
+      machine_id: m.id,
+      path: a.path,
+      size,
+      encoding: base64 ? "base64" : "utf8",
+      content: base64 ? Buffer.from(bytes).toString("base64") : new TextDecoder().decode(bytes),
+      truncated: (a.offset ?? 0) + bytes.length < size,
+    };
+  }
+
+  async fileWrite(a: { machine?: string; path: string; content: string | Uint8Array; encoding?: string; append?: boolean; mkdirs?: boolean }) {
+    const { m, route } = await this.filesRoute(a.machine, "content", a.path);
+    const body = typeof a.content === "string" && a.encoding === "base64" ? new Uint8Array(Buffer.from(a.content, "base64")) : a.content;
+    try {
+      const r = (await (await this.client.raw("PUT", `${route}${a.append ? "&append=1" : ""}${a.mkdirs === false ? "" : "&mkdirs=1"}`, body)).json()) as { path: string; size: number };
+      return { machine_id: m.id, path: r.path, size: r.size };
+    } catch (e) {
+      throw toOpError(e, `PUT ${route.replace(/\?.*$/, "")}`, true);
+    }
+  }
+
+  async fileMkdir(a: { machine?: string; path: string }) {
+    const { m, route } = await this.filesRoute(a.machine, "mkdir");
+    return { machine_id: m.id, ...fileView(await this.area<FsEntry>(`POST ${route}`, { path: a.path })) };
+  }
+
+  async fileDelete(a: { machine?: string; path: string; recursive?: boolean }) {
+    const { m, route } = await this.filesRoute(a.machine, "delete");
+    await this.area(`POST ${route}`, { path: a.path, recursive: !!a.recursive });
+    return { machine_id: m.id, path: a.path, deleted: true };
+  }
+
+  async fileRename(a: { machine?: string; from: string; to: string; overwrite?: boolean }) {
+    const { m, route } = await this.filesRoute(a.machine, "rename");
+    await this.area(`POST ${route}`, { from: a.from, to: a.to, overwrite: !!a.overwrite });
+    return { machine_id: m.id, from: a.from, to: a.to };
+  }
+
+  /** The terminals open on a machine (they outlive their viewers). */
+  async terminalList(a: { machine?: string }) {
+    const m = await this.machine(a.machine);
+    const r = await this.area<{ terms: TermInfo[] }>(`GET /v1/machines/${m.id}/terminals`);
+    return {
+      machine_id: m.id,
+      terminals: r.terms.map((t) => ({ terminal_id: t.termId, command: t.cmd.join(" "), cwd: t.cwd, cols: t.cols, rows: t.rows, viewers: t.viewers, exited: t.exited, exit_code: t.code, created_at: t.createdAt })),
+    };
+  }
+
+  async terminalKill(a: { machine?: string; terminal: string }) {
+    const m = await this.machine(a.machine);
+    await this.area(`DELETE /v1/machines/${m.id}/terminals/${encodeURIComponent(a.terminal)}`);
+    return { machine_id: m.id, terminal_id: a.terminal, killed: true };
+  }
+
+  // ---------- model usage, hosts, moved chats ----------
+
+  /** What the machines' model calls used, through the control plane's model route. */
+  async modelUsage(a: { thread?: string; machine?: string; group_by?: string; since_ms?: number; rows?: boolean }) {
+    const q = new URLSearchParams();
+    if (a.thread) q.set("threadId", (await this.thread(a.thread)).id);
+    if (a.machine) q.set("machineId", (await this.machine(a.machine)).id);
+    if (a.group_by) q.set("groupBy", a.group_by);
+    if (a.since_ms !== undefined) q.set("since", String(a.since_ms));
+    if (a.rows) q.set("rows", "1");
+    const r = await this.area<ModelUsageResponse>(`GET /v1/model-route/usage${q.size ? `?${q}` : ""}`);
+    const totals = (t: ModelUsageResponse["totals"]) => ({
+      requests: t.requests,
+      input_tokens: t.inputTokens,
+      output_tokens: t.outputTokens,
+      cache_read_tokens: t.cacheReadTokens,
+      cache_write_tokens: t.cacheWriteTokens,
+    });
+    return {
+      ...totals(r.totals),
+      group_by: a.group_by ?? "thread",
+      groups: r.groups.map((g) => ({ key: g.key, ...totals(g) })),
+      ...(r.rows
+        ? { rows: r.rows.map((x) => ({ ts: x.ts, thread_id: x.threadId, machine_id: x.machineId, family: x.family, api: x.api, model: x.model, credential: x.credential, status: x.status, outcome: x.outcome, input_tokens: x.inputTokens, output_tokens: x.outputTokens })) }
+        : {}),
+    };
+  }
+
+  /** Your computers that are connected and serve host calls, and what each allows. */
+  async hostList() {
+    const r = await this.area<{ hosts: { hostId: string; name?: string; operations: { name: string }[]; since: number }[] }>("GET /v1/host/hosts");
+    return { hosts: r.hosts.map((h) => ({ host_id: h.hostId, name: h.name ?? null, operations: h.operations.map((o) => o.name), since: h.since })) };
+  }
+
+  async hostCalls(a: { thread?: string }) {
+    const t = a.thread ? (await this.thread(a.thread)).id : undefined;
+    const r = await this.area<{ calls: { id: string; threadId: string; machineId: string; hostId: string | null; operation: string; status: string; ms: number; ts: number }[] }>(
+      `GET /v1/host/calls${t ? `?thread=${t}` : ""}`,
     );
-    return { machine_id: m.id, host: r.host, port: r.port ?? 22, user: r.user ?? "cmux", identity_file: r.identityFile, private_key: r.privateKey, proxy_command: r.proxyCommand };
+    return { calls: r.calls.map((c) => ({ call_id: c.id, thread_id: c.threadId, machine_id: c.machineId, host_id: c.hostId, operation: c.operation, status: c.status, ms: c.ms, ts: c.ts })) };
+  }
+
+  /** Chats that moved between this computer and Cloud, and where each is now. */
+  async moveList() {
+    const r = await this.area<{ chats: MoveChat[] }>("GET /v1/move/chats");
+    return { chats: r.chats.map(moveView) };
   }
 
   // ---------- environments ----------

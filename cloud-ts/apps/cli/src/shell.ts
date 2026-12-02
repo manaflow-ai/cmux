@@ -1,34 +1,51 @@
-import type { FromControl, ToControl } from "@cloud-ts/protocol";
 import { EXIT, OpError } from "../../../packages/client/src/ops.ts";
+import { StreamClient, TermSession } from "../../../packages/client/src/streams.ts";
 
-// `cloud-ts machine shell`: an interactive terminal on a machine over the live socket. At a
-// terminal: raw mode, window resizes follow, and Enter ~ . detaches (as in ssh). With piped
-// stdin the bytes are passed through and end-of-input closes the shell.
+// `cloud-ts machine shell`: an interactive terminal on a machine. It is a viewer of a terminal
+// of the terminals feature: bytes travel as binary frames on the live socket, with no JSON or
+// base64 on the way. At a terminal: raw mode, window resizes follow, and Enter ~ . ends it (as
+// in ssh). With piped stdin the bytes are passed through and end-of-input closes the shell.
+
+/** The live socket, open; an error when the server cannot be reached. */
+export async function dial(o: { baseUrl: string; token?: string }): Promise<StreamClient> {
+  const client = new StreamClient({ baseUrl: o.baseUrl, token: o.token, reconnect: false });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((res) => (timer = setTimeout(() => res("late"), 10_000)));
+  // Without reconnect a refused socket never opens; ask the server over HTTP to tell why.
+  const refused = fetch(new URL("/v1/health", o.baseUrl)).then(
+    () => new Promise<"late">(() => {}),
+    () => "late" as const,
+  );
+  const r = await Promise.race([client.ready(), late, refused]);
+  clearTimeout(timer);
+  if (r === "late") {
+    client.close();
+    throw new OpError("server.unreachable", `cannot reach ${o.baseUrl}`, EXIT.unreachable);
+  }
+  return client;
+}
 
 export async function shell(o: { baseUrl: string; token?: string; machineId: string; quiet?: boolean }): Promise<number> {
-  const u = new URL("/v1/live", o.baseUrl.replace(/^http/, "ws"));
-  if (o.token) u.searchParams.set("token", o.token);
+  const client = await dial(o);
   const termId = `t_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const tty = !!process.stdin.isTTY;
   const size = () => ({ cols: process.stdout.columns || 80, rows: process.stdout.rows || 24 });
-  const ws = new WebSocket(u);
-  const send = (m: ToControl) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m));
-  const b64 = (d: Uint8Array) => Buffer.from(d).toString("base64");
 
   return new Promise<number>((resolve, reject) => {
     let done = false;
-    const onResize = () => send({ op: "term.resize", termId, ...size() });
+    let started = false;
+    const onResize = () => void session.resize(size().cols, size().rows);
     // Escape state: `~` right after a newline is held until the next byte says what it was.
     let atLineStart = true;
     let held = false;
     const onData = (chunk: Buffer) => {
-      if (!tty) return void send({ op: "term.input", termId, data: b64(chunk) });
+      if (!tty) return session.write(chunk);
       const out: number[] = [];
       for (const b of chunk) {
         if (held) {
           held = false;
           if (b === 0x2e) {
-            send({ op: "term.close", termId });
+            void session.kill().catch(() => {});
             return finish(0, "\r\ndetached\r\n");
           }
           if (b !== 0x7e) out.push(0x7e); // "~~" sends one "~"
@@ -37,9 +54,9 @@ export async function shell(o: { baseUrl: string; token?: string; machineId: str
         else out.push(b);
         atLineStart = b === 0x0d || b === 0x0a;
       }
-      if (out.length) send({ op: "term.input", termId, data: b64(Uint8Array.from(out)) });
+      if (out.length) session.write(Uint8Array.from(out));
     };
-    const onEnd = () => send({ op: "term.input", termId, data: b64(Uint8Array.of(0x04)) });
+    const onEnd = () => session.write(Uint8Array.of(0x04));
     const finish = (code: number, note?: string, err?: Error) => {
       if (done) return;
       done = true;
@@ -49,12 +66,13 @@ export async function shell(o: { baseUrl: string; token?: string; machineId: str
       if (tty) process.stdin.setRawMode(false);
       process.stdin.pause();
       if (note && tty && !o.quiet) process.stderr.write(note);
-      ws.close();
-      err ? reject(err) : resolve(code);
+      // Let a last kill request leave before the socket goes.
+      setTimeout(() => client.close(), 50);
+      err ? reject(err) : setTimeout(() => resolve(code), 60);
     };
-
-    ws.onopen = () => {
-      send({ op: "term.open", machineId: o.machineId, termId, ...size() });
+    const start = () => {
+      if (started) return;
+      started = true;
       if (tty) {
         process.stdin.setRawMode(true);
         if (!o.quiet) process.stderr.write("connected; Enter ~ . detaches\r\n");
@@ -64,13 +82,21 @@ export async function shell(o: { baseUrl: string; token?: string; machineId: str
       process.stdin.resume();
       process.stdout.on("resize", onResize);
     };
-    ws.onmessage = (e) => {
-      const m = JSON.parse(String(e.data)) as FromControl;
-      if (m.op === "term.data" && m.termId === termId) process.stdout.write(Buffer.from(m.data, "base64"));
-      else if (m.op === "term.exit" && m.termId === termId) finish(m.code ?? 0);
-      else if (m.op === "error") finish(1, undefined, new OpError("shell.refused", m.message, m.message === "no machine" ? EXIT.notFound : EXIT.failed));
-    };
-    ws.onerror = () => finish(1, undefined, new OpError("server.unreachable", `cannot reach ${o.baseUrl}`, EXIT.unreachable));
-    ws.onclose = () => finish(EXIT.unreachable, "\r\nconnection lost\r\n");
+    const session = new TermSession(
+      client,
+      { machineId: o.machineId, termId, ...size(), create: true },
+      {
+        data: (bytes, ack) => void process.stdout.write(bytes, () => ack()),
+        exit: (code) => finish(code ?? 0),
+        state(s, detail) {
+          if (s === "attached") start();
+          else if (s === "disconnected") finish(EXIT.unreachable, "\r\nconnection lost\r\n");
+          else if (s === "error") {
+            const missing = /no such machine|not found/.test(detail ?? "");
+            finish(1, undefined, new OpError(missing ? "machine.not_found" : "shell.refused", detail ?? "the terminal closed", missing ? EXIT.notFound : EXIT.failed));
+          }
+        },
+      },
+    );
   });
 }
