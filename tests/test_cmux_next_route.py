@@ -1938,7 +1938,7 @@ class RouteLabels(unittest.TestCase):
     adding full-ci or dev-build and re-running routes on the live labels too.
     """
 
-    def run_route(self, attempt: str, gh_fails: bool = False) -> tuple[str, list[str]]:
+    def run_route(self, attempt: str, gh_fails: bool = False, gh_stalls: bool = False) -> tuple[str, list[str]]:
         import os
         import subprocess
         import tempfile
@@ -1955,9 +1955,19 @@ class RouteLabels(unittest.TestCase):
                 "args = sys.argv[1:]\n"
                 "pathlib.Path(sys.argv[0]).with_name('labels.txt').write_text(args[args.index('--labels') + 1])\n")
             (repo / "scripts/cmux-next/cmux-tui-tree-inputs.txt").write_text("tree cmux-tui\n")
+            deadline = repo / "scripts/ci/timeout.sh"
+            portable_timeout = ROOT / "scripts/ci/timeout.sh"
+            if gh_stalls:
+                import shlex
+                # Use the real watchdog with an accelerated clock for this fixture.
+                deadline.write_text(f'[[ "$1" == --kill-after=1s && "$2" == 15s ]] || exit 125\n'
+                                    f'shift 2\nexec bash {shlex.quote(str(portable_timeout))} --kill-after=1s 0.2s "$@"\n')
+            else:
+                deadline.symlink_to(portable_timeout)
             gh_log = Path(tmp) / "gh.log"
+            pause = "sleep 2\n" if gh_stalls else ""
             (bin_dir / "gh").write_text(f'#!/usr/bin/env bash\necho "$*" >> {gh_log}\n'
-                                        + ("exit 1\n" if gh_fails else "echo dev-build\n"))
+                                        + pause + ("exit 1\n" if gh_fails else "echo dev-build\n"))
             (bin_dir / "gh").chmod(0o755)
             git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
             subprocess.run(["git", "init", "-q", str(repo)], check=True)
@@ -1997,6 +2007,11 @@ class RouteLabels(unittest.TestCase):
         self.assertEqual(labels, "dev-build")
         self.assertEqual(len(gh_calls), 1)
         self.assertIn("issues/7/labels", gh_calls[0])
+
+    def test_a_stalled_live_read_falls_back_to_the_event_labels(self):
+        labels, gh_calls = self.run_route("1", gh_stalls=True)
+        self.assertEqual(labels, "full-ci,risk:low")
+        self.assertEqual(len(gh_calls), 1)
 
 
 class DevDailySuperseded(unittest.TestCase):
