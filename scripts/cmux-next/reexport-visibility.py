@@ -11,10 +11,12 @@ Usage: reexport-visibility.py FILE.rs ...   (files under some crate's src/; othe
        reexport-visibility.py --tree [ROOT]   every .rs file under ROOT's Rust folders (RUST_DIRS)
 Prints `PATH:LINE: re-export of NAME is pub(...) but NAME is ...` per finding and exits 1 on any.
 It judges only what it can resolve: a `use` of a module file it finds and an item defined at that file's top level.
-Anything else (a glob, a macro, an item in an inline `mod`, a path to another crate) is skipped, never guessed.
+A name that file binds twice, in two namespaces (a private `mod x;` beside `pub(crate) use x::x;`), passes when either
+binding is wide enough, as rustc's check does. Anything else (a glob, a macro, an item in an inline `mod`, a path to another crate) is skipped, never guessed.
 """
 from __future__ import annotations
 
+import bisect
 import re
 import sys
 from pathlib import Path
@@ -123,9 +125,46 @@ def top_level_items(text: str) -> dict[str, str | None]:
     return items
 
 
+def bindings(text: str) -> dict[str, list[str | None]]:
+    """name -> the visibility (None: private) of every binding of it at brace depth 0: each item, and each
+    `pub(...) use` re-export of a name an item there also binds (its own name, or its `as` name).
+
+    One name can have a binding in each namespace: cmux#71533 moved acpmux's hub/session.rs short_text into
+    `mod short_text;` (private, the type namespace) beside `pub(crate) use short_text::short_text;` (the function,
+    the value namespace), and hub/mod.rs re-exports it `pub(super)`. rustc refuses a re-export (E0364/E0365) only
+    when no namespace's binding is as visible as it; the others are silently not re-exported. So check() passes a
+    name when any of its bindings is wide enough. A name only a `use` binds is left out, as before: what that
+    `use` names is not resolved, so it is not judged."""
+    found: dict[str, list[str | None]] = {}
+    pattern = re.compile(r"^\s*(?:#\[[^\]]*\]\s*)*" + VIS + QUALIFIERS + ITEM_KINDS + r"\s+(\w+)")
+    starts, top = [], set()
+    depth = offset = 0
+    for index, line in enumerate(text.split("\n")):
+        starts.append(offset)
+        offset += len(line) + 1
+        if depth == 0:
+            top.add(index)
+            m = pattern.match(line)
+            if m:
+                found.setdefault(m.group(2), []).append(m.group(1).strip() if m.group(1) else None)
+        depth = max(depth + line.count("{") - line.count("}"), 0)
+    for m in USE.finditer(text):
+        if bisect.bisect_right(starts, m.start()) - 1 not in top:
+            continue  # a `use` inside an inline `mod`, a fn or an impl binds nothing in this file's module
+        for _, _, bound in _expand(m.group(2)):
+            if bound in found:
+                found[bound].append(m.group(1))
+    return found
+
+
 def expand(tree: str) -> list[tuple[list[str], str]]:
     """`a::{b, c::D as E}` -> [(['a','b'], 'b'), (['a','c','D'], 'D')]; globs and `self` are dropped."""
-    out: list[tuple[list[str], str]] = []
+    return [(parts, name) for parts, name, _ in _expand(tree)]
+
+
+def _expand(tree: str) -> list[tuple[list[str], str, str]]:
+    """expand(), each entry with the name it binds too: `c::D as E` -> (['c','D'], 'D', 'E')."""
+    out: list[tuple[list[str], str, str]] = []
 
     def walk(prefix: list[str], rest: str) -> None:
         rest = rest.strip()
@@ -143,11 +182,11 @@ def expand(tree: str) -> list[tuple[list[str], str]]:
                         walk(prefix + head_parts, body[start:i])
                     start = i + 1
             return
-        path = re.split(r"\s+as\s+", rest)[0]
+        path, *alias = re.split(r"\s+as\s+", rest)
         parts = prefix + [p.strip() for p in path.split("::") if p.strip()]
         if not parts or parts[-1] in ("*", "self") or not all(re.fullmatch(r"\w+", p) for p in parts):
             return
-        out.append((parts, parts[-1]))
+        out.append((parts, parts[-1], alias[0].strip() if alias else parts[-1]))
 
     walk([], tree)
     return out
@@ -175,14 +214,15 @@ def check(path: Path) -> list[str]:
             target = file_of(target_module, src)
             if target is None or target == path:
                 continue
-            items = top_level_items(strip_comments(target.read_text(errors="replace")))
+            items = bindings(strip_comments(target.read_text(errors="replace")))
             if name not in items:
                 continue
-            item_scope = scope(items[name], target_module)
-            if not within(reexport_scope, item_scope):
+            scopes = [(vis, scope(vis, target_module)) for vis in items[name]]
+            if not any(within(reexport_scope, item_scope) for _, item_scope in scopes):
+                vis, item_scope = min(scopes, key=lambda s: (s[1] != WORLD, len(s[1])))  # the widest, to name
                 rel = path.relative_to(Path.cwd()) if path.is_relative_to(Path.cwd()) else path
                 findings.append(f"{rel}:{line}: re-export of {name} is {describe(reexport_scope)} but {name} is "
-                                f"{items[name] or 'private'} in {'::'.join(target_module)} ({describe(item_scope)}): "
+                                f"{vis or 'private'} in {'::'.join(target_module)} ({describe(item_scope)}): "
                                 f"widen the item or narrow the `use` (rustc E0364/E0365)")
     return findings
 
