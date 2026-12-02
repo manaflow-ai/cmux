@@ -35,8 +35,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_web_ota_pointer_openssl.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_web_ota_pointer_openssl.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_web_ota_publication_contract.py"
