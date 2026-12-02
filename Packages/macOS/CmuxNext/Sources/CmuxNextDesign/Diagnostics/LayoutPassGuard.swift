@@ -132,6 +132,8 @@ public final class LayoutPassGuard {
 
     /// The launch's first window layout pass by view class (`LayoutPassGuard+FirstPass.swift`).
     public var onFirstPass: (([String: Double]) -> Void)?
+    /// A launch harness is collecting subclass overrides in the first window's layout pass.
+    public var timesFirstPassOverrides = false
     var firstPass = FirstPassTiming()
 
     /// Clears the counts and reports (`debug.layers` `reset`, stress runs).
@@ -163,6 +165,7 @@ public final class LayoutPassGuard {
 
     private func dropLeakedWindowLayouts() {
         if !windowLayouts.isEmpty { windowLayouts.removeAll() }
+        resetFirstPassAttribution()
     }
 
     /// Layout calls of one view in one window layout above which the window
@@ -290,38 +293,33 @@ public final class LayoutPassGuard {
         guard let method = class_getInstanceMethod(NSView.self, selector) else { return }
         let original = unsafeBitCast(method_getImplementation(method), to: Layout.self)
         method_setImplementation(method, imp_implementationWithBlock(override(calling: original, selector, countsLayout: true)))
+    }
 
-        // `-[NSView layout]` is dynamically dispatched. A subclass that overrides it never enters the base
-        // implementation, so the base swizzle alone cannot time the body that does the work. Install the same
-        // wrapper on every already-loaded NSView subclass that owns a layout method. The captured IMP preserves
-        // each subclass's implementation and its normal `super.layout()` dispatch.
-        var classCount: UInt32 = 0
-        guard let classes = objc_copyClassList(&classCount) else { return }
-        defer { free(classes) }
-        for index in 0..<Int(classCount) {
-            let cls = classes[index]
-            guard ObjectIdentifier(cls) != ObjectIdentifier(NSView.self), isSubclass(cls, of: NSView.self), hasOwnMethod(cls, selector: selector),
-                  let method = class_getInstanceMethod(cls, selector) else { continue }
+    struct LayoutOverride {
+        let method: Method
+        let original: IMP
+
+        func restore() { method_setImplementation(method, original) }
+    }
+
+    /// Times the effective overrides already present in the window tree. The methods are shared by class, so
+    /// install each once, including methods inherited by multiple views, and exclude the permanent base hook.
+    func wrapLayoutOverrides(in window: NSWindow) -> [LayoutOverride] {
+        let selector = #selector(NSView.layout)
+        guard let base = class_getInstanceMethod(NSView.self, selector), let content = window.contentView else { return [] }
+        var seen: Set<Method> = [base]
+        var views = [content.superview ?? content]
+        var installed: [LayoutOverride] = []
+        while let view = views.popLast() {
+            views.append(contentsOf: view.subviews)
+            guard let method = class_getInstanceMethod(object_getClass(view), selector),
+                  seen.insert(method).inserted else { continue }
             let original = unsafeBitCast(method_getImplementation(method), to: Layout.self)
-            method_setImplementation(method, imp_implementationWithBlock(override(calling: original, selector, countsLayout: false)))
+            let replacement = imp_implementationWithBlock(Self.override(calling: original, selector, countsLayout: false))
+            installed.append(LayoutOverride(method: method, original: method_setImplementation(method, replacement)))
         }
-    }
-
-    private static func isSubclass(_ cls: AnyClass, of ancestor: AnyClass) -> Bool {
-        var current: AnyClass? = cls
-        while let current {
-            if current === ancestor { return true }
-            current = class_getSuperclass(current)
-        }
-        return false
-    }
-
-    private static func hasOwnMethod(_ cls: AnyClass, selector: Selector) -> Bool {
-        var count: UInt32 = 0
-        guard let methods = class_copyMethodList(cls, &count) else { return false }
-        defer { free(methods) }
-        for index in 0..<Int(count) where method_getName(methods[index]) == selector { return true }
-        return false
+        // Keep the once-per-launch trampolines alive: a caller could have fetched an IMP before restoration.
+        return installed
     }
 
     private static func swizzleWindowLayout() {
