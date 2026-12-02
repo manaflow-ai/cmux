@@ -51,7 +51,7 @@ final class WindowManager {
     private(set) lazy var sessionRegistrar = SessionRegistrar(machines: services.machines)
     /// New workspaces windows asked for before the daemon reported them (`WorkspaceClaims`).
     var claims = WorkspaceClaims()
-    /// Spaces off (#48355): a workspace moved into a window on another space, selected there once its pin shows it while the
+    /// Switcher hidden (#48355): a workspace moved into a window on another space, selected there once its pin shows it while the
     /// window still shows what it showed at the move (`since`) or that workspace: a pick made since wins.
     var pinSelections: [String: (window: String, since: String?)] = [:]
     /// Windows to open behind (automation, Option).
