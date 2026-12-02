@@ -35,7 +35,7 @@ use std::thread::JoinHandle;
 use super::*;
 use crate::MuxEventReceiver;
 
-pub(crate) use crate::server_protocol::LAUNCH_SNAPSHOT_FILE;
+pub use crate::server_protocol::LAUNCH_SNAPSHOT_FILE;
 const LAUNCH_SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 pub(crate) use crate::server_protocol::MAX_LAUNCH_SNAPSHOT_BYTES;
 /// Failed writes back off (a full disk must not turn into a write loop).

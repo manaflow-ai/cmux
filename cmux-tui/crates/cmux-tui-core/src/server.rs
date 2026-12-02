@@ -305,7 +305,7 @@ use cmd_subscribe::subscription_overflow_json;
 #[cfg(unix)]
 pub use fs_wire::FsGate;
 pub use launch_snapshot::{
-    LaunchSnapshotTiming, LaunchSnapshotWriter, start_launch_snapshot_writer,
+    LAUNCH_SNAPSHOT_FILE, LaunchSnapshotTiming, LaunchSnapshotWriter, start_launch_snapshot_writer,
     start_launch_snapshot_writer_with,
 };
 #[cfg(unix)]
