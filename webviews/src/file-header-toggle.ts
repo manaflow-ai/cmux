@@ -3,8 +3,8 @@
  * parity): a click anywhere on it expands or collapses that file, except on a
  * control inside the bar, which keeps its own action, and except at the end
  * of a drag that selected text in the bar (the path stays selectable).
- * Keyboard users reach the bar as one focusable toggle; Enter and Space
- * toggle it.
+ * The bar itself has no button role (WebKit would hide its controls from the
+ * accessibility tree); keyboard users reach its caret, a real button.
  */
 
 /**
@@ -74,15 +74,4 @@ export function shouldToggleFromHeaderClick(
     }
   }
   return true;
-}
-
-/** Whether a key press on the focused bar toggles the file. */
-export function isHeaderToggleKey(event: {
-  key: string;
-  target: EventTarget | null;
-  currentTarget: EventTarget | null;
-}) {
-  return (
-    event.target === event.currentTarget && (event.key === "Enter" || event.key === " " || event.key === "Spacebar")
-  );
 }

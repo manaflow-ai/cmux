@@ -128,7 +128,8 @@ await requireBrowserLane("diff-virtualization.test.ts", async () => {
             const view = (window as any).__INSTANCE;
             const headers = Array.from(
               document.querySelectorAll(".file-header"),
-              (header) => `${header.getBoundingClientRect().top}:${header.querySelector(".file-header-caret")?.getAttribute("aria-expanded")}`,
+              (header) =>
+                `${header.getBoundingClientRect().top}:${header.querySelector(".file-header-caret")?.getAttribute("aria-expanded")}`,
             ).join();
             const now = `${root.scrollTop}/${root.scrollHeight}/${headers}`;
             alike = now === last ? alike + 1 : 0;
@@ -152,7 +153,10 @@ await requireBrowserLane("diff-virtualization.test.ts", async () => {
       if (header == null || rect == null || rect.height === 0) {
         return null;
       }
-      return { offset: Math.round(rect.top - viewer.top), expanded: header.querySelector(".file-header-caret")?.getAttribute("aria-expanded") ?? null };
+      return {
+        offset: Math.round(rect.top - viewer.top),
+        expanded: header.querySelector(".file-header-caret")?.getAttribute("aria-expanded") ?? null,
+      };
     };
     // A file mounted by a jump, or laid out again after a collapse, renders its
     // header slot a few frames later.

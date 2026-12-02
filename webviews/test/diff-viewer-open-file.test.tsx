@@ -327,7 +327,9 @@ describe("the file header", () => {
     for (const control of bar.querySelectorAll("button, [role]")) {
       expect(control.parentElement?.closest("button, [role='button']")).toBeNull();
     }
-    expect(host.querySelector(".file-header-menu-button")?.getAttribute("aria-label")).toBe("More actions for upload.ts");
+    expect(host.querySelector(".file-header-menu-button")?.getAttribute("aria-label")).toBe(
+      "More actions for upload.ts",
+    );
     const caret = host.querySelector<HTMLButtonElement>("button.file-header-caret")!;
     expect(caret.getAttribute("aria-expanded")).toBe("true");
     await act(async () => caret.click());
