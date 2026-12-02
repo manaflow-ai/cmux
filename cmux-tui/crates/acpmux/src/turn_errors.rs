@@ -343,6 +343,35 @@ pub fn route_refused_text() -> String {
     )
 }
 
+/// The `errorCode` a failed turn's card reads (webviews `failureCopy.ts` `TYPED`) when nothing
+/// else typed it, for the failures a chat just moved to Cloud meets first (ask-0d22d5d8ea; Leo,
+/// 2026-12-01: "thsi is the handoff state we need"). Without one the card read the generic
+/// failure, so a moved chat that could not start or reach its model said only that it failed.
+/// - The machine's sandbox check refused the agent's start: `spawn.failed` ("couldn't start").
+/// - No cmux inference gateway answers the team's model calls: `gateway.offline` ("could not
+///   reach its server").
+pub(crate) fn untyped_failure_code(error: &str) -> Option<&'static str> {
+    let m = error.to_lowercase();
+    if m.contains("sandbox canary") || m.contains("remote chain refused") {
+        Some(crate::recovery::kind::SPAWN_FAILED)
+    } else if m.contains("no cmux inference gateway")
+        || crate::recovery::gateway_kind(error) == Some(crate::recovery::kind::GATEWAY_OFFLINE)
+    {
+        Some(crate::recovery::kind::GATEWAY_OFFLINE)
+    } else {
+        None
+    }
+}
+
+/// Sets `errorCode` on a failed turn's record from [`untyped_failure_code`] when it has none.
+pub(crate) fn type_failure(record: &mut serde_json::Map<String, serde_json::Value>, error: &str) {
+    let typed =
+        record.get("errorCode").is_some_and(|code| code.as_str().is_some_and(|c| !c.is_empty()));
+    if !typed && let Some(code) = untyped_failure_code(error) {
+        record.insert("errorCode".into(), serde_json::json!(code));
+    }
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "turn_errors_tests.rs"]
 mod tests;
