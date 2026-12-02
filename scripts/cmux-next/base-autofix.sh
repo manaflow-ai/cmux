@@ -99,10 +99,10 @@
 # Prints one line per change ("fixed: ..."), skip ("skipped (frozen): ...") or
 # repair left to a person ("left: ...").
 #
-# Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO
+# Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--shell-guard-reads] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO
 set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-generated="" package_dump="" sdk=0 capabilities=0 docs_shortcuts=0 app_host=0 app_host_committed=0 unverified_exports=0 unverified_settings=0 ratchets=0 cloud_clients=0 webviews_patch="" locks=0 acpmux_ir=0 phone_api=0 ios_ffi=0 job_inputs=0 fmt=1 cargo_only=0 api_compat=
+generated="" package_dump="" sdk=0 capabilities=0 docs_shortcuts=0 app_host=0 app_host_committed=0 unverified_exports=0 unverified_settings=0 ratchets=0 cloud_clients=0 webviews_patch="" locks=0 acpmux_ir=0 phone_api=0 ios_ffi=0 job_inputs=0 shell_guard_reads=0 fmt=1 cargo_only=0 api_compat=
 while (( $# > 1 )); do
   case "$1" in
     --generated) generated="$2"; shift 2 ;;
@@ -123,14 +123,15 @@ while (( $# > 1 )); do
     --phone-api) phone_api=1; shift ;;
     --ios-ffi) ios_ffi=1; shift ;;
     --job-inputs) job_inputs=1; shift ;;
+    --shell-guard-reads) shell_guard_reads=1; shift ;;
     --no-fmt) fmt=0; shift ;;
     --cargo-only) cargo_only=1; shift ;;
     --api-compat) api_compat=1; shift ;;
     --no-api-compat) api_compat=0; shift ;;
-    *) echo "usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO" >&2; exit 2 ;;
+    *) echo "usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--shell-guard-reads] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO" >&2; exit 2 ;;
   esac
 done
-repo="$(cd "${1:?usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO}" && pwd)"
+repo="$(cd "${1:?usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--shell-guard-reads] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO}" && pwd)"
 frozen_list="$script_dir/base-autofix-frozen.txt"
 # The daemon ABI surface follows --sdk unless --api-compat or --no-api-compat says otherwise.
 [[ -n "$api_compat" ]] || api_compat=$sdk
@@ -760,6 +761,21 @@ if (( ios_ffi )) && [[ -f "$repo/scripts/ios-ffi-bindings.sh" ]]; then
       echo "left: scripts/ios-ffi-bindings.sh failed: $(tail -n 1 "$ffi_log")"
     fi
     rm -f "$ffi_log"
+  fi
+fi
+
+# The shell guard input map is derived on the supplied tree by the trusted generator.
+if (( shell_guard_reads )); then
+  guard_reads=ci/shell-guard-reads.txt
+  if frozen "$guard_reads"; then
+    echo "skipped (frozen): $guard_reads"
+  elif python3 -I "$script_dir/../ci/shell_guards_reading_changes.py" --root "$repo" --write; then
+    if ! git -C "$repo" diff --quiet HEAD -- "$guard_reads" || ! git -C "$repo" ls-files --error-unmatch "$guard_reads" >/dev/null 2>&1; then
+      echo "fixed: regenerated $guard_reads from the shell guards"
+    fi
+  else
+    echo "left: $guard_reads not regenerated"
+    exit 1
   fi
 fi
 

@@ -101,6 +101,14 @@ on:
       - scripts/cmux-next/check-settings-exports.sh
       - docs/mdm/**
       - scripts/ci/defaults_guard.py
+      # Shell guard routing inputs (autofix-areas.sh: shellguard).
+      - ci/shell-guard-reads.txt
+      - .github/workflows/ci-guards.yml
+      - scripts/ci/shell_guards_reading_changes.py
+      - 'tests/**/*.sh'
+      - 'tests/**/*.bash'
+      - 'scripts/**/*.sh'
+      - 'scripts/**/*.bash'
       - web/scripts/export-docs-shortcuts.ts
       - web/scripts/export-next-docs.ts
       # The app-host generated files (base-autofix.sh --app-host).
@@ -1617,6 +1625,7 @@ jobs:
           ACPMUXIR: ${{ steps.areas.outputs.acpmuxir }}
           PHONEAPI: ${{ steps.areas.outputs.phoneapi }}
           IOSFFI: ${{ steps.areas.outputs.iosffi }}
+          SHELLGUARD: ${{ steps.areas.outputs.shellguard }}
           FMT: ${{ steps.areas.outputs.fmt }}
           CLIPPY: ${{ steps.areas.outputs.clippy }}
           CLIPPY_CHANGED: ${{ runner.temp }}/changed.txt
@@ -1767,6 +1776,7 @@ jobs:
           ACPMUXIR: ${{ steps.areas.outputs.acpmuxir }}
           PHONEAPI: ${{ steps.areas.outputs.phoneapi }}
           IOSFFI: ${{ steps.areas.outputs.iosffi }}
+          SHELLGUARD: ${{ steps.areas.outputs.shellguard }}
           FMT: ${{ steps.areas.outputs.fmt }}
           CLIPPY: ${{ steps.areas.outputs.clippy }}
           CLIPPY_CHANGED: ${{ runner.temp }}/changed.txt
