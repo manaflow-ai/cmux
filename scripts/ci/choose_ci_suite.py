@@ -334,6 +334,28 @@ def reverse_unit_selectors(
         return []
 
 
+def reverse_unsure_names(root: Path, paths: Iterable[str] | None, app_diff: str | None) -> list[str]:
+    """Changed names the reverse search gave up on because too many tests mention them.
+
+    A name `HOT_TEST_FILES` test files mention cannot say which suite observes
+    it, so a diff that changes one is one the mapping is unsure about: it runs
+    every unit suite rather than the few the other names reach. A name that is
+    only generic vocabulary (`body`, `text`) says nothing and does not count.
+    """
+    if paths is None or app_diff is None or not app_diff.strip():
+        return []
+    try:
+        import reverse_test_impact as reverse
+
+        if not any(reverse.is_app_path(path.strip()) for path in paths):
+            return []
+        selection = reverse.select(reverse.read_root(root), app_diff)
+        return [f"{reverse.seed_label(seed)} ({reason})" for seed, reason in selection.dropped if reason.startswith("hot")]
+    except Exception as error:  # unsure means more tests, never fewer
+        print(f"::warning::Reverse test impact check failed: {error!r}", file=sys.stderr)
+        return []
+
+
 def job_lines(workflow: str, job: str) -> range | None:
     """1-based line numbers of `job` in a workflow's text, header included."""
     lines = workflow.splitlines()
@@ -738,6 +760,11 @@ def main(argv: list[str]) -> int:
     # explicit requests for every suite, and a shard layout change needs every
     # suite in its new order.
     asked_for_every_suite = full or layout or UNIT_SUITE_LABEL in {label.strip() for label in labels or ()}
+    hot = [] if full or args.event_name != "pull_request" else reverse_unsure_names(args.root, paths, app_diff)
+    if hot:
+        print(f"note: {len(hot)} changed name(s) too widely used to map to suites ({', '.join(hot[:3])}); "
+              "running every unit suite (skipped none).", file=sys.stderr)
+        unit = asked_for_every_suite = True
     selectors = [] if not unit or asked_for_every_suite else changed_unit_selectors(args.root, paths, diff)
     canary = False
     reached: list[str] = []
