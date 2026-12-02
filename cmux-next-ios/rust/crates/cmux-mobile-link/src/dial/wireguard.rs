@@ -2231,6 +2231,9 @@ impl HybridUnderlay {
             return;
         }
         self.last_replay = Some(now);
+        // The tunnel's TCP resends its unacknowledged tail too, as for a
+        // route change's replay ([`Self::replay_recent`]).
+        self.path_changed = true;
         let recent = self.replay_set(now);
         tracing::debug!(count = recent.len(), "WireGuard resends recent datagrams through the relays");
         for (datagram, class) in recent {
@@ -2905,6 +2908,16 @@ impl HybridUnderlay {
 }
 
 impl Underlay for HybridUnderlay {
+    /// A replay went out on a new route: the datagram replay covers only
+    /// what was sent in the last [`REPLAY_AGE`] under [`REPLAY_BYTES`], and
+    /// what it resent may have gone before the peer knew the route. The
+    /// tunnel's TCP resends from its first unacknowledged byte with its
+    /// retransmit timer reset, so nothing waits out a timer the outage
+    /// doubled.
+    fn take_path_change(&mut self) -> bool {
+        std::mem::take(&mut self.path_changed)
+    }
+
     fn send(&mut self, datagram: &[u8]) {
         self.drain_control();
         let class = send_class(datagram);
@@ -3154,10 +3167,6 @@ impl Underlay for HybridUnderlay {
 
     fn peer_hint(&self) -> Option<SocketAddr> {
         self.direct.map(|route| route.addr)
-    }
-
-    fn take_path_change(&mut self) -> bool {
-        std::mem::take(&mut self.path_changed)
     }
 }
 
@@ -5136,6 +5145,44 @@ mod tests {
         assert!(replay.len() * SIZE + SIZE > REPLAY_BYTES, "as many as fit: {replay:?}");
     }
 
+    /// A route change's replay also tells the tunnel's TCP the path changed,
+    /// once, so it resends its unacknowledged tail with its retransmit timer
+    /// reset.
+    #[tokio::test]
+    async fn a_replay_on_a_new_route_tells_the_tunnel_the_path_changed() {
+        let old_relay = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let new_relay = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let (old, new) = (old_relay.local_addr().unwrap(), new_relay.local_addr().unwrap());
+        let (reach_out, _reaches) = mpsc::unbounded_channel();
+        let (_control, control) = mpsc::unbounded_channel();
+        let mut underlay = HybridUnderlay::new(
+            UnderlaySpec {
+                socket: UdpSocket::bind("127.0.0.1:0").await.unwrap(),
+                peer_endpoints: &[old.to_string()],
+                peer_relayed: &[],
+                peer_relayed_tls: &[],
+                peer_version: WG_VERSION,
+                turn: None,
+                reach_out,
+                path: watch::channel(LinkPath::NoPath).0,
+                route_to: Arc::new(watch::channel(None).0),
+                control,
+                relay_shared: Default::default(),
+            },
+            &DialOptions::default(),
+        );
+        underlay.socket.writable().await.unwrap();
+        let udp_from = |addr| Origin { path: UDP_PATH, addr: Some(addr) };
+        underlay.authenticated(udp_from(old));
+        let mut datagram = vec![7u8; 200];
+        datagram[..4].copy_from_slice(&[4, 0, 0, 0]);
+        underlay.send(&datagram);
+        assert!(!underlay.take_path_change(), "no route change yet");
+        // The peer roamed: its datagrams come from a new address.
+        underlay.authenticated(udp_from(new));
+        assert_eq!(underlay.direct, Some(Route { carrier: Carrier::Udp, addr: new }));
+        assert!(underlay.take_path_change(), "the route changed");
+        assert!(!underlay.take_path_change(), "told once");
     #[test]
     fn hop_endpoint_requires_an_offered_relay_and_udp() {
         let addr = "192.0.2.10:8421";
