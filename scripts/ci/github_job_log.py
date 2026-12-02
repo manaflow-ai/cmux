@@ -5,6 +5,7 @@ import re
 
 TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+SCRIPT_COLOR = "\x1b[36;1m"
 
 
 def log_sections(text: str) -> list[tuple[str, bool, list[str]]]:
@@ -22,18 +23,23 @@ def log_sections(text: str) -> list[tuple[str, bool, list[str]]]:
     raw_lines = text.splitlines()
     in_header = False
     for index, raw in enumerate(raw_lines):
-        line = ANSI.sub("", TIMESTAMP.sub("", raw.lstrip("\ufeff")))
+        message = TIMESTAMP.sub("", raw.lstrip("\ufeff"))
+        line = ANSI.sub("", message)
         if line.startswith("##[group]Run "):
             following = raw_lines[index + 1] if index + 1 < len(raw_lines) else ""
             following_text = TIMESTAMP.sub("", following)
-            if "\x1b[36;1m" in following or following_text.startswith("with:"):
+            if SCRIPT_COLOR in following or following_text.startswith("with:"):
                 steps.append((line.removeprefix("##[group]Run ").strip(), False, []))
                 in_header = True
                 continue
         if in_header:
             if line.startswith("##[endgroup]"):
                 in_header = False
-            continue
+                continue
+            if SCRIPT_COLOR in message or not line or line.startswith(("with:", "env:", "shell:", " ", "\t")):
+                continue
+            # A runner can fail before printing the closing group marker.
+            in_header = False
         command, failed, lines = steps[-1]
         if line.startswith("##[error]"):
             steps[-1] = (command, True, lines)
