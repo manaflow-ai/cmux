@@ -107,6 +107,10 @@ class Classes(unittest.TestCase):
         self.assertEqual(kind, "compile-error")
         self.assertIn("error[E0308]: mismatched types", why)
 
+    def test_live_runner_loss_outweighs_a_compile_diagnostic(self):
+        log = COMPILE_LOG + "##[error]The runner has received a shutdown signal\n"
+        self.assertEqual(plan_module.classify(leg(ARM, "failure", BUILD), log)[0], "lost-runner")
+
     def test_a_killed_rustc_or_an_unread_log_is_no_compile_error(self):
         self.assertEqual(plan_module.classify(leg(ARM, "failure", BUILD), KILLED_LOG)[0], "build-failed")
         self.assertEqual(plan_module.classify(leg(ARM, "failure", BUILD))[0], "build-failed")

@@ -78,6 +78,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gh_pages  # noqa: E402
+from github_job_log import job_output  # noqa: E402
 
 # A deferred run's last attempt the hand-off may start: two re-runs at most.
 MAX_ATTEMPT = 3
@@ -226,9 +227,10 @@ def job_compile_error(job: Mapping[str, Any], log_text: str | None) -> bool:
     (None) is no evidence."""
     if log_text is None or BUILD_LEG_MARK not in (job.get("name") or ""):
         return False
-    codes = set(RUSTC_ERROR.findall(log_text))
-    return (bool(codes - RUNNER_CODES) and bool(COULD_NOT_COMPILE.search(log_text))
-            and not RUNNER_FAULT.search(log_text))
+    output = job_output(log_text)
+    codes = set(RUSTC_ERROR.findall(output))
+    return (bool(codes - RUNNER_CODES) and bool(COULD_NOT_COMPILE.search(output))
+            and not RUNNER_FAULT.search(output))
 
 
 def compile_error_failure(jobs: Sequence[Mapping[str, Any]], log_of: Callable[[Mapping[str, Any]], str | None]) -> bool:
