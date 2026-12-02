@@ -64,9 +64,10 @@ extension NewTabPage {
         // A moved page (another pane, workspace or window) acts in the pane that shows it now; it
         // opened its pick in the pane it left, or nowhere once that pane closed. Its folder stays
         // the one the page shows (`page.cwd`), as a split's page does.
-        let machineID = pane.daemon.machineID
+        let machineID = pane.daemon.machineID, cloud = CloudFrontedChats.cloudChat(shownBy: pane.selectedTab, services: services)
         var handler = Self.handler(services, cwd: cwd) { [weak pane, weak services] key, request in
             guard let target = services.flatMap({ Self.hosting(key, $0, onMachine: machineID) }) ?? pane else { return }
+            if let cloud, Self.opensOnCloud(request, chat: cloud, in: target, services: target.services, close: closingPage(key, in: target)) { return }
             BenchSpans.measure("newTab.replace") { Self.replace(key, with: request, cwd: request.cwd ?? cwd, in: target) }
         }
         handler.inputReady = { [weak pane] _, token in
@@ -81,7 +82,7 @@ extension NewTabPage {
             ? BenchSpans.measure("newTab.take", { services.newTabSpares.take(for: pane.view.window, size: NewTabSparePool.newTabContentSize(in: pane), still: { [weak strip = pane.view.stripView] in strip?.whenStill($0) }) })
             : nil
         // The tab shows at once (a store intent); the store's tab replaces it when it answers.
-        guard BenchSpans.measure("newTab.open", { pane.openAgentTab(seed: seed, newTab: (page, handler), spare: spare?.view, then: then) }) else {
+        guard BenchSpans.measure("newTab.open", { pane.openAgentTab(seed: seed, newTab: (page, handler), spare: spare?.view, then: { [weak services] key in if let services { Self.recordCloudOrigin(key, cloud: cloud, services: services) }; then?(key) }) }) else {
             openingPanes.remove(openingKey)
             services.keyRouter.newTabInputCoordinator.cancel(in: pane.view.window)
             return
@@ -274,8 +275,10 @@ extension NewTabPage {
             services.pages.register(WebPageTab(.nativeNewTab, symbol: "square.grid.2x2", title: Strings.untitledBrowser,
                                                view: { [weak services] key in services?.paneController(showingTab: key).map { nativeView(key, in: $0) } }))
         }
+        let cloud = CloudFrontedChats.cloudChat(shownBy: pane.selectedTab, services: services)
         let opened = services.pages.open(.nativeNewTab, in: pane.pane.id, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue,
                                          window: services.windowController(showing: pane))
+        Self.recordCloudOrigin(opened, cloud: cloud, services: services)
         // The prepared page, if one is parked (NewTabSparePool.warmNative); the pane's view for `opened` adopts it.
         let spare = services.newTabSpares.takeNative(for: opened)
         pane.apply(pane.snapshot())
@@ -325,6 +328,7 @@ extension NewTabPage {
     private static func nativeActions(_ key: String, cwd: String?, pane: PaneController, list: NativeNewTabList) -> NativeNewTabActions {
         NativeNewTabActions(
             submit: { [weak pane] text, kind, search, event in
+                if let pane, Self.submitNativeOnCloud(key, text: text, kind: kind, search: search, cwd: cwd, in: pane) { return }
                 if let pane, submitNative(text, kind: kind, search: search, cwd: cwd, in: pane, page: key, event: event) { closingPage(key, in: pane)() }
             },
             jump: { [weak pane] target, id in if let services = pane?.services { jump(target, id: id, services: services) } },

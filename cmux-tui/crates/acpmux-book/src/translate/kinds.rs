@@ -93,6 +93,7 @@ const NOTICE_TEXT: &[&str] = &["text", "error", "reason", "detail"];
 pub(super) const TURN_END: &[Field] = &[
     f("status", "status", Ty::Str(64)),
     f("errorCode", "errorCode", Ty::Str(64)),
+    f("harness", "harness", Ty::Str(64)),
     f("cancelForced", "stopForced", Ty::True),
 ];
 

@@ -131,10 +131,8 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     private let start: Start?
     private let trust: Trust?
     private let ownerCloud: OwnerCloud?
-    /// A new chat's machine relays its sign-in (`agent-session-login-v1`, the host's own daemon
-    /// read): its `initialize` names `agent_login` before the first send made a session, so the
-    /// first failed turn already offers Sign in. A wire with a session asks its client instead.
-    private let servesLogin: Bool
+    /// Capabilities advertised in `initialize` (from the live daemon when `known`, else probed from `client`).
+    private let capabilities: RemoteWireCapabilities
     /// Whether this pane can use the machine's sign-in. For a Cloud machine the App checks ownership.
     private let machineSignIn: Bool
     /// A new chat's sign-in on its machine while it has no session (a start refused because its
@@ -143,10 +141,6 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     private let machineLogin: MachineLogin?
     /// Tells the App that the machine completed a Claude sign-in.
     private let claudeSignedIn: (@Sendable () async -> Void)?
-    /// A new chat's machine opens side chats (`agent-session-side-v1`, the host's own daemon read).
-    private let servesSide: Bool
-    /// A new chat's machine forks chats through a turn (`agent-session-fork-v1`, the host's own daemon read).
-    private let servesFork: Bool
     private let cloudRepositoryRequest: CloudRepository?
     private let cloudRepositoryStart: CloudRepositoryStart?
     private let host: String?
@@ -154,6 +148,9 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     private let chatOwned: ChatOwned?
     private let hostCall: HostCall?
     private let milestone: Milestone?
+    /// What a prompt waits for before it goes out (``promptGate``): a Cloud chat's credential restore, which runs beside the
+    /// handshake so the chat draws at once, but must reach the machine before a turn needs it. Nil: prompts go at once.
+    private let beforePrompt: (@Sendable () async -> Void)?
     /// The daemon's own store host (`registry:<id>`) when the tab's `host` names another (an
     /// `install:` tab of that machine): its links are noted under both, so a lookup by either finds them.
     private let linksAlias: String?
@@ -162,20 +159,20 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     /// The wire of the chat `session` (its store record), through `client`.
     public init(client: any AgentSessionRemoteClient, session: String, host: String? = nil, linksAlias: String? = nil,
                 trust: Trust? = nil, ownerCloud: OwnerCloud? = nil, cloudRepository: CloudRepository? = nil,
-                cloudRepositoryStart: CloudRepositoryStart? = nil, machineSignIn: Bool = true,
+                cloudRepositoryStart: CloudRepositoryStart? = nil, servesLogin: Bool = false, servesSide: Bool = false,
+                servesFork: Bool = false, knownCapabilities: Bool = false, machineSignIn: Bool = true,
                 claudeSignedIn: (@Sendable () async -> Void)? = nil, chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil,
-                hostCall: HostCall? = nil) {
+                hostCall: HostCall? = nil, beforePrompt: (@Sendable () async -> Void)? = nil) {
         start = nil
+        self.beforePrompt = beforePrompt
         self.chatNoted = chatNoted
         self.chatOwned = chatOwned
         self.hostCall = hostCall
         milestone = nil
-        servesLogin = false
+        capabilities = RemoteWireCapabilities(login: servesLogin, side: servesSide, fork: servesFork, known: knownCapabilities)
         self.machineSignIn = machineSignIn
         machineLogin = nil
         self.claudeSignedIn = claudeSignedIn
-        servesSide = false
-        servesFork = false
         self.host = host
         self.linksAlias = linksAlias
         self.trust = trust
@@ -194,16 +191,15 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
                 claudeSignedIn: (@Sendable () async -> Void)? = nil, milestone: Milestone? = nil,
                 chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil, hostCall: HostCall? = nil) {
         self.start = start
+        beforePrompt = nil
         self.chatNoted = chatNoted
         self.chatOwned = chatOwned
         self.hostCall = hostCall
         self.milestone = milestone
-        self.servesLogin = servesLogin && machineSignIn
+        capabilities = RemoteWireCapabilities(login: servesLogin && machineSignIn, side: servesSide, fork: servesFork, known: true)
         self.machineSignIn = machineSignIn
         self.claudeSignedIn = claudeSignedIn
         self.machineLogin = machineSignIn ? machineLogin : nil
-        self.servesSide = servesSide
-        self.servesFork = servesFork
         self.host = host
         self.linksAlias = linksAlias
         self.trust = trust
@@ -235,26 +231,17 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
             // lists it, so a remote browser's page still cannot).
             let extensions = trust == nil ? [] : ["acp.trust.set"]
             let client = state.withLock { $0.client }
-            // A new chat has no client yet: its machine's daemon read stands in (``servesLogin``).
-            guard ownerCloud != nil || client != nil else {
-                return reply(id, Self.initialized(extensions: extensions, ownerCloud: false, login: servesLogin, side: servesSide,
-                                                  fork: servesFork, machineLogin: machineLogin != nil))
-            }
-            // `agent_login_machine`: a chat with no session yet signs its agent in on its machine.
+            let queryClient = client != nil && !capabilities.known
             let sessionless = client == nil && machineLogin != nil
-            // task-owner: one owner-answer and sign-in read per initialize; its reply ends it
-            Task { [weak self, ownerCloud, servesLogin, servesSide, servesFork, machineSignIn] in
-                let owned = await ownerCloud?() ?? false
-                // `agent_login`: the daemon relays the chat's own sign-in (the card's offer).
-                var login = servesLogin
-                if let client, machineSignIn { login = await client.servesLogin() }
-                // `side_chat`: that machine opens the chat's side chats (New side chat, `/side`).
-                var side = servesSide
-                if let client { side = await client.servesSide() }
-                // `acp.session.fork`: that machine forks the chat through a turn (Fork from here).
-                var fork = servesFork
-                if let client { fork = await client.servesFork() }
-                self?.reply(id, Self.initialized(extensions: extensions, ownerCloud: owned, login: login, side: side,
+            guard ownerCloud != nil || queryClient else {
+                return reply(id, Self.initialized(extensions: extensions, ownerCloud: false, login: capabilities.login && machineSignIn,
+                                                  side: capabilities.side, fork: capabilities.fork, machineLogin: sessionless))
+            }
+            // task-owner: one owner-answer and capability read per initialize; its reply ends it
+            Task { [weak self, ownerCloud, capabilities, machineSignIn] in
+                let (isOwned, login, side, fork) = await RemoteWireCapabilities.resolve(
+                    known: capabilities, machineSignIn: machineSignIn, ownerCloud: ownerCloud, client: client)
+                self?.reply(id, Self.initialized(extensions: extensions, ownerCloud: isOwned, login: login, side: side,
                                                  fork: fork, machineLogin: sessionless))
             }
         case "_acpmux/status":
@@ -328,7 +315,8 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
             // machine's daemon holds a link guest's for the owner whatever this says).
             let steer = meta?["steer"] as? Bool == true
             let session = state.withLock { $0.session } ?? ""
-            run(id) { [weak self] client in
+            run(id) { [weak self, beforePrompt] client in
+                if let beforePrompt { await CloudCredentialPromptGate.bounded(beforePrompt) }
                 let accepted = if let text { try await client.prompt(id: prompt, text: text, steer: steer) }
                     else { try await client.prompt(id: prompt, content: content, steer: steer) }
                 let object = (try? JSONSerialization.jsonObject(with: accepted)) as? [String: Any] ?? [:]
