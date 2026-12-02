@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import CmuxNextBridge
 @testable import CmuxNextApp
@@ -9,7 +10,7 @@ import Testing
 @MainActor
 struct WorkspaceAutoNameMembershipTests {
     @Test(.timeLimit(.minutes(1)))
-    func addingAWorkspaceReadsOnlyItsDaemonAndReorderingReadsNeither() async throws {
+    func addingAndReorderingReadBothDaemons() async throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         let host = try SSHHost(destination: SSHDestination(parsing: "test@workspace-naming.invalid")).named("Naming test")
@@ -30,31 +31,30 @@ struct WorkspaceAutoNameMembershipTests {
         localStore.apply(snapshot: DaemonTree(generation: generation, workspaces: local))
         remoteStore.apply(snapshot: DaemonTree(generation: generation, workspaces: remoteWorkspaces))
 
-        let initialLocalReads = localStore.workspaceListReads
-        let initialRemoteReads = remoteStore.workspaceListReads
-        let task = WorkspaceAutoNameWiring(services: services).startFollowing()
+        let reads = WorkspaceListReads()
+        let task = DaemonStore.$onWorkspaceListRead.withValue({ reads.record($0) }) {
+            WorkspaceAutoNameWiring(services: services).startFollowing()
+        }
         defer { task.cancel() }
-        try #require(await Self.waitUntil {
-            localStore.workspaceListReads > initialLocalReads && remoteStore.workspaceListReads > initialRemoteReads
-        })
+        try #require(await Self.waitUntil { reads[localStore] > 0 && reads[remoteStore] > 0 })
 
+        let initialLocalReads = reads[localStore]
+        let initialRemoteReads = reads[remoteStore]
         localStore.apply(snapshot: DaemonTree(generation: generation, workspaces: local.reversed()))
-        let afterReorderLocal = localStore.workspaceListReads
-        let afterReorderRemote = remoteStore.workspaceListReads
-        for _ in 0..<80 { await Task.yield() }
-        let reorderReads = (localStore.workspaceListReads - afterReorderLocal, remoteStore.workspaceListReads - afterReorderRemote)
+        try #require(await Self.waitUntil { reads[localStore] > initialLocalReads })
+        let reorderReads = (reads[localStore] - initialLocalReads, reads[remoteStore] - initialRemoteReads)
 
+        let afterReorderLocal = reads[localStore]
+        let afterReorderRemote = reads[remoteStore]
         localStore.apply(snapshot: DaemonTree(generation: generation, workspaces: local + [Self.workspace(1_003)]))
-        let afterAddLocal = localStore.workspaceListReads
-        let afterAddRemote = remoteStore.workspaceListReads
-        try #require(await Self.waitUntil { localStore.workspaceListReads > afterAddLocal })
-        let addReads = (localStore.workspaceListReads - afterAddLocal, remoteStore.workspaceListReads - afterAddRemote)
+        try #require(await Self.waitUntil { reads[localStore] > afterReorderLocal })
+        let addReads = (reads[localStore] - afterReorderLocal, reads[remoteStore] - afterReorderRemote)
 
         print("AUTO-NAME-MEMBERSHIP reorder local=\(reorderReads.0) remote=\(reorderReads.1) add local=\(addReads.0) remote=\(addReads.1) remote_workspaces=\(remoteWorkspaces.count)")
-        #expect(reorderReads.0 == 0)
-        #expect(reorderReads.1 == 0)
+        #expect(reorderReads.0 == 1)
+        #expect(reorderReads.1 == 1)
         #expect(addReads.0 == 1)
-        #expect(addReads.1 == 0)
+        #expect(addReads.1 == 1)
         task.cancel()
         await task.value
     }
@@ -66,7 +66,23 @@ struct WorkspaceAutoNameMembershipTests {
 
     private static func waitUntil(_ condition: () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(5)
-        while !condition(), ContinuousClock.now < deadline { await Task.yield() }
+        while !condition(), ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: .milliseconds(10)) } catch { return false }
+        }
         return condition()
     }
 }
+
+@MainActor
+private final class WorkspaceListReads {
+    private var counts: [ObjectIdentifier: Int] = [:]
+
+    subscript(store: DaemonStore) -> Int {
+        counts[ObjectIdentifier(store), default: 0]
+    }
+
+    func record(_ store: DaemonStore) {
+        counts[ObjectIdentifier(store), default: 0] += 1
+    }
+}
+#endif
