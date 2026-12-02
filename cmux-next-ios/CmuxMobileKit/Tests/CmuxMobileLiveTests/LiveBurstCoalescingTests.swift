@@ -17,7 +17,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aBurstPublishesOnceAFrame() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 30))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        await sync.bind(daemon, macID: "mac")
+        await sync.bind(daemon, macID: "mac", owner: MockMacLink())
         await sync.refresh()
         await sync.waitForUpdates()
         var frames: [@MainActor () -> Void] = []
@@ -43,7 +43,7 @@ import Testing
         let last = sync.tree?.workspaces.first { $0.id == "rig-ws-30" }
         #expect(last?.tabs.first?.title == "t989")
         await sync.daemon?.close()
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
     }
 
     /// An agent's change and a title after it, in one frame: the frame's one publication still says
@@ -53,7 +53,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aFramesAgentChangeSurvivesATitleAfterIt() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        await sync.bind(daemon, macID: "mac")
+        await sync.bind(daemon, macID: "mac", owner: MockMacLink())
         await sync.refresh()
         await sync.waitForUpdates()
         var frames: [@MainActor () -> Void] = []
@@ -76,7 +76,7 @@ import Testing
         #expect(sync.tree?.workspaces.first { $0.id == "rig-ws-2" }?.tabs.first?.agentStatus == .waiting)
         #expect(Self.title(sync.tree, 3) == "after the agent")
         await sync.daemon?.close()
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
     }
 
     /// A caller that lists right after a change (create, duplicate) reads the change, even when
@@ -84,7 +84,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aListReadsWhatWaitsForTheFrame() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        await sync.bind(daemon, macID: "mac")
+        await sync.bind(daemon, macID: "mac", owner: MockMacLink())
         await sync.refresh()
         await sync.waitForUpdates()
         var frames: [@MainActor () -> Void] = []
@@ -102,7 +102,7 @@ import Testing
         for frame in frames { frame() }
         #expect(published == 1, "the frame finds nothing left to publish")
         await sync.daemon?.close()
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
     }
 
     /// A rig workspace's terminal title (the flood daemon's rows have one tab each).
@@ -127,7 +127,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aCatchUpIsNeverOverwrittenByTheFrameBeforeIt() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        await sync.bind(daemon, macID: "mac")
+        await sync.bind(daemon, macID: "mac", owner: MockMacLink())
         await sync.refresh()
         await sync.waitForUpdates()
         var frames: [@MainActor () -> Void] = []
@@ -147,7 +147,7 @@ import Testing
         for frame in frames { frame() }
         #expect(published == ["caught up"], "the frame published the tree from before the catch-up: \(published)")
         #expect(Self.title(sync.tree, 2) == "caught up")
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
     }
 
     /// The line goes (an unbind, a failed setup) with a frame's row changes still waiting: they
@@ -158,7 +158,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func theLastFramesRowsArePublishedWhenTheLineGoes() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        await sync.bind(daemon, macID: "mac")
+        await sync.bind(daemon, macID: "mac", owner: MockMacLink())
         await sync.refresh()
         await sync.waitForUpdates()
         var frames: [@MainActor () -> Void] = []
@@ -171,7 +171,7 @@ import Testing
         await sync.waitForUpdates()
         #expect(frames.count == 1)
         #expect(rows.isEmpty)
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
         #expect(rows == ["last word"], "the frame's rows never reached the store")
         #expect(trees == 0)
         #expect(Self.title(sync.tree, 3) == "last word")
