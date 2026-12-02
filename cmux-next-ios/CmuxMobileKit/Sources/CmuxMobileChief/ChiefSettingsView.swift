@@ -215,8 +215,6 @@ public struct ChiefSettingsView: View {
             return session.isWorking ? String(localized: "Working in cmux Cloud") : String(localized: "Runs in cmux Cloud")
         }
         guard hasControl else {
-            // The Mac's link up (the shared ``MacPresence``): it is Chief, not the Mac, that is missing.
-            if session.macPresence.isUp { return session.unavailableReason ?? String(localized: "Chief isn't answering on your Mac") }
             return session.unavailableReason ?? String(localized: "Not connected to your Mac")
         }
         let mac = session.macName ?? String(localized: "your Mac")
