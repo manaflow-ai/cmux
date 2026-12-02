@@ -14,6 +14,7 @@ title = "Shell guards that read a changed file, judged against the base"
 about = "runs the ci-guards.yml shell guards (tests/test_*.sh) that spell a path this change edits (scripts/ci/shell_guards_reading_changes.py); fails only on a red the base passes"
 inputs = [
   "ci/steps.d/shell-guards-reading-changes.toml",
+  "ci/shell-guard-reads.txt",
   "scripts/ci/new_red_only.sh",
   "scripts/ci/shell_guards_reading_changes.py",
   "tests/test_shell_guards_reading_changes.py",

@@ -75,4 +75,6 @@ area clippy 'cmux-tui/.*\.rs$'
 # The iPhone app's uniffi Swift bindings (scripts/ios-ffi-bindings.sh): the FFI crate, the crates it
 # builds on, their workspace, and the committed copy itself (a merge that kept one side).
 area iosffi 'cmux-next-ios/rust/(Cargo\.(toml|lock)|rust-toolchain\.toml|crates/)|cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/|scripts/ios-ffi-bindings\.sh'
+# The guard list reads ci-guards.yml and the shell sources under tests/ and scripts/ it can follow.
+area shellguard '\.github/workflows/ci-guards\.yml$|(tests|scripts)/.*\.(sh|bash)$|scripts/ci/shell_guards_reading_changes\.py$|ci/shell-guard-reads\.txt$'
 area jobinputs '\.github/workflows/|scripts/ci/(fast-check-inputs|affected-jobs|job-inputs-always|pr_router)\.json$|scripts/ci/job_inputs\.py$'

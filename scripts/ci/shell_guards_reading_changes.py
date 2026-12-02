@@ -118,11 +118,17 @@ def changed_paths(paths_file: str | None) -> list[str]:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--paths-file", default=os.environ.get("CI_PATHS_FILE"))
+    parser.add_argument("--root", type=Path, default=ROOT, help="repository to regenerate with --write")
     parser.add_argument("--write", action="store_true", help=f"regenerate {INPUTS} from the guards")
     parser.add_argument("--list", action="store_true", help="print the selection, run nothing")
     args = parser.parse_args(argv)
     if args.write:
-        (ROOT / INPUTS).write_text(render(), encoding="utf-8")
+        output = args.root / INPUTS
+        if output.is_symlink():
+            parser.error(f"{INPUTS} must be a regular file")
+        rendered = render(args.root)
+        if not output.is_file() or output.read_text(encoding="utf-8") != rendered:
+            output.write_text(rendered, encoding="utf-8")
         return 0
     files = changed_paths(args.paths_file)
     chosen = select(files)

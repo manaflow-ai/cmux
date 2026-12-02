@@ -1548,6 +1548,7 @@ jobs:
           GHOSTTY: ${{ steps.areas.outputs.ghostty }}
           FMT: ${{ steps.areas.outputs.fmt }}
           JOB_INPUTS: ${{ steps.areas.outputs.jobinputs }}
+          SHELLGUARD: ${{ steps.areas.outputs.shellguard }}
           IOSFFI: ${{ steps.areas.outputs.iosffi }}
           PHONEAPI: ${{ steps.areas.outputs.phoneapi }}
           CLIPPY: ${{ steps.areas.outputs.clippy }}
@@ -1611,6 +1612,7 @@ jobs:
             if [[ "${RUST_SETUP:-}" == failure ]]; then left "the phone API contract" Rust; else args+=(--phone-api); fi
           fi
           [[ "${JOB_INPUTS:-}" == true ]] && grep -q -- '--job-inputs)' "$AUTOFIX/base-autofix.sh" && args+=(--job-inputs)
+          [[ "${SHELLGUARD:-}" == true ]] && grep -q -- '--shell-guard-reads)' "$AUTOFIX/base-autofix.sh" && args+=(--shell-guard-reads)
           [[ -s "$RUNNER_TEMP/webviews-fmt.patch" ]] && args+=(--webviews-fmt-patch "$RUNNER_TEMP/webviews-fmt.patch")
           [[ "$FMT" == true ]] || args+=(--no-fmt)
           cat "$RUNNER_TEMP/clippy.txt" "$RUNNER_TEMP/autofix-left.txt" 2>/dev/null > "$RUNNER_TEMP/autofix.txt" || true
