@@ -24,7 +24,8 @@ SHA = "b" * 40
 
 def run_step(pr: str, pulls: str, live: bool, limited: str = "") -> tuple[int, list[str], str]:
     job = WORKFLOW["jobs"]["request-pr"]
-    script = job["steps"][0]["run"]
+    # By name: the job's first step records its deadline (JOB_END_EPOCH, #67214), so the dispatch is not steps[0].
+    script = next(s["run"] for s in job["steps"] if s.get("name") == "Dispatch cmux-tui artifacts on the pull request's branch")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         calls = root / "calls"

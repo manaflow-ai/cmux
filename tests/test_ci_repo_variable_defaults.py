@@ -75,18 +75,25 @@ PAID_OVERFLOW_GATE = "CI_PAID_MACOS_OVERFLOW"
 PAID_CAPABLE_RUNNER_VARS = {
     "MACOS_RUNNER_15": "blacksmith-6vcpu-macos-15",
     "MACOS_RUNNER_DISPLAY": "blacksmith-6vcpu-macos-15",
-    "MACOS_RUNNER_DUAL_XCODE": "blacksmith-6vcpu-macos-15",
+    # swift-package-tests needs a macOS 15 image for its SDK 15 helper; #68244 retired the Blacksmith labels and #69303
+    # gave it GitHub's hosted macos-15, a fresh VM a job, free for this public repository.
+    "MACOS_RUNNER_DUAL_XCODE": "macos-15",
     "MACOS_RUNNER_26_LARGE": "blacksmith-12vcpu-macos-26",
 }
 
 # Pool reads are the declared fallback for the same free Blacksmith sizes.
 # They intentionally have no scalar label to fall back to: the pool
 # reconciler may move the live member without a workflow edit.
+# The macOS 26 pool behind the Blacksmith macOS off switch (docs/ci/cmux-next-workflow-notes.md note-350): the owned
+# side lane while the switch is off. #67486 moved the jobs that need no SDK 15 (macos-compile-admission and
+# remote-daemon) from the macOS 15 pool to the macOS 26 one, and #70115 put the switch in front of that read.
+MACOS_26_BEHIND_OFF_SWITCH = ("(vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || "
+                              "fromJSON(vars.RUNNER_POOLS).macos_26)")
 PAID_CAPABLE_POOL_DEFAULTS = {
-    "MACOS_RUNNER_15": "fromJSON(vars.RUNNER_POOLS).macos_15",
-    "MACOS_RUNNER_DISPLAY": "fromJSON(vars.RUNNER_POOLS).macos_15",
-    "MACOS_RUNNER_DUAL_XCODE": "fromJSON(vars.RUNNER_POOLS).macos_15",
-    "MACOS_RUNNER_26_LARGE": "fromJSON(vars.RUNNER_POOLS).macos_26_large",
+    "MACOS_RUNNER_15": ("fromJSON(vars.RUNNER_POOLS).macos_15", MACOS_26_BEHIND_OFF_SWITCH),
+    "MACOS_RUNNER_DISPLAY": ("fromJSON(vars.RUNNER_POOLS).macos_15",),
+    "MACOS_RUNNER_DUAL_XCODE": ("fromJSON(vars.RUNNER_POOLS).macos_15",),
+    "MACOS_RUNNER_26_LARGE": ("fromJSON(vars.RUNNER_POOLS).macos_26_large",),
 }
 
 # The gate as it must appear immediately before the read. The lookbehind keeps
@@ -427,15 +434,16 @@ def check_paid_overflow_gate(path: Path, errors: list[str]) -> None:
                         f"vars.{name} || '{free_label}'`"
                     )
                     continue
-                fallback = re.match(r"\s*\|\|\s*(?:'([^']+)'|(fromJSON\(vars\.RUNNER_POOLS\)\.[A-Za-z0-9_]+))",
-                                    line[read.end():])
-                expected_pool = PAID_CAPABLE_POOL_DEFAULTS[name]
+                rest = line[read.end():]
+                accepted = (f"'{free_label}'", *PAID_CAPABLE_POOL_DEFAULTS[name])
+                if any(re.match(rf"\s*\|\|\s*{re.escape(free)}(?!\w)", rest) for free in accepted):
+                    continue
+                fallback = re.match(r"\s*\|\|\s*(?:'([^']+)'|(fromJSON\(vars\.RUNNER_POOLS\)\.[A-Za-z0-9_]+))", rest)
                 actual = (fallback.group(1) or fallback.group(2)) if fallback else "nothing"
-                if fallback is None or actual not in (free_label, expected_pool):
-                    errors.append(
-                        f"{path.name}:{number}: gated vars.{name} falls back to "
-                        f"{actual!r}, but its free steady state is {free_label!r} or {expected_pool}"
-                    )
+                errors.append(
+                    f"{path.name}:{number}: gated vars.{name} falls back to "
+                    f"{actual!r}, but its free steady state is {' or '.join(accepted)}"
+                )
 
 
 def self_test_gate_matcher(errors: list[str]) -> None:
