@@ -185,6 +185,13 @@ class Axe(unittest.TestCase):
         client = (ROOT / "scripts" / "ios-live" / "ios-live").read_text()
         self.assertIn('pull_file() {\n  rm -f "$2"', client)
 
+    def test_pair_install_waits_out_the_bootout_and_retries_the_bootstrap(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("  pair-install)"):]
+        body = body[:body.index(";;")]
+        self.assertIn('launchctl print "$domain/$label"', body)
+        self.assertIn('launchctl bootstrap "$domain" "$plist" 2>/dev/null && { loaded=1; break; }', body)
+
 
 if __name__ == "__main__":
     sys.exit(unittest.main())

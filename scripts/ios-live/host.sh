@@ -1184,7 +1184,15 @@ PLIST
     mv "$plist.tmp" "$plist"
     domain="gui/$(id -u)"
     launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
-    launchctl bootstrap "$domain" "$plist" || die "could not load $plist (is $(id -un) logged in to the GUI?)"
+    # bootout returns before the old job is gone; a bootstrap then fails with "5: Input/output error" (cmux10s-mac-mini
+    # and cmux11s-mac-mini, 2026-12-01: the pair stayed down until a hand retry loaded it). Wait for it, then retry.
+    for _ in 1 2 3 4 5 6 7 8 9 10; do launchctl print "$domain/$label" >/dev/null 2>&1 || break; sleep 1; done
+    loaded=""
+    for _ in 1 2 3 4 5; do
+      launchctl bootstrap "$domain" "$plist" 2>/dev/null && { loaded=1; break; }
+      sleep 2
+    done
+    [[ -n "$loaded" ]] || die "could not load $plist (is $(id -un) logged in to the GUI?)"
     (supervise_install) >&2 || true
     echo "pair $pair: $label loaded (log $root/logs/hold.log)" ;;
   _pair-hold)  # launchd's: one hold of the pair (cmux_next_pair_e2e.py --hold); it returns when the Mac app exits
