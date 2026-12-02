@@ -49,12 +49,10 @@ pub fn git() -> Command {
     isolated(Command::new("git"))
 }
 
-/// `git` under `nice -n 19 ionice -c 2 -n 7`: background work yields CPU and disk to clones and
-/// the chats on the machine (`exec` chains, so a timeout's kill still reaches git).
+/// `git` under `nice -n 19` (plus `ionice -c 2 -n 7` on Linux when present): background work yields
+/// CPU and disk to clones and chats (`exec` chains, so a timeout's kill still reaches git).
 fn low_priority_git() -> Command {
-    let mut cmd = Command::new("nice");
-    cmd.args(["-n", "19", "ionice", "-c", "2", "-n", "7", "git"]);
-    isolated(cmd)
+    isolated(crate::low_priority::command())
 }
 
 fn isolated(mut cmd: Command) -> Command {
