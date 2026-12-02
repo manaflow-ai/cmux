@@ -64,13 +64,7 @@ import Testing
             // The page keeps scrolling at the top while the reset is on its
             // way: those calls join the ask (true: the same reset follows).
             for _ in 0..<5 { #expect(session.loadOlderHistory(), "a call while older rows are on their way") }
-            // A bound, not a pace: the wait ends the moment the reset lands. On a
-            // loaded kit runner (1,000+ tests at once) the reset for load 2 came
-            // just past a 3 s bound (cmux#61725, run 46176304449).
-            let deadline = ContinuousClock.now.advanced(by: .seconds(30))
-            while page.olderRowsAsked, ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(10))
-            }
+            try? await TerminalTestWait.until(30) { !page.olderRowsAsked }
             #expect(insideTheCall == 0, "load \(loads + 1): the reset came inside the call, before the page recorded its ask")
             #expect(!page.olderRowsAsked, "load \(loads + 1): the page asked for older rows and no reset followed")
             if page.olderRowsAsked { break }
