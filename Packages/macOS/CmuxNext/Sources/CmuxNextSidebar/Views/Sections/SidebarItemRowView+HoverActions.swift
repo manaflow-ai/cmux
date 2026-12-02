@@ -42,12 +42,14 @@ extension SidebarItemRowView {
         hoverMore?.showsMenu = shown && showsMenu
         // The hovered controls replace every trailing mark, in every case (Leo 2026-11-22: "in all cases, the
         // hovered buttons should just replace the other ones"): the dot, the spinner and the status mark
-        // all hide while the controls show, and none of them moves (no layout shift).
+        // all hide while the controls show, and none of them moves (no layout shift). An inline rename clears
+        // them too: its editor runs to the trailing column (`titleEditMaxX`).
+        let clears = shown || isRenaming
         if !isEditing {
-            rowBadge.alphaValue = shown ? 0 : 1
-            badge.alphaValue = shown ? 0 : 1
+            rowBadge.alphaValue = clears ? 0 : 1
+            badge.alphaValue = clears ? 0 : 1
         }
-        activity.alphaValue = shown ? 0 : 1
+        activity.alphaValue = clears ? 0 : 1
         // Unpin shows beside the more button while the controls show, unless the leading pin is its own Unpin (one pin per
         // row, Lucas 2026-12-01; `layoutPinToggle` runs first). A row drawn with its pin is pinned, whatever the predicate.
         let unpins = shown && hoverMore != nil && onUnpin != nil && pinToggle?.button.isHidden != false && (info.leadingPin || isPinned?() == true)
