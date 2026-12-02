@@ -70,10 +70,12 @@ mod tests {
         for _ in 0..600 {
             let hold = std::sync::Arc::clone(&hold);
             parked.push(tokio::task::spawn_blocking(move || {
+                // timeout: a test's hold on the blocking pool, released when the test ends; no product path waits on it
                 let _ = hold.lock().map(|rx| rx.recv_timeout(std::time::Duration::from_secs(20)));
             }));
         }
         let shared = tokio::time::timeout(
+            // timeout: a test's probe that the shared pool is full; no product path waits on it
             std::time::Duration::from_millis(300),
             tokio::task::spawn_blocking(|| 1),
         )
@@ -82,6 +84,7 @@ mod tests {
             shared.is_err(),
             "the shared pool must be saturated for this test to mean anything"
         );
+        // timeout: a test's hang bound: the test fails instead of hanging; no product path waits on it
         let got = tokio::time::timeout(std::time::Duration::from_secs(2), run(|| 7)).await;
         assert_eq!(got.ok().flatten(), Some(7));
         drop(release);

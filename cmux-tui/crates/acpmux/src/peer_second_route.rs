@@ -10,6 +10,7 @@ use super::Peer;
 use std::time::Duration;
 
 /// How long the probe waits for the machine (ssh's own connect bound is shorter).
+// timeout: a reachability probe; past it the answer is unknown (None) and nothing is refused
 pub(crate) const PROBE_BUDGET: Duration = Duration::from_secs(15);
 
 impl Peer {

@@ -180,8 +180,12 @@ class AttachmentCapsGuardTests(unittest.TestCase):
             "const MAX_UNSIZED_DECODE_BYTES = 40000000; const MAX_ATTACHMENT_BYTES = 100000000;",
             1, "webviews/src/pages/home-channels/attachmentService.ts")
 
-    def test_retained_warm_cache_budget_has_a_reason(self):
-        self.check_source("let maximumWarmBytes = 1024\n", 0,
+    def test_retained_avatar_budget_has_a_reason(self):
+        self.check_source("let maximumBytes = 1024\n", 0,
+                          "Packages/macOS/CmuxNext/Sources/CmuxNextFloating/ChiefPet/ChiefAvatarUploads.swift")
+
+    def test_removed_warm_cache_budget_cannot_return_unreviewed(self):
+        self.check_source("let maximumWarmBytes = 1024\n", 1,
                           "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRequest+Decoding.swift")
 
     def test_chief_original_caps_cannot_return(self):
