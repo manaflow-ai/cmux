@@ -376,7 +376,39 @@ fn browser_capture_answers_nothing_before_hello() {
     app.send(&json!({ "sources": { "id": 1 } }));
     let line = app.answer();
     assert_eq!(error_code(&line), "hello_required", "{line}");
+    assert_eq!(line["error"]["of"], "sources", "{line}");
     assert_eq!(app.exit_code(), Some(2));
+}
+
+/// The app numbers `sources` and `start` with two counters of its own, so the same id can be a
+/// listing and a capture at once: an error says which request it answers, and the app never
+/// reads a failed listing as the end of capture 1, nor a refused capture as listing 1's answer.
+#[test]
+fn browser_capture_errors_name_the_request_they_answer() {
+    let mut app = App::start();
+    app.hello();
+    let refused = Ask::synthetic(1);
+    app.send(&refused.line("not-a-token"));
+    let line = app.answer();
+    assert_eq!(
+        (error_code(&line), &line["error"]["id"], &line["error"]["of"]),
+        ("consent_refused", &json!(1), &json!("start")),
+        "{line}"
+    );
+    app.send(&json!({ "request_permission": { "id": 1, "kind": "camera" } }));
+    let line = app.answer();
+    assert_eq!(
+        (&line["error"]["id"], &line["error"]["of"]),
+        (&json!(1), &json!("request_permission")),
+        "{line}"
+    );
+    app.send(&json!({ "nonsense": { "id": 1 } }));
+    let line = app.answer();
+    assert_eq!(line["error"]["of"], "nonsense", "{line}");
+    // A line with no id answers no request: no `of` either.
+    app.send(&json!({ "stop": {} }));
+    let line = app.answer();
+    assert!(line["error"].get("id").is_none() && line["error"].get("of").is_none(), "{line}");
 }
 
 #[test]

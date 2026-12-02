@@ -19,7 +19,7 @@ nonisolated struct CEFShimCapture: @unchecked Sendable {
     let ask: (@convention(c) (Int32, Int32) -> Int32)?
     /// Grants screen-share request `token` the source the person picked (an id of the worker's list) under `label`.
     let allow: (@convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32)?
-    /// Ends a tab's captures.
+    /// Ends a tab's captures: for the Stop control still to come (no caller yet; design note §9).
     let stop: (@convention(c) (Int32) -> Void)?
 
     init(_ r: CEFShimLibrary.Resolver) {
