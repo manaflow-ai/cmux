@@ -476,8 +476,7 @@ export function createTailGlide(): TailGlide {
     // An update-only pass applies no deltas and needs no anchor.
     const toIndex = updateOnly ? (now.placed.mounted[0]?.first ?? -1) : now.placed.indexOf(anchor);
     const fromIndex = updateOnly ? (before.placed.mounted[0]?.first ?? -1) : before.placed.indexOf(anchor);
-    if (toIndex < 0 || fromIndex < 0 || !isMounted(now.placed, toIndex) || !isMounted(before.placed, fromIndex))
-      return;
+    if (toIndex < 0 || fromIndex < 0 || !isMounted(now.placed, toIndex) || !isMounted(before.placed, fromIndex)) return;
     if (typeof thread.animate !== "function") return;
     const look = tailGlideLook(thread);
     if (look === "jump") return;
@@ -677,8 +676,7 @@ export function createTailGlide(): TailGlide {
       thread.ownerDocument.defaultView?.requestAnimationFrame(() => {
         // Layout can grow a row after this pass read it but before the glide paints. Refresh only this
         // active clearance span; unchanged boxes start no new pass or frame.
-        if ([...slides.values()].some(live) || passClips.some(({ clip }) => live(clip)))
-          api.refresh(thread, readView);
+        if ([...slides.values()].some(live) || passClips.some(({ clip }) => live(clip))) api.refresh(thread, readView);
         finishUnseen(readView, slides, passClips);
       });
     if (heldBeforeRefresh) api.hold();
