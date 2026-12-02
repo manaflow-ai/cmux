@@ -18,13 +18,17 @@ public nonisolated struct BrowserContextMenuItem: Hashable, Sendable {
     /// drops these rows, as Chrome's menu does.
     public var isVisible: Bool
     public var children: [BrowserContextMenuItem]
-    /// The image Chrome shows before the title: an extension's icon on its
-    /// top-level row, or the vector icon of a Chrome row such as Translate.
-    /// CEF's menu model carries no images, so the host fills this in
-    /// (``BrowserExtensionMenuIcons``, ``withChromeIcons(_:)``).
+    /// The image before the title: an extension's icon on its top-level row
+    /// (``BrowserExtensionMenuIcons``). Chrome's own rows have none on macOS
+    /// (Chrome 156, lane R `C-page.png`, `C-link.png`): CEF's model carries no
+    /// images, and the host adds none to Chrome's rows.
     public var icon: BrowserContextMenuIcon?
     /// The extension that added this top-level row, when the host could tell.
     public var extensionID: String?
+    /// The catalog action that runs for this Chrome row instead of Chromium's
+    /// command (``withHitActions(_:for:)``): the host's own link, image or
+    /// selection row, shown with this row's title in this row's place.
+    public var replacement: String?
 
     public init(id: Int, title: String, kind: Kind = .command, isEnabled: Bool = true, isChecked: Bool = false,
                 isVisible: Bool = true, children: [BrowserContextMenuItem] = [], icon: BrowserContextMenuIcon? = nil,

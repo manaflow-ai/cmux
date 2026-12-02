@@ -17,8 +17,8 @@ public struct CEFDevToolsDebug {
         var report: [String: Any] = [
             "open": tab.devTools.isOpen,
             "dock": controller.layout.dock.rawValue,
-            "bottom_fraction": controller.layout.bottomFraction,
-            "right_fraction": controller.layout.rightFraction,
+            "bottom_height": controller.layout.bottomHeight,
+            "side_width": controller.layout.sideWidth,
             "docked_views": controller.views != nil,
         ]
         let container = tab.container

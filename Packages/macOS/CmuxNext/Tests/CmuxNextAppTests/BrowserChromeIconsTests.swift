@@ -97,12 +97,8 @@ import Testing
         }
     }
 
-    /// The page menu's Translate and Cast rows and an extension without its own image draw
-    /// Chrome's icons.
+    /// An extension without its own image draws Chrome's icon in the page menu.
     @Test func pageMenuIconsAreChromes() {
-        for symbol in BrowserContextMenuItem.chromeIcons.values {
-            #expect(isChromiumIcon(IconName(symbol)), "\(symbol)")
-        }
         #expect(isChromiumIcon(IconName(BrowserContextMenuIcon.defaultExtensionSymbol)))
     }
 

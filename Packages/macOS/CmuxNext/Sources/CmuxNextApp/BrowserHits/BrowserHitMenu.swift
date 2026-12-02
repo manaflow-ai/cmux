@@ -6,8 +6,9 @@ import CmuxNextBrowser
 /// the same in WebKit and Chromium (R123): generated from the
 /// `browserLink`, `browserImage` and `browserSelection` placements with the
 /// hit's `url` and `text`, so each row runs its catalog action through the
-/// registry, like the palette and the CLI. Chromium shows them before its
-/// remaining rows; WebKit puts them at the top of its own menu.
+/// registry, like the palette and the CLI. In Chromium each runs behind the
+/// Chrome row it replaces, in that row's place, and the rest follow Chrome's
+/// rows (`BrowserContextMenuBuilder`); WebKit puts them at the top of its own menu.
 enum BrowserHitMenu {
     /// One generated menu: its placements' context, the arguments every row
     /// runs with, and the rows the hit cannot fill.
