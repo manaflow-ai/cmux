@@ -33,11 +33,12 @@ struct TeamSidebar: View {
                     ForEach(store.teams) { team in
                         row(team)
                     }
-                    if store.teams.isEmpty, store.awaitsAccountData {
-                        // Teams still loading: never "No teams".
+                    if store.teams.isEmpty, !shell.auth.hasKnownTeams, store.awaitsAccountData {
+                        // placeholder-ok: This account has never returned a team list.
                         CmuxSpinner(label: Text("Loading teams…"))
                             .padding(.horizontal, theme.metrics.sideMargin)
                             .padding(.vertical, 8)
+                            .placeholderBound("teams.loading", .milliseconds(2000))
                             .accessibilityIdentifier("sidebar.teams.loading")
                     } else if store.teams.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
@@ -152,7 +153,7 @@ struct TeamSidebar: View {
             .fixedSize()
             .contentShape(.capsule)
         }
-        .buttonStyle(.cmuxPressFill)
+        .buttonStyle(.cmuxPressGlass)
         .glassEffect(.regular.interactive(), in: .capsule)
         .disabled(shell.isFetchingInvite)
         .accessibilityLabel("Invite to \(team.name)")

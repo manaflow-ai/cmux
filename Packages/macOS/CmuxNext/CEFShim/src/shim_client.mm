@@ -3,16 +3,20 @@
 
 #import <AppKit/AppKit.h>
 
+#include "include/base/cef_callback.h"
 #include "include/cef_devtools_message_observer.h"
 #include "include/cef_drag_handler.h"
 #include "include/cef_jsdialog_handler.h"
 #include "include/cef_parser.h"
 #include "include/cef_resource_request_handler.h"
+#include "include/cef_task.h"
+#include "include/wrapper/cef_closure_task.h"
 #include "command_line_apply.h"
 #include "artifact_page.h"
 #include "external_url.h"
 #include "local_file_handoff.h"
 #include "local_file_scope.h"
+#include "page_call.h"
 #include "page_scheme_registration.h"
 #include "shim_internal.h"
 
@@ -73,6 +77,7 @@
     case CMUX_SHIM_PAGE_DRAG_ENTER:
     case CMUX_SHIM_FILE_DIALOG:
     case CMUX_SHIM_STATUS_MESSAGE:
+    case CMUX_SHIM_AUTH_PROMPT:
       return true;
   }
   return false;
@@ -278,7 +283,34 @@ class Client : public CefClient,
     return true;
   }
 
+  // A server's 401 (basic, digest, NTLM): the host asks the person in the tab's own prompt, as for WebKit
+  // (BrowserHTTPAuth), and answers with cmux_shim_auth_continue. Chromium's own dialog needs a toolbar cmux
+  // never shows, so without this the challenge never ended and the page stayed blank. A proxy's challenge keeps
+  // Chromium's default.
+  bool GetAuthCredentials(CefRefPtr<CefBrowser> browser, const CefString& origin_url, bool is_proxy,
+                          const CefString& host, int port, const CefString& realm, const CefString& scheme,
+                          CefRefPtr<CefAuthCallback> callback) override {
+    if (is_proxy || !browser) return false;
+    const int token = AddAuthPrompt(callback);
+    std::string shown = host.ToString();
+    const bool secure = origin_url.ToString().rfind("https:", 0) == 0;
+    if (port != 0 && port != (secure ? 443 : 80)) shown += ":" + std::to_string(port);
+    Emit(CMUX_SHIM_AUTH_PROMPT, browser->GetIdentifier(), token, secure ? 1 : 0, 0, shown, realm.ToString());
+    return true;
+  }
+
   // MARK: Remote localhost
+
+  // A report OnBeforeBrowse makes (an external link, a sign-in callback, a local file, a store reroute) goes to the
+  // host once the callback returned, on the next UI task. The callback runs inside Chromium's navigation (a
+  // NavigationThrottle, a redirect's included), and Swift acts on these reports at once: a handoff closes its flow's
+  // tab, a reroute replaces the tab. A close that runs the page's beforeunload (TryCloseBrowser) from in there resets
+  // the very navigation that is calling out, and Chromium's CHECK ends the app: the 2026-11-25 nightly SIGTRAP
+  // (#57470), cmux_shim_try_close under the GitHub install's return to cmux-nightly://integration/complete.
+  static void EmitAfterNavigationCallback(int kind, int browser_id, int64_t a, const std::string& url) {
+    CefPostTask(TID_UI, base::BindOnce([](int kind, int id, int64_t a, std::string url) { Emit(kind, id, 0, a, 0, url); },
+                                       kind, browser_id, a, url));
+  }
 
   // A main-frame navigation that would leave its store (a loopback origin of
   // a remote machine, or the reverse) is cancelled; the host re-creates the
@@ -294,21 +326,21 @@ class Client : public CefClient,
     std::string url = request->GetURL().ToString();
     // A sign-in tab's callback never loads: the session ends with its URL.
     if (NavigationIsAuthCallback(id, url)) {
-      Emit(CMUX_SHIM_AUTH_CALLBACK, id, 0, is_redirect ? 1 : 0, 0, url);
+      EmitAfterNavigationCallback(CMUX_SHIM_AUTH_CALLBACK, id, is_redirect ? 1 : 0, url);
       return true;
     }
     // An agent-driven tab never commits a Chromium page (passwords.md, section 2).
     if (NavigationRefusedForAgent(id, url)) return true;
     if (cmux_shim::CEFHandsOffLocalFile(url)) {
-      Emit(CMUX_SHIM_LOCAL_FILE_HANDOFF, id, 0, 0, 0, url);
+      EmitAfterNavigationCallback(CMUX_SHIM_LOCAL_FILE_HANDOFF, id, 0, url);
       return true;
     }
     if (IsExternalAppURL(url)) {
-      Emit(CMUX_SHIM_EXTERNAL_URL, id, 0, user_gesture && !is_redirect ? 1 : 0, 0, url);
+      EmitAfterNavigationCallback(CMUX_SHIM_EXTERNAL_URL, id, user_gesture && !is_redirect ? 1 : 0, url);
       return true;
     }
     if (!NavigationViolatesGuard(id, url)) return false;
-    Emit(CMUX_SHIM_NAVIGATION_REROUTE, id, 0, is_redirect ? 1 : 0, 0, url);
+    EmitAfterNavigationCallback(CMUX_SHIM_NAVIGATION_REROUTE, id, is_redirect ? 1 : 0, url);
     return true;
   }
 
@@ -712,6 +744,18 @@ class Client : public CefClient,
                               size_t result_size) override {
     std::string json(static_cast<const char*>(result), result_size);
     Emit(CMUX_SHIM_DEVTOOLS_RESULT, browser->GetIdentifier(), message_id, success ? 1 : 0, 0, json);
+  }
+
+  // A page call's done message (cmux_shim_page_call, page_call.h): answered as its id's DEVTOOLS_RESULT.
+  bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, CefProcessId source,
+                                CefRefPtr<CefProcessMessage> message) override {
+    if (source != PID_RENDERER || message->GetName() != kPageCallDoneMessage) return false;
+    CefRefPtr<CefListValue> args = message->GetArgumentList();
+    if (args->GetSize() < 2) return true;
+    const bool ran = args->GetBool(1);
+    Emit(CMUX_SHIM_DEVTOOLS_RESULT, browser->GetIdentifier(), args->GetInt(0), ran ? 1 : 0, 0,
+         ran ? std::string("{}") : std::string("{\"error\":\"page call did not run\"}"));
+    return true;
   }
 
  private:

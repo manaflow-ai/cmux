@@ -9,15 +9,18 @@ use serde_json::{Value, json};
 use super::answer::{
     Prefetched, TicketCache, grant_vmk, key_text, parse_answer, read_reply, token_subject,
 };
-use super::client::{Marks, PARK_REDIAL, classify, park_until, pinned_daemon, resume_outcome};
+use super::client::{
+    Marks, PARK_REDIAL, PEER_JOIN_REDIAL, classify, join_stalled, park_until, peer_join_wait,
+    pinned_daemon, resume_outcome,
+};
 use super::contract::{
     Failure, Phase, PhaseTimes, PhasesOf, StdinLine, Step, Vmk, answer_line, connected_line,
-    detail_code, failure_line, parse_deadline, phases_line, route_line, served_line, serving_line,
-    stdin_line,
+    detail_code, failure_line, parse_deadline, phases_line, phases_line_on, route_line,
+    served_line, serving_line, stdin_line,
 };
 use super::{
-    DialArgs, DialService, ServeArgs, desktop_failure, parse, parse_key, parse_serve,
-    public_key_line, with_team_env,
+    DialArgs, DialService, ServeArgs, open_failure, parse, parse_key, parse_serve, public_key_line,
+    source, with_team_env,
 };
 
 fn words(text: &str) -> Vec<String> {
@@ -144,7 +147,54 @@ fn detail_codes_are_short_tokens_and_never_the_text() {
         ("relay WebSocket read failed", "closed"),
         ("relay WebSocket authentication was rejected", "rejected"),
         ("the machine has no daemon key", "daemon_key"),
+        ("SSH connection group is closed", "ssh_group_closed"),
+        ("could not start ssh: No such file or directory", "ssh_spawn"),
+        ("link transport failed: link closed during handshake", "handshake_closed"),
+        ("link is closed", "link_closed"),
+        ("link transport failed: the daemon closed the link before its welcome", "no_welcome"),
+        ("link transport failed: the daemon closed the link before link-ready", "no_link_ready"),
+        ("link transport failed: the ssh link ended (ssh exit 255)", "exit_255"),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Error: wireguard hub /h: socks reply \
+             0x04 (host unreachable): no WireGuard handshake with the VM (CONNECT to \
+             [fd00::7]:22) Connection closed by UNKNOWN port 65535'",
+            "wg_no_handshake",
+        ),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Error: wireguard hub /h: socks reply \
+             0x06 (TTL expired): TCP connect timed out after the WireGuard handshake (CONNECT \
+             to [fd00::7]:22)'",
+            "wg_connect_timeout",
+        ),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Connection timed out during banner \
+             exchange'",
+            "exit_255",
+        ),
+        ("link transport failed: the ssh link ended (ssh signal 9)", "signal_9"),
+        ("opening lane interactive on ssh://h did not finish within 15000 ms", "open_timeout"),
+        ("network changed", "network_changed"),
+        ("link protocol failed: bad frame", "link_protocol"),
+        ("noise handshake failed: decrypt", "noise"),
+        ("authorization failed: grant expired", "unauthorized"),
         ("unexpected Bearer eyJhbGciOi.secret-ticket", "other"),
+        ("reconnect deadline expired after 4 attempts", "resume_deadline"),
+        ("reconnect failed after 3 attempts: connection is closed", "closed"),
+        ("stale connection generation 2, current is 3", "stale_generation"),
+        ("connection generation changed from 2 to 3", "generation_changed"),
+        ("connection generation exhausted", "generation_exhausted"),
+        (
+            "daemon no longer has the requested logical session (it expired or was closed)",
+            "session_gone",
+        ),
+        ("too many connected clients: the daemon serves its limit of 256", "daemon_full"),
+        ("interactive replay buffer is full", "replay_full"),
+        ("bulk delivery window is full", "window_full"),
+        ("interactive outbound queue is full", "queue_full"),
+        ("interactive sequence gap: expected 6, got 9", "sequence_gap"),
+        ("frame belongs to another session", "wrong_session"),
+        ("outbound scheduler closed", "scheduler_closed"),
+        ("invalid session frame: short header", "invalid_frame"),
     ];
     let token = |code: &str| {
         (1..=24).contains(&code.len())
@@ -170,19 +220,33 @@ fn the_phases_line_is_pinned_and_never_a_route_line() {
         mux: ms(30),
         lanes: 3,
     };
-    let line = phases_line(VM, PhasesOf::Attempt(Phase::Connect), None, times, ms(760));
+    let line = phases_line_on(
+        VM,
+        PhasesOf::Attempt(Phase::Connect),
+        None,
+        times,
+        ms(760),
+        "wifi",
+        Some("relay.cmux.example"),
+    );
     assert_eq!(
         line,
         format!(
-            "carrier.phases machine={VM} phase=connect carrier=relay:0 outcome=ok ticket_ms=310 relay_ms=42 parked_ms=120 handshake_ms=250 mux_ms=30 lanes=3 ms=760\n"
+            "carrier.phases machine={VM} phase=connect carrier=relay:0 outcome=ok ticket_ms=310 relay_ms=42 parked_ms=120 handshake_ms=250 mux_ms=30 lanes=3 ms=760 net=wifi region=relay.cmux.example\n"
         )
     );
+    // No relay host (a stream on a held session) or one a reader could not split: unknown.
+    let bare = phases_line(VM, PhasesOf::Attempt(Phase::Connect), None, times, ms(760), None);
+    assert!(bare.contains(" region=unknown\n") && bare.contains(" net="), "{bare}");
+    let odd = phases_line_on(VM, PhasesOf::Stream, None, times, ms(1), "unknown", Some("a b"));
+    assert!(odd.ends_with(" net=unknown region=unknown\n"), "{odd}");
     let stream = phases_line(
         VM,
         PhasesOf::Stream,
         None,
         PhaseTimes { mux: ms(4), ..PhaseTimes::default() },
         ms(4),
+        None,
     );
     assert!(stream.contains(" phase=stream "), "{stream}");
     let failed = phases_line(
@@ -191,11 +255,12 @@ fn the_phases_line_is_pinned_and_never_a_route_line() {
         Some(Step::Parked),
         PhaseTimes::default(),
         ms(9),
+        None,
     );
     assert!(failed.contains(" phase=reconnect ") && failed.contains(" outcome=parked_timeout "));
     // cmuxterm-hq's start matrix fails a row on any cloud.connect line that
     // is not exactly a route line.
-    for line in [line, stream, failed] {
+    for line in [line, bare, stream, failed] {
         assert!(!line.contains("cloud.connect"), "{line}");
     }
 }
@@ -286,6 +351,10 @@ fn arguments_are_the_machine_and_one_deadline() {
         DialService::Desktop
     );
     assert_eq!(
+        parse(&words(&format!("dial --machine {VM} --service acpmux"))).unwrap().service,
+        DialService::Acpmux
+    );
+    assert_eq!(
         parse(&words(&format!("dial --service mux --machine {VM}"))).unwrap().service,
         DialService::Mux
     );
@@ -301,6 +370,7 @@ fn arguments_are_the_machine_and_one_deadline() {
         format!("dial --machine {VM} --host x"),
         format!("dial --machine {VM} --service ssh"),
         format!("dial --machine {VM} --service desktop --service desktop"),
+        format!("dial --machine {VM} --service acpmux --service mux"),
         format!("dial --machine {VM} --team team_0123"),
         format!("dial --machine {VM} --team team_0123456789ABCDEF0123"),
         format!("dial --machine {VM} --team user_0123456789abcdef0123"),
@@ -418,6 +488,69 @@ fn a_parked_link_is_redialed_long_before_the_deadline() {
     assert_eq!(park_until(deadline, now), now + PARK_REDIAL);
     let nearly = now + Duration::from_secs(3);
     assert_eq!(park_until(nearly, now), nearly);
+}
+
+/// A circuit the daemon never joins is given up after [`PEER_JOIN_REDIAL`] on the first
+/// attempt, not the 15 s control timeout; each attempt that stalled at the join doubles the next
+/// one's wait, up to that timeout, so a daemon that is only slow to join still connects.
+#[test]
+fn a_join_the_daemon_never_answers_is_redialed_in_seconds_and_backs_off() {
+    assert_eq!(peer_join_wait(0), PEER_JOIN_REDIAL);
+    assert!(PEER_JOIN_REDIAL <= Duration::from_secs(5), "{PEER_JOIN_REDIAL:?}");
+    assert_eq!(peer_join_wait(1), PEER_JOIN_REDIAL * 2);
+    assert_eq!(peer_join_wait(2), Duration::from_secs(15));
+    assert_eq!(peer_join_wait(40), Duration::from_secs(15));
+    assert!(join_stalled(&Failure::retry(
+        Step::Relay,
+        "link transport failed: relay circuit join timed out"
+    )));
+    assert!(!join_stalled(&Failure::retry(Step::Parked, "relay allocation timed out")));
+}
+
+/// A daemon that never answers a first connect's handshake is given up after
+/// [`HANDSHAKE_REDIAL`], not the 15 s handshake timeout; each attempt that stalled there doubles
+/// the next one's wait, up to that timeout, so a daemon that is only slow to answer still connects.
+#[test]
+fn a_handshake_the_daemon_never_answers_is_redialed_in_seconds_and_backs_off() {
+    use super::client::{HANDSHAKE_REDIAL, handshake_stalled, handshake_wait};
+    assert_eq!(handshake_wait(0), HANDSHAKE_REDIAL);
+    assert!(HANDSHAKE_REDIAL <= Duration::from_secs(5), "{HANDSHAKE_REDIAL:?}");
+    assert_eq!(handshake_wait(1), HANDSHAKE_REDIAL * 2);
+    assert_eq!(handshake_wait(2), Duration::from_secs(15));
+    assert_eq!(handshake_wait(40), Duration::from_secs(15));
+    assert!(!handshake_stalled(&Failure::retry(Step::Handshake, "the handshake timed out")));
+}
+
+/// The watch starts at the first lane's allocation (or the connection's start, when the link was
+/// allocated before it, while the dial asked for the daemon key), never during the park, and its
+/// failure is a retryable handshake failure the dial counts as a stall.
+#[tokio::test(start_paused = true)]
+async fn a_handshake_watch_runs_from_the_first_allocated_lane() {
+    use super::client::{HANDSHAKE_REDIAL, Progress, handshake_stalled, handshake_watch};
+    use tokio::time::{Instant, sleep, timeout};
+    let step = std::sync::Arc::new(Progress::default());
+    let began = Instant::now();
+    let watch = tokio::spawn({
+        let step = step.clone();
+        async move { (handshake_watch(&step, began, HANDSHAKE_REDIAL).await, Instant::now()) }
+    });
+    // Parked for 30 s: nothing fires while the relay has not allocated a lane.
+    sleep(Duration::from_secs(30)).await;
+    assert!(!watch.is_finished());
+    step.allocated_lane();
+    let allocated = Instant::now();
+    step.allocated_lane();
+    let (failure, fired) = watch.await.unwrap();
+    assert_eq!(fired - allocated, HANDSHAKE_REDIAL);
+    assert_eq!(failure.step, Step::Handshake);
+    assert!(failure.retryable && handshake_stalled(&failure), "{failure:?}");
+    assert_eq!(detail_code(&failure.detail).as_deref(), Some("timeout"));
+    // Allocated before the connection began: the wait runs from its start.
+    let since = Instant::now() + Duration::from_secs(6);
+    sleep(Duration::from_secs(6)).await;
+    let late = timeout(HANDSHAKE_REDIAL * 2, handshake_watch(&step, since, HANDSHAKE_REDIAL));
+    late.await.expect("the watch fires");
+    assert_eq!(Instant::now() - since, HANDSHAKE_REDIAL);
 }
 
 #[test]
@@ -558,15 +691,25 @@ fn the_team_comes_from_the_flag_else_the_environment_and_is_checked() {
 }
 
 #[test]
-fn the_connect_log_is_only_appended_and_stops_at_its_cap() {
+fn the_connect_log_is_appended_and_a_full_one_moves_aside_for_the_next_line() {
+    use super::route_log::{MAX_BYTES, append, previous};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("carrier").join("connect.log");
-    super::route_log::append(&path, "a\n");
-    super::route_log::append(&path, "b\n");
+    append(&path, "a\n");
+    append(&path, "b\n");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "a\nb\n");
-    std::fs::write(&path, vec![b'x'; super::route_log::MAX_BYTES as usize - 1]).unwrap();
-    super::route_log::append(&path, "c\n");
-    assert_eq!(std::fs::metadata(&path).unwrap().len(), super::route_log::MAX_BYTES - 1);
+    std::fs::write(&path, vec![b'x'; MAX_BYTES as usize - 1]).unwrap();
+    append(&path, "c\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "c\n", "a full log still takes lines");
+    assert_eq!(std::fs::metadata(previous(&path)).unwrap().len(), MAX_BYTES - 1);
+    std::fs::write(&path, vec![b'y'; MAX_BYTES as usize]).unwrap();
+    append(&path, "d\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "d\n");
+    assert_eq!(
+        std::fs::read(previous(&path)).unwrap()[0],
+        b'y',
+        "only the newest full log is kept"
+    );
 }
 
 #[test]
@@ -682,16 +825,175 @@ fn a_carrier_desktop_open_that_its_send_finds_the_session_gone_takes_a_fresh_ses
     use cmux_remote::bridge::BridgeError;
     use cmux_remote::service::ServiceError;
     let sent = BridgeError::Service(ServiceError::Client(ConnectionError::SessionUnavailable));
-    let failure = desktop_failure(sent, false);
+    let failure = open_failure(sent, false, "the desktop");
     assert!(failure.fresh_session && failure.retryable, "{}", failure.detail);
     assert_eq!(failure.step, Step::Relay);
-    let typed = desktop_failure(BridgeError::Service(ServiceError::SessionUnavailable), false);
+    let typed =
+        open_failure(BridgeError::Service(ServiceError::SessionUnavailable), false, "the desktop");
     assert!(typed.fresh_session, "{}", typed.detail);
     // A session that ended any other way is still the carrier's, and fatal.
-    let closed = desktop_failure(BridgeError::Service(ServiceError::Closed), false);
+    let closed = open_failure(BridgeError::Service(ServiceError::Closed), false, "the desktop");
     assert!(!closed.fresh_session && !closed.retryable, "{}", closed.detail);
     // The daemon's refusal is the service's.
-    let refused = desktop_failure(BridgeError::Rejected("not the owner".into()), false);
+    let refused = open_failure(BridgeError::Rejected("not the owner".into()), false, "the desktop");
     assert_eq!(refused.step, Step::Service);
     assert!(!refused.fresh_session);
+}
+
+/// A park whose asks answer, in turn, from `replies` (the last one repeats),
+/// counting them; `None` is an answer without the key.
+fn asks(
+    replies: Vec<Result<Option<[u8; 32]>, Failure>>,
+) -> (
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    impl Fn() -> std::future::Ready<Result<super::answer::CarrierAnswer, Failure>>,
+) {
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = count.clone();
+    let ask = move || {
+        let n = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let reply = replies[n.min(replies.len() - 1)].clone().map(|key| {
+            let mut value = answer_value();
+            value["daemon_key"] = key.map_or(Value::Null, |key| json!(key_text(&key)));
+            parse_answer(&value).unwrap()
+        });
+        std::future::ready(reply)
+    };
+    (count, ask)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_park_ends_at_a_refusal_for_good_not_at_the_deadline() {
+    use super::client::{PARKED_ASK_EVERY, park_for_key};
+    // A machine bound by an image older than the carrier: the ask before its bind
+    // has no key, the next is refused for good, and its daemon never registers.
+    let refused = Failure::fatal(
+        Step::Ticket,
+        "cmux-platform answered 409 cloud.carrier.image_unsupported: this machine runs an image older than the Cloud carrier",
+    );
+    let (count, ask) = asks(vec![Ok(None), Err(refused.clone())]);
+    let started = tokio::time::Instant::now();
+    let parked = tokio::time::timeout(
+        Duration::from_secs(180),
+        park_for_key(std::future::pending::<Result<(), Failure>>(), ask, PARKED_ASK_EVERY),
+    )
+    .await
+    .expect("the park ends before the deadline");
+    assert_eq!(parked.unwrap_err(), refused);
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert!(started.elapsed() <= PARKED_ASK_EVERY, "{:?}", started.elapsed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_park_keeps_asking_through_retryable_failures_and_stops_once_it_has_the_key() {
+    use super::client::park_for_key;
+    let every = Duration::from_secs(3);
+    let busy = Failure::retry(Step::Ticket, "cmux-platform answered 503 http: ");
+    let (count, ask) = asks(vec![Ok(None), Err(busy), Ok(Some([9; 32]))]);
+    let open = async {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        Ok::<_, Failure>("link")
+    };
+    let (link, daemon) = park_for_key(open, ask, every).await.unwrap();
+    assert_eq!((link, daemon), ("link", [9; 32]));
+    // At 0, 3 and 6 s; none after the key, nor once the link is allocated.
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_park_allocated_before_any_key_asks_once_more_and_pins_only_a_key() {
+    use super::client::park_for_key;
+    let every = Duration::from_secs(3);
+    let allocated = || async { Ok::<_, Failure>("link") };
+    let (count, ask) = asks(vec![Ok(None), Ok(Some([5; 32]))]);
+    assert_eq!(park_for_key(allocated(), ask, every).await.unwrap().1, [5; 32]);
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
+    // Still no key once allocated: the handshake never runs unpinned.
+    let (_, keyless) = asks(vec![Ok(None)]);
+    let failure = park_for_key(allocated(), keyless, every).await.unwrap_err();
+    assert_eq!(failure, Failure::fatal(Step::Ticket, "the machine has no daemon key"));
+}
+
+/// The cmux API the person names with `--cloud-api` passes the egress gate in enforce
+/// mode; a host nobody named is still refused.
+#[test]
+fn the_named_cloud_api_passes_the_gate() {
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let host = "cloud-api-carrier-test.org";
+    assert!(cmux_egress::check(host, "test").is_err());
+    let args = parse(&words(&format!(
+        "dial --machine {VM} --cloud-api https://{host} --cloud-token-file /t"
+    )))
+    .unwrap();
+    let _ = source(&args);
+    assert!(cmux_egress::check(host, "test").is_ok());
+    assert!(cmux_egress::check("unrelated-cloud-api-carrier-test.org", "test").is_err());
+}
+
+/// A `--cloud-api` the origin check refuses (plain http to a remote host) names nothing:
+/// its host stays refused by the egress gate.
+#[test]
+fn a_refused_cloud_api_names_nothing() {
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let host = "refused-cloud-api-carrier-test.org";
+    let args = parse(&words(&format!(
+        "dial --machine {VM} --cloud-api http://{host} --cloud-token-file /t"
+    )))
+    .unwrap();
+    assert!(source(&args).is_err());
+    assert!(cmux_egress::check(host, "test").is_err());
+}
+
+#[test]
+fn ticket_split_reads_the_platforms_server_timing_into_the_phases_line() {
+    use super::answer::ticket_split;
+    use super::contract::with_ticket_split;
+    assert_eq!(
+        ticket_split("auth;dur=3, resume;dur=0, scope;dur=1400, sign;dur=5").as_deref(),
+        Some("auth:3,resume:0,scope:1400,sign:5")
+    );
+    // Fractions keep their whole ms; a desc-only, oddly named or unparsable entry is left out.
+    assert_eq!(
+        ticket_split(
+            r#"auth;dur=2.7, calls;desc="3", Bad;dur=1, x y;dur=1, scope;dur=-1, sign;dur=4"#
+        )
+        .as_deref(),
+        Some("auth:2,sign:4")
+    );
+    assert_eq!(ticket_split(""), None);
+    assert_eq!(ticket_split("calls;desc=\"1\""), None);
+    let line =
+        "carrier.phases machine=vm_x phase=connect outcome=ok ticket_ms=1 ms=2 net=wifi region=r\n";
+    assert_eq!(
+        with_ticket_split(line.to_owned(), Some("auth:3,scope:1400")),
+        "carrier.phases machine=vm_x phase=connect outcome=ok ticket_ms=1 ms=2 net=wifi region=r ticket_split=auth:3,scope:1400\n"
+    );
+    assert_eq!(with_ticket_split(line.to_owned(), None), line);
+}
+
+#[test]
+fn mux_open_role_unavailable_retries_while_role_not_taken_stays_fatal() {
+    use super::contract::mux_open_failure;
+    use cmux_remote::bridge::BridgeError;
+
+    let unavailable = mux_open_failure(
+        &BridgeError::Rejected(
+            "mux_control.role_unavailable: the session daemon did not answer the role stamp".into(),
+        ),
+        false,
+    );
+    assert!(unavailable.retryable && !unavailable.fresh_session, "{}", unavailable.detail);
+    assert_eq!(unavailable.step, Step::Handshake);
+
+    let not_taken = mux_open_failure(
+        &BridgeError::Rejected(
+            "mux_control.role_not_taken: the session daemon did not take this grant's role".into(),
+        ),
+        false,
+    );
+    assert!(!not_taken.retryable && !not_taken.fresh_session, "{}", not_taken.detail);
+    assert_eq!(not_taken.step, Step::Handshake);
+
+    let gone = mux_open_failure(&BridgeError::Rejected("closed".into()), true);
+    assert!(gone.retryable && gone.fresh_session, "{}", gone.detail);
 }

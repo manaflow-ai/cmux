@@ -35,7 +35,8 @@ public final class ControlSocketServer: Sendable {
         public var maxLineBytes: Int
         /// Parsed request lines that may wait per connection before reading pauses.
         public var maxQueuedLinesPerConnection: Int
-        /// Unsent response bytes per connection before the client is dropped.
+        /// Unsent response bytes per connection before the client is dropped. One reply
+        /// longer than this is answered with a `response_too_large` error instead.
         public var maxOutboxBytesPerConnection: Int
         /// A symlink to `path` kept at the socket's old name, for tools that
         /// still use it; made only where nothing is, removed on stop.
@@ -97,6 +98,8 @@ public final class ControlSocketServer: Sendable {
         /// Spacing of accept retries while descriptors are exhausted.
         var acceptBackoff = Backoff(initial: .milliseconds(50), maximum: .seconds(2))
         var acceptSuspended = false
+        /// Answers `auth.session.request` (cmux NIGHTLY only; ``setSessionConsent(_:)``).
+        var sessionConsent: SessionConsentResponder?
     }
 
     /// `accept(2)`, replaceable in tests.
@@ -126,6 +129,13 @@ public final class ControlSocketServer: Sendable {
     }
 
     public var isRunning: Bool { state.withLock { $0.listener != nil } }
+
+    /// Makes this socket answer `auth.session.request` with `responder`, ahead of the access mode, for
+    /// connections accepted from now on (nil: the method is an unknown one again). Only cmux NIGHTLY sets
+    /// one; ``SessionConsentResponder`` says who it asks the person about.
+    public func setSessionConsent(_ responder: SessionConsentResponder?) {
+        state.withLock { $0.sessionConsent = responder }
+    }
 
     /// Open client connections.
     public var connectionCount: Int { state.withLock { $0.connections.count } }
@@ -299,7 +309,8 @@ public final class ControlSocketServer: Sendable {
             setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
             _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) | O_NONBLOCK)
             let peer = Self.peer(of: client)
-            let authorizer = ControlAuthorizer(configuration: configuration, peer: peer)
+            let consent = state.withLock { $0.sessionConsent }
+            let authorizer = ControlAuthorizer(configuration: configuration, peer: peer, consent: consent)
             let limits = ControlConnection.Limits(
                 maxLineBytes: configuration.maxLineBytes,
                 maxQueuedLines: configuration.maxQueuedLinesPerConnection,
@@ -326,7 +337,7 @@ public final class ControlSocketServer: Sendable {
                         break
                     }
                     let (response, keepOpen) = await authorizer.respond(to: line, router: router, connection: id)
-                    if let response { connection.send(response) }
+                    if let response { connection.send(Self.fitting(response, request: line, limit: limits.maxOutboxBytes)) }
                     connection.lineConsumed()
                     if !keepOpen { break }
                 }
@@ -335,9 +346,29 @@ public final class ControlSocketServer: Sendable {
         }
     }
 
+    /// `response`, or, when that one line alone is longer than the outbox cap, a `response_too_large` error for the
+    /// same request that names the cap. Such a line could never be sent: the connection would drop it by closing, and
+    /// the client would read only EOF, with nothing saying why. A client that stops reading is still disconnected once
+    /// its unsent replies pass the cap (`ControlConnection.send`).
+    static func fitting(_ response: String, request: String, limit: Int) -> String {
+        let bytes = response.utf8.count + 1
+        guard bytes > limit else { return response }
+        let line = ControlAuthorizer.unwrapEnvelopes(request.trimmingCharacters(in: .whitespacesAndNewlines))
+        let id = try? ControlWire.decode(line).get().id
+        let error = ControlError(
+            code: "response_too_large",
+            message: ControlStrings.format("control.error.responseTooLarge",
+                                           "Response of %1$lld bytes is over the %2$lld-byte limit for one reply; ask for less", bytes, limit),
+            data: ["bytes": JSONValue(bytes), "limit": JSONValue(limit)]
+        )
+        return ControlWire.encode(id: id, error: error)
+    }
+
     struct Peer: Sendable {
         var pid: pid_t?
         var uid: uid_t?
+        /// The uid and audit token `auth.session.request` checks.
+        var consent: SessionConsentPeer?
     }
 
     static func peer(of descriptor: Int32) -> Peer {
@@ -347,6 +378,6 @@ public final class ControlSocketServer: Sendable {
         var pid: pid_t = 0
         var length = socklen_t(MemoryLayout<pid_t>.size)
         let hasPID = getsockopt(descriptor, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0
-        return Peer(pid: hasPID ? pid : nil, uid: hasUID ? uid : nil)
+        return Peer(pid: hasPID ? pid : nil, uid: hasUID ? uid : nil, consent: SessionConsentPeer(connection: descriptor))
     }
 }

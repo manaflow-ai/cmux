@@ -1,4 +1,8 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#else
+import Foundation
+#endif
 import Foundation
 
 /// A damped spring in SwiftUI's `spring(response:dampingFraction:)` terms.
@@ -85,7 +89,10 @@ struct TabZoomState: Equatable, Sendable {
     static let reversalJumpToPage = 20.0
     static let reversalJumpToOverview = 10.0
     /// Settled when within this distance of the target, moving slower than `restVelocity`.
-    static let restDistance = 0.001
+    /// Settling snaps progress to the target: 0.0003 of the travel is under
+    /// a quarter point on a full-screen page, so the snap does not show
+    /// (0.001 left up to 0.7 pt for the settle frame to jump).
+    static let restDistance = 0.0003
     static let restVelocity = 0.01
 
     private(set) var progress: Double = 0

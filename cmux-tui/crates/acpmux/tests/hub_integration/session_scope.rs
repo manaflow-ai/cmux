@@ -64,6 +64,8 @@ async fn a_chats_harness_runs_in_its_own_cgroup_scope() {
         "scope",
         &[
             ("ACPMUX_SESSION_MEMORY_MB", "512"),
+            // Set: the default throttle depends on this machine's swap (none without).
+            ("ACPMUX_SESSION_MEMORY_HIGH_MB", "460"),
             ("ACPMUX_SESSION_SWAP_MB", "0"),
             ("ACPMUX_SESSIONS_SWAP_MAX", "0"),
             ("ACPMUX_SESSION_CPU_WEIGHT", "40"),
@@ -78,7 +80,7 @@ async fn a_chats_harness_runs_in_its_own_cgroup_scope() {
         "--scope",
         "--slice=acpmuxsessions.slice",
         "-p MemoryMax=536870912",
-        "-p MemoryHigh=483183819",
+        "-p MemoryHigh=482344960",
         "-p TasksMax=4096",
         "-p CPUWeight=40",
         "-p OOMPolicy=continue",
@@ -133,6 +135,10 @@ async fn no_limits_set_means_no_scope() {
             ("ACPMUX_SESSIONS_SWAP_MAX", "0"),
             ("ACPMUX_SESSION_TASKS_MAX", "0"),
             ("ACPMUX_SESSION_CPU_WEIGHT", "0"),
+            // On by default since #54137: off too, or a scope is made (and its slice call
+            // takes the one `limit_slice` turn the scope test's start waits on).
+            ("ACPMUX_SESSION_CPU_QUOTA_PCT", "0"),
+            ("ACPMUX_SESSION_IO_WEIGHT", "0"),
         ],
     )
     .await;

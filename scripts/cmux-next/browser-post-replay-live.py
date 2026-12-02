@@ -23,6 +23,7 @@ Quits through the quit action (the daemon keeps the tabs), relaunches, then quit
 quitEndSessions and stops the tag's daemons (TagTeardown).
 """
 import argparse, http.server, json, os, plistlib, subprocess, sys, tempfile, threading, time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
@@ -234,7 +235,8 @@ def submit(engine, case):
 
 
 def settle(engine, case, since, name):
-    time.sleep(6)  # time for a replayed POST to arrive; the count is the check
+    # sleep-ok: an observation window for a POST that must never come (a replay); absence has no event to wait on
+    time.sleep(6)
     snapshot(name)
     shown = shown_since(engine, case, since)
     print(f"note: {engine}/{case}: shown after the step: {shown or ['nothing (cmux page or blank)']}", flush=True)
@@ -255,7 +257,8 @@ try:
     check(launch() is not None, "the app starts")
     rpc("action.run", {"action": "workspace.selectFirst"})
     rpc("action.run", {"action": "newTab", "origin": "script", "focus": True})
-    time.sleep(1)
+    # Until the new workspace has a focused pane for the tabs.
+    wait_for(lambda: ((rpc("snapshot.get").get("topology") or {}).get("focus") or {}).get("pane"), "the new workspace's pane", 20)
     for engine in ENGINES:
         # duplicate
         tab = submit(engine, "duplicate")
@@ -308,6 +311,7 @@ try:
         wait_for(lambda: shown_since(engine, "relaunch", since), f"{engine}/relaunch shows a page", 15)
         settle(engine, "relaunch", since, f"{engine}-relaunch")
     # Tabs of the other cases came back too: none of them may send its form on the way.
+    # sleep-ok: an observation window for POSTs that must never come; absence has no event to wait on
     time.sleep(3)
     for engine in ENGINES:
         for case in CASES:

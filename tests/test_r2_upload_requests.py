@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 
 UPLOADER = Path(__file__).resolve().parents[1] / "scripts/ci/upload-r2-object.py"
@@ -322,7 +323,7 @@ class R2UploadRequestsTests(unittest.TestCase):
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                time.sleep(5)
+                time.sleep(5)  # sleep-ok: a server whose answer never starts within the 1 s attempt deadline
 
             def log_message(self, *_args):
                 pass
