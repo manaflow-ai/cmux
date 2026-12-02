@@ -86,10 +86,9 @@ PATH = re.compile(r"(?<![\w/.-])((?:\.{0,2}/)?[\w@.-]+(?:/[\w@.+-]+)+\.(?:tsx?|m
 ERROR_LINE = re.compile(r"error(?:\[E\d+\])?[:\s]|error TS\d+|\berror\b:|✖|✗|FAIL\b|ERR!|##\[error\]", re.I)
 RUST_CODE = re.compile(r"error\[(E\d{4})\]")
 TS_CODE = re.compile(r"\b(TS\d{4,5})\b")
-STAMP = re.compile(r"^(?:[^\t]*\t[^\t]*\t)?\d{4}-\d\d-\d\dT[\d:.]+Z ")
 ANSI = re.compile(r"\x1b?\[[0-9;]*m")
 # The first line of one error: rustc's `error[E0063]:`, tsc's `error TS2339` and oxc's `typescript(TS2339)`, a
-# `##[error]` annotation, a failed bun script. Warnings and the shell's echo of a script (`[36;1m`) are not.
+# `##[error]` annotation, a failed bun script.
 ERROR_START = re.compile(r"^\s*(?:error(?:\[E\d+\])?:|error TS\d+|.*\berror TS\d+:|.*typescript\(TS\d+\)|##\[error\]"
                          r"|.*: error:|×|✖|FAIL\b|.*\bERR!)")
 BLOCK = 8
@@ -217,7 +216,13 @@ def mode() -> str:
 
 
 def strip_log(text: str) -> list[str]:
-    return [ANSI.sub("", STAMP.sub("", line.rstrip("\r"))) for line in text.splitlines()]
+    # Only triage reads job logs. The workflow's other commands use sparse checkouts of this script alone.
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    from github_job_log import log_sections
+
+    return [line for _, _, lines in log_sections(text, keep_annotations=True) for line in lines]
 
 
 def error_blocks(lines: list[str]) -> list[str]:
@@ -227,7 +232,7 @@ def error_blocks(lines: list[str]) -> list[str]:
     out: list[str] = []
     seen: set[int] = set()
     for i, line in enumerate(lines):
-        if "[36;1m" in line or not ERROR_START.match(line):
+        if not ERROR_START.match(line):
             continue
         for k in range(i, min(len(lines), i + BLOCK + 1)):
             if k > i and re.match(r"^\s*warning\b", lines[k]):

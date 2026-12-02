@@ -180,6 +180,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_risk_tier_freeze_status_post.py
 
+      - name: Validate no risk evidence step can turn the check red
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_risk_tier_never_red.py
+
       # No polling loops in scripts or workflows: waits go through one
       # glaeda-gh wait (or a single gh run watch --interval 300). A loop that
       # must stay needs an allowlist entry with its reason.
@@ -189,6 +193,14 @@ jobs:
           python3 scripts/ci/polling_scan/test_vendored_sync.py
           python3 scripts/ci/polling_scan/test_polling_scan.py
           python3 scripts/ci/polling_scan/polling_scan.py --root . --allowlist scripts/ci/polling_scan/allowlist.json
+
+      # A published plugin or MCP config names a stable origin, never a quick
+      # tunnel: the cmux-cloud plugin's trycloudflare URL broke every install.
+      - name: Refuse tunnel URLs in published plugin and MCP configs
+        if: ${{ matrix.group == 'ci' }}
+        run: |
+          python3 tests/test_check_mcp_config_urls.py
+          python3 scripts/ci/check_mcp_config_urls.py
 
       - name: Validate the repository variable check
         if: ${{ matrix.group == 'ci' }}
@@ -247,13 +259,17 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_download_artifact_stall.py
 
-      - name: Validate the real Cloud journey takes its own Claude login first
+      - name: Validate the production Cloud journey calls no real model and reads no model secret
         if: ${{ matrix.group == 'ci' }}
-        run: python3 tests/test_cloud_journey_prod_own_login.py
+        run: python3 tests/test_cloud_journey_prod_no_model_secrets.py
 
       - name: Validate the production Cloud journey keeps its environment and signs in by OIDC
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cloud_journey_prod_oidc_sign_in.py
+
+      - name: Validate a failed cmux-tui build makes the production Cloud journey run a published one or report not run
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_cloud_journey_prod_not_run.py
 
       - name: Validate each Cloud journey cron starts only its own rows
         if: ${{ matrix.group == 'ci' }}
@@ -751,6 +767,9 @@ jobs:
       - name: Testbox keepalive counts a command in the checkout as use
         if: ${{ matrix.group == 'ci' }}
         run: ./tests/test_testbox_keepalive_busy.sh
+      - name: Testbox keepalive ends a long hold and names its holder
+        if: ${{ matrix.group == 'ci' }}
+        run: ./tests/test_testbox_keepalive_hold_cap.sh
 
       - name: Testbox source mtimes restore only unchanged files
         if: ${{ matrix.group == 'ci' }}
@@ -770,7 +789,7 @@ jobs:
 
       - name: Lint the Testbox lane helpers
         if: ${{ matrix.group == 'ci' }}
-        run: sc="$(scripts/ci/ensure-shellcheck.sh)" && "$sc" scripts/blacksmith-bounded-command.sh scripts/blacksmith-cmux-tui-testbox-stage.sh scripts/blacksmith-testbox-cleanup.sh scripts/blacksmith-testbox-keepalive.sh scripts/blacksmith-testbox-busy.sh tests/test_testbox_keepalive_busy.sh scripts/blacksmith-testbox-target-prune.sh scripts/blacksmith-testbox-release.sh tests/test_testbox_target_prune.sh scripts/ci/install-actionlint.sh tests/test_ci_actionlint_download.sh scripts/blacksmith-testbox-demo.sh scripts/blacksmith-testbox-approve.sh tests/test_testbox_approve.sh tests/test_testbox_demo_cleanup.sh
+        run: sc="$(scripts/ci/ensure-shellcheck.sh)" && "$sc" scripts/blacksmith-bounded-command.sh scripts/blacksmith-cmux-tui-testbox-stage.sh scripts/blacksmith-testbox-cleanup.sh scripts/blacksmith-testbox-keepalive.sh scripts/blacksmith-testbox-busy.sh tests/test_testbox_keepalive_busy.sh tests/test_testbox_keepalive_hold_cap.sh scripts/blacksmith-testbox-target-prune.sh scripts/blacksmith-testbox-release.sh tests/test_testbox_target_prune.sh scripts/ci/install-actionlint.sh tests/test_ci_actionlint_download.sh scripts/blacksmith-testbox-demo.sh scripts/blacksmith-testbox-approve.sh tests/test_testbox_approve.sh tests/test_testbox_demo_cleanup.sh
 
       - name: Test the actionlint downloader without a network outage
         if: ${{ matrix.group == 'ci' }}
@@ -1154,6 +1173,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_github_hosted_macos.py
 
+      - name: Validate that no workflow names a Blacksmith Linux, ARM or Windows label
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_no_blacksmith_labels.py
+
       - name: Validate the trusted web complexity workflow
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_web_complexity_trusted_workflow.py
@@ -1445,6 +1468,10 @@ jobs:
       - name: Validate app-host socket listener evidence
         if: ${{ matrix.group == 'app-host-execution' }}
         run: python3 tests/test_ci_app_host_socket_evidence.py
+
+      - name: Validate the test host gets Xcode's injection library
+        if: ${{ matrix.group == 'app-host-execution' }}
+        run: python3 tests/test_ci_stage_xctest_bundle_inject.py
 
       - name: Validate app-host xcodebuild attempt budget
         if: ${{ matrix.group == 'app-host-execution' }}
@@ -1740,6 +1767,10 @@ jobs:
         if: ${{ matrix.group == 'release-notary' }}
         run: python3 tests/test_classic_publish_lease.py
 
+      - name: Validate Cloud design internals stay private
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_cloud_internals_stay_private.py
+
       - name: Validate the Linux DEV signer (stock rcodesign, fake-rcodesign fixture)
         if: ${{ matrix.group == 'release-notary' }}
         run: python3 tests/test_rcodesign_sign_bundle_dev.py
@@ -1847,7 +1878,6 @@ jobs:
       - name: Validate nightly push throttle
         if: ${{ matrix.group == 'release-notary' }}
         run: |
-          python3 tests/test_ci_intent_familiar_review_git.py
           python3 tests/test_nightly_promotion_admission.py
           python3 tests/test_nightly_next_promotion_queue.py
           python3 tests/test_nightly_next_feed_watch.py
