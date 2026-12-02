@@ -4,12 +4,13 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { mkdirSync } from "node:fs";
-import type { AgentKind, FromMachine, ToMachine } from "@cloud-ts/protocol";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import type { AgentKind, ChatEvent, FromMachine, HarnessInfo, SessionResume, ToMachine } from "@cloud-ts/protocol";
 import { PROTOCOL_VERSION, parse } from "@cloud-ts/protocol";
 import { AcpHost } from "./agents/acp.ts";
 import { EchoHost } from "./agents/echo.ts";
-import type { AgentHost, AgentSession } from "./agents/types.ts";
+import { ACP_KINDS, type AcpKind } from "./agents/registry.ts";
+import type { AgentHost, AgentSession, StartOpts } from "./agents/types.ts";
 import { MACHINE_EXTS } from "./ext/index.ts";
 import type { MachineApi } from "./ext/types.ts";
 
@@ -32,15 +33,34 @@ const warmTargets = new Map<AgentKind, number>(
     }),
 );
 
-const hosts: Record<AgentKind, AgentHost> = {
-  echo: new EchoHost(chatsDir),
-  claude: new AcpHost("claude", chatsDir),
-  codex: new AcpHost("codex", chatsDir),
-};
-for (const k of ["claude", "codex"] as const) (hosts[k] as AcpHost).onWarmChange = () => send({ op: "warm", warm: warmCounts() });
-for (const [k, n] of warmTargets) hosts[k].fill(n);
+// One host per harness in the registry (agents/registry.ts), plus the built-in echo.
+const acpHosts = Object.fromEntries(
+  ACP_KINDS.map((k) => {
+    const h = new AcpHost(k, chatsDir);
+    h.onWarmChange = sendWarm;
+    return [k, h];
+  }),
+) as Record<AcpKind, AcpHost>;
+const hosts: Record<AgentKind, AgentHost> = { echo: new EchoHost(chatsDir), ...acpHosts };
+for (const [k, n] of warmTargets) hosts[k]?.fill(n);
 
 const sessions = new Map<string, AgentSession>();
+
+// What loads each session again after this process is gone (a machine restart from disk):
+// the harness's own session id, its folder and the thread's settings.
+const indexPath = join(chatsDir, ".sessions.json");
+let index: Record<string, SessionResume> = {};
+try {
+  index = JSON.parse(readFileSync(indexPath, "utf8")) as Record<string, SessionResume>;
+} catch {
+  // first boot
+}
+function remember(sessionId: string) {
+  const info = sessions.get(sessionId)?.resumeInfo?.();
+  if (!info || JSON.stringify(index[sessionId]) === JSON.stringify(info)) return;
+  index[sessionId] = info;
+  writeFileSync(indexPath, JSON.stringify(index));
+}
 const terms = new Map<string, { proc: ReturnType<typeof Bun.spawn> }>();
 
 let ws: WebSocket | null = null;
@@ -53,8 +73,25 @@ function send(m: FromMachine) {
 
 function warmCounts(): Partial<Record<AgentKind, number>> {
   const out: Partial<Record<AgentKind, number>> = {};
-  for (const k of ["claude", "codex"] as const) out[k] = hosts[k].ready;
+  for (const k of ACP_KINDS) if (k === "claude" || k === "codex" || hosts[k].ready || warmTargets.has(k)) out[k] = hosts[k].ready;
   return out;
+}
+
+/** Every harness in the registry: installed or not, and its models, modes and commands once known. */
+function harnesses(): HarnessInfo[] {
+  return ACP_KINDS.map((k) => acpHosts[k].info());
+}
+
+// Warm counts and harness info change in bursts (a refill reports its options, then its
+// commands); one message per tick carries the latest.
+let warmQueued = false;
+function sendWarm() {
+  if (warmQueued) return;
+  warmQueued = true;
+  queueMicrotask(() => {
+    warmQueued = false;
+    send({ op: "warm", warm: warmCounts(), harnesses: harnesses() });
+  });
 }
 
 const api: MachineApi = {
@@ -81,6 +118,7 @@ function connect() {
         machineId,
         version: PROTOCOL_VERSION,
         warm: warmCounts(),
+        harnesses: harnesses(),
         bootMs: Math.round(Date.now() - bootT0),
       } satisfies FromMachine),
     );
@@ -97,34 +135,113 @@ function connect() {
   sock.onerror = () => {};
 }
 
+function sessionEvent(sessionId: string, ev: ChatEvent) {
+  send({ op: "session.event", sessionId, ev });
+}
+
+function sessionError(sessionId: string, message: string) {
+  sessionEvent(sessionId, { t: "error", message });
+  sessionEvent(sessionId, { t: "status", status: "error", detail: message });
+}
+
+/** Tells the control plane a session is usable, with the harness's session id and the pickers. */
+function announce(sessionId: string, warmHit: boolean, ms: number, resumed: boolean) {
+  const session = sessions.get(sessionId);
+  if (!session) return;
+  send({ op: "session.ready", sessionId, warmHit, ms, acpSessionId: session.resumeInfo?.()?.acpSessionId, options: session.options?.(), resumed });
+  remember(sessionId);
+}
+
+const opening = new Map<string, Promise<AgentSession | null>>();
+
+/** Starts (or loads, with `opts.resume`) a session once, however many messages ask for it. */
+function openSession(sessionId: string, host: AgentHost, opts: StartOpts): Promise<AgentSession | null> {
+  const live = sessions.get(sessionId);
+  if (live) return Promise.resolve(live);
+  let p = opening.get(sessionId);
+  if (p) return p;
+  const t = performance.now();
+  p = host
+    .start(opts, (ev) => {
+      sessionEvent(sessionId, ev);
+      // A session that brought its agent back by itself (the process had died) may have a new
+      // harness session id and has its settings applied again: record both, here and upstream.
+      if (ev.t === "resumed" && sessions.has(sessionId)) queueMicrotask(() => announce(sessionId, false, 0, true));
+      else if (ev.t === "config" && sessions.has(sessionId)) queueMicrotask(() => remember(sessionId));
+    })
+    .then(
+      ({ session, warmHit }) => {
+        sessions.set(sessionId, session);
+        announce(sessionId, warmHit, Math.round(performance.now() - t), !!opts.resume);
+        sendWarm();
+        return session;
+      },
+      (e: Error) => {
+        sessionError(sessionId, e.message);
+        return null;
+      },
+    )
+    .finally(() => opening.delete(sessionId));
+  opening.set(sessionId, p);
+  return p;
+}
+
+/**
+ * The live session, or the one this machine lost (it restarted): loaded again from the
+ * index on disk, or from what the control plane knows (`hint`).
+ */
+function sessionFor(sessionId: string, hint?: SessionResume): Promise<AgentSession | null> {
+  const live = sessions.get(sessionId);
+  if (live) return Promise.resolve(live);
+  const pending = opening.get(sessionId);
+  if (pending) return pending;
+  const resume = index[sessionId] ?? hint;
+  const host = resume && hosts[resume.agent as AgentKind];
+  if (!resume || !host) {
+    sessionError(sessionId, "this machine no longer has the session, and nothing to load it from");
+    return Promise.resolve(null);
+  }
+  return openSession(sessionId, host, { sessionId, model: resume.model, effort: resume.effort, mode: resume.mode, config: resume.config, cwd: resume.cwd, resume });
+}
+
 async function handle(m: ToMachine) {
   switch (m.op) {
     case "ping":
       return send({ op: "pong", at: m.at });
     case "session.start": {
-      const t = performance.now();
-      try {
-        const { session, warmHit } = await hosts[m.agent].start(
-          { sessionId: m.sessionId, model: m.model, effort: m.effort, mode: m.mode, cwd: m.cwd, env: m.env },
-          (ev) => send({ op: "session.event", sessionId: m.sessionId, ev }),
-        );
-        sessions.set(m.sessionId, session);
-        send({ op: "session.ready", sessionId: m.sessionId, warmHit, ms: Math.round(performance.now() - t) });
-        send({ op: "warm", warm: warmCounts() });
-        // Pipelined first prompt: no extra round trip between "ready" and "send".
-        if (m.prompt) void session.prompt(m.prompt);
-      } catch (e) {
-        send({ op: "session.event", sessionId: m.sessionId, ev: { t: "error", message: (e as Error).message } });
-        send({ op: "session.event", sessionId: m.sessionId, ev: { t: "status", status: "error", detail: (e as Error).message } });
-      }
+      const host = hosts[m.agent];
+      if (!host) return sessionError(m.sessionId, `no harness ${m.agent} on this machine`);
+      // A thread's start that arrives twice (a control plane retry) must not start two agents.
+      const starting = openSession(m.sessionId, host, { sessionId: m.sessionId, model: m.model, effort: m.effort, mode: m.mode, cwd: m.cwd, env: m.env, config: m.config, resume: m.resume });
+      const session = await starting;
+      // Pipelined first prompt: no extra round trip between "ready" and "send".
+      if (session && (m.prompt || m.content?.length)) void session.prompt(m.prompt ?? "", { content: m.content, promptId: m.promptId });
       return;
     }
-    case "session.prompt":
-      return void sessions.get(m.sessionId)?.prompt(m.text);
+    case "session.prompt": {
+      const session = await sessionFor(m.sessionId, m.resume);
+      if (!session) return;
+      await session.prompt(m.text, { content: m.content, promptId: m.promptId, steer: m.steer });
+      return remember(m.sessionId);
+    }
     case "session.cancel":
       return sessions.get(m.sessionId)?.cancel();
     case "session.permission":
       return sessions.get(m.sessionId)?.answerPermission(m.requestId, m.optionId);
+    case "session.config": {
+      const session = await sessionFor(m.sessionId, m.resume);
+      if (!session) return;
+      if (!session.configure) return sessionEvent(m.sessionId, { t: "error", message: "this harness has no settings to change" });
+      await session.configure({ model: m.model, effort: m.effort, mode: m.mode, config: m.config });
+      return remember(m.sessionId);
+    }
+    case "session.answer":
+      return sessions.get(m.sessionId)?.answerQuestion?.(m.requestId, m.action, m.content);
+    case "session.unqueue":
+      return sessions.get(m.sessionId)?.unqueue?.(m.promptId);
+    case "harness.probe":
+      hosts[m.agent]?.probe?.();
+      return sendWarm();
     case "term.open": {
       const shell = process.env.SHELL ?? "/bin/sh";
       const proc = Bun.spawn(m.cmd ?? [shell, "-l"], {

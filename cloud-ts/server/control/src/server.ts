@@ -20,11 +20,17 @@ export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
     case "unsub":
       return control.unsubscribe(m.threadId, sub);
     case "prompt":
-      return void control.prompt(m.threadId, m.text).catch((e) => sub.send({ op: "error", message: e.message }));
+      return void control.prompt(m.threadId, m.text, { content: m.content, steer: m.steer }).catch((e) => sub.send({ op: "error", message: e.message }));
     case "cancel":
       return control.cancel(m.threadId);
     case "permission":
       return control.permission(m.threadId, m.requestId, m.optionId);
+    case "config":
+      return void control.configure(m.threadId, m).catch((e) => sub.send({ op: "error", message: e.message }));
+    case "answer":
+      return control.answer(m.threadId, m.requestId, m.action, m.content);
+    case "unqueue":
+      return control.unqueue(m.threadId, m.promptId);
     case "term.open": {
       const mach = control.getMachine(m.machineId);
       if (!mach || (sub.principal && mach.teamId && mach.teamId !== sub.principal.teamId)) return sub.send({ op: "error", message: "no machine" });

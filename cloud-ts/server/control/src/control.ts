@@ -13,13 +13,18 @@ import type {
   ThreadInfo,
   ToMachine,
 } from "@cloud-ts/protocol";
+import type { HarnessInfo, PromptPart, SessionResume } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient } from "./features/types.ts";
 
 export type Subscriber = LiveClient;
-type Link = { send(m: ToMachine): void; warm: Partial<Record<AgentKind, number>>; connectedAt: number };
+type Link = { send(m: ToMachine): void; warm: Partial<Record<AgentKind, number>>; connectedAt: number; harnesses?: HarnessInfo[] };
+
+/** Pickers a client may change on a thread: model, effort, mode, and other harness settings by config id. */
+export type ThreadConfig = { model?: string; effort?: string; mode?: string; config?: Record<string, string> };
+export type PromptExtras = { content?: PromptPart[]; steer?: boolean };
 
 export type Machine = MachineInfo & { providerId: string; token: string };
 
@@ -266,6 +271,7 @@ export class Control {
     switch (msg.op) {
       case "hello": {
         link.warm = msg.warm;
+        if (msg.harnesses) link.harnesses = msg.harnesses;
         this.links.set(machineId, link);
         if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
         for (const w of this.linkWaiters.get(machineId) ?? []) w(link);
@@ -274,10 +280,17 @@ export class Control {
       }
       case "warm":
         link.warm = msg.warm;
+        if (msg.harnesses) link.harnesses = msg.harnesses;
         return;
       case "session.ready": {
         const tid = this.bySession.get(msg.sessionId);
-        if (tid) this.mark(tid, "session_ready");
+        if (!tid) return;
+        const t = this.threads.get(tid)!;
+        // The harness's own session id: what a machine that lost the session loads it by.
+        if (msg.acpSessionId) t.acpSessionId = msg.acpSessionId;
+        if (msg.options) t.options = msg.options;
+        if (msg.resumed) this.setThread(t, {});
+        else this.mark(tid, "session_ready");
         return;
       }
       case "session.event": {
@@ -288,6 +301,10 @@ export class Control {
         if (msg.ev.t === "text" && t.marks.first_text === undefined) this.mark(tid, "first_text");
         if (msg.ev.t === "turn_end" && t.marks.turn_end === undefined) this.mark(tid, "turn_end");
         if (msg.ev.t === "status") this.setThread(t, { status: msg.ev.status });
+        // The pickers and the context numbers ride on the thread too, so a list or a
+        // composer shows them without reading the log.
+        if (msg.ev.t === "config") this.setThread(t, { options: msg.ev.options });
+        if (msg.ev.t === "usage") this.setThread(t, { usage: { ...t.usage, ...msg.ev.usage } });
         this.append(tid, msg.ev);
         return;
       }
@@ -432,22 +449,24 @@ export class Control {
       mode: req.mode ?? null,
       repo: req.repo ?? null,
       cwd: req.cwd ?? null,
+      config: req.config ?? null,
     };
     this.threads.set(id, t);
     this.bySession.set(t.sessionId, id);
     this.t0.set(id, t0);
     this.o.store.putThread(t);
-    if (req.prompt) this.append(id, { t: "user", text: req.prompt });
+    const promptId = req.prompt || req.content?.length ? newId("p") : undefined;
+    if (promptId) this.append(id, { t: "user", text: req.prompt ?? "", id: promptId, ...(req.content?.length ? { content: req.content } : {}) });
     for (const s of this.globalSubs) if (visibleTo(s.principal, t.teamId)) s.send({ op: "thread", thread: t });
     for (const f of this.features) f.onThreadCreated?.(t, principal, this.ctx);
-    void this.place(t, req, principal).catch((e) => {
+    void this.place(t, req, principal, promptId).catch((e) => {
       this.append(id, { t: "error", message: (e as Error).message });
       this.setThread(t, { status: "error" });
     });
     return t;
   }
 
-  private async place(t: ThreadInfo, req: CreateThreadRequest, principal: Principal | null) {
+  private async place(t: ThreadInfo, req: CreateThreadRequest, principal: Principal | null, promptId?: string) {
     const size = req.size ?? "sm";
     let m: Machine | null = null;
     let path: StartMarks["path"];
@@ -496,19 +515,103 @@ export class Control {
       cwd,
       env,
       prompt: req.prompt,
+      content: req.content?.length ? req.content : undefined,
+      promptId,
+      config: t.config ?? undefined,
     });
     this.mark(t.id, "session_sent");
-    if (req.prompt) this.mark(t.id, "prompt_sent");
+    if (promptId) this.mark(t.id, "prompt_sent");
   }
 
-  async prompt(threadId: string, text: string) {
-    const t = this.threads.get(threadId);
-    if (!t?.machineId) throw new Error("thread has no machine yet");
+  /** The thread's machine link, resuming a paused machine first. */
+  private async threadLink(t: ThreadInfo): Promise<Link> {
+    if (!t.machineId) throw new Error("thread has no machine yet");
     const m = this.machines.get(t.machineId);
     if (m?.state === "paused") await this.resumeMachine(m.id);
-    const link = await this.waitLink(t.machineId);
-    this.append(threadId, { t: "user", text });
-    link.send({ op: "session.prompt", sessionId: t.sessionId, text });
+    return this.waitLink(t.machineId);
+  }
+
+  /** What a machine that no longer holds the thread's session loads it from (after a restart from disk). */
+  private resumeOf(t: ThreadInfo): SessionResume | undefined {
+    if (!t.acpSessionId) return undefined;
+    return {
+      agent: t.agent,
+      acpSessionId: t.acpSessionId,
+      cwd: t.cwd ?? undefined,
+      model: t.model ?? undefined,
+      effort: t.effort ?? undefined,
+      mode: t.mode ?? undefined,
+      config: t.config ?? undefined,
+    };
+  }
+
+  /**
+   * Sends a prompt. While a turn runs it waits in the machine's queue (a `queue` event lists
+   * it); with `steer` it goes into the running turn instead. Returns the prompt's id.
+   */
+  async prompt(threadId: string, text: string, extra: PromptExtras = {}) {
+    const t = this.threads.get(threadId);
+    if (!t) throw new Error(`no thread ${threadId}`);
+    const link = await this.threadLink(t);
+    const promptId = newId("p");
+    const content = extra.content?.length ? extra.content : undefined;
+    this.append(threadId, { t: "user", text, id: promptId, ...(content ? { content } : {}), ...(extra.steer ? { steer: true } : {}) });
+    link.send({ op: "session.prompt", sessionId: t.sessionId, text, content, promptId, steer: extra.steer || undefined, resume: this.resumeOf(t) });
+    return promptId;
+  }
+
+  /**
+   * Changes a thread's model, effort, mode or another harness setting mid-thread. The record
+   * keeps what was asked for; the machine answers with a `config` event (what is in effect,
+   * also on `thread.options`) or an `error` event when the harness refused.
+   */
+  async configure(threadId: string, patch: ThreadConfig) {
+    const t = this.threads.get(threadId);
+    if (!t) throw new Error(`no thread ${threadId}`);
+    const link = await this.threadLink(t);
+    const resume = this.resumeOf(t);
+    const next: Partial<ThreadInfo> = {};
+    if (patch.model !== undefined) next.model = patch.model;
+    if (patch.effort !== undefined) next.effort = patch.effort;
+    if (patch.mode !== undefined) next.mode = patch.mode;
+    if (patch.config) next.config = { ...t.config, ...patch.config };
+    this.setThread(t, next);
+    link.send({ op: "session.config", sessionId: t.sessionId, model: patch.model, effort: patch.effort, mode: patch.mode, config: patch.config, resume });
+  }
+
+  /** Answers an ask-user question (`question` event). */
+  answer(threadId: string, requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>) {
+    const t = this.threads.get(threadId);
+    if (t?.machineId) this.links.get(t.machineId)?.send({ op: "session.answer", sessionId: t.sessionId, requestId, action, content });
+  }
+
+  /** Drops a prompt that is still queued behind the running turn. */
+  unqueue(threadId: string, promptId: string) {
+    const t = this.threads.get(threadId);
+    if (t?.machineId) this.links.get(t.machineId)?.send({ op: "session.unqueue", sessionId: t.sessionId, promptId });
+  }
+
+  /**
+   * Every harness with what the machines report about it: installed, its models, efforts,
+   * modes and slash commands. A machine that has started the harness knows its pickers; ask
+   * one (`probeHarness`) when none has. With `machineId`, that machine's view only.
+   */
+  harnesses(machineId?: string): HarnessInfo[] {
+    const out = new Map<string, HarnessInfo>();
+    const score = (h: HarnessInfo) => (h.options ? 2 : 0) + (h.available ? 1 : 0);
+    for (const [id, link] of this.links) {
+      if (machineId && id !== machineId) continue;
+      for (const h of link.harnesses ?? []) {
+        const have = out.get(h.id);
+        if (!have || score(h) > score(have)) out.set(h.id, h);
+      }
+    }
+    return [...out.values()];
+  }
+
+  /** Asks machines to start a harness once, so its pickers are known before a thread uses it. */
+  probeHarness(agent: AgentKind, machineId?: string) {
+    for (const [id, link] of this.links) if (!machineId || id === machineId) link.send({ op: "harness.probe", agent });
   }
 
   cancel(threadId: string) {
