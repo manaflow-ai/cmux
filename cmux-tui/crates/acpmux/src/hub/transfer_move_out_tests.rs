@@ -45,7 +45,7 @@ impl PageSource for ScriptedPages {
         params: Value,
     ) -> BoxFuture<'a, Result<Value, RpcError>> {
         self.asked.lock().unwrap().push((method.to_owned(), params));
-        let answer = self.answer.take().unwrap_or_else(|| Ok(Value::Null));
+        let answer = self.answer.take().unwrap_or(Ok(Value::Null));
         Box::pin(async move { answer })
     }
 }
