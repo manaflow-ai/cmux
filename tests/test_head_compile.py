@@ -176,12 +176,12 @@ Repair: https://github.com/manaflow-ai/cmuxterm-hq/blob/main/REPAIR.md#builds-fr
 """
 # A step that ran and found a compile error. The step's own output may quote a refusal (a nested client); the
 # client's own last word is that the job failed.
-RAN_RED = """cmux-ci: job 9f2c41 on cmux13s-mac-mini; waiting
+RAN_RED = """cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)
    Compiling cmux-cloud-api v0.1.0
 cmux-ci: controller HTTP 404: no such job (a nested client in the step's own output)
 error[E0308]: mismatched types
   --> crates/cmux-cloud-api/src/lib.rs:240:31
-cmux-ci: job 9f2c41 did not succeed (failed)
+cmux-ci: step 9f2c41 failed on cmux13s-mac-mini
 """
 # A fake cmux-ci: `run` (the linux leg) and `compile-check` (the app leg) each print their FAKE_* file and exit with
 # its FAKE_*_CODE.
