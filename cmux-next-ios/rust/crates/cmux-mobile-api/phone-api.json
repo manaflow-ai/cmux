@@ -11424,6 +11424,14 @@
       "service": "lan"
     },
     {
+      "capability": "link-events-v1",
+      "description": "The phone's journal of why its links ended.",
+      "kind": "request",
+      "name": "link/link-events",
+      "params": true,
+      "service": "link-events"
+    },
+    {
       "description": "Swift live code patches (cmux Dev phones).",
       "kind": "request",
       "name": "link/live-code",

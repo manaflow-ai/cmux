@@ -85,6 +85,7 @@ host_services! {
     (SiteData, "site-data"),
     (PhonePage, "phone-page"),
     (PhoneFrames, "phone-frames"),
+    (LinkEvents, "link-events"),
     (Tabs, "tabs"),
     (Lan, "lan"),
 }
@@ -121,6 +122,7 @@ pub const MAILBOX_SEND: &str = "mailbox-send-v1";
 pub const MAC_DISPLAY: &str = "mac-display-v1";
 pub const TRY_PR: &str = "try-pr-v1";
 pub const API_DESCRIBE: &str = "api-describe-v1";
+pub const LINK_EVENTS: &str = "link-events-v1";
 pub const SITE_DATA_HANDOFF: &str = "site-data-handoff-v1";
 
 pub const CLOUD_MOBILE_CHAT: &str = "cloud-mobile-chat-v1";
@@ -250,6 +252,11 @@ pub const ALL: &[Capability] = &[
         API_DESCRIBE,
         "(2026-11-27) The host serves `api`: every method a phone may call on this Mac with its JSON Schemas (`list`, `describe`, `llms`), so a phone checks what this Mac answers instead of its version (cmux-mobile-api).",
         &["service:api"],
+    ),
+    host(
+        LINK_EVENTS,
+        "(2026-12-01) The host serves `link-events`: the phone hands over its journal of why its links ended (the app left the screen, the process paused, the network changed, a dial, a close with its errno), logged in hostd's log beside its own `link down` lines.",
+        &["service:link-events"],
     ),
     host(
         BROWSER_STREAM,

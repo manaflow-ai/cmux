@@ -110,6 +110,19 @@ fn keep_accepted(
 }
 
 /// tailscaled's path to `ip` now: the cached view, else one read bounded by `READ_WAIT`.
+/// The address this Mac sends from toward `remote`: the route's own choice, read from a
+/// connected UDP socket (no packet is sent).
+fn local_address_toward(remote: std::net::SocketAddr) -> Option<std::net::IpAddr> {
+    let any: std::net::SocketAddr = if remote.is_ipv4() {
+        (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
+    } else {
+        (std::net::Ipv6Addr::UNSPECIFIED, 0).into()
+    };
+    let socket = std::net::UdpSocket::bind(any).ok()?;
+    socket.connect(remote).ok()?;
+    Some(socket.local_addr().ok()?.ip())
+}
+
 async fn tailnet_path(ip: std::net::IpAddr) -> Option<cmux_tailnet_local::PeerPath> {
     const READ_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
     tokio::task::spawn_blocking(move || {
@@ -227,7 +240,28 @@ pub async fn start(
                 // A LAN link rides no WireGuard overlay, so it has no viewport sync port.
                 viewport: None,
             };
-            tracing::info!(phone = peer.device_id, session_id = peer.session_id, "LAN link up");
+            // Which of this Mac's addresses the phone reached and from where: a link over the
+            // Wi-Fi address, the wired one or the tailnet reads apart in the log.
+            let scope = cmux_mobile_link::dial::peer_scope(remote.map(|remote| remote.ip()));
+            let local = remote.and_then(local_address_toward);
+            tracing::info!(
+                phone = peer.device_id,
+                session_id = peer.session_id,
+                ?remote,
+                scope,
+                ?local,
+                "LAN link up"
+            );
+            if let Some(remote) = remote.filter(|remote| cmux_tailnet_local::is_tailnet_ip(remote.ip())) {
+                // Direct or through a tailnet relay: asked after the link is up, so the answer
+                // never delays it.
+                let session_id = peer.session_id.clone();
+                tokio::spawn(async move {
+                    let path = tailnet_path(remote.ip()).await;
+                    let kind = path.as_ref().map(cmux_tailnet_local::PeerPath::kind);
+                    tracing::info!(session_id, ?kind, "LAN link over the tailnet");
+                });
+            }
             crate::host::lan_link_up(&peer.device_id);
             tokio::spawn(crate::host::serve_link(
                 connected,
@@ -266,6 +300,16 @@ pub(crate) async fn enroll(peer: &Peer, args: &Value, sender: &ChannelSender) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_link_up_line_names_the_mac_address_the_phone_reached() {
+        let loopback: std::net::SocketAddr = (std::net::Ipv4Addr::LOCALHOST, 7421).into();
+        assert_eq!(local_address_toward(loopback), Some(std::net::Ipv4Addr::LOCALHOST.into()));
+        let tailnet: std::net::IpAddr = "100.84.1.2".parse().unwrap();
+        assert_eq!(cmux_mobile_link::dial::peer_scope(Some(tailnet)), "tailnet");
+        let wifi: std::net::IpAddr = "172.20.21.40".parse().unwrap();
+        assert_eq!(cmux_mobile_link::dial::peer_scope(Some(wifi)), "lan");
+    }
 
     #[test]
     fn the_carrier_setting_reads_like_the_mac_daemon() {
