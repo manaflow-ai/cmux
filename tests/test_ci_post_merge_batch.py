@@ -2374,10 +2374,6 @@ class PerTestRedTest(unittest.TestCase):
             self.assertEqual(pmb.job_log("o/r", 7, run=ok), "test result: ok")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class JudgeDeferTest(unittest.TestCase):
     """A judge rate limited past POST_MERGE_JUDGE_DEFER_SECONDS gives back its runner and the next tick reruns it
     alone (probe run 46538462440, 11-30 23:42Z: 14 min on a cmux-linux runner to sleep 832 s)."""
@@ -2463,8 +2459,78 @@ class JudgeDeferTest(unittest.TestCase):
     def test_a_judge_that_failed_for_another_reason_is_not_rerun(self) -> None:
         jobs = [{"id": 5, "name": "judge", "conclusion": "failure",
                  "steps": [{"name": pmb.DEFER_STEP, "conclusion": "skipped"}]}]
-        self.assertIsNone(pmb.deferred_judge(jobs))
+        self.assertIsNone(pmb.deferred_job(jobs))
         old = {**run(9, "b" * 40, ago(60 * 7)), "conclusion": "failure"}
         args = Namespace(repo="o/r", dry_run=True)
-        got = pmb.rerun_deferred_judges(args, [old], datetime.now(timezone.utc), lambda rid: self.fail("read"))
+        got = pmb.rerun_deferred_jobs(args, [old], datetime.now(timezone.utc), lambda rid: self.fail("read"))
         self.assertEqual(got, [old])
+
+
+class PlanDeferTest(unittest.TestCase):
+    def test_a_spent_run_list_or_jobs_budget_does_not_publish_a_full_plan(self) -> None:
+        # Replays quota exhaustion at the two different endpoints that failed on Dec 1.
+        api = pmb.gh_api
+        for fail_jobs in (False, True):
+            with self.subTest(fail_jobs=fail_jobs), tempfile.TemporaryDirectory() as tmp:
+                def gh(path, **kwargs):
+                    if fail_jobs and "/workflows/" in path:
+                        return {"workflow_runs": [run(9, "b" * 40, ago(30))]}
+                    denied = subprocess.CompletedProcess([], 1, "", "API rate limit exceeded (HTTP 403)")
+                    return api(path, run=lambda *a, **k: denied, sleep=lambda s: self.fail(f"slept {s}"),
+                               clock=lambda: 1000.0, reset_at=lambda: 1500.0, tokens=["one", "two"], **kwargs)
+
+                out = Path(tmp, "out")
+                env = {"RUNNER_TEMP": tmp, "GITHUB_RUN_ID": "10", "GITHUB_RUN_ATTEMPT": "1"}
+                with mock.patch.dict(os.environ, env), mock.patch.object(pmb, "gh_api", gh), mock.patch("sys.stderr"), \
+                        mock.patch("sys.stdout"):
+                    self.assertEqual(pmb.main(["plan", "--github-output", str(out), "--summary", "",
+                                               "--sha", "a" * 40]), pmb.DEFER_EXIT)
+                self.assertFalse(out.exists())
+                self.assertTrue(Path(tmp, pmb.PLAN_DEFER_MARK).is_file())
+
+    def test_plan_retry_uses_only_history_older_than_its_run(self) -> None:
+        older = run(9, "b" * 40, ago(40))
+        newer = run(11, "c" * 40, ago(10))
+        judged = [{"name": "judge", "conclusion": "success"}]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "10"}), \
+                mock.patch.object(pmb, "list_runs", return_value=[newer, older]), \
+                mock.patch.object(pmb, "run_jobs", return_value=judged) as jobs, \
+                mock.patch.object(pmb, "changed_files", return_value=[]) as changed, mock.patch("sys.stdout"):
+            out = Path(tmp, "out")
+            self.assertEqual(pmb.main(["plan", "--github-output", str(out), "--summary", "",
+                                       "--sha", "a" * 40]), 0)
+            self.assertIn(f"base={older['head_sha']}\n", out.read_text())
+            self.assertEqual([call.args[1] for call in jobs.call_args_list], [9])
+            changed.assert_called_once_with(older["head_sha"], "a" * 40)
+
+    def test_tick_retries_a_deferred_plan_at_its_original_commit_without_dispatching(self) -> None:
+        failed = {**run(9, "b" * 40, ago(40), title="batch merged past red"), "conclusion": "failure", "run_attempt": 1}
+        plan = {"id": 77, "name": "plan", "conclusion": "failure",
+                "steps": [{"name": pmb.PLAN_DEFER_STEP, "conclusion": "failure"}]}
+        args = Namespace(repo="o/r", branch="feat-cmux-next", window_minutes="120", dry_run=False)
+        def gh(path, *, method="GET", **_):
+            if method == "POST" and rejected:
+                raise RuntimeError("HTTP 409")
+            return {"sha": "a" * 40}
+
+        for live, rejected, result in ((False, False, 0), (True, False, 0), (False, True, 1)):
+            with self.subTest(live=live, rejected=rejected):
+                runs = ([run(10, "c" * 40, ago(5), status="in_progress")] if live else []) + [failed]
+                with mock.patch.object(pmb, "gh_api", side_effect=gh) as api, mock.patch.object(pmb, "hourly_kick"), \
+                        mock.patch.object(pmb, "list_runs", return_value=runs), \
+                        mock.patch.object(pmb, "run_jobs", return_value=[plan]), mock.patch("sys.stdout"):
+                    self.assertEqual(pmb.cmd_tick(args), result)
+                posts = [call.args[0] for call in api.call_args_list if call.kwargs.get("method") == "POST"]
+                self.assertEqual(posts, [] if live else ["repos/o/r/actions/jobs/77/rerun"])
+
+    def test_plan_workflow_has_the_defer_step_and_judges_require_a_plan(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        step = next(st for st in jobs["plan"]["steps"] if st.get("name") == pmb.PLAN_DEFER_STEP)
+        self.assertIn(pmb.PLAN_DEFER_MARK, step["run"])
+        self.assertIn("steps.plan.outcome == 'failure'", step["if"])
+        for name in ("judge", "judge-early"):
+            self.assertIn("needs.plan.result == 'success'", jobs[name]["if"])
+
+
+if __name__ == "__main__":
+    unittest.main()
