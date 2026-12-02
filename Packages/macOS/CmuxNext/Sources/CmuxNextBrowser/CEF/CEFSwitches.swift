@@ -66,12 +66,8 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// (`--cmux-in-tree-draw-now`, fork patch cmux_in_tree_draw_now): `missed` begins the page compositor's frame at
     /// once instead of at its next display tick.
     static let inTreeDrawNowForkAPI: Int32 = 40
-    /// The first fork API with the in-tree page thread (`--cmux-page-thread`, fork patch cmux_page_thread).
-    static let pageThreadForkAPI: Int32 = 41
     /// The fork's draw-now mode for in-tree pages (`missed`, `sync` or `off`).
     static let inTreeDrawNow = "cmux-in-tree-draw-now=missed"
-    /// Every part of the fork's page thread (`send`, `follow`, `fence`) for in-tree pages.
-    static let pageThread = "cmux-page-thread=all"
 
     /// Pages draw overlay scrollbars whatever the system's scroller style. Chromium's default
     /// (`OverlayScrollbar` mode `device`) follows `NSScroller.preferredScrollerStyle`, which flips
@@ -234,21 +230,16 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         return result
     }
 
-    /// The in-tree frame-path switches this launch passes: none unless in-tree pages are on, then each one the engine's
-    /// fork API has. A divider or window drag resizes the page in a layout step on the app's main thread, and these let
-    /// the page reach the screen at the new size without another wait on that thread:
-    /// - draw-now (fork API 40): the step that gave the page its size begins the page's frame at once;
-    /// - the page thread (fork API 41): the new size goes to the renderer in that step (`send`), the display draws the
-    ///   page's frame at the new size without the window compositor's frame for it (`follow`), and the GPU process's
-    ///   resize fence lets the page's frames go as they arrive (`fence`).
-    /// Both act only on in-tree pages, so a child-window page in the same process is unchanged. A development switch
-    /// (`CMUX_NEXT_CEF_EXTRA_SWITCHES`) with the same name replaces the default here, so one build A/B tests a part
-    /// (`cmux-page-thread=send,follow`, or `=off` for none).
+    /// The in-tree frame-path switches this launch passes: none unless in-tree pages are on and the engine's fork API
+    /// has draw-now (40). A divider or window drag resizes the page in a layout step on the app's main thread; with
+    /// draw-now the step that gave the page its size begins the page's frame at once, instead of at the page
+    /// compositor's next display tick. It acts only on in-tree pages, so a child-window page in the same process is
+    /// unchanged. A development switch (`CMUX_NEXT_CEF_EXTRA_SWITCHES`) with the same name replaces the default here,
+    /// so one build A/B tests the mode (`cmux-in-tree-draw-now=off`, or `=sync`).
     var inTreeFrameSwitches: [String] {
         guard inTreePages else { return [] }
         var switches: [String] = []
         if forkAPIVersion >= Self.inTreeDrawNowForkAPI { switches.append(Self.inTreeDrawNow) }
-        if forkAPIVersion >= Self.pageThreadForkAPI { switches.append(Self.pageThread) }
         let overridden = Set(extraSwitches.map(Self.switchName))
         return switches.filter { !overridden.contains(Self.switchName($0)) }
     }
