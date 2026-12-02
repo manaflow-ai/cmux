@@ -19,7 +19,7 @@ spec = importlib.util.spec_from_file_location("mac_screen_replay_pair", SCRIPT)
 pair = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pair)
 
-BUILD = "4680960600301"
+BUILD = "1234500000001"
 TAB = "local-page:mac-screen:example"
 
 
@@ -39,7 +39,7 @@ def report(mode):
         },
         "decode_ms": {"count": 120, "p50": 2.0},
         "present_ms": {"count": 120, "p50": 19.0},
-        "decode_present_ms": {"count": 120, "p50": 21.2},
+        "decode_present_ms": {"count": 120, "p50": 18.5},
     }
 
 
@@ -66,7 +66,7 @@ class ReplayPairTest(unittest.TestCase):
         self.assertEqual(measured["movie_sha256"], hashlib.sha256(b"shared recording").hexdigest())
         self.assertEqual(measured["default"]["window_area_points"], 720 * 500)
         self.assertEqual(measured["zoomed"]["window_area_points"], 1024 * 768)
-        self.assertEqual(measured["default"]["stage_p50_ms"]["decode_present_ms"], 21.2)
+        self.assertEqual(measured["default"]["stage_p50_ms"]["decode_present_ms"], 18.5)
 
     def test_measured_tab_must_have_exactly_one_frame(self):
         item = {"tab": TAB, "window_frame_points": "{{20, 30}, {720, 500}}"}
@@ -96,8 +96,8 @@ class ReplayPairTest(unittest.TestCase):
                     pair.measured_side(default, BUILD, "default")
 
     def test_requires_full_finite_stage_samples(self):
-        for cell in ({"count": 119, "p50": 21.2}, {"count": 120, "p50": float("nan")},
-                     {"count": None, "p50": 21.2}):
+        for cell in ({"count": 119, "p50": 18.5}, {"count": 120, "p50": float("nan")},
+                     {"count": None, "p50": 18.5}):
             with self.subTest(cell=cell):
                 default = report("default")
                 default["decode_present_ms"] = cell
