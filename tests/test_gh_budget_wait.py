@@ -790,6 +790,8 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("github.hook.wrap('request'", script, step.get("name"))
             self.assertIn("x-ratelimit-reset", script, step.get("name"))
             self.assertIn("deadline", script, step.get("name"))
+            self.assertIn("GH_TOKEN_SPARES", script, step.get("name"))
+        self.assertIn("CI_POOL_TOKEN_1", str(self.jobs["retry-nightly-next"].get("env", {}).get("GH_TOKEN_SPARES", "")))
 
     def test_the_failure_close_waits_through_a_rate_limit(self) -> None:
         # Run 45823496118's close-nightly-failure-issue died on "API rate limit exceeded" (2026-11-26). It has no

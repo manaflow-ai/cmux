@@ -28,8 +28,18 @@ if [[ "$track" == "nightly-next" && "${DECIDE_SHOULD_PUBLISH}" == "true" ]]; the
       [[ "${feeds[i+1]}" == https://files.cmux.com/nightly/* ]] || next_feeds+=("${feeds[i]}" "${feeds[i+1]}")
     done
     feeds=("${next_feeds[@]}")
+    # A newer nightly-next run that published while this one waited or compiled already moved the feed past
+    # this run-id build (run 46511828638 after 46536891720): leave the slot cleanly instead of failing.
+    result="$(python3 scripts/ci/nightly_version.py check-build --superseded-ok --build "$build" "${feeds[@]}")"
+    printf '%s\n' "$result"
+    if [[ "$(tail -n 1 <<< "$result")" == "superseded=true" ]]; then
+      echo "::notice title=Superseded::build $build is older than what the nightly-next feed already serves; a newer build published first, leaving build slot"
+      [[ -n "${GITHUB_ENV:-}" ]] && echo "LEFT_SLOT=1" >> "$GITHUB_ENV"
+      echo "superseded=true" >> "$GITHUB_OUTPUT"
+    fi
+  else
+    python3 scripts/ci/nightly_version.py check-build --build "$build" "${feeds[@]}"
   fi
-  python3 scripts/ci/nightly_version.py check-build --build "$build" "${feeds[@]}"
 fi
 echo "build=$build" >> "$GITHUB_OUTPUT"
 echo "version=$version" >> "$GITHUB_OUTPUT"
