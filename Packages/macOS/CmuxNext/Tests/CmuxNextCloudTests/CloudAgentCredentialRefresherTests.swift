@@ -246,12 +246,16 @@ struct CloudAgentCredentialRefresherTests {
         #expect(credentials.connectionChoice(chat: "tab-1", machine: "m1") == nil)
     }
 
-    @Test func aMoveKeepsAClaudeSetupTokenOnTheOwnerMachine() async throws {
+    @Test func aMoveRequiresAWithdrawableSetupTokenBinding() async throws {
         let credentials = CloudAgentCredentials(machineIdentity: "mac") { _ in
             Data(#"{"family":"claude","kind":"claude-token","env":{"ANTHROPIC_AUTH_TOKEN":"sk-ant-oat-fixture"},"credential_instance":"c0ffee00-0000-4000-8000-000000000001"}"#.utf8)
         }
         credentials.use(choice: .connection(id: "claude-token", family: "claude"), chat: "tab-1", machine: "m1")
-        #expect(try await credentials.moveCredential(vmKind: "owner", chat: "tab-1", machine: "m1", harness: "claude") == nil)
+        let moved = try #require(try await credentials.moveCredential(vmKind: "owner", chat: "tab-1", machine: "m1", harness: "claude"))
+        #expect(moved.env == ["ANTHROPIC_AUTH_TOKEN": "sk-ant-oat-fixture"])
+        let binding = try #require(credentials.credentialBinding(moved))
+        #expect(binding.hasPrefix("claude-token:"))
+        #expect(!String(describing: moved).contains("sk-ant"))
 
         credentials.read = { _ in
             Data(#"{"family":"claude","kind":"claude-token","env":{"ANTHROPIC_AUTH_TOKEN":"sk-ant-oat-fixture"}}"#.utf8)

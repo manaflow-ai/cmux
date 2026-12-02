@@ -224,7 +224,7 @@ public struct CloudMachineRoute: Sendable {
     }
 
     /// Keep the planned destination while Settings obtains approval on it.
-    public struct NeedsMachineLogin: CloudStartRetriesOnMachine, Sendable {
+    public struct NeedsClaudeLogin: CloudStartRetriesOnMachine, Sendable {
         public let machine: String
         public init(machine: String) { self.machine = machine }
         public var message: String { NeedsConnection().message }

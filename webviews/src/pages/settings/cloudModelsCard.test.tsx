@@ -306,58 +306,6 @@ test("the Codex held-send setup link opens the OpenAI key dialog", async () => {
   expect(document.querySelector("[data-models-catalog]")).toBeNull();
 });
 
-test("an explicitly selected Cloud OpenAI key still saves without a login target", async () => {
-  const rendered = await render(mockModels.empty, "/settings/cloud?machine=vm_b&environment=env_b");
-  await pick(rendered, "openai");
-  expect(panel()?.dataset.modelsDialog).toBe("openai");
-  await changeValue(panel()!.querySelector('input[type="password"]')!, "fixture-api-key");
-  await click(panel()!.querySelector('[data-models-action="addKey"]')!);
-  const action = rendered.provider.modelRuns.at(-1);
-  expect(action).toMatchObject({ action: "addKey", provider: "openai", key: "fixture-api-key", servesCloud: true });
-  expect(action).not.toHaveProperty("machine");
-  expect(action).not.toHaveProperty("environment");
-});
-
-test("Gemini checks and starts sign-in on the picker target without Claude recovery", async () => {
-  const rendered = await render(
-    mockModels.empty,
-    "/settings/models?provider=gemini&machine=vm_b&environment=env_b&recoverySession=chat-b&open=1",
-  );
-  const runs = ops(rendered.provider, "cmux.settings.models.run");
-  expect(runs).toContainEqual({ action: "checkGoogleLogin", agent: "gemini", machine: "vm_b", environment: "env_b" });
-  expect(runs).toContainEqual({ action: "checkGoogleLogin", agent: "antigravity" });
-  expect(runs).toContainEqual({ action: "checkClaudeLogin", cloud: true });
-  await click(panel()!.querySelector('[data-models-action="connectGoogleLogin"]')!);
-  expect(rendered.provider.modelRuns).toEqual([
-    { action: "connectGoogleLogin", agent: "gemini", machine: "vm_b", environment: "env_b" },
-  ]);
-});
-
-test("Gemini only submits or cancels the code attempt for the requested target", async () => {
-  const login = { phase: "code", error: null, machine: "vm_a", environment: "env_a" } as const;
-  const route = "/settings/models?provider=gemini&machine=vm_b&environment=env_b";
-  const rendered = await render({ ...mockModels.empty, cloudGeminiLogin: login }, `${route}&open=1`);
-  const cancel = () => panel()!.querySelector('button[aria-keyshortcuts="Escape"]')!;
-  expect(panel()!.querySelector('input[type="password"]')).toBeNull();
-  await click(cancel());
-  expect(rendered.provider.modelRuns).toEqual([]);
-
-  await act(async () =>
-    rendered.provider.setModels({
-      ...mockModels.empty,
-      cloudGeminiLogin: { ...login, machine: "vm_b", environment: "env_b" },
-    }),
-  );
-  await act(async () => rendered.history.push(`${route}&open=2`));
-  await changeValue(panel()!.querySelector('input[type="password"]')!, "fixture-code");
-  await click(panel()!.querySelector('[data-models-action="finishGoogleLogin"]')!);
-  await click(cancel());
-  expect(rendered.provider.modelRuns).toEqual([
-    { action: "finishGoogleLogin", agent: "gemini", code: "fixture-code", machine: "vm_b" },
-    { action: "cancelGoogleLogin", agent: "gemini", machine: "vm_b" },
-  ]);
-});
-
 test("only a new Cloud connection for the requested family confirms the visit", async () => {
   const rendered = await render(mockModels.empty, "/settings/models?provider=claude&open=1");
   const status = () => card(rendered)?.querySelector("[data-cloud-connected]")?.textContent;
@@ -576,11 +524,8 @@ test.each([true, false])(
 
 test("a rejected Claude token can recover on an already signed-in target", async () => {
   const rendered = await render(
-    {
-      ...mockModels.empty,
-      cloudClaudeLogin: { phase: "connected", error: null, machine: "vm_b", environment: "env_b" },
-    },
-    "/settings/models?provider=claude&machine=vm_b&environment=env_b&recoverySession=chat-b&open=recovery",
+    { ...mockModels.empty, cloudClaudeLogin: { phase: "connected", error: null, machine: "vm_b" } },
+    "/settings/models?provider=claude&machine=vm_b&recoverySession=chat-b&open=recovery",
   );
   const submit = panel()?.querySelector<HTMLButtonElement>('button[type="submit"]');
   expect(submit?.disabled).toBe(false);
@@ -589,7 +534,6 @@ test("a rejected Claude token can recover on an already signed-in target", async
     action: "connectClaude",
     cloud: true,
     machine: "vm_b",
-    environment: "env_b",
     recoverySession: "chat-b",
   });
 });

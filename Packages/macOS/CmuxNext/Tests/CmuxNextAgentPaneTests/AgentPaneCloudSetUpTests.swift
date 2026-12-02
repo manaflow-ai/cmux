@@ -175,33 +175,6 @@ struct AgentPaneCloudSetUpTests {
         #expect(await setup.choose(harness: "claude", model: nil, account: nil) != .setup(family: "claude", model: nil))
     }
 
-    @Test(arguments: ["codex", "gemini"])
-    func nativeLoginOnlyServesItsMachineAndEnvironment(harness: String) async throws {
-        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
-        var signedIn = CloudMachine(id: "vm_a")
-        signedIn.environmentId = "env_a"
-        var signedOut = CloudMachine(id: "vm_b")
-        signedOut.environmentId = "env_b"
-        setup.claudeMachines = { [signedIn, signedOut] }
-        setup.readMachineLogin = { machine, agent in machine == "vm_a" && agent == harness }
-        let start = try #require(AgentPaneCloudStart(params: [
-            "task": "held prompt", "key": UUID().uuidString, "home": true, "harness": harness,
-        ]))
-        let expected = CloudSetup.Choice.machineLogin(family: harness)
-        #expect(await setup.plannerReadiness(for: start).choice != expected)
-        let ready = await setup.plannerReadiness(for: start.onMachine("vm_a"))
-        #expect(ready.choice == expected && ready.machines == ["vm_a"])
-        #expect(await setup.launchReadiness(for: start.onMachine("vm_b")).choice == .setup(family: harness, model: nil))
-        #expect(await setup.readyMachineLogins(agent: harness, machine: "vm_a", environment: "env_b").isEmpty)
-    }
-
-    @Test func aSignedOutCodexLaunchCanReachTheMachinesDeviceSignInCard() async throws {
-        let start = try #require(AgentPaneCloudStart(params: [
-            "task": "held prompt", "key": UUID().uuidString, "home": true, "harness": "codex",
-        ]))
-        #expect(start.connectionRefusalReply(for: .setup(family: "codex", model: nil)) == nil)
-    }
-
     @Test(arguments: ["openrouter", "providers/custom"])
     func aLocalOnlyModelGetsARefusalInsteadOfACloudSetupWait(harness: String) async throws {
         let endpoint = try #require(CloudSetup.Connection(json: ["id": "providers/custom", "kind": "endpoint"]))

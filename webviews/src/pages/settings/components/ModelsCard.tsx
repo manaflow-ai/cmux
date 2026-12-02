@@ -52,27 +52,11 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const { open } = search;
   const fromSend = cloud && search.fromSend;
   const family = cloud ? search.provider?.trim().toLowerCase() : undefined;
-  const requestedScope =
-    family === "claude" || family === "gemini"
-      ? {
-          ...(search.machine ? { machine: search.machine } : {}),
-          ...(search.environment ? { environment: search.environment } : {}),
-        }
-      : {};
-  const { machine, environment } = family === "claude" ? requestedScope : {};
-  const { machine: geminiMachine, environment: geminiEnvironment } = family === "gemini" ? requestedScope : {};
+  const machine = family === "claude" ? search.machine : undefined;
+  const environment = family === "claude" ? search.environment : undefined;
   const machineName = family === "claude" && !machine ? search.machineName : undefined;
   const recoverySession = family === "claude" && machine ? search.recoverySession : undefined;
-  const request = JSON.stringify([
-    focus,
-    family,
-    open,
-    fromSend,
-    requestedScope.machine,
-    requestedScope.environment,
-    recoverySession,
-    machineName,
-  ]);
+  const request = JSON.stringify([focus, family, open, fromSend, machine, environment, recoverySession, machineName]);
   const add = cloud ? CLOUD_MODELS_ADD_FOCUS : MODELS_ADD_FOCUS;
   const addFocus = focus?.startsWith(add + ".") ? focus.slice(add.length + 1).split(".", 1)[0] : undefined;
 
@@ -195,19 +179,11 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     store,
   ]);
   useEffect(() => {
-    if (available && cloud) void store.runModels({ action: "checkGoogleLogin", agent: "antigravity" });
-  }, [available, cloud, store]);
-  const geminiVisit = family === "gemini" ? request : null;
-  useEffect(() => {
     if (available && cloud) {
-      void store.runModels({
-        action: "checkGoogleLogin",
-        agent: "gemini",
-        ...(geminiMachine ? { machine: geminiMachine } : {}),
-        ...(geminiEnvironment ? { environment: geminiEnvironment } : {}),
-      });
+      void store.runModels({ action: "checkGoogleLogin", agent: "antigravity" });
+      void store.runModels({ action: "checkGoogleLogin", agent: "gemini" });
     }
-  }, [available, cloud, geminiMachine, geminiEnvironment, geminiVisit, store]);
+  }, [available, cloud, store]);
   const now = Date.now();
   const cloudRunnerStatus = (connection: ModelConnection): "updating" | "offline" | "notReady" | undefined => {
     const runner = connection.launchHarness;
@@ -328,14 +304,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const existingClaude =
     setup?.id === requestedId && family === "claude" && claudeConnected && !recoverySession && !setup?.target;
   const active = setup && !existingClaude ? providerById(setup.id) : undefined;
-  const geminiScope = active?.id === "gemini" && family === "gemini" ? requestedScope : {};
-  const cloudGemini = models?.cloudGeminiLogin;
-  const geminiLogin =
-    (!geminiScope.machine || cloudGemini?.machine === geminiScope.machine) &&
-    (!geminiScope.environment || cloudGemini?.environment === geminiScope.environment)
-      ? cloudGemini
-      : undefined;
-  const geminiAttemptMachine = geminiScope.machine ?? (geminiScope.environment ? geminiLogin?.machine : undefined);
   const allowClaudeToken = active?.id === "claude" && !setup?.target && !visitMachine && !environment && !machineName;
   const allowChatGPTBrowser = active?.id === "chatgpt" && !setup?.target;
   const awaitingSignIn =
@@ -387,13 +355,9 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     } else if ((setup?.id === "claude" || setup?.id === "claude-login") && visitLogin && (busy || claudePending)) {
       void rowRun({ action: "cancelClaudeLogin", cloud, ...claudeScope });
     } else if (cloud && (setup?.id === "antigravity" || setup?.id === "gemini")) {
-      const login = setup.id === "antigravity" ? models?.cloudAntigravityLogin : geminiLogin;
+      const login = setup.id === "antigravity" ? models?.cloudAntigravityLogin : models?.cloudGeminiLogin;
       if (login && ["preparing", "approving", "code"].includes(login.phase)) {
-        void rowRun({
-          action: "cancelGoogleLogin",
-          agent: setup.id,
-          ...(setup.id === "gemini" && geminiAttemptMachine ? { machine: geminiAttemptMachine } : {}),
-        });
+        void rowRun({ action: "cancelGoogleLogin", agent: setup.id });
       }
     }
   };
@@ -418,13 +382,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         ...(environment ? { environment } : {}),
         ...(machineName ? { machineName } : {}),
       });
-    }
-    if (gesture.action === "connectGoogleLogin" && gesture.agent === "gemini") {
-      return run({ ...gesture, ...geminiScope });
-    }
-    if (gesture.action === "finishGoogleLogin" && gesture.agent === "gemini") {
-      if (geminiScope.environment && !geminiAttemptMachine) return Promise.resolve(false);
-      return run(geminiAttemptMachine ? { ...gesture, machine: geminiAttemptMachine } : gesture);
     }
     if (gesture.action === "connectChatGPT" || gesture.action === "connectClaudeToken") {
       const attempt = {
@@ -581,11 +538,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         claudeAttemptBlocked={(cloud && models?.cloudClaudeApprovalBusy === true) || (claudePending && !visitLogin)}
         useSettingsClaudeLogin={setup?.useSettingsClaudeLogin}
         provider={available ? active : undefined}
-        models={
-          models && cloud
-            ? { ...models, cloudClaudeLogin: visitLogin, cloudGeminiLogin: geminiLogin }
-            : (models ?? undefined)
-        }
+        models={models && cloud ? { ...models, cloudClaudeLogin: visitLogin } : (models ?? undefined)}
         busy={locked}
         setSaving={setSaving}
         error={formError ? error : null}

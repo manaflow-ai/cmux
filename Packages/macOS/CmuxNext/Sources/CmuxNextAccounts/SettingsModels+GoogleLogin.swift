@@ -40,7 +40,7 @@ extension SettingsModels {
             let signedIn = reply["signedIn"]?.boolValue == true
             let apiKey = reply["apiKey"]?.boolValue == true
             setGoogleLogin(agent, machine, signedIn ? "connected" : "idle", apiKey: apiKey, signedIn: signedIn)
-            if signedIn { onCloudSignIn?(agent, machine.id) }
+            if signedIn { onCloudClaudeSignIn?(machine.id) }
         } catch {}
     }
 
@@ -187,7 +187,7 @@ extension SettingsModels {
         dismissSignInPage?("\(agent):\(attempt.id)")
         cloudGoogleLoginTimers.removeValue(forKey: agent)?.cancel()
         setGoogleLogin(agent, machine, "connected", signedIn: true, completion: UUID().uuidString)
-        onCloudSignIn?(agent, machine.id)
+        onCloudClaudeSignIn?(machine.id)
         onConnections?()
     }
 

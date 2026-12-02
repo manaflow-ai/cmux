@@ -434,24 +434,23 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
     match m {
         method::MUX_AGENT_LOGIN_STATUS => {
             let agent = agent_of(params)?;
-            if !matches!(agent, Agent::Claude | Agent::Codex | Agent::Gemini | Agent::Antigravity)
+            if !matches!(agent, Agent::Claude | Agent::Gemini | Agent::Antigravity)
                 || params.get("sessionId").is_some()
             {
                 return Err(error(LoginError::new(
                     reason::UNSUPPORTED,
-                    "expected Claude, Codex, Gemini, or Antigravity machine login",
+                    "expected Claude, Gemini, or Antigravity machine login",
                 )));
             }
             let (cli, _) = cli(hub, agent, params).await?;
             match agent {
                 Agent::Claude => login::claude_status(&machine(hub), &cli).await.map_err(error),
-                Agent::Codex => login::codex_status(&machine(hub), &cli).await.map_err(error),
                 Agent::Gemini | Agent::Antigravity => {
                     login::google_oauth_status(&machine(hub), &cli, agent).map_err(error)
                 }
                 _ => Err(error(LoginError::new(
                     reason::UNSUPPORTED,
-                    "expected Claude, Codex, Gemini, or Antigravity machine login",
+                    "expected Claude, Gemini, or Antigravity machine login",
                 ))),
             }
         }
@@ -495,19 +494,14 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
             recovery_session(hub, agent, text(params, "sessionId"), recovery, &cli.store(agent))
                 .await?;
             let mut api_key = None;
-            if matches!(agent, Agent::Claude | Agent::Codex)
+            if agent == Agent::Claude
                 && text(params, "sessionId").is_none()
                 && params["reuseExisting"] == true
             {
-                login::check_login_available(&cli, agent).await.map_err(error)?;
-                let status = if agent == Agent::Codex {
-                    login::codex_status(&machine(hub), &cli).await
-                } else {
-                    login::claude_status(&machine(hub), &cli).await
-                }
-                .map_err(error)?;
+                login::check_claude_login_available(&cli).await.map_err(error)?;
+                let status = login::claude_status(&machine(hub), &cli).await.map_err(error)?;
                 if status["signedIn"] == true {
-                    login::check_login_available(&cli, agent).await.map_err(error)?;
+                    login::check_claude_login_available(&cli).await.map_err(error)?;
                     signed_in(hub, agent, params, &cli.store(agent), recovery).await?;
                     return Ok(status);
                 }
@@ -588,152 +582,6 @@ mod tests {
     use super::*;
     use crate::agent_credentials::{AgentCredential, CLAUDE_OAUTH};
     use crate::hub::NewRequest;
-
-    fn codex_login_hub(root: &Path) -> Arc<Hub> {
-        let program = root.join("codex");
-        crate::test_exec::write_executable(
-            &program,
-            r#"#!/bin/sh
-[ "$CMUX_CODEX_AUTH" = own ] || exit 10
-[ -z "$OPENAI_API_KEY" ] || exit 11
-[ "$1" = -c ] && [ "$2" = profile=fixture ] || exit 12
-shift 2
-if [ "$*" = 'login status' ]; then
-    cat "$CODEX_HOME/status" >&2
-    exit "$(cat "$CODEX_HOME/status-exit")"
-fi
-[ "$*" = 'login --device-auth' ] || exit 13
-echo started >> "$CODEX_HOME/starts"
-printf 'Open https://auth.openai.com/codex/device\nEnter this one-time code\nABCD-EFGH\n'
-exec sleep 30
-"#,
-        );
-        let mut config: Config = serde_json::from_value(json!({
-            "store": {"mode": "memory"},
-            "harnesses": {"codex": {
-                "argv": [program, "-c", "profile=fixture", "app-server"],
-                "env": {"HOME": root, "CODEX_HOME": root, "OPENAI_API_KEY": "",
-                    "CMUX_CHATGPT_ACCESS_TOKEN": "not-a-local-subscription"}
-            }},
-            "defaultHarness": "codex"
-        }))
-        .unwrap();
-        config.profile_sources = crate::config::ProfileSources::none();
-        let store = crate::store::open(&config.store, root).unwrap();
-        let hub = Hub::new(config, store);
-        hub.set_vm_marker_root(root.to_owned());
-        hub
-    }
-
-    fn codex_status_output(root: &Path, output: &str, exit: i32) {
-        std::fs::write(root.join("status"), output).unwrap();
-        std::fs::write(root.join("status-exit"), exit.to_string()).unwrap();
-    }
-
-    #[tokio::test]
-    async fn codex_machine_status_distinguishes_subscription_key_and_signed_out() {
-        let root = tempfile::tempdir().unwrap();
-        let hub = codex_login_hub(root.path());
-        for (output, exit, expected) in [
-            ("Logged in using ChatGPT", 0, json!({"signedIn": true, "apiKey": false})),
-            (
-                "Logged in using an API key - sk-fixture",
-                0,
-                json!({"signedIn": false, "apiKey": true}),
-            ),
-            ("Not logged in", 1, json!({"signedIn": false, "apiKey": false})),
-        ] {
-            codex_status_output(root.path(), output, exit);
-            assert_eq!(
-                handle(&hub, method::MUX_AGENT_LOGIN_STATUS, &json!({"agent": "codex"}))
-                    .await
-                    .unwrap(),
-                expected
-            );
-        }
-        for (output, exit) in [("unexpected sk-secret", 0), ("Logged in using ChatGPT", 1)] {
-            codex_status_output(root.path(), output, exit);
-            let failure = handle(&hub, method::MUX_AGENT_LOGIN_STATUS, &json!({"agent": "codex"}))
-                .await
-                .unwrap_err();
-            assert_eq!(failure.data.unwrap()["reason"], reason::FAILED);
-            assert!(!failure.message.contains(output));
-        }
-        codex_status_output(root.path(), "Not logged in", 1);
-        hub.config
-            .write()
-            .await
-            .harnesses
-            .get_mut("codex")
-            .unwrap()
-            .env
-            .insert("OPENAI_API_KEY".into(), "sk-explicit-fixture".into());
-        assert_eq!(
-            handle(&hub, method::MUX_AGENT_LOGIN_STATUS, &json!({"agent": "codex"})).await.unwrap(),
-            json!({"signedIn": false, "apiKey": true})
-        );
-        std::fs::create_dir_all(root.path().join("etc/cmux")).unwrap();
-        std::fs::write(root.path().join("etc/cmux/vm-kind"), "team").unwrap();
-        let failure = handle(&hub, method::MUX_AGENT_LOGIN_STATUS, &json!({"agent": "codex"}))
-            .await
-            .unwrap_err();
-        assert_eq!(failure.data.unwrap()["reason"], reason::SHARED_MACHINE);
-    }
-
-    #[tokio::test]
-    async fn codex_machine_login_reuses_subscription_without_starting_device_flow() {
-        let root = tempfile::tempdir().unwrap();
-        let hub = codex_login_hub(root.path());
-        codex_status_output(root.path(), "Logged in using ChatGPT", 0);
-        for _attempt in 0..2 {
-            assert_eq!(
-                handle(
-                    &hub,
-                    method::MUX_AGENT_LOGIN_START,
-                    &json!({"agent": "codex", "reuseExisting": true})
-                )
-                .await
-                .unwrap(),
-                json!({"signedIn": true, "apiKey": false})
-            );
-        }
-        assert!(!root.path().join("starts").exists());
-        assert!(!root.path().join("auth.json").exists());
-        let started =
-            handle(&hub, method::MUX_AGENT_LOGIN_START, &json!({"agent": "codex"})).await.unwrap();
-        login::cancel(started["loginId"].as_str().unwrap());
-        assert!(root.path().join("starts").exists());
-        assert!(started.get("signedIn").is_none());
-    }
-
-    #[tokio::test]
-    async fn codex_machine_login_does_not_reuse_an_api_key_or_replace_pending_approval() {
-        let root = tempfile::tempdir().unwrap();
-        let hub = codex_login_hub(root.path());
-        for (output, exit, api_key) in
-            [("Logged in using an API key - sk-fixture", 0, true), ("Not logged in", 1, false)]
-        {
-            codex_status_output(root.path(), output, exit);
-            let started = handle(
-                &hub,
-                method::MUX_AGENT_LOGIN_START,
-                &json!({"agent": "codex", "reuseExisting": true}),
-            )
-            .await
-            .unwrap();
-            let login_id = started["loginId"].as_str().unwrap();
-            let failure = handle(
-                &hub,
-                method::MUX_AGENT_LOGIN_START,
-                &json!({"agent": "codex", "reuseExisting": true}),
-            )
-            .await
-            .unwrap_err();
-            login::cancel(login_id);
-            assert_eq!(started["apiKey"], api_key);
-            assert_eq!(failure.data.unwrap()["reason"], reason::BUSY);
-        }
-    }
 
     /// The device code sign-in a signed-out Codex launch names (`codex_device_sign_in.rs`) is
     /// started only by this machine, its app, or its owner's own machine: another person's

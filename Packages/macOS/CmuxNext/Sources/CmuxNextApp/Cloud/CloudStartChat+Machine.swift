@@ -142,11 +142,11 @@ extension CloudStartChat {
             let (choice, refusal): (CloudSetup.Choice, CloudSetup.Refusal?) = origin.readiness.choice.claudeAuth == .team
                 ? (origin.readiness.choice, nil)
                 : await cloud.setup.launchReadiness(for: start.onMachine(machineID), checkMachineLogin: connection == nil)
-            let useOwnerLogin = connection == nil && (choice.machineLoginFamily != nil || start.allowsCodexDeviceLogin(for: choice)), teamRoute = connection == nil && choice.claudeAuth == .team // a team route carries its pair with the launch (acpmux `claude_team_route`)
-            if connection == nil, refusal?.family == "claude" || (start.usesMachineLogin && !useOwnerLogin) { throw CloudMachineRoute.NeedsMachineLogin(machine: machineID) }
-            if start.machine != nil || useOwnerLogin {
+            let machineLogin = connection == nil && choice == .claudeMachineLogin, teamRoute = connection == nil && choice.claudeAuth == .team // a team route (gateway or shared key) carries its pair with the launch (acpmux `claude_team_route`), so an unrouted machine still starts: no Set up Cloud for a gateway team (probe gui.auto_reply.signed_out)
+            if connection == nil, refusal?.family == "claude" || (start.usesMachineLogin && !machineLogin) { throw CloudMachineRoute.NeedsClaudeLogin(machine: machineID) }
+            if start.machine != nil || machineLogin {
                 let owned = await CloudMachineLinks(appLink: session.appLink).ownerLink() != nil
-                if owned && useOwnerLogin { return (session, plan, choice.claudeAuth) }
+                if owned && machineLogin { return (session, plan, .own) }
                 if !owned, start.machine != nil { throw session.linkEnded != nil || session.daemon.connection == nil ? CloudMove.Failure(message: CloudMoveStrings.notConnected(session.machine.title, because: session.linkEnded == nil ? nil : session.linkRefusal.reason), retry: .move(machineID: machineID)) : CloudMove.Failure(message: CloudMoveStrings.noSuchMachine(machineID)) } // a link that is down (refused, old image) says why it didn't connect, never "not listed"
             }
             try await CloudMachineRoute(api: cloud.machineAPI, machineID: machineID, start: { @MainActor [invocation] in try await CloudWait.startStopped(status: { session.machine.shownStatus }, within: CloudStartSession.connectWait, read: { await session.refresher?($0) }) { do { try await session.resumer?(machineID, CloudHandlers.connectOrigin(for: invocation)) } catch where !CloudMachineRoute.keepsItsError(error) && CloudMachineCreation.proRefusal(error) == nil { throw CloudMove.Failure(message: CloudMoveStrings.moveFailed(CloudStrings.errorText(error)), retry: .move(machineID: machineID)) } }; _ = try await CloudMove.connected(session, invocation) }).prepare(serves: {
