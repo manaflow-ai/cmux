@@ -57,7 +57,6 @@ pub mod relay_hold;
 pub mod relay_tail;
 pub mod reliable;
 mod send_queue;
-pub mod signal_dial;
 pub mod signaling;
 pub mod surface_freshness;
 #[cfg(feature = "testing")]

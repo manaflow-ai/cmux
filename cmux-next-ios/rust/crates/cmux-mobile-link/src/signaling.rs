@@ -490,17 +490,9 @@ async fn open_socket(
     let host = uri.host().ok_or_else(|| SignalingError::BadUrl(uri.to_string()))?;
     let host = host.trim_start_matches('[').trim_end_matches(']').to_owned();
     let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
-    // Direct: the base's raced, remembered dial (`signal_dial`, IPv6 and IPv4
-    // racing). Through a proxy: `CONNECT` or SOCKS5 to the proxy.
-    let direct = |_: &str, _: u16| {
-        let request = &request;
-        async move {
-            crate::signal_dial::connect_tcp(request)
-                .await
-                .map_err(|error| crate::egress::EgressError::Io(error.to_string()))
-        }
-    };
-    let (tcp, via) = crate::egress::connect_tcp_with(&host, port, secure, &egress, direct)
+    // Direct: a plain TCP connect, the resolver's addresses in turn (as
+    // `connect_async` dials). Through a proxy: `CONNECT` or SOCKS5 to the proxy.
+    let (tcp, via) = crate::egress::connect_tcp(&host, port, secure, &egress)
         .await
         .map_err(|error| SignalingError::Connect(error.to_string()))?;
     if let crate::egress::Via::Proxy(hop) = &via {

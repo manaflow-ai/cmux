@@ -810,7 +810,6 @@ dependencies = [
  "bytes",
  "cmux-braid-carrier",
  "cmux-braid-class",
- "cmux-braid-path",
  "cmux-build-space",
  "cmux-bundle",
  "cmux-egress",
