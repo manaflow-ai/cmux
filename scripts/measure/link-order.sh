@@ -53,10 +53,10 @@ trap 'python3 scripts/cmux-next/tag_teardown.py "$app" >/dev/null 2>&1; pack' EX
 exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
 framework="$(find "$app/Contents/Frameworks" -path '*CmuxNextApp.framework*' -type f -name CmuxNextApp | head -n 1)"
 [[ -n "$framework" ]] || { echo "LINK-ORDER the app has no CmuxNextApp framework (a live code build links it in)" >&2; exit 3; }
-# reload.sh runs xcodebuild into its own log (scripts/lib/reload-log-path.sh names it); the artifact keeps it so a
-# failed probe shows which compile or link missed the probe flags.
-reload_log="$(./scripts/lib/reload-log-path.sh linkorder)"
-cp -f "$reload_log" "$out/xcodebuild.log" 2>/dev/null || true
+# reload.sh runs xcodebuild into its own log, the `==> log:` line of its output; the artifact keeps it so a failed
+# probe shows which compile or link missed the probe flags.
+reload_log="$(sed -n 's/^==> log: //p' "$out/reload.log" | tail -n 1)"
+[[ -n "$reload_log" ]] && cp -f "$reload_log" "$out/xcodebuild.log" 2>/dev/null || true
 # The symbol table goes to a file first: `nm | grep -q` under pipefail fails when grep quits at its first match and
 # nm dies of SIGPIPE on a framework this size, which read as "no guards" on a probe build that had them.
 nm -m "$framework" >"$out/framework.nm" 2>/dev/null

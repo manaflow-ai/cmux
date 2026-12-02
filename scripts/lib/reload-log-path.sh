@@ -1,20 +1,32 @@
 #!/usr/bin/env bash
 # Where reload.sh logs a tag's build: a folder of this account's own. Every account used to share one name,
 # /tmp/cmux-reload-<tag>.log, so a log another account's step left there ended the next reload at its first
-# truncate, before it built ("/tmp/cmux-reload-split-spring.log: Permission denied": fleet jobs 061d6188 on cmux32
-# and 410a986e on cmuxs-Mac-mini-3).
+# truncate, before it built ("/tmp/cmux-reload-split-spring.log: Permission denied": scale fixture jobs 061d6188,
+# 410a986e and 798f649e, on three Macs).
 #
-# The folder is ${TMPDIR:-/tmp}/cmux-reload-logs-<uid>, beside the tag lock's cmux-reload-tags-<uid>
-# (scripts/lib/tagged-reload-lock.py). Readers (the measure scripts, cleanup-dev-builds.sh, the pair e2e, the fleet
-# recipes) ask this file: run it with the tag to print the log's path, or source it and call cmux_reload_log_path.
-# Only reload.sh calls cmux_reload_log_open.
+# The folder is <user temp>/cmux-reload-logs-<uid>. The user temp folder is macOS's per-user one (getconf
+# DARWIN_USER_TEMP_DIR, mode 700), not $TMPDIR: an ssh session has no TMPDIR, so a reader there would name another
+# path than a reload started in a GUI terminal (reload.sh's xcodebuild_lock_dir has the same rule). Without getconf
+# (Linux) it is /tmp.
+#
+# Readers (the measure scripts, cleanup-dev-builds.sh, the pair e2e, the fleet recipes) ask this file: run it with
+# the tag to print the log's path, or source it and call cmux_reload_log_path. Only reload.sh calls
+# cmux_reload_log_open. When the folder is not this account's own, reload.sh logs to a fresh file instead and says so
+# on stderr and in its `==> log:` line; a reader that recomputes the path (a follower started before reload.sh) then
+# sees nothing, so one that has reload.sh's output reads `==> log:`.
 
 # shellcheck source=scripts/lib/mobile-attach.sh
 source "$(dirname "${BASH_SOURCE[0]}")/mobile-attach.sh"
 
+cmux_reload_log_base() {
+  local base
+  base="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)"
+  [[ -n "$base" && -d "$base" ]] || base=/tmp
+  printf '%s\n' "${base%/}"
+}
+
 cmux_reload_log_dir() {
-  local tmp="${TMPDIR:-/tmp}"
-  printf '%s\n' "${tmp%/}/cmux-reload-logs-$(id -u)"
+  printf '%s\n' "$(cmux_reload_log_base)/cmux-reload-logs-$(id -u)"
 }
 
 # The log of TAG, slugged the way reload.sh names the tag.
@@ -26,7 +38,8 @@ cmux_reload_log_path() {
 # own (a link, or a name another account made first in a shared /tmp) is never written through: the log goes to a
 # fresh temporary file instead, and stderr says so.
 cmux_reload_log_open() {
-  local dir log tmp="${TMPDIR:-/tmp}"
+  local base dir log fallback
+  base="$(cmux_reload_log_base)"
   dir="$(cmux_reload_log_dir)"
   log="$(cmux_reload_log_path "$1")"
   mkdir -m 700 "$dir" 2>/dev/null || true
@@ -34,8 +47,7 @@ cmux_reload_log_open() {
     printf '%s\n' "$log"
     return 0
   fi
-  local fallback
-  fallback="$(mktemp "${tmp%/}/cmux-reload-$(cmux_attach__slug_raw "$1").XXXXXX")" || return 1
+  fallback="$(mktemp "$base/cmux-reload-$(cmux_attach__slug_raw "$1").XXXXXX")" || return 1
   echo "==> $log is not writable by this account; logging to $fallback" >&2
   printf '%s\n' "$fallback"
 }

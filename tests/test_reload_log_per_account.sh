@@ -2,14 +2,15 @@
 # Regression test: reload.sh logged every account's tagged reload to one fixed name in the shared /tmp,
 # /tmp/cmux-reload-<tag>.log, and truncated it with `: > "$RELOAD_LOG"` before anything else. A log that another
 # account left at that name can't be truncated, so the reload ended there, before it built anything. That is how the
-# scale fixture failed on two fleet hosts for two unrelated PRs (cmux#61279 job 061d6188 on cmux32, cmux#66627 job
-# 410a986e on cmuxs-Mac-mini-3): "./scripts/reload.sh: line 1630: /tmp/cmux-reload-split-spring.log: Permission
-# denied", then exit 1, before any build or measurement.
+# scale fixture failed for two unrelated PRs on three Macs (cmux#61279 job 061d6188, cmux#66627 jobs 410a986e and
+# 798f649e): "./scripts/reload.sh: line 1630: /tmp/cmux-reload-split-spring.log: Permission denied", then exit 1,
+# before any build or measurement.
 #
 # A folder at a log's path stands for that log: no account (root included) can truncate it as a file, as this account
 # can't truncate another account's leftover log. In every case reload.sh must still reach its build step and name a
 # log it wrote. The log lives in a folder of this account's own (scripts/lib/reload-log-path.sh), and when that folder
-# is not this account's own, reload.sh never writes through it.
+# is not this account's own, reload.sh never writes through it. A getconf stub answers DARWIN_USER_TEMP_DIR with a
+# folder of this run's (as macOS answers with the account's own), so that folder holds the log on Linux and macOS alike.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,8 +19,10 @@ LOG_PATH="$ROOT_DIR/scripts/lib/reload-log-path.sh"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 TMP_DIR="$(mktemp -d)"
-# reload.sh's tag lock (tempfile.gettempdir()) and any fallback log go in this private folder.
+# reload.sh's tag lock (tempfile.gettempdir()) goes in this private folder.
 export TMPDIR="$TMP_DIR"
+# The account's temp folder, as getconf DARWIN_USER_TEMP_DIR names it (with macOS's trailing slash).
+USER_TEMP="$TMP_DIR/user-temp"
 TAG="logblock-probe-$$"
 BLOCKS=()
 RELOAD_LOGS=()
@@ -37,7 +40,11 @@ block() { mkdir -- "$1" || fail "could not make the block $1"; BLOCKS+=("$1"); }
 # records that it ran, then fails, so no run goes past the build step.
 CHECKOUT="$TMP_DIR/checkout"
 REACHED="$TMP_DIR/xcodebuild-ran"
-mkdir -p "$CHECKOUT/scripts/lib" "$TMP_DIR/bin"
+mkdir -p "$CHECKOUT/scripts/lib" "$TMP_DIR/bin" "$USER_TEMP"
+REAL_GETCONF="$(command -v getconf)"
+printf '#!/bin/sh\n[ "$1" = DARWIN_USER_TEMP_DIR ] && { echo "%s/"; exit 0; }\nexec "%s" "$@"\n' "$USER_TEMP" "$REAL_GETCONF" \
+  > "$TMP_DIR/bin/getconf"
+chmod +x "$TMP_DIR/bin/getconf"
 ln -s "$ROOT_DIR/scripts/lib/dev-backend-origin.sh" "$CHECKOUT/scripts/lib/dev-backend-origin.sh"
 for stub in dev-backend.sh ensure-ghosttykit.sh; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$CHECKOUT/scripts/$stub"
@@ -83,21 +90,26 @@ reached_build "a blocked /tmp/cmux-reload-<tag>.log"
 echo "PASS: another account's log at the old shared name no longer ends the reload"
 
 # 2. Readers and reload.sh agree on the path: the measure scripts and cleanup follow the log the helper names, in a
-# folder only this account can write (here under the test's TMPDIR).
+# folder only this account can write (here in the stubbed account temp folder).
 [[ -x "$LOG_PATH" ]] || fail "no scripts/lib/reload-log-path.sh for readers to ask the log's path"
-OWN="$("$LOG_PATH" "$TAG")"
+OWN="$(PATH="$TMP_DIR/bin:$PATH" "$LOG_PATH" "$TAG")"
 [[ "$LOG" == "$OWN" ]] || fail "reload.sh logged to '$LOG' but scripts/lib/reload-log-path.sh names '$OWN'"
-OWN_DIR="$TMP_DIR/cmux-reload-logs-$(id -u)"
+OWN_DIR="$USER_TEMP/cmux-reload-logs-$(id -u)"
 [[ "$OWN" == "$OWN_DIR/$TAG.log" ]] || fail "the log '$OWN' is not in this account's folder $OWN_DIR"
 [[ "$(ls -ld "$OWN_DIR" | cut -c1-10)" == drwx------ ]] || fail "the log folder is not mode 700: $(ls -ld "$OWN_DIR")"
+# A reader in another session (ssh has no TMPDIR, a GUI terminal has its own) names the same log.
+for tmpdir in "" /nonexistent-tmpdir "$TMP_DIR/other"; do
+  other="$(env TMPDIR="$tmpdir" PATH="$TMP_DIR/bin:$PATH" "$LOG_PATH" "$TAG")"
+  [[ "$other" == "$OWN" ]] || fail "with TMPDIR='$tmpdir' the helper names '$other', not the log reload.sh wrote ('$OWN')"
+done
 echo "PASS: reload.sh logs in this account's own folder, at the path scripts/lib/reload-log-path.sh names"
 
-# 3. This account's own log blocked: the reload still runs, logging to a fresh file in TMPDIR, and says so.
+# 3. This account's own log blocked: the reload still runs, logging to a fresh file in the temp folder, and says so.
 rm -f -- "$OWN"
 block "$OWN"
 run_reload
 reached_build "a blocked per-account log"
-[[ "$LOG" == "$TMP_DIR"/cmux-reload-"$TAG".* ]] || fail "with its log blocked, reload.sh logged to '$LOG', not a fresh file in TMPDIR"
+[[ "$LOG" == "$USER_TEMP"/cmux-reload-"$TAG".* ]] || fail "with its log blocked, reload.sh logged to '$LOG', not a fresh file in the temp folder"
 grep -qF "$OWN is not writable by this account" <<<"$OUTPUT" || fail "reload.sh did not say its own log was blocked"
 rmdir -- "$OWN"
 echo "PASS: a blocked per-account log moves to a fresh temporary file and the reload goes on"
@@ -110,5 +122,5 @@ ln -s "$TMP_DIR/elsewhere" "$OWN_DIR"
 run_reload
 reached_build "a log folder that is a link"
 [[ -z "$(ls -A "$TMP_DIR/elsewhere")" ]] || fail "reload.sh wrote through a linked log folder: $(ls -A "$TMP_DIR/elsewhere")"
-[[ "$LOG" == "$TMP_DIR"/cmux-reload-"$TAG".* ]] || fail "with its folder a link, reload.sh logged to '$LOG', not a fresh file in TMPDIR"
+[[ "$LOG" == "$USER_TEMP"/cmux-reload-"$TAG".* ]] || fail "with its folder a link, reload.sh logged to '$LOG', not a fresh file in the temp folder"
 echo "PASS: a log folder that is a link is never written through"

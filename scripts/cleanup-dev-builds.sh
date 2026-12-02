@@ -6,7 +6,7 @@
 #   /tmp/cmux-<tag>/                                       (build scratch)
 #   /tmp/cmux-debug-<tag>.sock                             (control socket)
 #   /tmp/cmux-debug-<tag>.log                              (debug log)
-#   $TMPDIR/cmux-reload-logs-<uid>/<tag>.log               (build log: scripts/lib/reload-log-path.sh;
+#   <user temp>/cmux-reload-logs-<uid>/<tag>.log           (build log: scripts/lib/reload-log-path.sh;
 #                                                           /tmp/cmux-reload-<tag>.log before it moved there)
 #   ~/Library/Application Support/cmux/cmuxd-dev-<tag>.sock (cmuxd socket)
 #
