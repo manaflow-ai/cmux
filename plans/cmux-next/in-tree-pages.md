@@ -139,7 +139,7 @@ held test takes the slot alone, so a test that turns the mode on never runs besi
 - In-tree routes for `debug.key {"target":"page"}`, `debug.key {"key_window":"page"}`, `debug.mouse
   {"action":"scroll","target":"page"}` and `perf.drive.keys` (PerfKeyDriver types only into a key window with a
   parent), then the harnesses above (typing-frame-bench's agentpane, update-harness idle_e2e, chats-felt-fleet's key
-  drive among them) measure the default. Until then the capture states
+  drive, burst-bench's Chromium rows, held-new-tab's letter cases among them) measure the default. Until then the capture states
   `scripts/cmux-next/media/states/browser-shortcuts-{cmd-b,focus-mode,in-focus-mode}.json` fail their page keys on an
   in-tree build (`cmux-ci capture --state` sets no in-tree pin for them), so they wait on these routes.
 - The `debug.motion` page sampler (`CEFHostView+MotionSample`) reads a page's child window or layer-hosted root only.

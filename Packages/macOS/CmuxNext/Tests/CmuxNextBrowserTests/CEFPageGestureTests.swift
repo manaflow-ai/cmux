@@ -9,7 +9,7 @@ import Testing
 /// counted, a drag longer than the write's one-second gesture window was refused ("only you can
 /// change your menus").
 @MainActor
-@Suite(.inTreePagesOff) struct CEFPageGestureTests {
+struct CEFPageGestureTests {
     @Test func aMouseUpOnAPageIsTheirGestureAndStillRecordsTheClick() {
         let tracker = CEFLinkClickTracker()
         var gestures: [Int32] = []

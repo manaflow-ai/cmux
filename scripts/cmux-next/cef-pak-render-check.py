@@ -215,7 +215,7 @@ def main():
     report = {"tag": TAG, "host": os.uname().nodename, "base": BASE, "rows": []}
     try:
         if not wait(lambda: os.path.exists(SOCKET) and (rpc("debug.windows") or {}).get("windows"), 120):
-            print("the tagged app did not come up", flush=True)
+            safe_print("the tagged app did not come up", flush=True)
             return False
         in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
         if in_tree_problem:
