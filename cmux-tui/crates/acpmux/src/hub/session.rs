@@ -535,6 +535,8 @@ pub struct Session {
         StdMutex<std::collections::HashMap<String, (usize, serde_json::Value)>>,
     /// Bumped as a first run is accepted, for a resend waiting on it.
     pub(super) accepted_seq: tokio::sync::watch::Sender<u64>,
+    /// Wakes readers waiting for this journal's committed sequence to advance.
+    pub(crate) journal_changed: Notify,
     /// Bumped when a record failed to reach the store; an agent host entry
     /// is acknowledged only when its record was stored.
     pub(super) append_errors: AtomicU64,
