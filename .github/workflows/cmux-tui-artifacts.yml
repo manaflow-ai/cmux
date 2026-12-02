@@ -1962,7 +1962,7 @@ jobs:
   # fleet, a lost runner) cancels nothing. 2026-12-01 feat-cmux-next's tip did not compile twice (a let-else and an
   # array length two merges made together) and each tree run spent its legs finding it. The macOS legs are not
   # cancelled: on feat-cmux-next their group is shared with other pushes. Undo: delete these two jobs.
-  compile-check-fleet:
+  compile-check:
     name: warm compile check beside the build legs
     if: >-
       ${{ !cancelled() && needs.tree-preflight.result == 'success' && needs.tree-owner-wait.result != 'failure' &&
@@ -1985,11 +1985,6 @@ jobs:
           persist-credentials: false
           submodules: false
           fetch-depth: 2
-          sparse-checkout: |
-            /scripts/ci/cmux-tui-compile-beside.sh
-            /scripts/ci/head-compile.sh
-            /scripts/ci/api_call_log/
-          sparse-checkout-cone-mode: false
 
       - name: Compile the commit on the fleet's warm target
         id: check
@@ -1998,12 +1993,12 @@ jobs:
 
   stop-linux-legs-on-compile-red:
     name: "stop the Linux legs: the commit does not compile"
-    if: ${{ !cancelled() && needs.compile-check-fleet.outputs.red == 'true' }}
-    needs: [tree-preflight, compile-check-fleet]
+    if: ${{ !cancelled() && needs.compile-check.outputs.red == 'true' }}
+    needs: [tree-preflight, compile-check]
     # build-linux's group on these branches (key and run id), so entering it cancels this run's Linux legs only.
     # The group is that one only when the check is red: a skipped job must never sit in the legs' group.
     concurrency:
-      group: ${{ needs.compile-check-fleet.outputs.red == 'true' && format('cmux-tui-build-linux-{0}-{1}', needs.tree-preflight.outputs.key, github.run_id) || format('cmux-tui-compile-not-red-{0}', github.run_id) }}
+      group: ${{ needs.compile-check.outputs.red == 'true' && format('cmux-tui-build-linux-{0}-{1}', needs.tree-preflight.outputs.key, github.run_id) || format('cmux-tui-compile-not-red-{0}', github.run_id) }}
       cancel-in-progress: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}
     timeout-minutes: 2
