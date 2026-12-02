@@ -358,10 +358,12 @@ RUN_ID=$run_id request --sha "$covered" --release-compile-green
 [[ "$status" == 0 ]] && dispatched "$covered" || fail "a superseded commit whose named covering check passed must be promoted past a pending commit:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "superseded by ${covering:0:12}" <<<"$out" || fail "the named covering check must be in the precheck reason:" "$out"
 run_id=$((run_id + 1))
-# A named check that is not after it on the branch is not read as covering it.
+# A named check that is not after it on the branch is not read as covering it: the commit stays pending (asserted
+# under NIGHTLY_NEXT_PRECHECK_PENDING=wait; the default would promote it as pending, not as covered).
 echo "superseded:$head" > "$TMP/precheck/$covered"
-RUN_ID=$run_id request --sha "$covered" --release-compile-green
+RUN_ID=$run_id NIGHTLY_NEXT_PRECHECK_PENDING=wait request --sha "$covered" --release-compile-green
 [[ "$status" == 0 ]] && ! dispatched "$covered" || fail "a named check that is not a descendant must not cover it:" "$out" "$(cat "$TMP/gh.log")"
+grep -q "${covered:0:12}: not prechecked yet" <<<"$out" || fail "a named check that is not a descendant must leave it pending:" "$out"
 run_id=$((run_id + 1))
 rm -f "$TMP/precheck/$checked" "$TMP/precheck/$covered"
 git_q -C "$src" update-ref -d refs/heads/feat-cmux-next
@@ -1239,7 +1241,8 @@ batch_walk() { # <commits> <tick cache> <run id>: the tick's loop over the newes
   : > "$TMP/precheck.log"
   for c in $(git -C "$src" rev-list --first-parent -n "$1" "$batch_tip"); do
     git_q -C "$src" checkout -q --detach "$c"
-    PROMOTE="" RUN_ID="$3" GH_TICK_CACHE="$2" request --tree-ready "$c"
+    # The wait mode, so a commit with no verdict says "not prechecked yet" (below); the reads are the same in both.
+    PROMOTE="" RUN_ID="$3" GH_TICK_CACHE="$2" NIGHTLY_NEXT_PRECHECK_PENDING=wait request --tree-ready "$c"
     [[ "$status" == 0 ]] || fail "a walked commit must not fail (exit $status):" "$out"
     printf '%s\n' "$out" > "$TMP/batch-out"
   done
