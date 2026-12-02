@@ -71,7 +71,9 @@ package struct SettingsCloudClaudeLogin {
         models.prepareCloudClaudeLogin = { try await prepare(preferred: $0, environment: $1, name: $2) }
         models.refreshCloudClaudeMachines = host.refreshMachines
         models.observeCloudClaudeAccount { host.account() }
-        models.onCloudSignIn = { agent, machine in setup.machineSignInCompleted(agent: agent, machine: machine) }
+        models.onCloudSignIn = { agent, machine, environment in
+            setup.machineSignInCompleted(agent: agent, machine: machine, environment: environment)
+        }
     }
 
     private func state(preferred: String?, environment: String?, name: String?) -> SettingsModels.CloudClaudeLogin {

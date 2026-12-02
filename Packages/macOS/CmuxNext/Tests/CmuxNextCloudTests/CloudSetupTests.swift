@@ -130,15 +130,37 @@ struct CloudSetupTests {
             #expect(machine == "vm_b")
             rule?.claudeSignInCompleted(machine: "vm_a")
         }
-        #expect(await rule.setUp(.setUpClaude, family: "claude", machine: "vm_b") == CloudSetup.SetupCompletion(machine: "vm_b", bindsEnvironment: true))
+        #expect(await rule.setUp(.setUpClaude, family: "claude", machine: "vm_b") == CloudSetup.SetupCompletion(family: "claude", machine: "vm_b", bindsEnvironment: true))
         #expect(connections.reads == 1)
 
         rule.run = { [weak rule] _, _, machine in
             if let machine { rule?.claudeSignInCompleted(machine: machine) }
         }
-        #expect(await rule.setUp(.setUpClaude, family: "claude", machine: "vm_b") == CloudSetup.SetupCompletion(machine: "vm_b", usesMachineLogin: true, bindsEnvironment: true))
+        #expect(await rule.setUp(.setUpClaude, family: "claude", machine: "vm_b") == CloudSetup.SetupCompletion(family: "claude", machine: "vm_b", usesMachineLogin: true, bindsEnvironment: true))
         #expect(connections.reads == 1)
         rule.run = nil
+    }
+
+    @Test func aMachineLoginCompletionIsScopedToFamilyMachineAndEnvironment() async {
+        let connections = Connections(.init(personal: [], organization: []))
+        var machine = CloudMachine(id: "vm_a")
+        machine.environmentId = "env_a"
+        let rule = setup(connections)
+        rule.claudeMachines = { [machine] }
+        let ready = Task { await rule.setUpResult(.setUpClaude, family: "gemini", machine: "vm_a", environment: "env_a") }
+        while connections.reads < 1 { await Task.yield() }
+        await Task.yield()
+
+        rule.machineSignInCompleted(agent: "codex", machine: "vm_a", environment: "env_a")
+        await Task.yield()
+        rule.machineSignInCompleted(agent: "gemini", machine: "vm_a", environment: "env_b")
+        await Task.yield()
+        #expect(connections.reads >= 2)
+
+        rule.machineSignInCompleted(agent: "gemini", machine: "vm_a", environment: "env_a")
+        let result = await ready.value
+        #expect(result == .success(CloudSetup.SetupCompletion(family: "gemini", machine: "vm_a", usesMachineLogin: true,
+                                                               environment: "env_a", bindsEnvironment: true)))
     }
 
     @Test func staleEndpointAndOpenRouterRowsNeverOfferACloudLaunch() async throws {
@@ -553,7 +575,7 @@ struct CloudSetupTests {
         while connections.reads < 4 { await Task.yield() }
         connections.snapshot.personal = [.init(id: "chatgpt-plan:1", families: ["codex"])]
         rule.connectionsChanged()
-        #expect(await settings.value == .success(CloudSetup.SetupCompletion(bindsEnvironment: true)))
+        #expect(await settings.value == .success(CloudSetup.SetupCompletion(family: "codex", bindsEnvironment: true)))
     }
 
     @Test func aConnectionThatAppearsStartsTheChat() async {
@@ -567,7 +589,7 @@ struct CloudSetupTests {
         #expect(connections.opened == ["codex"])
         connections.snapshot.personal = [.init(id: "chatgpt-plan:1", families: ["codex"])]
         rule.connectionsChanged()
-        #expect(await ready.value == CloudSetup.SetupCompletion(bindsEnvironment: true))
+        #expect(await ready.value == CloudSetup.SetupCompletion(family: "codex", bindsEnvironment: true))
     }
 
     /// The page withdrew (it left Cloud, or Not now): the wait ends with no connection.

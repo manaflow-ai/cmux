@@ -193,6 +193,11 @@ struct AgentPaneCloudSetUpTests {
         #expect(ready.choice == expected && ready.machines == ["vm_a"])
         #expect(await setup.launchReadiness(for: start.onMachine("vm_b")).choice == .setup(family: harness, model: nil))
         #expect(await setup.readyMachineLogins(agent: harness, machine: "vm_a", environment: "env_b").isEmpty)
+        if harness == "codex" {
+            #expect(await setup.readyMachineLogins(agent: "codex", machine: "vm_a", environment: "env_a") == ["vm_a"])
+        } else {
+            #expect(await setup.readyMachineLogins(agent: "gemini", machine: "vm_a", environment: "env_a") == ["vm_a"])
+        }
     }
 
     @Test func aSignedOutCodexLaunchCanReachTheMachinesDeviceSignInCard() async throws {
@@ -438,7 +443,7 @@ struct AgentPaneCloudSetUpTests {
         #expect(ran.map(\.0) == [.connectChatGPT] && ran.map(\.1) == ["codex"])
         #expect(model.cloudSignInGrant == nil)
         let heldKey = UUID().uuidString
-        let held = CloudSetup.SetupCompletion(machine: "vm_b", usesMachineLogin: true, environment: "env_b", bindsEnvironment: true)
+        let held = CloudSetup.SetupCompletion(family: "codex", machine: "vm_b", usesMachineLogin: true, environment: "env_b", bindsEnvironment: true)
         model.keepCloudSignInGrant(heldKey, generation: model.cloudSignInGeneration, completion: held)
         model.transport.gestures.record()
         #expect(await model.respond(to: setUp)["ok"] as? Bool == true)

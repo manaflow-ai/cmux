@@ -421,12 +421,14 @@ public final class CloudSetup {
     }
 
     public struct SetupCompletion: Sendable, Equatable {
+        public let family: String?
         public let machine: String?
         public let usesMachineLogin: Bool
         public let environment: String?
         public let bindsEnvironment: Bool
 
-        public init(machine: String? = nil, usesMachineLogin: Bool = false, environment: String? = nil, bindsEnvironment: Bool = false) {
+        public init(family: String? = nil, machine: String? = nil, usesMachineLogin: Bool = false, environment: String? = nil, bindsEnvironment: Bool = false) {
+            self.family = family
             self.machine = machine
             self.usesMachineLogin = usesMachineLogin
             self.environment = environment
@@ -721,11 +723,13 @@ public final class CloudSetup {
     }
 
     /// A machine login completed while Settings was open for a held Cloud send.
-    public func machineSignInCompleted(agent: String, machine: String) {
+    public func machineSignInCompleted(agent: String, machine: String, environment: String? = nil) {
         let account = accountScope?()
         for wait in setupWaits.values
         where wait.family == agent && wait.account == account && wait.signedInMachine == nil
             && (wait.machine == nil || wait.machine == machine) {
+            if let completedEnvironment = environment, let expectedEnvironment = wait.environment,
+               completedEnvironment != expectedEnvironment { continue }
             if let environment = wait.environment, !machineMatchesEnvironment(machine, environment: environment) { continue }
             wait.signedInMachine = machine
         }
@@ -795,7 +799,7 @@ public final class CloudSetup {
         let account = accountScope?()
         if ["claude", "codex", "gemini", "antigravity"].contains(family),
            let ready = await readyMachineLogins(agent: family, machine: machine, environment: environment).first {
-            return .success(SetupCompletion(machine: ready, usesMachineLogin: true, environment: environment, bindsEnvironment: true))
+            return .success(SetupCompletion(family: family, machine: ready, usesMachineLogin: true, environment: environment, bindsEnvironment: true))
         }
         guard !Task.isCancelled, account == accountScope?() else { return .failure(.withdrawn) }
         let setup = ["claude", "codex", "gemini", "antigravity"].contains(family)
@@ -821,6 +825,6 @@ public final class CloudSetup {
             return .failure(.failed(failed.code))
         }
         let signedIn = setup?.signedInMachine
-        return .success(SetupCompletion(machine: signedIn ?? machine, usesMachineLogin: signedIn != nil, environment: environment, bindsEnvironment: true))
+        return .success(SetupCompletion(family: family, machine: signedIn ?? machine, usesMachineLogin: signedIn != nil, environment: environment, bindsEnvironment: true))
     }
 }

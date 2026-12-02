@@ -194,7 +194,7 @@ extension SettingsModels {
                 return
             }
             setClaudeLogin(target, machine, signedIn ? "connected" : "idle", apiKey: apiKey, signedIn: signedIn)
-            if let machine, signedIn { onCloudSignIn?("claude", machine.id) }
+            if let machine, signedIn { onCloudSignIn?("claude", machine.id, machine.environment) }
         } catch {
             guard stillChecking(), !failedCloudAttempt, !(error is CancellationError) else { return }
             setClaudeFailure(target, machine, error, requestedEnvironment: environment, requestedName: name)
@@ -387,7 +387,7 @@ extension SettingsModels {
         await refresh()
         try checkClaudeAccount(target, account)
         setClaudeLogin(target, machine, "connected", signedIn: true, completion: UUID().uuidString, recoverySession: recoverySession)
-        if let machine { onCloudSignIn?("claude", machine.id) }
+        if let machine { onCloudSignIn?("claude", machine.id, machine.environment) }
     }
 
     private func checkClaudeAccount(_ target: ClaudeLoginTarget, _ account: [String?]?) throws {
