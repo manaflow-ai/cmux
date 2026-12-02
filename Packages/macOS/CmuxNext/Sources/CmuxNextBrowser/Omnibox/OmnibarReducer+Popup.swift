@@ -25,8 +25,8 @@ nonisolated extension OmnibarStep {
     }
 
     /// Up/Down cycle through the rows, past the last back to the first and the other way, as Chrome's omnibox does
-    /// (Lucas 2026-11-14), from the row the pointer last highlighted. Tab/Shift-Tab past either end are not handled,
-    /// so focus leaves the field.
+    /// (Lucas 2026-11-14), from the selected row: the pointer's hover never moves the selection in Chrome
+    /// (`OmniboxPopupSelection`). Tab/Shift-Tab past either end are not handled, so focus leaves the field.
     private mutating func move(_ delta: Int, wraps: Bool) {
         guard state.isPopupOpen, !state.isComposing else {
             handled = false
@@ -222,9 +222,8 @@ nonisolated extension OmnibarStep {
 
     // MARK: Mouse over rows
 
-    /// Hover highlights a row only after the pointer actually moved, so a
-    /// card opening under a resting pointer never steals the keyboard
-    /// highlight.
+    /// Records the row under the pointer once it actually moved, so rows that arrive later never move under it
+    /// (`moreSuggestionsArrived`). It never selects the row: Chrome's hover is a fill only.
     mutating func rowHover(_ row: Int?, pointer: CGPoint) {
         guard state.isPopupOpen, state.popup.pointer != pointer else { return }
         let first = state.popup.pointer == nil

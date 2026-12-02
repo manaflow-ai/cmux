@@ -16,8 +16,11 @@ public nonisolated struct OmnibarPresentation: Equatable, Sendable {
     public var selection: NSRange?
     /// Rows on screen; empty means the card is closed.
     public var rows: [BrowserSuggestion]
-    /// The one highlighted row.
+    /// The one selected row.
     public var highlighted: Int?
+    /// What the person typed (no inline completion), while the card is open: the rows bold the text around it as
+    /// Chrome's classifications do.
+    public var input: String
     public var hasFocus: Bool
     /// What the leading page-info button shows.
     public var chip: Chip
@@ -51,6 +54,7 @@ public nonisolated struct OmnibarPresentation: Equatable, Sendable {
         selection = state.hasFocus ? OmnibarRules.clamped(state.edit.selection, length: OmnibarRules.length(text)) : nil
         rows = state.isPopupOpen ? state.popup.rows : []
         highlighted = state.isPopupOpen ? state.popup.highlighted : nil
+        input = state.isPopupOpen ? state.edit.userText : ""
         chip = Self.chip(for: state)
     }
 

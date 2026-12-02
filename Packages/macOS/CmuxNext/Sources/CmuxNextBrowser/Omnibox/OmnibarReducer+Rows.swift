@@ -38,7 +38,7 @@ nonisolated extension OmnibarStep {
     mutating func moreSuggestionsArrived(_ rows: [BrowserSuggestion], generation: UInt64, capacity: Int) {
         guard generation == state.generation, state.phase == .editing, state.keyword == nil,
               !state.popup.rows.isEmpty, !state.popup.stale else { return }
-        let highlight = max(state.popup.highlighted ?? 0, state.popup.selected ?? 0)
+        let highlight = max(state.popup.hover ?? 0, state.popup.selected ?? 0)
         state.popup.rows = OmniboxMerge.merge(visible: state.popup.rows, highlight: highlight, incoming: rows, capacity: capacity)
     }
 

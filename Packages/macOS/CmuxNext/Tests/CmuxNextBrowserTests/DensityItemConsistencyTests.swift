@@ -46,13 +46,9 @@ import Testing
         inDensity(preset) {
             let omnibar = OmnibarGlassLook.current.resolvedCornerRadius(barHeight: OmnibarStyle.barHeight)
             #expect(omnibar == want.omnibarRadius, "\(preset): omnibar radius \(omnibar)")
-            #expect(OmnibarStyle.cardCornerRadius == want.cardRadius, "\(preset): dropdown radius \(OmnibarStyle.cardCornerRadius)")
             #expect(Metrics.tabCornerRadius == want.tabRadius, "\(preset): tab radius \(Metrics.tabCornerRadius)")
             #expect(SidebarRowTokens.current.listRowCornerRadius == want.rowRadius,
                     "\(preset): row radius \(SidebarRowTokens.current.listRowCornerRadius)")
-            // The highlighted suggestion row is concentric with the card across its inset.
-            #expect(abs(OmnibarStyle.rowCornerRadius - (OmnibarStyle.cardCornerRadius - OmnibarStyle.rowSideInset)) < 0.0001
-                || OmnibarStyle.rowSideInset == OmnibarStyle.edgeInset, "\(preset): the highlighted row is not concentric")
         }
     }
 
