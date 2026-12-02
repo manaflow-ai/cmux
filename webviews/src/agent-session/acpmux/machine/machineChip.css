@@ -81,7 +81,8 @@
   color: var(--agent-text);
 }
 .acpmux-machine-chip:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--agent-text) 40%, transparent);
+  outline: var(--cmux-focus-ring-width, 2px) solid
+    var(--cmux-focus-ring-color, color-mix(in srgb, var(--agent-text) 40%, transparent));
   outline-offset: 1px;
 }
 .acpmux-machine-chip-icon {
