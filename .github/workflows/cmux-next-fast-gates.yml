@@ -1305,14 +1305,14 @@ jobs:
 
       # A green compile of the same merged tree is this job's verdict again: label events (full-ci, ready-to-land) and
       # reruns start a fresh run on an unchanged head, and 1,539 of 8,350 compile minutes in 6 h (08-14Z 2026-11-30,
-      # timing feed, 73 of 457 jobs) were on a head this job had already passed. The key is the merge's whole tree
-      # (every source, lock, toolchain file and this workflow), so an equal key compiles equal input. A push to the base
-      # and a dispatch never reuse (.github/actions/tree-result).
+      # timing feed, 73 of 457 jobs) were on a head this job had already passed. The key includes the whole tree
+      # and the Rust comparison against the first parent, which decides which targets and changed lines to check.
+      # A push to the base and a dispatch never reuse (.github/actions/tree-result).
       - name: Key this compile by the merged tree
         id: tree-key
         timeout-minutes: 1
         continue-on-error: true
-        run: echo "key=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+        run: python3 scripts/ci/compile_rust_inputs_key.py --whole-tree --base "$(git rev-parse HEAD^1)"
 
       - name: Reuse a green compile of this merged tree
         id: tree
@@ -1348,9 +1348,9 @@ jobs:
       # land-tier label event whose merge commit took a newer base, compiled the same crates from the same files again:
       # #70609's base-merge head 26 min, #70747's ready-to-land run a second 21 min on an unchanged head. This key is
       # what the compile reads: the selected packages (the no-verdict selection, a superset of what the compile names),
-      # each one's crate inputs, the workspace files, every submodule's commit and this job's scripts
-      # (scripts/ci/compile_rust_inputs_key.py). A base commit that touches none of them keeps the key, and a green
-      # compile of the same key is this job's verdict again. Only a pull request reuses (.github/actions/tree-result): a
+      # each one's crate inputs, the workspace files, every submodule's commit, this job's scripts and the Rust
+      # comparison against the first parent (scripts/ci/compile_rust_inputs_key.py). Equal inputs and comparisons
+      # can reuse the same verdict. Only a pull request reuses (.github/actions/tree-result): a
       # push to the base compiles. CI_COMPILE_RUST_INPUTS_REUSE=0 turns it off. (tests/test_ci_compile_rust_inputs_key.py)
       - name: Key this compile by what it reads
         id: inputs-key
@@ -1364,7 +1364,7 @@ jobs:
           CMUX_CLIPPY_BASE_VERDICT="" python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" \
             --base "$(git rev-parse HEAD^1)" --size-out "$RUNNER_TEMP/cmux-tui-compile-inputs-size" --selected-out "$names" >/dev/null 2>&1 || true
           [[ -s "$names" ]] || { echo "no selection: no inputs key, the job compiles"; exit 0; }
-          python3 scripts/ci/compile_rust_inputs_key.py --names "$names"
+          python3 scripts/ci/compile_rust_inputs_key.py --names "$names" --base "$(git rev-parse HEAD^1)"
 
       - name: Reuse a green compile of the same inputs
         id: inputs
@@ -1666,7 +1666,7 @@ jobs:
           exit $rc
 
       - name: Record this merged tree's green compile
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && steps.compile.outcome == 'success' && steps.compile-serial.outcome != 'failure' && steps.compile-serial.outcome != 'cancelled' && github.event_name == 'pull_request' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && steps.compile.outcome == 'success' && (steps.compile.outputs.reusable == 'true' || (steps.compile-serial.outcome == 'success' && steps.compile-serial.outputs.reusable == 'true')) && github.event_name == 'pull_request' }}
         timeout-minutes: 3
         continue-on-error: true
         uses: ./.github/actions/tree-result
@@ -1676,7 +1676,7 @@ jobs:
           key: ${{ steps.tree-key.outputs.key }}
 
       - name: Record this compile's inputs as green
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && steps.compile.outcome == 'success' && steps.compile-serial.outcome != 'failure' && steps.compile-serial.outcome != 'cancelled' && github.event_name == 'pull_request' && steps.inputs-key.outputs.key != '' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && steps.compile.outcome == 'success' && (steps.compile.outputs.reusable == 'true' || (steps.compile-serial.outcome == 'success' && steps.compile-serial.outputs.reusable == 'true')) && github.event_name == 'pull_request' && steps.inputs-key.outputs.key != '' }}
         timeout-minutes: 3
         continue-on-error: true
         uses: ./.github/actions/tree-result
