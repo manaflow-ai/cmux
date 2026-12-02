@@ -10,6 +10,7 @@ import { setCloudMachinesForTest, setCloudMachinesForTestAccount } from "../clou
 import type { HeaderMoveTarget } from "../header/headerState";
 import type { MoveView, PlaceState } from "../place/placeModel";
 import { translate } from "../i18n";
+import { setNativeHost } from "../native";
 import { MachineChipView, type MachineChipActions, type MachineChipProps } from "./MachineChip";
 
 let dom: JSDOM | undefined;
@@ -351,7 +352,7 @@ test("the chip says what its card says of a machine that is asleep, waking, fail
   }
   expect(seen).toEqual({
     ready: ["live", undefined, "Machine: atlas-box"],
-    paused: ["idle", "Paused", "Machine: atlas-box, Paused"],
+    paused: ["idle", "Asleep", "Machine: atlas-box, Asleep"],
     booting: ["busy", "Waking", "Machine: atlas-box, Waking"],
     failed: ["error", "Failed", "Machine: atlas-box, Failed"],
     deleting: ["idle", undefined, "Machine: atlas-box"],
@@ -362,6 +363,30 @@ test("the chip says what its card says of a machine that is asleep, waking, fail
   await open();
   expect(text(".acpmux-machine-card-status")).toBe("Asleep");
   expect(row("machine-wake")).not.toBeNull();
+});
+
+test("Wake machine keeps the menu open, so the person sees Asleep turn to Waking", async () => {
+  // One word for a stopped machine: the chip and its card both say Asleep.
+  const sent: string[] = [];
+  setNativeHost((method) => {
+    sent.push(method);
+    return new Promise(() => {}); // the resume is still running while the person looks
+  });
+  try {
+    machine("paused");
+    await draw({ machine: ATLAS, place: CLOUD });
+    expect(text(".acpmux-machine-chip-state")).toBe("Asleep");
+    await open();
+    expect(text(".acpmux-machine-card-status")).toBe("Asleep");
+    await act(async () => row("machine-wake")!.click());
+    await settle();
+    expect(sent).toContain("cloudMachine.resume");
+    // The menu stayed open: its card is still there and now says Waking, as the chip does.
+    expect(text(".acpmux-machine-card-status")).toBe("Waking");
+    expect(text(".acpmux-machine-chip-state")).toBe("Waking");
+  } finally {
+    setNativeHost(undefined);
+  }
 });
 
 test("a move in flight offers Cancel alone, on every reopen, and one click is one call", async () => {
