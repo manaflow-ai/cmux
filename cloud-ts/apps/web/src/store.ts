@@ -54,6 +54,12 @@ const LISTS_KEY = "cloud-ts.lists";
 const INDEX_KEY = "cloud-ts.t.index";
 const T_KEY = (id: string) => `cloud-ts.t.${id}`;
 
+let saving = true;
+/** After this the page writes no more copies: used with forgetSavedThreads just before the page is left. */
+export function stopSaving(): void {
+  saving = false;
+}
+
 /** Drops the copies of thread lists and transcripts a browser keeps. Called when the person signs out or enters
  *  another team, so the next person at this browser never sees them. Drafts go too. */
 export function forgetSavedThreads(kv: Pick<Storage, "removeItem"> & { length: number; key(i: number): string | null }, drafts?: typeof kv): void {
@@ -462,6 +468,7 @@ export class Store {
   }
 
   private write(key: string, v: unknown): boolean {
+    if (!saving) return false;
     try {
       this.kv?.setItem(key, JSON.stringify(v));
       return true;
@@ -472,7 +479,7 @@ export class Store {
 
   private persist(id: string) {
     const t = this.transcripts.get(id);
-    if (!this.kv || !t || !t.lastSeq || isLocal(id)) return;
+    if (!saving || !this.kv || !t || !t.lastSeq || isLocal(id)) return;
     const s = JSON.stringify({ lastSeq: t.lastSeq, items: t.items.filter((i) => !(i.k === "user" && i.pending)), commands: t.commands });
     const index = (this.read<string[]>(INDEX_KEY) ?? []).filter((x) => x !== id);
     if (s.length > MAX_CACHED_BYTES) {

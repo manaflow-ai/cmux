@@ -6,7 +6,13 @@ import * as environments from "../api/environments.ts";
 import * as harnesses from "../api/harnesses.ts";
 import { type Defaults, effortChoices, FACTORY_DEFAULTS, harnessChoices, loadDefaults, modeChoices, modelChoices, saveDefaults, SIZE_CHOICES } from "../catalog.ts";
 import { navigate } from "../router.tsx";
-import { forgetSavedThreads } from "../store.ts";
+import { forgetSavedThreads, stopSaving } from "../store.ts";
+
+/** Before leaving the page for another account or team: drop this browser's copies and write no new ones. */
+function forgetSaved() {
+  stopSaving();
+  forgetSavedThreads(localStorage, sessionStorage);
+}
 import { dateTime, Empty, ErrorNote, Field, Loaded, Page, Section, Tabs, Unavailable, useAction } from "../ui.tsx";
 
 type Tab = "profile" | "team" | "tokens" | "defaults";
@@ -78,7 +84,7 @@ function Profile({ me }: { me: accounts.Me | undefined }) {
             className="btn ghost"
             title="Removes the copies of thread lists and transcripts this browser keeps"
             onClick={() => {
-              forgetSavedThreads(localStorage, sessionStorage);
+              forgetSaved();
               location.reload();
             }}
           >
@@ -91,7 +97,7 @@ function Profile({ me }: { me: accounts.Me | undefined }) {
               onClick={async () => {
                 await accounts.logout();
                 setToken(null);
-                forgetSavedThreads(localStorage, sessionStorage);
+                forgetSaved();
                 location.assign("/app/sign-in");
               }}
             >
@@ -127,7 +133,7 @@ function TeamTab({ me }: { me: accounts.Me | undefined }) {
   // Another team is another set of threads, machines and knowledge: reload into it.
   const enter = async (id: string) => {
     if (await act.run(() => accounts.switchTeam(id))) {
-      forgetSavedThreads(localStorage, sessionStorage);
+      forgetSaved();
       location.assign("/app/settings/team");
     }
   };
