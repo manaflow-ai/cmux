@@ -569,9 +569,23 @@ def dump(pair_json, root, zig=None, relaunch=True, seconds=60):
             # Setup marked done by the launch argument (it seeds the key: toggles.md), as the verify scripts launch: a
             # held pair's phone can be reinstalled by its supervisor, which drops the rig's plist, and then sat on
             # setup's "Choose a space" with no terminal, so no probe (cmux10s-mac-mini, 2026-12-01).
+            # The pair's Mac named to focus, as the rig launches it (CMUX_MOBILE_FOCUS_MAC): the account also lists
+            # stale rig Macs, and without it the link came up only past the demo's 120 s wait ("live-terminal no
+            # link", cmux10s-mac-mini 2026-12-01).
+            env = dict(os.environ)
+            if pair.get("mac_id"):
+                env["SIMCTL_CHILD_CMUX_MOBILE_FOCUS_MAC"] = str(pair["mac_id"])
+            # The phone opens the very tab the Mac side reads, as a tapped cmux link opens it (the rig's open-live
+            # leg): the live-terminal demo waited on the focused Mac's link and gave up at 120 s while the phone
+            # was connected ("live-terminal no link", cmux10s-mac-mini 2026-12-02), and it picks the first terminal.
+            link = tab.get("id") if isinstance(tab.get("id"), str) and re.fullmatch(r"tab_[0-9a-f]{32}", tab["id"]) else None
+            if link:
+                env["SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL"] = f"cmux://tab/{link}"
+            opener = [] if link else ["-cmux-mobile-demo", "live-terminal"]
             subprocess.run(simctl + ["launch", udid, bundle_id, "-cmuxMobile.setupComplete", "YES",
-                                     "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-terminal",
-                                     "-cmux-mobile-grid-probe"], capture_output=True, check=True)
+                                     "-cmux-mobile-no-restore", *opener,
+                                     "-cmux-mobile-grid-probe"], env=env, capture_output=True, check=True)
+            out["opened"] = f"cmux://tab/{link}" if link else "live-terminal demo"
             out["relaunched"] = True
         settled = settle(mac, container, binary, seconds=seconds, after=after)
     finally:

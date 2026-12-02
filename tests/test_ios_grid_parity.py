@@ -107,6 +107,9 @@ class Dump(unittest.TestCase):
         # Without it a reinstalled phone sits on setup's "Choose a space": no terminal, no probe.
         text = (ROOT / "scripts" / "ci" / "ios_grid_parity.py").read_text()
         self.assertIn('"-cmuxMobile.setupComplete", "YES",\n                                     "-cmux-mobile-no-restore"', text)
+        self.assertIn('env["SIMCTL_CHILD_CMUX_MOBILE_FOCUS_MAC"] = str(pair["mac_id"])', text)
+        # The phone opens the tab the Mac side reads, by its link (the demo gave up on the link at 120 s).
+        self.assertIn('env["SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL"] = f"cmux://tab/{link}"', text)
         rig = (ROOT / "scripts" / "ci" / "cmux_next_pair_e2e.py").read_text()
         self.assertIn('held = ["-cmuxMobile.setupComplete", "YES"] if a.hold else []', rig)
 
