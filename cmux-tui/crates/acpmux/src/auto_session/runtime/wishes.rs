@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use cmux_auto_session::AutoCloud;
 use cmux_auto_session::consts::{RENEW_MS, WAIT_MAX_MS};
-use cmux_auto_session::holder::{Chat, Event, Side, State};
+use cmux_auto_session::holder::{Chat, Event, State};
 use cmux_auto_session::wire::{MoveTo, SessionView};
 use tokio::sync::watch;
 
@@ -28,9 +28,10 @@ use super::tasks::Ctx;
 #[derive(Default)]
 pub(crate) struct Watches(HashMap<String, watch::Sender<()>>);
 
-/// The laptop runs the chat, so a wish for it is this laptop's to act on.
+/// The laptop runs the chat, so a wish for it is this laptop's to act on. (`Holding` is a
+/// laptop state; a Cloud machine's states never watch: its transport has no wait.)
 pub(super) fn watched(chat: &Chat) -> bool {
-    chat.side() == Side::Laptop && matches!(chat.state, State::Holding { .. })
+    matches!(chat.state, State::Holding { .. })
 }
 
 /// The wish `view` tells that was not told before (`told`: the time of the last one told).

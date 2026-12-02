@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+use cmux_auto_session::holder::Side;
+
 use super::*;
 
 /// The store's answer for a chat the laptop holds, with the wish `moving` (null: none), read
@@ -34,7 +36,7 @@ fn only_a_laptop_that_holds_the_chat_watches_it() {
     assert!(watched(&chat));
     chat.state = State::Away;
     assert!(!watched(&chat), "a chat held elsewhere is projected, not given from here");
-    let mut machine = Chat::new(Side::Machine, 0);
-    machine.state = State::Holding { epoch: 1 };
-    assert!(!watched(&machine), "a Cloud machine has no wait to watch with");
+    chat.state = State::Serving { epoch: 2 };
+    assert_eq!(chat.side(), Side::Machine);
+    assert!(!watched(&chat), "a Cloud machine has no wait to watch with");
 }
