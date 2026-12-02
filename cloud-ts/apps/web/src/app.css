@@ -1,0 +1,20 @@
+:root { color-scheme: light dark; --bg: #fff; --fg: #111; --muted: #777; --line: #e5e5e5; --accent: #2563eb; font: 14px/1.45 -apple-system, system-ui, sans-serif; }
+@media (prefers-color-scheme: dark) { :root { --bg: #111; --fg: #eee; --muted: #888; --line: #2a2a2a; } }
+body { margin: 0; background: var(--bg); color: var(--fg); }
+.app { display: grid; grid-template-columns: 260px 1fr; height: 100vh; }
+.side { border-right: 1px solid var(--line); overflow: auto; padding: 8px; }
+.side h3 { font-size: 11px; text-transform: uppercase; color: var(--muted); margin: 14px 6px 4px; }
+.row { padding: 6px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row.sel, .row:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.row small { color: var(--muted); margin-left: 6px; }
+.main { display: flex; flex-direction: column; min-width: 0; }
+.log { flex: 1; overflow: auto; padding: 16px 24px; }
+.ev { margin: 8px 0; white-space: pre-wrap; }
+.ev.user { background: color-mix(in srgb, var(--accent) 10%, transparent); padding: 8px 12px; border-radius: 8px; }
+.ev.tool, .ev.status, .ev.thinking { color: var(--muted); font-size: 12px; }
+.ev.error { color: #d33; }
+.composer { border-top: 1px solid var(--line); padding: 10px; display: flex; gap: 8px; }
+.composer textarea { flex: 1; resize: none; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; }
+button, select { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
+.marks { font: 11px ui-monospace, monospace; color: var(--muted); padding: 4px 24px; border-bottom: 1px solid var(--line); }
+pre.term { background: #000; color: #ddd; padding: 8px; margin: 0; height: 240px; overflow: auto; font: 12px ui-monospace, monospace; }

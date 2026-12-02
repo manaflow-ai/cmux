@@ -1,0 +1,85 @@
+import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { MachineSize } from "@cloud-ts/protocol";
+import { newId } from "@cloud-ts/protocol";
+import type { MachineBoot, MachineDriver } from "./types.ts";
+
+const MACHINE_MAIN = resolve(import.meta.dir, "../../../machine/src/main.ts");
+
+/**
+ * Machines as local processes, each with its own home folder. For development and for
+ * measuring the platform's own overhead: "boot" is a process start, pause is SIGSTOP (memory
+ * kept, as a provider's memory snapshot keeps it), resume is SIGCONT, snapshot copies the home.
+ */
+export class LocalDriver implements MachineDriver {
+  readonly name = "local";
+  private procs = new Map<string, ReturnType<typeof Bun.spawn>>();
+  constructor(private readonly root: string) {
+    mkdirSync(root, { recursive: true });
+  }
+
+  private home(id: string) {
+    return join(this.root, id);
+  }
+
+  private spawn(providerId: string, boot: MachineBoot) {
+    const home = this.home(providerId);
+    mkdirSync(home, { recursive: true });
+    const proc = Bun.spawn(["bun", MACHINE_MAIN], {
+      env: {
+        ...process.env,
+        BUN_OPTIONS: "",
+        CLOUD_TS_LOCAL: "1",
+        CLOUD_TS_CONTROL: boot.controlUrl,
+        CLOUD_TS_MACHINE_ID: boot.machineId,
+        CLOUD_TS_MACHINE_TOKEN: boot.token,
+        CLOUD_TS_HOME: home,
+        CLOUD_TS_WARM: boot.warm,
+        CLOUD_TS_BOOT_T0: String(Date.now()),
+      },
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    this.procs.set(providerId, proc);
+  }
+
+  async create(opts: { size: MachineSize; boot: MachineBoot; snapshot?: string }) {
+    const providerId = newId("lm");
+    if (opts.snapshot) cpSync(join(this.root, "_snapshots", opts.snapshot), this.home(providerId), { recursive: true });
+    this.spawn(providerId, opts.boot);
+    return { providerId };
+  }
+
+  async pause(providerId: string) {
+    this.procs.get(providerId)?.kill("SIGSTOP");
+  }
+
+  async resume(providerId: string, boot: MachineBoot) {
+    const p = this.procs.get(providerId);
+    if (p && p.exitCode === null && !p.killed) p.kill("SIGCONT");
+    else this.spawn(providerId, boot); // process gone (control restarted): cold boot from disk
+  }
+
+  async snapshot(providerId: string) {
+    const snapshotId = newId("snap");
+    cpSync(this.home(providerId), join(this.root, "_snapshots", snapshotId), { recursive: true });
+    return { snapshotId };
+  }
+
+  async destroy(providerId: string) {
+    const p = this.procs.get(providerId);
+    if (p) {
+      p.kill("SIGCONT");
+      p.kill("SIGTERM");
+    }
+    this.procs.delete(providerId);
+    rmSync(this.home(providerId), { recursive: true, force: true });
+  }
+
+  shutdown() {
+    for (const p of this.procs.values()) {
+      p.kill("SIGCONT");
+      p.kill("SIGTERM");
+    }
+  }
+}
