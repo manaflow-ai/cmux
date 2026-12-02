@@ -26,7 +26,7 @@ fn number(value: Option<&Value>) -> Option<f64> {
 
 /// How usage counts: the units and the server's rates, for the page's "How usage counts" table.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(super) struct Rates {
+pub(crate) struct Rates {
     /// The standard machine the plan's hours are counted in.
     pub standard_vcpus: f64,
     pub standard_memory_gib: f64,
@@ -46,7 +46,7 @@ pub(super) struct Rates {
 
 /// This period's usage as the server metered it.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(super) struct Period {
+pub(crate) struct Period {
     /// The period's name as the server gives it (`2026-12`).
     pub name: String,
     pub vcpu_hours: f64,
@@ -60,7 +60,7 @@ pub(super) struct Period {
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(super) struct Day {
+pub(crate) struct Day {
     /// The UTC day's start, Unix milliseconds.
     pub day_ms: i64,
     /// Hours machines were awake that day, summed over machines.
@@ -71,7 +71,7 @@ pub(super) struct Day {
 
 /// Machine hours by UTC day over the board's window, oldest first, every day present.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(super) struct ByDay {
+pub(crate) struct ByDay {
     pub since_ms: i64,
     pub until_ms: i64,
     pub days: Vec<Day>,
