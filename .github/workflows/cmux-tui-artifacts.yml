@@ -5864,6 +5864,23 @@ jobs:
             --endpoint-url "$R2_ENDPOINT" \
             --bucket cmux-binaries
 
+      # A same-key run can finish daemon tests before these artifacts publish.
+      # Advance the tested tree before downstream dispatches, after generating
+      # patches from the previous channel build. The writer checks the test
+      # marker and moves the channel forward with a compare-and-swap.
+      - name: Point the feat-cmux-next channel at the published tree if already tested
+        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ needs.tree-preflight.outputs.key }}
+        run: scripts/ci/cmux-tui-point-channel.sh feat-cmux-next "$KEY"
+
       # cmux-next runs that probed this tree before it was published left a
       # cmux-next-tree-wait-<key> marker and skipped their tree jobs (no runner
       # waited). Start them now: cmux-next.yml same-tree mode.
