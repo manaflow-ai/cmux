@@ -860,8 +860,6 @@ extension LiveCoordinator {
         terminal.paintSink = { [weak self] samples, program in
             await self?.sendPaint(samples, program: program, macID: macID)
         }
-        // Its channel died or went silent: the link is checked at once too.
-        terminal.onLinkSuspect = { [weak self] in self?.sessions[macID]?.link.suspect() }
         // Held keys wait on the Mac link's progress, not a fixed 10 s (``DaemonTerminalSession/inputHoldLimit``).
         terminal.linkProgress = owner.progress
         owner.terminals.removeAll { $0.session == nil }
