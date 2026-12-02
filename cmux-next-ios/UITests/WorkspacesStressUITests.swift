@@ -9,11 +9,12 @@ import XCTest
 ///
 /// After the gestures each case rests with a finger held on the list, then with no finger, while
 /// rows keep arriving above the row being read. The app's `ListReaderWatch` (the rig's
-/// `CMUX_MOBILE_LIST_READER_WATCH=1`) checks every display frame the person does not move the list
-/// whether the row being read moved on screen; a case fails when it moved more than half a point in
-/// any frame (acceptance SB, the viewport principle), when it measured fewer than 30 frames, or when
-/// nothing changed above the reader. Each case keeps its counts as a `WSSTRESS-<direction>-<speed>`
-/// line and an attachment.
+/// `CMUX_MOBILE_LIST_READER_WATCH=1`) checks every display frame, at rest and under a dragging or
+/// resting finger (not while UIKit coasts, bounces or changes the inset), that the row being read
+/// moved on screen exactly as the finger moved it. A case fails when it moved more than half a
+/// point otherwise in any frame (acceptance SB, the viewport principle), when it measured fewer
+/// than 30 frames in all or under the finger, or when nothing changed above the reader. Each case
+/// keeps its counts as a `WSSTRESS-<direction>-<speed>` line and an attachment.
 final class WorkspacesStressUITests: XCTestCase {
     override func setUp() {
         // Every case is measured and recorded, also after an assertion fails.
@@ -34,7 +35,7 @@ final class WorkspacesStressUITests: XCTestCase {
     /// The watch's counts: frames measured, frames the reader moved in, the largest move, and frames
     /// in which the rows above the reader changed.
     struct Reading {
-        var samples = 0, shifted = 0, above = 0
+        var samples = 0, dragged = 0, shifted = 0, above = 0
         var maxShift: Double = 0
         let raw: String
 
@@ -45,6 +46,7 @@ final class WorkspacesStressUITests: XCTestCase {
                 guard pair.count == 2 else { continue }
                 switch pair[0] {
                 case "samples": samples = Int(pair[1]) ?? 0
+                case "dragged": dragged = Int(pair[1]) ?? 0
                 case "shifted": shifted = Int(pair[1]) ?? 0
                 case "above": above = Int(pair[1]) ?? 0
                 case "maxShift": maxShift = Double(pair[1]) ?? 0
@@ -131,15 +133,16 @@ final class WorkspacesStressUITests: XCTestCase {
         rest(watch, frames: 120, changes: 3, timeout: 20)
         let reading = read(watch)
         edgeShot(app, "\(name)-rested")
-        let line = "{\"direction\":\"\(direction)\",\"speed\":\"\(speed.rawValue)\",\"samples\":\(reading.samples),"
+        let line = "{\"direction\":\"\(direction)\",\"speed\":\"\(speed.rawValue)\",\"samples\":\(reading.samples),\"dragged\":\(reading.dragged),"
             + "\"shifted\":\(reading.shifted),\"maxShift\":\(reading.maxShift),\"above\":\(reading.above),"
             + "\"afterGestures\":\"\(moving.raw)\",\"afterHold\":\"\(held.raw)\"}"
         edgeNote(line, name)
         print("WORKSPACES \(name) \(line)")
         XCTAssertEqual(app.state, .runningForeground, "\(name): the app stopped")
         XCTAssertGreaterThan(reading.samples, 30, "\(name): the watch measured \(reading.samples) frames (\(reading.raw))")
+        XCTAssertGreaterThan(reading.dragged, 30, "\(name): the watch measured \(reading.dragged) frames under the finger (\(reading.raw))")
         XCTAssertGreaterThan(reading.above, 0, "\(name): nothing changed above the row being read (\(reading.raw))")
         XCTAssertLessThanOrEqual(reading.maxShift, 0.5,
-                                 "\(name): the row being read moved \(reading.maxShift) pt in a frame the person did not move the list (\(reading.shifted) frames; \(reading.raw))")
+                                 "\(name): the row being read moved \(reading.maxShift) pt more than the finger moved it (\(reading.shifted) frames; \(reading.raw))")
     }
 }

@@ -7,8 +7,9 @@ import Testing
 import UIKit
 @testable import CmuxMobileWorkspaces
 
-/// Rows the Mac adds above the Workspaces row being read while a finger rests on the list (gap
-/// audit A, SH-11; WorkspacesStressUITests' held finger). The list counts a finger on it as moving
+/// Rows the Mac adds above the Workspaces row being read while a finger is on the list, resting or
+/// mid-drag (gap audit A, SH-11; WorkspacesStressUITests' drags and held finger: the list sees the
+/// same tracking flags for both, so one path serves them). The list counts a finger on it as moving
 /// (`isScrolling`), so such a change applies without animation and the list restores the row being
 /// read itself (`readingAnchor`, `restore`). That row must stay where it is on screen: a new
 /// workspace at the top of Recent, or a row from below the screen into a Needs You section over
