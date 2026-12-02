@@ -1,0 +1,40 @@
+# The nightly's "Bundle the cmux-tui client" (scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh) refuses an app
+# that references a daemon capability no same-tree daemon serves (check-app-capability-references.py; run
+# 46250330635, 2026-11-29) and installs the client with scripts/install-cmux-tui-client.sh. Both ran at pull request
+# time only in ci-guards' and cmux-next-guards' jobs, which a landing head of the affected tier skips, so a change
+# that broke them merged and the nightly failed at the bundle (12 nightly-next runs in the week to 11-30). This runs
+# the same source checks, in seconds and with no build, on every head that touches what they read; `nightly` makes
+# pr_router.py run it on landing heads too (ci_steps.nightly_gate_steps). Leo, 2026-11-30: "all these nightlies
+# breaking i hope we have better compilable/buildable checkers".
+[step.cmux-tui-client-bundle]
+job = "linux"
+timeout = 300
+title = "cmux-tui client bundle checks (as the nightly bundles it)"
+about = "the app references no daemon capability the same tree's daemon lacks, and the client installer passes its tests"
+nightly = [
+  "nightly.yml:build-nightly-app:Bundle the cmux-tui client",
+  "nightly.yml:nightly-next-prebuild:Bundle the cmux-tui client",
+  "nightly.yml:nightly-next-one:Bundle the cmux-tui client",
+]
+inputs = [
+  "Packages/macOS/CmuxNext/Sources/**.swift",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/crates/**.rs",
+  "cmux-tui/crates/*/Cargo.toml",
+  "cmux-tui/spec/gui-capabilities.json",
+  "plans/cmux-next/daemon-capabilities.json",
+  "scripts/cmux-next/check-app-capability-references.py",
+  "scripts/cmux-next/check-daemon-capabilities-fresh.py",
+  "scripts/cmux-next/check-daemon-capabilities.sh",
+  "scripts/install-cmux-tui-client.sh",
+  "scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh",
+  "scripts/ci/nightly_fallback_covers.py",
+  "tests/test_install_cmux_tui_client.sh",
+]
+pr_scope = false
+run = '''
+rc=0
+python3 -I scripts/cmux-next/check-app-capability-references.py --repo . || rc=1
+bash tests/test_install_cmux_tui_client.sh || rc=1
+exit "$rc"
+'''
