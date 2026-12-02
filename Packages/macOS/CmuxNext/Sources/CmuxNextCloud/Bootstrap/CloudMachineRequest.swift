@@ -90,6 +90,18 @@ public struct CloudMachineRequest: Equatable, Sendable {
     public var chatPlanMax: CloudChatSize?
     /// The bytes of the chat's folder, as its start counted them; nil: not counted.
     public var chatFolderBytes: Int64?
+    /// The size the person picked for the chat (the Cloud options' Machine size): the create asks that size's own
+    /// vCPUs, memory and disk in place of the default machine's, whether the default is larger or smaller and whether
+    /// or not the plan's largest is known (the server refuses one past the plan). ``chatSize`` still raises it for a
+    /// folder that needs more. Nil: none picked, the default machine.
+    public var pickedSize: CloudChatSize?
+
+    /// The shape a create starts from for ``pickedSize``: each axis the size's own (the disk never under the default
+    /// machine's, `baseDiskMb`, the spare's 20 GB). A pick wins over the Default Machine Size either way, so 2 vCPU
+    /// picked under a larger default makes 2 vCPU. Nil: none picked.
+    public func pickedShape(baseDiskMb: Int) -> (cpu: Int, memoryMb: Int, diskMb: Int)? {
+        pickedSize.map { (cpu: $0.cpu, memoryMb: $0.memoryMb, diskMb: max($0.diskMb, baseDiskMb)) }
+    }
 
     /// The create's `size` axes for a chat's folder, never below the default machine's `cpu`, `memoryMb` and `diskMb`.
     /// The disk is at least ``chatSize``'s and ``chatDiskMb``. ``chatSize`` is picked for its disk, so its vCPUs and

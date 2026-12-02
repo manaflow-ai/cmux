@@ -9,7 +9,13 @@ import { useSyncExternalStore } from "react";
 import { environmentReady, type Environment } from "./environments";
 import { postNative } from "./native";
 import { activeTeamFromReply, type ActiveTeamTag } from "./teamTagModel";
-import { cloudPlanFromReply, type CloudPlanView } from "./cloudPlans";
+import {
+  CLOUD_DEFAULT_SIZE,
+  cloudDefaultSizeFromReply,
+  cloudPlanFromReply,
+  type CloudPlanView,
+  type CloudSize,
+} from "./cloudPlans";
 
 /// One machine of the account: its id, name and `CloudMachineStage` name (`ready`, `paused`,
 /// `requesting`, `creating`, `booting`, `connecting`, `failed`). `evictAt` (epoch ms) is when a
@@ -347,6 +353,7 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
         publishTeam(signedIn ? activeTeamFromReply(answer?.team, answer?.teams) : undefined);
         publishTeams(signedIn ? cloudTeamsFromReply(answer?.team, answer?.teams) : []);
         publishPlan(plan);
+        publishDefaultSize(cloudDefaultSizeFromReply(reply));
         publishLastSeen(cloudLastSeenFromReply(reply));
         publish(list);
         rereadUnknownPlan(call, signedIn === true && plan.state === "unknown");
@@ -362,6 +369,7 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
         publishTeam(undefined);
         publishTeams([]);
         publishPlan(UNKNOWN_PLAN);
+        publishDefaultSize(CLOUD_DEFAULT_SIZE);
         publishLastSeen(undefined);
         publish([]);
       }
@@ -570,6 +578,24 @@ export const currentCloudLastSeenAt = lastSeenSnapshot;
 const teamSnapshot = () => activeTeam;
 /// The team as last read (tests and capture diagnostics).
 export const currentCloudTeam = teamSnapshot;
+
+let cloudDefaultSize: CloudSize = CLOUD_DEFAULT_SIZE;
+function publishDefaultSize(next: CloudSize): void {
+  if (next === cloudDefaultSize) return;
+  cloudDefaultSize = next;
+  for (const listener of listeners) listener();
+}
+const defaultSizeSnapshot = () => cloudDefaultSize;
+/// The default size as last read (tests).
+export const currentCloudDefaultSize = defaultSizeSnapshot;
+/// The size a start gets when the Cloud options pick none (cloudPlans.ts `cloudDefaultSizeFromReply`), as a hook.
+export function useCloudDefaultSize(): CloudSize {
+  return useSyncExternalStore(subscribe, defaultSizeSnapshot, defaultSizeSnapshot);
+}
+/// Tests: the default size as if the app's reply named it.
+export function setCloudDefaultSizeForTest(next: CloudSize = CLOUD_DEFAULT_SIZE): void {
+  publishDefaultSize(next);
+}
 
 const planSnapshot = () => cloudPlan;
 /// The plan as last read: a Send reads it at once (App `sendToCloud`), the pricing card's wait after a read.

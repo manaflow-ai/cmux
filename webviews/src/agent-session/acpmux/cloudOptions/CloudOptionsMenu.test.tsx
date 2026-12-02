@@ -4,8 +4,9 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { setCloudPlanForTest, setCloudTeamsForTest } from "../cloudMachines";
+import { setCloudDefaultSizeForTest, setCloudPlanForTest, setCloudTeamsForTest } from "../cloudMachines";
 import type { CloudPlanView } from "../cloudPlans";
+import { cloudDefaultSizeFromReply } from "../cloudPlans";
 import { translate } from "../i18n";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { CloudOptionsMenu } from "./CloudOptionsMenu";
@@ -58,6 +59,7 @@ afterEach(async () => {
   root = undefined;
   setCloudTeamsForTest([]);
   setCloudPlanForTest();
+  setCloudDefaultSizeForTest();
   await new Promise((resolve) => setTimeout(resolve, 0));
   await settleReact();
   dom?.window.close();
@@ -170,6 +172,32 @@ test("picking a team, a size and a snapshot sends each as a patch; the active te
 
   expect(patches).toEqual([{ team: undefined }, { size: "sm" }, { snapshot: "snap_1" }]);
   expect(calls).toContainEqual({ method: "cloud.spare.warm", params: { size: "sm" } });
+});
+
+test("the size a Default pick stands for is named on the Default row and tagged on its own row, whatever is picked", async () => {
+  // Nothing from the app yet: the chat size.
+  expect(cloudDefaultSizeFromReply({})).toBe("sm");
+  expect(cloudDefaultSizeFromReply({ default_size: "huge" })).toBe("sm");
+  expect(cloudDefaultSizeFromReply({ default_size: "lg" })).toBe("lg");
+
+  setCloudDefaultSizeForTest("md");
+  await openMenu({ size: "sm" }, { state: "active", id: "next_max", maxSize: "xl" });
+  await openSubmenu(translate("cloudOptions.size"));
+  const defaultRow = radioRows()[0]!;
+  expect(defaultRow.querySelector("[data-cloud-default-spec='md']")?.textContent).toBe("4 CPU / 8 GB");
+  // The picked row is checked; the default's own row carries the tag, and only it.
+  expect(sizeRow("sm").getAttribute("aria-checked")).toBe("true");
+  expect(sizeRow("md").querySelector("[data-cloud-default]")?.textContent).toBe(translate("cloudOptions.sizeDefault"));
+  expect(document.querySelectorAll("[data-cloud-default]").length).toBe(1);
+});
+
+test("a default size the plan locks keeps its Default tag beside the lock pill", async () => {
+  setCloudDefaultSizeForTest("lg");
+  await openMenu({}, { state: "active", id: "next_plus", maxSize: "md" });
+  await openSubmenu(translate("cloudOptions.size"));
+  expect(sizeRow("lg").querySelector("[data-locked]")).not.toBeNull();
+  expect(sizeRow("lg").querySelector("[data-cloud-default]")?.textContent).toBe(translate("cloudOptions.sizeDefault"));
+  expect(sizeRow("lg").querySelector("[data-plan-lock] svg")).not.toBeNull();
 });
 
 test("picking Default or a locked size does not trigger cloud.spare.warm", async () => {

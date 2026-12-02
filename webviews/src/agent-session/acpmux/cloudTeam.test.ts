@@ -1,10 +1,22 @@
 import { describe, expect, test } from "bun:test";
 import {
   CLOUD_TEAM_CHANGE_EVENT,
+  currentCloudDefaultSize,
   currentCloudTeam,
   followCloudTeamChange,
   refreshCloudMachines,
 } from "./cloudMachines";
+
+describe("the default machine size from cloudMachine.list", () => {
+  test("a reply names it; a refused read goes back to the chat size", async () => {
+    await refreshCloudMachines(async () => ({ signedIn: true, loaded: true, machines: [], default_size: "lg" }));
+    expect(currentCloudDefaultSize()).toBe("lg");
+    await refreshCloudMachines(async () => {
+      throw new Error("refused");
+    });
+    expect(currentCloudDefaultSize()).toBe("sm");
+  });
+});
 
 describe("the active team from cloudMachine.list", () => {
   test("a signed-in reply names the team; signed out or a refused read clears it", async () => {

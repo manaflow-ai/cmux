@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
-import { useCloudPlan, useCloudTeams } from "../cloudMachines";
+import { useCloudDefaultSize, useCloudPlan, useCloudTeams } from "../cloudMachines";
 import { openCloudEnvironment } from "../cloudEnvironment";
 import { environmentForStart } from "../cloudEnvironmentChoice";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
@@ -47,6 +47,7 @@ export function CloudOptionsMenu({
   const [open, setOpen] = useState(false);
   const teams = useCloudTeams();
   const plan = useCloudPlan();
+  const defaultSize = useCloudDefaultSize();
   const [snapshots, setSnapshots] = useState<CloudSnapshotRow[]>([]);
   const label = t("cloudOptions.label");
   const snapshotName = snapshots.find((row) => row.id === value.snapshot)?.name;
@@ -150,6 +151,7 @@ export function CloudOptionsMenu({
               onChange={handleChange}
               disabled={disabled}
               plan={plan}
+              defaultSize={defaultSize}
               onUpgrade={upgrade}
             />
           </Submenu>

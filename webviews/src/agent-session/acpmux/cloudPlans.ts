@@ -2,7 +2,7 @@
 // pricing card offers, and the machine sizes in plain words. Only an explicit `none` gates a Cloud send:
 // `unknown`, and a reply with no `plan` (an older app), never do, so a company or stub team is never
 // locked out by the page; the answer is always the server's, never read from a plan's name here.
-//   cloudMachine.list   { fresh?: true }    -> { …, plan: { state, id, max_size } } (fresh: read again, not kept)
+//   cloudMachine.list   { fresh?: true }    -> { …, plan: { state, id, max_size }, default_size? } (fresh: read again, not kept)
 //   cloud.plan.subscribe { plan: next_plus | next_pro | next_max | pro | max } -> { opened: true } (the host runs the upgrade)
 // A team with no plan is offered cmux NEXT's own plans (`next_plus`, `next_pro`, `next_max`); a refusal that names the classic ones
 // (`pro`, `max`) still shows them.
@@ -85,6 +85,14 @@ export function cloudPlanFromReply(reply: unknown): CloudPlanView {
     id: typeof id === "string" && id ? id : null,
     maxSize: isCloudSize(maxSize) ? maxSize : null,
   };
+}
+
+/// The size a start gets when none is picked (`cloudMachine.list` `default_size`: Settings > Cloud > Default Machine
+/// Size as a ladder size). A reply without one (an older app, the setting on Automatic) is `sm`, the chat size.
+export const CLOUD_DEFAULT_SIZE: CloudSize = "sm";
+export function cloudDefaultSizeFromReply(reply: unknown): CloudSize {
+  const raw = (reply as { default_size?: unknown } | null | undefined)?.default_size;
+  return isCloudSize(raw) ? raw : CLOUD_DEFAULT_SIZE;
 }
 
 /// Whether a Cloud send waits on a plan (the pricing card in its place): only an explicit `none`.

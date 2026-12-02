@@ -78,3 +78,18 @@
   font-size: var(--text-caption);
   line-height: 1.3;
 }
+
+/* The size a Default pick stands for (on the Default row) and the Default tag on that size's own row: muted, at the
+   row's trailing edge, never the row's name. */
+.acpmux-cloud-size-note {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+/* A locked default size: the Default tag, then the plan's lock pill, together at the trailing edge. */
+.acpmux-cloud-size-note + .acpmux-cloud-size-badge {
+  margin-inline-start: 0;
+}

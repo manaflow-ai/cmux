@@ -300,6 +300,9 @@ public final class AgentPaneCloudMachines {
     /// The account's connected MCP servers for the composer's Cloud options (``AgentPaneCloudMcpServers``).
     /// Read only, never a gesture.
     public var mcpServers: (@MainActor () async -> AgentPaneCloudMcpServers)?
+    /// The Default Machine Size's shape (Settings > Cloud; nil: Automatic, the chat size `sm`): `cloudMachine.list`'s
+    /// `default_size` names its ladder size, which the Machine size menu marks. Unset: not sent.
+    public var defaultShape: (@MainActor () -> (cpu: Int, memoryMb: Int, diskMb: Int)?)?
 
     /// A raw wake-on-intent signal the Mac shell saw (a paused machine's terminal tab shown), sent like
     /// the page's `cloudMachine.wakeHint`; the rules (debounce, cap, re-pause) are Rust's.
@@ -371,6 +374,7 @@ extension AgentPaneCloudMachineRequest {
             if inventory.signedIn, let team = inventory.team { value["team"] = team.reply }
             if inventory.signedIn, !inventory.teams.isEmpty { value["teams"] = inventory.teams.map(\.reply) }
             value["plan"] = (inventory.signedIn ? inventory.plan : .unknown).reply
+            if let shape = machines?.defaultShape { value["default_size"] = (CloudChatSize.allCases.first { $0.cpu == shape()?.cpu } ?? .sm).rawValue }
             // Epoch ms (cloudMachines.ts `lastSeenAt`); a kept list is never complete.
             if let lastSeenAt = inventory.lastSeenAt { value["lastSeenAt"] = (lastSeenAt.timeIntervalSince1970 * 1000).rounded(); value["complete"] = false }
             return AgentPaneReply.success(value)
@@ -398,17 +402,5 @@ extension AgentPaneCloudMachineRequest {
             guard let mcpServers = machines?.mcpServers else { return AgentPaneModel.unsupported(method) }
             return AgentPaneReply.success(await mcpServers().reply)
         }
-    }
-
-    private static func notRun(_ method: String) -> [String: Any] {
-        AgentPaneReply.failure(code: "unavailable", message: "The app did not run \(method) on that Cloud machine.")
-    }
-
-    @MainActor
-    private func run(_ action: (@MainActor (String) -> Bool)?, on id: String, gestures: AgentPaneUserGestures) -> [String: Any] {
-        guard let action else { return AgentPaneModel.unsupported(method) }
-        guard gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
-        guard action(id) else { return Self.notRun(method) }
-        return AgentPaneReply.success()
     }
 }
