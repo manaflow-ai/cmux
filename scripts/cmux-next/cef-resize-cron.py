@@ -126,9 +126,10 @@ def main(argv: list[str] | None = None) -> int:
             bench = json.load(f)
     except (OSError, ValueError):
         bench = {}
-    # Rows of another page mode than the part asked for are not this series' rows. A bench whose page never ran read
-    # no mode and has no rows; missing_from names that.
-    problem = in_tree_mode.mismatch(args.in_tree, bench["in_tree"]) if "in_tree" in bench else None
+    # Rows of another page mode than the part asked for are not this series' rows, nor rows whose bench read no mode.
+    # A bench whose page never ran read no mode and has no rows; missing_from names that.
+    problem = in_tree_mode.mismatch(args.in_tree, bench.get("in_tree")) \
+        if "in_tree" in bench or bench.get("summary") else None
     rows = [] if problem else rows_from(bench)
     report = {"rows": rows, "bench_status": status, "layouts": LAYOUTS, "actions": ACTIONS,
               **in_tree_mode.record(args.in_tree, bench.get("in_tree")), "summary": bench.get("summary"),

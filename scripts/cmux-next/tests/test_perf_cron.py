@@ -1345,7 +1345,7 @@ class WebUiTests(unittest.TestCase):
         # in-tree pages; an app in another mode gives no rows.
         unread = {k: v for k, v in summary.items() if k != "in_tree"}  # a bench that read no mode
 
-        def run_part(argv, mode):
+        def run_part(argv, mode, bench_report=unread):
             with tempfile.TemporaryDirectory() as out, mock.patch.dict(os.environ, {}, clear=False):
                 os.environ.pop("CMUX_IN_TREE_PAGES", None)
                 seen = {}
@@ -1353,7 +1353,7 @@ class WebUiTests(unittest.TestCase):
                 def bench(cmd, cwd=None):
                     seen["env"] = os.environ.get("CMUX_IN_TREE_PAGES")
                     with open(os.path.join(out, "cef-resize", "report.json"), "w") as f:
-                        json.dump({**unread, **({"in_tree": mode} if mode is not None else {})}, f)
+                        json.dump({**bench_report, **({"in_tree": mode} if mode is not None else {})}, f)
                     return subprocess.CompletedProcess(cmd, 0)
                 with mock.patch.object(cr.subprocess, "run", bench), mock.patch("sys.stdout", io.StringIO()), \
                         mock.patch("sys.stderr", io.StringIO()):
@@ -1370,7 +1370,10 @@ class WebUiTests(unittest.TestCase):
         _, env, report = run_part(["--in-tree=off"], "off")
         self.assertEqual((env, report["in_tree_requested"], len(report["rows"])), ("0", "off", 4))
         _, _, report = run_part([], None)
-        self.assertFalse(any("in_tree" in m for m in report["incomplete"]),
+        self.assertEqual((report["rows"], report["incomplete"][0]),
+                         ([], "asked for in-tree pages, the app reports in_tree=None"), "rows whose bench read no mode")
+        _, _, report = run_part([], None, {"summary": []})
+        self.assertEqual(report["incomplete"], cr.missing_from([]),
                          "a bench whose page never ran read no mode: the missing rows say so, not the mode")
 
         # Rows of one config but another page mode are not compared: the config is perf-cron.py's args, not the
@@ -1386,6 +1389,12 @@ class WebUiTests(unittest.TestCase):
         row = "cef_resize.drag.4x2.missed"
         self.assertEqual(cron.version_changed({row: {"p95": 0, "part_config": "cfg+in_tree=on"}},
                                               {row: {"p95": 0, "part_config": "cfg"}}), [row], "rebased, not compared")
+        # Only the cef-resize part's config carries a mode: another part's report may carry its own `in_tree`.
+        self.assertEqual([p["name"] for p in cron.PARTS if p.get("mode_in_config")], ["cef-resize"])
+        with mock.patch.object(cron, "rows_of_part", lambda *args: {"typing.agentpane.L4.after_frame": {"p95": 1.0}}):
+            named, _ = cron.part_rows_named({"configs": {"typing-load": "cfg"}}, "typing-load", {},
+                                            {"in_tree": "on"}, budgets_mod, {}, cron.BENCH_WORKER)
+        self.assertEqual({r["part_config"] for r in named.values()}, {"cfg"})
     def test_the_idle_budget_part_judges_chromiums_idle_wakeups_per_kind(self):
         """Chromium's GPU, renderer and utility processes at idle get judged rows (idle-budget.py's light session,
         idle-budget.json: each <= 1 wakeup/s, plans/cmux-next/idle-wakeups.md section 7); every kind's wakeups/s is
