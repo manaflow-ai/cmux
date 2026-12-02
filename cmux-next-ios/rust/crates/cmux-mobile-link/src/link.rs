@@ -11,7 +11,7 @@
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -50,11 +50,6 @@ const LANE_WAIT: Duration = Duration::from_secs(2);
 /// How long a channel's owner may leave its full queue unread before that
 /// channel is closed (`overflow`).
 const CHANNEL_STALL: Duration = Duration::from_secs(3);
-/// Bytes one channel may hold between the link reader and its owner's queue
-/// ([`Inbox`]) before the reader waits for it. Above the god sessions' bursts
-/// (20,000 deltas after an outage is about 20 MB), so a channel read slowly
-/// never holds the others; still a bound on what one channel can hold.
-const CHANNEL_BUFFER_BYTES: usize = 64 * 1024 * 1024;
 
 /// Which end of the link this is: the phone opens odd channel ids, the Mac
 /// even ones. Channel 0 carries pings.
@@ -511,96 +506,33 @@ impl Route {
     }
 }
 
-/// A channel's inbound events on their way to its owner. The link reader
-/// hands each one over without waiting (up to [`CHANNEL_BUFFER_BYTES`]), and
-/// a task per channel delivers them, in order, into the owner's queue. One
-/// channel read slowly (a god session's backlog applied on a busy main
-/// actor) used to hold the reader, so every other channel and the link's
-/// pongs waited behind it, and the phone's 2 s probe redialed a healthy link
-/// (iOS reliability matrix, degenerate_slow_consumer_after_outage). A channel
-/// whose owner leaves its queue unread for [`CHANNEL_STALL`] is still closed
-/// `overflow`.
+/// A channel's inbound events on their way to its owner: the link reader
+/// sends each one into the owner's queue ([`CHANNEL_DEPTH`] events) and waits
+/// while it is full, at most [`CHANNEL_STALL`]. A channel nobody reads must
+/// not stall the whole link (pings and every other channel behind it, until
+/// the peer's keepalive gives up): past the stall budget the channel is
+/// closed `overflow` on both sides and the link goes on.
 #[derive(Clone)]
 struct Inbox {
-    tx: mpsc::UnboundedSender<ChannelEvent>,
     owner: mpsc::Sender<ChannelEvent>,
-    buffered: Arc<AtomicUsize>,
-    room: Arc<Notify>,
-}
-
-fn event_bytes(event: &ChannelEvent) -> usize {
-    match event {
-        ChannelEvent::Data(data) => data.len(),
-        ChannelEvent::Closed(_) => 0,
-    }
 }
 
 impl Inbox {
-    fn new(owner: mpsc::Sender<ChannelEvent>, inner: &Arc<Inner>, stream: usize, channel: u32) -> Self {
-        let (tx, mut rx) = mpsc::unbounded_channel::<ChannelEvent>();
-        let buffered = Arc::new(AtomicUsize::new(0));
-        let room = Arc::new(Notify::new());
-        let link = Arc::downgrade(inner);
-        let deliver = owner.clone();
-        let (counted, woken) = (Arc::clone(&buffered), Arc::clone(&room));
-        tokio::spawn(async move {
-            while let Some(event) = rx.recv().await {
-                let size = event_bytes(&event);
-                let closing = matches!(event, ChannelEvent::Closed(_));
-                let sent = tokio::time::timeout(CHANNEL_STALL, deliver.send(event)).await;
-                counted.fetch_sub(size, Ordering::AcqRel);
-                woken.notify_waiters();
-                match sent {
-                    Ok(Ok(())) if !closing => {}
-                    // Delivered the close, or the owner dropped its receiver.
-                    Ok(Ok(())) | Ok(Err(_)) => {
-                        if let Some(inner) = link.upgrade() {
-                            inner.lock_channels().remove(&channel);
-                        }
-                        return;
-                    }
-                    Err(_) => {
-                        if !closing && let Some(inner) = link.upgrade() {
-                            tracing::warn!(channel, "channel not read for {CHANNEL_STALL:?}; closing it");
-                            if inner.lock_channels().remove(&channel).is_some() {
-                                refuse(&inner, stream, channel, "overflow", "the channel was not read");
-                            }
-                        }
-                        return;
-                    }
-                }
-            }
-        });
-        Self { tx, owner, buffered, room }
+    fn new(owner: mpsc::Sender<ChannelEvent>) -> Self {
+        Self { owner }
     }
 
-    /// Hands `event` to the channel. Waits only while the channel already
-    /// holds [`CHANNEL_BUFFER_BYTES`], at most [`CHANNEL_STALL`]; false when
-    /// it stayed full or is gone.
+    /// Sends `event` to the channel's owner, waiting at most
+    /// [`CHANNEL_STALL`] while its queue is full; false when it stayed full
+    /// or the owner is gone.
     async fn push(&self, event: ChannelEvent) -> bool {
-        let size = event_bytes(&event);
-        let deadline = Instant::now() + CHANNEL_STALL;
-        loop {
-            let room = self.room.notified();
-            let held = self.buffered.load(Ordering::Acquire);
-            if held == 0 || held + size <= CHANNEL_BUFFER_BYTES {
-                break;
-            }
-            if tokio::time::timeout_at(deadline, room).await.is_err() {
-                return false;
-            }
-        }
-        self.buffered.fetch_add(size, Ordering::AcqRel);
-        if self.tx.send(event).is_err() {
-            self.buffered.fetch_sub(size, Ordering::AcqRel);
-            return false;
-        }
-        true
+        matches!(tokio::time::timeout(CHANNEL_STALL, self.owner.send(event)).await, Ok(Ok(())))
     }
 
-    /// Queues `event` behind what the channel holds, without waiting (a close).
+    /// Queues `event` without waiting (the link closing); dropped when the
+    /// owner's queue is full.
     fn push_now(&self, event: ChannelEvent) {
-        let _ = self.tx.send(event);
+        let _ = self.owner.try_send(event);
     }
 
     fn owner_gone(&self) -> bool {
@@ -1763,7 +1695,7 @@ impl Link {
         let id = self.inner.next_channel.fetch_add(2, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel(CHANNEL_DEPTH);
         let closed = Arc::new(AtomicBool::new(false));
-        let inbox = Inbox::new(tx, &self.inner, stream, id);
+        let inbox = Inbox::new(tx);
         if let Some(reliable) = &self.inner.reliable {
             reliable.lock().cursors.open(id);
         }
@@ -2325,7 +2257,7 @@ async fn handle_frame(
             let class = Class::from(request.lane);
             let (tx, rx) = mpsc::channel(CHANNEL_DEPTH);
             let closed = Arc::new(AtomicBool::new(false));
-            let inbox = Inbox::new(tx, inner, stream, frame.channel);
+            let inbox = Inbox::new(tx);
             // Replies are sent as datagrams too only when this side
             // also has the peer's word that it takes them.
             let delivery = request.delivery;
@@ -2348,20 +2280,16 @@ async fn handle_frame(
             let channel = frame.channel;
             let inbox = inner.lock_channels().get(&channel).map(|route| route.inbox.clone());
             if let Some(inbox) = inbox {
-                // The reader never waits on one channel's owner (see
-                // `Inbox`), only on a channel holding its whole buffer.
-                // Past the stall budget that channel is closed `overflow`
-                // on both sides and the link goes on.
+                // A full channel holds the reader only briefly (see `Inbox`):
+                // past the stall budget it is closed `overflow` on both sides
+                // and the link goes on.
                 if inbox.owner_gone() {
                     inner.lock_channels().remove(&channel);
                 } else {
                     if !inbox.push(ChannelEvent::Data(frame.payload)).await
                         && inner.lock_channels().remove(&channel).is_some()
                     {
-                        tracing::warn!(
-                            channel,
-                            "channel held {CHANNEL_BUFFER_BYTES} bytes for {CHANNEL_STALL:?}; closing it"
-                        );
+                        tracing::warn!(channel, "channel not read for {CHANNEL_STALL:?}; closing it");
                         refuse(inner, stream, channel, "overflow", "the channel was not read");
                     }
                 }
@@ -2405,7 +2333,7 @@ async fn handle_frame(
                 for outbox in &inner.outboxes {
                     outbox.room.notify_waiters();
                 }
-                route.inbox.push_now(ChannelEvent::Closed(info));
+                let _ = route.inbox.push(ChannelEvent::Closed(info)).await;
             }
         }
     }
@@ -2413,7 +2341,7 @@ async fn handle_frame(
 }
 
 /// Hand `messages` to `channel`'s inbox in order; `false` once the channel is
-/// gone (its owner left, or it held its whole buffer too long and was closed).
+/// gone (its owner left, or it stayed full too long and was closed).
 async fn deliver(inner: &Inner, stream: usize, channel: u32, inbox: &Inbox, messages: Vec<Bytes>) -> bool {
     for message in messages {
         if inbox.owner_gone() {
@@ -2422,10 +2350,7 @@ async fn deliver(inner: &Inner, stream: usize, channel: u32, inbox: &Inbox, mess
         }
         if !inbox.push(ChannelEvent::Data(message)).await {
             if inner.lock_channels().remove(&channel).is_some() {
-                tracing::warn!(
-                    channel,
-                    "channel held {CHANNEL_BUFFER_BYTES} bytes for {CHANNEL_STALL:?}; closing it"
-                );
+                tracing::warn!(channel, "channel not read for {CHANNEL_STALL:?}; closing it");
                 refuse(inner, stream, channel, "overflow", "the channel was not read");
             }
             return false;
@@ -3446,63 +3371,6 @@ mod tests {
         assert_eq!(input["delivery"], "ordered");
         let old: OpenRequest = serde_json::from_str(r#"{"service":"daemon"}"#).unwrap();
         assert_eq!(old.lane, Lane::Bulk);
-    }
-
-    #[tokio::test]
-    async fn a_channel_read_slowly_does_not_delay_the_others() {
-        // A god session's backlog applied 1 ms per delta: the owner reads, just
-        // slowly. Another channel's reply and the link's pong must not wait
-        // behind it (they used to: the reader sat on the full channel).
-        let (phone, mac) = pair();
-        const BACKLOG: usize = CHANNEL_DEPTH * 4;
-        let server = tokio::spawn(async move {
-            let backlog = mac.accept().await.expect("backlog");
-            let mut echo = mac.accept().await.expect("echo");
-            let flooder = tokio::spawn(async move {
-                let channel = backlog.channel;
-                for _ in 0..BACKLOG {
-                    if channel.send(Bytes::from_static(&[7u8; 256])).await.is_err() {
-                        break;
-                    }
-                }
-                channel
-            });
-            while let Some(ChannelEvent::Data(bytes)) = echo.channel.recv().await {
-                echo.channel.send(bytes).await.unwrap();
-            }
-            (mac, flooder.await.unwrap())
-        });
-        let mut backlog = phone.open("backlog", serde_json::json!({})).await.unwrap();
-        let mut echo = phone.open("echo", serde_json::json!({})).await.unwrap();
-        let reader = tokio::spawn(async move {
-            let mut read = 0usize;
-            while read < BACKLOG {
-                match backlog.recv().await {
-                    Some(ChannelEvent::Data(_)) => {
-                        read += 1;
-                        tokio::time::sleep(Duration::from_millis(1)).await;
-                    }
-                    _ => break,
-                }
-            }
-            read
-        });
-        // Let the backlog fill the slow channel's queue first.
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let started = Instant::now();
-        echo.send(Bytes::from_static(b"still here")).await.unwrap();
-        let reply = tokio::time::timeout(Duration::from_secs(5), echo.recv()).await.expect("echo answered");
-        assert!(matches!(reply, Some(ChannelEvent::Data(b)) if &b[..] == b"still here"));
-        let echoed = started.elapsed();
-        let pong = tokio::time::timeout(Duration::from_secs(5), phone.ping()).await.unwrap().unwrap();
-        assert!(echoed < Duration::from_millis(500), "echo behind a slow channel took {echoed:?}");
-        assert!(pong < Duration::from_millis(500), "pong behind a slow channel took {pong:?}");
-        // Nothing lost or reordered on the slow channel, and it was not closed.
-        assert_eq!(reader.await.unwrap(), BACKLOG);
-        assert!(!phone.is_closed());
-        drop(echo);
-        phone.close("done");
-        let _ = server.await.unwrap();
     }
 
     /// A channel its owner never reads (a terminal screen that never got
