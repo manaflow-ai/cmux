@@ -1178,8 +1178,8 @@ final class CmuxSettingsFileStore {
             guard let value = UInt16(exactly: rawKeyCode) else { return nil }
             keyCode = value
         } else {
-            // A number `jsonInt` refused, a fraction or one outside Int, is corrupt too.
-            guard !(dict["keyCode"] is NSNumber) else { return nil }
+            // A present key code `jsonInt` refused (a fraction, outside Int, not a number) is corrupt too.
+            guard dict["keyCode"] == nil || dict["keyCode"] is NSNull else { return nil }
             keyCode = nil
         }
         return ShortcutStroke(
