@@ -55,8 +55,9 @@ extension OmnibarStyle {
 
     /// Chrome's px to this density's points: the bar's height over Chrome's 34.
     static var popupScale: CGFloat { barHeight / ChromePopup.barHeight }
-    /// `value` (Chrome px) at this density.
-    static func popup(_ value: CGFloat) -> CGFloat { value * popupScale }
+    /// `value` (Chrome px) at this density, on half points: a fractional outset or row would blur every edge and
+    /// keep the frame off the bar's own whole-point edges. Exactly Chrome's px at Default (scale 1).
+    static func popup(_ value: CGFloat) -> CGFloat { (value * popupScale * 2).rounded() / 2 }
 
     /// The frame's corners: 16, all four (the bar shows through a cut-out in its top part).
     static var cardCornerRadius: CGFloat { popup(ChromePopup.cornerRadius) }
@@ -83,8 +84,8 @@ extension OmnibarStyle {
     /// The highlight ends this far before the frame's trailing edge.
     static var rowTrailingMargin: CGFloat { popup(ChromePopup.rowTrailingMargin) }
     /// The row's text: 14.3 px at Default, matched text bold.
-    static var rowFont: NSFont { Typography.system(size: popup(ChromePopup.fontSize), weight: TypeScale.regular) }
-    static var rowMatchFont: NSFont { Typography.system(size: popup(ChromePopup.fontSize), weight: .bold) }
+    static var rowFont: NSFont { Typography.system(size: ChromePopup.fontSize * popupScale, weight: TypeScale.regular) }
+    static var rowMatchFont: NSFont { Typography.system(size: ChromePopup.fontSize * popupScale, weight: .bold) }
 
     // MARK: Popup colors
 
@@ -99,8 +100,9 @@ extension OmnibarStyle {
     static var resultsTextDimmed: NSColor { isDarkTheme ? chromeRGB(0xC7C7C7) : chromeRGB(0x474747) } // theme-scoped
     /// `kColorOmniboxResultsUrl`: #0B57D0 / #A8C7FA.
     static var resultsURL: NSColor { isDarkTheme ? chromeRGB(0xA8C7FA) : chromeRGB(0x0B57D0) } // theme-scoped
-    /// `kColorOmniboxResultsFocusIndicator` (`kColorSysStateFocusRing`): #0B57D0 / #A8C7FA.
-    static var resultsFocusBar: NSColor { resultsURL } // theme-scoped
+    /// The selected row's focus bar as Chrome 156 draws it on macOS: #1967D2 / #669DF6, measured on the real browser
+    /// (lane R, chrome-parity/ANSWERS.md section 1; the color mixer's `kColorSysStateFocusRing` reads #0B57D0 / #A8C7FA).
+    static var resultsFocusBar: NSColor { isDarkTheme ? chromeRGB(0x669DF6) : chromeRGB(0x1967D2) } // theme-scoped
     /// `kColorOmniboxResultsIcon`: #474747 / #C7C7C7.
     static var resultsIcon: NSColor { resultsTextDimmed } // theme-scoped
     /// Hovered and selected rows: `kColorSysStateHoverOnSubtle`, Neutral10 at 0x0F / Neutral99 at 0x1A, over the frame

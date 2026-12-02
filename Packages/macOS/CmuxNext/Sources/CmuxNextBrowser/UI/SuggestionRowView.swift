@@ -89,13 +89,11 @@ final class SuggestionRowView: NSView {
         guard force || suggestion != self.suggestion || input != self.input else { return }
         self.suggestion = suggestion
         self.input = input
+        // A page with no favicon (yet) shows Chrome's default favicon, the globe (lane R reference q3).
         let kind: IconName = switch suggestion.kind {
-        case .navigate: .browser
+        case .navigate, .history, .bookmark, .switchToTab: .browser
         case .search: .browserOmniboxSearch
-        case .history: .history
-        case .bookmark: .bookmark
         case .keyword: .extension
-        case .switchToTab: .omnibarSwitchtab
         case .answer: .omnibarAnswer
         }
         let page = Self.showsSiteIcon(suggestion) ? suggestion.url : nil
