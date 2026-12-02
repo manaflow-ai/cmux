@@ -1,0 +1,19 @@
+ci-step click-carrier-tests-7e7c218118: scripts/ci/package-test-lane.sh suite Packages/macOS/CmuxNext CloudCarrierServeEdgeTests,CloudCarrierStreamsTests at 7e7c218118ec51cbe6f59e0644ccff9b0c71d579: exit 0
+==> same-tree cmux-tui: source=published fallback_seconds=0 total_seconds=7
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+ [0;36m35 |[0;0m     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {
+[0;36m120 |[0;0m private nonisolated func controlError(_ error: Error) -> ControlError {
+[0;36m323 |[0;0m     nonisolated static func message(for error: Error) -> String {
+ [0;36m35 |[0;0m     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {
+[0;36m82 |[0;0m     private static func reason(_ error: any Error) -> String {
+[0;36m120 |[0;0m private nonisolated func controlError(_ error: Error) -> ControlError {
+[0;36m323 |[0;0m     nonisolated static func message(for error: Error) -> String {
+✔ Test run with 14 tests in 1 suite passed after 11.179 seconds.
+✔ Test run with 4 tests in 1 suite passed after 0.237 seconds.
+CloudCarrierServeEdgeTests                       passed                       32s
+CloudCarrierStreamsTests                         passed                       12s
+All 2 suites passed.
+ci-step click-carrier-tests-7e7c218118 exited 0
