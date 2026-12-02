@@ -10,7 +10,11 @@ struct CEFInTreeCalls {
         static let setInTreeHosting = "cmux_shim_browser_set_in_tree_hosting"
         static let contentView = "cmux_shim_browser_in_tree_content_view"
         static let widgetDrawing = "cmux_shim_browser_in_tree_widget_drawing"
+        static let drawNow = "cmux_shim_browser_in_tree_draw_now"
     }
+
+    /// BENCH lever 1: the first fork API with `cmux_browser_in_tree_draw_now`.
+    nonisolated static let drawNowForkAPI: Int32 = 40
 
     /// The first fork API with the in-tree calls.
     nonisolated static let forkAPI: Int32 = 39
@@ -25,6 +29,8 @@ struct CEFInTreeCalls {
     /// The window resize fence (``CEFLayerHosting/Fork/resizeFence``), nil when the engine lacks it.
     let resizeFence: ((_ browser: Int32, _ port: mach_port_t, _ timeoutMs: Int32,
                        _ done: @escaping @MainActor (Bool) -> Void) -> Bool)?
+    /// BENCH lever 1: the page's frame at its new size starts now (1 began, 0 declined, -1 none); nil below API 40.
+    var drawNow: ((_ browser: Int32) -> Int32)?
 
     init(setInTreeHosting: @escaping (_ browser: Int32, _ container: NSView?) -> NSView?,
          contentView: @escaping (_ browser: Int32) -> NSView?,
@@ -49,6 +55,7 @@ struct CEFInTreeCalls {
         contentView = { browser in view(browser).map { Unmanaged<NSView>.fromOpaque($0).takeUnretainedValue() } }
         widgetDrawing = { browser in drawing?(browser) ?? -1 }
         resizeFence = CEFLayerHosting.Fork(shim: shim, apiVersion: apiVersion)?.resizeFence
+        drawNow = apiVersion >= Self.drawNowForkAPI ? shim.browserInTreeDrawNow.map { call in { call($0) } } : nil
     }
 
     /// Whether an engine can host pages in the tree, and why not.
@@ -341,6 +348,8 @@ final class CEFInTreeHosting {
     func pageViewResized() { // perf-hot: 0.05ms cef-geometry (each in-tree page, each motion frame)
         // The page's drawing layer follows its view exactly in the fork (cef#48 one window, `cmux_in_tree_display`).
         guard page != nil, let browser else { return }
+        // BENCH lever 1: after any fence join, so the frame it starts is the one a fence waits for.
+        defer { drawNow(browser) }
         guard let fence = calls?.resizeFence, let view, let window = view.window,
               let layer = view.layer else { return }
         let windowSize = window.frame.size
@@ -354,6 +363,19 @@ final class CEFInTreeHosting {
         resizeFences.join(window: window, layer: layer, timeoutMs: timeout, refreshMs: refreshMs) { port, done in
             fence(browser, port, timeout, done)
         }
+    }
+
+    /// BENCH lever 1 (fork API 40, ``CEFInTreeCalls/drawNow``): the step that gave the page its new size asks its
+    /// compositor for the frame at that size now, instead of at its next BeginFrame. The fork's call never waits (its
+    /// compositor is single-threaded on this thread, sends its frame to viz asynchronously, and declines while a frame
+    /// is unacked); `--cmux-in-tree-draw-now=off|missed|sync` picks the path per process. The resize log's `draw_now`
+    /// line has the call's time and result per page.
+    private func drawNow(_ browser: Int32) { // perf-hot: 0.05ms cef-geometry (each in-tree page, each resize step)
+        guard let draw = calls?.drawNow else { return }
+        let start = DispatchTime.now().uptimeNanoseconds
+        let result = draw(browser)
+        let ms = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000
+        ResizeStepTimes.note("draw_now", ms: ms, detail: " acted=\(result) browser=\(browser)")
     }
 
     /// How long a page resize holds the window's commit for the page's frame (``pageViewResized()``), in ms; nil holds
