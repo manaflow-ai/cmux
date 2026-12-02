@@ -10,10 +10,9 @@ public import AppKit
 /// ps-ps-chr-D-s1). A view shown during the resize (the predicate false again) drops the hold; whoever showed it sized
 /// it. The hold runs from the view's own `viewWillStartLiveResize` to its `viewDidEndLiveResize`, not by
 /// `inLiveResize` alone: the drag's last layout can come after the end while the window still reports the resize.
-/// Through it the view's autoresizing mask is empty, as `withdraw` parks a hidden workspace: in a window whose layout
-/// engine sizes its views, AppKit sets a frame-based subview's frame from its autoresizing-mask constraints in the
-/// layout pass, not through `resize(withOldSuperviewSize:)` (#72708 review), so declining that call alone would hold
-/// only where no engine runs.
+/// Through it the view's autoresizing mask is ``maskWhileHeld``: in a window whose layout engine sizes its views,
+/// AppKit also sets a frame-based subview's frame from its autoresizing-mask constraints in the superview's own
+/// layout pass, which declining `resize(withOldSuperviewSize:)` does not stop (#72708 review).
 open class LiveResizeHoldingView: NSView {
     /// Whether the view keeps its size through a live resize now: parked (``ParkingContainer``) and not hidden.
     open var holdsSizeInLiveResize: Bool { (self as? any ParkingContainer)?.isParkedOffScreen == true && !isHidden }
@@ -22,7 +21,13 @@ open class LiveResizeHoldingView: NSView {
     private var isHoldingSize = false
     /// The view's live resize ended (`viewDidEndLiveResize`) and no new one started: a later layout holds nothing.
     private var liveResizeEnded = false
-    /// The autoresizing mask the hold emptied at the drag's start, to give back at its end; nil outside a hold, and
+    /// The mask through a hold: flexible margins only, so neither size nor origin follows the superview. Both of the
+    /// layout engine's frame updates skip a view whose mask has no left or bottom margin and no width or height; a
+    /// superview with no engine still calls `resize(withOldSuperviewSize:)` on it (it skips a subview with an empty
+    /// mask), so a hold whose end never came takes the size at the next resize there. A show sizes the view anyway.
+    public static let maskWhileHeld: AutoresizingMask = [.maxXMargin, .maxYMargin]
+
+    /// The autoresizing mask the hold replaced at the drag's start, to give back at its end; nil outside a hold, and
     /// once anyone else sets the mask in the drag (`WindowRootView.show`, `withdraw`, `arrangeOnScreen`): theirs stays,
     /// empty included (#72708 review).
     private var heldMask: AutoresizingMask?
@@ -53,7 +58,7 @@ open class LiveResizeHoldingView: NSView {
         liveResizeEnded = false
         guard holdsSizeInLiveResize, heldMask == nil else { return }
         let mask = autoresizingMask
-        autoresizingMask = []
+        autoresizingMask = Self.maskWhileHeld
         heldMask = mask
     }
 
@@ -77,7 +82,7 @@ open class LiveResizeHoldingView: NSView {
         giveMaskBack()
     }
 
-    /// The emptied mask back; nothing when anyone else set the mask since (``heldMask`` is nil then).
+    /// The replaced mask back; nothing when anyone else set the mask since (``heldMask`` is nil then).
     private func giveMaskBack() {
         guard let mask = heldMask else { return }
         heldMask = nil

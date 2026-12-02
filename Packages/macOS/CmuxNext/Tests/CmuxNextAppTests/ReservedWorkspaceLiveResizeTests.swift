@@ -200,18 +200,19 @@ import Testing
         window.contentView.map(tell)
     }
 
-    /// The hold empties the view's autoresizing mask from the drag's start to its end, as `withdraw` parks a hidden
-    /// workspace: in a window whose layout engine sizes its views (every app window), the engine sets the view's frame
-    /// from its autoresizing-mask constraints, not through `resize(withOldSuperviewSize:)` (#72708 review). The end
-    /// gives the mask back; a view shown in the drag keeps the mask its shower gave it.
-    @Test func theHoldEmptiesTheAutoresizingMaskUntilTheEnd() {
+    /// The hold gives the view flexible margins only (``LiveResizeHoldingView/maskWhileHeld``) from the drag's start to
+    /// its end: in a window whose layout engine sizes its views (every app window), the superview's layout pass also
+    /// sets the view's frame from its autoresizing-mask constraints, which declining `resize(withOldSuperviewSize:)`
+    /// does not stop (#72708 review). The end gives the mask back; a view shown in the drag keeps its shower's mask.
+    @Test func theHoldKeepsOnlyFlexibleMarginsUntilTheEnd() {
         let rig = makeRig()
         defer { rig.window.close() }
         let mask = rig.reserved.autoresizingMask
+        let held = LiveResizeHoldingView.maskWhileHeld
         rig.startLiveResize()
-        #expect(rig.reserved.autoresizingMask == [], "held with mask \(rig.reserved.autoresizingMask.rawValue)")
+        #expect(rig.reserved.autoresizingMask == held, "held with mask \(rig.reserved.autoresizingMask.rawValue)")
         rig.step(width: 1500)
-        #expect(rig.reserved.autoresizingMask == [])
+        #expect(rig.reserved.autoresizingMask == held)
         rig.endLiveResize()
         #expect(rig.reserved.autoresizingMask == mask, "the end left mask \(rig.reserved.autoresizingMask.rawValue)")
 
@@ -225,7 +226,7 @@ import Testing
         #expect(rig.reserved.autoresizingMask == [.width], "the end replaced the shower's mask")
     }
 
-    /// A mask set in the drag stays, empty included: the hold gives back only the mask it emptied itself. Shown, then
+    /// A mask set in the drag stays, empty included: the hold gives back only the mask it replaced itself. Shown, then
     /// withdrawn before the drag ends, a hidden workspace keeps `withdraw`'s empty mask, so it does not follow later
     /// resizes while hidden and its next show still waits for a redraw at the new size; shown into a card arrangement
     /// (`arrangeOnScreen` empties the mask, `arrangeContent` sizes it), it keeps that arrangement's (#72708 review).
@@ -233,7 +234,8 @@ import Testing
         let rig = makeRig()
         defer { rig.window.close() }
         rig.startLiveResize()
-        try #require(rig.reserved.autoresizingMask == [], "SETUP: the first drag did not hold the reserved workspace")
+        let held = LiveResizeHoldingView.maskWhileHeld
+        try #require(rig.reserved.autoresizingMask == held, "SETUP: the first drag held nothing")
         rig.step(width: 1500)
         // `WindowRootView.show`, then `withdraw` before another step reaches it.
         rig.reserved.setParked(false)
@@ -251,7 +253,7 @@ import Testing
         rig.reserved.setParked(true)
         rig.reserved.autoresizingMask = [.width, .height]
         rig.startLiveResize()
-        try #require(rig.reserved.autoresizingMask == [], "SETUP: the second drag did not hold the reserved workspace")
+        try #require(rig.reserved.autoresizingMask == held, "SETUP: the second drag held nothing")
         rig.step(width: 1400)
         // `WindowRootView.show`, then `arrangeOnScreen`.
         rig.reserved.setParked(false)
@@ -267,7 +269,8 @@ import Testing
     }
 
     /// A live resize whose end never reaches the view: the next resize gives it the window's whole size, not its own
-    /// change added to the held size.
+    /// change added to the held size. This rig's host has no layout engine, where AppKit calls
+    /// `resize(withOldSuperviewSize:)` only on a subview with a mask: the hold's mask is never empty (#72708 review).
     @Test func aResizeAfterAHoldWithNoEndTakesTheWindowsWholeSize() {
         let rig = makeRig()
         defer { rig.window.close() }
