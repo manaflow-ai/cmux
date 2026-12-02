@@ -128,6 +128,8 @@ public struct TmuxGlobPattern: Sendable {
     private func shortestMatchEnd(in text: [UInt32], from start: Int, mustReachEnd: Bool, anyStart: Bool = false) -> Int? {
         let count = elements.count
         var states = [Bool](repeating: false, count: count + 1)
+        // Reused for every scalar, so a long line costs no allocation per step.
+        var next = [Bool](repeating: false, count: count + 1)
         states[0] = true
         closeOverRuns(&states)
         var position = start
@@ -137,7 +139,7 @@ public struct TmuxGlobPattern: Sendable {
             }
             guard position < text.count else { return nil }
             let char = text[position]
-            var next = [Bool](repeating: false, count: count + 1)
+            for index in next.indices { next[index] = false }
             var any = false
             for index in 0..<count where states[index] {
                 switch elements[index] {
@@ -165,7 +167,7 @@ public struct TmuxGlobPattern: Sendable {
             }
             guard any else { return nil }
             closeOverRuns(&next)
-            states = next
+            swap(&states, &next)
             position += 1
         }
     }
