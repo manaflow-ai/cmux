@@ -570,6 +570,9 @@
    "26.5.1": true,
    "26.6": true
   },
+  "NSMenuItem call:copy/1": {
+   "27.0.1": true
+  },
   "NSObject call:forwardingTarget/1": {
    "27.0.1": true,
    "26.6": true
@@ -1798,6 +1801,9 @@
    "27.0.1": true,
    "26.5.1": true,
    "26.6": true
+  },
+  "NSWindow call:removeChildWindow/1": {
+   "27.0.1": true
   },
   "NSWindow call:resignKey/0": {
    "26.5.2": true,
