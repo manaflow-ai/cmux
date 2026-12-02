@@ -94,6 +94,9 @@ PASS, FAIL, USAGE, CANNOT_RUN = 0, 1, 2, 3
 AFTER_RENDER = None
 # A caller's preparation of the fresh home before the app starts: prepare(env) (None for the nightly smoke).
 PREPARE_HOME = None
+# A caller's extra launch arguments for the first arm's app (scripts/ci/stable_next_ui_journey.py passes
+# -CMUXPageProfiler YES: a launch argument reaches UserDefaults' argument domain, so nothing is written).
+LAUNCH_ARGS: list = []
 # A caller whose ready state is not Home (scripts/cmux-next/idle_cpu.py: any visible window) sets this to
 # ready(snapshot) -> bool; it replaces only the Home-tab check, never the first_window_frame_committed mark.
 # None (the nightly smoke): home_rendered, Home's tab selected or covered by the first-run page.
@@ -1632,7 +1635,8 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
         report["live_copies"] = live_copies(bundle_id)
         launched_wall = time.time() - 1
         with open(root / "app.log", "wb") as app_log:
-            process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES"],
+            process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES",
+                                        *LAUNCH_ARGS],
                                        env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL, stdout=app_log,
                                        stderr=subprocess.STDOUT, pass_fds=(marks_write,), start_new_session=True)
         report["pid"] = process.pid

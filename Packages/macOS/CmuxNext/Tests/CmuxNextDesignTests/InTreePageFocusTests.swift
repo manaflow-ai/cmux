@@ -150,8 +150,8 @@ import Testing
         InTreePages.shared.setForTesting(requested: true)
         #expect(!InTreePages.shared.isActive && InTreePages.shared.status == "pending",
                 "in-tree paths ran before the engine reported its support")
-        InTreePages.shared.engineResolved(.unsupported("api 34 < 36"))
+        InTreePages.shared.engineResolved(.unsupported("fork API 34 < 39"))
         #expect(!InTreePages.shared.isActive)
-        #expect(InTreePages.shared.status == "unsupported_fork: api 34 < 36")
+        #expect(InTreePages.shared.status == "unsupported_fork: fork API 34 < 39")
     }
 }
