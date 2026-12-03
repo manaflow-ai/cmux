@@ -54,7 +54,8 @@ fn the_first_valid_source_names_the_class_else_the_default() {
     let bg = Some(CpuClass::Background);
     let normal = Some(CpuClass::Normal);
     let resolve = |profile, daemon, config| CpuClass::resolve(profile, daemon, config, DEFAULT);
-    assert_eq!(resolve(None, None, None), CpuClass::Normal);
+    // Nothing named: dynamic (Leo, 2026-12-02: "we ought to have more dynamic stuff").
+    assert_eq!(resolve(None, None, None), CpuClass::Dynamic);
     assert_eq!(resolve(None, None, normal), CpuClass::Normal);
     // The daemon's env overrides config; the profile overrides both.
     assert_eq!(resolve(None, Some("normal".into()), bg), CpuClass::Normal);
@@ -62,7 +63,7 @@ fn the_first_valid_source_names_the_class_else_the_default() {
     assert_eq!(resolve(Some(" Normal "), None, bg), CpuClass::Normal);
     // A value that names no class is skipped.
     assert_eq!(resolve(Some("utility"), Some("normal".into()), bg), CpuClass::Normal);
-    assert_eq!(resolve(Some(""), None, None), CpuClass::Normal);
+    assert_eq!(resolve(Some(""), None, None), CpuClass::Dynamic);
     // What the harness defaults to comes last: any named class wins over it.
     let launcher = |profile, config| CpuClass::resolve(profile, None, config, CpuClass::Normal);
     assert_eq!(launcher(None, None), CpuClass::Normal);
@@ -229,4 +230,18 @@ fn a_persons_turn_lifts_a_background_harness_and_its_end_lowers_it_again() {
 #[test]
 fn linux_harness_cpu_ticks_reads_one_process_record() {
     assert!(harness_cpu_ticks(std::process::id()).is_some());
+}
+
+/// The default flip sits behind its flag until a real device tested it: off gives `normal` back,
+/// and the flag never changes a class something named.
+#[test]
+fn the_dynamic_default_has_a_flag_that_turns_it_back_to_normal() {
+    assert_eq!(flagged_default(DEFAULT, None), CpuClass::Dynamic);
+    assert_eq!(flagged_default(DEFAULT, Some("1")), CpuClass::Dynamic);
+    for off in ["0", "off", " OFF ", "false"] {
+        assert_eq!(flagged_default(DEFAULT, Some(off)), CpuClass::Normal, "{off}");
+    }
+    assert_eq!(flagged_default(CpuClass::Background, Some("0")), CpuClass::Background);
+    let named = CpuClass::resolve(Some("dynamic"), None, None, flagged_default(DEFAULT, Some("0")));
+    assert_eq!(named, CpuClass::Dynamic);
 }

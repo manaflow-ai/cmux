@@ -8,14 +8,23 @@
 //! host's decision (`cpuPressure`).
 //!
 //! macOS only does anything: elsewhere no sampler runs, so the controller never demotes, and the
-//! loop is not started. While no live session is `dynamic` (the class is opt-in) the loop and the
-//! sampler wait with no timer, so an idle daemon does not wake for them; a session entering the
-//! class wakes the loop ([`wake`]).
+//! loop is not started. `dynamic` is the default class (Leo, 2026-12-02: "we ought to have more
+//! dynamic stuff"), so most chats are in it, and most of them sit idle: the sampler's bursts
+//! (20 wakes a second) run only while some `dynamic` session has a turn running or is still
+//! demoted ([`Hub::cpu_pressure_wants_samples`]). With `dynamic` sessions live but none working,
+//! the loop looks for a turn every [`IDLE_LOOK`] (a person's own turn wakes it at once, [`wake`]),
+//! and with none live it waits with no timer, so an idle daemon does not wake for it; a session
+//! entering the class wakes the loop.
 
 use super::*;
 use crate::cpu_class::CpuClass;
 use crate::cpu_class::pressure::{Sample, Sampler, TICK, mono_ms, wants_background};
 use std::time::Duration;
+
+/// How often the loop looks for a started turn while `dynamic` sessions are live and none works:
+/// a turn nobody waits on (a trigger's, a lane's) starts its sampling within this, and a
+/// demotion needs [`DEMOTE_AFTER`](crate::cpu_class::pressure::DEMOTE_AFTER) more seconds.
+pub const IDLE_LOOK: Duration = Duration::from_secs(5);
 
 /// Wakes the loop before its next tick: a turn the person waits on just started.
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -54,8 +63,8 @@ impl Hub {
         self.scope.spawn_until_cancelled("cpu-pressure", async move {
             let mut next_tick = tokio::time::Instant::now() + TICK;
             loop {
-                let wanted = match weak.upgrade() {
-                    Some(hub) => hub.cpu_pressure_wants_samples(),
+                let (wanted, watching) = match weak.upgrade() {
+                    Some(hub) => (hub.cpu_pressure_wants_samples(), hub.cpu_pressure_has_dynamic()),
                     None => break,
                 };
                 Sampler::want(wanted);
@@ -64,6 +73,13 @@ impl Hub {
                         _ = tokio::time::sleep_until(next_tick) => {},
                         _ = WAKE.notified() => {},
                     };
+                } else if watching {
+                    // Idle chats: look for a turn now and then, with no sampling.
+                    tokio::select! {
+                        _ = tokio::time::sleep(IDLE_LOOK) => {},
+                        _ = WAKE.notified() => {},
+                    };
+                    next_tick = tokio::time::Instant::now() + TICK;
                 } else {
                     // Nothing to decide for: no timer until a session enters the class.
                     WAKE.notified().await;
@@ -71,7 +87,8 @@ impl Hub {
                 }
                 let Some(hub) = weak.upgrade() else { break };
                 if !hub.cpu_pressure_wants_samples() {
-                    // The last dynamic session ended: never leave a decision standing on it.
+                    // No dynamic session works or is demoted: never leave a decision standing,
+                    // nor a run of pressured samples from before the pause.
                     hub.cpu_pressure_tick(None).await;
                     continue;
                 }
@@ -87,18 +104,27 @@ impl Hub {
         });
     }
 
-    /// Whether the sampler should read the host now: some live harness runs in the `dynamic`
-    /// class (or is still starting toward it).
+    /// Whether the sampler should read the host now: some live `dynamic` harness (or one still
+    /// starting toward it) has a turn running, or the controller has it in background class and
+    /// must see the host clear to take it out. An idle chat's harness does no work to yield.
     #[doc(hidden)]
     pub fn cpu_pressure_wants_samples(&self) -> bool {
         self.live_session_handles().iter().any(|session| {
-            session
-                .child
-                .try_lock()
-                .ok()
-                .and_then(|slot| slot.clone())
-                .is_some_and(|child| child.run_class() == CpuClass::Dynamic)
+            let working = || session.turn.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+            Self::dynamic_child(session).is_some_and(|child| child.demoted() || working())
         })
+    }
+
+    /// Whether some live harness is in the `dynamic` class (or still starting toward it): the
+    /// loop then looks for its turns every [`IDLE_LOOK`].
+    #[doc(hidden)]
+    pub fn cpu_pressure_has_dynamic(&self) -> bool {
+        self.live_session_handles().iter().any(|session| Self::dynamic_child(session).is_some())
+    }
+
+    fn dynamic_child(session: &Session) -> Option<Arc<crate::agent::ChildAgent>> {
+        let child = session.child.try_lock().ok().and_then(|slot| slot.clone())?;
+        (child.run_class() == CpuClass::Dynamic).then_some(child)
     }
 
     /// One pass with `sample` (tests drive it with their own): the decision, then each live

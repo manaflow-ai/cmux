@@ -1,4 +1,4 @@
-//! The dynamic CPU class (`dynamic`, opt-in): a session's harness and every process it
+//! The dynamic CPU class (`dynamic`, the default since 2026-12-02): a session's harness and every process it
 //! started yield to the GUI only while the Mac is actually contended, and get their CPU back
 //! within seconds once it is not (Leo, 2026-11-25: "lucas ran into slow stuff on the desktop gui
 //! app with claude bc he was at relatively high cpu and agents' tool calls ran at background
@@ -6,7 +6,8 @@
 //! down to 80% the background priority stayed... we ought to have more dynamic stuff").
 //!
 //! - [`Sampler`] reads the contention about every [`TICK`] on its own thread, and only while
-//!   some live session is `dynamic` ([`Sampler::want`]); otherwise the thread waits and wakes
+//!   some live `dynamic` session has a turn running or is demoted ([`Sampler::want`],
+//!   `hub/cpu_pressure.rs`); otherwise the thread waits and wakes
 //!   nothing (its bursts woke an idle daemon about 12 times a second): how late a
 //!   user-interactive thread wakes from a 10 ms sleep (the GUI's main thread runs at that QoS, so
 //!   this is what its frames see; the p90 of a 200 ms burst) and the share of all CPUs busy

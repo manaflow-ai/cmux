@@ -3,17 +3,21 @@
 //! and a busy Mac makes a dragged pane's page trail it (cmuxterm-hq#4947: p95 55 ms with 14 busy
 //! processes at the default class, 6 ms with the same load at background class).
 //!
-//! `normal` (the default) runs the harness and every tool it starts as a shell in a terminal runs
+//! `normal` runs the harness and every tool it starts as a shell in a terminal runs
 //! them: the daemon's CPU priority (never above nice 0) and the default disk tier. acpmux lowers
 //! nothing. `background` (opt-in) puts the harness in `PRIO_DARWIN_BG`, as cmux-git starts its
 //! git children (`cmux-git` `run.rs`): the lowest CPU priority, throttled disk I/O and
 //! background-class new sockets.
 //!
-//! `dynamic` (opt-in) keeps the terminal's class while the Mac is calm and uses
-//! `PRIO_DARWIN_BG` only during measured contention. It returns to the terminal's class after
-//! clear samples, so a temporary CPU peak cannot strand a chat at background priority. A person's
+//! `dynamic` (the default since 2026-12-02) keeps the terminal's class while the Mac is calm and
+//! uses `PRIO_DARWIN_BG` only during measured contention. It re-reads the host every second while
+//! a turn runs and returns to the terminal's class after 3 clear seconds (under 85% busy: Lucas's
+//! 80% clears), so a temporary CPU peak cannot strand a chat at background priority. A person's
 //! attended turn stays above background class until its first token, thought, or completed
-//! tool result arrives; subsequent work may yield under pressure.
+//! tool result arrives; subsequent work may yield under pressure. Leo, 2026-12-02: "even when his
+//! cpu went down to 80% the background priority stayed... we ought to have more dynamic stuff";
+//! his asks ship on, so `dynamic` replaced `normal` as the default (`normal` never yields, and
+//! left the GUI to fight every agent's build at the same priority).
 //!
 //! `background` was the default until 2026-11-24, and it made NEXT agents slower than terminal
 //! agents: every tool a turn ran (git, tests, builds) inherited throttled disk I/O and waited on
@@ -94,8 +98,9 @@
 //! (its `${env:…}` references resolved; one build-heavy profile can opt out), the daemon's env
 //! `ACPMUX_SESSION_CPU_CLASS`, config `session.cpuClass`
 //! (`acpmux config --set session.cpu_class=background`), then [`default_for`] the harness:
-//! `normal` ([`DEFAULT`]), or `normal` for a Claude Code launcher and Codex's `app-server` even
-//! if [`DEFAULT`] changes. Linux sessions get their
+//! `dynamic` ([`DEFAULT`]), or `normal` for a Claude Code launcher and Codex's `app-server`
+//! (item 2: background class broke their streams and TLS, and contention is when `dynamic` would
+//! put them there). Linux sessions get their
 //! CPU share from their cgroup scope's `CPUWeight` instead (`session_scope.rs`), and other
 //! platforms start harnesses as before: there the class is read and ignored.
 
@@ -106,6 +111,18 @@ pub mod pressure;
 /// The knob, in a profile's env or the daemon's.
 pub const ENV: &str = "ACPMUX_SESSION_CPU_CLASS";
 
+/// The flag over the 2026-12-02 default flip (`normal` to `dynamic`), on unless the daemon's env
+/// sets it to `0` or `off`: then a session that names no class runs at `normal`, as before. It
+/// stays until the flip is tested on a real device, then goes.
+pub const DYNAMIC_DEFAULT_FLAG: &str = "ACPMUX_DYNAMIC_CPU_DEFAULT";
+
+/// [`DEFAULT`] behind [`DYNAMIC_DEFAULT_FLAG`]: `flag` is the flag's value, if set.
+pub fn flagged_default(class: CpuClass, flag: Option<&str>) -> CpuClass {
+    let off = flag
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"));
+    if off && class == CpuClass::Dynamic { CpuClass::Normal } else { class }
+}
+
 /// The CPU class a session's harness runs at once its start is over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -114,14 +131,15 @@ pub enum CpuClass {
     #[default]
     Normal,
     /// The terminal's class while calm, and background class only while the host is
-    /// contended and nobody waits on its turn (`cpu_class/pressure.rs`).
+    /// contended and nobody waits on its turn (`cpu_class/pressure.rs`). The default
+    /// ([`DEFAULT`]).
     Dynamic,
     /// `PRIO_DARWIN_BG` on macOS, from the end of its start on.
     Background,
 }
 
 /// The class a session runs at when nothing names one, and its harness is no launcher.
-pub const DEFAULT: CpuClass = CpuClass::Normal;
+pub const DEFAULT: CpuClass = CpuClass::Dynamic;
 
 /// Where Claude Code's installers keep its files (as `harness_health/channel.rs` lists them). A
 /// path into one of them is Claude Code under another name: the native installer's `claude` is a
@@ -181,7 +199,9 @@ impl CpuClass {
     ) -> Self {
         let profile = harness_env.into_iter().find(|(k, _)| *k == ENV).map(|(_, v)| v);
         let config = crate::config::Config::load().ok().and_then(|c| c.session.cpu_class);
-        Self::resolve(profile, std::env::var(ENV).ok(), config, default_for(kind, argv))
+        let flag = std::env::var(DYNAMIC_DEFAULT_FLAG).ok();
+        let default = flagged_default(default_for(kind, argv), flag.as_deref());
+        Self::resolve(profile, std::env::var(ENV).ok(), config, default)
     }
 
     /// Off macOS: `normal`, with nothing read.

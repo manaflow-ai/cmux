@@ -480,6 +480,10 @@ impl RealDaemon {
             .env("ACPMUX_HEALTH_FETCH", "0")
             .env("ACPMUX_CATALOG_FETCH", "0")
             .env("ACPMUX_PROBE_HARNESSES", "fake")
+            // With no class named a session is `dynamic`, and on a loaded runner the controller
+            // would demote it mid-check: these checks read the class with the host calm, and the
+            // controller has its own checks below (`cpu_pressure_tick` with set samples).
+            .env("ACPMUX_CPU_PRESSURE", "off")
             .env_remove("ACPMUX_SESSION_ID")
             .stdin(std::process::Stdio::null());
         match self.class {
@@ -610,7 +614,7 @@ const HOT: Sample = Sample { busy: 1.0, late_ms: 6.0 };
 /// Lucas's Mac once his CPU fell to 80%.
 const EIGHTY: Sample = Sample { busy: 0.8, late_ms: 1.0 };
 
-/// An opt-in dynamic session yields with its existing tools during measured contention and gets
+/// A dynamic session (the default class) yields with its existing tools during measured contention and gets
 /// its normal class back after clear samples, including the 80% case Lucas reported.
 #[tokio::test]
 async fn cpu_class_a_demoted_session_is_promoted_when_pressure_clears_with_its_existing_tools() {
@@ -696,20 +700,63 @@ async fn cpu_class_a_waited_on_turn_is_never_demoted_before_its_first_token() {
 
 /// The sampler's bursts of 10 ms sleeps woke each idle daemon about 12 times a second
 /// (cmux20-bench, 2026-11-27: acpmux-daemon 12.15/s against a 1.0/s budget, with no session at
-/// all). Only an opt-in `dynamic` session reads contention, so with none the sampler sleeps.
+/// all). `dynamic` is the default now, so most chats are in it and most sit idle: only a
+/// `dynamic` session with a turn running, or one still demoted, makes the daemon sample.
 #[tokio::test]
-async fn cpu_class_the_pressure_sampler_sleeps_while_no_session_is_dynamic() {
+async fn cpu_class_the_pressure_sampler_sleeps_while_no_dynamic_session_works() {
     let dir = scratch("ps");
-    let (hub, mut c) = daemon(logged(&dir, &[])).await;
+    let (hub, mut c) = daemon(logged(&dir, &[("ACPMUX_SESSION_CPU_CLASS", "normal")])).await;
     assert!(!hub.cpu_pressure_wants_samples(), "a daemon with no session samples");
     let _plain = c.new_session(&dir, "plain").await.unwrap();
+    assert!(!hub.cpu_pressure_has_dynamic(), "a normal-class session reads as dynamic");
     assert!(!hub.cpu_pressure_wants_samples(), "a normal-class session made the daemon sample");
 
     let dyn_dir = scratch("pd");
     let (dyn_hub, mut d) =
         daemon(logged(&dyn_dir, &[("ACPMUX_SESSION_CPU_CLASS", "dynamic")])).await;
-    let _dynamic = d.new_session(&dyn_dir, "dyn").await.unwrap();
-    assert!(dyn_hub.cpu_pressure_wants_samples(), "a dynamic session needs the samples");
+    let id = d.new_session(&dyn_dir, "dyn").await.unwrap();
+    assert!(dyn_hub.cpu_pressure_has_dynamic(), "the loop does not look for its turns");
+    assert!(!dyn_hub.cpu_pressure_wants_samples(), "an idle dynamic chat made the daemon sample");
+
+    // A turn runs: the samples are wanted until it ends.
+    let out = dyn_dir.join("wait.json");
+    let gate = dyn_dir.join("wait.json.gate");
+    let path = std::ffi::CString::new(gate.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    let text = format!("class-wait: {}", out.display());
+    let prompt = json!({"sessionId": id, "prompt": [{"type": "text", "text": text}]});
+    d.tx.send(Message::request(9_999, method::SESSION_PROMPT, prompt).to_line()).await.unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !out.exists() {
+        assert!(std::time::Instant::now() < deadline, "the turn never started its tool");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let tool = read_json(&out)["sleeper"].as_i64().unwrap() as i32;
+    let working = dyn_hub.cpu_pressure_wants_samples();
+    let open =
+        |gate: PathBuf| tokio::task::spawn_blocking(move || std::fs::write(gate, b"go\n").unwrap());
+    tokio::time::timeout(Duration::from_secs(20), open(gate.clone())).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(20), open(gate)).await.unwrap().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while dyn_hub.cpu_pressure_wants_samples() {
+        assert!(std::time::Instant::now() < deadline, "the ended turn kept the sampler on");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Demoted, it samples on after its turn until the host clears, then stops.
+    for _ in 0..DEMOTE_AFTER {
+        dyn_hub.cpu_pressure_tick(Some(HOT)).await;
+    }
+    let demoted = dyn_hub.cpu_pressure_wants_samples();
+    for _ in 0..PROMOTE_AFTER {
+        dyn_hub.cpu_pressure_tick(Some(EIGHTY)).await;
+    }
+    let promoted = dyn_hub.cpu_pressure_wants_samples();
+    kill(tool);
+    assert!(working, "a dynamic chat's running turn did not make the daemon sample");
+    assert!(demoted, "a demoted chat stopped the samples that would promote it");
+    assert!(!promoted, "a promoted idle chat kept the daemon sampling");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dyn_dir);
 }
