@@ -291,7 +291,8 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     /// page landing, neither draws it again nor measures it again at the same width and text size.
     /// Its height is kept per `id`, width and text size, and used for every fit: everything the
     /// header reads goes in `id`, its height's inputs too (a view that resizes itself, an image
-    /// that loads, keeps the height it had for that id).
+    /// that loads, keeps the height it had for that id). While `id` is unchanged the header drawn is
+    /// the one made for it: actions it captures are those of that draw.
     public func pagedHeader(id: some Hashable, @ViewBuilder _ header: @escaping () -> some View) -> Self {
         var copy = self
         copy.listHeader = { AnyView(header()) }
@@ -753,6 +754,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
             || (sizes && (windowPrepare.map { $0.owner() == nil } ?? false)) {
             controller.detachPrepare?(controller)
             controller.detachPrepare = nil
+            controller.cancelSizing()
             controller.reportScreenRows = nil
             controller.preparesFor = windowPrepare?.model
             controller.preparesSizes = sizes
