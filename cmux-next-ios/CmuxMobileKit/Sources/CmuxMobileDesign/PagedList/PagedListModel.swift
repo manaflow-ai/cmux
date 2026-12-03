@@ -107,6 +107,16 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     @ObservationIgnored private var windowIDs: [Item.ID] = []
     /// The row being read (the list reports it), which the window keeps in its middle half.
     @ObservationIgnored private var reader: Item.ID?
+    /// The row ``focus(on:)`` brought in, until the list reports it or about a second passes: the
+    /// list's reports of other rows (the old rows it still shows while the new window is read from
+    /// disk, or the new window's first row) don't move the window off it meanwhile.
+    @ObservationIgnored private var focused: (id: Item.ID, until: Date)?
+    /// The last row the list reported while the hold dropped its reports: the reader once the hold
+    /// ends without the list reporting the focused row (the list doesn't report a row twice).
+    @ObservationIgnored private var droppedReport: Item.ID??
+    @ObservationIgnored private var focusSerial = 0
+    /// How long a focus holds the window against the list's other reports (tests set it).
+    @ObservationIgnored var focusHold: TimeInterval = 1
     @ObservationIgnored private var reads: Set<Item.ID> = []
     /// Disk reads belong to this generation: a list read again from its first page drops older answers.
     @ObservationIgnored private var readGeneration = 0
@@ -338,6 +348,17 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// The row being read (the list reports it as the reader scrolls): a windowed model keeps it in
     /// the middle half of its window, reading rows back from disk ahead of the reader.
     public func reading(_ id: Item.ID?) {
+        if let hold = focused {
+            // The focused row is the reader until the list reports it, the row leaves the model, or the
+            // hold runs out with no disk read pending for it (the list may never scroll to it).
+            if id == hold.id || !focusHoldLasts(hold) {
+                focused = nil
+                droppedReport = nil
+            } else {
+                droppedReport = .some(id)
+                return
+            }
+        }
         guard windowSize != nil, id != reader else { return }
         reader = id
         guard let id, let size = windowSize, let at = windowIDs.firstIndex(of: id) else { return }
@@ -346,12 +367,65 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         if nearNewer || nearOlder { rebuild() }
     }
 
+    /// The row the list last reported being read (a windowed model), nil before it reports one: a
+    /// screen that swaps the list's rows out for a while (a search) scrolls back to it after.
+    public var readingID: Item.ID? { reader }
+
+    /// Brings row `id` into the window, around its middle (a screen scrolling to a row far from the
+    /// reader: PagedListControl reports a row on disk as not held). Its value comes back from disk
+    /// first when the window left it; the list shows it once it does. False when the model hasn't
+    /// read the row (its page is still to come).
+    @discardableResult
+    public func focus(on id: Item.ID) -> Bool {
+        guard order.contains(id) else { return false }
+        guard windowSize != nil else { return true }
+        reader = id
+        focused = (id, Date().addingTimeInterval(focusHold))
+        droppedReport = nil
+        focusSerial += 1
+        let serial = focusSerial
+        rebuild()
+        // The hold runs out even if the list reports nothing more (it rests on a row it reported).
+        DispatchQueue.main.asyncAfter(deadline: .now() + focusHold) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.focusSerial == serial else { return }
+                self.checkFocusHold()
+            }
+        }
+        return true
+    }
+
+    private func focusHoldLasts(_ hold: (id: Item.ID, until: Date)) -> Bool {
+        guard order.contains(hold.id) else { return false }
+        if Date() < hold.until { return true }
+        return values[hold.id] == nil && !reads.isEmpty
+    }
+
+    /// Ends a focus hold that no longer lasts, and makes the last report it dropped the reader.
+    private func checkFocusHold() {
+        guard let hold = focused, !focusHoldLasts(hold) else {
+            if focused != nil {
+                // Still reading the row back: look again shortly.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    MainActor.assumeIsolated { self?.checkFocusHold() }
+                }
+            }
+            return
+        }
+        focused = nil
+        let dropped = droppedReport
+        droppedReport = nil
+        if let dropped { reading(dropped) }
+    }
+
     /// The reader asked for the newest rows (a "N new" pill, a jump): the window goes to the head.
     public func showNewest() {
         unseenNewest = 0
         guard windowSize != nil else { return }
         reader = nil
         windowStart = nil
+        focused = nil
+        droppedReport = nil
         rebuild()
     }
 
@@ -422,6 +496,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         spill?.remove(removed)
         if phase != .loaded, !order.isEmpty { phase = .loaded }
         rebuild()
+        if let hold = focused, !order.contains(hold.id) { checkFocusHold() }
     }
 
     // MARK: The window
@@ -442,6 +517,8 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         spill?.removeAll()
         windowStart = nil
         reader = nil
+        focused = nil
+        droppedReport = nil
         unseenNewest = 0
         for item in fresh {
             order.append(item.id)
@@ -534,6 +611,15 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             while low > 0, values[ids[low - 1]] != nil { low -= 1 }
             while high + 1 < ids.count, values[ids[high + 1]] != nil { high += 1 }
             newestFirst = ids[low...high].compactMap { values[$0] }
+        } else if focused != nil, !reads.isEmpty, !newestFirst.isEmpty, newestFirst.allSatisfy({ order.contains($0.id) }) {
+            // The window jumped to rows still on their way from disk (``focus(on:)``, while its hold
+            // lasts): the rows shown stay until they land, rather than an empty list for a moment.
+            // Their edges spin. Only a focus: the newest-rows jump and every other rebuild show the
+            // rows in memory as before (keeping old rows across the jump moved the reader by the
+            // whole distance once the head landed).
+            newerEdge = .loading
+            edge = .loading
+            return
         } else {
             newestFirst = []
         }
@@ -569,6 +655,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             lostRows += lost.count
         }
         rebuild()
+        if let hold = focused, !order.contains(hold.id) { checkFocusHold() }
     }
 
     private func isFailed(_ edge: PagedListEdge) -> Bool {
@@ -585,7 +672,13 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
 extension PagedListModel where Item: Codable {
     /// A model that keeps about `memory`'s window of rows in memory and the rest on disk.
     public convenience init(direction: PagedListDirection, memory: PagedListMemory, loader: @escaping Loader) {
-        let spill = memory.window == nil ? nil : PagedListSpill<Item>()
+        self.init(direction: direction, memory: memory, deliver: { DispatchQueue.main.async(execute: $0) }, loader: loader)
+    }
+
+    /// The same, with how the spill's answers get to the main thread (``PagedListDeliver``: tests).
+    convenience init(direction: PagedListDirection, memory: PagedListMemory, deliver: @escaping PagedListDeliver,
+                     loader: @escaping Loader) {
+        let spill = memory.window == nil ? nil : PagedListSpill<Item>(deliver: deliver)
         self.init(direction: direction, window: memory.window, spill: spill.map { spill in
             Spill(write: { spill.write($0) }, read: { spill.read($0, done: $1) }, remove: { spill.remove($0) },
                   removeAll: { spill.removeAll() }, stats: { spill.stats($0) })
@@ -595,7 +688,13 @@ extension PagedListModel where Item: Codable {
     /// Reads `source` with a bounded window (``PagedListMemory``); a first page the source has on hand
     /// (``PagedListSource/firstPageNow()``) starts it loaded.
     public convenience init<Source: PagedListSource>(direction: PagedListDirection, source: Source, memory: PagedListMemory) where Source.Item == Item {
-        self.init(direction: direction, memory: memory) { [weak source] cursor in
+        self.init(direction: direction, source: source, memory: memory, deliver: { DispatchQueue.main.async(execute: $0) })
+    }
+
+    /// The same, with how the spill's answers get to the main thread (``PagedListDeliver``: tests).
+    convenience init<Source: PagedListSource>(direction: PagedListDirection, source: Source, memory: PagedListMemory,
+                                              deliver: @escaping PagedListDeliver) where Source.Item == Item {
+        self.init(direction: direction, memory: memory, deliver: deliver) { [weak source] cursor in
             guard let source else { throw CancellationError() }
             return try await source.page(after: cursor)
         }
