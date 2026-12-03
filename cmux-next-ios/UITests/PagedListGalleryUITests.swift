@@ -179,6 +179,26 @@ final class PagedListGalleryUITests: XCTestCase {
         lab = open("agentchats:empty")
         shot(lab, "agentchats-empty", when: any(lab.app, "agentChats.list.empty"))
         lab.app.terminate()
+        // CHATS-LIVE: a chat working and one needing you, told while open; chats started on the Mac
+        // counted on the "N new" pill above a reader who scrolled down.
+        lab = open("agentchats:live")
+        let chat0 = any(lab.app, "agentChats.row.chat-0")
+        if chat0.waitForExistence(timeout: 10) {
+            lab.app.buttons["agentChats.gallery.work"].tap()
+            lab.app.buttons["agentChats.gallery.work"].tap()
+            shot(lab, "agentchats-live-needs-you", when: chat0, timeout: 3)
+            let chats = lab.app.collectionViews["agentChats.list"]
+            for _ in 0..<2 {
+                let start = chats.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.8))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -420)), withVelocity: .slow,
+                            thenHoldForDuration: 0.3)
+            }
+            for _ in 0..<2 { lab.app.buttons["agentChats.gallery.new"].tap() }
+            shot(lab, "agentchats-live-pill", when: lab.app.buttons["agentChats.newPill"])
+        } else {
+            missing.append("agentchats-live")
+        }
+        lab.app.terminate()
 
         lab.record("gallery-\(look)", #"{"look":"\#(look)","missing":[\#(missing.map { "\"\($0)\"" }.joined(separator: ","))]}"#)
         XCTAssertTrue(missing.isEmpty, "states that did not show (\(look)): \(missing.joined(separator: ", "))")
