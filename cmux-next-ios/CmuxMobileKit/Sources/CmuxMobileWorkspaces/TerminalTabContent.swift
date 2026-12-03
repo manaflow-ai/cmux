@@ -2,7 +2,6 @@
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
-import UIKit
 
 /// What a terminal tab's page needs to know from the tabs chrome.
 public struct TerminalTabContext {
@@ -143,13 +142,11 @@ public final class PlaceholderTerminalTabContent: TerminalTabContent {
                 await self.retry(workspace)
             }
         }
-        return AnyView(PlaceholderTerminalPage(tab: tab, insets: context.safeAreaInsets, retry: retryAction)
-            .placeholderBound("terminal.page.unavailable", .milliseconds(2000)))
+        return AnyView(PlaceholderTerminalPage(tab: tab, insets: context.safeAreaInsets, retry: retryAction))
     }
 
     public func card(for tab: WorkspaceTab, in workspace: Workspace) -> AnyView {
-        AnyView(PlaceholderTerminalPage(tab: tab, insets: EdgeInsets(top: 62, leading: 0, bottom: 90, trailing: 0))
-            .placeholderBound("tabgrid.terminal.unavailable", .milliseconds(1000)))
+        AnyView(PlaceholderTerminalPage(tab: tab, insets: EdgeInsets(top: 62, leading: 0, bottom: 90, trailing: 0)))
     }
 }
 

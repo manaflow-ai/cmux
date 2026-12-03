@@ -10,10 +10,6 @@ public actor DaemonClient {
     private var expected: Set<String> = []
     private var early: [String: Result<ReceivedLine, any Error>] = [:]
     private var deadlines: [String: Task<Void, Never>] = [:]
-    /// ``submit``ted requests, whose deadline counts from their last progress, not from the start.
-    private var watches: [String: Watch] = [:]
-    private var writers: [String: Task<Void, any Error>] = [:]
-    private var stalledWrites: Set<String> = []
     /// Set once the channel ended; later waits fail with it.
     private var ended: (any Error)?
     private var buffer = Data()
@@ -32,28 +28,8 @@ public actor DaemonClient {
     /// The `LinkError` code of a request whose deadline passed.
     public static let replyTimeout = "reply_timeout"
     public static let defaultDeadline: Duration = .seconds(15)
-    /// The longest a ``submit``ted request may keep going while it makes progress. The daemon
-    /// remembers a send's key for 600 s (`DAEMON_KEY_TTL`); half of that keeps a keyed resend
-    /// from ever applying twice.
-    public static let progressCeiling: Duration = .seconds(300)
     /// The longest a ``requestReceiving`` request may take while its reply keeps arriving.
     public static let receiveCeiling: Duration = .seconds(180)
-    /// ``submit``ted requests answered later than their deadline after they were armed: each one
-    /// a fixed wall clock would have cut while it was still moving.
-    public private(set) var outlivedFixedDeadline = 0
-
-    /// A ``submit``ted request's progress. While its write is in progress, bytes the link takes
-    /// (``LinkChannel/sentBytes``) are progress; then its write completing, and a reply to an
-    /// earlier request (the daemon answers a connection's lines in order). Events are not: they
-    /// do not prove the uplink, and a reply to a later request means ours was lost.
-    private struct Watch {
-        let armedAt: ContinuousClock.Instant
-        var progressAt: ContinuousClock.Instant
-        let stall: Duration
-        let number: Int?
-        var writing = true
-        var sent: UInt64?
-    }
 
     public struct ReceivedLine: Sendable {
         public let data: Data
@@ -102,23 +78,11 @@ public actor DaemonClient {
         try await requestOrdered(cmd, params: params, deadline: deadline, clock: clock).data
     }
 
-    /// `request` with the params as a JSON object's bytes, decoded inside the actor, so a
-    /// caller on another actor sends only `Data` (a `[String: Any]` is not Sendable).
-    public func request(_ cmd: String, json params: Data, deadline: Duration? = nil,
-                        clock: any Clock<Duration> = ContinuousClock()) async throws -> Data {
-        let fields = (try JSONSerialization.jsonObject(with: params)) as? [String: Any] ?? [:]
-        return try await request(cmd, params: fields, deadline: deadline, clock: clock)
-    }
-
     public func requestOrdered(_ cmd: String, params: [String: Any] = [:], deadline: Duration? = nil,
                                clock: any Clock<Duration> = ContinuousClock()) async throws -> ReceivedLine {
         start()
         let id = nextRequestID()
         let line = try line(id: id, cmd: cmd, params: params)
-        // A span per round trip of the user action this runs for (PhoneTrace; off: one check).
-        let traced = PhoneTrace.trips != nil
-        let started = traced ? PhoneTrace.Recorder.now() : 0
-        defer { if traced { PhoneTrace.roundTrip(cmd, start: started) } }
         return try await perform(id: id, line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock)
     }
 
@@ -134,9 +98,6 @@ public actor DaemonClient {
         start()
         let id = nextRequestID()
         let line = try line(id: id, cmd: cmd, params: params)
-        let traced = PhoneTrace.trips != nil
-        let started = traced ? PhoneTrace.Recorder.now() : 0
-        defer { if traced { PhoneTrace.roundTrip(cmd, start: started) } }
         try Task.checkCancellation()
         if let ended { throw ended }
         expected.insert(id)
@@ -181,14 +142,6 @@ public actor DaemonClient {
         start()
         let id = "r\(nextID)"
         nextID += 1
-        let line = try resourceLine(id: id, operation: operation, params: params, idempotencyKey: idempotencyKey)
-        let traced = PhoneTrace.trips != nil
-        let started = traced ? PhoneTrace.Recorder.now() : 0
-        defer { if traced { PhoneTrace.roundTrip(operation, start: started) } }
-        return try await perform(id: id, line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock).data
-    }
-
-    private func resourceLine(id: String, operation: String, params: [String: Any], idempotencyKey: String? = nil) throws -> Data {
         var fields = params
         fields["machine"] = fields["machine"] ?? "current"
         fields["session"] = fields["session"] ?? "current"
@@ -196,7 +149,7 @@ public actor DaemonClient {
         if let idempotencyKey { object["idempotency_key"] = idempotencyKey }
         var line = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
         line.append(0x0A)
-        return line
+        return try await perform(id: id, line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock).data
     }
 
     private func perform(id: String, line: Data, deadline: Duration, clock: any Clock<Duration>) async throws -> ReceivedLine {
@@ -228,97 +181,29 @@ public actor DaemonClient {
         await requestsOrdered(batch, deadline: deadline).map { $0.map(\.data) }
     }
 
-    /// `resources` are `cmux.protocol/2` operations (``resourceRequest``) written after `batch`
-    /// in the same write; their replies follow `batch`'s in the result, in order.
     public func requestsOrdered(_ batch: [(cmd: String, params: [String: Any])],
-                                resources: [(operation: String, params: [String: Any])] = [],
                                 deadline: Duration = DaemonClient.defaultDeadline) async -> [Result<ReceivedLine, any Error>] {
-        let traced = PhoneTrace.trips != nil
-        let started = traced ? PhoneTrace.Recorder.now() : 0
-        defer {
-            if traced { PhoneTrace.roundTrip(batch.first?.cmd ?? resources.first?.operation ?? "batch", start: started,
-                                             args: ["requests": batch.count + resources.count]) }
-        }
-        let split = await requestsOrdered(batch, resources: resources, deadline: deadline, head: batch.count + resources.count)
-        return split.head + (await split.rest.value)
-    }
-
-    /// ``requestsOrdered(_:resources:deadline:)`` whose first `head` replies return as soon as
-    /// they come, and the rest through `rest`: one write, one round trip, but a caller that
-    /// needs only the first replies does not wait behind a large later one (the setup's
-    /// `list-personal`, 1.9 MB on a busy Mac, behind a 53 KB first window). Cancelling `rest`
-    /// fails its requests.
-    public func requestsOrdered(_ batch: [(cmd: String, params: [String: Any])],
-                                resources: [(operation: String, params: [String: Any])] = [],
-                                deadline: Duration = DaemonClient.defaultDeadline,
-                                head: Int) async -> (head: [Result<ReceivedLine, any Error>],
-                                                     rest: Task<[Result<ReceivedLine, any Error>], Never>) {
-        switch sendBatch(batch, resources: resources, deadline: deadline) {
-        case .failure(let notSent):
-            let failed = notSent.results
-            let headCount = min(max(0, head), failed.count)
-            let rest = Array(failed.dropFirst(headCount))
-            return (Array(failed.prefix(headCount)), Task { rest })
-        case .success(let written):
-            let ids = written.ids
-            let write = written.write
-            let headIDs = ids.prefix(max(0, head))
-            let restIDs = Array(ids.dropFirst(max(0, head)))
-            var results: [Result<ReceivedLine, any Error>] = []
-            for id in headIDs {
-                do { results.append(.success(try await reply(id))) } catch { results.append(.failure(error)) }
-            }
-            if restIDs.isEmpty {
-                write.cancel()
-                return (results, Task { [] })
-            }
-            let rest = Task { [self] () -> [Result<ReceivedLine, any Error>] in
-                defer { write.cancel() }
-                var tail: [Result<ReceivedLine, any Error>] = []
-                for id in restIDs {
-                    do { tail.append(.success(try await self.reply(id))) } catch { tail.append(.failure(error)) }
-                }
-                return tail
-            }
-            return (results, rest)
-        }
-    }
-
-    /// Writes a batch in one write and arms each request's deadline; the write's task and
-    /// the ids, or (`failure`) the result of every request when nothing was written.
-    private func sendBatch(_ batch: [(cmd: String, params: [String: Any])],
-                           resources: [(operation: String, params: [String: Any])],
-                           deadline: Duration) -> Result<(ids: [String], write: Task<Void, Never>), BatchNotSent> {
         start()
         var ids: [String] = []
         var bytes = Data()
-        let count = batch.count + resources.count
         for item in batch {
             let id = nextRequestID()
             do { bytes.append(try line(id: id, cmd: item.cmd, params: item.params)) } catch {
-                return .failure(BatchNotSent(results: (0..<count).map { _ in .failure(error) }))
+                return batch.map { _ in .failure(error) }
             }
             ids.append(id)
         }
-        for item in resources {
-            let id = "r\(nextID)"
-            nextID += 1
-            do { bytes.append(try resourceLine(id: id, operation: item.operation, params: item.params)) } catch {
-                return .failure(BatchNotSent(results: (0..<count).map { _ in .failure(error) }))
-            }
-            ids.append(id)
-        }
-        guard !Task.isCancelled else { return .failure(BatchNotSent(results: ids.map { _ in .failure(CancellationError()) })) }
-        if let ended { return .failure(BatchNotSent(results: ids.map { _ in .failure(ended) })) }
+        guard !Task.isCancelled else { return ids.map { _ in .failure(CancellationError()) } }
+        if let ended { return ids.map { _ in .failure(ended) } }
         expected.formUnion(ids)
         for id in ids { arm(id: id, deadline: deadline) }
         let write = Task { await self.send(bytes, ids: ids) }
-        return .success((ids, write))
-    }
-
-    /// A batch that was never written: the result of each of its requests.
-    struct BatchNotSent: Error {
-        let results: [Result<ReceivedLine, any Error>]
+        defer { write.cancel() }
+        var results: [Result<ReceivedLine, any Error>] = []
+        for id in ids {
+            do { results.append(.success(try await reply(id))) } catch { results.append(.failure(error)) }
+        }
+        return results
     }
 
     /// Writes one request and returns its id once the write is done, without
@@ -337,75 +222,22 @@ public actor DaemonClient {
         try Task.checkCancellation()
         if let ended { throw ended }
         expected.insert(id)
-        watch(id: id, stall: deadline)
-        let writeTimeout = LinkError(code: "write_timeout", message: "write timed out")
-        let channel = self.channel
-        let writer = Task {
-            try await LinkDeadline.run(timeout: Self.progressCeiling, timeoutError: writeTimeout,
+        arm(id: id, deadline: deadline)
+        do {
+            let channel = self.channel
+            try await LinkDeadline.run(timeout: deadline,
+                                       timeoutError: LinkError(code: "write_timeout", message: "write timed out"),
                                        operation: { try await channel.send(line) },
                                        onCancel: {
                                            if closeChannelOnCancel {
                                                await channel.close(code: "timeout", reason: "write interrupted")
                                            }
                                        })
-        }
-        writers[id] = writer
-        do {
-            try await withTaskCancellationHandler { try await writer.value } onCancel: { writer.cancel() }
         } catch {
-            writers[id] = nil
-            let stalled = stalledWrites.remove(id) != nil
             discard(id)
-            throw stalled ? writeTimeout : error
+            throw error
         }
-        writers[id] = nil
-        if var watch = watches[id] {
-            watch.writing = false
-            watch.progressAt = .now
-            watches[id] = watch
-            // The write finished just as its watch gave up on it: it did not stall, watch on.
-            if stalledWrites.remove(id) != nil {
-                deadlines[id] = Task { await self.expireWithoutProgress(id) }
-            }
-        }
-        stalledWrites.remove(id)
         return id
-    }
-
-    /// `deadline` is how long the request may go without progress (``Watch``), up to
-    /// ``progressCeiling`` in all: a slow send that keeps moving is never cut by a wall clock.
-    private func watch(id: String, stall: Duration) {
-        let now = ContinuousClock.now
-        let number = id.hasPrefix("m") ? Int(id.dropFirst()) : nil
-        watches[id] = Watch(armedAt: now, progressAt: now, stall: stall, number: number, sent: channel.sentBytes)
-        deadlines[id] = Task { await self.expireWithoutProgress(id) }
-    }
-
-    private func expireWithoutProgress(_ id: String) async {
-        // While the write waits, sample the link's progress at least this often.
-        let sample = Duration.milliseconds(250)
-        while let watch = watches[id] {
-            var due = min(watch.progressAt + watch.stall, watch.armedAt + Self.progressCeiling)
-            if watch.writing { due = min(due, .now + min(sample, watch.stall)) }
-            do { try await Task.sleep(until: due, clock: .continuous) } catch { return }
-            guard !Task.isCancelled, var current = watches[id] else { return }
-            let now = ContinuousClock.now
-            if current.writing, let sent = channel.sentBytes, sent != current.sent {
-                current.sent = sent
-                current.progressAt = now
-                watches[id] = current
-            }
-            guard now - current.progressAt >= current.stall || now - current.armedAt >= Self.progressCeiling else {
-                continue
-            }
-            if current.writing, let writer = writers[id] {
-                stalledWrites.insert(id)
-                writer.cancel()
-                return
-            }
-            fail(id: id, error: LinkError(code: Self.replyTimeout, message: "reply timed out"))
-            return
-        }
     }
 
     /// The reply to a ``submit(_:params:)``ed request, which may already have come.
@@ -460,14 +292,12 @@ public actor DaemonClient {
 
     private func discard(_ id: String) {
         deadlines.removeValue(forKey: id)?.cancel()
-        watches[id] = nil
         expected.remove(id)
         early[id] = nil
     }
 
     private func fail(id: String, error: any Error) {
         deadlines.removeValue(forKey: id)?.cancel()
-        watches[id] = nil
         if let waiter = pending.removeValue(forKey: id) {
             waiter.resume(throwing: error)
         } else if expected.remove(id) != nil {
@@ -505,27 +335,12 @@ public actor DaemonClient {
             return
         }
         deadlines.removeValue(forKey: id)?.cancel()
-        progress(answered: id)
         if let continuation = pending.removeValue(forKey: id) {
             continuation.resume(returning: received)
         } else if expected.remove(id) != nil {
             early[id] = .success(received)
         } else if !(id.hasPrefix("m") || id.hasPrefix("r")) || Int(id.dropFirst()) == nil {
             await yieldEvent(received)
-        }
-    }
-
-    /// A reply to `id` is progress for every request written after it.
-    private func progress(answered id: String) {
-        guard !watches.isEmpty else { return }
-        let now = ContinuousClock.now
-        if let watch = watches.removeValue(forKey: id), now - watch.armedAt >= watch.stall {
-            outlivedFixedDeadline += 1
-        }
-        guard id.hasPrefix("m"), let number = Int(id.dropFirst()) else { return }
-        for (other, var watch) in watches where (watch.number ?? 0) > number {
-            watch.progressAt = now
-            watches[other] = watch
         }
     }
 
@@ -540,7 +355,6 @@ public actor DaemonClient {
         pending.removeAll()
         for task in deadlines.values { task.cancel() }
         deadlines.removeAll()
-        watches.removeAll()
         expected.removeAll()
         orderedContinuation.finish()
         await eventBuffer.finish()

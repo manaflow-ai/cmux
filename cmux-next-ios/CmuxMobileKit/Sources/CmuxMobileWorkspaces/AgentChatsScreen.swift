@@ -41,8 +41,6 @@ public final class AgentChatsModel {
     public private(set) var reconnecting = false
     /// The rows shown are the last ones read: the Mac stayed unreachable past the bound.
     public private(set) var stale = false
-    /// The rows shown came from the Mac's reply in this list's life, not from what the phone kept.
-    public private(set) var listedByMac = false
     @ObservationIgnored private var interruptedSince: ContinuousClock.Instant?
     @ObservationIgnored private var retryAttempt = 0
     @ObservationIgnored private var retryTask: Task<Void, Never>?
@@ -139,7 +137,6 @@ public final class AgentChatsModel {
             positionsValid = false
             moreFailure = nil
             phase = .loaded
-            listedByMac = true
             reconnecting = false
             stale = false
             interruptedSince = nil
@@ -447,11 +444,9 @@ struct AgentChatsScreen: View {
     private var content: some View {
         switch model.phase {
         case .loading:
-            // placeholder-ok: no cached chat page exists for this Mac yet.
             CmuxSpinner(label: Text(model.reconnecting ? "Connecting to your Mac…" : "Loading chats…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("agentChats.loading")
-                .placeholderBound("agentChats.loading", .milliseconds(2000))
         case .failed(let message):
             ContentUnavailableView {
                 Label("Couldn't load chats", systemImage: "exclamationmark.triangle")
@@ -485,13 +480,13 @@ struct AgentChatsList: View {
     let openHere: (AgentChatListing) async -> String?
     let openNew: (AgentChatListing) async -> String?
 
-    /// The chats, with the link's status row above them while the Mac is reached again.
+    /// The chats, with a status row above them while the kept rows refresh or the Mac is reached again.
     var body: some View {
         VStack(spacing: 0) {
             // The kept rows show while the Mac's newest page loads (a pull to refresh has its own),
-            // with an Updating row above them, or the link's row while the Mac is reached again: the
-            // row takes its room from the list's top edge, and the rows being read stay where they
-            // are on screen (the list keeps them through a change of its frame).
+            // with "Updating…" (or Reconnecting) in a row above them: the row takes its room from the
+            // list's top edge, and the rows being read stay where they are on screen (the list keeps
+            // them through a change of its frame).
             if model.refreshing || model.reconnecting {
                 ListStatusRow(model.stale ? .stale : model.reconnecting ? .reconnecting : .updating)
                     .padding(.vertical, 10)
@@ -526,8 +521,6 @@ struct AgentChatsList: View {
         .pagedRefresh { await model.load(pulled: true) }
         .pagedIdentifier("agentChats.list")
         .newChatsPill(!rows.isEmpty)
-        // R1/R2: rows kept on this phone, until the Mac's first page lists them.
-        .firstContentMark("chats_list", hasContent: !rows.isEmpty, cached: !model.listedByMac)
         // CHATS-LIVE: the rows take what the Mac tells this phone while the list is open.
         .background { AgentChatsLiveFollower(model: model) }
     }
