@@ -380,7 +380,7 @@ public final class PagedListCollectionView: UICollectionView {
     /// Back in a window (a screen pushed over the list was popped): before the first frame it draws.
     var onWindow: (() -> Void)?
 
-    override func didMoveToWindow() {
+    public override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil { onWindow?() }
     }
@@ -687,6 +687,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var ownFollows = true
     /// A host's own answer (``PagedListEngineList/follows``): it follows the newest row.
     var hostFollowing: (() -> Bool)?
+    /// The host is told when ``newest`` changed outside an update (``PagedListEngineList/newestChanged``).
+    var onHostNewestChange: (() -> Void)?
     /// The host's answer as the list last saw it (a change is handled once, ``syncHostFollows()``).
     private var sawHostFollow = true
     private var loaded = false
@@ -1258,6 +1260,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             let redraw = changedIDs.isEmpty ? PagedListRedraw<Item.ID>.inPlace : engine.redraw(changedIDs)
             reconfigure = redraw.reconfigure.map { CellID.row($0) }.filter { present.contains($0) && next[rowKey($0)] != nil }
             reload = redraw.reload.map { CellID.row($0) }.filter { present.contains($0) && next[rowKey($0)] != nil }
+            // A row named in both is reloaded (a new cell): the snapshot raises on one in both lists.
+            if !reload.isEmpty {
+                let reloaded = Set(reload)
+                reconfigure.removeAll { reloaded.contains($0) }
+            }
         }
         if edgeChanged, present.contains(.edge), newShowsEdge { reconfigure.append(.edge) }
         if newerEdgeChanged, present.contains(.newerEdge), newShowsNewerEdge { reconfigure.append(.newerEdge) }
@@ -1621,6 +1628,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// The newest-rows indicator's jump: a windowed model brings its newest rows back first.
     private func jumpToNewest() {
+        // A host owns its newest end (``PagedListEngineList``): it jumps there itself and says so
+        // (``hostMovedReader()``); the list never moves the offset behind its back.
+        guard !hostFollows else { return }
         interruptSeek()
         showNewest?()
         followsNewest = true
@@ -2185,8 +2195,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard follows != sawHostFollow else { return }
         sawHostFollow = follows
         if follows {
+            let cleared = newest.arrived != 0
             newest.arrived = 0
             kept = nil
+            // Read after the host's own scroll handling (where it decided it follows again): it hears
+            // the cleared count here, not at the next step that may never come.
+            if cleared { onHostNewestChange?() }
         } else if !collectionView.isTracking, !collectionView.isDecelerating {
             takePlace()
         }
