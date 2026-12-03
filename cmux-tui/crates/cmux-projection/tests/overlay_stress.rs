@@ -300,6 +300,22 @@ impl<'a> Worker<'a> {
         }
         self.lat.push(started.elapsed().as_micros() as u64);
         self.ops += 1;
+        if self.ops.is_multiple_of(500) {
+            self.sweep();
+        }
+    }
+
+    /// Frees the model bytes of inodes no name and no handle reaches, so the model itself does
+    /// not grow with the run and the RSS rows are the overlay's.
+    fn sweep(&mut self) {
+        let mut live = BTreeSet::new();
+        live.extend(self.model.names.iter().flat_map(|names| names.values().copied()));
+        live.extend(self.model.handles.iter().map(|handle| handle.2));
+        for (id, bytes) in self.model.data.iter_mut().enumerate() {
+            if !live.contains(&id) && !bytes.is_empty() {
+                *bytes = Vec::new();
+            }
+        }
     }
 
     fn create(&mut self) {

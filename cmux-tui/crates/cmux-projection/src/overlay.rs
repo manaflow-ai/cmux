@@ -2370,6 +2370,14 @@ impl Overlay {
             // freed inode number to the next new file at once, and a thread numbering that file
             // between the two would take the deleted file's number.
             let mut inner = self.lock();
+            // What is there now, not what the caller saw: another thread may have replaced it.
+            let (ino, stat) = match self.upper.stat(path) {
+                Ok(now) => {
+                    let found = inner.by_upper.get(&(now.dev, now.ino)).copied();
+                    (found.unwrap_or(ino), now)
+                }
+                Err(_) => (ino, *stat),
+            };
             if dir {
                 self.in_folder(parent, || self.upper.rmdir(path))?;
             } else {
@@ -2495,28 +2503,45 @@ impl Overlay {
         let moved = self.ino_of(&from, &moved_node);
         self.upper_folder(&to_parent)?;
         let from_parent = Self::parent_of(&from).to_owned();
-        // The numbers lock spans the rename and the forgetting of what it replaced (see `remove`).
+        // The numbers lock spans the rename, the forgetting of what it replaced and the moving
+        // of the names (see `remove`). What the rename moves and replaces is read again under
+        // the lock: another thread may have changed either name since the checks above.
         let mut inner = self.lock();
+        let moved = self
+            .upper
+            .stat(&from)
+            .ok()
+            .and_then(|stat| inner.by_upper.get(&(stat.dev, stat.ino)).copied())
+            .unwrap_or(moved);
+        let replaced_now = match self.upper.stat(&to) {
+            Ok(stat) => {
+                let key = (stat.dev, stat.ino);
+                let ino =
+                    inner.by_upper.get(&key).copied().or_else(|| inner.inos.get(&to).copied());
+                ino.map(|ino| (ino, Some(key), stat.is_dir() || stat.nlink <= 1))
+            }
+            Err(_) => replaced.as_ref().map(|(ino, _)| (*ino, None, true)),
+        };
         self.in_folder(&from_parent, || {
             self.in_folder(&to_parent, || self.upper.rename(&from, &to, 0))
         })?;
-        if let Some((ino, target)) = replaced {
-            let (key, last) = match &target {
-                Node::Upper(stat) => (Some((stat.dev, stat.ino)), stat.is_dir() || stat.nlink <= 1),
-                Node::Lower(_) => (None, true),
-            };
+        if let Some((ino, key, last)) = replaced_now {
             self.forget_in(&mut inner, &to, ino, key, last);
         }
+        self.move_names_in(&mut inner, &from, &to, moved);
         drop(inner);
         self.hide_lower(&from)?;
         self.unhide(&to)?;
-        self.move_names(&from, &to, moved);
         Ok(())
     }
 
     /// Keeps numbers of the moved path's tree.
     fn move_names(&self, from: &str, to: &str, moved: u64) {
         let mut inner = self.lock();
+        self.move_names_in(&mut inner, from, to, moved);
+    }
+
+    fn move_names_in(&self, inner: &mut Inner, from: &str, to: &str, moved: u64) {
         let prefix = format!("{from}/");
         let below = names_below(&inner.inos, &prefix);
         inner.inos.remove(from);
