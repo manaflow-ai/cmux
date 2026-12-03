@@ -534,6 +534,11 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         return indicator.isShown ? "Reattaching…" : nil
     }
 
+    /// A read (no host is created): the open page's own background, else its Mac's theme.
+    func pageBackground(for tab: WorkspaceTab, in workspace: Workspace) -> Color? {
+        Color(uiColor: hosts[tab.id]?.model.pageBackground ?? TerminalModel.pageBackground(macID: workspace.macID))
+    }
+
     func focusInput(for tab: WorkspaceTab, in workspace: Workspace) {
         host(for: tab, in: workspace).model.focusComposer()
     }
@@ -906,9 +911,10 @@ struct TerminalTabSlotPage: View {
 struct TerminalTabSlotCard: View {
     let slot: TerminalTabSlot
     let insets: EdgeInsets
+    @Environment(\.workspaceTabCardInsets) private var pageInsets
 
     var body: some View {
-        TerminalTabCard(model: slot.host.model, insets: insets)
+        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets)
             .id(ObjectIdentifier(slot.host))
     }
 }
