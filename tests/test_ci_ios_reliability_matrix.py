@@ -438,13 +438,15 @@ class MatrixReportTest(unittest.TestCase):
         # went red every night. A `--test NAME` in the workflow either names a file that exists or
         # holds itself on that file's absence (and so gates again once a replay brings it back).
         root = matrix.CELLS.parents[2]
-        workflow = (root / ".github/workflows/ios-reliability-matrix.yml").read_text()
         crates = root / "cmux-next-ios/rust/crates"
-        for crate, target in re.findall(r"-p (\S+) --test (\w+)", workflow):
-            rel = f"crates/{crate}/tests/{target}.rs"
-            if (crates / crate / "tests" / f"{target}.rs").is_file():
-                continue
-            self.assertIn(f"[ ! -f {rel} ]", workflow, f"{rel} is missing and its step does not hold on that")
+        # The nightly workflow and the PR pipeline's ios-matrix-protocol step run the same targets.
+        for source in (".github/workflows/ios-reliability-matrix.yml", "ci/steps.toml"):
+            text = (root / source).read_text()
+            for crate, target in re.findall(r"-p (cmux-mobile-\S+) --test (\w+)", text):
+                rel = f"crates/{crate}/tests/{target}.rs"
+                if (crates / crate / "tests" / f"{target}.rs").is_file():
+                    continue
+                self.assertIn(f"[ ! -f {rel} ]", text, f"{source}: {rel} is missing and its step does not hold on that")
 
 
 if __name__ == "__main__":
