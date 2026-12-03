@@ -20,13 +20,6 @@ cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_unwant
 cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_visible
 cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_want
 cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_abi_version
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_cancel
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_done
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_event
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_frame
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_free
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_new
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_string_free
 cmux-tui/crates/cmux-action-catalog/include/cmux_action_catalog.h	cmux_action_catalog_abi_version
 cmux-tui/crates/cmux-agent-pane-policy/include/cmux_agent_pane_policy.h	cmux_agent_pane_policy_abi_version
 cmux-tui/crates/cmux-agent-pane-policy/include/cmux_agent_pane_policy.h	cmux_agent_pane_policy_check

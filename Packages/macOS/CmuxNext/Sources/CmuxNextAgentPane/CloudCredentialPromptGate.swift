@@ -78,33 +78,3 @@ public actor CloudCredentialPromptGate {
         deadline.cancel()
     }
 }
-
-/// Capabilities advertised by ``RemoteAcpmuxWire`` in `initialize`, either already known from the
-/// live daemon's `Identify` or probed concurrently from the remote client on first connect.
-nonisolated struct RemoteWireCapabilities: Sendable {
-    let login: Bool
-    let side: Bool
-    let fork: Bool
-    let known: Bool
-
-    static func resolve(known: RemoteWireCapabilities, machineSignIn: Bool,
-                        ownerCloud: (@Sendable () async -> Bool)?,
-                        client: (any AgentSessionRemoteClient)?) async -> (owned: Bool, login: Bool, side: Bool, fork: Bool) {
-        async let owned = probeOwner(ownerCloud)
-        if !known.known, let client {
-            async let login = probeLogin(client, allowed: machineSignIn)
-            async let side = client.servesSide()
-            async let fork = client.servesFork()
-            return await (owned, login, side, fork)
-        }
-        return (await owned, known.login && machineSignIn, known.side, known.fork)
-    }
-
-    private static func probeOwner(_ ownerCloud: (@Sendable () async -> Bool)?) async -> Bool {
-        await ownerCloud?() ?? false
-    }
-
-    private static func probeLogin(_ client: any AgentSessionRemoteClient, allowed: Bool) async -> Bool {
-        allowed ? await client.servesLogin() : false
-    }
-}

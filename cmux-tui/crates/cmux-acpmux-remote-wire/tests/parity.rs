@@ -322,3 +322,46 @@ fn a_claude_finish_tells_the_app() {
     let fx = w.done(task, Ok(r#"{"agent":"claude","signedIn":true}"#.into()));
     assert_eq!(fx[0], Effect::ClaudeSignedIn);
 }
+
+#[test]
+fn known_capabilities_answer_initialize_without_a_probe() {
+    let mut w = Wire::new(Config {
+        session: Some("s1".into()),
+        known_capabilities: true,
+        serves_login: true,
+        serves_side: true,
+        serves_fork: true,
+        ..Config::default()
+    });
+    let step = w.frame(r#"{"id":1,"method":"initialize","params":{}}"#);
+    assert!(!step.effects.iter().any(|e| matches!(e, Effect::Probe { .. })));
+    let answer = frames(&step.effects);
+    let acpmux = &answer[0]["result"]["_meta"]["acpmux"];
+    assert_eq!(acpmux["operations"], json!(["acp.session.fork"]));
+    assert_eq!(acpmux["features"], json!(["agent_login", "btw_inline", "side_chat"]));
+}
+
+#[test]
+fn known_capabilities_keep_a_cloud_machine_off_its_sign_in() {
+    let mut w = Wire::new(Config {
+        session: Some("s1".into()),
+        known_capabilities: true,
+        serves_login: true,
+        machine_sign_in: false,
+        ..Config::default()
+    });
+    let step = w.frame(r#"{"id":1,"method":"initialize","params":{}}"#);
+    let answer = frames(&step.effects);
+    assert_eq!(answer[0]["result"]["_meta"]["acpmux"]["features"], json!(["btw_inline"]));
+}
+
+#[test]
+fn unknown_capabilities_are_probed_from_the_client() {
+    let mut w = attached(false);
+    let step = w.frame(r#"{"id":1,"method":"initialize","params":{}}"#);
+    let probe = step.effects.iter().find_map(|e| match e {
+        Effect::Probe { login, side, fork, .. } => Some((*login, *side, *fork)),
+        _ => None,
+    });
+    assert_eq!(probe, Some((true, true, true)));
+}
