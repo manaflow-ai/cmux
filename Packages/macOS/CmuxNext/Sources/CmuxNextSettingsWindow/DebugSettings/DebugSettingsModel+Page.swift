@@ -64,17 +64,20 @@ extension DebugSettingsModel {
         _ = SettingsTheme.shared.tokens
     }
 
-    /// One row: the descriptor, the control of its kind, the value and the default.
+    /// One row: the descriptor, the control of its kind, the value and the default, and for a key
+    /// the app reads only at launch `relaunch_text` ("Needs a relaunch", the Swift row's note).
     func pageRow(_ descriptor: TunableDescriptor, overrides: [String: TunableValue], tokens: ThemeTokens) -> JSONValue {
         let defaultValue = descriptor.defaultValue
         let value = overrides[descriptor.key] ?? defaultValue
-        return [
+        var row: [String: JSONValue] = [
             "key": .string(descriptor.key), "section": .string(descriptor.section.id), "label": .string(descriptor.label),
             "help": .string(descriptor.help), "control": Self.control(descriptor.kind, tokens: tokens),
             "value": Self.json(value), "default": Self.json(defaultValue), "changed": .bool(value != defaultValue),
             "value_text": .string(DebugSettingsStrings.display(value, kind: descriptor.kind)),
             "default_text": .string(DebugSettingsStrings.defaultIs(DebugSettingsStrings.display(defaultValue, kind: descriptor.kind))),
         ]
+        if descriptor.readCadence == .launch { row["relaunch_text"] = .string(DebugSettingsStrings.needsRelaunch) }
+        return .object(row)
     }
 
     /// Sets search and selection from the page (`view.set {query?, selection?}`). A selection

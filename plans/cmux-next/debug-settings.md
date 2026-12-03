@@ -112,8 +112,9 @@ at runtime, from the app and from the CLI, without relaunching where possible.
 - Reads: `current` is the override, else the default, read where the call site
   decides, so a change applies at the next read; in a tracked scope (a view, an
   `ObservationStream`) the change is pushed. A switch read once while the app
-  starts declares `readCadence: .launch` and reads `settledCurrent`; the window
-  says "Needs relaunch" and the CLI says so too (`applies: false`). A React
+  starts declares `readCadence: .launch` and reads `settledCurrent`; Debug
+  Settings says "Needs a relaunch" on its row (the window, and the page through
+  the row's `relaunch_text`) and the CLI says so too (`applies: false`). A React
   page has no direct read yet: its Swift host pushes the variant, as
   `AgentPaneTunables` does for agent pages. The daemon cannot read switches
   (the store is client-side only, above).
