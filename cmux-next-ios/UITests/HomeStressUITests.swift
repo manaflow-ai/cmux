@@ -50,7 +50,7 @@ final class HomeStressUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_LIST_LIVE_ROWS"] = "3"
         app.launchEnvironment["CMUX_MOBILE_LIST_PASSES"] = "0"
         app.launchEnvironment["CMUX_MOBILE_LIST_HUD"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"]
         app.launch()
         let choose = app.scrollViews["setup.teams.choose"]
         if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
