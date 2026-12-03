@@ -732,14 +732,16 @@ public final class FeedStore {
         readIDs = marks?.load() ?? []
     }
 
-    /// Sign-out: the Feed's items leave memory (the account's archive is
-    /// deleted by the caller); nothing is saved for it any more.
+    /// Sign-out: the Feed's items and its Macs' open tabs leave memory (the
+    /// account's archive is deleted by the caller); nothing is saved for it any more.
     public func clearForSignOut() {
         onItemsChange = nil
         actions = nil
         // Signed out: the emptied Feed shows at once, and no frame's pass is left for it.
         derivedScheduler = nil
         derivedScheduled = false
+        // Its Macs' open tabs too: the next account's rows show until its own Macs are heard from.
+        openTabs = [:]
         replaceAll([])
         useSpill(nil)
         evictedDoneIDs = []
