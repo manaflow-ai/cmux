@@ -13,6 +13,9 @@ python3 -c 'import tomllib' 2>/dev/null || { echo "SKIP: python3 has no tomllib"
 mkdir -p "$TMP/bin"
 cat >"$TMP/bin/cargo" <<STUB
 #!/bin/bash
+# rust-workspaces.py's probes, unrecorded: no nextest here (so the tests are plain cargo test), metadata says nothing.
+[[ "\$1 \$2" != "nextest --version" ]] || exit 1
+[[ "\$1" != metadata ]] || exit 0
 echo "cargo \$(basename "\$PWD") \${CARGO_TARGET_DIR:-unset} \$*" >> "$TMP/calls"
 [[ "\${CARGO_RED:-}" != "\$1" ]]
 STUB
@@ -87,7 +90,7 @@ calls() { cat "$TMP/calls" 2>/dev/null || true; }
 
 ARGS=(sdk-rust)
 out=$(run) && fail "ran outside a fleet step"
-grep -q 'cmux-ci run --class light --script scripts/ci/feat-parity-check.sh' <<<"$out" || fail "refusal does not name the fleet command: $out"
+grep -q 'cmux-ci run --class light --script scripts/ci/feat-parity-check.sh' < <(printf '%s\n' "$out") || fail "refusal does not name the fleet command: $out"
 [[ -z "$(calls)" ]] || fail "ran tools outside a fleet step: $(calls)"
 
 # rust-workspace ROOT: the root's toolchain, then rust-workspaces.py run (clippy, then cargo test).
@@ -102,7 +105,7 @@ out=$(run CMUX_CI_STEP_KEY=k) || fail "rust-workspace refused: $out"
 grep -q '^rustup work \[1.95.0\] toolchain install 1.95.0 --profile minimal --component clippy --component rustfmt$' "$TMP/calls" || fail "an unpinned root did not get cmux-tui's toolchain: $(calls)"
 grep -q '^cargo ws .*/.build/rust-workspace-target/crates__ws clippy --workspace --all-targets -- -D warnings$' "$TMP/calls" || fail "clippy: $(calls)"
 grep -q '^cargo ws .*/.build/rust-workspace-target/crates__ws test --workspace$' "$TMP/calls" || fail "test: $(calls)"
-grep -q 'feat-parity-check: green' <<<"$out" || fail "no green summary: $out"
+grep -q 'feat-parity-check: green' < <(printf '%s\n' "$out") || fail "no green summary: $out"
 rm -f "$TMP/calls"
 # The cargo on a fleet Mac's PATH is not always the rustup proxy: then `cargo clippy` finds no
 # cargo-clippy (2026-10-29, step dbb2c454 on cmux8s: "error: no such command: `clippy`"). The
@@ -110,6 +113,8 @@ rm -f "$TMP/calls"
 mkdir -p "$TMP/toolchain"
 cat >"$TMP/toolchain/cargo" <<STUB
 #!/bin/bash
+[[ "\$1 \$2" != "nextest --version" ]] || exit 1
+[[ "\$1" != metadata ]] || exit 0
 echo "toolchain-cargo \$(basename "\$PWD") \$*" >> "$TMP/calls"
 STUB
 chmod +x "$TMP/toolchain/cargo"
@@ -152,7 +157,7 @@ rm -f "$TMP/calls"
 ARGS=(sdk-rust)
 out=$(run CMUX_CI_STEP_KEY=k CARGO_RED=fmt) && fail "a red fmt passed"
 [[ "$(grep -c '^cargo' "$TMP/calls")" == 9 ]] || fail "a red fmt stopped the other steps: $(calls)"
-grep -q 'feat-parity-check: RED' <<<"$out" || fail "no red summary: $out"
+grep -q 'feat-parity-check: RED' < <(printf '%s\n' "$out") || fail "no red summary: $out"
 rm -f "$TMP/calls"
 
 # sdk-msrv: Rust 1.88 for the public SDK crates and examples.
@@ -180,10 +185,10 @@ for t in chromium-host-dispatch remote-shim-abi; do
 done
 out=$(run CMUX_CI_STEP_KEY=k) || fail "cef-shim-cpp with the host tests is red: $out"
 [[ "$(calls)" == $'cpp a\ncpp b\nhost chromium-host-dispatch\nhost remote-shim-abi' ]] || fail "cef-shim-cpp did not run the host tests: $(calls)"
-grep -q '^chromium-host-dispatch.test *pass' <<<"$out" || fail "no summary row for the host dispatcher test: $out"
+grep -q '^chromium-host-dispatch.test *pass' < <(printf '%s\n' "$out") || fail "no summary row for the host dispatcher test: $out"
 rm -f "$TMP/calls"
 out=$(run CMUX_CI_STEP_KEY=k HOST_RED=chromium-host-dispatch) && fail "a red host test passed"
-grep -q '^chromium-host-dispatch.test *FAIL (exit 1)' <<<"$out" || fail "the summary does not name the red host test: $out"
+grep -q '^chromium-host-dispatch.test *FAIL (exit 1)' < <(printf '%s\n' "$out") || fail "the summary does not name the red host test: $out"
 [[ "$(calls)" == $'cpp a\ncpp b\nhost chromium-host-dispatch\nhost remote-shim-abi' ]] || fail "a red host test stopped the others: $(calls)"
 rm -rf "$W/scripts/cmux-next/tests"
 rm -f "$TMP/calls"
@@ -229,11 +234,11 @@ chmod +x "$W/scripts/cmux-next/generate-third-party-notices.sh"
 ARGS=(notices)
 out=$(run CMUX_CI_STEP_KEY=k) || fail "notices refused: $out"
 [[ "$(calls)" == "$(printf '%s\n' 'rustup cmux-tui component add clippy rustfmt' 'rustup cmux-tui which cargo' 'notices work allow=1 cache=.build/notices/cache --tui-source tree --cargo-trees .build/notices/cargo-trees --write-cargo-trees')" ]] || fail "notices: $(calls)"
-grep -q 'feat-parity-check: green' <<<"$out" || fail "no green summary for notices: $out"
+grep -q 'feat-parity-check: green' < <(printf '%s\n' "$out") || fail "no green summary for notices: $out"
 rm -f "$TMP/calls"
 out=$(run CMUX_CI_STEP_KEY=k NOTICES_RED=1) && fail "a red notices generation passed"
-grep -q '^notices from the tree *FAIL (exit 1)' <<<"$out" || fail "the summary does not name the red notices step: $out"
-grep -q 'error: no license mapping for crate red-crate' <<<"$out" || fail "the generator's error is not in the step log: $out"
+grep -q '^notices from the tree *FAIL (exit 1)' < <(printf '%s\n' "$out") || fail "the summary does not name the red notices step: $out"
+grep -q 'error: no license mapping for crate red-crate' < <(printf '%s\n' "$out") || fail "the generator's error is not in the step log: $out"
 rm -f "$TMP/calls"
 ARGS=(notices extra)
 run CMUX_CI_STEP_KEY=k >/dev/null && fail "notices accepted an argument"
@@ -258,6 +263,80 @@ status=0; out=$(run CMUX_CI_STEP_KEY=k 2>&1) || status=$?
 printf '{"devEngines": {"packageManager": {"name": "bun", "version": "1.4.4"}}}\n' >"$W/webviews/package.json"
 ARGS=(web extra)
 run CMUX_CI_STEP_KEY=k >/dev/null && fail "web accepted an argument"
+# A BASE neither origin nor github.com serves is no verdict (exit 3, the pool poster's setup fault), never
+# exit 1, which the poster reads as the change's red. github.com is pointed at a path that does not exist.
+for mode in clippy-changed react-doctor; do
+  ARGS=("$mode" 0123456789abcdef0123456789abcdef01234567)
+  : >"$TMP/calls"
+  status=0; out=$(run CMUX_CI_STEP_KEY=k GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$TMP/no-such-repo/.insteadOf" GIT_CONFIG_VALUE_0=https://github.com/) || status=$?
+  [[ "$status" == 3 ]] || fail "$mode with an unfetchable BASE must exit 3 (no verdict), got $status: $out"
+  grep -q 'base: cannot fetch' < <(printf '%s\n' "$out") || fail "$mode did not say BASE is missing: $out"
+  [[ ! -s "$TMP/calls" ]] || fail "$mode ran tools with no BASE: $(calls)"
+done
+# BASE is the base tip; the comparison point is where HEAD meets it, even in a pool worker's depth-1 checkout of HEAD.
+# cmux#53262 (2026-11-24): merge-base found nothing at depth 1, BASE itself stood in, and the panic ratchet charged
+# the branch for a file the base rewrote 20 commits after the branch was cut.
+O="$TMP/origin"
+git_fixture_init "$O" && git -C "$O" config uploadpack.allowAnySHA1InWant true
+oc() { git -C "$O" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "$1"; }
+oc root; for i in 1 2 3; do oc "trunk $i"; done
+fork=$(git -C "$O" rev-parse HEAD)
+git -C "$O" checkout -q -b side; for i in 1 2 3; do oc "side $i"; done
+head=$(git -C "$O" rev-parse HEAD)
+git -C "$O" checkout -q -; for i in $(seq 1 20); do oc "base $i"; done
+tip=$(git -C "$O" rev-parse HEAD)
+P="$TMP/pool"
+git_fixture_init "$P" && git -C "$P" remote add origin "file://$O"
+git -C "$P" fetch --no-recurse-submodules -q --no-tags --depth=1 origin "$head" && git -C "$P" checkout -q --detach FETCH_HEAD
+ARGS=(react-doctor "$tip")
+out=$( (cd "$P" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k /bin/bash "$SCRIPT" "${ARGS[@]}") 2>&1) || true
+grep -q "^base: $fork$" < <(printf '%s\n' "$out") || fail "a depth-1 HEAD must be compared with its merge base $fork, not the tip $tip: $out"
+# clippy-changed: a red clippy step (a compile or manifest red; lints never fail it) already makes the check red,
+# so the panic ratchet, which would lint HEAD and the base again, does not run; a green clippy step runs it.
+C="$TMP/clippy"
+mkdir -p "$C/.github/scripts" "$C/ghostty-next" "$C/cmux-tui/crates/cmux-tailnet" "$C/scripts/ci"
+cat >"$C/.github/scripts/cmux-tui-clippy-changed.py" <<PY
+import os, sys
+open("$TMP/calls", "a").write("clippy-changed incremental=" + os.environ.get("CARGO_INCREMENTAL", "unset") + " "
+                              + " ".join(a for a in sys.argv[1:] if a.startswith("--")) + "\\n")
+sys.exit(int(os.environ.get("CLIPPY_RED", "0")) if "--panic-ratchet" not in sys.argv else 0)
+PY
+printf 'import sys\nsys.exit(0)\n' >"$C/.github/scripts/test_cmux_tui_clippy_changed.py"
+: >"$C/.github/scripts/cmux-tui-fmt-changed.py"
+printf 'import sys\nsys.exit(1)\n' >"$C/scripts/ci/cargo_test_verdict.py"
+printf '#!/bin/bash\necho "clippy-base-seed $*" >> "%s/calls"\n' "$TMP" >"$C/scripts/ci/clippy-base-seed.sh"
+: >"$C/ghostty-next/build.zig"
+echo 1.24.0 >"$C/cmux-tui/crates/cmux-tailnet/go-version"
+git_fixture_init "$C" && git -C "$C" add -A && git -C "$C" -c user.email=t@t -c user.name=t commit -qm base
+cbase=$(git -C "$C" rev-parse HEAD)
+printf '#!/bin/bash\necho "go version go1.24.0 linux/amd64"\n' >"$TMP/bin/go"
+printf '#!/bin/bash\n' >"$TMP/bin/zig"
+chmod +x "$TMP/bin/go" "$TMP/bin/zig"
+ARGS=(clippy-changed "$cbase")
+crun() { (cd "$C" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k "$@" /bin/bash "$SCRIPT" "${ARGS[@]}") 2>&1; }
+# A head that reaches no input of the check (here: a README) passes before any setup or lint.
+echo docs >"$C/README.md"
+git -C "$C" add README.md && git -C "$C" -c user.email=t@t -c user.name=t commit -qm "docs only"
+: >"$TMP/calls"
+out=$(crun CLIPPY_RED=1) || fail "clippy-changed with no input changed must pass: $out"
+[[ ! -s "$TMP/calls" ]] || fail "clippy-changed linted a change that reaches none of its inputs: $(calls)"
+grep -q '^clippy-changed inputs *pass (none changed)' < <(printf '%s\n' "$out") || fail "the summary does not say no input changed: $out"
+echo '// changed' >"$C/cmux-tui/crates/cmux-tailnet/lib.rs"
+git -C "$C" add -A && git -C "$C" -c user.email=t@t -c user.name=t commit -qm head
+: >"$TMP/calls"
+status=0; out=$(crun CLIPPY_RED=1) || status=$?
+[[ "$status" == 1 ]] || fail "clippy-changed with a red clippy step must exit 1, got $status: $out"
+[[ "$(grep -c '^clippy-changed' "$TMP/calls")" == 1 ]] && ! grep -q -- '--panic-ratchet' "$TMP/calls" || fail "the ratchet ran after a red clippy step: $(calls)"
+grep -q '^Rust panic ratchet on changed cmux-tui packages *skip (clippy red)' < <(printf '%s\n' "$out") || fail "the summary does not say the ratchet was skipped: $out"
+: >"$TMP/calls"
+out=$(crun) || fail "clippy-changed with a green clippy step: $out"
+grep -q -- '--panic-ratchet' "$TMP/calls" || fail "the ratchet did not run after a green clippy step: $(calls)"
+grep -q '^Rust panic ratchet on changed cmux-tui packages *pass' < <(printf '%s\n' "$out") || fail "no ratchet row: $out"
+# A cold target is seeded from the base's build before clippy runs.
+[[ "$(grep -n -m1 -e '^clippy-base-seed restore' -e '^clippy-changed' "$TMP/calls" | cut -d: -f2 | cut -c1-17)" == 'clippy-base-seed ' ]] || fail "clippy-base-seed must run before clippy: $(calls)"
+# Not incremental: sccache cannot cache an incremental unit, so each workspace crate would be checked from nothing.
+[[ "$(grep -c '^clippy-changed incremental=0 ' "$TMP/calls")" == 2 ]] || fail "clippy and the ratchet must run with CARGO_INCREMENTAL=0: $(calls)"
+rm -f "$TMP/bin/go" "$TMP/bin/zig" "$TMP/calls"
 ARGS=(deploy)
 run CMUX_CI_STEP_KEY=k >/dev/null && fail "accepted an unknown mode"
 [[ -z "$(calls)" ]] || fail "tools ran for a refused request: $(calls)"

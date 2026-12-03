@@ -128,3 +128,29 @@ fn a_taken_name_counts_on_from_two() {
 fn titles_compare_trimmed_and_case_insensitively() {
     assert_eq!(pick(&[" cloud machine "]), "Cloud Machine 2");
 }
+
+#[test]
+fn a_persons_resume_dials_on_the_first_started_record_not_on_the_starts_answer() {
+    let mut waking = machine(Status::Paused);
+    waking.pending_change = Some(Status::Starting);
+    // The platform still reads it paused: a dial would be refused, so it keeps waiting.
+    assert_eq!(resume_dial(&waking, true), ResumeDial { dial: false, waiting: true });
+    // The first record that reads it started dials, the start's answer still out (cmux#66354).
+    let mut started = machine(Status::Starting);
+    started.pending_change = Some(Status::Starting);
+    assert_eq!(resume_dial(&started, true), ResumeDial { dial: true, waiting: false });
+    assert_eq!(
+        resume_dial(&machine(Status::Running), true),
+        ResumeDial { dial: true, waiting: false }
+    );
+    // A start that rolled back (paused, no change shown) stops waiting without a dial.
+    assert_eq!(
+        resume_dial(&machine(Status::Paused), true),
+        ResumeDial { dial: false, waiting: false }
+    );
+    // Nothing waits: nothing dials.
+    assert_eq!(
+        resume_dial(&machine(Status::Running), false),
+        ResumeDial { dial: false, waiting: false }
+    );
+}

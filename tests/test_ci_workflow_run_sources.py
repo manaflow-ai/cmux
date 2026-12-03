@@ -4,9 +4,7 @@
 `on.workflow_run.workflows:` matches the triggering workflow's `name:`. That
 name is presentation text. Renaming a workflow for clarity stops every consumer
 of it from triggering, and nothing turns red: the consumer simply never runs
-again. `merge-group-fail-fast.yml` is the expensive version of that failure --
-it cancels a merge group's CI run at the first failed job, so when it stops
-firing every queue entry behind a doomed one burns full runner time instead.
+again.
 
 The Actions API does carry stable identity. A workflow run object has `path`
 (`.github/workflows/ci.yml`) and `workflow_id` next to the presentation `name`,
@@ -73,16 +71,18 @@ PINNED_JOB_NAMES = (
     ),
 )
 
-# The fail-fast watcher is started by a display name but must not act on one.
-# Display names are not unique, and the run object that arrives here carries
-# the stable path, so it can confirm what woke it before it cancels anything.
-IDENTITY_CHECKED = (
-    ".github/workflows/merge-group-fail-fast.yml",
-)
-
 # `repos/:owner/:repo/actions/workflows/<file>/runs` is the identity-based way
 # to find another workflow's runs. The file still has to exist.
 RUNS_BY_PATH = re.compile(r"actions/workflows/([A-Za-z0-9._-]+\.ya?ml)/runs")
+
+# Workflows whose runs a lookup reads on main (`?branch=main`), where the file
+# lives, while this branch carries no copy. Each entry says why. Only shrinks:
+# an entry whose file is back in .github/workflows, or that no workflow looks
+# up any more, fails until removed.
+ON_MAIN_ONLY = {
+    "seed-derived-data.yml": "main's DerivedData seed; #53395 deleted this branch's copy (it cannot fire off main), "
+    "and cas-replay.yml's B1 reads main's newest seed run (#70986)",
+}
 
 
 def load(path: Path) -> dict:
@@ -168,25 +168,21 @@ def check_pinned_job_names(documents: dict[Path, dict], failures: list[str]) -> 
 
 def check_runs_lookups_by_path(documents: dict[Path, dict], failures: list[str]) -> None:
     known = {path.name for path in documents}
+    looked_up: set[str] = set()
     for path in documents:
         text = path.read_text(encoding="utf-8")
         for filename in sorted(set(RUNS_BY_PATH.findall(text))):
-            if filename not in known:
+            looked_up.add(filename)
+            if filename not in known and filename not in ON_MAIN_ONLY:
                 failures.append(
                     f"{path.relative_to(ROOT).as_posix()}: looks up runs of "
                     f"{filename}, which is not a workflow in .github/workflows"
                 )
-
-
-def check_identity_before_acting(failures: list[str]) -> None:
-    for relative in IDENTITY_CHECKED:
-        watcher = (ROOT / relative).read_text(encoding="utf-8")
-        if "github.event.workflow_run.path" not in watcher or f"${DECLARATION}" not in watcher:
-            failures.append(
-                f"{relative}: must compare github.event.workflow_run.path "
-                f"against {DECLARATION} before it cancels anything, so a workflow "
-                "that merely shares a display name cannot drive it"
-            )
+    for filename in sorted(ON_MAIN_ONLY):
+        if filename in known:
+            failures.append(f"ON_MAIN_ONLY names {filename}, which is a workflow here again: drop the entry")
+        elif filename not in looked_up:
+            failures.append(f"ON_MAIN_ONLY names {filename}, which no workflow looks up: drop the entry")
 
 
 def test_pr_ci_does_not_cancel_independent_jobs() -> None:
@@ -233,7 +229,6 @@ def main() -> int:
     check_workflow_run_sources(documents, failures)
     check_pinned_job_names(documents, failures)
     check_runs_lookups_by_path(documents, failures)
-    check_identity_before_acting(failures)
 
     if failures:
         for failure in failures:

@@ -1,45 +1,39 @@
-// l10n-allow-file: each harness's own mode names and descriptions, shown exactly as that harness's
-// own app shows them (as model names are), never reworded by cmux. The menus' headings and the
-// Recommended badge are pane strings (Localizable.xcstrings).
-// The mode menu lists the harness's OWN modes, with its own labels, descriptions and order (Leo
-// 2026-10-21, against Claude Code's and Codex's menus: "WHY ARE YOU HALLUCINATING THINGS?"). acpmux
-// and the Codex bridge report the mode ids; a family listed here shows them as its own app does. A
-// harness this table does not list shows what it reports, unchanged.
+// l10n-allow-file: harness mode names and descriptions appear exactly as each harness's own app shows them (like model names), never reworded by cmux. Menu headings and the Recommended badge are pane strings (Localizable.xcstrings).
+// The mode menu lists the harness's OWN modes, labels, descriptions and order (Leo 2026-10-21: "WHY ARE YOU HALLUCINATING THINGS?"). acpmux and the Codex bridge report mode ids; unlisted harnesses show what they report.
 
 import type { StringKey } from "./i18n";
 
 export type ModeIconName = "hand" | "terminal-shield" | "shield-alert";
 
 export type HarnessModeRow = {
-  /** The mode id the harness reports over ACP (`availableModes[].id`). */
+  /** Mode id reported over ACP (`availableModes[].id`). */
   id: string;
   name: string;
   description: string;
   /** The harness marks this mode as its recommended one. */
   recommended?: boolean;
-  /** The row's own icon, as the harness's menu draws it; none draws no icon column. */
+  /** The row's icon as the harness's menu draws it; none means no icon column. */
   icon?: ModeIconName;
 };
 
 export type HarnessModeMenu = {
-  /** The menu's heading, a pane string. `undefined` uses the picker's own label ("Mode"). */
+  /** Menu heading, a pane string. `undefined` uses the picker's own "Mode" label. */
   heading?: StringKey;
-  /** Rows show their number keys (1 to 9), as Claude Code's mode menu does. */
+  /** Rows show number keys 1 to 9, as Claude Code's mode menu does. */
   numbered: boolean;
   rows: readonly HarnessModeRow[];
-  /** Reported ids that only acpmux or a bridge adds (not the harness's own): shown only while current. */
+  /** Ids only acpmux or a bridge adds: shown only while current. */
   hidden: readonly string[];
-  /** The mode that skips every approval, the harness's highest permission level (acpmux's
-   *  `FULL_ACCESS_MODES`, hub/start_mode.rs): what acpmux starts a chat in when the person chose none. */
+  /** Mode skipping every approval (acpmux `FULL_ACCESS_MODES`, hub/start_mode.rs): where acpmux starts a chat when none was chosen. */
   highest: string;
-  /** The mode a chat a Cloud machine (any remote start) begins in: acpmux sets no start mode there
-   *  and holds the remote `ask` policy, so the harness starts in its asking mode (acpmux
-   *  `web_modes.rs`: Claude's `ASKING_MODES` first row, the Codex bridge's `BRIDGE_ASKING_MODES`).
-   *  `name` is the harness's own label for a mode its menu does not list (the bridge's `ask`). */
+  /** Mode a Cloud-machine chat starts in when it asks: a start level that asks, or a machine held to the remote `ask` policy (team machine, phone), uses the asking mode (acpmux `web_modes.rs`: Claude's `ASKING_MODES` first row, Codex bridge's `BRIDGE_ASKING_MODES`). The person's own machine uses [`cloudStartMode`].
+   *  `name` labels a mode the menu does not list (the bridge's `ask`). */
   remoteStart: { id: string; name?: string };
+  /** One more mode a Cloud start may be picked into besides the asking and highest ones (Claude Code's Auto). A new Cloud chat with no pick starts in the highest mode (cmux-tui agent_session_start_auto.rs `cloud_default_mode`). */
+  cloudPickable?: string;
 };
 
-/** Claude Code's Mode menu: its five permission modes (`--permission-mode` ids), in its order. */
+/** Claude Code's Mode menu: five permission modes (`--permission-mode` ids), in its order. */
 const CLAUDE: HarnessModeMenu = {
   numbered: true,
   rows: [
@@ -52,12 +46,12 @@ const CLAUDE: HarnessModeMenu = {
   hidden: [],
   highest: "bypassPermissions",
   remoteStart: { id: "default" },
+  // Lawrence 2026-11-20: "we need to support auto mode for cloud mode for claude harness": a pick.
+  // 2026-12-02: "for the cloud chats, give all permissions please": the start stays in Bypass permissions.
+  cloudPickable: "auto",
 };
 
-/** Codex's approval menu. The bridge (cmux-codex-acp `config.rs` `MODES`) runs Codex's default as
- * `agent` (on-request, workspace-write) and full access as `agent-full-access`; Approve for me
- * (Codex's auto-review) shows once the bridge reports it as `auto-review`. The bridge's own `ask` and
- * `read-only` (acpmux's policy modes) are not Codex's menu. */
+/** Codex's approval menu. Bridge (cmux-codex-acp `config.rs` `MODES`) runs Codex's default as `agent`, full access as `agent-full-access`; Approve for me shows once reported as `auto-review`. Bridge `ask` and `read-only` are acpmux policy modes, not Codex's menu. */
 const CODEX: HarnessModeMenu = {
   heading: "picker.codexApprovalHeading",
   numbered: false,
@@ -83,13 +77,11 @@ const CODEX: HarnessModeMenu = {
   ],
   hidden: ["ask", "read-only"],
   highest: "agent-full-access",
-  // cmux-codex-acp `config.rs` `MODES` names it "Ask" ("Asks before every command and every edit").
+  // cmux-codex-acp `config.rs` `MODES` names it "Ask".
   remoteStart: { id: "ask", name: "Ask" },
 };
 
-/** The harness family's own menu (by acpmux's family, else by the harness id: a second Claude
- * account's profile is `claude-…`), when the harness reports at least one of its modes. An adapter
- * that reports other ids (another Codex adapter, an old build) shows what it reports. */
+/** The family's own menu (by acpmux family, else harness id: a second Claude account's profile is `claude-…`), when the harness reports at least one of its modes. Adapters reporting other ids show what they report. */
 export function harnessModeMenu(
   family: string | undefined,
   harness: string | undefined,
@@ -99,18 +91,13 @@ export function harnessModeMenu(
   return menu?.rows.some((row) => reported.includes(row.id)) ? menu : undefined;
 }
 
-/** The family's highest permission level (Claude Code's Bypass permissions, Codex's Full access), the
- * mode to show and start in when nothing chose one (Leo 2026-10-23: "if you don't know what to switch
- * to, typically just switch to the highest permission level"). None for a harness this table does
- * not list. */
+/** Family's highest permission level (Claude's Bypass permissions, Codex's Full access): the mode to show and start in when nothing chose one (Leo 2026-10-23: "if you don't know what to switch to, typically just switch to the highest permission level"). None for unlisted harnesses. */
 export function highestMode(family: string | undefined, harness: string | undefined): HarnessModeRow | undefined {
   const menu = familyMenu(family, harness);
   return menu?.rows.find((row) => row.id === menu.highest);
 }
 
-/** The mode a new chat whose first send starts it on a Cloud machine begins in (`remoteStart`), named
- * as the harness's menu names it. None for a harness this table does not list: the Cloud machine
- * decides, and the chip says so with its generic label until the chat reports. */
+/** Asking mode a new chat starts in on a Cloud machine when it asks (`remoteStart`), named as the harness's menu names it. None for unlisted harnesses: the machine decides and the chip shows its generic label. */
 export function remoteStartMode(
   family: string | undefined,
   harness: string | undefined,
@@ -121,32 +108,68 @@ export function remoteStartMode(
   return { id, name: menu.rows.find((row) => row.id === id)?.name ?? name ?? id };
 }
 
-/** The agent a Cloud machine starts when its send names none: acpmux's default, Claude first
- * (default_harness.rs). */
+/** acpmux's full-access mode ids (`FULL_ACCESS_MODES`, hub/start_mode.rs): a start-mode answer in one means new chats start in full access. */
+const FULL_ACCESS_MODE_IDS: ReadonlySet<string> = new Set([
+  "bypassPermissions",
+  "agent-full-access",
+  "full-access",
+  "yolo",
+]);
+
+/** Mode a new chat starts in on the person's own Cloud machine when none was picked: the person's start level, carried by the start (`permission_mode`, cmux-tui agent_session_start.rs `start_policy`) and answered by this Mac's acpmux (`level`; `null`: none set; `undefined`: no answer yet). Full access, the default, gives the family's highest mode (Claude's Bypass permissions; 2026-12-02: "for the cloud chats, give all permissions please"), also before any answer or when acpmux has none for that agent. A level that asks gives [`remoteStartMode`]. None for unlisted harnesses. */
+export function cloudStartMode(
+  family: string | undefined,
+  harness: string | undefined,
+  level: { modeId: string } | null | undefined,
+): { id: string; name: string } | undefined {
+  const asking = remoteStartMode(family, harness);
+  const highest = highestMode(family, harness);
+  if (!asking || !highest) return asking;
+  if (level?.modeId && !FULL_ACCESS_MODE_IDS.has(level.modeId)) return asking;
+  return { id: highest.id, name: highest.name };
+}
+
+/** Modes a Cloud start can be picked into: asking mode, `cloudPickable` (Claude's Auto) and highest level. Other non-asking modes (Accept edits) need the person's own proof, which a Cloud start does not carry. None for unlisted harnesses. */
+export function cloudPickableModes(family: string | undefined, harness: string | undefined): string[] | undefined {
+  const menu = familyMenu(family, harness);
+  if (!menu) return undefined;
+  return [menu.remoteStart.id, menu.cloudPickable, menu.highest].filter((id): id is string => id !== undefined);
+}
+
+/** Agent a Cloud machine starts when the send names none: acpmux's default, Claude (default_harness.rs). */
 export const CLOUD_DEFAULT_AGENT = "claude";
 
-/** The built-in UniiChat harness (acpmux config/discover.rs UNIICHAT_PROFILE): every acpmux bundles
- * it, so a Mac with no agent CLI shows it in the composer. Its tools run on its own server; it has no
- * permission modes on a machine. */
+/** Built-in UniiChat harness (acpmux config/discover.rs UNIICHAT_PROFILE), bundled with every acpmux so a Mac with no agent CLI still shows it. Tools run on its server; no permission modes on a machine. */
 const UNII = "unii";
 
-/** The agent a Cloud start runs for a chat the composer shows on HARNESS, and whether the send names
- * it. Claude and Codex, and any other agent the person picked (opencode, say: the machine runs it),
- * are named and run. UniiChat is not a machine agent: the send leaves it out, so the machine starts
- * its default, Claude, which the Mode chip names. The chip and every Cloud send read this one answer. */
+/** Agent a Cloud start runs for a chat on HARNESS, and whether the send names it. Claude, Codex, OpenCode, pi, Gemini and Grok are named; a Mac-only Claude/Codex profile runs its base agent; others start the machine default. UniiChat is left out of the send, so the default (Claude) starts, which the Mode chip names. The chip and every Cloud send read this answer. */
 export function cloudStartAgent(
   family: string | undefined,
   harness: string | undefined,
 ): { family: string | undefined; harness: string | undefined; named: boolean } {
   const id = (family ?? harness ?? "").toLowerCase();
-  // No harness yet (none installed, or still listing): the send names none, so the machine's default.
-  if (id && id !== UNII && (harness ?? "").toLowerCase() !== UNII) return { family, harness, named: true };
+  // No harness yet (none installed, or still listing): the send names none.
+  if (!id || id === UNII || (harness ?? "").toLowerCase() === UNII)
+    return { family: CLOUD_DEFAULT_AGENT, harness: CLOUD_DEFAULT_AGENT, named: false };
+  // A Mac-only profile routing Claude Code or Codex (claude-sr2, claude-cr, codex-acp: harness file in ~/.config/cmux/harnesses or discovered launcher) isn't on a Cloud machine, which carries the agents themselves (web/services/vms/images/agents.ts): run the base agent, since naming the profile was refused as `agent_session.harness_missing` (cmux#51731).
+  const base = cloudMachineAgent(harness) ?? cloudMachineAgent(family);
+  if (base) return { family: base, harness: base, named: true };
+  // An agent the machine lacks (Mac-only harness, amp) is never listed by the Cloud picker (cloudPickerEntries.ts); a send on it starts the default, not a refusal.
   return { family: CLOUD_DEFAULT_AGENT, harness: CLOUD_DEFAULT_AGENT, named: false };
 }
 
-/** The family's own menu whatever the harness reported (none yet: a New Tab before its chat
- * starts), for a pick made before the chat reports its modes. None for a harness this table does
- * not list. */
+/** Agents every Cloud machine carries (web/services/vms/images/agents.ts GUEST_AGENTS). */
+export const CLOUD_MACHINE_AGENTS: ReadonlySet<string> = new Set(["claude", "codex", "opencode", "pi"]);
+
+/** Cloud machine's agent for a harness id: itself if supported, the base agent for a Claude/Codex profile (`claude-sr2` → `claude`), else none. */
+function cloudMachineAgent(value: string | undefined): string | undefined {
+  const id = (value ?? "").toLowerCase();
+  if (CLOUD_MACHINE_AGENTS.has(id) || id === "gemini" || id === "grok") return id;
+  for (const base of ["claude", "codex"]) if (id.startsWith(`${base}-`) || id.startsWith(`${base}_`)) return base;
+  return undefined;
+}
+
+/** The family's own menu whatever the harness reported (none yet: a New Tab before its chat starts), for a pick before the chat reports modes. None for unlisted harnesses. */
 export function harnessFamilyMenu(
   family: string | undefined,
   harness: string | undefined,
@@ -154,7 +177,7 @@ export function harnessFamilyMenu(
   return familyMenu(family, harness);
 }
 
-/** The native label for a reported mode id, with a safe Full access fallback for older adapters. */
+/** Native label for a reported mode id, with a safe Full access fallback for older adapters. */
 export function harnessModeName(family: string | undefined, harness: string | undefined, modeId: string): string {
   const row = familyMenu(family, harness)?.rows.find((candidate) => candidate.id === modeId);
   if (row) return row.name;
@@ -176,9 +199,7 @@ function familyMenu(family: string | undefined, harness: string | undefined): Ha
 export type ReportedMode = { id: string; name: string; description?: string };
 export type ShownMode = ReportedMode & { recommended?: boolean; icon?: ModeIconName };
 
-/** The rows the menu shows for what the harness reported: the family's own rows it reported, in the
- * family's order with its labels; then any other reported mode as reported (one only acpmux adds,
- * `hidden`, only while it is `current`, so the button can still name it). */
+/** Rows to show for what the harness reported: the family's own rows in its order and labels, then other reported modes as reported (`hidden` ones only while `current`, so the button can name them). */
 export function shownModes(
   menu: HarnessModeMenu | undefined,
   reported: readonly ReportedMode[],
@@ -202,5 +223,5 @@ export function shownModes(
   return [...own, ...rest];
 }
 
-/** The badge on the mode the harness recommends, as Claude Code's menu labels Auto. */
+/** Badge on the mode the harness recommends, as Claude Code's menu labels Auto. */
 export const RECOMMENDED_BADGE: StringKey = "picker.modeRecommended";

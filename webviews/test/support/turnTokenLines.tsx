@@ -10,12 +10,6 @@ import type { AcpmuxRow, TurnTokenSplit } from "../../src/agent-session/acpmux/m
 const START = Date.UTC(2026, 9, 21, 9, 0, 0);
 const now = () => START + 35_000;
 const counts: WorkingCounts = {
-  agents: 0,
-  commands: 0,
-  sessions: 0,
-  openAgents: () => {},
-  openCommands: () => {},
-  openSessions: () => {},
   tokens: 679_900,
 };
 const working: AcpmuxRow = { id: "working", kind: "working", version: 1, at: START, below: true };
@@ -35,3 +29,7 @@ export const tokenLineMarkup = (line: ReactElement, split?: TurnTokenSplit) =>
       {line}
     </WorkingCountsContext.Provider>,
   );
+
+/// Token and time figures keep tabular numerals, through the Instrument numerals token since #53716
+/// ("Instrument: font family, tracking, numerals and link underline tokens at today's values").
+export const TABULAR_NUMS = /font-variant-numeric: (?:tabular-nums|var\(--instrument-type-numerals, tabular-nums\));/;

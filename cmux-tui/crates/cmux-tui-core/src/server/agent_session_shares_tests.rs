@@ -39,7 +39,7 @@ fn bind(mux: &Arc<Mux>, share: &Value, guest: &Value, label: &str) -> (Client, V
 /// Waits (bounded) until no guest connection stays bound: the daemon closed them.
 fn wait_unbound(mux: &Mux, count: usize) {
     let deadline = std::time::Instant::now() + WAIT;
-    while mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().len() != count {
+    while mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().len() != count {
         assert!(std::time::Instant::now() < deadline, "the guest connection is closed");
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -134,13 +134,13 @@ fn a_link_works_once_and_a_retried_redeem_gets_the_same_guest() {
                 barrier.wait();
                 let redeem = Redeem {
                     share_id: share["share_id"].as_str().unwrap().into(),
-                    secret: share["secret"].as_str().unwrap().into(),
+                    secret: share.get("secret").and_then(Value::as_str).map(str::to_owned),
                     name: "Theo".into(),
                     attempt_id: attempt.into(),
                     account: None,
                     avatar_url: None,
                 };
-                (attempt, mux.control_clients.agent_sessions.link_shares.redeem(None, redeem))
+                (attempt, mux.control_clients().agent_sessions.link_shares.redeem(None, redeem))
             })
         })
         .collect();
@@ -179,8 +179,8 @@ fn a_link_guest_never_attaches_to_a_side_chat() {
     assert_eq!(bound["ok"], true, "{bound}");
     let attach = client.request(json!({"cmd":"agent-session-attach", "surface":surface}));
     assert_code(&attach, "agent_session.not_trusted");
-    assert_eq!(mux.control_clients.agent_sessions.attachment_count(), 0);
-    assert!(mux.control_clients.agent_sessions.sides.contains(SESSION));
+    assert_eq!(mux.control_clients().agent_sessions.attachment_count(), 0);
+    assert!(mux.control_clients().agent_sessions.sides.contains(SESSION));
     // Known now: the next try ends before acpmux is asked.
     while fake.next_frame(Duration::from_millis(200)).is_some() {}
     assert_code(
@@ -319,7 +319,7 @@ fn a_share_expires_on_its_timer_and_on_every_use() {
     let surface = agent_tab(&mux, Some(SESSION));
     let mut owner = Client::connect(&mux, "share-expiry-owner");
     let share = create(&mut owner, surface, json!({"ttl_secs":60, "uses":2}));
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let armed = shares.armed.lock().unwrap().as_ref().map(|(_, at)| *at);
     assert_eq!(armed, share["expires_at"].as_u64(), "one timer, at the expiry");
     let guest = redeem(&mut owner, &share, "Ann", "a1");
@@ -341,7 +341,7 @@ fn a_share_expires_on_its_timer_and_on_every_use() {
 fn a_provisioning_share_arms_its_expiry_timer() {
     let fake = FakeAcpmux::start("share-provisioning-expiry");
     let mux = mux_with(&fake, "share-provisioning-expiry");
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let expires = shares
         .insert(
             None,
@@ -391,7 +391,7 @@ fn a_share_its_uses_kicks_and_revoke_survive_a_restart() {
             dir,
             Redeem {
                 share_id: share_id.clone(),
-                secret: share["secret"].as_str().unwrap().into(),
+                secret: share.get("secret").and_then(Value::as_str).map(str::to_owned),
                 name: "Ann".into(),
                 attempt_id: attempt.into(),
                 account: None,
@@ -431,7 +431,7 @@ fn share_verbs_and_guest_binds_need_the_owners_local_connection() {
     for transport in [ClientTransport::Remote, ClientTransport::WebSocket] {
         let outbound = Arc::new(BoundedOutbound::default());
         let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-        let client = mux.control_clients.register(transport, writer.clone());
+        let client = mux.control_clients().register(transport, writer.clone());
         let scheduler =
             Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
         for frame in [
@@ -454,7 +454,7 @@ fn share_verbs_and_guest_binds_need_the_owners_local_connection() {
             assert_ne!(reply["ok"], true, "{line}");
         }
     }
-    assert_eq!(mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().len(), 0);
+    assert_eq!(mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().len(), 0);
     let mut teammate = Client::connect(&mux, "share-trust-teammate");
     let author = json!({"id":"tailnet:p@example.com", "login":"p@example.com", "node":"n"});
     assert_eq!(
@@ -484,24 +484,40 @@ fn an_expiry_any_path_notices_ends_the_guests_connection_and_stream() {
     let (mut ann, _) = bind(&mux, &share, &first, "share-noticed-ann");
     let (_bob, bound) = bind(&mux, &share, &second, "share-noticed-bob");
     assert_eq!(bound["ok"], true);
-    // Ann watches (the fake acpmux pushes to the first link only); Bob is bound, not attached.
+    // Ann watches; Bob is bound, not attached, so only Ann's attach link streams to a client.
     let attach = ann.request(json!({"cmd":"agent-session-attach", "surface":surface}));
     assert_eq!(attach["ok"], true, "{attach}");
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     shares.advance(Duration::from_secs(61));
-    // No verb yet: the next record does not reach Ann, whose stream ends.
-    fake.notify(
+    // No verb yet: the next record does not reach Ann, whose stream ends. acpmux sends it on every
+    // link of the session: the daemon's first link to the fake is not always Ann's attach (a link
+    // it opened and closed earlier made `notify` fail with a broken pipe on a loaded machine).
+    fake.notify_all(
         "_acpmux/event",
         json!({"sessionId": SESSION, "seq": 9, "at": 1, "dir": "mux", "kind": "user_message"}),
     );
-    let closed = ann.named_event("agent-session-closed", WAIT).expect("the stream ends");
+    let mut seen = Vec::new();
+    let closed = loop {
+        let event = ann.event(WAIT).expect("the stream ends");
+        if event["event"] == "agent-session-closed" {
+            break event;
+        }
+        seen.push(event);
+    };
     assert_eq!(closed["reason"], "share_ended");
-    assert!(ann.named_event("agent-session-record", Duration::from_millis(200)).is_none());
-    assert_eq!(mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().len(), 2);
+    assert_eq!(mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().len(), 2);
     // The owner's list notices the expiry first: both connections close, the timer is gone.
     assert_eq!(list(&mut owner)[0]["state"], "expired");
     wait_unbound(&mux, 0);
     assert!(shares.armed.lock().unwrap().is_none());
+    // All Ann got, to the end of her connection: the attach's own records (before or after its
+    // answer, as the connection's queues meet), never the record after the expiry. A time window
+    // after the close also returned an attach record its answer had buffered.
+    seen.extend(ann.lines_until_end(WAIT).expect("the list closes Ann's connection"));
+    let after_expiry = |line: &Value| {
+        line["event"] == "agent-session-record" && line["record"]["seq"] == json!(9)
+    };
+    assert!(!seen.iter().any(after_expiry), "the record after the expiry reached Ann: {seen:?}");
 }
 
 /// Creates and revokes racing on several connections leave the one timer at the earliest live
@@ -531,7 +547,7 @@ fn concurrent_creates_and_revokes_keep_the_timer_on_the_next_expiry() {
     for worker in workers {
         worker.join().unwrap();
     }
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let next = shares
         .with(None, |all, _| {
             let live = all.iter().filter(|s| s.state == ShareState::Active);
@@ -552,10 +568,10 @@ fn a_share_that_ends_while_a_guest_binds_never_leaves_it_bound() {
     let mut owner = Client::connect(&mux, "share-bind-race-owner");
     let share = create(&mut owner, surface, json!({}));
     let guest = redeem(&mut owner, &share, "Ann", "a1");
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let (revoker, share_id) = (mux.clone(), share["share_id"].as_str().unwrap().to_owned());
     *shares.bind_hook.lock().unwrap() = Some(Box::new(move || {
-        let shares = &revoker.control_clients.agent_sessions.link_shares;
+        let shares = &revoker.control_clients().agent_sessions.link_shares;
         let directory = revoker.session_state_directory();
         shares.end(directory.as_deref(), &Named { share_id, guest_id: None }).unwrap();
         shares.settle(&revoker);
@@ -563,7 +579,7 @@ fn a_share_that_ends_while_a_guest_binds_never_leaves_it_bound() {
     let (_client, reply) = bind(&mux, &share, &guest, "share-bind-race-guest");
     assert_code(&reply, "agent_session.share_ended");
     assert!(shares.bind_hook.lock().unwrap().is_none(), "the revoke ran inside the bind");
-    assert_eq!(mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().len(), 0);
+    assert_eq!(mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().len(), 0);
 }
 
 /// After a restart renumbers the surfaces, a guest's attach resolves to the surface that shows
@@ -587,7 +603,7 @@ fn a_guest_detach_ends_its_attachment_on_a_renumbered_surface() {
     let (mut client, _) = bind(&mux, &share, &guest, "share-detach-guest");
     let attach = client.request(json!({"cmd":"agent-session-attach", "surface":stored}));
     assert_eq!(attach["ok"], true, "{attach}");
-    let sessions = &mux.control_clients.agent_sessions;
+    let sessions = &mux.control_clients().agent_sessions;
     let deadline = std::time::Instant::now() + WAIT;
     while sessions.attachment_count() != 1 {
         assert!(std::time::Instant::now() < deadline, "the attachment is registered");
@@ -667,9 +683,8 @@ fn a_view_only_invitee_watches_but_never_prompts_or_types() {
     let mut owner = Client::connect(&mux, "share-invite-view-owner");
     let share = create(&mut owner, surface, json!({}));
     assert_eq!(invite(&mut owner, &share, "ann@example.com", Some("view"))["ok"], true);
-    // Asking again with the same role is a no-op; another role is refused (uninvite first).
+    // Asking again with the same role is a no-op.
     assert_eq!(invite(&mut owner, &share, "ann@example.com", Some("view"))["ok"], true);
-    assert_code(&invite(&mut owner, &share, "ann@example.com", Some("talk")), "share.invited");
     let guest = redeem_as(&mut owner, &share, "ann@example.com", "a1");
     let (mut client, _) = bind(&mux, &share, &guest, "share-invite-view-ann");
     for frame in [
@@ -692,6 +707,53 @@ fn a_view_only_invitee_watches_but_never_prompts_or_types() {
         assert_code(&client.request(frame), "agent_session.scope_not_granted");
     }
     fake.no_frame();
+}
+
+/// A role change is the invite again with another role: the account keeps its invite (no remove
+/// first, so a failed step never leaves it without access), its joined guest takes the role, and
+/// that guest's connection closes so it binds again with the new role's author.
+#[test]
+fn another_role_changes_the_invite_in_place_and_rebinds_its_guests() {
+    let fake = FakeAcpmux::start("share-role-change");
+    let mux = mux_with(&fake, "share-role-change");
+    let surface = agent_tab(&mux, Some(SESSION));
+    let mut owner = Client::connect(&mux, "share-role-change-owner");
+    let share = create(&mut owner, surface, json!({}));
+    invite(&mut owner, &share, "ann@example.com", Some("talk"));
+    invite(&mut owner, &share, "bo@example.com", Some("talk"));
+    let ann = redeem_as(&mut owner, &share, "ann@example.com", "a1");
+    let bo = redeem_as(&mut owner, &share, "bo@example.com", "b1");
+    let (_ann_client, bound) = bind(&mux, &share, &ann, "share-role-change-ann");
+    assert_eq!(bound["ok"], true, "{bound}");
+    let (mut bo_client, _) = bind(&mux, &share, &bo, "share-role-change-bo");
+    let changed = invite(&mut owner, &share, "Ann@example.com", Some("view"));
+    assert_eq!(changed["ok"], true, "{changed}");
+    assert_eq!(changed["data"]["role"], "view");
+    wait_unbound(&mux, 1);
+    let still = bo_client.request(json!({"cmd":"agent-session-attach", "surface":surface}));
+    assert_eq!(still["ok"], true, "another invitee stays bound: {still}");
+    fake.frame();
+    let shown = list(&mut owner);
+    assert_eq!(shown[0]["invitees"][0]["role"], "view");
+    assert_eq!(shown[0]["invitees"][0]["state"], "invited", "never removed on the way");
+    let guest =
+        shown[0]["guests"].as_array().unwrap().iter().find(|g| g["account"] == "ann@example.com");
+    assert_eq!(guest.unwrap()["role"], "view", "the joined guest takes the new role");
+    // The same guest, still active: its retry is that guest, and it binds again as a viewer.
+    let again = redeem_as(&mut owner, &share, "ann@example.com", "a1");
+    assert_eq!(again["data"]["guest_id"], ann["data"]["guest_id"], "{again}");
+    assert_eq!(again["data"]["role"], "view");
+    let (mut client, rebound) = bind(&mux, &share, &ann, "share-role-change-ann-again");
+    assert_eq!(rebound["ok"], true, "{rebound}");
+    let attach = client.request(json!({"cmd":"agent-session-attach", "surface":surface}));
+    assert_eq!(attach["ok"], true, "{attach}");
+    assert_eq!(fake.frame()["params"]["_meta"]["acpmux"]["author"]["role"], "view");
+    let prompt =
+        json!({"cmd":"agent-session-prompt", "surface":surface, "client_id":"c1", "text":"hi"});
+    assert_code(&client.request(prompt), "agent_session.scope_not_granted");
+    // And back to talk.
+    assert_eq!(invite(&mut owner, &share, "ann@example.com", Some("talk"))["data"]["role"], "talk");
+    assert_eq!(list(&mut owner)[0]["invitees"][0]["role"], "talk");
 }
 
 #[test]
@@ -782,7 +844,7 @@ fn invitees_survive_a_restart_and_an_old_file_without_them_loads() {
         dir,
         Redeem {
             share_id,
-            secret: String::new(),
+            secret: None,
             name: "Ann".into(),
             attempt_id: "a1".into(),
             account: Some("ann@example.com".into()),
@@ -875,7 +937,7 @@ fn every_acknowledged_change_reloads_however_many_invitees_join() {
             for g in 0..MAX_GUESTS_PER_ACCOUNT {
                 let redeem = Redeem {
                     share_id: share_id.clone(),
-                    secret: String::new(),
+                    secret: None,
                     name: "n".repeat(64),
                     attempt_id: format!("{a}-{g}-{}", "y".repeat(100)),
                     account: Some(account.clone()),
@@ -992,7 +1054,7 @@ fn ending_everything_in_a_full_registry_stays_within_the_bound() {
             }
             let redeem = Redeem {
                 share_id: share_id.clone(),
-                secret: String::new(),
+                secret: None,
                 name: "n".repeat(64),
                 attempt_id: format!("{a}-{}", "y".repeat(100)),
                 account: Some(account),
@@ -1019,7 +1081,7 @@ fn ending_everything_in_a_full_registry_stays_within_the_bound() {
         let account = format!("0-{}@example.com", "x".repeat(280));
         let redeem = Redeem {
             share_id: share_id.clone(),
-            secret: String::new(),
+            secret: None,
             name: "n".repeat(64),
             attempt_id: format!("late-{}", "y".repeat(100)),
             account: Some(account),
@@ -1189,7 +1251,7 @@ fn an_ended_share_answers_how_it_ended_to_any_account() {
     owner.request(json!({"cmd":"agent-session-share-revoke", "share_id":revoked["share_id"]}));
     assert_code(&redeem_as(&mut owner, &revoked, "eve@example.com", "e1"), "share.revoked");
     let expired = create(&mut owner, surface, json!({"ttl_secs": 60}));
-    mux.control_clients.agent_sessions.link_shares.advance(Duration::from_secs(61));
+    mux.control_clients().agent_sessions.link_shares.advance(Duration::from_secs(61));
     assert_code(&redeem_as(&mut owner, &expired, "eve@example.com", "e2"), "share.expired");
     let closed = create(&mut owner, surface, json!({}));
     close_chat_shares(&mux, SESSION);
@@ -1288,6 +1350,199 @@ fn a_default_link_guest_is_refused_and_an_invited_talker_is_held() {
     );
 }
 
+#[test]
+fn drive_is_rejected_for_link_roles_and_link_guests_never_get_promoted() {
+    let fake = FakeAcpmux::start("share-drive-link");
+    let mux = mux_with(&fake, "share-drive-link");
+    let surface = agent_tab(&mux, Some(SESSION));
+    let mut owner = Client::connect(&mux, "share-drive-link-owner");
+    for extra in [json!({"role":"drive"}), json!({"signed_in_role":"drive"})] {
+        let mut frame = json!({"cmd":"agent-session-share-create", "surface":surface});
+        frame.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        assert_code(&owner.request(frame), "share.bad_request");
+    }
+    let share = create(&mut owner, surface, json!({"uses":3}));
+    let anon = redeem(&mut owner, &share, "Anon", "a1");
+    assert_eq!(anon.pointer("/data/role"), Some(&json!("view")));
+    let signed_in = redeem_signed_in(&mut owner, &share, "eve@example.com", "e1");
+    assert_eq!(signed_in.pointer("/data/role"), Some(&json!("talk")));
+    let (mut link, bound) = bind(&mux, &share, &signed_in, "share-drive-link-eve");
+    assert_eq!(bound.get("ok"), Some(&json!(true)), "{bound}");
+    invite(&mut owner, &share, "eve@example.com", Some("drive"));
+    wait_unbound(&mux, 0);
+    assert!(link.ends_within(WAIT));
+    assert_code(
+        &bind(&mux, &share, &signed_in, "share-drive-old-link").1,
+        "agent_session.share_ended",
+    );
+    assert_code(&redeem_as(&mut owner, &share, "eve@example.com", "e1"), "share.not_invited");
+    let invited = redeem_as(&mut owner, &share, "eve@example.com", "e2");
+    assert_eq!(invited.pointer("/data/role"), Some(&json!("drive")));
+    assert_ne!(invited.pointer("/data/guest_id"), signed_in.pointer("/data/guest_id"));
+    for bad_secret in ["", "wrong-secret"] {
+        let refused = owner.request(json!({"cmd":"agent-session-share-redeem",
+            "share_id":share.get("share_id"), "account":"eve@example.com", "secret":bad_secret,
+            "name":"Eve", "attempt_id":"e3"}));
+        assert_code(&refused, "share.secret");
+    }
+    // A valid link token still cannot return the Drive session, even on an invite retry.
+    assert_code(
+        &redeem_signed_in(&mut owner, &share, "eve@example.com", "e2"),
+        "share.not_invited",
+    );
+    let link_guest = redeem_signed_in(&mut owner, &share, "eve@example.com", "e3");
+    assert_eq!(link_guest.pointer("/data/role"), Some(&json!("talk")));
+    assert_ne!(link_guest.pointer("/data/guest_id"), invited.pointer("/data/guest_id"));
+    assert_code(&redeem_as(&mut owner, &share, "eve@example.com", "e3"), "share.not_invited");
+    let exhausted = redeem_signed_in(&mut owner, &share, "eve@example.com", "e4");
+    assert_code(&exhausted, "share.used");
+}
+
+#[test]
+fn drive_is_granted_to_one_named_account() {
+    let fake = FakeAcpmux::start("share-drive-account");
+    let mux = mux_with(&fake, "share-drive-account");
+    let surface = agent_tab(&mux, Some(SESSION));
+    let mut owner = Client::connect(&mux, "share-drive-account-owner");
+    let share = create(&mut owner, surface, json!({}));
+    let invited = invite(&mut owner, &share, "ann@example.com", Some("drive"));
+    assert_eq!(invited.pointer("/data/account"), Some(&json!("ann@example.com")));
+    let ann = redeem_as(&mut owner, &share, "ann@example.com", "a1");
+    assert_eq!(ann.pointer("/data/role"), Some(&json!("drive")));
+    assert_code(&redeem_as(&mut owner, &share, "eve@example.com", "a1"), "share.not_invited");
+    assert_code(
+        &redeem_signed_in(&mut owner, &share, "eve@example.com", "a1"),
+        "share.not_invited",
+    );
+    let eve = redeem_signed_in(&mut owner, &share, "eve@example.com", "e1");
+    assert_eq!(eve.pointer("/data/role"), Some(&json!("talk")));
+    assert_ne!(ann.pointer("/data/guest_id"), eve.pointer("/data/guest_id"));
+}
+
+#[test]
+fn an_unauthenticated_guest_cannot_claim_a_drive_invite() {
+    let fake = FakeAcpmux::start("share-drive-anon");
+    let mux = mux_with(&fake, "share-drive-anon");
+    let surface = agent_tab(&mux, Some(SESSION));
+    let mut owner = Client::connect(&mux, "share-drive-anon-owner");
+    let share = create(&mut owner, surface, json!({}));
+    invite(&mut owner, &share, "ann@example.com", Some("drive"));
+    let ann = redeem_as(&mut owner, &share, "ann@example.com", "a1");
+    assert_eq!(ann.pointer("/data/role"), Some(&json!("drive")));
+    let anonymous = owner.request(json!({"cmd":"agent-session-share-redeem",
+        "share_id":share.get("share_id"), "name":"Ann Lee", "attempt_id":"a1"}));
+    assert_code(&anonymous, "share.secret");
+    assert_code(&redeem(&mut owner, &share, "Ann Lee", "a1"), "share.secret");
+    let viewer = redeem(&mut owner, &share, "Ann Lee", "anonymous");
+    assert_eq!(viewer.pointer("/data/role"), Some(&json!("view")));
+    let (mut client, bound) = bind(&mux, &share, &viewer, "share-drive-anon-viewer");
+    assert_eq!(bound.get("ok"), Some(&json!(true)), "{bound}");
+    assert_code(
+        &client.request(json!({"cmd":"agent-session-prompt", "surface":surface,
+        "client_id":"c1", "text":"hello"})),
+        "agent_session.scope_not_granted",
+    );
+}
+
+#[test]
+fn revoking_drive_refuses_the_old_guest_and_lowering_to_talk_holds_the_next_prompt() {
+    let fake = FakeAcpmux::start("share-drive-revoke");
+    let mux = mux_with(&fake, "share-drive-revoke");
+    let surface = agent_tab(&mux, Some(SESSION));
+    let mut owner = Client::connect(&mux, "share-drive-revoke-owner");
+    let share = create(&mut owner, surface, json!({}));
+    invite(&mut owner, &share, "ann@example.com", Some("drive"));
+    let ann = redeem_as(&mut owner, &share, "ann@example.com", "a1");
+    let (mut client, bound) = bind(&mux, &share, &ann, "share-drive-revoke-ann");
+    assert_eq!(bound.get("ok"), Some(&json!(true)), "{bound}");
+    let revoked = owner.request(json!({"cmd":"agent-session-share-uninvite",
+        "share_id":share.get("share_id"), "account":"ann@example.com"}));
+    assert_eq!(revoked.get("ok"), Some(&json!(true)), "{revoked}");
+    wait_unbound(&mux, 0);
+    assert!(client.ends_within(WAIT));
+    assert_code(
+        &bind(&mux, &share, &ann, "share-drive-revoke-again").1,
+        "agent_session.share_ended",
+    );
+    invite(&mut owner, &share, "ann@example.com", Some("talk"));
+    let lowered = redeem_as(&mut owner, &share, "ann@example.com", "a2");
+    let (mut talk, bound) = bind(&mux, &share, &lowered, "share-drive-revoke-talk");
+    assert_eq!(bound.get("ok"), Some(&json!(true)), "{bound}");
+    let attach = talk.request(json!({"cmd":"agent-session-attach", "surface":surface}));
+    assert_eq!(attach.get("ok"), Some(&json!(true)), "{attach}");
+    let prompt = talk.request(json!({"cmd":"agent-session-prompt", "surface":surface,
+        "client_id":"c1", "text":"next message"}));
+    assert_eq!(prompt.pointer("/data/awaiting_owner"), Some(&json!(true)), "{prompt}");
+    assert_code(
+        &talk.request(json!({"cmd":"agent-session-cancel", "surface":surface})),
+        "agent_session.scope_not_granted",
+    );
+}
+
+#[test]
+fn lowering_drive_in_place_rebinds_the_same_guest_and_holds_its_next_prompt() {
+    let fake = FakeAcpmux::start("share-drive-lower");
+    let mux = mux_with(&fake, "share-drive-lower");
+    let surface = agent_tab(&mux, Some(SESSION));
+    let mut owner = Client::connect(&mux, "share-drive-lower-owner");
+    let share = create(&mut owner, surface, json!({}));
+    invite(&mut owner, &share, "ann@example.com", Some("drive"));
+    let ann = redeem_as(&mut owner, &share, "ann@example.com", "a1");
+    let (mut driver, bound) = bind(&mux, &share, &ann, "share-drive-lower-ann");
+    assert_eq!(bound["ok"], true, "{bound}");
+    let changed = invite(&mut owner, &share, "ann@example.com", Some("talk"));
+    assert_eq!(changed["data"]["role"], "talk", "{changed}");
+    wait_unbound(&mux, 0);
+    assert!(driver.ends_within(WAIT));
+    let again = redeem_as(&mut owner, &share, "ann@example.com", "a1");
+    assert_eq!(again["data"]["guest_id"], ann["data"]["guest_id"], "{again}");
+    assert_eq!(again["data"]["role"], "talk");
+    assert_eq!(list(&mut owner)[0]["invitees"][0]["state"], "invited");
+    let (mut talk, rebound) = bind(&mux, &share, &ann, "share-drive-lower-rebound");
+    assert_eq!(rebound["ok"], true, "{rebound}");
+    let attach = talk.request(json!({"cmd":"agent-session-attach", "surface":surface}));
+    assert_eq!(attach["ok"], true, "{attach}");
+    assert_eq!(fake.frame()["params"]["_meta"]["acpmux"]["author"]["role"], "talk");
+    let prompt = talk.request(json!({"cmd":"agent-session-prompt", "surface":surface,
+        "client_id":"c1", "text":"next message"}));
+    assert_eq!(prompt.pointer("/data/awaiting_owner"), Some(&json!(true)), "{prompt}");
+    assert_code(
+        &talk.request(json!({"cmd":"agent-session-cancel", "surface":surface})),
+        "agent_session.scope_not_granted",
+    );
+}
+
+#[test]
+fn drive_prompts_skip_approval_can_cancel_and_cannot_steer_or_resolve_permissions() {
+    let fake = FakeAcpmux::start("share-drive-prompt");
+    let mux = mux_with(&fake, "share-drive-prompt");
+    let surface = agent_tab(&mux, Some(SESSION));
+    let mut owner = Client::connect(&mux, "share-drive-prompt-owner");
+    let share = create(&mut owner, surface, json!({}));
+    invite(&mut owner, &share, "ann@example.com", Some("drive"));
+    let ann = redeem_as(&mut owner, &share, "ann@example.com", "a1");
+    let (mut drive, bound) = bind(&mux, &share, &ann, "share-drive-prompt-ann");
+    assert_eq!(bound.get("ok"), Some(&json!(true)), "{bound}");
+    let attach = drive.request(json!({"cmd":"agent-session-attach", "surface":surface}));
+    assert_eq!(attach.get("ok"), Some(&json!(true)), "{attach}");
+    fake.frame();
+    let response = drive.request(json!({"cmd":"agent-session-prompt", "surface":surface,
+        "client_id":"c1", "text":"run it", "steer":true}));
+    assert_eq!(response.pointer("/data/awaiting_owner"), Some(&json!(false)), "{response}");
+    let prompt = fake.frame();
+    assert_eq!(prompt.pointer("/params/_meta/acpmux/author/role"), Some(&json!("drive")));
+    assert!(prompt.pointer("/params/_meta/acpmux/author/approval").is_none());
+    assert!(prompt.pointer("/params/_meta/acpmux/steer").is_none());
+    assert_code(
+        &drive.request(json!({"cmd":"agent-session-permission", "surface":surface,
+        "permission_id":"p", "option_id":"allow"})),
+        "agent_session.scope_not_granted",
+    );
+    let cancel = drive.request(json!({"cmd":"agent-session-cancel", "surface":surface}));
+    assert_eq!(cancel.get("ok"), Some(&json!(true)), "{cancel}");
+    assert_eq!(fake.frame().get("method"), Some(&json!("session/cancel")));
+}
+
 /// A link made with a role, `view` or `talk`, may admit up to 1000 guests (the Share dialog's
 /// "Anyone with the link"); a link with no role keeps its 8.
 #[test]
@@ -1331,7 +1586,7 @@ fn revoke_closes_live_view_guest() {
     let attach = ann.request(json!({"cmd":"agent-session-attach", "surface":surface}));
     assert_eq!(attach["ok"], true, "{attach}");
     assert_eq!(fake.frame()["params"]["_meta"]["acpmux"]["author"]["role"], "view");
-    assert_eq!(mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().len(), 1);
+    assert_eq!(mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().len(), 1);
     let revoke = owner.request(json!({"cmd":"agent-session-share-revoke",
         "share_id":share["share_id"]}));
     assert_eq!(revoke["ok"], true, "{revoke}");
@@ -1358,7 +1613,7 @@ fn a_link_shares_role_survives_a_restart_and_old_files_have_none() {
             dir,
             Redeem {
                 share_id: share_id.clone(),
-                secret: share["secret"].as_str().unwrap().into(),
+                secret: share.get("secret").and_then(Value::as_str).map(str::to_owned),
                 name: "Ann".into(),
                 attempt_id: "a1".into(),
                 account: None,
@@ -1409,7 +1664,7 @@ fn a_view_link_redeemed_900_times_leaves_room_for_another_chats_share() {
     let join = |attempt: String| {
         let redeem = Redeem {
             share_id: share_id.clone(),
-            secret: secret.clone(),
+            secret: Some(secret.clone()),
             name: "n".repeat(64),
             attempt_id: attempt,
             account: None,
@@ -1466,7 +1721,7 @@ fn a_connected_link_guest_is_never_forgotten() {
     assert_eq!(owner.request(kick)["ok"], true);
     let (_ann, bound) = bind(&mux, &share, &ann, "share-forget-connected-ann");
     assert_eq!(bound["ok"], true, "{bound}");
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     shares.advance(Duration::from_millis(KEEP_MS));
     let cara = redeem(&mut owner, &share, "Cara", "c1");
     let directory = mux.session_state_directory();
@@ -1491,7 +1746,7 @@ fn a_connected_link_guest_is_never_forgotten() {
 /// Joins `share` by its link until `done` holds of the registry (the file filled and the guests
 /// that left were forgotten); bounded by the link's uses.
 fn join_until(mux: &Mux, share: &Value, done: impl Fn(&[LinkShare]) -> bool) {
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     loop {
@@ -1502,7 +1757,7 @@ fn join_until(mux: &Mux, share: &Value, done: impl Fn(&[LinkShare]) -> bool) {
         }
         let redeem = Redeem {
             share_id: share["share_id"].as_str().unwrap().into(),
-            secret: share["secret"].as_str().unwrap().into(),
+            secret: share.get("secret").and_then(Value::as_str).map(str::to_owned),
             name: "n".repeat(64),
             attempt_id: format!("fill-{i}-{}", "y".repeat(100)),
             account: None,
@@ -1528,7 +1783,7 @@ fn a_bind_and_forgetting_its_guest_never_cross() {
     let share = create(&mut owner, surface, json!({"role":"view", "uses":1000}));
     let ann = redeem(&mut owner, &share, "Ann", "a1");
     let bob = redeem(&mut owner, &share, "Bob", "b1");
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     shares.advance(Duration::from_millis(KEEP_MS));
     let (_bob_link, bound) = bind(&mux, &share, &bob, "share-forget-bind-bob");
     assert_eq!(bound["ok"], true, "{bound}");
@@ -1542,7 +1797,7 @@ fn a_bind_and_forgetting_its_guest_never_cross() {
     let directory = mux.session_state_directory();
     let all = shares.with(directory.as_deref(), |all, _| Ok((all.clone(), false))).unwrap();
     assert!(has_guest(&all, &bob), "the bound guest stays recorded");
-    assert_eq!(mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().len(), 1);
+    assert_eq!(mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().len(), 1);
     assert!(shares.guest_live(&bound_author(&share, &bob)), "and live");
 }
 
@@ -1563,7 +1818,7 @@ fn a_guest_whose_relay_just_dropped_resumes_as_itself() {
     let ann = redeem(&mut owner, &share, "Ann", "a1");
     let (link, bound) = bind(&mux, &share, &ann, "share-forget-relay-ann");
     assert_eq!(bound["ok"], true, "{bound}");
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     // Guests that came and went long ago, then the relay's connection drops and the file fills
     // while it reconnects.
     let count = |all: &[LinkShare]| all.iter().map(|s| s.guests.len()).sum::<usize>();
@@ -1717,7 +1972,7 @@ fn a_signed_in_link_guest_is_forgotten_once_gone_and_an_invitee_is_not() {
             dir,
             Redeem {
                 share_id: share_id.clone(),
-                secret: share["secret"].as_str().unwrap().into(),
+                secret: share.get("secret").and_then(Value::as_str).map(str::to_owned),
                 name: "Guest".into(),
                 attempt_id: attempt.into(),
                 account: Some(account.into()),
@@ -1767,7 +2022,7 @@ fn a_guest_whose_picture_would_not_fit_joins_without_it() {
             dir,
             Redeem {
                 share_id: share_id.clone(),
-                secret: secret.clone(),
+                secret: Some(secret.clone()),
                 name: "Sam".into(),
                 attempt_id: attempt,
                 account,
@@ -1877,7 +2132,7 @@ fn a_link_join_recorded_before_the_upgrade_is_found_again() {
     let share_id = share["share_id"].as_str().unwrap().to_owned();
     let join = |account: Option<&str>| Redeem {
         share_id: share_id.clone(),
-        secret: share["secret"].as_str().unwrap().into(),
+        secret: share.get("secret").and_then(Value::as_str).map(str::to_owned),
         name: "Sam".into(),
         attempt_id: "s1".into(),
         account: account.map(str::to_owned),

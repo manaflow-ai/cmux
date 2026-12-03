@@ -14,9 +14,9 @@ public import AppKit
 /// let anchor = PopupAnchor(rect: buttonOnScreen, edge: .trailing)
 /// let card = anchor.cardFrame(size: size, visible: screen.visibleFrame)
 /// ```
-public struct PopupAnchor: Sendable, Equatable {
+public nonisolated struct PopupAnchor: Sendable, Equatable {
     /// The control edge the popup lines up with.
-    public enum Edge: Sendable, Equatable {
+    public enum Edge: String, Sendable, Equatable, Encodable {
         /// The popup's leading edge on the control's leading edge (it extends toward the trailing side).
         case leading
         /// The popup's trailing edge on the control's trailing edge (it extends toward the leading side).
@@ -39,6 +39,7 @@ public struct PopupAnchor: Sendable, Equatable {
     ///   - gap: The space between the control and the popup; `Metrics.space1` by default, the
     ///     gap every sidebar popup kept.
     ///   - margin: The least space a card keeps from the screen's edges; `Metrics.space2` by default.
+    @MainActor
     public init(rect: CGRect, edge: Edge, gap: CGFloat = Metrics.space1, margin: CGFloat = Metrics.space2) {
         self.rect = rect
         self.edge = edge
@@ -48,6 +49,7 @@ public struct PopupAnchor: Sendable, Equatable {
 
     /// An anchor at a point (a right-click): the popup opens with its leading edge there.
     /// - Parameter point: The point, in the coordinates the caller places the popup in.
+    @MainActor
     public init(point: CGPoint) {
         self.init(rect: CGRect(origin: point, size: .zero), edge: .leading, gap: 0)
     }
@@ -66,33 +68,11 @@ public struct PopupAnchor: Sendable, Equatable {
     ///   - window: The frame of the window the card opens over, in the same coordinates.
     /// - Returns: The card's frame.
     public func cardFrame(size: CGSize, visible: CGRect?, window: CGRect? = nil) -> CGRect {
-        var origin = CGPoint(x: edge == .leading ? rect.minX : rect.maxX - size.width, y: rect.minY - gap - size.height)
-        guard let area = area(for: size, visible: visible, window: window) else { return CGRect(origin: origin, size: size) }
-        if origin.y < area.minY + margin, rect.maxY + gap + size.height <= area.maxY - margin {
-            origin.y = rect.maxY + gap
-        }
-        origin.y = min(max(origin.y, area.minY + margin), area.maxY - size.height - margin)
-        let lowest = area.minX + margin, highest = area.maxX - size.width - margin
-        let other = edge == .leading ? rect.maxX - size.width : rect.minX
-        if !(lowest...max(lowest, highest)).contains(origin.x), (lowest...max(lowest, highest)).contains(other) {
-            origin.x = other
-        }
-        origin.x = min(max(origin.x, lowest), highest)
-        return CGRect(origin: origin, size: size)
-    }
-
-    /// Where a card of `size` keeps to: on each axis the window's part of the screen when the
-    /// card fits in it with its margins, else the screen (with no screen, no bound on that
-    /// axis); nil with neither a screen nor a window.
-    private func area(for size: CGSize, visible: CGRect?, window: CGRect?) -> CGRect? {
-        guard visible != nil || window != nil else { return nil }
-        let visible = visible ?? .infinite
-        guard let window else { return visible }
-        let inside = window.intersection(visible)
-        guard !inside.isNull else { return visible }
-        let fitsX = size.width + 2 * margin <= inside.width, fitsY = size.height + 2 * margin <= inside.height
-        return CGRect(x: fitsX ? inside.minX : visible.minX, y: fitsY ? inside.minY : visible.minY,
-                      width: fitsX ? inside.width : visible.width, height: fitsY ? inside.height : visible.height)
+        let request = PopupGeometry(anchor: self, size: WireSize(size), visible: visible.map(WireRect.init),
+                                    window: window.map(WireRect.init))
+        let fallback = CGRect(x: edge == .leading ? rect.minX : rect.maxX - size.width, y: rect.minY - gap - size.height,
+                              width: size.width, height: size.height)
+        return DesignCore.value("popup.anchorCard", request, as: WireRect.self, else: WireRect(fallback)).rect
     }
 
     /// The point `NSMenu.popUp(positioning:at:in:)` takes to open a menu of `size` under the
@@ -104,7 +84,21 @@ public struct PopupAnchor: Sendable, Equatable {
     ///   - flipped: Whether the view's y axis points down (`NSView.isFlipped`).
     /// - Returns: The menu's top-leading corner.
     public func menuOrigin(size: CGSize, flipped: Bool) -> NSPoint {
-        let x = edge == .leading ? rect.minX : rect.maxX - size.width
-        return NSPoint(x: x, y: flipped ? rect.maxY + gap : rect.minY - gap)
+        let request = PopupGeometry(anchor: self, size: WireSize(size), flipped: flipped)
+        let fallback = WirePoint(CGPoint(x: rect.minX, y: flipped ? rect.maxY + gap : rect.minY - gap))
+        return DesignCore.value("popup.anchorMenuOrigin", request, as: WirePoint.self, else: fallback).point
+    }
+}
+
+/// cmux-design-core's `overlay::popup_model::anchor::PopupAnchor` (`rect`, `edge`, `gap`, `margin`).
+nonisolated extension PopupAnchor: Encodable {
+    private enum Keys: String, CodingKey { case rect, edge, gap, margin }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        try container.encode(WireRect(rect), forKey: .rect)
+        try container.encode(edge, forKey: .edge)
+        try container.encode(gap, forKey: .gap)
+        try container.encode(margin, forKey: .margin)
     }
 }

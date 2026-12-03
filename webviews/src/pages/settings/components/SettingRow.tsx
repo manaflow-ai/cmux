@@ -1,13 +1,22 @@
-import { memo, useId, type ReactNode, type Ref } from "react";
+import { memo, useId, useRef, type ReactNode, type Ref, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { useRowState, useStore, type RowState } from "../context";
-import { Editor } from "../editors/Editor";
+import { Editor, editorFace } from "../editors/Editor";
+import { MenuFace, SwitchFace, useFaceWake, type WakeHandlers } from "../editors/EditorFace";
+import { Switch } from "../editors/ToggleEditor";
+import { FONT_PREVIEWS } from "../fontPreviewModel";
 import { Icon } from "../icons";
 import { revealRow } from "../keyboard";
 import { rowsByKey, type SchemaRow } from "../schema";
 import { managedText, type SettingsStore } from "../store";
-import { t, text } from "../strings";
+import { locale, t, text } from "../strings";
+import { isExperimentalRow, useBetaChips } from "../betaChips";
+import { PHASE1_CONDITIONAL, PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
+import { BetaChip } from "./BetaChip";
+import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
+import { FontPreview } from "./FontPreview";
 import { Highlight } from "./Highlight";
+import { RowNotes } from "./RowNotes";
 import { RowNotice } from "./RowNotice";
 
 /**
@@ -47,9 +56,17 @@ export const SettingRow = memo(function SettingRow({
   focused = false,
   filtered = false,
   inactive = false,
+  searching = false,
+  lazyEditor = false,
 }: {
   row: SchemaRow;
+  /** A search result: a switch or menu draws its face (EditorFace.tsx) until the pointer enters the
+   * row or the row takes the focus; then its real editor. */
+  lazyEditor?: boolean;
+  /** Marked in the title, summary and key. */
   query?: string;
+  /** A search result: its key shows, even when `query` marks nothing in it. */
+  searching?: boolean;
   focused?: boolean;
   /** Shown but off: it applies only to a choice not made now (Change Picture without a shuffle). */
   inactive?: boolean;
@@ -57,30 +74,45 @@ export const SettingRow = memo(function SettingRow({
   filtered?: boolean;
 }) {
   const state = useRowState(row.key);
+  const condition = PHASE1_CONDITIONAL[row.key];
+  const parentState = useRowState(condition?.parent ?? row.key);
   const store = useStore();
   const labelId = useId();
-  const disabled = inactive || !state.connected || !state.readable || state.managed !== null;
+  const isInactive = inactive || Boolean(condition && !condition.active(parentState.value));
+  const disabled = isInactive || !state.connected || !state.readable || state.managed !== null;
   const menu = rowMenu(row.key, state, store);
+  const beta = useBetaChips() && isExperimentalRow(row);
+  const consent = asksConsent(row);
+  const [asking, setAsking] = useState(false);
+  const isEnglish = locale() === "en";
+  const titleText = (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
+  const summaryText = (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? (row.summary ? text(row.summary) : null);
+  const frame = useRef<HTMLDivElement | null>(null);
+  const lazy = useFaceWake(lazyEditor, frame);
+  const face = lazy.live || consent ? null : editorFace(row);
   return (
     <RowFrame
+      wakeOn={face ? lazy.on : undefined}
       settingKey={row.key}
       kind={row.kind}
       state={state}
       filtered={filtered}
+      data-inactive={isInactive ? "" : undefined}
       // Revealed once the owner's values arrive: before that every control is disabled.
       rowRef={focused && state.readable ? revealRow : undefined}
     >
       <div className="row-main">
         <ContextMenu className="row-label" items={menu}>
           <div className="row-title" id={labelId}>
-            <Highlight text={text(row.title)} query={query} />
+            <Highlight text={titleText} query={query} />
+            {beta && <BetaChip />}
           </div>
-          {row.summary && (
+          {summaryText && (
             <div className="row-help">
-              <Highlight text={text(row.summary)} query={query} />
+              <Highlight text={summaryText} query={query} />
             </div>
           )}
-          {query && (
+          {(searching || query) && (
             <div className="row-key">
               <Highlight text={row.key} query={query} />
             </div>
@@ -89,11 +121,40 @@ export const SettingRow = memo(function SettingRow({
         </ContextMenu>
         {/* The control has the row's menu too (cx-2lm4); a text field keeps its own Cut, Copy and Paste. */}
         <ContextMenu className="row-control-menu" items={menu} ignore={TEXT_FIELDS}>
-          <div className="row-control">
-            <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} />
+          <div className="row-control" ref={frame}>
+            {consent ? (
+              // Turning it on asks first (ConsentPrompt.tsx); turning it off never does.
+              <Switch
+                checked={state.value === true}
+                disabled={disabled}
+                labelId={labelId}
+                onToggle={(next) => {
+                  setAsking(next);
+                  if (!next) void store.set(row.key, false);
+                }}
+              />
+            ) : face === "switch" ? (
+              <SwitchFace row={row} checked={state.value === true} disabled={disabled} labelId={labelId} />
+            ) : face === "menu" ? (
+              <MenuFace row={row} value={state.value} disabled={disabled} labelId={labelId} onOpen={lazy.open} />
+            ) : (
+              <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} />
+            )}
           </div>
         </ContextMenu>
       </div>
+      {asking && !disabled && (
+        <ConsentPrompt
+          row={row}
+          labelId={labelId}
+          onAccept={() => {
+            setAsking(false);
+            void store.set(row.key, true);
+          }}
+          onCancel={() => setAsking(false)}
+        />
+      )}
+      {FONT_PREVIEWS[row.key] && <FontPreview row={row} value={state.value} disabled={disabled} />}
     </RowFrame>
   );
 });
@@ -109,6 +170,7 @@ export function RowFrame({
   state,
   filtered = false,
   rowRef,
+  wakeOn,
   children,
   ...attributes
 }: {
@@ -119,6 +181,8 @@ export function RowFrame({
   /** Outside the search filter: collapsed in place, inert and hidden from assistive technology. */
   filtered?: boolean;
   rowRef?: Ref<HTMLDivElement>;
+  /** A lazy editor's wake (EditorFace.tsx `useFaceWake`): the row's events that draw its editor. */
+  wakeOn?: WakeHandlers;
   children: ReactNode;
   [data: `data-${string}`]: string | undefined;
 }) {
@@ -134,9 +198,11 @@ export function RowFrame({
       aria-hidden={filtered ? true : undefined}
       tabIndex={-1}
       ref={rowRef}
+      {...wakeOn}
       {...attributes}
     >
       {state?.diagnostics && <RowNotice settingKey={settingKey} messages={state.diagnostics} disabled={disabled} />}
+      {state?.notes && <RowNotes notes={state.notes} disabled={disabled} />}
       {children}
     </div>
   );

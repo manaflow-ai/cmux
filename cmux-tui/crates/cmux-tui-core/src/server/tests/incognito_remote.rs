@@ -10,7 +10,7 @@ type Conn = (u64, MessageWriter, Arc<BoundedOutbound>, Arc<ConnectionSurfaceSche
 
 fn connect(mux: &Arc<Mux>) -> Conn {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     (client, writer, outbound, scheduler)
@@ -799,7 +799,7 @@ fn a_remote_devices_page_counts_with_the_view_its_rows_were_read_with() {
             // After the view was read, before the rows are.
             create(&mux, &app, "page-private", true);
         }
-        Ok(list_workspaces_reply_first(&mux, 50, view)?.0)
+        Ok(list_workspaces_reply_first(&mux, 50, 0, view)?.0)
     })
     .unwrap();
     assert_eq!(reads, 2, "the page was not read again with the new view: {reply}");

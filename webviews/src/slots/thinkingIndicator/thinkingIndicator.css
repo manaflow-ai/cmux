@@ -11,7 +11,7 @@
 .slot-thinking {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   min-width: 0;
   max-width: 100%;
 }
@@ -42,7 +42,7 @@
 .slot-thinking__dot {
   inline-size: 0.1875em;
   block-size: 0.1875em;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: currentColor;
 }
 .slot-thinking__dot[data-dot="0"] {
@@ -73,7 +73,7 @@
   display: block;
   inline-size: 0.1875em;
   block-size: 0.1875em;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: currentColor;
 }
 
@@ -86,7 +86,7 @@
 .slot-thinking__pulse {
   inline-size: 0.375em;
   block-size: 0.375em;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: currentColor;
 }
 

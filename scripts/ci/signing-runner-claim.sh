@@ -35,7 +35,8 @@ if [ -z "$owned" ]; then
   exit 0
 fi
 
-if [ "${GLAEDA_JOB_CLAIM:-}" != "exclusive" ]; then
+# "reserved" is nightly-next-one's class (glaeda#3258): its own capacity units, while the compile-only guest runs beside it.
+if [ "${GLAEDA_JOB_CLAIM:-}" != "exclusive" ] && [ "${GLAEDA_JOB_CLAIM:-}" != "reserved" ]; then
   echo "::error title=Signing runner::This owned Mac ($owned) did not give the job the whole mini (GLAEDA_JOB_CLAIM='${GLAEDA_JOB_CLAIM:-}'). A signing job never runs beside another job; this run's Blacksmith job signs instead."
   exit 1
 fi

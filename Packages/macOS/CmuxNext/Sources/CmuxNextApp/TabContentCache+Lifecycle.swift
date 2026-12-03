@@ -33,9 +33,7 @@ extension TabContentCache {
     }
 
     /// `presenter` scrolled on screen, into the keep-alive band, or away.
-    func setPresence(_ presence: SurfacePresence, presenter: any SurfacePresenter) {
-        apply(ledger.setPresence(presence, owner: ObjectIdentifier(presenter)))
-    }
+    func setPresence(_ presence: SurfacePresence, presenter: any SurfacePresenter) { apply(ledger.setPresence(presence, owner: ObjectIdentifier(presenter))) }
 
     /// `presenter` is going away.
     func removePresenter(_ presenter: any SurfacePresenter) {
@@ -45,8 +43,11 @@ extension TabContentCache {
     }
 
     /// The pane presenting `key`, if any.
-    func presenter(of key: String) -> (any SurfacePresenter)? {
-        ledger.owner(of: key).flatMap { presenters[$0]?.value }
+    func presenter(of key: String) -> (any SurfacePresenter)? { ledger.owner(of: key).flatMap { presenters[$0]?.value } }
+
+    /// A selection may have withdrawn the tab while its pane still keeps the view until first paint.
+    func lastPresenter(of key: String) -> (any SurfacePresenter)? {
+        presenter(of: key) ?? withdrawnBy[key]?.value
     }
 
     func isRendering(_ key: String) -> Bool { ledger.isRendering(key) }
@@ -67,9 +68,8 @@ extension TabContentCache {
 
     func apply(_ effects: SurfaceLedger<String, ObjectIdentifier>.Effects) {
         guard !effects.isEmpty else { return }
-        for displaced in effects.displaced {
-            presenters[displaced.owner]?.value?.surfaceWasDisplaced(displaced.key)
-        }
+        for displaced in effects.displaced { presenters[displaced.owner]?.value?.surfaceWasDisplaced(displaced.key) }
+        for freed in effects.freed { presenters[freed.owner]?.value?.surfaceIsFree(freed.key) } // the pane it was taken from may show it again
         for (key, render) in effects.rendering.sorted(by: { !$0.value && $1.value }) {
             // Hides first, so a frame never shows two tabs of one pane.
             applyLifecycle(lifecycle.send(render ? .show(key) : .hide(key)))
@@ -93,7 +93,7 @@ extension TabContentCache {
     /// `byPerson`: the person's Hibernate Workspace (its pages never wake on a hover).
     func hibernateTabs(_ keys: [String], byPerson: Bool = false) {
         for key in keys {
-            evictHiddenTerminal(key)
+            evictHiddenTerminal(key); lastFrames.stow(key) // its last frame goes to disk (TerminalDormantFrames)
             if browsers[key] != nil { hibernation?.hibernateForWorkspace(key, byPerson: byPerson) }
             hibernation?.agentPages?.pages.releaseForWorkspace(key)
         }
@@ -179,17 +179,17 @@ extension TabContentCache {
     }
 
     private func conceal(_ key: String, token: ContentLifecycle<String>.Token) {
+        onConceal?(key)
         if let entry = terminals[key] {
-            // No picture on a switch: hover and drag render one on demand (`previewImage`), or `evict` keeps one.
+            terminalCards.willLeaveScreen(key, session: entry.session) // kept on disk for the cards after a relaunch (#56159); hover and drag render a live one on demand (`previewImage`)
             entry.session.isRenderingSuspended = true
             entry.io.setVisible(false)
         }
         let wasShown = shownPages.remove(key) != nil
         if let entry = browsers[key] {
-            // Only a page that was on screen (one created or restored hidden has nothing worth a
-            // thumbnail), and only when it navigated or loaded since its last picture: the engine
-            // cannot picture a hidden page, so this is its last chance; a plain switch takes none.
-            if wasShown, !pagePictureIsCurrent(entry, key: key) {
+            // Only a page that was on screen (one created or restored hidden has nothing worth a thumbnail), only when it navigated or loaded
+            // since its last picture (a plain switch takes none), and never one the hide can leave unanswered (an in-tree page, `picturesAtHide`).
+            if wasShown, entry.tab.picturesAtHide, !pagePictureIsCurrent(entry, key: key) {
                 capturePagePreview(entry, key: key, token: token)
             }
             entry.tab.setContentVisible(false)

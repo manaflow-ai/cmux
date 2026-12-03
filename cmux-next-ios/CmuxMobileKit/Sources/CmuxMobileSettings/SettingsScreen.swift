@@ -121,6 +121,10 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     NavigationLink(value: SettingsRoute.terminal) {
                         SettingsLabel("Terminal", symbol: "apple.terminal", value: "\(settings.terminalFontSize) pt")
                     }
+                    NavigationLink(value: SettingsRoute.browser) {
+                        SettingsLabel("Browser", symbol: "globe", value: settings.browserOpenDefault.shortTitle)
+                    }
+                    .accessibilityIdentifier("settings.browser.row")
                     NavigationLink(value: SettingsRoute.composer) {
                         SettingsLabel("Composer", symbol: "keyboard", value: settings.followUp.title)
                     }
@@ -292,8 +296,10 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         case .terminalSizing: TerminalSizingMacsPage(store: store)
         case .terminalSizingMac(let macID): TerminalSizingMacPage(macID: macID, store: store, service: sizing)
         case .composer: ComposerPage(settings: settings)
+        case .browser: BrowserSettingsPage(settings: settings)
         case .accentColor: AccentColorPage(accents: accentTheme)
-        case .notifications: NotificationsPage(settings: settings, macs: store.notificationMacs)
+        case .notifications: NotificationsPage(settings: settings, macs: store.notificationMacs,
+                                                       permission: notificationPermission)
         case .acknowledgements: AcknowledgementsPage()
         case .chiefCalls: ChiefCallsPage(keys: callKeys, preferences: callPreferences, callChief: callChief)
         case .screenSharing:
@@ -311,6 +317,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
 /// Pushed settings pages.
 public enum SettingsRoute: Hashable, Sendable {
     case account, team, transport, devices, terminal, composer, notifications, acknowledgements
+    /// Browser → Open New Pages: on this iPhone, streamed from the Mac, or Automatic.
+    case browser
     /// Chief Calls: the OpenAI API key, model and voice for live calls with Chief.
     case chiefCalls
     /// Terminal → Terminal Size When Shared, and one Mac's page under it.
@@ -334,7 +342,7 @@ public enum SettingsRoute: Hashable, Sendable {
             self = .devices
             return
         }
-        let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .notifications,
+        let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
                                     .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
                                     .longPressMenus]
         guard let route = all.first(where: { "\($0)" == name }) else { return nil }
@@ -590,7 +598,14 @@ private struct DeveloperSection: View {
     @AppStorage(DeveloperOptions.mockDataKey) private var mockData = false
     @AppStorage(DeveloperOptions.launchDemoKey) private var launchDemo = ""
     @AppStorage(DeveloperOptions.slowApprovalKey) private var slowApproval = false
+    @AppStorage(DeveloperOptions.tabHistoryStyleKey) private var tabHistoryStyle = "dock"
     @State private var launchedWithMock = DeveloperOptions.mockData
+    /// The Cloud service this launch uses and where it came from (the tag's `CMUX_NEXT_CLOUD_BACKEND`,
+    /// kept from an earlier launch, a rig's variable, or the build's own).
+    @State private var cloudBackend = CloudBackendOverride.cloudService(
+        environment: ProcessInfo.processInfo.environment,
+        infoValue: Bundle.main.object(forInfoDictionaryKey: "CmuxMobileCloudAPIBase") as? String,
+        defaults: .standard, debug: true)
 
     var body: some View {
         let mock = DeveloperOptions.mockSwitch(stored: mockData)
@@ -615,6 +630,16 @@ private struct DeveloperSection: View {
                 SettingsLabel("Demo at next launch", symbol: "play.rectangle")
             }
             .pickerStyle(.menu)
+            // Where a web tab's page back and forward live (Thumb Dock ships); Back leaves the tab in all but Today.
+            Picker(selection: $tabHistoryStyle) {
+                ForEach(DeveloperOptions.tabHistoryStyles, id: \.id) { style in
+                    Text(verbatim: style.title).tag(style.id)
+                }
+            } label: {
+                SettingsLabel(verbatim: "Tab History", symbol: "arrow.left.arrow.right")
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("settings.developer.tabHistoryStyle")
             HStack {
                 SettingsLabel("Service", symbol: "server.rack")
                 Spacer()
@@ -622,6 +647,15 @@ private struct DeveloperSection: View {
                     .foregroundStyle(theme.colors.label3)
                     .lineLimit(1)
             }
+            HStack {
+                SettingsLabel("Cloud backend", symbol: "cloud")
+                Spacer()
+                Text(verbatim: cloudBackend?.label ?? "None")
+                    .foregroundStyle(theme.colors.label3)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .accessibilityIdentifier("settings.developer.cloudBackend")
             if mockData != launchedWithMock || !launchDemo.isEmpty {
                 Button(role: .destructive) {
                     exit(0)

@@ -2,7 +2,7 @@
 // told the reader nothing): splitForMiddleTruncation keeps the name's end whole, and leaves a short
 // name alone.
 import { describe, expect, test } from "bun:test";
-import { splitForMiddleTruncation } from "./composerContextModel";
+import { locationMenuResize, splitForMiddleTruncation } from "./composerContextModel";
 
 describe("splitForMiddleTruncation", () => {
   test("a short name is not split", () => {
@@ -29,5 +29,16 @@ describe("splitForMiddleTruncation", () => {
     const [head, tail] = splitForMiddleTruncation("proj-🚀🚀🚀");
     expect(head + tail).toBe("proj-🚀🚀🚀");
     expect(tail).toBe("🚀🚀🚀");
+  });
+});
+
+// Only a list that grows resizes (models, folders): the folder location list keeps its size name,
+// the Computer menu has none and keeps its fit.
+describe("locationMenuResize", () => {
+  test("the folder list resizes under its own size name", () => {
+    expect(locationMenuResize(undefined)).toEqual({ id: "composer.location" });
+  });
+  test("the Computer menu does not resize", () => {
+    expect(locationMenuResize("computer")).toBeUndefined();
   });
 });

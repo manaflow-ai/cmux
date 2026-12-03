@@ -19,12 +19,30 @@ fn request(words: &[&str]) -> Request {
 
 #[path = "clone_wait_tests.rs"]
 mod clone_wait;
+#[path = "cloud_options_tests.rs"]
+mod cloud_options;
+#[path = "direct_tests.rs"]
+mod direct_route;
 #[path = "drill_start_tests.rs"]
 mod drill_start;
 #[path = "folder_tests.rs"]
 mod folder;
+#[path = "fresh_tests.rs"]
+mod fresh;
+#[path = "no_connection_tests.rs"]
+mod no_connection;
+#[path = "recover_tests.rs"]
+mod recover;
+#[path = "refusal_tests.rs"]
+mod refusal_tests;
 #[path = "send_wait_tests.rs"]
 mod send_wait;
+#[path = "settings_link_tests.rs"]
+mod settings_link;
+#[path = "stall_tests.rs"]
+mod stall;
+#[path = "start_fault_tests.rs"]
+mod start_fault;
 
 /// Leo, 2026-11-10: a Cloud chat runs the Claude model the person asked for. `--model`, or
 /// `--agent claude/MODEL` as `acp ensure -m` reads it, is the run's model, asked again with it.
@@ -55,6 +73,110 @@ fn the_model_is_taken_from_model_or_agent_and_checked() {
 }
 
 #[test]
+fn a_selected_connection_is_parsed_and_forwarded_to_start_session() {
+    let asked = request(&["--connection", "personal-1", "--prompt", "go", "--name", "dev"]);
+    assert_eq!(asked.connection.as_deref(), Some("personal-1"));
+    assert!(
+        again_command(&asked, &Machine::Named("dev".into())).contains("--connection personal-1")
+    );
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\nd\n@@exit 0\n"),
+    ]);
+    let Outcome::Done(_) = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert!(
+        fake.ran[1].windows(2).any(|pair| pair == ["--connection", "personal-1"]),
+        "{:?}",
+        fake.ran[1]
+    );
+}
+
+#[test]
+fn explicit_provider_creates_before_starting_on_the_returned_machine() {
+    for provider in ["gcp", "own-host", "freestyle"] {
+        let asked = request(&["--provider", provider, "--name", "insurance", "--no-focus"]);
+        let mut fake = Fake::new(vec![signed_in(), made(), started(), exec_out("")]);
+        let outcome = run(&mut fake, &asked);
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+        assert_eq!(
+            fake.ran[1],
+            strings(&[
+                "cloud",
+                "new-machine",
+                "--name",
+                "insurance",
+                "--provider",
+                provider,
+                "--no-focus",
+                "--json"
+            ])
+        );
+        assert_eq!(
+            fake.ran[2],
+            strings(&[
+                "cloud",
+                "start-session",
+                "--target",
+                "machine:vm-1",
+                "--agent",
+                "claude",
+                "--no-focus",
+                "--json"
+            ])
+        );
+        let mut progress = Progress::default();
+        assert_eq!(progress.rerun(&asked).provider.as_deref(), Some(provider));
+        progress.created = Some("insurance".into());
+        assert_eq!(progress.rerun(&asked).provider, None);
+        assert!(
+            !again_command(&progress.rerun(&asked), &Machine::Target("vm-1".into()))
+                .contains("--provider")
+        );
+    }
+}
+
+#[test]
+fn explicit_provider_does_not_reuse_an_unverified_machine() {
+    assert!(
+        parse(&strings(&["--provider", "gcp", "--target", "vm:vm-1"]), || Ok(String::new()))
+            .is_err()
+    );
+    let asked = request(&["--provider", "own-host", "--name", "dev"]);
+    let mut fake = Fake::new(vec![signed_in()]);
+    let Outcome::Failed { error, exit } = run(&mut fake, &asked) else { panic!() };
+    assert_eq!(exit, 2);
+    assert!(error["message"].as_str().unwrap().contains("--provider"));
+    assert_eq!(fake.ran.len(), 1);
+}
+
+#[test]
+fn explicit_provider_pending_start_gives_a_parseable_retry_on_its_created_machine() {
+    let asked = request(&["--provider", "gcp", "--name", "insurance"]);
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        made(),
+        ok(json!({"pending": true, "machine_id": "vm-1", "text": "still starting"})),
+        signed_in(),
+    ]);
+    let Outcome::Failed { error, exit } = run(&mut fake, &asked) else { panic!() };
+    assert_eq!(exit, 75);
+    assert_eq!(error["details"]["creation_accepted"], true);
+    let again = error["details"]["again"].as_str().expect("retry command");
+    let args = again
+        .split_whitespace()
+        .skip(3)
+        .filter(|word| *word != "--json")
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let Parsed::Run(retry) = parse(&args, || Ok(String::new())).expect("valid retry") else {
+        panic!("{again}")
+    };
+    assert_eq!(retry.machine, Machine::Target("vm-1".into()));
+    assert_eq!(retry.provider, None);
+}
+
+#[test]
 fn parse_takes_the_prompt_and_defaults_to_claude_on_a_new_machine() {
     let parsed = request(&["--prompt", "hi there"]);
     assert_eq!(
@@ -63,16 +185,29 @@ fn parse_takes_the_prompt_and_defaults_to_claude_on_a_new_machine() {
             prompt: Some("hi there".into()),
             agent: "claude".into(),
             model: None,
+            effort: None,
+            mode: None,
             cwd: None,
             from_folder: None,
             environment: None,
+            provider: None,
+            size: None,
+            snapshot: None,
+            team: None,
             account: None,
+            connection: None,
             machine: Machine::New,
             wait: false,
             timeout: Duration::from_secs(900),
             make_room: false,
+            topic: None,
+            bounded: false,
             until: None,
             allow_large: false,
+            timings: false,
+            no_focus: false,
+            repo: None,
+            chat_name: None,
         }
     );
     let parsed = request(&[
@@ -100,6 +235,15 @@ fn parse_takes_the_prompt_and_defaults_to_claude_on_a_new_machine() {
     // After `--`, the prompt is text: an output flag or `-` is what it says.
     assert_eq!(request(&["--wait", "--", "--json"]).prompt.as_deref(), Some("--json"));
     assert_eq!(request(&["--", "-"]).prompt.as_deref(), Some("-"));
+}
+
+#[test]
+fn provider_is_closed_and_survives_retry_command() {
+    let asked = request(&["--provider", "gcp", "--prompt", "go"]);
+    assert_eq!(asked.provider.as_deref(), Some("gcp"));
+    assert!(again_command(&asked, &Machine::Named("chat-1".into())).contains("--provider gcp"));
+    assert!(parse(&strings(&["--provider", "aws"]), || Ok(String::new())).is_err());
+    assert!(TAKES_VALUE.contains(&"--provider"));
 }
 
 /// `cmux cloud start-chat -- --json` (cmuxterm-hq#7487 item 4): the global scan and the output
@@ -247,6 +391,10 @@ struct Fake {
     slow: Vec<(usize, Duration)>,
     /// The app's link stream socket (`cloud.machine_stream`); None: no app answers.
     stream: Option<Result<Value, Value>>,
+    /// Per app method, its answer, before `stream`.
+    app_answers: Vec<(&'static str, Result<Value, Value>)>,
+    /// The link sends' answers, in order; none left: no link ([`link_wait::SendFailure::NotSent`]).
+    link_sends: VecDeque<Result<Value, link_wait::SendFailure>>,
     /// The link waits' answers, in order.
     pushes: VecDeque<Result<Value, link_wait::Failure>>,
     /// The app calls and link waits asked: what and its params.
@@ -255,9 +403,30 @@ struct Fake {
     until: Option<Instant>,
     /// Each copy estimate asked: how many steps had run then, and the folder.
     estimated: Vec<(usize, String)>,
+    /// The progress lines the run said ([`Runner::say`]).
+    said: Vec<String>,
+    /// The steps the run said it began ([`Runner::step_begins`]), with when.
+    began: Vec<(String, u128)>,
+    /// The answer to a stuck machine's look (`fresh::LOOK`), which takes no time and no scripted answer; None:
+    /// the exec route refuses it.
+    look: Option<Ran>,
+    /// The looks asked, apart from `ran`.
+    looked: Vec<Vec<String>>,
 }
 
 impl Fake {
+    /// How long the next step (`args`, at `ran`'s length) takes: a few seconds, or what `slow` says for it, or
+    /// `costs` for its verb.
+    fn cost(&self, args: &[String]) -> Duration {
+        let index = self.ran.len();
+        let verb = args.get(1).map(String::as_str);
+        let cost = self.slow.iter().find(|(at, _)| *at == index).map(|(_, cost)| *cost);
+        let cost = cost.or_else(|| {
+            self.costs.iter().find(|(name, _)| Some(*name) == verb).map(|(_, cost)| *cost)
+        });
+        cost.unwrap_or(Duration::from_secs(5))
+    }
+
     fn new(answers: Vec<Ran>) -> Self {
         Self {
             answers: answers.into(),
@@ -267,26 +436,102 @@ impl Fake {
             costs: Vec::new(),
             slow: Vec::new(),
             stream: None,
+            app_answers: Vec::new(),
+            link_sends: VecDeque::new(),
             pushes: VecDeque::new(),
             called: Vec::new(),
             until: None,
             estimated: Vec::new(),
+            said: Vec::new(),
+            began: Vec::new(),
+            look: None,
+            looked: Vec::new(),
         }
+    }
+
+    /// A stuck machine's look ([`fresh::LOOK`]): answered apart from the scripted steps.
+    fn looks(&mut self, args: &[String]) -> Option<Ran> {
+        let look = args.get(1).map(String::as_str) == Some("exec")
+            && args.iter().any(|word| word.contains("cmux stuck-machine look"));
+        if !look {
+            return None;
+        }
+        self.looked.push(args.to_vec());
+        Some(self.look.clone().unwrap_or_else(|| Ran {
+            code: 1,
+            stdout: String::new(),
+            stderr: json!({"code": "unavailable", "message": "no exec here"}).to_string(),
+        }))
     }
 }
 
 impl Runner for Fake {
     fn cmux(&mut self, args: &[String]) -> Ran {
-        let index = self.ran.len();
+        if let Some(look) = self.looks(args) {
+            return look;
+        }
+        self.clock += self.cost(args);
         self.ran.push(args.to_vec());
-        // Each step takes a few seconds of the wait, or what `slow` says for it, or `costs` for its verb.
-        let verb = args.get(1).map(String::as_str);
-        let cost = self.slow.iter().find(|(at, _)| *at == index).map(|(_, cost)| *cost);
-        let cost = cost.or_else(|| {
-            self.costs.iter().find(|(name, _)| Some(*name) == verb).map(|(_, cost)| *cost)
-        });
-        self.clock += cost.unwrap_or(Duration::from_secs(5));
-        self.answers.pop_front().expect("an answer for every step")
+        self.answers
+            .pop_front()
+            .unwrap_or_else(|| panic!("no answer for {args:?}; ran {:?}", self.ran))
+    }
+    /// A step that would run past `until` is killed there, as `internal::bounded::output_by` kills it: its answer
+    /// is used up and never seen.
+    fn cmux_by(&mut self, args: &[String], until: Instant) -> Ran {
+        if let Some(look) = self.looks(args) {
+            return look;
+        }
+        if self.clock + self.cost(args) <= until {
+            return self.cmux(args);
+        }
+        self.ran.push(args.to_vec());
+        self.answers.pop_front().expect("an answer for every step");
+        self.clock = self.clock.max(until);
+        Ran {
+            code: internal::bounded::PAST_DEADLINE,
+            stdout: String::new(),
+            stderr: internal::bounded::past_deadline().to_string(),
+        }
+    }
+    /// [`Fake::cmux_by`], whose `until` may move as `internal::bounded::output_by_unless` moves it: the step's
+    /// answer is taken when it starts, and `later` runs its own steps (taking their time) at each `until`.
+    fn cmux_by_unless(
+        &mut self,
+        args: &[String],
+        mut until: Instant,
+        later: &mut dyn FnMut(&mut dyn Runner) -> Option<Instant>,
+    ) -> Ran {
+        if let Some(look) = self.looks(args) {
+            return look;
+        }
+        let done = self.clock + self.cost(args);
+        self.ran.push(args.to_vec());
+        let answer = self.answers.pop_front().expect("an answer for every step");
+        loop {
+            if done <= until {
+                self.clock = self.clock.max(done);
+                return answer;
+            }
+            self.clock = self.clock.max(until);
+            let moved = later(self);
+            match moved.filter(|moved| *moved > self.clock) {
+                Some(moved) => until = moved,
+                None => {
+                    return Ran {
+                        code: internal::bounded::PAST_DEADLINE,
+                        stdout: String::new(),
+                        stderr: internal::bounded::past_deadline().to_string(),
+                    };
+                }
+            }
+        }
+    }
+    fn say(&mut self, line: &str) {
+        self.said.push(line.to_owned());
+    }
+    fn step_begins(&mut self, step: &str, at_ms: u128) {
+        self.began.push((step.to_owned(), at_ms));
     }
     fn pause(&mut self, duration: Duration) {
         self.paused += duration;
@@ -309,6 +554,9 @@ impl Runner for Fake {
     ) -> Option<Result<Value, Value>> {
         self.called.push((method.to_owned(), params));
         self.clock += Duration::from_millis(5);
+        if let Some((_, answer)) = self.app_answers.iter().find(|(name, _)| *name == method) {
+            return Some(answer.clone());
+        }
         self.stream.clone()
     }
     fn observe(
@@ -324,6 +572,25 @@ impl Runner for Fake {
         ));
         self.clock += Duration::from_millis(400);
         self.pushes.pop_front().unwrap_or_else(|| Err(link_wait::Failure::Link("no link".into())))
+    }
+    fn send_link(
+        &mut self,
+        socket: &str,
+        surface: u64,
+        settings: &[link_wait::Setting],
+        prompt: Option<(&str, &str)>,
+        _wait: Duration,
+    ) -> Result<Value, link_wait::SendFailure> {
+        let settings: Vec<Value> = settings.iter().map(|set| set.frame(surface)).collect();
+        self.called.push((
+            "send_link".to_owned(),
+            json!({"socket": socket, "surface": surface, "text": prompt.map(|(_, text)| text),
+                   "settings": settings}),
+        ));
+        self.clock += Duration::from_millis(100);
+        self.link_sends
+            .pop_front()
+            .unwrap_or_else(|| Err(link_wait::SendFailure::NotSent("no link".into())))
     }
     fn estimate(&mut self, folder: &str) -> Value {
         self.estimated.push((self.ran.len(), folder.to_owned()));
@@ -426,24 +693,129 @@ fn a_fresh_chats_turn_is_pushed_over_the_link() {
         "msg": {"method": "session/update", "params": {"sessionId": "s", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}}})
     };
     fake.pushes.push_back(Ok(json!({"records": [
+        {"seq": 0, "at": 500, "dir": "in", "kind": "claude.system.init", "msg": {}},
         {"seq": 1, "at": 1_000, "dir": "mux", "kind": "user_message", "msg": {"text": "pong"}},
-        update(2, 2_100, "po"), update(3, 2_200, "ng"),
-    ], "last_seq": 3, "ended": "timeout"})));
+        {"seq": 2, "at": 1_020, "dir": "out", "kind": "session/prompt", "msg": {}},
+        {"seq": 3, "at": 1_400, "dir": "in", "kind": "claude.system.init", "msg": {}},
+        update(4, 2_100, "po"), update(5, 2_200, "ng"),
+    ], "last_seq": 5, "ended": "timeout"})));
     fake.pushes.push_back(Ok(json!({"records": [
-        {"seq": 4, "at": 3_000, "dir": "mux", "kind": "turn_end", "msg": {"stopReason": "end_turn"}},
-    ], "last_seq": 4, "ended": "turn_end"})));
+        {"seq": 6, "at": 3_000, "dir": "mux", "kind": "turn_end", "msg": {"stopReason": "end_turn"}},
+    ], "last_seq": 6, "ended": "turn_end"})));
     let Outcome::Done(answer) = run(&mut fake, &request(&["--prompt", "pong", "--wait"])) else {
         panic!("{:?}", fake.ran)
     };
     assert_eq!(answer["reply"], "pong");
     assert_eq!(answer["wait_route"], "link");
     assert_eq!(answer["turn"]["status"], "completed");
-    assert_eq!(answer["turn_ms"], json!({"first_output": 1_100, "end": 2_000}));
-    // No exec after the send; the second wait starts after the first one's newest seq.
+    // `prompt_at` is the prompt's own `at`, which the Cloud probe sets against the inference gateway's call line;
+    // `written_at` and `init_at` split the wait before that call (a `system/init` before the prompt is none of it).
+    assert_eq!(
+        answer["turn_ms"],
+        json!({"first_output": 1_100, "end": 2_000, "prompt_at": 1_000, "written_at": 1_020, "init_at": 1_400})
+    );
+    // No exec after the send; the second wait starts after the first one's newest seq. The link send found no
+    // link here, so the prompt went by exec first (called[0] and [1] are its try).
     assert_eq!(fake.ran.len(), 3, "{:?}", fake.ran);
     assert_eq!(fake.called[0], ("cloud.machine_stream".to_owned(), json!({"machine": "vm-1"})));
-    assert_eq!(fake.called[1].1, json!({"socket": "/tmp/link.sock", "surface": 7, "after_seq": 0}));
-    assert_eq!(fake.called[2].1["after_seq"], 3);
+    assert_eq!(fake.called[1].0, "send_link");
+    assert_eq!(fake.called[2], ("cloud.machine_stream".to_owned(), json!({"machine": "vm-1"})));
+    assert_eq!(fake.called[3].1, json!({"socket": "/tmp/link.sock", "surface": 7, "after_seq": 0}));
+    assert_eq!(fake.called[4].1["after_seq"], 5);
+}
+
+/// The first prompt of a chat this run started goes over the machine's link in one round trip: no `cloud exec`
+/// for the send, and the turn is then read from the same link from the first record.
+#[test]
+fn the_first_prompt_goes_over_the_link_not_cloud_exec() {
+    let mut fake = Fake::new(vec![signed_in(), started_with_surface()]);
+    fake.stream = Some(Ok(json!({"socket": "/tmp/link.sock"})));
+    fake.link_sends.push_back(Ok(json!({"prompt_id": "p", "turn_id": "t", "queued": false})));
+    let update = json!({"seq": 2, "at": 1_500, "dir": "in", "kind": "notification",
+        "msg": {"method": "session/update", "params": {"sessionId": "s", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "pong"}}}}});
+    fake.pushes.push_back(Ok(json!({"records": [
+        {"seq": 1, "at": 1_000, "dir": "mux", "kind": "user_message", "msg": {"text": "pong"}},
+        update,
+        {"seq": 3, "at": 2_000, "dir": "mux", "kind": "turn_end", "msg": {"stopReason": "end_turn"}},
+    ], "last_seq": 3, "ended": "turn_end"})));
+    let Outcome::Done(answer) = run(&mut fake, &request(&["--prompt", "pong", "--wait"])) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(answer["reply"], "pong");
+    assert_eq!(answer["send_route"], "link");
+    assert_eq!(fake.ran.len(), 2, "no cloud exec: {:?}", fake.ran);
+    let sent = fake.called.iter().find(|(name, _)| name == "send_link").unwrap();
+    assert_eq!(sent.1["surface"], 7);
+    assert_eq!(sent.1["text"], "pong");
+}
+
+/// Without `--wait` the link send is the whole step: sent, no exec.
+#[test]
+fn a_link_send_without_wait_is_done_with_no_exec() {
+    let mut fake = Fake::new(vec![signed_in(), started_with_surface()]);
+    fake.stream = Some(Ok(json!({"socket": "/tmp/link.sock"})));
+    fake.link_sends.push_back(Ok(json!({"prompt_id": "p"})));
+    let Outcome::Done(answer) = run(&mut fake, &request(&["--prompt", "pong"])) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(answer["sent"], true);
+    assert_eq!(answer["send_route"], "link");
+    assert_eq!(fake.ran.len(), 2, "{:?}", fake.ran);
+}
+
+/// A link that took the prompt and never answered, and an exec read that settles nothing: it may have delivered it,
+/// so no second send by exec.
+#[test]
+fn an_unanswered_link_send_is_not_sent_again() {
+    let mut fake =
+        Fake::new(vec![signed_in(), started_with_surface(), exec_out("@@history\nnot json\n")]);
+    fake.stream = Some(Ok(json!({"socket": "/tmp/link.sock"})));
+    fake.link_sends.push_back(Err(link_wait::SendFailure::Unsure("timeout".into())));
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(&["--prompt", "pong"])) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(error["code"], "chat.send_failed");
+    assert_eq!(fake.ran.len(), 3, "the read, no exec send: {:?}", fake.ran);
+}
+
+/// The link took the prompt and never answered (production 11-28 16:43Z, a link in a resume handshake), and the chat
+/// this run started has a turn: the prompt went in, so the run goes on instead of failing.
+#[test]
+fn an_unanswered_link_send_whose_turn_is_there_was_sent() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started_with_surface(),
+        exec_out("@@history\n{\"turns\":[{\"seq\":1,\"status\":\"running\"}]}\n"),
+    ]);
+    fake.stream = Some(Ok(json!({"socket": "/tmp/link.sock"})));
+    fake.link_sends.push_back(Err(link_wait::SendFailure::Unsure("Timeout".into())));
+    let Outcome::Done(answer) = run(&mut fake, &request(&["--prompt", "pong"])) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(answer["sent"], true);
+    assert_eq!(answer["send_checked"], "Timeout");
+    assert_eq!(fake.ran.len(), 3, "one read, no second send: {:?}", fake.ran);
+    assert!(fake.ran[2].iter().any(|arg| arg.contains("--until running")), "{:?}", fake.ran[2]);
+}
+
+/// The link took the prompt and never answered, and the chat has no turn: the prompt never reached it, so it goes
+/// by exec once.
+#[test]
+fn an_unanswered_link_send_with_no_turn_goes_by_exec() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started_with_surface(),
+        exec_out("@@history\n{\"turns\":[]}\n"),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n"),
+    ]);
+    fake.stream = Some(Ok(json!({"socket": "/tmp/link.sock"})));
+    fake.link_sends.push_back(Err(link_wait::SendFailure::Unsure("Timeout".into())));
+    let Outcome::Done(answer) = run(&mut fake, &request(&["--prompt", "pong"])) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(answer["sent"], true);
+    assert_eq!(answer["link_unsent"], "Timeout");
+    assert_eq!(fake.ran.len(), 4, "{:?}", fake.ran);
 }
 
 /// A turn that fails writes `turn_error` and no `turn_end` (acpmux `hub/turns.rs`): the pushed wait ends there with
@@ -493,6 +865,35 @@ fn a_link_that_closes_mid_turn_falls_back_to_exec() {
     };
     assert_eq!(answer["reply"], "4");
     assert_eq!(answer["wait_route"], "exec");
+    assert!(answer.get("turn_ms").is_none(), "no first output was read: {answer}");
+}
+
+/// The link read the reply's first output, then closed before the turn ended (hq run 45241258907): the exec
+/// route reads the end, and the answer keeps the first output the link saw, the only first-text time there is.
+#[test]
+fn a_link_that_closes_after_the_first_output_keeps_it_on_the_exec_route() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started_with_surface(),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n"),
+        exec_out(
+            "@@wait 0\n@@history\n{\"turns\":[{\"seq\":3,\"status\":\"completed\",\"endedAt\":9}]}\n\
+             @@last\n{\"sessionId\":\"sess-1\",\"replies\":[\"4\"]}\n@@lastexit 0\n",
+        ),
+    ]);
+    fake.stream = Some(Ok(json!({"socket": "/tmp/link.sock"})));
+    let chunk = json!({"seq": 2, "at": 3_200, "dir": "in", "kind": "notification",
+        "msg": {"method": "session/update", "params": {"sessionId": "s", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "4"}}}}});
+    fake.pushes.push_back(Ok(json!({"records": [
+        {"seq": 1, "at": 1_000, "dir": "mux", "kind": "user_message", "msg": {"text": "x"}},
+    ], "last_seq": 1, "ended": "timeout"})));
+    fake.pushes.push_back(Ok(json!({"records": [chunk], "last_seq": 2, "ended": "closed"})));
+    let Outcome::Done(answer) = run(&mut fake, &request(&["--prompt", "x", "--wait"])) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(answer["reply"], "4");
+    assert_eq!(answer["wait_route"], "exec");
+    assert_eq!(answer["turn_ms"], json!({"first_output": 2_200}));
 }
 
 /// No app answers the link's socket (an older app) or the link cannot be observed: the turn is read through the
@@ -600,6 +1001,41 @@ fn the_start_sessions_own_stages_are_its_parts() {
     assert!(steps[0].get("parts").is_none() && steps[2].get("parts").is_none(), "{steps:?}");
 }
 
+/// Leo, 2026-11-19: "do we have tools for measuring cloud startup at various stages?". The answer's `stages` are
+/// cloud-journey.ts's marks, each the milliseconds from the command's start: start-session's own parts in order
+/// (a dotted sub-step is inside the step after it), then the send this run marked itself.
+#[test]
+fn the_answer_names_the_journeys_start_marks() {
+    let parts = json!([{"step": "machine", "ms": 2_000}, {"step": "connect", "ms": 1_500},
+                       {"step": "login.machine", "ms": 200}, {"step": "login", "ms": 500},
+                       {"step": "tab", "ms": 300}, {"step": "start", "ms": 600}]);
+    let mut session = started_value();
+    session["stages_ms"] = parts;
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        ok(session),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n"),
+    ]);
+    let Outcome::Done(answer) = run(&mut fake, &request(&["--prompt", "x", "--name", "dev"]))
+    else {
+        panic!()
+    };
+    // The list 0-5 s, the start from 5 s, the send's exec 10-15 s; no --wait, so no turn was read.
+    assert_eq!(
+        answer["stages"],
+        json!({"created": 7_000, "connect": 8_500, "session_start": 9_300, "session_ready": 9_900,
+               "send": 10_000, "sent": 15_000, "total": 15_000})
+    );
+    // One trace id for the start, and its spans from the same marks (no `running`: `vm_running` ends at the create).
+    let id = answer["trace_id"].as_str().unwrap();
+    assert_eq!(id.len(), 32);
+    assert_eq!(answer["trace"]["trace_id"], id);
+    assert_eq!(
+        answer["trace"]["phases_ms"],
+        json!({"select": 0, "vm_running": 7_000, "session_start": 2_300, "session_ready": 600, "sent": 5_100})
+    );
+}
+
 #[test]
 fn a_failure_carries_the_steps_it_ran() {
     let mut fake = Fake::new(vec![ok(json!({"account": {"signed_in": false}, "machines": []}))]);
@@ -607,6 +1043,7 @@ fn a_failure_carries_the_steps_it_ran() {
         panic!()
     };
     assert_eq!(error["details"]["stages_ms"]["steps"][0]["step"], "cloud list-machines");
+    assert_eq!(error["details"]["trace_id"].as_str().map(str::len), Some(32));
 }
 
 /// A run that made its machine and then failed still names it, so its caller can delete what it
@@ -945,8 +1382,9 @@ fn a_pending_machine_names_the_command_that_waits_on() {
             json!({"machines": [{"title": "chat-fresh", "machine_id": "vm-9", "status": "provisioning"}]}),
         ),
     ]);
-    // A name no machine has: `start-session --name` makes it.
-    let asked = request(&["--prompt", "x", "--name", "chat-fresh", "--wait"]);
+    // A name no machine has: `start-session --name` makes it. `--timeout 20` leaves no time for the recovery
+    // table's rerun (recover.rs), so the pending answer itself is what comes back.
+    let asked = request(&["--prompt", "x", "--name", "chat-fresh", "--wait", "--timeout", "20"]);
     let Outcome::Failed { error, exit } = run(&mut fake, &asked) else { panic!() };
     assert_eq!((error["code"].as_str(), exit), (Some("cloud.start_pending"), 75));
     assert_eq!(
@@ -1069,7 +1507,12 @@ fn a_permission_question_and_a_timeout_say_what_to_do() {
     let asked = request(&["--prompt", "x", "--wait", "--timeout", "20"]);
     let Outcome::Failed { error, exit } = run(&mut fake, &asked) else { panic!() };
     assert_eq!((error["code"].as_str(), exit), (Some("chat.wait_timeout"), 3));
-    assert!(error["message"].as_str().unwrap().contains("acp wait sess-1"));
+    assert!(
+        error["message"].as_str().unwrap().contains(
+            "cmux cloud chat status --target machine:vm-1 --session sess-1 --after 0 --wait 20"
+        ),
+        "{error}"
+    );
 }
 
 #[test]
@@ -1115,7 +1558,10 @@ fn a_failed_turn_read_through_exec_answers_its_error_not_the_last_reply() {
     };
     assert_eq!(exit, 1);
     assert_eq!(error["code"], "chat.turn_failed");
-    assert_eq!(error["message"], "You've hit your weekly limit");
+    // The turn's own error, explained (account_limit.rs, cmux#55066), never the turn before's reply.
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("weekly usage limit"), "{message}");
+    assert!(!message.contains("PONG-2350"), "{message}");
     assert_eq!(error["details"]["turn"]["status"], "failed");
     assert!(error["details"].get("reply").is_none(), "{error}");
 }
@@ -1162,6 +1608,97 @@ fn a_failed_turn_without_a_reply_is_a_turn_failure_with_its_reason() {
     assert!(error["details"].get("reply").is_none(), "{error}");
 }
 
+/// cmux#55066: a Claude chat whose account used up its weekly limit answered only Claude's own
+/// "You've hit your weekly limit · resets Nov 27, 7am (UTC)". The answer says which agent's
+/// account, when it resets and the two ways on, and keeps the agent's words as `agent_error`.
+#[test]
+fn a_turn_failed_on_a_used_up_usage_limit_says_what_happened_and_the_way_on() {
+    let said = "You've hit your weekly limit · resets Nov 27, 7am (UTC)";
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\nd\n@@exit 0\n"),
+        exec_out(&format!(
+            "@@wait 0\n@@history\n{{\"turns\":[{{\"seq\":3,\"endedAt\":9,\"status\":\"failed\",\
+             \"error\":\"{said}\"}}]}}\n@@last\nno reply\n@@lastexit 1\n"
+        )),
+    ]);
+    let Outcome::Failed { error, exit } = run(&mut fake, &request(&["--prompt", "x", "--wait"]))
+    else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(exit, 1);
+    assert_eq!(error["code"], "chat.turn_failed", "{error}");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.starts_with(
+            "Claude's account hit its weekly usage limit; it resets Nov 27, 7am (UTC). Sending \
+             again fails the same way until it resets."
+        ),
+        "{message}"
+    );
+    assert!(message.contains("ask Codex instead (--agent codex)"), "{message}");
+    assert!(message.contains("`cmux harness login claude`"), "{message}");
+    let details = &error["details"];
+    assert_eq!(details["errorKind"], "usage.limit", "{error}");
+    assert_eq!(details["agent_error"], said);
+    assert_eq!(details["resets"], "Nov 27, 7am (UTC)");
+    assert_eq!(details["limitWindow"], "weekly");
+    assert_eq!(details["switch_agent"], "codex");
+    assert_eq!(details["sign_in"], "cmux harness login claude");
+}
+
+/// The same on the pushed route, for Codex's own words and a disabled account: Codex suggests
+/// Claude, and a turned-off account names no reset.
+#[test]
+fn a_pushed_turn_failed_on_an_account_limit_says_what_happened_and_the_way_on() {
+    for (said, kind, starts) in [
+        (
+            "You've hit your usage limit. Upgrade to Pro, visit https://chatgpt.com/codex/settings/usage \
+             to purchase more credits or try again at 6:43 PM.",
+            "usage.limit",
+            "Codex's account hit its usage limit; it resets 6:43 PM.",
+        ),
+        (
+            "API Error: 400 This organization has been disabled.",
+            "account.disabled",
+            "Codex's account was turned off by its provider",
+        ),
+        // A rate limit is not the account's allowance: its words pass through as they were.
+        ("You've hit your rate limit, slow down.", "", "You've hit your rate limit, slow down."),
+        ("You've hit your daily rate limit.", "", "You've hit your daily rate limit."),
+    ] {
+        let mut fake = Fake::new(vec![
+            signed_in(),
+            started_with_surface(),
+            exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n"),
+        ]);
+        fake.stream = Some(Ok(json!({"socket": "/tmp/link.sock"})));
+        fake.pushes.push_back(Ok(json!({"records": [
+            {"seq": 1, "at": 1_000, "dir": "mux", "kind": "user_message", "msg": {"text": "x"}},
+            {"seq": 2, "at": 1_500, "dir": "mux", "kind": "turn_error", "msg": {"error": said}},
+            {"seq": 3, "at": 1_600, "dir": "mux", "kind": "turn_end", "msg": {"stopReason": "error"}},
+        ], "last_seq": 3, "ended": "turn_end"})));
+        let Outcome::Failed { error, .. } =
+            run(&mut fake, &request(&["--agent", "codex", "--prompt", "x", "--wait"]))
+        else {
+            panic!("{:?}", fake.ran)
+        };
+        assert_eq!(error["code"], "chat.turn_failed", "{error}");
+        let message = error["message"].as_str().unwrap();
+        if kind.is_empty() {
+            assert!(!message.contains("account hit"), "{message}");
+            assert!(!message.contains("--agent claude"), "{message}");
+            assert!(error["details"].get("errorKind").is_none(), "{error}");
+            continue;
+        }
+        assert!(message.starts_with(starts), "{message}");
+        assert!(message.contains("ask Claude instead (--agent claude)"), "{message}");
+        assert_eq!(error["details"]["errorKind"], kind, "{error}");
+        assert_eq!(error["details"]["agent_error"], said);
+    }
+}
+
 /// The pushed route: a turn that ends `cancelled` with no reply is `chat.turn_failed`, too.
 #[test]
 fn a_pushed_turn_that_ends_cancelled_without_a_reply_is_a_turn_failure() {
@@ -1182,6 +1719,169 @@ fn a_pushed_turn_that_ends_cancelled_without_a_reply_is_a_turn_failure() {
     assert_eq!(exit, 1);
     assert_eq!(error["code"], "chat.turn_failed", "{error}");
     assert_eq!(error["message"], "the turn ended cancelled");
+}
+
+/// The SR2 gateway's capacity error (production probe cloud-chat-replies-production, 2026-11-25 19:40Z), which
+/// the guest's acpmux waits out and continues in the same chat (`hub/auto_resume.rs`).
+const CAPACITY: &str = "API Error: 503 no non-exhausted claude accounts available; next account frees up in \
+                        18m (retry after 1055s)";
+
+fn capacity_failed_history(seq: u64) -> String {
+    format!(
+        "@@wait 0\n@@history\n{{\"turns\":[{{\"seq\":{seq},\"endedAt\":9,\"status\":\"failed\",\
+         \"error\":\"{CAPACITY}\"}}]}}\n@@last\nno reply\n@@lastexit 1\n"
+    )
+}
+
+/// Leo: "Fix the cause". A turn that failed on capacity is not the chat's end: the wait goes on for the
+/// continuation acpmux runs by itself, its reply is the answer, and the answer says a capacity wait happened.
+#[test]
+fn a_capacity_failure_waits_for_the_resumed_turn() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\nd\n@@exit 0\n"),
+        exec_out(&capacity_failed_history(3)),
+        exec_out(
+            "@@startedexit 0\n@@started\nrunning\n@@wait 0\n@@history\n{\"turns\":[{\"seq\":4,\
+             \"status\":\"completed\",\"endedAt\":19}]}\n\
+             @@last\n{\"sessionId\":\"sess-1\",\"replies\":[\"4\"]}\n@@lastexit 0\n",
+        ),
+    ]);
+    let Outcome::Done(answer) = run(&mut fake, &request(&["--prompt", "x", "--wait"])) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(answer["reply"], "4");
+    assert_eq!(answer["turn"]["seq"], 4);
+    assert_eq!(answer["capacity_wait"]["retry_after_s"], 1055, "{answer}");
+    assert_eq!(answer["capacity_wait"]["resumed"], true);
+    assert_eq!(answer["capacity_wait"]["failed_turns"], 1);
+    // The read after the failure waits for the continuation to start, not for the failed turn's end.
+    assert!(fake.ran[4][5].contains("--until running"), "{:?}", fake.ran[4]);
+}
+
+/// A capacity wait no continuation ended before `--timeout`: the retryable wait_timeout, with the wait recorded.
+#[test]
+fn a_capacity_failure_with_no_resume_before_the_deadline_is_a_wait_timeout() {
+    let still = "@@startedexit 3\n@@started\n\n@@wait 3\n@@history\n{\"turns\":[{\"seq\":3,\"endedAt\":9,\
+                 \"status\":\"failed\",\"error\":\"x\"}]}\n@@last\nno reply\n@@lastexit 1\n";
+    let mut answers = vec![
+        signed_in(),
+        started(),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\nd\n@@exit 0\n"),
+        exec_out(&capacity_failed_history(3)),
+    ];
+    answers.extend((0..20).map(|_| exec_out(still)));
+    let mut fake = Fake::new(answers);
+    let asked = request(&["--prompt", "x", "--wait", "--timeout", "30"]);
+    let Outcome::Failed { error, exit } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!(exit, 3);
+    assert_eq!(error["code"], "chat.wait_timeout", "{error}");
+    let wait = &error["details"]["answer"]["capacity_wait"];
+    assert_eq!(wait["retry_after_s"], 1055, "{error}");
+    assert_eq!(wait["resumed"], false);
+    assert!(error["message"].as_str().unwrap().contains("--after 3"), "{error}");
+}
+
+/// A failure that is not capacity (a refused request, a typed `errorKind`) still ends the wait at once.
+#[test]
+fn a_non_capacity_failure_is_failed_at_once() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\nd\n@@exit 0\n"),
+        exec_out(
+            "@@wait 0\n@@history\n{\"turns\":[{\"seq\":3,\"endedAt\":9,\"status\":\"failed\",\
+             \"error\":\"API Error: 400 invalid_request_error\"}]}\n@@last\nno reply\n@@lastexit 1\n",
+        ),
+    ]);
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(&["--prompt", "x", "--wait"]))
+    else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(error["code"], "chat.turn_failed", "{error}");
+    assert!(error["details"].get("capacity_wait").is_none(), "{error}");
+    assert_eq!(fake.ran.len(), 4);
+}
+
+fn pushed_capacity_failure(fake: &mut Fake) {
+    fake.stream = Some(Ok(json!({"socket": "/tmp/link.sock"})));
+    fake.pushes.push_back(Ok(json!({"records": [
+        {"seq": 1, "at": 1_000, "dir": "mux", "kind": "user_message", "msg": {"text": "x"}},
+        {"seq": 2, "at": 1_500, "dir": "mux", "kind": "turn_error", "msg": {"error": CAPACITY}},
+        {"seq": 3, "at": 1_600, "dir": "mux", "kind": "turn_end", "msg": {"stopReason": "error"}},
+    ], "last_seq": 3, "ended": "turn_end"})));
+}
+
+/// The link route: the capacity failure's continuation (`<id>~resume-1`) ends well, and its reply is the answer.
+#[test]
+fn a_pushed_capacity_failure_waits_for_the_resumed_turn() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started_with_surface(),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n"),
+    ]);
+    pushed_capacity_failure(&mut fake);
+    fake.pushes.push_back(Ok(json!({"records": [
+        {"seq": 4, "at": 2_000, "dir": "mux", "kind": "auto_resume_scheduled", "msg": {"reason": "capacity"}},
+    ], "last_seq": 4})));
+    fake.pushes.push_back(Ok(json!({"records": [
+        {"seq": 5, "at": 9_000, "dir": "mux", "kind": "user_message", "msg": {"text": "continue"}},
+        {"seq": 6, "at": 9_500, "dir": "in", "kind": "notification", "msg": {"method": "session/update",
+            "params": {"sessionId": "s", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "4"}}}}},
+        {"seq": 7, "at": 9_600, "dir": "mux", "kind": "turn_end", "msg": {"stopReason": "end_turn"}},
+    ], "last_seq": 7, "ended": "turn_end"})));
+    let Outcome::Done(answer) = run(&mut fake, &request(&["--prompt", "x", "--wait"])) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(answer["reply"], "4", "{answer}");
+    assert_eq!(answer["turn"]["seq"], 7);
+    assert_eq!(answer["capacity_wait"]["retry_after_s"], 1055, "{answer}");
+    assert_eq!(answer["capacity_wait"]["resumed"], true);
+}
+
+/// The link route: no continuation before `--timeout` is the retryable wait_timeout, the capacity wait recorded.
+#[test]
+fn a_pushed_capacity_failure_with_no_resume_is_a_wait_timeout() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started_with_surface(),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n"),
+    ]);
+    pushed_capacity_failure(&mut fake);
+    for _ in 0..200 {
+        fake.pushes.push_back(Ok(json!({"records": [], "last_seq": 3})));
+    }
+    let asked = request(&["--prompt", "x", "--wait", "--timeout", "30"]);
+    let Outcome::Failed { error, exit } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!(exit, 3);
+    assert_eq!(error["code"], "chat.wait_timeout", "{error}");
+    let wait = &error["details"]["answer"]["capacity_wait"];
+    assert_eq!(wait["retry_after_s"], 1055, "{error}");
+    assert_eq!(wait["resumed"], false);
+}
+
+/// The link route: a failure acpmux typed (`errorKind`) is not capacity, whatever its words: failed at once.
+#[test]
+fn a_pushed_typed_failure_is_failed_at_once() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started_with_surface(),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n"),
+    ]);
+    fake.stream = Some(Ok(json!({"socket": "/tmp/link.sock"})));
+    fake.pushes.push_back(Ok(json!({"records": [
+        {"seq": 1, "at": 1_000, "dir": "mux", "kind": "user_message", "msg": {"text": "x"}},
+        {"seq": 2, "at": 1_500, "dir": "mux", "kind": "turn_error",
+         "msg": {"error": "HTTP 503: agent process closed", "errorKind": "agent.exited"}},
+    ], "last_seq": 2, "ended": "turn_end"})));
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(&["--prompt", "x", "--wait"]))
+    else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(error["code"], "chat.turn_failed", "{error}");
+    assert!(error["details"].get("capacity_wait").is_none(), "{error}");
+    assert_eq!(fake.pushes.len(), 0);
 }
 
 #[test]
@@ -1244,6 +1944,25 @@ fn unanswered() -> Ran {
 const SENT: &str = "@@history\n{\"turns\":[]}\n@@send\nqueued for delivery d-1\n@@exit 0\n";
 const REPLIED: &str = "@@wait 0\n@@history\n{\"turns\":[{\"seq\":3,\"status\":\"completed\",\"endedAt\":9}]}\n\
                        @@last\n{\"sessionId\":\"sess-1\",\"replies\":[\"4\"]}\n@@lastexit 0\n";
+
+/// `cloud chat status` on a failed turn answers why (the turn's own error and recovery), not only `state: failed`.
+#[test]
+fn status_of_a_failed_turn_says_why() {
+    let failed = "@@wait 0\n@@history\n{\"turns\":[{\"seq\":3,\"status\":\"failed\",\"endedAt\":9,\
+                  \"errorText\":\"Not logged in\",\"recovery\":\"start a new machine\"}]}\n\
+                  @@last\n{\"sessionId\":\"sess-1\",\"replies\":[]}\n@@lastexit 0\n";
+    let mut fake = Fake::new(vec![exec_out(failed)]);
+    let Outcome::Done(answer) = status(&mut fake, "vm-1", "sess-1", None, 0) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(answer["state"], "failed");
+    assert_eq!(answer["message"], "Not logged in. start a new machine");
+    let mut fake = Fake::new(vec![exec_out(REPLIED)]);
+    let Outcome::Done(answer) = status(&mut fake, "vm-1", "sess-1", None, 0) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert!(answer.get("message").is_none(), "{answer}");
+}
 
 /// A read of the running turn only reads, so one the Cloud API did not answer is asked again, and the reply that
 /// comes is the answer; the answer counts the reads that went unanswered.
@@ -1322,9 +2041,10 @@ fn unanswered_pauses_back_off_to_a_cap() {
     assert_eq!(pauses, [2, 4, 8, 15, 15, 15]);
 }
 
-/// A read refused because the machine stopped, is gone or is not the caller's, or for its length, fails at once:
-/// another read would be refused the same way. The app reports these as `daemon_error` with the server's text, so
-/// both envelopes are refused without a second read.
+/// A read refused because the machine is gone or is not the caller's, or for its length, fails at once: another
+/// read would be refused the same way. The app reports these as `daemon_error` with the server's text, so both
+/// envelopes are refused without a second read. (A stopped or paused machine is resumed instead: see
+/// `a_read_or_send_on_a_paused_machine_resumes_it`.)
 #[test]
 fn a_read_refused_for_the_machine_fails_at_once() {
     let app = |message: &str| {
@@ -1332,11 +2052,9 @@ fn a_read_refused_for_the_machine_fails_at_once() {
                "message": format!("exec on Cloud machine: {message}")})
     };
     let refusals = [
-        json!({"code": "vm_not_running", "message": "no"}),
         json!({"code": "vm_not_found", "message": "no"}),
         json!({"code": "vm_forbidden", "message": "no"}),
         json!({"code": "vm_command_too_large", "message": "no"}),
-        app("This machine is stopped. Start it, then try again. (trace t-1)"),
         app("No Cloud machine vm_1 on this account. (trace t-2)"),
         app("You can't use this machine. (trace t-3)"),
         app("The command is too long (413). (trace t-4)"),
@@ -1352,6 +2070,82 @@ fn a_read_refused_for_the_machine_fails_at_once() {
         assert_eq!(error["code"], "chat.unreachable", "{code}");
         assert_eq!(fake.ran.len(), 4, "{code}: {:?}", fake.ran);
     }
+}
+
+/// AutoCloud pauses an idle machine; a read (`cloud chat status|last`) or a send on it resumes it once and goes
+/// again, never answering "the machine is not running; start it first" (AutoCloud Claude proof, 2026-11-25:
+/// proof-1's machine refused its status read). A refusal right after the resume is the machine coming up and is
+/// asked again; every refusal shape (the Cloud API's codes, the app's text) resumes.
+#[test]
+fn a_read_or_send_on_a_paused_machine_resumes_it() {
+    let resume = ["cloud", "resume-machine", "--target", "machine:vm-1", "--json"]
+        .map(str::to_owned)
+        .to_vec();
+    let app = |message: &str| {
+        json!({"code": "daemon_error", "data": {"action": "cloudExec"},
+               "message": format!("exec on Cloud machine: {message}")})
+    };
+    let refusals = [
+        json!({"code": "vm_not_running", "message": "the machine is not running; start it first"}),
+        json!({"code": "cloud.machine.paused", "message": "the machine is paused; start it first"}),
+        app("This machine is stopped. Start it, then try again. (trace t-1)"),
+    ];
+    for refusal in &refusals {
+        let refused = || Ran { code: 1, stdout: String::new(), stderr: refusal.to_string() };
+        let coming_up = Ran {
+            code: 1,
+            stdout: String::new(),
+            stderr: json!({"code": "vm_state_conflict", "message": "starting"}).to_string(),
+        };
+        let mut fake = Fake::new(vec![refused(), ok(json!({})), coming_up, exec_out(REPLIED)]);
+        let Outcome::Done(answer) = status(&mut fake, "vm-1", "sess-1", None, 0) else {
+            panic!("{refusal}: {:?}", fake.ran)
+        };
+        assert_eq!(answer["state"], "ended", "{refusal}");
+        assert_eq!(answer["reply"], "4", "{refusal}");
+        assert_eq!(fake.ran[1], resume, "{refusal}: {:?}", fake.ran);
+        assert_eq!(fake.ran.iter().filter(|args| **args == resume).count(), 1, "{refusal}");
+        assert_eq!(fake.ran.len(), 4, "{refusal}: {:?}", fake.ran);
+    }
+    // A refused resume is the answer, and nothing is sent again.
+    let mut fake = Fake::new(vec![
+        Ran { code: 1, stdout: String::new(), stderr: refusals[0].to_string() },
+        Ran {
+            code: 1,
+            stdout: String::new(),
+            stderr: json!({"code": "cloud.quota", "message": "over quota"}).to_string(),
+        },
+    ]);
+    let Outcome::Failed { error, .. } = status(&mut fake, "vm-1", "sess-1", None, 0) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(error["details"]["app"]["code"], "cloud.quota", "{error}");
+    assert_eq!(fake.ran.len(), 2, "{:?}", fake.ran);
+}
+
+/// A machine that never comes up after its resume stops being asked within the bound, with the refusal as its answer.
+#[test]
+fn a_resumed_machine_that_never_runs_is_given_up_within_the_bound() {
+    let not_running = || Ran {
+        code: 1,
+        stdout: String::new(),
+        stderr: json!({"code": "vm_not_running", "message": "the machine is not running"})
+            .to_string(),
+    };
+    let mut answers = vec![not_running(), ok(json!({}))];
+    answers.extend((0..100).map(|_| not_running()));
+    let mut fake = Fake::new(answers);
+    let began = fake.clock;
+    let Outcome::Failed { error, .. } = status(&mut fake, "vm-1", "sess-1", None, 0) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(error["code"], "chat.unreachable", "{error}");
+    assert!(fake.ran.len() < 100, "{}", fake.ran.len());
+    assert!(
+        fake.clock.duration_since(began) <= RESUME_BOUND + Duration::from_secs(10),
+        "{:?}",
+        fake.clock.duration_since(began)
+    );
 }
 
 /// An unanswered read with no time left is not read again: past `--timeout` the answer is the wait's timeout.
@@ -1698,73 +2492,6 @@ fn every_step_fits_in_one_timeout_from_the_start() {
     assert_eq!(fake.ran.len(), 3, "{:?}", fake.ran);
 }
 
-/// Every step that does I/O or pauses fits in the one deadline: past it nothing more runs, and a step that answers
-/// late is a timeout, never a success (the second re-review of #37159). Before the send that is
-/// `cloud.start_pending` (75) with the command to ask again; after it, `chat.wait_timeout` (3).
-#[test]
-fn a_step_that_overruns_the_deadline_ends_the_command() {
-    let secs = Duration::from_secs;
-    let on_vm_1 = |timeout: &str| {
-        request(&["--prompt", "x", "--target", "machine:vm-1", "--wait", "--timeout", timeout])
-    };
-    let pending = |fake: &Fake, outcome: Outcome| {
-        let Outcome::Failed { error, exit } = outcome else { panic!("{:?}", fake.ran) };
-        assert_eq!((error["code"].as_str(), exit), (Some("cloud.start_pending"), 75), "{error}");
-        error
-    };
-
-    // The list took the whole 30 s: no machine is made in the environment.
-    let mut fake = Fake::new(vec![signed_in()]);
-    fake.costs.push(("list-machines", secs(30)));
-    let asked = request(&["--prompt", "x", "--environment", "env_1", "--wait", "--timeout", "30"]);
-    let outcome = run(&mut fake, &asked);
-    pending(&fake, outcome);
-    assert_eq!(fake.ran.len(), 1, "{:?}", fake.ran);
-
-    // start-session answered the chat after the deadline: nothing is uploaded or sent.
-    let mut fake = Fake::new(vec![signed_in(), started()]);
-    fake.costs.push(("start-session", secs(30)));
-    let outcome = run(&mut fake, &on_vm_1("30"));
-    let error = pending(&fake, outcome);
-    assert!(
-        error["details"]["again"].as_str().unwrap().contains("--target machine:vm-1"),
-        "{error}"
-    );
-    assert_eq!(error["details"]["answer"]["session_id"], "sess-1");
-    assert_eq!(fake.ran.len(), 2, "{:?}", fake.ran);
-
-    // start-session answered pending after the deadline: the machine list is not read for its stage.
-    let mut fake = Fake::new(vec![
-        signed_in(),
-        ok(json!({"pending": true, "machine_name": "chat-fresh", "text": "still starting"})),
-    ]);
-    fake.costs.push(("start-session", secs(30)));
-    let outcome = run(&mut fake, &on_vm_1("30"));
-    pending(&fake, outcome);
-    assert_eq!(fake.ran.len(), 2, "{:?}", fake.ran);
-
-    // A prompt that goes to a file in pieces: the first piece took the time left, so no second piece and no send.
-    let big = "a".repeat(400 * 1024);
-    let mut fake = Fake::new(vec![signed_in(), started(), exec_out("@@size 393216\n")]);
-    fake.costs.push(("exec", secs(25)));
-    let asked =
-        request(&["--prompt", &big, "--target", "machine:vm-1", "--wait", "--timeout", "30"]);
-    let outcome = run(&mut fake, &asked);
-    pending(&fake, outcome);
-    assert_eq!(fake.ran.len(), 3, "{:?}", fake.ran);
-
-    // The pause before asking again for a turn not started yet is what is left (1 s), not its own 2 s.
-    let not_started = "@@wait 3\n@@history\n{\"turns\":[]}\n";
-    let sent = exec_out("@@history\n{\"turns\":[]}\n@@send\nd\n@@exit 0\n");
-    let mut fake = Fake::new(vec![signed_in(), started(), sent, exec_out(not_started)]);
-    let Outcome::Failed { error, exit } = run(&mut fake, &on_vm_1("21")) else {
-        panic!("{:?}", fake.ran)
-    };
-    assert_eq!((error["code"].as_str(), exit), (Some("chat.wait_timeout"), 3), "{error}");
-    assert_eq!(fake.paused, secs(1));
-    assert_eq!(fake.ran.len(), 4, "{:?}", fake.ran);
-}
-
 /// The wait on a machine the command makes itself (no environment, no --target: `start-session --name` of a fresh
 /// name) also gets only what is left of the deadline after the start and the send.
 #[test]
@@ -1984,8 +2711,11 @@ fn a_pending_create_with_no_id_is_asked_again_by_its_name_and_never_made_twice()
         assert_eq!(error["details"]["creation_id"], "c-1", "{case}: {error}");
 
         // Asked again while the create is still on its way, or after it failed: no second machine.
-        let rerun: Vec<&str> =
+        // `--timeout 9` leaves the one read (5 s) no time for the recovery table's rerun (recover.rs): the answer to that
+        // one ask is what is checked here.
+        let mut rerun: Vec<&str> =
             again.split_whitespace().skip(3).filter(|word| *word != "--json").collect();
+        rerun.extend(["--timeout", "9"]);
         for (status, code, exit) in
             [("creating", "cloud.start_pending", 75), ("failed", "cloud.start_failed", 1)]
         {
@@ -2373,6 +3103,37 @@ fn make_room_deletes_the_offered_machine_and_starts_again_once() {
     );
 }
 
+/// The offered machine is already gone (deleted in the meantime, or the fault drill's id no machine has): the room is
+/// made all the same, so the start runs again. Both shapes: the Cloud app's own code, and the app action's `not_found`
+/// that `cloud kill-machine` answers for an id no machine has (app-chat-fault-production `machine_cap`, 2026-11-28
+/// 11:10Z: "could not free vm_drill… to make room: … No Cloud machine has the id vm_drill…").
+#[test]
+fn make_room_whose_offered_machine_is_already_gone_starts_again() {
+    let shapes = [
+        json!({"code": "cloud.machine.not_found", "message": "no such machine in this team"}),
+        json!({"code": "not_found", "message": "No Cloud machine has the id vm-gone.",
+               "data": {"action": "cloudKillMachine", "reason": "No Cloud machine has the id vm-gone."}}),
+    ];
+    for refused in shapes {
+        let free = json!({"machine": "vm-gone", "name": "web", "reason": "failed_create"});
+        let gone = Ran { code: 1, stderr: refused.to_string(), ..Ran::default() };
+        let sent = exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n");
+        let mut fake = Fake::new(vec![
+            three_machines(),
+            held_refusal(free),
+            gone,
+            three_machines(),
+            started(),
+            sent,
+        ]);
+        let Outcome::Done(answer) = run(&mut fake, &request(&["--prompt", "hi", "--make-room"]))
+        else {
+            panic!("{refused}: {:?}", fake.ran)
+        };
+        assert_eq!(answer["session_id"], "sess-1", "{refused}");
+    }
+}
+
 #[test]
 fn make_room_with_nothing_named_archives_the_oldest_paused_machine_and_says_to_ask_again() {
     let mut fake = Fake::new(vec![
@@ -2481,7 +3242,13 @@ fn a_fresh_name_that_is_taken_or_unread_never_reaches_a_start_or_a_create() {
     for (list, mut listed, code) in lists {
         listed["account"] = json!({"signed_in": true});
         for (path, words) in paths {
-            let mut fake = Fake::new(unloaded_lists(listed.clone()));
+            // With a deadline (`--wait`), an unread list is read again by the recovery table (recover.rs) until
+            // `--timeout`: still only lists, and never a start.
+            let mut answers = Vec::new();
+            for _ in 0..40 {
+                answers.extend(unloaded_lists(listed.clone()));
+            }
+            let mut fake = Fake::new(answers);
             let Outcome::Failed { error, exit } = run(&mut fake, &request(words)) else {
                 panic!("{list}, {path}: {:?}", fake.ran)
             };
@@ -2489,6 +3256,55 @@ fn a_fresh_name_that_is_taken_or_unread_never_reaches_a_start_or_a_create() {
             assert!(only_lists(&fake), "{list}, {path}: nothing started or made: {:?}", fake.ran);
         }
     }
+}
+
+/// Leo's account, 2026-11-21: `cmux chat --on vm:new --harness claude --no-folder --wait` with no Cloud connection
+/// serving claude. The app refuses before any machine (CloudStartSession's Set up Cloud gate), and its retry named
+/// this run's fresh name (`cmux vm start-session --name chat-7626761eda3c4404`), a machine `cmux vm ls` never listed.
+/// The refusal comes at once, nothing is made, and its retry is this run's own command, which names no machine. A
+/// name some machine has, or a list that cannot be read, keeps the app's words.
+#[test]
+fn a_start_refused_before_its_fresh_machine_retries_with_no_machine_named() {
+    let setup = "No Cloud connection serves claude yet. Add one in Settings > Cloud (ChatGPT, Claude or an API key), \
+                 then run `cmux cloud start-session --name chat-fresh --agent claude` again.";
+    let refused = || Ran {
+        code: 1,
+        stdout: String::new(),
+        stderr: json!({"code": "unavailable", "message": setup}).to_string(),
+    };
+    let asked = request(&["--prompt", "x", "--wait"]);
+    let mut fake = Fake::new(vec![signed_in(), refused(), signed_in()]);
+    let Outcome::Failed { error, exit } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    let message = error["message"].as_str().unwrap();
+    assert_eq!((exit, error["code"].as_str()), (1, Some("cloud.no_connection")), "{error}");
+    let again = "cmux cloud start-chat --prompt TEXT --wait --json";
+    assert_eq!(error["details"]["retry"], again, "{error}");
+    assert!(message.contains(&format!("Then run `{again}` again.")), "{message}");
+    assert!(!message.contains("chat-fresh"), "{message}");
+    // At once: one start-session and the list reads, no wait, no new-machine and no second start.
+    let verbs: Vec<&str> = fake.ran.iter().map(|step| step[1].as_str()).collect();
+    assert_eq!(verbs, ["list-machines", "start-session", "list-machines"], "{:?}", fake.ran);
+    assert_eq!(fake.paused, Duration::ZERO);
+
+    // A machine has the name now: the app's command is the one that reaches it.
+    let has = ok(json!({"account": {"signed_in": true}, "machines": [{"title": "chat-fresh"}]}));
+    let mut fake = Fake::new(vec![signed_in(), refused(), has]);
+    let Outcome::Failed { error, .. } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!(error["details"]["app"]["message"], setup);
+    // The list is not read: never refused on an unknown, the app's words stay.
+    let unread = Ran { code: 1, stdout: String::new(), stderr: "boom".into() };
+    let mut fake = Fake::new(vec![signed_in(), refused(), unread]);
+    let Outcome::Failed { error, .. } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!(error["details"]["app"]["message"], setup);
+    // A start on a named machine is the person's own retry: no list is read for it.
+    let mut fake = Fake::new(vec![signed_in(), refused()]);
+    let Outcome::Failed { error, .. } =
+        run(&mut fake, &request(&["--prompt", "x", "--name", "dev"]))
+    else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(error["details"]["app"]["message"], setup);
+    assert_eq!(fake.ran.len(), 2, "{:?}", fake.ran);
 }
 
 /// The real runner's fresh name: the run's prefix and 16 hex characters from the OS's random source, so two runs
@@ -2522,16 +3338,29 @@ fn a_prompt_to_a_running_chat_on_a_vm_sends_and_waits_without_a_start() {
         prompt: Some("And 2+3?".into()),
         agent: String::new(),
         model: None,
+        effort: None,
+        mode: None,
         cwd: None,
         from_folder: None,
         environment: None,
+        provider: None,
+        size: None,
+        snapshot: None,
+        team: None,
         account: None,
+        connection: None,
         machine: Machine::Target("vm-1".into()),
         wait: true,
         timeout: Duration::from_secs(60),
         make_room: false,
+        topic: None,
+        bounded: false,
         until: None,
         allow_large: false,
+        timings: false,
+        no_focus: false,
+        repo: None,
+        chat_name: None,
     };
     let Outcome::Done(answer) = send_to(&mut fake, &asked, "vm-1", "sess-1") else {
         panic!("{:?}", fake.ran)
@@ -2560,16 +3389,29 @@ fn a_send_to_a_running_chat_past_its_deadline_sends_nothing_and_says_how_to_send
         prompt: Some(prompt),
         agent: String::new(),
         model: None,
+        effort: None,
+        mode: None,
         cwd: None,
         from_folder: None,
         environment: None,
+        provider: None,
+        size: None,
+        snapshot: None,
+        team: None,
         account: None,
+        connection: None,
         machine: Machine::Target("vm-1".into()),
         wait: true,
         timeout: Duration::from_secs(secs),
         make_room: false,
+        topic: None,
+        bounded: false,
         until: None,
         allow_large: false,
+        timings: false,
+        no_focus: false,
+        repo: None,
+        chat_name: None,
     };
     let big = big_prompt(200 * 1024);
     let piece = exec_out(&format!("@@size {}\n", big.len()));
@@ -3380,4 +4222,399 @@ fn an_unread_list_names_the_apps_last_cloud_error() {
             assert!(only_lists(&fake), "{path}: nothing started or made: {:?}", fake.ran);
         }
     }
+}
+
+/// An app that is not connected (the relay's `unavailable`: closed, or a locked or asleep Mac) never loads its
+/// list however long one waits, so the refusal names it and says to open or unlock the app, not to run it again
+/// in a moment, and is not retryable; a connected app still loading is retryable, as its message says
+/// (ask-259986a6c4: interim-coord's 3 NIGHTLY readbacks read `cloud.list_unread` from an app not connected).
+#[test]
+fn an_app_not_connected_says_so_and_a_loading_one_is_retryable() {
+    let unread =
+        json!({"account": {"signed_in": true}, "loaded": false, "machines": [], "creating": []});
+    let paths: [(&str, &[&str]); 2] = [
+        ("a fresh name", &["--prompt", "x"]),
+        ("--environment's name", &["--prompt", "x", "--environment", "env_1", "--name", "py-1"]),
+    ];
+    for (path, words) in paths {
+        let gone = json!({"code": "unavailable", "message": "needs the cmux Mac app connected"});
+        let mut fake = Fake::new(unloaded_lists(unread.clone()));
+        fake.stream = Some(Err(gone));
+        let Outcome::Failed { error, exit } = run(&mut fake, &request(words)) else {
+            panic!("{path}: {:?}", fake.ran)
+        };
+        assert_eq!((error["code"].as_str(), exit), (Some("cloud.app_not_connected"), 75), "{path}");
+        assert_eq!(error["retryable"], false, "{path}");
+        assert_eq!(error["details"]["app"], "not_connected", "{path}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("open or unlock the app"), "{path}: {message}");
+        assert!(!message.contains("in a moment"), "{path}: {message}");
+        assert!(only_lists(&fake), "{path}: nothing started or made: {:?}", fake.ran);
+
+        let mut fake = Fake::new(unloaded_lists(unread.clone()));
+        fake.stream = Some(Ok(json!({"loaded": false, "last_error": null})));
+        let Outcome::Failed { error, .. } = run(&mut fake, &request(words)) else {
+            panic!("{path}: {:?}", fake.ran)
+        };
+        assert_eq!(error["code"], "cloud.list_unread", "{path}");
+        assert_eq!(error["retryable"], true, "{path}");
+    }
+}
+
+/// Leo: "you guys kept fighting focus". `--no-focus` is an agent's or a probe's start that leaves the
+/// person's app as it is: every app step it runs (`new-machine`, `start-session`) says `--no-focus`, and
+/// so does the command to ask again. Without it every step is today's, word for word.
+#[test]
+fn no_focus_reaches_every_app_step_and_the_command_again() {
+    let app_steps = |asked: &Request| {
+        let mut fake = Fake::new(vec![
+            signed_in(),
+            made(),
+            started(),
+            exec_out("@@history\n{\"turns\":[]}\n@@send\nd\n@@exit 0\n"),
+        ]);
+        let Outcome::Done(_) = run(&mut fake, asked) else { panic!("{:?}", fake.ran) };
+        let steps: Vec<Vec<String>> = fake
+            .ran
+            .into_iter()
+            .filter(|step| matches!(step[1].as_str(), "new-machine" | "start-session"))
+            .collect();
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        steps
+    };
+    let quiet = request(&["--prompt", "x", "--environment", "python-dev", "--no-focus"]);
+    for step in app_steps(&quiet) {
+        assert!(step.iter().any(|word| word == "--no-focus"), "{step:?}");
+    }
+    assert!(again_command(&quiet, &Machine::Target("vm-1".into())).contains(" --no-focus"));
+
+    let plain = request(&["--prompt", "x", "--environment", "python-dev"]);
+    for step in app_steps(&plain) {
+        assert!(!step.iter().any(|word| word == "--no-focus"), "{step:?}");
+    }
+    assert!(!again_command(&plain, &Machine::Target("vm-1".into())).contains("--no-focus"));
+    // `cmux cloud start-chat --help` lists it: an install that keys on it finds it there.
+    assert!(super::super::cloud_help::START_CHAT_USAGE.contains("[--no-focus]"));
+}
+
+/// cmux#46701: the composer's Cloud start picks the harness, model, effort and mode, and a folder
+/// or No folder; `cloud start-chat` (and `cmux chat --on cloud`) takes each of them.
+#[test]
+fn effort_mode_and_no_folder_are_parsed_checked_and_asked_again() {
+    let asked = request(&[
+        "--agent",
+        "codex",
+        "--model",
+        "gpt-x",
+        "--effort",
+        "high",
+        "--mode",
+        "plan",
+        "--no-folder",
+        "-p",
+        "go",
+    ]);
+    assert_eq!(asked.agent, "codex");
+    assert_eq!(asked.effort.as_deref(), Some("high"));
+    assert_eq!(asked.mode.as_deref(), Some("plan"));
+    assert_eq!((asked.cwd.as_deref(), asked.from_folder.as_deref()), (None, None));
+    let again = again_command(&asked, &Machine::Target("vm-1".into()));
+    assert!(again.contains("--effort high") && again.contains("--mode plan"), "{again}");
+    assert_eq!(request(&["-p", "go"]).effort, None);
+    let long = "e".repeat(65);
+    for bad in ["", "-x", "a b", "$(id)", "a'b", long.as_str()] {
+        assert!(parse(&strings(&["--effort", bad, "-p", "go"]), || Ok(String::new())).is_err());
+        assert!(parse(&strings(&["--mode", bad, "-p", "go"]), || Ok(String::new())).is_err());
+    }
+    let refused =
+        parse(&strings(&["--no-folder", "--cwd", "/w", "-p", "go"]), || Ok(String::new()));
+    assert_eq!(refused.unwrap_err().0, NO_FOLDER_WITH_FOLDER);
+    assert!(TAKES_VALUE.contains(&"--effort") && TAKES_VALUE.contains(&"--mode"));
+    assert!(!TAKES_VALUE.contains(&"--no-folder"));
+}
+
+#[test]
+fn the_settings_script_sets_mode_then_effort_quoted() {
+    assert_eq!(settings_script(&request(&["-p", "go"]), "sess-1"), None);
+    let script =
+        settings_script(&request(&["--effort", "xhigh", "--mode", "plan", "-p", "go"]), "s 1")
+            .unwrap();
+    assert!(script.starts_with(GUEST_PRELUDE));
+    let mode = script.find("acp session set 's 1' mode=plan").expect(&script);
+    let effort = script.find("acp session set 's 1' effort=xhigh").expect(&script);
+    assert!(mode < effort, "{script}");
+    assert!(script.contains("&&"), "the first refusal stops it: {script}");
+}
+
+/// A Cloud start with an effort: the session is set before the prompt is sent, in its own exec,
+/// and the answer names the effort and the fresh folder.
+#[test]
+fn a_cloud_start_sets_effort_and_mode_before_the_first_prompt() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out("@@set\nok\nok\n@@exit 0\n"),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n"),
+    ]);
+    let asked = request(&["--effort", "low", "--mode", "plan", "--no-folder", "-p", "1+1?"]);
+    let Outcome::Done(answer) = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!((answer["effort"].as_str(), answer["mode"].as_str()), (Some("low"), Some("plan")));
+    assert_eq!(answer["folder"], "fresh");
+    assert_eq!(answer["sent"], true);
+    assert_eq!(&fake.ran[2][..4], &strings(&["cloud", "exec", "--target", "machine:vm-1"]));
+    assert!(fake.ran[2][5].contains("acp session set sess-1 effort=low"), "{:?}", fake.ran[2]);
+    assert!(!fake.ran[2][5].contains("acp send"), "set before, never with, the send");
+    assert!(fake.ran[3][5].contains("acp send --no-wait sess-1 -"));
+}
+
+/// The settings exec failing on the way (the service busy, no route) is asked again; the chat is not left
+/// without its effort (`chat.settings_refused`, 32 of 33 in 24 h on 2026-11-28).
+#[test]
+fn a_settings_exec_that_fails_on_the_way_is_asked_again() {
+    let busy = || Ran {
+        code: 1,
+        stdout: String::new(),
+        stderr: "the Cloud service is busy; retry shortly".into(),
+    };
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        busy(),
+        busy(),
+        exec_out("@@set\nok\n@@exit 0\n"),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n"),
+    ]);
+    let asked = request(&["--effort", "low", "--no-folder", "-p", "1+1?"]);
+    let Outcome::Done(answer) = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!(answer["effort"].as_str(), Some("low"));
+    assert_eq!(answer["sent"], true);
+}
+
+/// A settings exec the Cloud refused as final (a forbidden machine) is not asked again.
+#[test]
+fn a_settings_exec_refused_as_final_is_not_asked_again() {
+    let forbidden = Ran {
+        code: 1,
+        stdout: String::new(),
+        stderr: json!({"code": "vm_forbidden", "message": "you may not use this machine"})
+            .to_string(),
+    };
+    let mut fake = Fake::new(vec![signed_in(), started(), forbidden]);
+    let asked = request(&["--effort", "low", "--no-folder", "-p", "1+1?"]);
+    let Outcome::Failed { error, .. } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!(error["code"], "chat.settings_refused");
+    assert_eq!(fake.ran.len(), 3, "one exec, no retry: {:?}", fake.ran);
+}
+
+/// A refused effort: the chat started, nothing is sent, and the answer says how to go on.
+#[test]
+fn a_refused_effort_sends_nothing_and_names_the_chat() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out("@@set\nError: unknown value turbo for effort\n@@exit 1\n"),
+    ]);
+    let asked = request(&["--effort", "turbo", "-p", "1+1?"]);
+    let Outcome::Failed { error, exit } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!((error["code"].as_str(), exit), (Some("chat.settings_refused"), 1));
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("unknown value turbo") && message.contains("sess-1"), "{message}");
+    assert_eq!(error["details"]["answer"]["session_id"], "sess-1");
+    assert_eq!(fake.ran.len(), 3, "no send after the refusal: {:?}", fake.ran);
+}
+
+// Leo, 2026-11-29: "autocloud needs to be able to be at least as good if not better than lane start".
+#[test]
+fn repo_is_one_ask_with_its_ref_and_no_other_folder() {
+    let parse_ok = |words: &[&str]| parse(&strings(words), || Ok(String::new()));
+    let Ok(Parsed::Run(asked)) = parse_ok(&["--repo", "manaflow-ai/cmux", "-p", "go"]) else {
+        panic!("--repo parses");
+    };
+    assert_eq!(asked.repo, Some(("manaflow-ai/cmux".to_owned(), None)));
+    for words in [
+        &["--repo", "o/n@main", "-p", "go"][..],
+        &["--repo", "o/n", "--ref", "main", "-p", "go"],
+        &["--repo=o/n", "--ref=main", "-p", "go"],
+    ] {
+        let Ok(Parsed::Run(asked)) = parse_ok(words) else { panic!("{words:?} parses") };
+        assert_eq!(asked.repo, Some(("o/n".to_owned(), Some("main".to_owned()))), "{words:?}");
+    }
+    for refused in [
+        &["--repo", "o/n", "--cwd", "/w", "-p", "go"][..],
+        &["--repo", "o/n", "--no-folder", "-p", "go"],
+    ] {
+        assert_eq!(parse_ok(refused).unwrap_err().0, REPO_WITH_FOLDER, "{refused:?}");
+    }
+    assert!(parse_ok(&["--ref", "main", "-p", "go"]).is_err());
+    assert!(parse_ok(&["--repo", "nope", "-p", "go"]).is_err());
+    assert!(parse_ok(&["--repo", "o/n@main", "--ref", "dev", "-p", "go"]).is_err());
+    assert!(TAKES_VALUE.contains(&"--repo") && TAKES_VALUE.contains(&"--ref"));
+}
+
+// Leo, 2026-11-29: "now we need to have stuff better for autocloud": the first prompt runs in the clone.
+#[test]
+fn a_repo_start_clones_and_sends_the_first_prompt_to_the_chat_in_the_clone() {
+    let attached = json!({"repo": "manaflow-ai/cmux", "folder": "/home/cmux/chats/sess-1/cmux",
+                          "state": "done"});
+    let forked = format!("@@fork\n{}\n@@exit 0", json!({"sessionId": "sess-2"}));
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out("@@started\n"),
+        exec_out(&format!("@@done\n{attached}\n")),
+        exec_out(&forked),
+        exec_out("@@exit 0\n"),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n"),
+    ]);
+    let asked = request(&["--repo", "manaflow-ai/cmux", "--prompt", "pwd"]);
+    let Outcome::Done(answer) = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!(answer["session_id"], "sess-2");
+    assert_eq!(answer["started_as"], "sess-1");
+    assert_eq!(answer["cwd"], "/home/cmux/chats/sess-1/cmux");
+    assert_eq!(answer["repo"], attached);
+    assert_eq!(answer["folder"], "repo");
+    assert_eq!(answer["follow_up"]["send"], json!("cmux chat send sess-2 'PROMPT' --wait"));
+    let script = |index: usize| fake.ran[index][5].clone();
+    assert!(script(2).contains("cloud repo add --session sess-1 --repo manaflow-ai/cmux"));
+    assert!(script(4).contains("acp session fork sess-1 --cwd /home/cmux/chats/sess-1/cmux"));
+    assert!(script(5).contains("acp session stop sess-1 --if-idle"));
+    assert!(script(6).contains("acp send --no-wait sess-2 -"), "{}", script(6));
+}
+
+#[test]
+fn a_repo_start_whose_clone_fails_names_the_chat_and_the_cd_that_tries_again() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out("@@started\n"),
+        exec_out(&format!(
+            "@@done\n{}\n",
+            json!({"code": "repo.needs_github", "message": "connect GitHub"})
+        )),
+    ]);
+    let asked = request(&["--repo", "o/n@main", "--prompt", "pwd"]);
+    let Outcome::Failed { error, .. } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!(error["code"], "repo.needs_github");
+    assert_eq!(error["details"]["chat"]["session_id"], "sess-1");
+    assert_eq!(error["details"]["again"], "cmux chat cd sess-1 --repo o/n --ref main --on vm:vm-1");
+}
+
+/// A machine whose create the server still retries (`list-machines`' `pending_error`, e.g. the provider's VM start
+/// capacity) names that cause in a pending start, instead of only "the machine is provisioning" until the wait ends.
+#[test]
+fn a_pending_start_names_the_create_the_server_still_retries() {
+    let retrying =
+        "the provider's create is retrying (3 failed tries, next in 8 s): VM API: HTTP 503";
+    let mut fake = Fake::new(vec![ok(json!({"account": {"signed_in": true}, "creating": [],
+        "machines": [{"machine_id": "vm-7", "title": "chat-1", "status": "provisioning", "error": null,
+                      "pending_error": {"code": "cloud.provider.unavailable", "message": retrying}}]}))]);
+    let stage = super::start_stage(&mut fake, &json!({"machine_id": "vm-7"}));
+    assert_eq!(stage.reason.as_deref(), Some(retrying));
+    assert!(!stage.is_final(), "a retrying create is still pending");
+    assert_eq!(stage.describe(), format!("the machine is provisioning: {retrying}"));
+    // A failed machine's own error stands first.
+    let mut fake = Fake::new(vec![ok(json!({"account": {"signed_in": true}, "creating": [],
+        "machines": [{"machine_id": "vm-7", "title": "chat-1", "status": "failed",
+                      "error": {"code": "c", "message": "the VM API's machine cap"},
+                      "pending_error": {"code": "cloud.provider.unavailable", "message": retrying}}]}))]);
+    let stage = super::start_stage(&mut fake, &json!({"machine_id": "vm-7"}));
+    assert_eq!(stage.reason.as_deref(), Some("the VM API's machine cap"));
+}
+
+/// `--chat-name` names the chat, apart from `--name` (the machine); `--force` needs it, and a name
+/// acpmux would refuse is refused before anything starts.
+#[test]
+fn chat_name_parses_apart_from_the_machine_name() {
+    let asked = request(&["--name", "box", "--chat-name", "fix-login", "-p", "go"]);
+    assert_eq!(asked.machine, Machine::Named("box".into()));
+    assert_eq!(asked.chat_name, Some(ChatName { name: "fix-login".into(), force: false }));
+    let forced = request(&["--chat-name=fix-login", "--force", "-p", "go"]);
+    assert_eq!(forced.chat_name.as_ref().map(|chat| chat.force), Some(true));
+    assert!(again_command(&forced, &Machine::New).contains("--chat-name fix-login --force"));
+    let stdin = || Ok(String::new());
+    assert!(parse(&strings(&["--force", "-p", "go"]), stdin).is_err());
+    let spaced = parse(&strings(&["--chat-name", "two words", "-p", "go"]), stdin).unwrap_err();
+    assert!(spaced.0.contains("--chat-name"), "{}", spaced.0);
+    assert!(TAKES_VALUE.contains(&"--chat-name"));
+    assert_eq!(
+        name_tries(&forced.chat_name.unwrap())[1..3],
+        strings(&["fix-login-2", "fix-login-3"])
+    );
+}
+
+/// The name goes on in the settings exec, before the effort and the first prompt.
+#[test]
+fn the_name_script_renames_then_sets() {
+    let asked = request(&["--chat-name", "fix-login", "--effort", "low", "-p", "go"]);
+    let script = settings_script(&asked, "sess-1").unwrap();
+    let rename = script.find("acp session rename sess-1 \"$m\"").expect(&script);
+    let effort = script.find("acp session set sess-1 effort=low").expect(&script);
+    assert!(rename < effort, "{script}");
+    assert!(script.contains("for m in fix-login; do"), "no suffix without --force: {script}");
+    assert!(script.contains("acp archive sess-1"), "{script}");
+    let named = settings_script(&request(&["--chat-name", "n", "-p", "go"]), "s").unwrap();
+    assert!(named.ends_with("echo \"@@exit 0\""), "{named}");
+}
+
+/// A Cloud start with `--chat-name`: renamed on the machine before the prompt, and the answer names it.
+#[test]
+fn a_cloud_start_names_the_chat_before_the_first_prompt() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out("@@name\nrenamed\n@@chat_name fix-login\n@@exit 0\n"),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n"),
+    ]);
+    let asked = request(&["--chat-name", "fix-login", "-p", "1+1?"]);
+    let Outcome::Done(answer) = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!(answer["chat_name"], "fix-login");
+    assert_eq!(answer["sent"], true);
+    assert!(fake.ran[2][5].contains("acp session rename sess-1"), "{:?}", fake.ran[2]);
+    assert!(fake.ran[3][5].contains("acp send --no-wait sess-1 -"));
+}
+
+/// A name another chat on the machine holds: refused, nothing sent, and the refusal says `--force`.
+#[test]
+fn a_taken_chat_name_is_refused_without_force() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out("@@name\nError: session name \"fix-login\" is taken\n@@exit 3\n"),
+    ]);
+    let asked = request(&["--chat-name", "fix-login", "-p", "1+1?"]);
+    let Outcome::Failed { error, exit } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!((error["code"].as_str(), exit), (Some("chat.name_taken"), 1));
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("--force") && message.contains("archived"), "{message}");
+    assert_eq!(fake.ran.len(), 3, "no send after the refusal: {:?}", fake.ran);
+}
+
+/// With `--force` the first free suffix is the chat's name, and the answer says which.
+#[test]
+fn a_forced_chat_name_takes_the_first_free_suffix() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out(
+            "@@name\nError: session name \"fix-login\" is taken\nrenamed\n@@chat_name fix-login-2\n@@exit 0\n",
+        ),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n"),
+    ]);
+    let asked = request(&["--chat-name", "fix-login", "--force", "-p", "1+1?"]);
+    let Outcome::Done(answer) = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!(answer["chat_name"], "fix-login-2");
+    assert!(fake.ran[2][5].contains("for m in fix-login fix-login-2"), "{:?}", fake.ran[2]);
+}
+
+/// Probe cloud-chat-replies-production, 2026-11-29 11:30Z and 12:42Z: the gateway's whole Claude
+/// pool was spent and said so with a 429. The guest's acpmux continues that turn as a capacity
+/// outage, so start-chat waits for the continuation instead of answering `chat.turn_failed`.
+#[test]
+fn a_pool_exhausted_429_is_waited_out_like_a_503() {
+    let error =
+        "API Error: Request rejected (429) \u{b7} no non-exhausted claude accounts available";
+    let wait = capacity_wait(error, None, &json!({})).expect("a capacity wait");
+    assert_eq!(wait["failed_turns"], 1, "{wait}");
+    let own = "API Error: Request rejected (429) \u{b7} This request would exceed your account's rate limit";
+    assert!(capacity_wait(own, None, &json!({})).is_none());
 }

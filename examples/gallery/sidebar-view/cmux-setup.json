@@ -1,0 +1,16 @@
+{
+  // A view of your own, no colors: customize/ is the customize app (a Scene SDK app). It draws
+  // the sidebar's hover card and decorates its rows, and follows whatever theme you wear.
+  "cmuxSetup": 1,
+  "id": "manaflow-ai/starter-sidebar-view",
+  "name": "Starter Sidebar View",
+  "tagline": "Your own hover card and rows.",
+  "description": "Your own hover card and rows.",
+  "version": "1.0.0",
+  "license": "MIT",
+  "cmuxProfile": 1,
+  "settings": {
+    "sidebar.hoverCards.enabled": true,
+    "sidebar.hoverCards.delay": 300
+  }
+}

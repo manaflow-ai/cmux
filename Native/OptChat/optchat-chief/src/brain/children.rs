@@ -18,6 +18,8 @@ use super::{Brain, Source};
 use crate::acpmux::AgentEvent;
 use crate::state::{ChildRecord, ChildStatus};
 
+pub(super) const NO_REPLY_TEXT: &str = "(no reply text)";
+
 fn busy(status: SessionStatus) -> bool {
     matches!(status, SessionStatus::Running | SessionStatus::Waiting)
 }
@@ -39,6 +41,9 @@ impl Brain {
                     .filter(|s| {
                         s.peer.is_none()
                             && s.permission.is_some()
+                            // Its session is on another daemon of the home:
+                            // its request still waits there.
+                            && s.daemon.as_deref().is_none_or(|d| self.is_this_daemon(d))
                             && !sessions
                                 .iter()
                                 .any(|session| Some(&session.session_id) == s.session_id.as_ref())
@@ -86,6 +91,7 @@ impl Brain {
                 }
                 self.ensure_chief_inbox(&sessions_listed);
                 self.adopt_orphans(false);
+                self.catch_up_background();
                 self.reconcile_children();
                 self.maybe_start_turn();
                 self.prewarm_next_turn();
@@ -99,6 +105,9 @@ impl Brain {
                     Some("the acpmux daemon ended (sessions were ended); the host stops".into());
             }
             AgentEvent::SessionChanged(session) => self.on_session(session),
+            AgentEvent::BackgroundTurn { session_id, state } => {
+                self.on_background_turn(&session_id, &state)
+            }
             AgentEvent::Permission {
                 session_id,
                 permission_id,
@@ -442,7 +451,7 @@ impl Brain {
             Ok(events) => {
                 let (mut replies, last_end, _) = ended_replies(&events);
                 if replies.is_empty() {
-                    replies.push("(no reply text)".to_owned());
+                    replies.push(NO_REPLY_TEXT.to_owned());
                 }
                 let text = replies
                     .iter()
@@ -554,6 +563,278 @@ fn goal_of(event: &AcpmuxEvent) -> Option<&Value> {
 
 /// Whether the session reported a goal in `events` (Codex's own, set from
 /// the stop condition: goal.rs).
+/// Whether a prompt came after seq `end` in `events` (acpmux logs `user_message` when a prompt
+/// is taken, `turn_started` when it runs): the turn that ended at `end` is not the run's end,
+/// the next one is. A Chief restart cuts a turn, and the Chief's next prompt can be queued behind
+/// it before the reopened session's idle reaches the host.
+/// A prompt acpmux refused or took back out of its queue (`prompt_refused`, `queue_removed`)
+/// starts no turn, so it does not count.
+pub(super) fn prompt_after(events: &[AcpmuxEvent], end: u64) -> bool {
+    let id = |e: &AcpmuxEvent| {
+        e.msg
+            .get("promptId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let dropped: Vec<String> = events
+        .iter()
+        .filter(|e| e.dir == "mux" && matches!(e.kind.as_str(), "prompt_refused" | "queue_removed"))
+        .filter_map(id)
+        .collect();
+    events.iter().any(|e| {
+        e.seq > end
+            && e.dir == "mux"
+            && match e.kind.as_str() {
+                "turn_started" => true,
+                "user_message" => id(e).is_none_or(|p| !dropped.contains(&p)),
+                _ => false,
+            }
+    })
+}
+
+/// Whether every prompt in `events` (at least one) was an acpmux notice (`user_message` whose
+/// `_meta.provenance.kind` is `notice`: a background command of its own finished, a watch
+/// fired), none the Chief's or the person's.
+/// acpmux batches notices that arrive together into one `agent_digest` prompt whose messages are
+/// each a notice (live, Nov 18: most notices came that way); it counts as a notice too.
+pub(super) fn notice_only(events: &[AcpmuxEvent]) -> bool {
+    let mut prompts = events
+        .iter()
+        .filter(|e| e.dir == "mux" && e.kind == "user_message")
+        .peekable();
+    prompts.peek().is_some() && prompts.all(|e| is_notice(&e.msg))
+}
+
+pub(super) fn has_task_prompt(events: &[AcpmuxEvent]) -> bool {
+    events
+        .iter()
+        .any(|event| event.dir == "mux" && event.kind == "user_message" && !is_notice(&event.msg))
+}
+
+fn is_notice(msg: &serde_json::Map<String, Value>) -> bool {
+    let Some(provenance) = msg.get("_meta").and_then(|m| m.get("provenance")) else {
+        return false;
+    };
+    match provenance.get("kind").and_then(Value::as_str) {
+        Some("notice") => true,
+        Some("agent_digest") => provenance
+            .get("messages")
+            .and_then(Value::as_array)
+            .is_some_and(|m| {
+                !m.is_empty()
+                    && m.iter().all(|x| {
+                        x.pointer("/provenance/kind").and_then(Value::as_str) == Some("notice")
+                    })
+            }),
+        // The inbox's wake for held tool notices (task ends): each of its messages a notice.
+        Some("inbox_notice") => {
+            let mut messages = inbox_notice_messages(Some(provenance)).peekable();
+            messages.peek().is_some()
+                && messages.all(|m| m.get("notice").is_some_and(Value::is_object))
+        }
+        _ => false,
+    }
+}
+
+/// The most background work a subagent record keeps (a leak never grows it).
+const BACKGROUND_KEPT: usize = 64;
+
+/// A subagent's background work still pending after `events`, from `pending` (what was pending
+/// before them): the harness's background shells and monitors (acpmux `process_update`, Claude
+/// Code and Codex alike: `running` adds its id, any other state removes it) and the daemon's
+/// tasks (`bg_start`: a `bg-…` id in its result adds it; its notice, or a `bg_stop` naming it,
+/// removes it). Work pending when a run ends will wake the subagent again with a notice
+/// (tests/subagent_waiting.rs).
+pub(super) fn background_after(pending: &[String], events: &[AcpmuxEvent]) -> Vec<String> {
+    let mut out: Vec<String> = pending.to_vec();
+    let add = |out: &mut Vec<String>, id: String| {
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    };
+    for e in events {
+        match (e.dir.as_str(), e.kind.as_str()) {
+            ("mux", "process_update") => {
+                let Some(p) = e.msg.get("process") else {
+                    continue;
+                };
+                let Some(id) = p.get("id").and_then(Value::as_str) else {
+                    continue;
+                };
+                if p.get("state").and_then(Value::as_str) == Some("running") {
+                    add(&mut out, id.to_owned());
+                } else {
+                    out.retain(|x| x != id);
+                }
+            }
+            ("in", "tool_call" | "tool_call_update") => {
+                let text = Value::Object(e.msg.clone()).to_string();
+                let started = e.kind == "tool_call_update" && text.contains("bg_start");
+                let stopped = text.contains("bg_stop");
+                if !(started || stopped) {
+                    continue;
+                }
+                for id in bg_ids(&text) {
+                    if stopped {
+                        out.retain(|x| *x != id);
+                    } else {
+                        add(&mut out, id);
+                    }
+                }
+            }
+            ("mux", "user_message") => {
+                for id in notice_task_ids(&e.msg) {
+                    out.retain(|x| *x != id);
+                }
+            }
+            _ => {}
+        }
+    }
+    let excess = out.len().saturating_sub(BACKGROUND_KEPT);
+    out.drain(..excess);
+    out
+}
+
+/// The daemon task ids (`bg-` and 12 hex digits) in `text`.
+fn bg_ids(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(k) = text[i..].find("bg-") {
+        let start = i + k;
+        let id = &bytes[start + 3..(start + 15).min(bytes.len())];
+        let before = start.checked_sub(1).map(|b| bytes[b]);
+        let after = bytes.get(start + 15).copied();
+        let word = |c: Option<u8>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == b'-');
+        if id.len() == 12 && id.iter().all(u8::is_ascii_hexdigit) && !word(before) && !word(after) {
+            let id = text[start..start + 15].to_owned();
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        i = start + 3;
+    }
+    out
+}
+
+/// The daemon tasks a notice prompt says ended: `bgTaskId` of the notice, or of each notice in
+/// a digest, and the `bg-done-<id>` prompt ids.
+fn notice_task_ids(msg: &serde_json::Map<String, Value>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut take = |v: Option<&Value>| {
+        if let Some(id) = v.and_then(Value::as_str) {
+            out.push(id.trim_start_matches("bg-done-").to_owned());
+        }
+    };
+    take(msg.get("promptId"));
+    let provenance = msg.get("_meta").and_then(|m| m.get("provenance"));
+    take(provenance.and_then(|p| p.get("bgTaskId")));
+    for m in provenance
+        .and_then(|p| p.get("messages"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .chain(inbox_notice_messages(provenance))
+    {
+        take(m.pointer("/provenance/bgTaskId"));
+        take(m.get("promptId"));
+    }
+    // The inbox's wake (`inbox_notice`) lists each thread's prompt ids too.
+    for thread in inbox_notice_threads(provenance) {
+        for id in thread
+            .get("promptIds")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            take(Some(id));
+        }
+    }
+    out
+}
+
+/// The threads of an acpmux inbox wake (`provenance.kind` `inbox_notice`): how a held task end
+/// reaches an idle chat since its exit-0 ends go through the inbox (`bg_notify.rs` `end_hold`).
+fn inbox_notice_threads(provenance: Option<&Value>) -> impl Iterator<Item = &Value> {
+    provenance
+        .filter(|p| p.get("kind").and_then(Value::as_str) == Some("inbox_notice"))
+        .and_then(|p| p.get("threads"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+/// The messages of every thread of an inbox wake ([`inbox_notice_threads`]).
+fn inbox_notice_messages(provenance: Option<&Value>) -> impl Iterator<Item = &Value> {
+    inbox_notice_threads(provenance).flat_map(|t| {
+        t.get("messages")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    })
+}
+
+/// How long past its deadline a task end held in a subagent's inbox may still wake it before
+/// the tick says nothing did ([`held_wake_due`]): the inbox's own timer, then a turn's start.
+pub(super) const HELD_WAKE_GRACE_MS: u64 = 2 * 60 * 1000;
+
+/// When acpmux's inbox owes the chat the wake for a task end it holds, if it holds one no turn
+/// has taken since: an exit-0 end into an idle chat (and a coordinator's or an orphan's into any)
+/// waits in the inbox (`mux` `inbox`, `bg_notify.rs` `end_hold`) up to its `within`, capped by its
+/// class's deadline (`prompt_class::due_at`), then starts a turn. Until then the end has not
+/// failed to wake the chat: it is on its way (a1193, 2026-11-28: the tick read the gap as "nothing
+/// woke it", the Chief told it to go on, and that tell cancelled the turn the inbox started).
+pub(super) fn held_wake_due(events: &[AcpmuxEvent]) -> Option<u64> {
+    /// `prompt_class::RESULT_DEADLINE_MS` / `FYI_DEADLINE_MS`.
+    const RESULT_MS: u64 = 15 * 60 * 1000;
+    const FYI_MS: u64 = 60 * 60 * 1000;
+    // Each held end's prompt id and when its wake is due.
+    let mut held: Vec<(String, u64)> = Vec::new();
+    for e in events.iter().filter(|e| e.dir == "mux") {
+        match e.kind.as_str() {
+            "inbox" => {
+                let provenance = e.msg.get("_meta").and_then(|m| m.get("provenance"));
+                let Some(id) = e.msg.get("promptId").and_then(Value::as_str) else {
+                    continue;
+                };
+                let task_end = id.starts_with("bg-done-")
+                    || provenance.and_then(|p| p.get("bgTaskId")).is_some();
+                let Some(at) = e.at.filter(|_| task_end) else {
+                    continue;
+                };
+                let cap = match e.msg.get("class").and_then(Value::as_str) {
+                    Some("block" | "question") => 0,
+                    Some("fyi") => FYI_MS,
+                    _ => RESULT_MS,
+                };
+                let within = provenance
+                    .and_then(|p| p.get("within"))
+                    .and_then(Value::as_u64);
+                held.retain(|(h, _)| h != id);
+                held.push((
+                    id.to_owned(),
+                    at.saturating_add(within.map_or(cap, |w| w.min(cap))),
+                ));
+            }
+            // The chat took it (into a running turn, or a wake's turn), or it left the inbox.
+            "inbox_noticed" | "inbox_read" | "inbox_removed" => {
+                let ids = e.msg.get("promptIds").and_then(Value::as_array);
+                let gone: Vec<&str> = ids
+                    .into_iter()
+                    .flatten()
+                    .chain(e.msg.get("promptId"))
+                    .filter_map(Value::as_str)
+                    .collect();
+                held.retain(|(h, _)| !gone.contains(&h.as_str()));
+            }
+            // A turn started since: it took what the inbox held.
+            "turn_started" => held.clear(),
+            _ => {}
+        }
+    }
+    held.into_iter().map(|(_, due)| due).max()
+}
+
 pub(super) fn has_goal(events: &[AcpmuxEvent]) -> bool {
     events
         .iter()
@@ -661,7 +942,7 @@ pub(super) fn report_of(replies: &[String], cancelled: bool) -> String {
     let last = replies.last().map_or("", |r| r.as_str());
     if !cancelled {
         return if last.is_empty() {
-            "(no reply text)".to_owned()
+            NO_REPLY_TEXT.to_owned()
         } else {
             last.to_owned()
         };

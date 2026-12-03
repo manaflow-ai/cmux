@@ -10,6 +10,7 @@ the prompt.
 """
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -253,5 +254,186 @@ class CloudChatProofCleanupTests(unittest.TestCase):
             self.assertFalse((Path(tmp) / "calls").exists())
 
 
+FAKE_HUNG_CMUX = r"""#!/usr/bin/env python3
+import sys, time
+if sys.argv[1:] == ["app", "identify", "--json"]:
+    time.sleep(30)  # the app runs and holds its socket, but never answers (run 46320900345)
+sys.exit(2)
+"""
+
+# `open -W` starts the app and waits on it: here a stand-in process under the bundle's MacOS folder.
+FAKE_RUNNING_OPEN = r"""#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --stderr|--stdout) : > "$2"; shift ;;
+    --env) shift ;;
+    --args) break ;;
+    -*) ;;
+    *) app="$1" ;;
+  esac
+  shift
+done
+exec "$app/Contents/MacOS/cmux DEV ccp-test"
+"""
+
+FAKE_SAMPLE = r"""#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do [ "$1" = "-file" ] && out="$2"; shift; done
+cat > "$out" <<'GRAPH'
+Analysis of sampling cmux DEV ccp-test (pid 1) every 1 millisecond
+
+Call graph:
+    2000 Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 2000 start  (in dyld) + 6076  [0x1]
+    +   2000 main  (in cmux DEV ccp-test) + 40  [0x2]
+    +     2000 waitForDaemonHandshake  (in cmux DEV ccp-test) + 12  [0x3]
+    2000 Thread_2
+    + 2000 thread_start  (in libsystem_pthread.dylib) + 8  [0x4]
+
+Total number in stack
+GRAPH
+"""
+
+FAKE_PID_LOG = r"""#!/usr/bin/env python3
+import sys
+predicate = sys.argv[sys.argv.index("--predicate") + 1]
+assert "processID IN {" in predicate, predicate
+print("2026-11-29 15:17:20.1 E  cmux DEV ccp-test[9:1] [com.cmuxterm.app.next:launch] waiting on the daemon")
+"""
+
+
+class CloudChatProofHungAppTests(unittest.TestCase):
+    def test_running_app_that_never_answers_says_where_it_waits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = tmp_path / "cmux DEV ccp-test.app"
+            cli = app / "Contents/Resources/bin/cmux"
+            cli.parent.mkdir(parents=True)
+            cli.write_text(FAKE_HUNG_CMUX)
+            cli.chmod(0o755)
+            binary = app / "Contents/MacOS/cmux DEV ccp-test"
+            binary.parent.mkdir(parents=True)
+            binary.write_text("#!/usr/bin/env python3\nimport time\ntime.sleep(300)\n")  # pgrep -f sees its path
+            binary.chmod(0o755)
+            (app / "Contents/Info.plist").write_bytes(
+                b'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+                b'<key>CFBundleExecutable</key><string>cmux DEV ccp-test</string></dict></plist>')
+            home = tmp_path / "home"
+            (home / "Library/Logs/DiagnosticReports").mkdir(parents=True)
+            tools = {}
+            for name, body in (("open", FAKE_RUNNING_OPEN), ("log", FAKE_PID_LOG), ("sample", FAKE_SAMPLE)):
+                tools[name] = tmp_path / name
+                tools[name].write_text(body)
+                tools[name].chmod(0o755)
+            evidence = tmp_path / "evidence.json"
+            env = {**os.environ, "HOME": str(home), "CMUX_PROOF_LOG_TOOL": str(tools["log"]),
+                   "CMUX_PROOF_OPEN_TOOL": str(tools["open"]), "CMUX_PROOF_SAMPLE_TOOL": str(tools["sample"]),
+                   "CMUX_PROOF_READY_TIMEOUT": "3"}
+            # Its own process group, so the fake app it launches (which can outlive it) is stopped by that group's id.
+            proof = subprocess.Popen(
+                [sys.executable, "-I", str(PROOF), "--app", str(app), "--tag", "ccp-test", "--prompt", CONTEXT,
+                 "--agent", "claude", "--cloud-backend", "staging", "--expected-api-origin",
+                 "https://cloud-api-staging.cmux.dev", "--evidence", str(evidence)],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+            )
+            try:
+                proof.communicate(timeout=240)
+            finally:
+                try:
+                    os.killpg(proof.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass  # the group is gone, or only zombies are left in it (macOS answers EPERM)
+                proof.wait()
+            steps = {step["step"]: step for step in json.loads(evidence.read_text())["steps"]}
+            state = steps["launched app ready"]
+            self.assertTrue(state["app_pids"], state)
+            self.assertRegex(state["stderr"], r"^no answer in 3s: \d+ of \d+ probes timed out \(the last: timed out after \d+s\)$")
+            self.assertIn("waiting on the daemon", state["app_log"]["lines"][0])
+            graph = state["main_thread_sample"]["lines"]
+            self.assertIn("waitForDaemonHandshake", graph[-1])
+            self.assertFalse(any("Thread_2" in line or "thread_start" in line for line in graph), graph)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+FAKE_UNREACHABLE_CMUX = r'''#!/usr/bin/env python3
+import json, sys
+if sys.argv[1:] == ["app", "identify", "--json"]:
+    sys.stderr.write(json.dumps({"code": "app.unreachable", "details": {}, "message": "no cmux app is running"}) + "\n")
+    sys.exit(3)
+sys.exit(2)
+'''
+
+# `open -W` hands the app's stderr to the file it names, and returns when the app exits: here, at once.
+FAKE_EXITING_OPEN = r'''#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --stderr) printf 'Fatal error: launch refused caller-context-7f3a\ntoken=abcdef123456\n' > "$2"; shift ;;
+    --stdout) : > "$2"; shift ;;
+  esac
+  shift
+done
+reports="$HOME/Library/Logs/DiagnosticReports"
+printf '{"app_name":"cmux DEV ccp-test","bug_type":"309"}\n{"exception" : {"type":"EXC_BREAKPOINT","signal":"SIGTRAP"}}\n' \
+  > "$reports/cmux DEV ccp-test-2026-11-28-143040.ips"
+printf 'not ours\n' > "$reports/Other-2026-11-28-143040.ips"
+exit 0
+'''
+
+FAKE_PROCESS_LOG = r'''#!/usr/bin/env python3
+import sys
+assert sys.argv[1] == "show", sys.argv
+assert sys.argv[sys.argv.index("--predicate") + 1] == 'subsystem BEGINSWITH "com.cmuxterm.app."', sys.argv  # APP_LOG_PREDICATE since #66146
+print("2026-11-28 14:30:40.1 E  cmux DEV ccp-test[9:1] [com.cmuxterm.app.next:launch] single instance: handing off")
+'''
+
+
+class CloudChatProofLaunchFailureTests(unittest.TestCase):
+    def test_unready_app_says_why(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = tmp_path / "cmux DEV ccp-test.app"
+            cli = app / "Contents/Resources/bin/cmux"
+            cli.parent.mkdir(parents=True)
+            cli.write_text(FAKE_UNREACHABLE_CMUX)
+            cli.chmod(0o755)
+            (app / "Contents/Info.plist").write_bytes(
+                b'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+                b'<key>CFBundleExecutable</key><string>cmux DEV ccp-test</string></dict></plist>')
+            home = tmp_path / "home"
+            reports = home / "Library/Logs/DiagnosticReports"
+            reports.mkdir(parents=True)
+            (reports / "cmux DEV ccp-test-2026-11-27-101010.ips").write_text("an older run's crash\n")
+            os.utime(reports / "cmux DEV ccp-test-2026-11-27-101010.ips", (1, 1))
+            tools = {}
+            for name, body in (("open", FAKE_EXITING_OPEN), ("log", FAKE_PROCESS_LOG)):
+                tools[name] = tmp_path / name
+                tools[name].write_text(body)
+                tools[name].chmod(0o755)
+            evidence = tmp_path / "evidence.json"
+            env = {**os.environ, "HOME": str(home), "CMUX_PROOF_LOG_TOOL": str(tools["log"]),
+                   "CMUX_PROOF_OPEN_TOOL": str(tools["open"]), "CMUX_PROOF_READY_TIMEOUT": "1"}
+            done = subprocess.run(
+                [sys.executable, "-I", str(PROOF), "--app", str(app), "--tag", "ccp-test", "--prompt", CONTEXT,
+                 "--agent", "claude", "--cloud-backend", "staging", "--expected-api-origin",
+                 "https://cloud-api-staging.cmux.dev", "--evidence", str(evidence)],
+                env=env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+            text = evidence.read_text()
+            self.assertNotIn(CONTEXT, text)
+            self.assertNotIn("abcdef123456", text)
+            steps = {step["step"]: step for step in json.loads(text)["steps"]}
+            state = steps["launched app ready"]
+            self.assertEqual(state["launcher_exit"], 0)
+            self.assertEqual(state["app_pids"], [])
+            self.assertFalse(state["socket"]["path_exists"])
+            self.assertEqual(state["app_stderr"]["lines"], ["Fatal error: launch refused [prompt]"])
+            self.assertEqual(state["app_stderr"]["left_out"], 1)
+            self.assertIn("single instance: handing off", state["app_log"]["lines"][0])
+            self.assertEqual([report["file"] for report in state["crash_reports"]],
+                             ["cmux DEV ccp-test-2026-11-28-143040.ips"])
+            self.assertIn("EXC_BREAKPOINT", state["crash_reports"][0]["exception"])
+            self.assertNotIn("app_stderr", done.stdout)

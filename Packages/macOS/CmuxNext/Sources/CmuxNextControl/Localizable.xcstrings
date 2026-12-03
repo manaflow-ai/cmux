@@ -525,6 +525,137 @@
         }
       }
     },
+    "control.error.responseTooLarge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Response of %1$lld bytes is over the %2$lld-byte limit for one reply; ask for less"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "الرد بحجم %1$lld بايت يتجاوز حد الرد الواحد البالغ %2$lld بايت؛ اطلب أقل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Odgovor od %1$lld bajtova prelazi ograničenje od %2$lld bajtova za jedan odgovor; zatražite manje"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Svaret på %1$lld byte overskrider grænsen på %2$lld byte for ét svar; bed om mindre"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Die Antwort mit %1$lld Bytes überschreitet das Limit von %2$lld Bytes pro Antwort; fordere weniger an"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La respuesta de %1$lld bytes supera el límite de %2$lld bytes por respuesta; pide menos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La réponse de %1$lld octets dépasse la limite de %2$lld octets par réponse ; demandez moins"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La risposta di %1$lld byte supera il limite di %2$lld byte per risposta; chiedine meno"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "応答 (%1$lld バイト) が 1 回の応答の上限 %2$lld バイトを超えています。要求を減らしてください"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ការឆ្លើយតប %1$lld បៃ លើសដែនកំណត់ %2$lld បៃ សម្រាប់ការឆ្លើយតបមួយ; សូមស្នើតិចជាងនេះ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "응답 크기 %1$lld바이트가 응답 1회 한도 %2$lld바이트를 넘습니다. 더 적게 요청하세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Svaret på %1$lld byte er over grensen på %2$lld byte for ett svar; be om mindre"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Odpowiedź o rozmiarze %1$lld B przekracza limit %2$lld B na jedną odpowiedź; poproś o mniej"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "A resposta de %1$lld bytes passa do limite de %2$lld bytes por resposta; peça menos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ответ размером %1$lld байт превышает лимит %2$lld байт на один ответ; запросите меньше"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "การตอบกลับขนาด %1$lld ไบต์เกินขีดจำกัด %2$lld ไบต์ต่อการตอบกลับหนึ่งครั้ง โปรดขอให้น้อยลง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld baytlık yanıt, tek yanıt için %2$lld baytlık sınırı aşıyor; daha azını isteyin"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Відповідь розміром %1$lld байт перевищує ліміт %2$lld байт на одну відповідь; запитайте менше"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Phản hồi %1$lld byte vượt giới hạn %2$lld byte cho một phản hồi; hãy yêu cầu ít hơn"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "响应大小 %1$lld 字节，超过单次响应 %2$lld 字节的上限；请减少请求的内容"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "回應大小 %1$lld 位元組，超過單次回應 %2$lld 位元組的上限；請減少要求的內容"
+          }
+        }
+      }
+    },
     "control.error.scrollOffset": {
       "extractionState": "manual",
       "localizations": {
@@ -1186,127 +1317,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No browser in workspace %@ or its window; list every tab with `cmux browser page tabs --all` and name one (`cmux browser tab_… <verb>`)"
+            "value": "No browser in workspace %@ or its sidebar group; open one (`cmux browser page new-tab URL`) or name one from `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يوجد متصفح في مساحة العمل %@ أو نافذتها؛ اعرض كل علامات التبويب باستخدام `cmux browser page tabs --all` وسمِّ واحدة (`cmux browser tab_… <verb>`)"
+            "value": "لا يوجد متصفح في مساحة العمل %@ أو مجموعتها في الشريط الجانبي؛ افتح واحدًا (`cmux browser page new-tab URL`) أو سمِّ علامة تبويب من `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nema preglednika u radnom prostoru %@ ni u njegovom prozoru; izlistajte sve kartice sa `cmux browser page tabs --all` i navedite jednu (`cmux browser tab_… <verb>`)"
+            "value": "Nema preglednika u radnom prostoru %@ ni u njegovoj grupi na bočnoj traci; otvorite jedan (`cmux browser page new-tab URL`) ili navedite jednu karticu iz `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ingen browser i arbejdsområdet %@ eller dets vindue; vis alle faner med `cmux browser page tabs --all` og angiv én (`cmux browser tab_… <verb>`)"
+            "value": "Ingen browser i arbejdsområdet %@ eller dets gruppe i sidepanelet; åbn en (`cmux browser page new-tab URL`) eller angiv en fane fra `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kein Browser im Arbeitsbereich %@ oder seinem Fenster; liste alle Tabs mit `cmux browser page tabs --all` auf und nenne einen (`cmux browser tab_… <verb>`)"
+            "value": "Kein Browser im Arbeitsbereich %@ oder seiner Gruppe in der Seitenleiste; öffne einen (`cmux browser page new-tab URL`) oder nenne einen Tab aus `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No hay navegador en el espacio de trabajo %@ ni en su ventana; lista todas las pestañas con `cmux browser page tabs --all` y nombra una (`cmux browser tab_… <verb>`)"
+            "value": "No hay navegador en el espacio de trabajo %@ ni en su grupo de la barra lateral; abre uno (`cmux browser page new-tab URL`) o nombra una pestaña de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aucun navigateur dans l’espace de travail %@ ni dans sa fenêtre ; listez tous les onglets avec `cmux browser page tabs --all` et nommez-en un (`cmux browser tab_… <verb>`)"
+            "value": "Aucun navigateur dans l’espace de travail %@ ni dans son groupe de la barre latérale ; ouvrez-en un (`cmux browser page new-tab URL`) ou nommez un onglet de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nessun browser nell’area di lavoro %@ o nella sua finestra; elenca tutte le schede con `cmux browser page tabs --all` e indicane una (`cmux browser tab_… <verb>`)"
+            "value": "Nessun browser nell’area di lavoro %@ o nel suo gruppo della barra laterale; aprine uno (`cmux browser page new-tab URL`) o indica una scheda di `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ワークスペース %@ とそのウインドウにブラウザがありません。`cmux browser page tabs --all` ですべてのタブを一覧表示し、1 つを指定してください (`cmux browser tab_… <verb>`)"
+            "value": "ワークスペース %@ とそのサイドバーのグループにブラウザがありません。1 つ開く (`cmux browser page new-tab URL`) か、`cmux browser page tabs --all` のタブを 1 つ指定してください (`cmux browser tab_… <verb>`)"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "គ្មានកម្មវិធីរុករកក្នុងកន្លែងធ្វើការ %@ ឬបង្អួចរបស់វាទេ; បង្ហាញផ្ទាំងទាំងអស់ដោយ `cmux browser page tabs --all` ហើយដាក់ឈ្មោះមួយ (`cmux browser tab_… <verb>`)"
+            "value": "គ្មានកម្មវិធីរុករកក្នុងកន្លែងធ្វើការ %@ ឬក្រុមរបស់វានៅរបារចំហៀងទេ; បើកមួយ (`cmux browser page new-tab URL`) ឬដាក់ឈ្មោះផ្ទាំងមួយពី `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "워크스페이스 %@ 또는 그 창에 브라우저가 없습니다. `cmux browser page tabs --all`로 모든 탭을 나열하고 하나를 지정하세요 (`cmux browser tab_… <verb>`)"
+            "value": "워크스페이스 %@ 또는 그 사이드바 그룹에 브라우저가 없습니다. 하나를 열거나 (`cmux browser page new-tab URL`) `cmux browser page tabs --all`의 탭 하나를 지정하세요 (`cmux browser tab_… <verb>`)"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ingen nettleser i arbeidsområdet %@ eller vinduet; list alle faner med `cmux browser page tabs --all` og angi én (`cmux browser tab_… <verb>`)"
+            "value": "Ingen nettleser i arbeidsområdet %@ eller gruppen i sidefeltet; åpne en (`cmux browser page new-tab URL`) eller angi en fane fra `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brak przeglądarki w obszarze roboczym %@ ani w jego oknie; wypisz wszystkie karty poleceniem `cmux browser page tabs --all` i wskaż jedną (`cmux browser tab_… <verb>`)"
+            "value": "Brak przeglądarki w obszarze roboczym %@ ani w jego grupie na pasku bocznym; otwórz jedną (`cmux browser page new-tab URL`) albo wskaż kartę z `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nenhum navegador no espaço de trabalho %@ ou na janela dele; liste todas as abas com `cmux browser page tabs --all` e indique uma (`cmux browser tab_… <verb>`)"
+            "value": "Nenhum navegador no espaço de trabalho %@ ou no grupo dele na barra lateral; abra um (`cmux browser page new-tab URL`) ou indique uma aba de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "В рабочем пространстве %@ и его окне нет браузера; выведите все вкладки командой `cmux browser page tabs --all` и укажите одну (`cmux browser tab_… <verb>`)"
+            "value": "В рабочем пространстве %@ и его группе на боковой панели нет браузера; откройте новый (`cmux browser page new-tab URL`) или укажите вкладку из `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ไม่มีเบราว์เซอร์ในพื้นที่ทำงาน %@ หรือหน้าต่างของมัน แสดงแท็บทั้งหมดด้วย `cmux browser page tabs --all` แล้วระบุหนึ่งแท็บ (`cmux browser tab_… <verb>`)"
+            "value": "ไม่มีเบราว์เซอร์ในพื้นที่ทำงาน %@ หรือกลุ่มของมันในแถบด้านข้าง เปิดหนึ่งแท็บ (`cmux browser page new-tab URL`) หรือระบุหนึ่งแท็บจาก `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ çalışma alanında veya penceresinde tarayıcı yok; tüm sekmeleri `cmux browser page tabs --all` ile listeleyin ve birini belirtin (`cmux browser tab_… <verb>`)"
+            "value": "%@ çalışma alanında veya kenar çubuğu grubunda tarayıcı yok; bir tane açın (`cmux browser page new-tab URL`) ya da `cmux browser page tabs --all` listesinden bir sekme belirtin (`cmux browser tab_… <verb>`)"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "У робочому просторі %@ і його вікні немає браузера; виведіть усі вкладки командою `cmux browser page tabs --all` і вкажіть одну (`cmux browser tab_… <verb>`)"
+            "value": "У робочому просторі %@ і його групі на бічній панелі немає браузера; відкрийте новий (`cmux browser page new-tab URL`) або вкажіть вкладку з `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không có trình duyệt trong không gian làm việc %@ hoặc cửa sổ của nó; liệt kê mọi tab bằng `cmux browser page tabs --all` và chỉ định một tab (`cmux browser tab_… <verb>`)"
+            "value": "Không có trình duyệt trong không gian làm việc %@ hoặc nhóm của nó trên thanh bên; mở một tab (`cmux browser page new-tab URL`) hoặc chỉ định một tab từ `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作区 %@ 及其窗口中没有浏览器；用 `cmux browser page tabs --all` 列出所有标签页并指定一个（`cmux browser tab_… <verb>`）"
+            "value": "工作区 %@ 及其侧边栏分组中没有浏览器；打开一个（`cmux browser page new-tab URL`），或从 `cmux browser page tabs --all` 中指定一个标签页（`cmux browser tab_… <verb>`）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作區 %@ 及其視窗中沒有瀏覽器；用 `cmux browser page tabs --all` 列出所有分頁並指定一個（`cmux browser tab_… <verb>`）"
+            "value": "工作區 %@ 及其側邊欄群組中沒有瀏覽器；開啟一個（`cmux browser page new-tab URL`），或從 `cmux browser page tabs --all` 中指定一個分頁（`cmux browser tab_… <verb>`）"
           }
         }
       }
@@ -8517,6 +8648,137 @@
         }
       }
     },
+    "control.error.layoutSettling": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux is still placing its windows; retry"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux はまだウィンドウを配置しています。再試行してください"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يزال cmux يرتب نوافذه؛ أعد المحاولة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux još postavlja svoje prozore; pokušajte ponovo"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux placerer stadig sine vinduer; prøv igen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ordnet seine Fenster noch an; erneut versuchen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux todavía está colocando sus ventanas; vuelve a intentarlo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux place encore ses fenêtres ; réessayez"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux sta ancora posizionando le sue finestre; riprova"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux កំពុងរៀបចំបង្អួចរបស់វានៅឡើយ សូមព្យាយាមម្តងទៀត"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux가 아직 창을 배치하는 중입니다. 다시 시도하세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux plasserer fortsatt vinduene sine; prøv igjen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux wciąż rozmieszcza swoje okna; spróbuj ponownie"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "o cmux ainda está posicionando suas janelas; tente novamente"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ещё размещает свои окна; повторите попытку"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ยังจัดวางหน้าต่างอยู่ ลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux pencerelerini hâlâ yerleştiriyor; yeniden deneyin"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ще розміщує свої вікна; повторіть спробу"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux vẫn đang sắp xếp các cửa sổ; hãy thử lại"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 仍在放置窗口，请重试"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 仍在放置視窗，請重試"
+          }
+        }
+      }
+    },
     "control.error.personOnly": {
       "extractionState": "manual",
       "localizations": {
@@ -15081,6 +15343,138 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "cmux Cloud đã từ chối token cho nhóm %@. Hãy kiểm tra tài khoản của bạn có thuộc nhóm đó không."
+          }
+        }
+      }
+    },
+    "control.authToken.refusedCode": {
+      "comment": "auth.token refusal that is not about membership: cmux Cloud would not mint a token for the team for another reason. The first %@ is the team id, the second the service's refusal code (for example owner.state_full).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux Cloud refused a token for team %1$@ (%2$@). Run cmux auth token again; if it keeps happening, this account needs a fix on the cmux side."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud hat ein Token für das Team %1$@ abgelehnt (%2$@). Führe cmux auth token erneut aus; passiert es weiter, muss dieses Konto auf Seiten von cmux korrigiert werden."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud a refusé un jeton pour l’équipe %1$@ (%2$@). Relancez cmux auth token ; si cela continue, ce compte doit être corrigé du côté de cmux."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "رفض cmux Cloud إصدار رمز للفريق %1$@ (%2$@). شغّل cmux auth token مرة أخرى؛ وإذا تكرر ذلك، فهذا الحساب يحتاج إلى إصلاح من جهة cmux."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud rechazó un token para el equipo %1$@ (%2$@). Vuelve a ejecutar cmux auth token; si sigue pasando, esta cuenta necesita un arreglo por parte de cmux."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud 拒絕為團隊 %1$@ 簽發權杖（%2$@）。請再次執行 cmux auth token；如果仍然發生，此帳號需要由 cmux 方面修正。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud 拒绝为团队 %1$@ 签发令牌（%2$@）。请再次运行 cmux auth token；如果仍然出现，此账户需要由 cmux 方面修复。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud가 팀 %1$@의 토큰 발급을 거부했습니다(%2$@). cmux auth token을 다시 실행하세요. 계속 발생하면 cmux 쪽에서 이 계정을 수정해야 합니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud がチーム %1$@ のトークンを拒否しました（%2$@）。cmux auth token をもう一度実行してください。繰り返し起きる場合は、cmux 側でこのアカウントの修正が必要です。"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud je odbio token za tim %1$@ (%2$@). Ponovo pokreni cmux auth token; ako se nastavi dešavati, ovaj račun treba popravku na strani cmux-a."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud afviste et token til team %1$@ (%2$@). Kør cmux auth token igen; hvis det bliver ved, skal kontoen rettes hos cmux."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud ha rifiutato un token per il team %1$@ (%2$@). Esegui di nuovo cmux auth token; se continua, questo account va corretto da parte di cmux."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud បានបដិសេធ token សម្រាប់ក្រុម %1$@ (%2$@)។ ដំណើរការ cmux auth token ម្តងទៀត។ ប្រសិនបើវានៅតែកើតឡើង គណនីនេះត្រូវការការជួសជុលពីខាង cmux។"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud avviste et token for teamet %1$@ (%2$@). Kjør cmux auth token igjen; hvis det fortsetter, må kontoen rettes hos cmux."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud odmówił tokenu dla zespołu %1$@ (%2$@). Uruchom ponownie cmux auth token; jeśli to się powtarza, to konto wymaga poprawki po stronie cmux."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux Cloud recusou um token para a equipe %1$@ (%2$@). Execute cmux auth token novamente; se continuar acontecendo, esta conta precisa de uma correção do lado do cmux."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud отказал в токене для команды %1$@ (%2$@). Снова запустите cmux auth token; если это повторяется, учётную запись нужно исправить на стороне cmux."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud ปฏิเสธโทเค็นสำหรับทีม %1$@ (%2$@) เรียกใช้ cmux auth token อีกครั้ง หากยังเกิดขึ้นอยู่ บัญชีนี้ต้องได้รับการแก้ไขจากฝั่ง cmux"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud, %1$@ ekibi için token vermeyi reddetti (%2$@). cmux auth token komutunu yeniden çalıştırın; devam ederse bu hesabın cmux tarafında düzeltilmesi gerekir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud відмовив у токені для команди %1$@ (%2$@). Знову запустіть cmux auth token; якщо це повторюється, обліковий запис треба виправити на боці cmux."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux Cloud đã từ chối token cho nhóm %1$@ (%2$@). Chạy lại cmux auth token; nếu vẫn xảy ra, tài khoản này cần được sửa từ phía cmux."
           }
         }
       }

@@ -7,11 +7,12 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cmux_conversation::{Op, Part, PartRef};
 use common::*;
+use optchat_chief::brain::{Input, Settings};
 use optchat_chief::subagents::{Spawner, SubagentSettings};
 use optchat_chief::tools::{Call, Orchestrator, SendCall, SleepCall};
 use serde_json::json;
@@ -137,7 +138,7 @@ fn running(h: &mut Harness, text: &str) {
     h.connect();
     h.say("user_local", text);
     while h.agents.inner.lock().unwrap().prompts.is_empty() {
-        h.step();
+        h.poll_step();
     }
 }
 
@@ -173,6 +174,76 @@ fn turn_tools_send_posts_a_top_level_message_now_and_a_repeat_is_a_noop() {
     h.settle_posts();
 }
 
+/// cmux#25634: `send` with `delay_seconds` posts nothing now; the owner
+/// holds the message as the Chief's own `message.send` for that time
+/// (`conversation-scheduled-v1`), a repeat is a noop, and a local file (whose
+/// upload belongs to a live send) is refused before anything is queued.
+#[test]
+fn turn_tools_send_with_a_delay_queues_it_on_the_owner_and_posts_nothing_now() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    h.say("user_local", "remind me about the standup in an hour");
+    h.settle_posts();
+    let before = sends(&h).len();
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let call = || SendCall {
+        delay_seconds: Some(3_600),
+        ..send("Standup starts now.")
+    };
+    let sp = spawner(&h);
+    let first = call();
+    let answer = run(&mut h, move || sp.send(first)).expect("send answers");
+    assert!(answer.contains("scheduled sch_1"), "{answer}");
+    let scheduled = h.owner.lock().unwrap().scheduled.clone();
+    assert_eq!(scheduled.len(), 1, "{scheduled:?}");
+    let (conversation, op, send_at_ms) = &scheduled[0];
+    assert!(
+        h.owner.lock().unwrap().is_main(conversation),
+        "{conversation}"
+    );
+    let Op::MessageSend {
+        client_msg_id,
+        parts,
+        ..
+    } = op
+    else {
+        panic!("a message.send: {op:?}");
+    };
+    assert!(!client_msg_id.is_empty());
+    assert_eq!(texts(parts), "Standup starts now.");
+    assert!(
+        (started + 3_600_000..started + 3_660_000).contains(send_at_ms),
+        "an hour from now: {send_at_ms} vs {started}"
+    );
+    assert_eq!(sends(&h).len(), before, "nothing posted now");
+
+    let sp = spawner(&h);
+    let again = call();
+    let repeat = run(&mut h, move || sp.send(again)).expect("send answers");
+    assert!(repeat.starts_with("outcome: noop"), "{repeat}");
+    assert_eq!(h.owner.lock().unwrap().scheduled.len(), 1);
+
+    let report = h.dir.path().join("REPORT.pdf");
+    std::fs::write(&report, b"%PDF-1.4 fake").unwrap();
+    let sp = spawner(&h);
+    let refused = run(&mut h, move || {
+        sp.send(SendCall {
+            attachments: vec![report.display().to_string()],
+            delay_seconds: Some(600),
+            ..send("the report, later")
+        })
+    });
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(h.owner.lock().unwrap().scheduled.len(), 1, "nothing queued");
+    assert!(
+        Call::parse("send", &json!({"text": "soon", "delay_seconds": 5})).is_err(),
+        "under a minute is refused"
+    );
+}
+
 #[test]
 fn turn_tools_send_with_reply_to_goes_into_that_messages_thread() {
     let mut h = Harness::new(default_script());
@@ -186,7 +257,11 @@ fn turn_tools_send_with_reply_to_goes_into_that_messages_thread() {
         ..send("Green on every Mac mini.")
     };
     let answer = run(&mut h, move || sp.send(call)).expect("send answers");
-    assert!(answer.starts_with("outcome: done"), "{answer}");
+    // Taken: posted now, or queued behind an upload or the gap.
+    assert!(
+        answer.starts_with("outcome: done") || answer.starts_with("outcome: queued"),
+        "{answer}"
+    );
     let posted = wait_send(&mut h, "Green on every Mac mini.");
     assert_eq!(posted[0].3.as_deref(), Some("msg_1"), "{posted:?}");
     assert_eq!(
@@ -209,7 +284,11 @@ fn turn_tools_send_attaches_any_file_and_refuses_a_missing_one() {
         ..send("Here is the report.")
     };
     let answer = run(&mut h, move || sp.send(call)).expect("send answers");
-    assert!(answer.starts_with("outcome: done"), "{answer}");
+    // Taken: posted now, or queued behind an upload or the gap.
+    assert!(
+        answer.starts_with("outcome: done") || answer.starts_with("outcome: queued"),
+        "{answer}"
+    );
     let posted = wait_send(&mut h, "REPORT.pdf");
     let parts = &posted[0].1;
     assert!(
@@ -343,7 +422,11 @@ fn turn_tools_send_a_refused_upload_goes_as_a_file_link() {
         ..send("The test alarm rang.")
     };
     let answer = run(&mut h, move || sp.send(call)).expect("send answers");
-    assert!(answer.starts_with("outcome: done"), "{answer}");
+    // Taken: posted now, or queued behind an upload or the gap.
+    assert!(
+        answer.starts_with("outcome: done") || answer.starts_with("outcome: queued"),
+        "{answer}"
+    );
     let posted = wait_send(&mut h, "Attachment upload failed:");
     let text = texts(&posted[0].1);
     assert_eq!(
@@ -397,7 +480,21 @@ fn turn_tools_stop_ends_the_turn_with_no_final_text_and_no_failure() {
 /// (Oct 20-26, chief_health.py).
 #[test]
 fn turn_tools_a_turn_the_chief_stops_is_traced_as_stopped_not_cancelled() {
+    assert_tool_stop_trace(false);
+}
+
+#[test]
+fn turn_tools_accepted_stop_is_traced_when_normal_completion_wins() {
+    assert_tool_stop_trace(true);
+}
+
+fn assert_tool_stop_trace(normal_completion: bool) {
     let mut h = Harness::new(endless_first_turn());
+    if normal_completion {
+        // Force the harness to finish normally after the accepted stop,
+        // regardless of whether the runner has sent cancellation yet.
+        h.agents.inner.lock().unwrap().ignore_cancels = usize::MAX;
+    }
     let traces = h.dir.path().join("traces");
     h.brain
         .set_trace(optchat_chief::trace::Trace::open(&traces, false).unwrap());
@@ -405,7 +502,8 @@ fn turn_tools_a_turn_the_chief_stops_is_traced_as_stopped_not_cancelled() {
     let sp = spawner(&h);
     run(&mut h, move || sp.send(send("On it."))).expect("send answers");
     let sp = spawner(&h);
-    run(&mut h, move || sp.stop_turn()).expect("stop answers");
+    let stopped = run(&mut h, move || sp.stop_turn()).expect("stop answers");
+    assert!(stopped.contains("outcome: done"), "{stopped}");
     h.agents.hold(false);
     h.settle_posts();
     let ends: Vec<serde_json::Value> = std::fs::read_dir(&traces)
@@ -666,4 +764,304 @@ fn turn_tools_send_marked_long_posts_on_the_first_try() {
     assert!(answer.starts_with("outcome: done"), "{answer}");
     let posted = wait_send(&mut h, "item item");
     assert_eq!(posted.len(), 1, "{posted:?}");
+}
+
+/// A follow-up the Chief set for a loop fires on time as a wake run; the run
+/// posts (its default turn reply), so a loop that says `Closes when:
+/// follow-up sent` closes by code, and the run is recorded with outcome send.
+#[test]
+fn turn_tools_an_on_time_follow_up_closes_its_loop_when_its_run_posts() {
+    let mut h = Harness::new(endless_first_turn());
+    let files = Arc::new(
+        optchat_chief::memory_files::MemoryFiles::open_in(&h.dir.path().join("optchat")).unwrap(),
+    );
+    h.brain.set_memory_files(files.clone());
+    files
+        .write(
+            "loops/renew-domain.md",
+            "renew cmux.dev before Fri",
+            "Left: tell the person it is due\nCloses when: follow-up sent",
+            optchat_chief::memory_files::Trust::Person,
+            "t",
+        )
+        .unwrap();
+    running(&mut h, "remind me tomorrow to renew the domain");
+    let sp = spawner(&h);
+    run(&mut h, move || sp.send(send("I'll remind you."))).expect("send answers");
+    let sp = spawner(&h);
+    let set = run(&mut h, move || {
+        sp.wake_tool(optchat_chief::tools::WakeCall::FollowUp {
+            note: "tell the person the domain renewal is due".into(),
+            at: None,
+            within: Some("2h".into()),
+            loop_path: Some("loops/renew-domain.md".into()),
+            for_person: true,
+        })
+    })
+    .expect("follow_up answers");
+    assert!(set.starts_with("outcome: done. follow-up fu_"), "{set}");
+    let sp = spawner(&h);
+    run(&mut h, move || sp.stop_turn()).expect("stop answers");
+    h.agents.hold(false);
+    h.settle_posts();
+    let wakes = h.brain.pending_wakes();
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert_eq!(wakes[0].loop_path.as_deref(), Some("loops/renew-domain.md"));
+    // On time: no "late" text after the loop.
+    h.brain.fire_wakes_at(wakes[0].at_ms);
+    h.settle_posts();
+    let last =
+        serde_json::to_string(h.agents.inner.lock().unwrap().prompts.last().unwrap()).unwrap();
+    assert!(last.contains("[follow-up loops/renew-domain.md]"), "{last}");
+    let runs = files.wake_runs(5).unwrap();
+    let posts = sends(&h).len();
+    assert!(
+        files.get("loops/renew-domain.md").unwrap().is_none(),
+        "the loop closed when its follow-up's run posted: runs {runs:?}, posts {posts}"
+    );
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].outcome, "send", "{runs:?}");
+    // The spec's fields: the wake's planned time, and what the send posted.
+    assert_eq!(
+        runs[0].scheduled_at,
+        Some(wakes[0].at_ms as i64),
+        "{runs:?}"
+    );
+    assert!(!runs[0].result.is_empty(), "{runs:?}");
+    assert!(runs[0].outcome_text.is_empty(), "{runs:?}");
+}
+
+/// The owner refuses a send it would not store (here the agent turn budget:
+/// six agent texts since the person last wrote). `send` must say so, not
+/// "sent": on 2026-11-20 the Chief got "outcome: done. sent" for 25 messages
+/// the owner refused, and the person saw none of them.
+#[test]
+fn turn_tools_send_reports_an_owner_refusal_instead_of_sent() {
+    let mut h = Harness::new(default_script());
+    running(&mut h, "how is the fleet?");
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .push_back(Some("agent_budget".into()));
+    let sp = spawner(&h);
+    let answer = run(&mut h, move || sp.send(send("Fleet is at 9 of 28.")));
+    let error = answer.expect_err("a refused send is an error, not \"sent\"");
+    assert!(error.contains("nothing was posted"), "{error}");
+    assert!(error.contains("agent_budget"), "{error}");
+    assert!(
+        !sends(&h).is_empty(),
+        "the owner was asked: {:?}",
+        sends(&h)
+    );
+    // The refused key is not "already sent": the same send may try again,
+    // and posts once the owner takes it.
+    let sp = spawner(&h);
+    let again =
+        run(&mut h, move || sp.send(send("Fleet is at 9 of 28."))).expect("the owner takes it now");
+    assert!(again.starts_with("outcome: done"), "{again}");
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+}
+
+/// A send still waiting in the outbox (the gap after the last agent message)
+/// says it is queued, not sent; a later refusal of it is told on the next
+/// `send`, so no refusal goes untold.
+#[test]
+fn turn_tools_send_says_queued_and_tells_a_later_refusal() {
+    // A gap the second send lands inside on any host: the harness's 30 ms passed before it on
+    // the fleet (a debug build, the run loop's 10 ms waits), so it went out at once and its
+    // refusal came back on that send instead of the next one.
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Arc::new(Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Owner::default()
+    }));
+    let settings = Settings {
+        agent_gap: Duration::from_secs(2),
+        ..settings(dir.path())
+    };
+    let mut h = Harness::configured(
+        dir,
+        default_script(),
+        owner,
+        settings,
+        Arc::new(|_: &str| {}),
+    );
+    running(&mut h, "two asks");
+    let sp = spawner(&h);
+    let first = run(&mut h, move || sp.send(send("First answer."))).expect("send answers");
+    assert!(first.starts_with("outcome: done. sent"), "{first}");
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .push_back(Some("agent_budget".into()));
+    // Inside the gap: it waits in the outbox.
+    let sp = spawner(&h);
+    let second = run(&mut h, move || sp.send(send("Second answer."))).expect("send answers");
+    assert!(second.starts_with("outcome: queued"), "{second}");
+    // The gap passes and the owner refuses it.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while sends(&h).len() < 2 {
+        assert!(std::time::Instant::now() < deadline, "{:?}", sends(&h));
+        std::thread::sleep(Duration::from_millis(10));
+        if let Some(at) = h.brain.next_timer()
+            && at <= std::time::Instant::now()
+        {
+            h.brain.on_timer();
+        }
+    }
+    let sp = spawner(&h);
+    let third = run(&mut h, move || sp.send(send("Third answer."))).expect("send answers");
+    assert!(third.contains("Second answer."), "{third}");
+    assert!(third.contains("agent_budget"), "{third}");
+    assert!(third.contains("not posted"), "{third}");
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+}
+
+/// A wake run that ends with the Chief's own `sleep` succeeded: the cancel
+/// that ends it is the Chief's. On 2026-12-02 turn 57418 (a follow-up run)
+/// ended with sleep(300) and its row said failed, "the turn stopped early
+/// (cancelled)".
+#[test]
+fn turn_tools_a_wake_run_ended_by_sleep_is_recorded_as_succeeded() {
+    let mut h = Harness::new(endless_first_turn());
+    let files = Arc::new(
+        optchat_chief::memory_files::MemoryFiles::open_in(&h.dir.path().join("optchat")).unwrap(),
+    );
+    h.brain.set_memory_files(files.clone());
+    h.agents.hold(true);
+    h.connect();
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 300,
+            note: Some("check the restart test".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    let at = h.brain.pending_wakes()[0].at_ms;
+    h.brain.fire_wakes_at(at);
+    while h.agents.inner.lock().unwrap().prompts.is_empty() {
+        h.poll_step();
+    }
+    let sp = spawner(&h);
+    run(&mut h, move || sp.send(send("The restart test passed."))).expect("send answers");
+    let sp = spawner(&h);
+    let answer = run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 600,
+            note: Some("look again".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    assert!(answer.contains("the turn ends now"), "{answer}");
+    h.agents.hold(false);
+    h.settle_posts();
+    let runs = files.wake_runs(5).unwrap();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].outcome, "send", "{runs:?}");
+    assert_eq!(runs[0].state, "succeeded", "{runs:?}");
+    assert!(runs[0].reason.is_empty(), "{runs:?}");
+}
+
+/// The Chief's `sleep(300)` wake, set at 20:44:21 on 2026-12-02, came at
+/// 20:52:26, 3 min late: the lid closed at 20:45:20 and opened at 20:52:26.
+/// Its note said "the host was not running", though the host ran the whole
+/// time. A wake late because the Mac slept says the Mac was asleep.
+#[test]
+fn turn_tools_a_wake_the_mac_slept_through_says_the_mac_was_asleep() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let mut h = Harness::new(default_script());
+    let slept = Arc::new(AtomicU64::new(0));
+    let clock = slept.clone();
+    h.brain
+        .set_sleep_clock(Arc::new(move || clock.load(Ordering::SeqCst)));
+    h.connect();
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 300,
+            note: Some("verify the restart test".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    let at = h.brain.pending_wakes()[0].at_ms;
+    // Asleep for 7 min, waking 3 min after the wake was due.
+    slept.store(7 * 60_000, Ordering::SeqCst);
+    h.brain.fire_wakes_at(at + 3 * 60_000);
+    h.settle_posts();
+    let last =
+        serde_json::to_string(h.agents.inner.lock().unwrap().prompts.last().unwrap()).unwrap();
+    assert!(last.contains("[wake] verify the restart test"), "{last}");
+    assert!(last.contains("3 min late: this Mac was asleep from "), "{last}");
+    assert!(!last.contains("not running"), "{last}");
+}
+
+/// A wake late while the Mac was awake and the host ran (its loop held up)
+/// never says the host was not running.
+#[test]
+fn turn_tools_a_wake_late_with_the_host_running_does_not_say_it_was_not_running() {
+    let mut h = Harness::new(default_script());
+    h.brain.set_sleep_clock(Arc::new(|| 0));
+    h.connect();
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 300,
+            note: Some("look at the build".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    let at = h.brain.pending_wakes()[0].at_ms;
+    h.brain.fire_wakes_at(at + 3 * 60_000);
+    h.settle_posts();
+    let last =
+        serde_json::to_string(h.agents.inner.lock().unwrap().prompts.last().unwrap()).unwrap();
+    assert!(last.contains("3 min late: "), "{last}");
+    assert!(!last.contains("not running"), "{last}");
+    assert!(!last.contains("asleep"), "{last}");
+}
+
+/// The host's own loop (`Brain::run`) fires a due wake from its timer with no
+/// other input: the timer that counts sleep (sleep_clock.rs) sends the tick.
+#[test]
+fn turn_tools_the_brain_loop_fires_a_due_wake_from_its_own_timer() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 1,
+            note: Some("the timer fired".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    let Harness {
+        brain,
+        rx,
+        agents,
+        dir,
+        chat,
+        owner,
+        tx,
+    } = h;
+    // The loop takes its inputs on its own thread; a shutdown ends it.
+    let looping = std::thread::spawn(move || brain.run(rx));
+    agents.wait_prompts(1);
+    let prompt = serde_json::to_string(agents.inner.lock().unwrap().prompts.last().unwrap()).unwrap();
+    assert!(prompt.contains("[wake] the timer fired"), "{prompt}");
+    tx.send(Input::Shutdown { signal: 15 }).unwrap();
+    let fatal = looping.join().unwrap();
+    assert!(fatal.contains("signal 15"), "{fatal}");
+    drop((dir, chat, owner));
 }

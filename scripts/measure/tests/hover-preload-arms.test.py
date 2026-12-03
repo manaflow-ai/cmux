@@ -15,9 +15,14 @@ _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 import json, os, shutil, stat, subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from real_git import real_git, run_bounded  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.normpath(os.path.join(HERE, "..", "hover-preload.sh"))
+HELPER = os.path.normpath(os.path.join(HERE, "..", "arm-derived-data.sh"))
 SETTING_FILE = "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/BrowserHibernationSetting.swift"
 
 RELOAD = """#!/usr/bin/env bash
@@ -58,7 +63,7 @@ class Arms(unittest.TestCase):
         bin_dir = os.path.join(self.root, "bin")
         write(os.path.join(bin_dir, "git"), GIT, 0o755)
         self.env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ["PATH"], "HOVER_TEST_APPS": self.apps,
-                    "HOVER_TEST_LOG": self.log, "HOVER_TEST_REAL_GIT": shutil.which("git"),
+                    "HOVER_TEST_LOG": self.log, "HOVER_TEST_REAL_GIT": real_git(),
                     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
                     "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
                     # The person's git config (commit signing, a hooks path) must not break the setup commits.
@@ -67,6 +72,9 @@ class Arms(unittest.TestCase):
         self.git("init", "-q")
         with open(SCRIPT) as handle:
             write(os.path.join(self.repo, "scripts/measure/hover-preload.sh"), handle.read(), 0o755)
+        # The script sources its per-arm DerivedData helper from the checkout (#71494).
+        with open(HELPER) as handle:
+            write(os.path.join(self.repo, "scripts/measure/arm-derived-data.sh"), handle.read())
         write(os.path.join(self.repo, "scripts/reload.sh"), RELOAD, 0o755)
         write(os.path.join(self.repo, "scripts/cmux-next/bench_hover_preload.py"), BENCH)
         self.commit("base")
@@ -82,16 +90,16 @@ class Arms(unittest.TestCase):
         shutil.rmtree(self.root, ignore_errors=True)
 
     def git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True, capture_output=True,
-                              text=True).stdout.strip()
+        return run_bounded(["git", *args], cwd=self.repo, env=self.env, check=True, capture_output=True,
+                           text=True, timeout=60).stdout.strip()
 
     def commit(self, message):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", message)
 
     def run_script(self, *args):
-        return subprocess.run(["bash", "scripts/measure/hover-preload.sh", *args], cwd=self.repo, env=self.env,
-                              capture_output=True, text=True, timeout=120)
+        return run_bounded(["bash", "scripts/measure/hover-preload.sh", *args], cwd=self.repo, env=self.env,
+                           capture_output=True, text=True, timeout=120)
 
     def arms(self, *args):
         result = self.run_script(*args)

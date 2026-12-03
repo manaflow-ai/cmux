@@ -1,5 +1,6 @@
 import CmuxNextCompat
 public import Foundation
+import CmuxNextWakeups
 import os
 
 /// ``PageHostBridge`` for a Chromium page, through the DevTools protocol only (no render-process
@@ -10,11 +11,18 @@ import os
 /// - A script for every new document (``pageScript(handlers:)``) installs the WebKit-shaped API
 ///   on top of it (`window.webkit.messageHandlers.cmuxPage.postMessage(envelope)` resolving to the
 ///   reply), so the page does not know which engine shows it.
-/// - Trust: the payload says nothing about its sender. For each message the bridge asks the
-///   sender's own context for `location.href` and `window === window.top` (both unforgeable), and
-///   ``PageHostTrust`` checks them as for WebKit.
+/// - Trust: the payload says nothing about its sender. The bridge asks the sender's own context
+///   for `location.href` and `window === window.top` (both unforgeable), and ``PageHostTrust``
+///   checks them as for WebKit. It asks once per context (``sender(of:)``), not once per message:
+///   a context is one document of one frame for its whole life, so neither answer can change
+///   enough to change the verdict (a same-document navigation keeps the origin, which is all the
+///   trust rule reads). A failed ask is asked again and its reason logged (cmux#48605).
 /// - Replies go back into the sender's context only (`__cmuxPageHostResolve(seq, reply)`).
 /// - ``evaluate(_:)`` runs scripts in order; the ones queued together go in one `Runtime.evaluate`.
+/// - A steady push (``receive(_:)``, ``evaluate(_:argument:text:)``) is one fixed function with its data as an
+///   argument (`Runtime.callFunctionOn` on the document's `globalThis`), never a new script text per push:
+///   V8 compiles and keeps each distinct source it is given (RFD 0062). Pushes queued together of one body
+///   go in one call, their texts as one array argument.
 /// - The Runtime domain is on only while a navigation starts: on, a new document's main world
 ///   gets the binding when it is made (before any page script runs); off, no binding reaches a new
 ///   world, but V8 also stops reporting every context and console call to the session, which made
@@ -43,10 +51,21 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// Called once, when the first trusted message arrives: the page reached the host.
     public var onFirstMessage: (() -> Void)?
     private var reachedHost = false
-    private var scripts: [String] = []
+    /// What waits to run in the page, in order.
+    private var scripts: [Push] = []
+    /// False once a page call could not be sent or was not answered: this bridge pushes over DevTools from then on.
+    private var pageCallsWork = true
+    /// The page's `globalThis` handle (`Runtime.evaluate` result `objectId`) that pushes call their
+    /// function on, for the document of ``senderEpoch``; nil until a push asks for it.
+    private var globalObject: (id: String, epoch: Int)?
     private var draining = false
     /// Number of messages answered (tests wait on it).
     public private(set) var answered = 0
+    /// Messages dropped because their sender context never answered the sender check (tests wait on it).
+    public private(set) var unknownSenders = 0
+    /// The host's pushes into the page since it was made: scripts, `Runtime.evaluate` batches and their bytes, each
+    /// batch JSON-parsed by Chromium on the main thread (`debug.page` state's `pushes`; the many-chats bench reads it).
+    public private(set) var pushes = (scripts: 0, batches: 0, bytes: 0)
     /// Binding calls waiting for their parse off the main actor, in arrival order.
     private var inbox: AsyncStream<String>.Continuation?
     private var reading: Task<Void, Never>?
@@ -59,6 +78,14 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// The Runtime switches and the navigations that wait for them, in order; nil when none runs.
     private var runtimeSwitch: Task<Void, Never>?
     private var runtimeSwitches = 0
+    /// The sender each execution context answered (``sender(of:)``), until its document goes.
+    private var senders: [Int: ChromiumPageHostWire.Sender] = [:]
+    /// The sender asks out now, one per context: the messages of a context that arrive while its
+    /// ask is out wait for that ask instead of each sending its own.
+    private var senderAsks: [Int: Task<ChromiumPageHostWire.Sender?, Never>] = [:]
+    /// Which documents the kept senders are of: a commit or a renderer's end starts a new one, and an
+    /// ask that answers after that keeps nothing (a new renderer may number its contexts again).
+    private var senderEpoch = 0
 
     /// - Parameters:
     ///   - page: The Chromium page.
@@ -66,24 +93,6 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     public init(page: any PageChromiumPage, fireAndForget: [String] = []) {
         self.page = page
         self.fireAndForget = fireAndForget
-    }
-
-    /// The DevTools calls that set the page up, in order: ``setUp(documentScripts:)`` runs them
-    /// before the first document loads. The Runtime domain stays on until that document commits
-    /// (``documentCommitted()``).
-    public static func setupCalls(handlers: [String], documentScripts: [String]) -> [(String, [String: any Sendable])] {
-        var calls: [(String, [String: any Sendable])] = [
-            // New-document scripts run only while the Page domain is on, and bindings reach worlds
-            // made later only while the Runtime domain is on.
-            ("Page.enable", [:]),
-            ("Runtime.enable", [:]),
-            bindingCall,
-            ("Page.addScriptToEvaluateOnNewDocument", ["source": pageScript(handlers: handlers), "runImmediately": true]),
-        ]
-        for source in documentScripts {
-            calls.append(("Page.addScriptToEvaluateOnNewDocument", ["source": source, "runImmediately": true]))
-        }
-        return calls
     }
 
     public func install(_ handler: @escaping PageHostHandler) {
@@ -94,30 +103,27 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// Runs ``setupCalls(handlers:documentScripts:)`` (with this bridge's ``fireAndForget``
     /// handlers) on the page, in order, before its first load: the Runtime domain is on after it.
     public func setUp(documentScripts: [String]) async throws {
-        guard let page else { throw PageError.unavailable("the Chromium page is gone") }
-        for (method, params) in Self.setupCalls(handlers: fireAndForget, documentScripts: documentScripts) {
-            _ = try await page.devTools(method, params: params)
-        }
-        runtimeEnabled = true
+        try await startSetUp(documentScripts: documentScripts)()
     }
 
-    nonisolated static let bindingCall: (String, [String: any Sendable]) = ("Runtime.addBinding", ["name": bindingName])
-
-    /// The calls that turn the Runtime domain on for a navigation: on, then the binding again
-    /// (`Runtime.disable` dropped the session's bindings; without it the new document never gets
-    /// one, measured).
-    nonisolated static let enableCalls: [(String, [String: any Sendable])] = [("Runtime.enable", [:]), bindingCall]
-
-    /// The calls for a committed main-frame document: the Runtime domain off (when it is on), then
-    /// the binding again. The binding call puts the binding in the document's main world whatever
-    /// the domain's state: a navigation the page started itself (``navigate(_:)`` did not turn the
-    /// domain on for it) gets it this way, a few milliseconds after its start, and the page script
-    /// keeps the page's messages until then. Where the binding is there already, it is a no-op.
-    nonisolated static func commitCalls(runtimeEnabled: Bool) -> [(String, [String: any Sendable])] {
-        var calls: [(String, [String: any Sendable])] = []
-        if runtimeEnabled { calls.append(("Runtime.disable", [:])) }
-        calls.append(bindingCall)
-        return calls
+    /// ``setUp(documentScripts:)`` in two steps: sends every setup call now, in order, in this turn,
+    /// and returns what awaits their answers, so they come in about one round trip instead of one
+    /// each (one at a time, the chat page's setup took about 50 ms). Other calls sent in the same
+    /// turn go after them. Awaiting it throws the first failed call's error, as one at a time did.
+    /// A load may start before the answers come (`PageWebView.attachChromium` does): the calls were
+    /// sent first, in the page's order, and a failed one still fails the setup.
+    public func startSetUp(documentScripts: [String]) throws -> @MainActor () async throws -> Void {
+        guard let page else { throw PageError.unavailable("the Chromium page is gone") }
+        // Sent in order now (the page keeps its call order), not raced as child tasks.
+        let answers = Self.setupCalls(handlers: fireAndForget, documentScripts: documentScripts).map { call in
+            page.startDevTools(call.0, params: call.1)
+        }
+        // On from the send, not the answer: the page keeps its DevTools call order, so a load
+        // started after this turn finds the domain on (the first document's commit turns it off).
+        runtimeEnabled = true
+        return {
+            for answer in answers { _ = try await answer() }
+        }
     }
 
     /// Starts a navigation the app asks for (`navigate` loads or reloads the page) once the Runtime
@@ -144,12 +150,18 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     }
 
     /// The main frame committed a new document of the page: the Runtime domain goes off before the
-    /// document's scripts run (``commitCalls(runtimeEnabled:)``).
-    public func documentCommitted() {
+    /// document's scripts run (``commitCalls(runtimeEnabled:)``). When requested, the readiness
+    /// script is asked to resend its current state after the binding is re-added; this closes the
+    /// Runtime-disable event gap without keeping the expensive Runtime domain enabled.
+    public func documentCommitted(resendInputReadiness: Bool = false) {
         rendererGone = false
+        forgetSenders()
         let calls = Self.commitCalls(runtimeEnabled: runtimeEnabled)
         runtimeEnabled = false
-        switchRuntime(calls)
+        switchRuntime(calls) { [weak self] in
+            guard resendInputReadiness else { return }
+            self?.evaluate("globalThis.__cmuxInputReadyResend?.();")
+        }
     }
 
     /// The page's renderer ended: until a document commits again, ``navigate(_:)`` does not wait on
@@ -157,6 +169,26 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// the binding comes with the commit.
     public func rendererEnded() {
         rendererGone = true
+        forgetSenders()
+    }
+
+    /// DevTools events after which a context number may name another document's context.
+    nonisolated static func endsContexts(_ method: String?) -> Bool {
+        method == "Page.frameNavigated" || method == "Runtime.executionContextsCleared" || method == "Runtime.executionContextDestroyed"
+    }
+
+    /// A document of the page was replaced or ended, whether or not it is one the page keeps (an
+    /// `about:` commit, one the navigation policy sends back): no kept sender outlives it.
+    public func documentReplaced() {
+        forgetSenders()
+    }
+
+    /// The page's contexts went with their document or renderer: their senders are asked anew.
+    private func forgetSenders() {
+        senderEpoch += 1
+        globalObject = nil
+        senders.removeAll()
+        senderAsks.removeAll()
     }
 
     /// Sends `calls` after the switches before them, then runs `then`.
@@ -180,7 +212,23 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     }
 
     public func evaluate(_ script: String) {
-        scripts.append(script)
+        enqueue(.script(script))
+    }
+
+    /// Runs the one fixed ``PageRouter/receiveBody`` with the envelope's text as its argument (RFD 0062).
+    public func receive(_ envelopeText: String) {
+        evaluate(PageRouter.receiveBody, argument: "envelope", text: envelopeText)
+    }
+
+    /// Runs the fixed `body` with `text` as its string parameter `name`, in order with ``evaluate(_:)``:
+    /// a `Runtime.callFunctionOn` of one function text per body, so a push of new data compiles no new
+    /// script in V8 (RFD 0062).
+    public func evaluate(_ body: String, argument name: String, text: String) {
+        enqueue(.call(body: body, name: name, text: text))
+    }
+
+    private func enqueue(_ push: Push) {
+        scripts.append(push)
         guard !draining else { return }
         draining = true
         // task-owner: the bridge's script FIFO; it ends when the queue is empty or the page is gone
@@ -197,32 +245,59 @@ public final class ChromiumPageHostBridge: PageHostBridge {
             // Everything queued so far goes in one round trip (a streaming reply queues one push per
             // frame); scripts queued while it runs go in the next.
             let batch = takeBatch()
-            _ = try? await page.devTools("Runtime.evaluate", params: ["expression": Self.batch(batch), "silent": true])
+            pushes.scripts += batch.count
+            pushes.batches += 1
+            if case let .call(body, name, _) = batch[0] {
+                let texts = batch.compactMap(\.text)
+                pushes.bytes += texts.reduce(0) { $0 + $1.utf8.count }
+                await call(Self.callDeclaration(body: body, argument: name), texts: texts, on: page)
+            } else {
+                let expression = Self.batch(batch.compactMap(\.script))
+                pushes.bytes += expression.utf8.count
+                _ = try? await page.devTools("Runtime.evaluate", params: ["expression": expression, "silent": true])
+            }
         }
     }
 
-    /// The scripts at the head of the queue, up to ``maximumBatchBytes`` (at least one).
-    private func takeBatch() -> [String] {
-        var bytes = 0
-        var count = 0
-        for script in scripts {
-            bytes += script.utf8.count
-            if count > 0, bytes > Self.maximumBatchBytes { break }
-            count += 1
-        }
+    /// The pushes at the head of the queue that go in one round trip, up to ``maximumBatchBytes`` (at least one).
+    private func takeBatch() -> [Push] {
+        let count = Push.batchCount(scripts)
         defer { scripts.removeFirst(count) }
         return Array(scripts.prefix(count))
     }
 
-    /// The most script bytes sent in one `Runtime.evaluate`.
-    nonisolated static let maximumBatchBytes = 2 << 20
+    /// `declaration` called on the document's `globalThis` with `texts` as its one argument. A handle
+    /// of a document that went (an error answer or a thrown call) is asked for again, once.
+    private func call(_ declaration: String, texts: [String], on page: any PageChromiumPage) async {
+        // The renderer gets the texts as bytes; only a host or renderer that cannot (or a call that failed) goes over
+        // DevTools, whose envelope Chromium parses on the main thread (RFD 0226).
+        if pageCallsWork {
+            do {
+                if try await page.pageCall(declaration, texts: texts) { return }
+                pageCallsWork = false
+            } catch {
+                pageCallsWork = false
+            }
+        }
+        for attempt in 0..<2 {
+            guard let object = await globalObjectID(of: page, fresh: attempt > 0) else { return }
+            let answer = try? await page.devTools("Runtime.callFunctionOn", params: [
+                "functionDeclaration": declaration, "objectId": object,
+                "arguments": [["value": texts] as [String: any Sendable]], "silent": true,
+            ])
+            if let answer, ChromiumPageHostWire.object(answer)?["error"] == nil { return }
+        }
+    }
 
-    /// One expression that runs `scripts` in order, each in its own block, so that one that throws
-    /// does not stop the ones after it (as separate evaluations did) and their declarations do not meet.
-    /// A single script is sent as it is.
-    nonisolated static func batch(_ scripts: [String]) -> String {
-        guard scripts.count > 1 else { return scripts.first ?? "" }
-        return scripts.map { "try {\n\($0)\n} catch (e) { console.error(e) }" }.joined(separator: "\n")
+    /// The `objectId` of the page's `globalThis`, kept for the document it came from.
+    private func globalObjectID(of page: any PageChromiumPage, fresh: Bool) async -> String? {
+        if !fresh, let globalObject, globalObject.epoch == senderEpoch { return globalObject.id }
+        let epoch = senderEpoch
+        guard let json = try? await page.devTools("Runtime.evaluate", params: ["expression": "globalThis", "silent": true]),
+              let result = ChromiumPageHostWire.object(json)?["result"] as? [String: Any],
+              let id = result["objectId"] as? String else { return nil }
+        if epoch == senderEpoch { globalObject = (id, epoch) }
+        return id
     }
 
     nonisolated deinit {
@@ -244,6 +319,10 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     @discardableResult
     public func receive(devToolsMessage json: String) -> Bool {
         let head = DevToolsMessageHead(json: json)
+        // A frame's new document, or contexts cleared (a cross-process swap), in the same ordered stream
+        // as the binding calls: no call after it is answered with a sender kept from before it, whatever
+        // number its context reuses (a new renderer numbers its contexts again).
+        if Self.endsContexts(head.method) { documentReplaced() }
         guard head.method == "Runtime.bindingCalled", head.contains(Self.bindingName) else { return false }
         if inbox == nil { startReading() }
         if case .dropped = inbox?.yield(json) { logger.error("page host binding call dropped: \(Self.maximumWaitingCalls) wait for their parse") }
@@ -293,12 +372,18 @@ public final class ChromiumPageHostBridge: PageHostBridge {
 
     private func answer(_ message: ChromiumPageHostWire.Message, context: Int) async {
         guard let page else { return }
-        let senderJSON = try? await page.devTools("Runtime.evaluate", params: [
-            "expression": "[location.href, window === window.top]",
-            "contextId": context, "returnByValue": true, "silent": true,
-        ])
-        let sender = senderJSON.flatMap(ChromiumPageHostWire.Sender.init(evaluation:))
-        let request = PageHostMessage(frameURL: sender?.url, isMainFrame: sender?.isTop ?? false, body: message.body)
+        guard let sender = await sender(of: context, keepsAsking: fireAndForget.contains(message.name)) else {
+            // Answered as if from a subframe, the main frame's message was refused as untrusted and a
+            // fire-and-forget one (input readiness) was lost without a word, so typing stayed held for
+            // good. Dropped here instead; the page re-sends its readiness, and a call settles with null.
+            unknownSenders += 1
+            logger.error("page host message \(message.name, privacy: .public) dropped: its sender context \(context) did not answer the sender check")
+            guard message.name == PageHostTrust.handlerName, handler != nil, let seq = message.seq else { return }
+            let expression = ChromiumPageHostWire.resolveExpression(seq: seq, reply: nil)
+            _ = try? await page.devTools("Runtime.evaluate", params: ["expression": expression, "contextId": context, "silent": true])
+            return
+        }
+        let request = PageHostMessage(frameURL: sender.url, isMainFrame: sender.isTop, body: message.body, json: message.json)
         if message.name != PageHostTrust.handlerName {
             guard fireAndForget.contains(message.name), request.isMainFrame else { return }
             noteReached()
@@ -314,89 +399,84 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         answered += 1
     }
 
+    /// The sender of the messages of execution context `context`: kept from its first answer, else
+    /// asked of the context (one ask at a time per context, ``askSender(of:)``). Before, every message
+    /// cost a DevTools round trip in the browser's call order, behind the page's queued scripts
+    /// (cmux#48605: a chat page's open makes dozens of calls, and under load the handshake and the
+    /// first-paint report waited behind them until the loading state gave up). Nil when no try answered.
+    func sender(of context: Int) async -> ChromiumPageHostWire.Sender? {
+        if let known = senders[context] { return known }
+        if let out = senderAsks[context] { return await out.value }
+        let epoch = senderEpoch
+        // task-owner: one context's sender ask; bounded by senderTries DevTools calls, each bounded
+        // by the DevTools call deadline, and dropped with the context's document (forgetSenders)
+        let ask = Task { [weak self] in await self?.askSender(of: context) }
+        senderAsks[context] = ask
+        let sender = await ask.value
+        guard epoch == senderEpoch else { return sender }
+        senderAsks[context] = nil
+        if let sender { senders[context] = sender }
+        return sender
+    }
+
+    /// The sender check of `context`, ``senderTries`` times at most (20 then 80 ms apart): under full CPU load
+    /// (or right after a navigation) one `Runtime.evaluate` can time out or fail, and the message is the
+    /// page's main frame more often than not. Nil when every try failed; that failure is not kept, so the
+    /// context's next message asks again.
+    private func askSender(of context: Int) async -> ChromiumPageHostWire.Sender? {
+        var backoff = Backoff(initial: .milliseconds(20), maximum: .milliseconds(80), multiplier: 4, jitter: 0)
+        var failure = "the page is gone"
+        for attempt in 0..<Self.senderTries {
+            if attempt > 0 {
+                // concurrency-allow: Backoff.wait is an async sleep after a failed sender check, not a blocking wait.
+                do { try await backoff.wait(owner: "page-host.sender-check") } catch { return nil }
+            }
+            guard let page else { break }
+            do {
+                let json = try await page.devTools("Runtime.evaluate", params: [
+                    "expression": ChromiumPageHostWire.senderExpression,
+                    "contextId": context, "returnByValue": true, "silent": true,
+                ])
+                if let sender = ChromiumPageHostWire.Sender(evaluation: json) { return sender }
+                // Not the answer itself: it can name the page's address.
+                failure = "an unreadable answer (\(json.utf8.count) bytes)"
+            } catch {
+                failure = String(describing: error)
+            }
+        }
+        logger.error("page host sender check of context \(context) failed \(Self.senderTries) times: \(failure, privacy: .public)")
+        return nil
+    }
+
+    /// How many times the sender check is tried before its message is dropped.
+    nonisolated static let senderTries = 3
+
+    /// The sender of a message the page sends once and never again (its first-paint report
+    /// `cmuxPagePainted`, its input readiness): asked again for ``fireAndForgetRounds`` more rounds, spaced by
+    /// ``fireAndForgetBackoff`` (each round follows a failed check), before the message is dropped. Dropped after one round,
+    /// the first-paint report was gone for good, the pane's document counted as never drawn, and the
+    /// loading state's give-up kept the cover over a live new chat for minutes (a page busy right
+    /// after its load: 192 s, 444 s, 2026-11-29). A call has its own retry (the page asks again).
+    func sender(of context: Int, keepsAsking: Bool) async -> ChromiumPageHostWire.Sender? {
+        if let sender = await sender(of: context) { return sender }
+        guard keepsAsking else { return nil }
+        var backoff = fireAndForgetBackoff
+        for _ in 0..<fireAndForgetRounds {
+            do { try await backoff.wait(owner: "page-host.sender-check") } catch { return nil }
+            guard page != nil else { return nil }
+            if let sender = await sender(of: context) { return sender }
+        }
+        return nil
+    }
+
+    /// How many further rounds a fire-and-forget message's sender check gets (tests set 0 or shorten the spacing).
+    var fireAndForgetRounds = 3
+    /// The spacing of those rounds: about 250 ms, 1 s, then 4 s, jittered, so pages that failed together never re-ask together.
+    var fireAndForgetBackoff = Backoff(initial: .milliseconds(250), maximum: .seconds(4), multiplier: 4)
+
     private func noteReached() {
         guard !reachedHost else { return }
         reachedHost = true
         onFirstMessage?()
-    }
-
-    // MARK: Page script
-
-    /// Installs `window.webkit.messageHandlers.<name>` for ``PageHostTrust/handlerName`` (with
-    /// replies) and each of `handlers` (without) over the binding. Messages posted before the
-    /// binding exists wait in the page and go out once it appears (the page looks every 5 ms, for
-    /// 2 s after each send that found none). A call past
-    /// ``maximumPayloadBytes`` is never sent (``receive(devToolsMessage:)`` drops it unanswered):
-    /// it settles at once with a `cmux.protocol.too_large` error envelope.
-    public static func pageScript(handlers: [String]) -> String {
-        let names = ([PageHostTrust.handlerName] + handlers).map(ChromiumPageHostWire.jsonString).joined(separator: ", ")
-        let replying = ChromiumPageHostWire.jsonString(PageHostTrust.handlerName)
-        return """
-        (() => {
-          if (globalThis.__cmuxPageHostInstalled) return;
-          Object.defineProperty(globalThis, "__cmuxPageHostInstalled", { value: true });
-          const pending = new Map();
-          const queue = [];
-          let next = 1;
-          let retries = 0;
-          const limit = \(maximumPayloadBytes);
-          // UTF-8 bytes, counted only when the text could be past the limit.
-          const tooLarge = (text) => {
-            if (text.length > limit) return true;
-            if (text.length * 3 <= limit) return false;
-            let bytes = 0;
-            for (let at = 0; at < text.length; at += 1) {
-              const code = text.charCodeAt(at);
-              bytes += code < 0x80 ? 1 : code < 0x800 || (code >= 0xd800 && code < 0xe000) ? 2 : 3;
-            }
-            return bytes > limit;
-          };
-          const flush = () => {
-            const binding = globalThis.\(bindingName);
-            if (typeof binding !== "function") return false;
-            while (queue.length) binding(queue.shift());
-            return true;
-          };
-          let retrying = false;
-          const retry = () => {
-            retrying = false;
-            if (flush() || ++retries >= 400) return;
-            retrying = true;
-            setTimeout(retry, 5);
-          };
-          // Every send that finds no binding and no retry pending starts the retries again, also
-          // after 400 ran out with messages still queued (they wait for the binding).
-          const send = (text) => {
-            queue.push(text);
-            if (flush() || retrying) return;
-            retries = 0;
-            retrying = true;
-            setTimeout(retry, 5);
-          };
-          Object.defineProperty(globalThis, "\(resolveName)", {
-            value: (seq, reply) => { const done = pending.get(seq); if (done) { pending.delete(seq); done(reply); } },
-          });
-          const handlers = {};
-          for (const name of [\(names)]) {
-            handlers[name] = {
-              postMessage(body) {
-                if (name !== \(replying)) { send(JSON.stringify({ name, body })); return undefined; }
-                return new Promise((resolve) => {
-                  const seq = next++;
-                  const text = JSON.stringify({ name, seq, body });
-                  if (tooLarge(text)) {
-                    resolve({ t: "err", id: body?.id, code: "cmux.protocol.too_large", message: "The request is too large to send." });
-                    return;
-                  }
-                  pending.set(seq, resolve);
-                  send(text);
-                });
-              },
-            };
-          }
-          const webkit = globalThis.webkit ?? {};
-          globalThis.webkit = { ...webkit, messageHandlers: { ...(webkit.messageHandlers ?? {}), ...handlers } };
-        })();
-        """
     }
 }

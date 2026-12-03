@@ -13,8 +13,8 @@
 # --optional: where Chrome is missing or old and cannot be installed, warn and exit 0 (a fleet
 # step's browser lane then skips Chromium, as it skips any engine that cannot launch).
 #
-# Headless launches use Chrome for Testing's chrome-headless-shell at the current stable version
-# (the engine Playwright's own headless launches use, so tests keep its rendering and timing; full
+# Headless launches use Chrome for Testing's chrome-headless-shell at $shell_pin, not whatever is
+# stable today (the engine Playwright's own headless launches use, so tests keep its rendering and timing; full
 # Chrome's new headless mode fails timing-sensitive tests, run 41567413265). It is fetched into
 # $CMUX_CI_CACHE_DIR (or ~/.cache/cmux-ci), needs no install rights, and its path is written as
 # CMUX_CHROME_HEADLESS_SHELL to $GITHUB_ENV when set and printed as the last line
@@ -22,6 +22,12 @@
 set -euo pipefail
 
 min="156.0.8078.73"
+# The headless shell is pinned: a new stable can change how the BeginFrame clock answers. On 158.0.8127.36
+# a HeadlessExperimental.beginFrame sent to a page with nothing new to draw went unanswered for a minute
+# (63.6 s seen), so the send motion contract's settle never saw its 12 still frames and two Chromium
+# cases hung to their 400 s limit; on 157.0.8103.78 the same commit passes (agent-pane-send-motion-
+# contract.test.ts, 2026-11-18). Move the pin by hand, with that file green on the new version.
+shell_pin="157.0.8103.78"
 optional=0
 [ "${1:-}" = --optional ] && optional=1
 
@@ -64,10 +70,27 @@ playwright_cli() {
 }
 
 
-# chrome-headless-shell from Chrome for Testing, at stable (>= $min). Best effort: prints nothing
+# apt waits for dpkg's lock (DPkg::Lock::Timeout) instead of failing when another apt-get holds it. Best effort and
+# idempotent: written once per box; no-op where sudo needs a password. CMUX_APT_LOCK_CONF moves the file (tests).
+lock_wait="${CMUX_APT_LOCK_WAIT_SECONDS:-600}"
+apt_lock_wait() {
+  [ "$(uname -s)" = Linux ] || return 0
+  local conf="${CMUX_APT_LOCK_CONF:-/etc/apt/apt.conf.d/90-cmux-ci-lock-timeout}" line
+  line="DPkg::Lock::Timeout \"$lock_wait\";"
+  [ -f "$conf" ] && grep -qxF "$line" "$conf" && return 0
+  if [ -d "$(dirname "$conf")" ] && [ -w "$(dirname "$conf")" ]; then
+    printf '%s\n' "$line" > "$conf"
+  elif ! printf '%s\n' "$line" | sudo -n tee "$conf" > /dev/null 2>&1; then
+    echo "warning: could not write $conf; apt fails at once on a held dpkg lock" >&2
+    return 0
+  fi
+  echo "apt waits up to $lock_wait s for the dpkg lock ($conf)"
+}
+
+# chrome-headless-shell from Chrome for Testing, at $shell_pin. Best effort: prints nothing
 # when it cannot be fetched, and launches then fall back to channel "chrome".
 ensure_headless_shell() {
-  local platform json version url cache dir bin
+  local platform version url cache dir bin
   case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) platform=mac-arm64 ;;
     Darwin-x86_64) platform=mac-x64 ;;
@@ -76,25 +99,15 @@ ensure_headless_shell() {
     *) return 0 ;;
   esac
   cache="${CMUX_CI_CACHE_DIR:-$HOME/.cache/cmux-ci}"
-  # A cached shell new enough is used without asking the network.
-  local candidates
-  candidates="$(printf '%s\n' "$cache"/chrome-headless-shell-* | sort -V -r)"
-  for dir in $candidates; do
-    version="${dir##*/chrome-headless-shell-}"
-    bin="$dir/chrome-headless-shell-$platform/chrome-headless-shell"
-    if at_least "$version" "$min" && [ -x "$bin" ]; then
-      echo "$bin"
-      return 0
-    fi
-  done
-  json="$(curl -fsS --retry 3 -m 30 https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json)" || return 0
-  read -r version url < <(printf '%s' "$json" | python3 -c '
-import json, sys
-stable = json.load(sys.stdin)["channels"]["Stable"]
-urls = {d["platform"]: d["url"] for d in stable["downloads"].get("chrome-headless-shell", [])}
-print(stable["version"], urls.get(sys.argv[1], ""))' "$platform") || return 0
-  at_least "$version" "$min" && [ -n "$url" ] || return 0
+  version="$shell_pin"
   dir="$cache/chrome-headless-shell-$version"
+  # The pinned shell, once cached, is used without asking the network; any other cached version is not.
+  bin="$dir/chrome-headless-shell-$platform/chrome-headless-shell"
+  if [ -x "$bin" ]; then
+    echo "$bin"
+    return 0
+  fi
+  url="https://storage.googleapis.com/chrome-for-testing-public/$version/$platform/chrome-headless-shell-$platform.zip"
   mkdir -p "$cache"
   local tmp
   tmp="$(mktemp -d "$cache/.chs.XXXXXX")"
@@ -130,6 +143,12 @@ ensure_chrome() {
     # head's verdict 51 min. A cut transfer is tried again: curl exit 18 (partial file), 28 (timed
     # out), 35 (TLS connect), 52 (empty reply), 56 (receive failure), 92 (HTTP/2 stream). A 404
     # (curl 22) or a name that does not resolve is not: another try does not fix it.
+    # Another apt-get on the box holds dpkg's lock: a fleet Linux VM packs up to 4 light jobs, and two
+    # `playwright install --with-deps` at once collide (job 92c95b17ff19cd8dde8d2b2b, 2026-11-28: "Could not get
+    # lock /var/lib/dpkg/lock-frontend. It is held by process 16395 (apt-get)", no Chrome, no verdict). Playwright
+    # runs its own apt-get under sudo, so the wait goes in apt's config: every apt call waits up to
+    # $lock_wait s for the lock instead of failing at once. A lock still held past that is tried again below.
+    apt_lock_wait
     local log attempt delay="${CMUX_CHROME_INSTALL_RETRY_SECONDS:-15}"
     log="$(mktemp)"
     for attempt in 1 2 3; do
@@ -137,6 +156,11 @@ ensure_chrome() {
       if CI=1 $(playwright_cli) install --with-deps chrome 2>&1 | tee "$log"; then break; fi
       if [ "$attempt" = 1 ] && grep -qE 'Hash Sum mismatch|Hashes of received file' "$log"; then
         echo "warning: apt index changed during the fetch; trying once more in $delay s" >&2
+        sleep "$delay"
+        continue
+      fi
+      if [ "$attempt" -lt 3 ] && grep -qE 'Could not get lock|Unable to acquire the dpkg frontend lock|Unable to lock directory' "$log"; then
+        echo "warning: another apt-get holds the dpkg lock; trying again in $delay s (try $((attempt + 1)) of 3)" >&2
         sleep "$delay"
         continue
       fi

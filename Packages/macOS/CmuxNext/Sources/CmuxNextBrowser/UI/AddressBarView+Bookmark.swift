@@ -21,7 +21,7 @@ extension AddressBarView {
 
     /// The star view, to anchor the edit bubble from a keyboard or palette
     /// command (nil while hidden).
-    public var bookmarkStarAnchor: NSView? { starButton.isHidden ? nil : starButton }
+    public var bookmarkStarAnchor: NSView? { starButton.isHidden || badges.isHidden ? nil : starButton }
 
     /// The star hides while the user types, not on focus (Chromium
     /// `LocationBarView::IsEditingOrEmpty`): a focusing click keeps the
@@ -29,6 +29,7 @@ extension AddressBarView {
     /// the pointer is.
     func updateStarVisibility() {
         let hidden = starButton.state == .hidden || state.phase == .editing
+        updateQuietIcons(fade: nil)
         guard starButton.isHidden != hidden else { return }
         starButton.isHidden = hidden
         updateBadgeSpace()

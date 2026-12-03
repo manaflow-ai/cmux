@@ -1,8 +1,8 @@
 // A subagent's transcript inside the Background tasks panel (BackgroundTasksPanel.tsx): its replies,
 // and between them its work: a stretch of two or more tool calls folds under one quiet line, "Ran 11
 // commands, read a file, 2 failed", which opens to its steps, each thought under "Thought process" and
-// each call on a line that opens to what it ran and said; a lone call keeps its own line. The shared
-// spinner sits under the last row while it runs. Claude Code's drill-in, in our type (Leo, 2026-11-09:
+// each call on a line that opens to what it ran and said; a lone call keeps its own line. A running
+// call carries its own spinner; the shared one shows only while the agent has no row yet. Claude Code's drill-in, in our type (Leo, 2026-11-09:
 // "this claude background tasks thing and being able to click into subagents'/helpers' stuff is really
 // good"); before, every call and every thought drew a line of its own (transcriptRuns.experiment.ts
 // keeps that as its `lines` arm).
@@ -27,7 +27,7 @@ import { experimentArm } from "../../../experiments/experiment";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { useFold } from "../conversation/fold";
 import { Markdown } from "../conversation/Markdown";
-import { Spinner } from "../conversation/icons";
+import { Bot, Spinner } from "../conversation/icons";
 import { toolRunSummary } from "../conversation/toolRunSummary";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -45,6 +45,7 @@ import {
   type TranscriptBlock,
 } from "./subagentTranscriptModel";
 import { transcriptRunsLook } from "./transcriptRuns.experiment";
+import { cssEscape } from "../../../cssEscape";
 /// A tool call's output shown when opened, at most (the full output stays in the transcript).
 const OUTPUT_CHARS = 4000;
 /// How close to the bottom counts as at the bottom, in px.
@@ -65,7 +66,7 @@ function capture(view: HTMLElement, settled: boolean): Hold {
 
 /// Puts the held row's bottom edge back where it was; with that row gone, the distance from the bottom.
 function restore(view: HTMLElement, hold: Hold) {
-  const row = hold.id ? view.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(hold.id)}"]`) : null;
+  const row = hold.id ? view.querySelector<HTMLElement>(`[data-row-id="${cssEscape(hold.id)}"]`) : null;
   if (!row) {
     view.scrollTop = view.scrollHeight - hold.fromBottom;
     return;
@@ -189,7 +190,7 @@ export function SubagentTranscript({
     if (!placed.current) {
       if (units.length === 0) return;
       placed.current = true;
-      const target = anchor ? view.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(anchor)}"]`) : null;
+      const target = anchor ? view.querySelector<HTMLElement>(`[data-row-id="${cssEscape(anchor)}"]`) : null;
       if (target) view.scrollTop = Math.max(0, target.offsetTop - view.clientHeight / 3);
       else view.scrollTop = view.scrollHeight;
       return;
@@ -318,7 +319,9 @@ export function SubagentTranscript({
         );
       })}
       {last !== undefined && <div ref={bottom} className="acpmux-bg__sentinel" aria-hidden="true" />}
-      {running && last === undefined && (
+      {/* A spinner of its own only while nothing else shows the agent works: a running call carries its
+          own, and an empty spinner-only row under the last one said nothing (Leo, 2026-11-24). */}
+      {running && last === undefined && units.length === 0 && !notice && (
         <div className="acpmux-bg__working">
           <Spinner size={14} loading />
         </div>
@@ -333,7 +336,9 @@ const TranscriptRow = memo(
     if (row.kind === "assistant" && row.text)
       return (
         <div className="acpmux-bg__reply" data-row-id={row.id}>
-          <Markdown streaming={row.streaming === true}>{row.text}</Markdown>
+          <Markdown streaming={row.streaming === true} messageAt={row.at}>
+            {row.text}
+          </Markdown>
         </div>
       );
     if (row.kind === "user" && row.text)
@@ -429,22 +434,23 @@ function NestedAgent({ id, name, running, opens }: { id: string; name: string; r
   const { open: openAgent, stop } = useContext(NestedAgents);
   const open = opens ? openAgent : undefined;
   return (
-    <div className="acpmux-bg__task" data-state={running ? "running" : "done"}>
-      <Button
-        variant="ghost"
-        type="button"
-        className="acpmux-bg__task-open"
-        disabled={!open}
-        onClick={() => open?.(id)}
-      >
+    // A list row (BackgroundTasksPanel.tsx ListRow's markup), hung on the list's grid: its glyph in the
+    // gutter, its name on the title's column.
+    <div className="acpmux-bg__row" data-state={running ? "running" : "done"} data-kind="agent">
+      <Button variant="ghost" type="button" className="acpmux-bg__row-open" disabled={!open} onClick={() => open?.(id)}>
         {running ? (
           <Spinner size={12} loading />
         ) : (
-          <span className="acpmux-bg__disclosure" aria-hidden="true">
-            <Icon name="disclosure.collapsed" size={12} row />
+          <span className="acpmux-bg__glyph" data-kind="agent" aria-hidden="true">
+            <Bot size={14} />
           </span>
         )}
         <span className="acpmux-bg__label">{name}</span>
+        {open && (
+          <span className="acpmux-bg__chevron" aria-hidden="true">
+            <Icon name="disclosure.collapsed" size={12} row />
+          </span>
+        )}
       </Button>
       {running && stop?.(id, name)}
     </div>

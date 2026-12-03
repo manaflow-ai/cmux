@@ -26,7 +26,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = ["drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal"]
+    nonisolated static let names: Set<String> = Set(["ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only"]).union(feedClosedTabsNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -77,12 +77,12 @@ struct DemoDriver {
             // top bar (no link is dialed: the mock store marks the Mac's link failed).
             MacHomeFeed.shared.seedStressRows(count: 8, macID: "mac-studio")
             shell.store.tracksMacData = true
-            shell.store.macConnection["mac-studio"] = .failed("The Mac didn't answer.")
+            shell.store.macConnection["mac-studio"] = .failed("Can't reach the Mac right now.")
             shell.tab = .home
         case "retry-home-failed":
             // The link is up, but the last read failed: kept rows, "Couldn't refresh · last known".
             MacHomeFeed.shared.seedStressRows(count: 8, macID: "mac-studio")
-            MacHomeFeed.shared.setProblemForDemo("The Mac didn't answer.")
+            MacHomeFeed.shared.setProblemForDemo("Can't reach the Mac right now.")
             shell.store.tracksMacData = true
             shell.store.macConnection["mac-studio"] = .connected
             shell.tab = .home
@@ -101,7 +101,7 @@ struct DemoDriver {
                 }
             }
             shell.store.tracksMacData = true
-            shell.store.macConnection["mac-studio"] = .failed("The Mac didn't answer.")
+            shell.store.macConnection["mac-studio"] = .failed("Can't reach the Mac right now.")
             shell.tab = .home
         case "retry-terminal":
             shell.terminalTabs.mockDataEnabled = false
@@ -140,17 +140,64 @@ struct DemoDriver {
             // The Mac Chief's row is its session's conversation, as on a real Mac's list.
             MacHomeFeed.shared.seedNewMessageRows(macID: "mac-studio", macChief: ChiefSources.shared.mac.conversationID)
             shell.tab = .home
+        case "chief-list", "chief-list-placed", "chief-list-cloud-only":
+            // One Chief list (CmuxChiefList): the Mac's Chiefs and every Cloud Chief, tagged and with Main as the
+            // Mac's Home has them. -placed: the Chief on a paired server is the open one (Main · its server).
+            // -cloud-only: no Mac, so the default Cloud Chief is Main.
+            let chiefs: [(name: String, isDefault: Bool, server: String?)] = [
+                ("Atlas", true, nil), ("Ops", false, nil), ("Chief (Mac mini)", false, "cmux20"),
+            ]
+            ChiefSources.shared.showDemoCloudChiefs(chiefs, open: name == "chief-list-placed" ? 2 : 0)
+            if name != "chief-list-cloud-only" {
+                ChiefSources.shared.mac.macName = "Mac Studio"
+                MacHomeFeed.shared.seedNewMessageRows(macID: "mac-studio", macChief: ChiefSources.shared.mac.conversationID)
+            }
+            shell.tab = .home
         case "chief-open":
             // Opens Chief and leaves it to real touches (verify/imsg-parity.sh).
             shell.tab = .home
             shell.homePath.append(ChiefRoute())
         case "ws-terminal": await workspaceTerminal()
-        case "ws-terminal-idle":
-            // The zsh tab of a workspace, as the app shows it (TabsKit chrome), and nothing scripted after.
+        case "ws-terminal-idle", "ws-agent-idle", "ws-browser-idle":
+            // A tab of a workspace, as the app shows it (TabsKit chrome), and nothing scripted after:
+            // the zsh tab, the Claude session or the browser tab (setup's intro screenshots).
+            let tab = ["ws-agent-idle": "t-claude", "ws-browser-idle": "t-docs"][name] ?? "t-zsh"
+            if name == "ws-browser-idle", let w = shell.store.workspaces.firstIndex(where: { $0.id == "ws-cmux" }),
+               let t = shell.store.workspaces[w].tabs.firstIndex(where: { $0.id == tab }) {
+                // The page CMUX_MOBILE_DEMO_BROWSER_URL names (setup's intro screenshot shows
+                // cmux.com, Aziz 2026-12-02), else a dev server on the Mac. CMUX_MOBILE_DEMO_BROWSER_QUERY
+                // adds a query a fleet `shots` scene can't spell (it allows no `?`): `demo` holds
+                // cmux.com's typed headline still, so the light and dark pictures say the same.
+                let env = ProcessInfo.processInfo.environment
+                var url = env["CMUX_MOBILE_DEMO_BROWSER_URL"].flatMap { URL(string: $0) }
+                    ?? URL(string: "http://localhost:4321")
+                if let query = env["CMUX_MOBILE_DEMO_BROWSER_QUERY"], let base = url,
+                   var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) {
+                    parts.query = query
+                    url = parts.url ?? base
+                }
+                let host = url?.host() ?? "localhost"
+                shell.store.workspaces[w].tabs[t].title = host == "localhost" ? "Preview" : host
+                shell.store.workspaces[w].tabs[t].subtitle = url?.port.map { "\(host):\($0)" } ?? host
+                shell.store.workspaces[w].tabs[t].url = url
+            }
+            shell.store.requestOpen(tabID: tab, in: "ws-cmux")
+            shell.tab = .workspaces
+            await pause(1.0)
+            if let ws = shell.store.workspace(id: "ws-cmux") { shell.workspacesPath = [ws] }
+        case "ws-terminal-reattach":
+            // The zsh tab, attached, then its link drops and stays down past the
+            // quiet bound (`QuietStatusGate.threshold`): a reattach that is not a
+            // blip. Its "Reconnecting to Demo Mac… · Retry" line shows by the
+            // composer; Retry ends it.
             shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
             shell.tab = .workspaces
             await pause(1.0)
             if let ws = shell.store.workspace(id: "ws-cmux") { shell.workspacesPath = [ws] }
+            await pause(1.5)
+            guard let model = shell.terminalTabs.model(forTabID: "t-zsh") else { return }
+            model.demoConnection(.reattaching(mac: "Demo Mac"))
+            model.reconnect = { [weak model] in model?.demoConnection(.attached) }
         case "ws-terminal-composer":
             // The zsh tab with a draft in the composer, for gallery captures
             // of its states: CMUX_MOBILE_DEMO_COMPOSER=short (one line),
@@ -293,6 +340,7 @@ struct DemoDriver {
             shell.workspacesPath = [ws]
             await pause(1.2)
             shell.terminalTabs.model(forTabID: "t-zsh")?.toggleKeyboard()
+        case _ where Self.feedClosedTabsNames.contains(name): await feedClosedTabs(name)
         default: break
         }
     }
@@ -343,7 +391,7 @@ struct DemoDriver {
         KeyboardPinTrace.note("done")
     }
 
-    private func pause(_ seconds: Double) async {
+    func pause(_ seconds: Double) async {
         try? await Task.sleep(for: .seconds(seconds))
     }
 

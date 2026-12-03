@@ -8,7 +8,7 @@ import Foundation
 public nonisolated struct PlainErrorText {
     public nonisolated init() {}
     /// One kind of failure a person can act on.
-    public nonisolated enum Kind: Sendable, Equatable {
+    public nonisolated enum Kind: String, Sendable, Equatable, Decodable {
         case offline, timedOut, unreachable, secureConnection, noSpace, readOnly, permission, notFound, exists
     }
 
@@ -31,16 +31,33 @@ public nonisolated struct PlainErrorText {
     }
 
     /// The kind of `error`, read from `URLError`, `CocoaError`, `POSIXError` and their `NSError` domains, then the
-    /// error it wraps (`NSUnderlyingErrorKey`); nil when none is known.
+    /// error it wraps (`NSUnderlyingErrorKey`, four deep); nil when none is known. Rust maps the codes
+    /// (`toast.errorKind`).
     public static func kind(of error: any Error) -> Kind? {
-        var current: NSError? = error as NSError
-        var depth = 0
-        while let ns = current, depth < 4 {
-            if let kind = kind(domain: ns.domain, code: ns.code) { return kind }
-            current = ns.userInfo[NSUnderlyingErrorKey] as? NSError
-            depth += 1
+        struct Request: Encodable { let error: Chain }
+        return DesignCore.value("toast.errorKind", Request(error: Chain(error as NSError, depth: 4)), as: Kind?.self, else: nil)
+    }
+
+    /// An error and the ones it wraps, as `toast.errorKind` reads them (`ErrorChain`).
+    private nonisolated struct Chain: Encodable {
+        let domain: String
+        let code: Int
+        let underlying: [Chain]
+
+        init(_ error: NSError, depth: Int) {
+            domain = error.domain
+            code = error.code
+            underlying = depth > 1 ? (error.userInfo[NSUnderlyingErrorKey] as? NSError).map { [Chain($0, depth: depth - 1)] } ?? [] : []
         }
-        return nil
+
+        enum CodingKeys: String, CodingKey { case domain, code, underlying }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(domain, forKey: .domain)
+            try container.encode(code, forKey: .code)
+            try container.encodeIfPresent(underlying.first, forKey: .underlying)
+        }
     }
 
     /// Whether `error` is the system's (a Cocoa, URL, POSIX or OSStatus error), whose own text is Cocoa's, not cmux's.
@@ -49,80 +66,41 @@ public nonisolated struct PlainErrorText {
             .contains((error as NSError).domain)
     }
 
-    static func kind(domain: String, code: Int) -> Kind? {
-        switch domain {
-        case NSURLErrorDomain: urlKind(URLError.Code(rawValue: code))
-        case NSCocoaErrorDomain: cocoaKind(CocoaError.Code(rawValue: code))
-        case NSPOSIXErrorDomain: posixKind(Int32(truncatingIfNeeded: code))
-        default: nil
-        }
-    }
-
-    static func urlKind(_ code: URLError.Code) -> Kind? {
-        switch code {
-        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff: .offline
-        case .timedOut: .timedOut
-        case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .cannotLoadFromNetwork: .unreachable
-        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
-             .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot: .secureConnection
-        default: nil
-        }
-    }
-
-    static func cocoaKind(_ code: CocoaError.Code) -> Kind? {
-        switch code {
-        case .fileWriteOutOfSpace: .noSpace
-        case .fileWriteVolumeReadOnly: .readOnly
-        case .fileReadNoPermission, .fileWriteNoPermission: .permission
-        case .fileNoSuchFile, .fileReadNoSuchFile: .notFound
-        case .fileWriteFileExists: .exists
-        default: nil
-        }
-    }
-
-    static func posixKind(_ code: Int32) -> Kind? {
-        switch code {
-        case ENOSPC, EDQUOT: .noSpace
-        case EROFS: .readOnly
-        case EACCES, EPERM: .permission
-        case ENOENT: .notFound
-        case EEXIST: .exists
-        case ETIMEDOUT: .timedOut
-        case ENETDOWN, ENETUNREACH: .offline
-        case ECONNREFUSED, EHOSTUNREACH, EHOSTDOWN: .unreachable
-        default: nil
-        }
-    }
-
     /// The sentence for `kind` (Localizable.xcstrings).
     public static func words(_ kind: Kind) -> String {
         switch kind {
         case .offline:
-            String(localized: "error.plain.offline", defaultValue: "You're offline. Check your network, then try again.", bundle: .module)
+            // retry-prompt-ok: plain text of an action the person ran; re-running it has its side effects
+            String(localized: "error.plain.offline", defaultValue: "You're offline. Check your network, then try again.", bundle: .localizedModule)
         case .timedOut:
+            // retry-prompt-ok: plain text of an action the person ran; re-running it has its side effects
             String(localized: "error.plain.timedOut", defaultValue: "The connection timed out. Check your network, then try again.",
-                   bundle: .module)
+                   bundle: .localizedModule)
         case .unreachable:
+            // retry-prompt-ok: plain text of an action the person ran; re-running it has its side effects
             String(localized: "error.plain.unreachable", defaultValue: "cmux couldn't reach the server. Check your network, then try again.",
-                   bundle: .module)
+                   bundle: .localizedModule)
         case .secureConnection:
+            // retry-prompt-ok: plain text of an action the person ran; re-running it has its side effects
             String(localized: "error.plain.secureConnection", defaultValue: "cmux couldn't make a secure connection. Try again later.",
-                   bundle: .module)
+                   bundle: .localizedModule)
         case .noSpace:
-            String(localized: "error.plain.noSpace", defaultValue: "The disk is full. Free some space, then try again.", bundle: .module)
+            // retry-prompt-ok: the person frees disk space
+            String(localized: "error.plain.noSpace", defaultValue: "The disk is full. Free some space, then try again.", bundle: .localizedModule)
         case .readOnly:
-            String(localized: "error.plain.readOnly", defaultValue: "The disk is read-only.", bundle: .module)
+            String(localized: "error.plain.readOnly", defaultValue: "The disk is read-only.", bundle: .localizedModule)
         case .permission:
-            String(localized: "error.plain.permission", defaultValue: "cmux doesn't have permission to do that.", bundle: .module)
+            String(localized: "error.plain.permission", defaultValue: "cmux doesn't have permission to do that.", bundle: .localizedModule)
         case .notFound:
-            String(localized: "error.plain.notFound", defaultValue: "The file or folder isn't there anymore.", bundle: .module)
+            String(localized: "error.plain.notFound", defaultValue: "The file or folder isn't there anymore.", bundle: .localizedModule)
         case .exists:
-            String(localized: "error.plain.exists", defaultValue: "An item with that name already exists.", bundle: .module)
+            String(localized: "error.plain.exists", defaultValue: "An item with that name already exists.", bundle: .localizedModule)
         }
     }
 
     /// The line for an error cmux has no words for.
     public static var generic: String {
-        String(localized: "error.plain.generic", defaultValue: "Something went wrong. Try again.", bundle: .module)
+        // retry-prompt-ok: plain text of an action the person ran; re-running it has its side effects
+        String(localized: "error.plain.generic", defaultValue: "Something went wrong. Try again.", bundle: .localizedModule)
     }
 }

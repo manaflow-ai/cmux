@@ -1,19 +1,20 @@
-// The channels Home's view state: the inbox rows, the selected conversation's message window, the
-// open thread and typing. All data comes from the host's `cmux.home.*` ops over the same Home
-// owners the native Home reads; the page keeps only a bounded window (WINDOW messages of the open
-// conversation, pages of PAGE older ones on demand) and refetches on a gap. Writes go to the host
-// with an idempotency key; the owner's event is what shows them.
+// Channels Home view state: inbox rows, the selected conversation's message window, open thread, typing.
+// Data comes from the host's `cmux.home.*` ops over the owners native Home reads; the page keeps a
+// bounded window (WINDOW messages, PAGE older on demand) and refetches on a gap. Writes carry an
+// idempotency key; the owner's event is what shows them.
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { subscribePageStreams } from "../shared/pageStreams";
 import { AttachmentService, messageGroups } from "./attachmentService";
+import { INLINE_TEXT_BYTES } from "./textUpload";
 import { AvatarService } from "./avatars";
 import { DraftBook, type HomeDraft } from "./drafts";
-import { hashLink, mergeMessages, parseConversationLink, threadOf } from "./model";
+import { hashLink, keepUnchanged, mergeMessages, parseConversationLink, threadOf } from "./model";
 import { conversationHash, hashConversation, setHash } from "./panes";
 import { LiveBook } from "./live";
-import { readPresentation } from "./presentation";
+import { readDetail } from "./presentation";
 import { RunBook } from "./runs";
+import { ScheduledBook } from "./scheduled";
 import { HomeSheets } from "./sheets";
 import { fixtureRank, type PaletteRankReply, type PaletteRankRequest } from "./paletteRank";
 import { ChiefWorkStore } from "./ChiefWorkStore";
@@ -44,18 +45,19 @@ import {
 } from "./types";
 
 export const PAGE = 100;
-/** Most pages a link loads to reach its message (older history, or later thread replies). */
+/** Most pages a link loads to reach its message. */
 const LINK_PAGES = 20;
-/** Timeline messages (not thread replies) an opened conversation pages back to, about a screen:
- * a Chief answers in threads, so its newest page can be all replies the timeline does not draw,
- * and older history loads only on a scroll the short timeline never has (#25570). */
+/** Timeline messages an opened conversation pages back to (about a screen): a Chief answers in
+ * threads, so the newest page can be all undrawn replies, and no scroll loads older ones (#25570). */
 const FILL_TOP_LEVEL = 30;
 export const WINDOW = 1500;
+/** Conversations whose newest page stays in memory (``RecentPages``). */
+export const RECENT_PAGES = 8;
 
 export type Connection = "connecting" | "online" | "offline";
 
-/** The open thread as the owner's thread read returned it (`cmux.home.thread`), kept current by
- * events. Absent on a host without the read: the panel shows the window's replies. */
+/** The open thread as `cmux.home.thread` returned it, kept current by events. Absent on a host
+ * without the read: the panel shows the window's replies. */
 export interface ThreadView {
   root: string;
   /** The root and the loaded replies, ascending by seq. */
@@ -65,28 +67,65 @@ export interface ThreadView {
   loading: boolean;
 }
 
-/** A message I sent that the owner has not shown yet (optimistic): it shows at once, marked
- * sending; the owner's event with the same client message id replaces it. A failed send stays,
- * marked, until it is retried (same idempotency key) or discarded. */
+/** A message I sent that the owner has not shown yet: shown at once as sending; the owner's event
+ * with the same client message id replaces it. A failed send stays marked until retried (same
+ * idempotency key) or discarded. */
 export interface PendingSend {
   key: string;
   conversation: string;
   text: string;
   /** Files the message names, already stored by the owner. */
   attachments?: readonly HomeAttachment[];
-  /** One send past the owner's parts per message: its messages share this id and go in their
-   * order in `pending`, one after another (`HomeChannelsStore.retry`). */
+  /** Messages of one send split past the owner's parts per message share this id and go in order
+   * (`HomeChannelsStore.retry`). */
   chain?: string;
   threadRoot?: string;
   replyTo?: string;
   createdAt: number;
   failed: boolean;
+  /** The app refused to keep it across a quit (too large). */
+  unkept?: boolean;
 }
 
-/** Pending sends that outlive one store: the page makes a new store on every reconnect, and a
- * send that failed with the old connection keeps its "Not sent" row and Retry in the new one. */
+/** Pending sends that outlive one store: a send that failed on the old connection keeps its
+ * "Not sent" row and Retry in the store made on reconnect. */
 export class PendingCarry {
-  entries: readonly PendingSend[] = [];
+  private list: readonly PendingSend[] = [];
+  /** The store that shows these: a restore reaches it. */
+  private showing: ((entries: readonly PendingSend[]) => void) | undefined;
+
+  get entries(): readonly PendingSend[] {
+    return this.list;
+  }
+
+  set entries(entries: readonly PendingSend[]) {
+    if (entries === this.list) return;
+    this.list = entries;
+    this.changed(entries);
+  }
+
+  /** The entries changed: a durable carry keeps them. */
+  protected changed(_entries: readonly PendingSend[]): void {}
+
+  /** The page's latest store, showing the entries. */
+  show(store: (entries: readonly PendingSend[]) => void): void {
+    this.showing = store;
+  }
+
+  /** Changes the entries from outside a store (a durable carry's refusal) and shows them. */
+  protected replace(entries: readonly PendingSend[]): void {
+    this.entries = entries;
+    this.showing?.(this.list);
+  }
+
+  /** Sends kept from before (a relaunch) go first, not sent, with Retry; their kept idempotency keys
+   * mean a retry never sends twice. */
+  restore(kept: readonly PendingSend[]): void {
+    const known = new Set(this.list.map((entry) => entry.key));
+    const back = kept.filter((entry) => !known.has(entry.key)).map((entry) => ({ ...entry, failed: true }));
+    if (back.length === 0) return;
+    this.replace([...back, ...this.list]);
+  }
 }
 
 export interface HomeSnapshot {
@@ -101,36 +140,43 @@ export interface HomeSnapshot {
   hasOlder: boolean;
   loadingOlder: boolean;
   thread?: string;
-  /** The open thread's owner read (root and every reply page loaded so far). */
+  /** The open thread's owner read (root and reply pages loaded). */
   threadView?: ThreadView;
-  /** The owner's stats of thread roots (from pages, history and thread reads), by root id. */
+  /** Owner stats of thread roots (pages, history, thread reads), by root id. */
   threadStats: ReadonlyMap<string, HomeThreadStats>;
   /** Participant ids typing in the open conversation. */
   typing: readonly string[];
   /** Participant ids viewing the open conversation (ephemeral). */
   viewing: readonly string[];
-  /** What showed as new when the conversation opened: messages after my read cursor (`after`) up
-   * to the newest one then (`through`). Messages that arrive while it is open are read live. */
+  /** What showed as new on open: messages after my read cursor (`after`) through the newest then
+   * (`through`). Later arrivals are read live. */
   unseen?: { after: number; through: number };
-  /** Threads opened in this visit: their new replies are read. */
+  /** Threads opened this visit: their new replies are read. */
   threadsSeen: ReadonlySet<string>;
-  /** The open conversation's running agent reply (shown until the reply posts). */
+  /** The open conversation's running agent reply, shown until it posts. */
   draft?: HomeDraft;
-  /** The message a link opened: the timeline or thread panel scrolls to it and marks it. */
+  /** The message a link opened: scrolled to and marked. */
   highlight?: string;
   /** My sends the owner has not shown yet, oldest first. */
   pending: readonly PendingSend[];
-  /** Participants typing or writing a reply, by conversation (every conversation, not only the
-   * open one): a Chief's row shows it as working. */
+  /** Participants typing or writing a reply, by conversation (all, not only the open one): a Chief's
+   * row shows working. */
   activity: ReadonlyMap<string, ReadonlySet<string>>;
-  /** The owner keeps my pins and marks (Pin and Mark as Unread are offered only then). */
+  /** The owner keeps my pins and marks (Pin and Mark as Unread only then). */
   inboxState: boolean;
-  /** Which owners take files through this host (asked once at start; absent until it answers). */
+  /** Which owners take files through this host (asked once at start; absent until answered). */
   fileSupport?: HomeAttachmentSupport;
   error?: string;
+  /** Why the last Cloud inbox read failed: Cloud rows stay the last good list, retried with backoff
+   * (absent: answered, or no Cloud). */
+  cloudError?: string;
 }
 
-/** The plain sentence of a failure; the owner's own text stays in the error. */
+/** First retry of a failed Cloud inbox read, doubled per failure up to the cap. */
+export const CLOUD_RETRY_FIRST_MS = 2_000;
+export const CLOUD_RETRY_MAX_MS = 60_000;
+
+/** The plain sentence of a failure; the owner's text stays in the error. */
 const describe = (error: unknown) => userMessage(error);
 
 export class HomeChannelsStore {
@@ -138,57 +184,74 @@ export class HomeChannelsStore {
   private readonly listeners = new Set<() => void>();
   private stops: Array<() => void> = [];
   private starting?: Promise<void>;
-  /** Bumped by `stop`: a `begin` that a teardown overtook undoes what it set up and ends. */
+  /** Bumped by `stop`: a `begin` overtaken by teardown undoes its setup and ends. */
   private life = 0;
-  /** Between `begin` and `stop`: only a running page says that the person views something. */
+  /** Between `begin` and `stop`: only a running page reports viewing. */
   private running = false;
   private generation = 0;
   private nextKey = 0;
-  /** The read cursor this page last sent per conversation (one read per new seq). */
+  /** Read cursor last sent per conversation (one read per new seq). */
   private readonly readSeq = new Map<string, number>();
   private readonly drafts = new DraftBook();
-  /** Split sends (`PendingSend.chain`) whose messages are being delivered now. */
+  /** Split sends (`PendingSend.chain`) being delivered now. */
   private readonly chainsInFlight = new Set<string>();
-  /** Agent runs (`cmux.home.runs`, `cmux.home.run`, run events): rows read them through `useRun`. */
+  /** Sends going to the owner now, by key; Cancel Upload aborts one (`cancel`). */
+  private readonly inFlight = new Map<string, AbortController>();
+  /** Re-uploads a send's files when the owner dropped them (`unknown_attachment`: it collects
+   * unnamed uploads after a day); returns the parts to send, or undefined if the bytes are gone.
+   * Set by the Messages page (attachmentDrafts.ts `resend`). */
+  reupload:
+    | ((
+        conversation: string,
+        parts: readonly HomeAttachment[],
+        signal: AbortSignal,
+      ) => Promise<readonly HomeAttachment[] | undefined>)
+    | undefined;
+  /** Agent runs (`cmux.home.runs`, `cmux.home.run`, run events), read by rows via `useRun`. */
   readonly runs = new RunBook();
-  /** A Chief's live run text (`chief-live-v1`): the run card and the typing row read it. */
+  /** A Chief's live run text (`chief-live-v1`), read by the run card and typing row. */
   readonly live = new LiveBook();
-  /** Runs whose steps are being read now (one read at a time per run). */
+  /** My Send Later messages in the open conversation (`conversation-scheduled-v1`). */
+  readonly scheduled: ScheduledBook;
+  /** Runs whose steps are being read (one read per run at a time). */
   private readonly loadingRuns = new Set<string>();
-  /** Serialize historical step reads, including reads requested by mounted run cards. */
+  /** Serializes historical step reads, including those from mounted run cards. */
   private runReadTail: Promise<void> = Promise.resolve();
-  /** Runs whose step read failed, with the run revision it failed at: read again only after the
-   * run changed (a missing run or an owner without runs is not asked in a loop). */
+  /** Runs whose step read failed, with the revision it failed at: retried only after the run
+   * changes (no loop on a missing run or an owner without runs). */
   private readonly failedRuns = new Map<string, number>();
-  /** Who types in each conversation (typing events); activity adds the running drafts. */
+  /** Who types per conversation (typing events); activity adds running drafts. */
   private readonly typingBy = new Map<string, Set<string>>();
   private readonly viewingBy = new Map<string, Set<string>>();
+  /** Newest page of recently shown conversations: revisiting draws it at once while the page is
+   * read again, not a blank transcript. */
+  private readonly recent = new RecentPages(RECENT_PAGES, PAGE);
 
-  /** Participants' pictures through this store's client (none without a client: initials). */
+  /** Participants' pictures via this store's client (none without one: initials). */
   readonly avatars: AvatarService | undefined;
-  /** Uploads and reads of attachments through this store's client (none without a client). */
+  /** Attachment uploads and reads via this store's client (none without one). */
   readonly attachments: AttachmentService | undefined;
-  /** The page's sheets (new message, new Chief, invite, archive) and the Chief records. */
+  /** The page's sheets (new message, new Chief, invite, archive) and Chief records. */
   readonly sheets: HomeSheets;
-  /** The selected Chief's on-demand background work, separate from conversation turn runs. */
+  /** The selected Chief's on-demand background work, apart from conversation turn runs. */
   readonly chiefWork: ChiefWorkStore;
 
-  /** `host`: the page's host, when there is one (the app): it relays the person's click for a
-   * Chief's grant and delete. */
+  /** `host`: the app's host, if any; it relays the person's click for a Chief's grant and delete. */
   constructor(
     private readonly client: PageClient | null,
     private readonly carry: PendingCarry = new PendingCarry(),
-    /** The page's host bridge (the app), or null in a browser: the page serves it hostSelection.ts. */
+    /** The page's host bridge (the app), or null in a browser; serves hostSelection.ts. */
     readonly host: PageClient | null = null,
   ) {
     this.chiefWork = new ChiefWorkStore(client);
     this.attachments = client ? new AttachmentService(client) : undefined;
     this.avatars = client ? new AvatarService(client) : undefined;
+    this.scheduled = new ScheduledBook(client, (error) => this.set({ error: describe(error) }));
     this.sheets = new HomeSheets(client, host, {
       open: async (conversation) => {
         await this.reloadInbox();
         await this.select(conversation);
-        // The page shows the conversation the sheet made (the narrow page's pane follows the hash).
+        // The page shows the conversation the sheet made (the narrow pane follows the hash).
         if (this.routed) setHash(conversationHash(conversation), true);
       },
       fail: (message) => this.set({ error: message }),
@@ -204,14 +267,19 @@ export class HomeChannelsStore {
       viewing: [],
       threadsSeen: new Set(),
       threadStats: new Map(),
-      // A send still in flight on the old connection did not reach the owner as far as this
-      // store knows: it shows as failed, with Retry (the same idempotency key, never twice).
+      // A send in flight on the old connection may not have reached the owner: show it failed, with
+      // Retry (same idempotency key, never twice).
       pending: carry.entries.map((entry) => ({ ...entry, failed: true })),
       activity: new Map(),
       inboxState: false,
     };
     carry.entries = this.snapshot.pending;
+    carry.show((pending) => this.set({ pending }));
   }
+
+  /** Which conversation an inbox read opens when none is open: Chief DM, else newest (Channels page).
+   * The Messages page sets its own. */
+  pickDefault: (conversations: readonly HomeConversation[]) => string | undefined = defaultSelection;
 
   getSnapshot = (): HomeSnapshot => this.snapshot;
 
@@ -233,7 +301,7 @@ export class HomeChannelsStore {
   private async begin(client: PageClient): Promise<void> {
     const life = this.life;
     const live = () => life === this.life;
-    // A teardown while a subscribe was pending: its stop runs now and the start goes no further.
+    // Teardown during a pending subscribe: stop runs now and the start goes no further.
     const keep = (stop: () => void): boolean => {
       if (live()) this.stops.push(stop);
       else stop();
@@ -254,7 +322,7 @@ export class HomeChannelsStore {
       if (!keep(streams)) return;
       const events = await client.subscribe<HomeEventBatch>(HomeOps.events, (batch) => this.apply(batch));
       if (!keep(events)) return;
-      // The New and Edit Chief pages cover the conversation: not viewed while one is open.
+      // New and Edit Chief pages cover the conversation: not viewed while open.
       let covered = this.chiefPageOpen();
       const sheetChanged = () => {
         if (covered === this.chiefPageOpen()) return;
@@ -262,14 +330,14 @@ export class HomeChannelsStore {
         this.syncViewing();
       };
       this.stops.push(this.sheets.subscribe(sheetChanged));
-      // Replies that came while the page was hidden are read once the person sees them.
+      // Replies that arrived while hidden are read once visible.
       const shown = () => {
         if (document.visibilityState === "visible") this.readOpen();
         this.syncViewing();
       };
       document.addEventListener("visibilitychange", shown);
       this.stops.push(() => document.removeEventListener("visibilitychange", shown));
-      // A closing page stops viewing (the daemon also ends it when the connection closes).
+      // A closing page stops viewing (the daemon also ends it on close).
       if (typeof window !== "undefined") {
         const hidden = () => this.syncViewing(false);
         window.addEventListener("pagehide", hidden);
@@ -285,18 +353,18 @@ export class HomeChannelsStore {
     this.followHash();
   }
 
-  /** Opens the link in the page URL's hash (`#/conversation/<id>[/message/<id>]`) now and on every
-   * change, so a host (the Messages Home's switch, a pasted URL) opens the page at one message. */
+  /** Opens the hash link (`#/conversation/<id>[/message/<id>]`) now and on every change, so a host
+   * (Messages Home switch, pasted URL) can open at one message. */
   private followHash(): void {
     if (typeof window === "undefined") return;
     const open = () => {
       // A sheet route (routes.ts) opens its sheet over the open conversation.
       if (this.sheets.follow(window.location.hash)) return;
-      // A conversation the page knows opens at once (no link read: a Cloud conversation's link
-      // has no resolver yet); a message link, or one the page does not know, is resolved.
+      // A known conversation opens at once (no link read: Cloud links have no resolver yet); message
+      // links and unknown conversations are resolved.
       const known = hashConversation(window.location.hash);
       if (known && this.snapshot.conversations.has(known)) {
-        // The page opened it already (a row click records the hash after it selects).
+        // Already opened by the page (a row click records the hash after selecting).
         if (known !== this.snapshot.selected) void this.select(known);
         return;
       }
@@ -308,17 +376,17 @@ export class HomeChannelsStore {
     open();
   }
 
-  /** Opens a conversation or message link (`cmux://conversation/<id>[/message/<id>]`): the
-   * conversation, the message's thread, and the message marked. Resolves true when it opened. */
+  /** Opens a conversation or message link (`cmux://conversation/<id>[/message/<id>]`): conversation,
+   * the message's thread, message marked. Resolves true when opened. */
   async openLink(url: string): Promise<boolean> {
     if (!this.client) return false;
     let link: HomeResolvedLink;
     try {
       link = await this.client.call<HomeResolvedLink>(HomeOps.resolveLink, { url });
     } catch (error) {
-      // No resolver for this owner (a Cloud conversation, G4) or an older daemon: a conversation
-      // the page knows opens at the message from its own pages (the Messages view's switch hands
-      // off this way). Any other refusal of a local link (a deleted message) stays an error.
+      // No resolver (Cloud conversation, G4) or older daemon: a known conversation opens at the message
+      // from its own pages (the Messages view's switch hands off this way). Other refusals of a local
+      // link (deleted message) stay errors.
       const known = parseConversationLink(url);
       const listed = known ? this.snapshot.conversations.get(known.conversation) : undefined;
       const noResolver = isPageError(error) && error.code === "cmux.protocol.unknown_op";
@@ -330,7 +398,7 @@ export class HomeChannelsStore {
       if (!this.snapshot.conversations.has(link.conversation)) await this.reloadInbox();
       await this.select(link.conversation);
       const target = link.message;
-      // A reply from before threads has no owner root; the page shows it in its reply_to thread.
+      // A pre-threads reply has no owner root: show it in its reply_to thread.
       const root = link.threadRoot ?? (target ? threadOf(target) : undefined);
       if (target && root) await this.pageThreadTo(root, target.id);
       else if (target) await this.pageTimelineTo(link.conversation, target.id);
@@ -342,8 +410,8 @@ export class HomeChannelsStore {
     }
   }
 
-  /** Opens a known conversation at a message without the owner's link read: the timeline's pages
-   * until the message shows, then its thread when it is a reply. */
+  /** Opens a known conversation at a message without the link read: pages the timeline until it
+   * shows, then its thread if a reply. */
   private async openKnown(link: { conversation: string; message?: string }): Promise<boolean> {
     try {
       await this.select(link.conversation);
@@ -388,7 +456,7 @@ export class HomeChannelsStore {
     );
   }
 
-  /** Loads more pages (at most LINK_PAGES) until message `id` is in `loaded()`. */
+  /** Loads pages (at most LINK_PAGES) until message `id` is in `loaded()`. */
   private async pageTo(
     loaded: () => readonly HomeMessage[] | undefined,
     id: string,
@@ -400,7 +468,31 @@ export class HomeChannelsStore {
     }
   }
 
+  /** Pending Cloud inbox read retry, and the wait before the next. */
+  private cloudRetry: ReturnType<typeof setTimeout> | undefined;
+  private cloudRetryMs = CLOUD_RETRY_FIRST_MS;
+
+  /** After a failed Cloud read, retries: 2 s doubling to 1 min. An answer or stopped page resets to 2 s. */
+  private retryCloud(failed: boolean): void {
+    clearTimeout(this.cloudRetry);
+    this.cloudRetry = undefined;
+    if (!failed || !this.running) {
+      this.cloudRetryMs = CLOUD_RETRY_FIRST_MS;
+      return;
+    }
+    const wait = this.cloudRetryMs;
+    this.cloudRetryMs = Math.min(wait * 2, CLOUD_RETRY_MAX_MS);
+    const life = this.life;
+    this.cloudRetry = setTimeout(() => {
+      this.cloudRetry = undefined;
+      if (life === this.life) void this.reloadInbox();
+    }, wait);
+  }
+
   private stop(): void {
+    clearTimeout(this.cloudRetry);
+    this.cloudRetry = undefined;
+    this.cloudRetryMs = CLOUD_RETRY_FIRST_MS;
     this.life++;
     this.chiefWork.select(undefined);
     this.running = false;
@@ -410,7 +502,7 @@ export class HomeChannelsStore {
     this.starting = undefined;
   }
 
-  /** Ranks the Cmd-K palette's rows (`cmux.home.paletteRank`); offline, the fixture ranker. */
+  /** Ranks Cmd-K palette rows (`cmux.home.paletteRank`); offline, the fixture ranker. */
   readonly rankPalette = (request: PaletteRankRequest): Promise<PaletteRankReply> =>
     this.client
       ? this.client.call<PaletteRankReply>(HomeOps.paletteRank, request)
@@ -420,11 +512,13 @@ export class HomeChannelsStore {
     if (!this.client) return;
     try {
       const inbox = await this.client.call<HomeInbox>(HomeOps.inbox, {});
-      const conversations = new Map(inbox.conversations.map((c) => [c.id, c]));
+      // Conversations the reply did not change keep their objects (rows keep).
+      const listed = keepUnchanged(this.snapshot.conversations, inbox.conversations);
+      const conversations = new Map(listed.map((c) => [c.id, c]));
       const selected =
         this.snapshot.selected && conversations.has(this.snapshot.selected)
           ? this.snapshot.selected
-          : defaultSelection(inbox.conversations);
+          : this.pickDefault(inbox.conversations);
       this.set({
         me: inbox.me,
         conversations,
@@ -432,9 +526,11 @@ export class HomeChannelsStore {
         loading: false,
         error: undefined,
         inboxState: inbox.inboxState === true,
+        cloudError: inbox.cloudError,
       });
-      // The open conversation's owner is known now (a reconnect says the viewing again), and an
-      // open row the list dropped is no longer viewed (even with nothing to open instead).
+      this.retryCloud(inbox.cloudError !== undefined);
+      // The open conversation's owner is known now (a reconnect resends viewing); an open row the list
+      // dropped is no longer viewed, even with nothing to open instead.
       this.syncViewing();
       if (selected && selected !== this.snapshot.selected) await this.select(selected, false);
       else if (selected) await this.reloadPage(selected);
@@ -443,15 +539,19 @@ export class HomeChannelsStore {
     }
   }
 
-  /** Opens a conversation: its newest page, then marks it read. */
+  /** Opens a conversation: newest page, then marks it read. */
   async select(id: string, opened = true): Promise<void> {
-    if (id === this.snapshot.selected && this.snapshot.messages.length > 0) return;
-    // Opening a conversation I marked unread reads it: the mark goes (not the page's own first
-    // pick at load: a mark stays until I open the conversation).
+    // Page already read: nothing to do (unless still showing a revisit's kept copy).
+    const { messages } = this.snapshot;
+    if (id === this.snapshot.selected && messages.length > 0 && !messages.some((m) => this.recent.seeded(m))) return;
+    // Opening a conversation marked unread clears the mark (not the page's own first pick at load).
     if (opened && this.snapshot.conversations.get(id)?.markedUnread) void this.setMarkedUnread(id, false);
+    const left = this.snapshot.selected;
+    if (left && left !== id) this.recent.keep(left, this.snapshot.messages);
     this.set({
       selected: id,
-      messages: [],
+      // Show what it showed last time until its page answers (`reloadPage` then replaces it).
+      messages: this.recent.seed(id),
       hasOlder: false,
       thread: undefined,
       threadView: undefined,
@@ -463,6 +563,7 @@ export class HomeChannelsStore {
       draft: this.drafts.draft(id),
       highlight: undefined,
     });
+    this.scheduled.watch(id);
     this.syncViewing();
     await this.reloadPage(id);
   }
@@ -475,14 +576,14 @@ export class HomeChannelsStore {
       const page = await this.client.call<HomePage>(HomeOps.page, { conversation: id, tail: PAGE });
       if (generation !== this.generation || this.snapshot.selected !== id) return;
       const conversations = new Map(this.snapshot.conversations).set(id, page.conversation);
-      // Keep what events merged while the page was in flight (and older pages already read);
-      // the snapshot wins for a message both have unless the event copy was edited later. Kept
-      // messages that end before the page starts (more than a page came in since, a reconnect)
-      // would leave a hole no older page fills: the window starts at the page then (#25570).
+      // Keep messages merged by events while the page was in flight, and older pages already read;
+      // the snapshot wins unless the event copy was edited later. Kept messages ending before the page
+      // starts (a reconnect) would leave a hole no older page fills, so the window starts at the page (#25570).
       const kept = joining(
-        this.snapshot.messages.filter((m) => m.conversation === id),
+        this.snapshot.messages.filter((m) => m.conversation === id && !this.recent.seeded(m)),
         page.messages[0]?.seq,
       );
+      this.recent.release();
       const fresh = page.messages.map((m) => {
         const event = kept.find((k) => k.seq === m.seq);
         return event && (event.editedAt ?? 0) > (m.editedAt ?? 0) ? event : m;
@@ -492,7 +593,7 @@ export class HomeChannelsStore {
         after: page.conversation.lastSeq - page.conversation.unread,
         through: page.conversation.lastSeq,
       };
-      // A reply that came in with this page (not as an event: a gap, a large batch) ends its draft.
+      // A reply that arrived with this page (gap, large batch, not an event) ends its draft.
       const live = this.drafts.draft(id);
       const reply = live && messages.find((m) => m.clientMessageId === live.turn && m.author === live.participant);
       if (reply) this.drafts.posted(reply);
@@ -509,7 +610,7 @@ export class HomeChannelsStore {
       this.runs.noteMessages(messages);
       void this.loadRuns(id, messages, true);
       void this.loadLive(id);
-      if (this.shown) this.markRead(page.conversation, messages.at(-1)?.seq ?? 0);
+      if (this.readsItself()) this.markRead(page.conversation, messages.at(-1)?.seq ?? 0);
     } catch (error) {
       if (generation === this.generation) this.set({ error: describe(error) });
       return;
@@ -517,8 +618,8 @@ export class HomeChannelsStore {
     await this.fillTimeline(id, generation);
   }
 
-  /** Pages older history (at most LINK_PAGES) until the timeline has FILL_TOP_LEVEL messages
-   * to show or the conversation's start is in. */
+  /** Pages older history (at most LINK_PAGES) until FILL_TOP_LEVEL timeline messages show or the
+   * conversation's start is in. */
   private async fillTimeline(id: string, generation: number): Promise<void> {
     const life = this.life;
     for (let page = 0; page < LINK_PAGES; page += 1) {
@@ -531,7 +632,7 @@ export class HomeChannelsStore {
     }
   }
 
-  /** One page of older messages before the window (scrolling to the top). */
+  /** One older page before the window (scrolling to the top). */
   async loadOlder(): Promise<void> {
     const { selected, messages, hasOlder, loadingOlder } = this.snapshot;
     if (!this.client || !selected || !hasOlder || loadingOlder) return;
@@ -546,7 +647,7 @@ export class HomeChannelsStore {
         beforeSeq: before,
         limit: PAGE,
       });
-      // A reload since (a reconnect) may have moved the window: this page goes before the old one.
+      // A reload since (reconnect) may have moved the window: this page goes before the old one.
       if (this.snapshot.selected !== selected || this.generation !== generation || this.life !== life) return;
       if ((this.snapshot.messages[0]?.seq ?? 1) !== before) return;
       const merged = mergeMessages(this.snapshot.messages, older.messages, this.snapshot.messages.length + PAGE);
@@ -564,7 +665,7 @@ export class HomeChannelsStore {
     }
   }
 
-  /** Opens (or closes) a thread; resolves when its first replies are loaded. */
+  /** Opens or closes a thread; resolves when its first replies load. */
   openThread(root: string | undefined): Promise<void> {
     const threadView = root ? { root, messages: [], hasMore: false, loading: true } : undefined;
     if (!root || this.snapshot.threadsSeen.has(root)) this.set({ thread: root, threadView });
@@ -572,7 +673,7 @@ export class HomeChannelsStore {
     return root ? this.loadThread(root, 0) : Promise.resolve();
   }
 
-  /** The next page of the open thread's replies (the owner's thread read). */
+  /** Next page of the open thread's replies. */
   loadMoreReplies(): void {
     const view = this.snapshot.threadView;
     if (!view || view.loading || !view.hasMore) return;
@@ -608,12 +709,10 @@ export class HomeChannelsStore {
     }
   }
 
-  /** Sends text to the open conversation, or in the open thread as a reply to `parent` (the root
-   * or any reply: threads nest without a limit). Optimistic: the message shows at once as pending
-   * and the composer clears; the owner's event replaces it. Any number of files goes: past the
-   * owner's parts per message they go as several messages, in order (`messageGroups`), each its
-   * own pending row and idempotency key. Resolves false only when nothing was sent (no
-   * conversation, empty text). */
+  /** Sends text to the open conversation, or in the open thread as a reply to `parent` (root or any
+   * reply). Optimistic: shows at once as pending, the composer clears, the owner's event replaces it.
+   * Files beyond the owner's parts per message go as several messages in order (`messageGroups`),
+   * each with its own pending row and idempotency key. Resolves false only if nothing was sent. */
   async send(
     text: string,
     thread?: string,
@@ -643,9 +742,8 @@ export class HomeChannelsStore {
     return true;
   }
 
-  /** Delivers messages of one send strictly one after another, so the owner orders them as they
-   * were sent. The first that fails stops it: it and the rest of `sends` show "Not sent" (held),
-   * and a Retry of any of them goes on from the earliest (`retry`). */
+  /** Delivers one send's messages strictly in order. The first failure stops it: it and the rest show
+   * "Not sent" (held); Retry of any resumes from the earliest (`retry`). */
   private async deliverInOrder(sends: readonly PendingSend[]): Promise<void> {
     const chain = sends[0]?.chain;
     if (chain) this.chainsInFlight.add(chain);
@@ -665,10 +763,9 @@ export class HomeChannelsStore {
     }
   }
 
-  /** Sends a failed pending message again with its own idempotency key (never twice). A message of
-   * a send split into several goes again with every other failed one of that send, from the
-   * earliest, in order (so a held one never passes the one it waits for); a chain already going
-   * is left alone. The chain id rides on the pending row, so this holds after a reconnect too. */
+  /** Resends a failed pending message with its own idempotency key (never twice). In a split send it
+   * resends with the other failed ones from the earliest, in order; a chain already going is left
+   * alone. The chain id rides on the pending row, so this holds after a reconnect. */
   retry(key: string): void {
     const pending = this.snapshot.pending.find((entry) => entry.key === key);
     if (!pending) return;
@@ -678,15 +775,39 @@ export class HomeChannelsStore {
     void this.deliver(again);
   }
 
-  /** Drops a pending message. The rest of its send, if held behind it, goes on. */
+  /** Sends another sender made (the app's unanswered first New Message send) become this page's:
+   * not sent, with Retry under their own keys (never twice). */
+  adoptPending(sends: readonly PendingSend[]): void {
+    this.carry.restore(sends);
+  }
+
+  /** Drops a pending message; the rest of its send held behind it goes on. */
   discard(key: string): void {
     const pending = this.snapshot.pending.find((entry) => entry.key === key);
     this.set({ pending: this.snapshot.pending.filter((entry) => entry.key !== key) });
     if (pending?.chain) this.resumeChain(pending.chain);
   }
 
-  /** Delivers the failed messages of split send `chain` again, in their order, unless it is
-   * going already. */
+  /** Whether a send still uploads and can be stopped (MessagesLab Cancel Upload, HomeStore
+   * `canCancelSend`): it is going and has files or long enough text. */
+  canCancel(key: string): boolean {
+    if (!this.inFlight.has(key)) return false;
+    const pending = this.snapshot.pending.find((entry) => entry.key === key);
+    return (
+      !!pending && !pending.failed && (!!pending.attachments?.length || pending.text.length > INLINE_TEXT_BYTES / 3)
+    );
+  }
+
+  /** Cancel Upload: stops a going send (upload and call) and drops its row. */
+  cancel(key: string): void {
+    const going = this.inFlight.get(key);
+    if (!going) return;
+    this.inFlight.delete(key);
+    going.abort();
+    this.discard(key);
+  }
+
+  /** Redelivers split send `chain`'s failed messages in order, unless already going. */
   private resumeChain(chain: string): void {
     if (this.chainsInFlight.has(chain)) return;
     const sends = this.snapshot.pending
@@ -700,26 +821,60 @@ export class HomeChannelsStore {
   }
 
   /** Resolves true when the owner took it. */
-  private async deliver(pending: PendingSend): Promise<boolean> {
+  private async deliver(pending: PendingSend, resent = false): Promise<boolean> {
+    if (!this.client) return false;
+    const controller = new AbortController();
+    this.inFlight.set(pending.key, controller);
+    try {
+      return await this.deliverOnce(pending, resent, controller.signal);
+    } finally {
+      // Its key may have changed (a resend after `unknown_attachment`).
+      for (const [key, going] of this.inFlight) if (going === controller) this.inFlight.delete(key);
+    }
+  }
+
+  private async deliverOnce(pending: PendingSend, resent: boolean, signal: AbortSignal): Promise<boolean> {
     if (!this.client) return false;
     try {
-      await this.client.call(HomeOps.send, {
-        conversation: pending.conversation,
-        text: pending.text,
-        attachments: pending.attachments,
-        threadRoot: pending.threadRoot,
-        replyTo: pending.replyTo,
-        idempotencyKey: pending.key,
-      });
-      // The owner's event may have come first (or a retry was a replay of a message already in
-      // the window): settle from what the page holds now.
+      await this.client.call(
+        HomeOps.send,
+        {
+          conversation: pending.conversation,
+          text: pending.text,
+          attachments: pending.attachments,
+          threadRoot: pending.threadRoot,
+          replyTo: pending.replyTo,
+          idempotencyKey: pending.key,
+        },
+        { signal },
+      );
+      // The owner's event may have come first (or a retry replayed a message already in the window):
+      // settle from what the page holds.
       const held = [...this.snapshot.messages, ...(this.snapshot.threadView?.messages ?? [])];
       const left = this.settled(held);
       if (left) this.set({ pending: left });
       return true;
     } catch (error) {
-      // Gone already: the owner's event settled it (the answer was lost), or it was discarded.
+      // Gone already: the owner's event settled it (answer lost) or it was discarded.
       if (!this.snapshot.pending.some((entry) => entry.key === pending.key)) return true;
+      // The owner dropped the file (swept after a day): re-upload, then resend.
+      const reupload = this.reupload;
+      if (!resent && reupload && pending.attachments?.length && unknownAttachment(error)) {
+        const parts = await reupload(pending.conversation, pending.attachments, signal).catch(() => undefined);
+        if (parts && this.snapshot.pending.some((entry) => entry.key === pending.key)) {
+          // The owner keeps its refusal under the send's key (cloud's ledger answers repeats from it),
+          // so the resend uses a new key in the same place (HomeStore `uploadAgainAfterSweep`). An uncertain outcome keeps its key, so it never goes twice.
+          const again = { ...pending, key: this.key("send"), attachments: parts };
+          this.set({ pending: this.snapshot.pending.map((entry) => (entry.key === pending.key ? again : entry)) });
+          const going = this.inFlight.get(pending.key);
+          if (going) {
+            this.inFlight.delete(pending.key);
+            this.inFlight.set(again.key, going);
+          }
+          return this.deliverOnce(again, true, signal);
+        }
+        if (!this.snapshot.pending.some((entry) => entry.key === pending.key)) return true;
+      }
       this.set({
         error: describe(error),
         pending: this.snapshot.pending.map((entry) => (entry.key === pending.key ? { ...entry, failed: true } : entry)),
@@ -736,17 +891,19 @@ export class HomeChannelsStore {
     return left.length === this.snapshot.pending.length ? undefined : left;
   }
 
-  /** Adds my reaction, or takes it back when I already reacted with it. */
-  async react(message: HomeMessage, value: string): Promise<void> {
+  /** Adds my reaction `value`, or removes it if already given. `on` (Messages tapback menu) names the part and tapback: only my reaction on that part counts, and a new one goes there. Without it (Channels), any part counts and a new one goes on part 0. */
+  async react(message: HomeMessage, value: string, on?: { partIndex: number; tapback?: string }): Promise<void> {
     if (!this.client) return;
-    const mine = message.reactions.find((r) => r.value === value && r.author === this.snapshot.me?.id);
+    const mine = message.reactions.find(
+      (r) => r.value === value && r.author === this.snapshot.me?.id && (!on || r.partIndex === on.partIndex),
+    );
     try {
       await this.client.call(HomeOps.react, {
         conversation: message.conversation,
         message: message.id,
-        partIndex: mine?.partIndex ?? 0,
+        partIndex: mine?.partIndex ?? on?.partIndex ?? 0,
         value,
-        tapback: mine?.tapback,
+        tapback: mine?.tapback ?? on?.tapback,
         remove: mine !== undefined,
         idempotencyKey: this.key("react"),
       });
@@ -773,7 +930,7 @@ export class HomeChannelsStore {
     }
   }
 
-  /** Sets a thread's title, status or owner (any participant; an empty title or owner clears it).
+  /** Sets a thread's title, status or owner (any participant; empty title or owner clears it).
    * The owner answers with the root's message-updated event. Resolves true when the owner took it. */
   async updateThread(
     root: HomeMessage,
@@ -794,9 +951,8 @@ export class HomeChannelsStore {
     }
   }
 
-  /** Pins or unpins a conversation in my list. Optimistic: the row moves at once (a new pin goes
-   * last); the owner's change replaces it, and a refusal puts the row back. Resolves true when the
-   * owner took it. */
+  /** Pins or unpins a conversation. Optimistic: the row moves at once (new pin goes last);
+   * the owner's change replaces it, a refusal restores the row. Resolves true when the owner took it. */
   async setPinned(id: string, pinned: boolean): Promise<boolean> {
     const before = this.snapshot.conversations.get(id);
     if (!this.client || !before || before.pinned === pinned) return false;
@@ -821,10 +977,7 @@ export class HomeChannelsStore {
     }
   }
 
-  /** Puts my pinned grid in `order` (a drag in the Messages list moved a tile, or dropped a row in):
-   * every tile gets a position on the owners' scale (now plus its index), pinned, so this order holds
-   * across both owners. Optimistic: the grid shows the order at once; a refusal puts that row back.
-   * Resolves true when every owner took it. */
+  /** Puts my pinned grid in `order` (Messages list drag or drop): each tile gets a position on the owners' scale (now plus index), pinned, so the order holds across owners. Optimistic; a refusal restores that row. Resolves true when every owner took it. */
   async arrangePinned(order: readonly string[]): Promise<boolean> {
     const client = this.client;
     if (!client) return false;
@@ -863,7 +1016,7 @@ export class HomeChannelsStore {
     return results.every(Boolean);
   }
 
-  /** Flags a conversation unread (the read cursor stays) or clears the flag. Optimistic, as a pin. */
+  /** Flags a conversation unread (read cursor stays) or clears the flag. Optimistic, like a pin. */
   async setMarkedUnread(id: string, unread: boolean): Promise<boolean> {
     const before = this.snapshot.conversations.get(id);
     if (!this.client || !before || (before.markedUnread === true) === unread) return false;
@@ -900,29 +1053,88 @@ export class HomeChannelsStore {
     this.set({ conversations: new Map(this.snapshot.conversations).set(id, next) });
   }
 
-  /** Deletes my message for everyone (the owner keeps a "deleted" row). */
-  async retract(message: HomeMessage): Promise<void> {
-    if (!this.client) return;
+  /** Deletes my message for everyone (the owner keeps a "deleted" row). It shows retracted at once (HomeProjection+Delete); until the owner's echo, every arriving copy stays retracted; a refusal restores it. Resolves true when the owner took it. */
+  async retract(message: HomeMessage): Promise<boolean> {
+    if (!this.client || message.retracted || this.retracting.has(message.id)) return false;
+    this.retracting.add(message.id);
+    this.showRetracting();
     try {
       await this.client.call(HomeOps.retract, {
         conversation: message.conversation,
         message: message.id,
         idempotencyKey: this.key("retract"),
       });
+      return true;
     } catch (error) {
+      // The row returns as the owner has it: the pre-delete copy or a newer one.
+      if (this.retracting.delete(message.id)) this.restoreRetracted(message);
       this.set({ error: describe(error) });
+      return false;
     }
+  }
+
+  /** Messages deleted here whose retraction the owner has not yet echoed. */
+  private readonly retracting = new Set<string>();
+
+  /** `messages` with those being deleted shown retracted; a copy the owner retracted leaves the set. */
+  private withRetracting(messages: readonly HomeMessage[]): readonly HomeMessage[] {
+    if (this.retracting.size === 0) return messages;
+    let changed = false;
+    const out = messages.map((message) => {
+      if (!this.retracting.has(message.id)) return message;
+      if (message.retracted) {
+        this.retracting.delete(message.id);
+        return message;
+      }
+      changed = true;
+      return { ...message, retracted: true, parts: [], reactions: [] };
+    });
+    return changed ? out : messages;
+  }
+
+  private showRetracting(): void {
+    const view = this.snapshot.threadView;
+    const messages = this.withRetracting(this.snapshot.messages);
+    const thread = view && this.withRetracting(view.messages);
+    const patch: Partial<HomeSnapshot> = {};
+    if (messages !== this.snapshot.messages) patch.messages = messages;
+    if (view && thread && thread !== view.messages) patch.threadView = { ...view, messages: thread };
+    if (Object.keys(patch).length) this.set(patch);
+  }
+
+  /** A refused delete: puts `original` back over the retracted copy. */
+  private restoreRetracted(original: HomeMessage): void {
+    const back = (messages: readonly HomeMessage[]) =>
+      messages.some((m) => m.id === original.id && m.retracted && m.parts.length === 0)
+        ? messages.map((m) => (m.id === original.id && m.retracted ? original : m))
+        : messages;
+    const view = this.snapshot.threadView;
+    const patch: Partial<HomeSnapshot> = { messages: back(this.snapshot.messages) };
+    if (view) patch.threadView = { ...view, messages: back(view.messages) };
+    this.set(patch);
   }
 
   dismissError(): void {
     this.set({ error: undefined });
   }
 
-  /** Whether the open conversation is on screen: the narrow page's list pane hides it, and a
-   * conversation nobody sees is not read (its unread count stays). */
+  /** Whether the open conversation is on screen: the narrow page's list pane hides it, and an unseen conversation is not read (unread count stays). */
   private shown = true;
   /** The page's hash names the open conversation (false: the gallery, which owns its window hash). */
   routed = true;
+
+  /** The page reads only what its transcript shows (``readThrough``): the Messages page, whose New Message hides the transcript, as the native transcript read only when showing its newest message in a focused window. */
+  readsOnView = false;
+
+  private readsItself(): boolean {
+    return this.shown && !this.readsOnView;
+  }
+
+  /** The transcript showed `id` through `seq` (``readsOnView``): moves my read cursor there. */
+  readThrough(id: string, seq: number): void {
+    const conversation = this.snapshot.conversations.get(id);
+    if (conversation) this.markRead(conversation, seq);
+  }
 
   setShown(shown: boolean): void {
     if (shown === this.shown) return;
@@ -937,15 +1149,12 @@ export class HomeChannelsStore {
     return route === "newChief" || route === "editChief";
   }
 
-  /** The Cloud conversation this page last said the person views (cmux.home.view). */
+  /** The Cloud conversation last reported as viewed (cmux.home.view). */
   private viewingSent?: string;
-  /** Bumped by each change `syncViewing` sends: a late answer applies only to its own attempt. */
+  /** Bumped per change `syncViewing` sends: a late answer applies only to its own attempt. */
   private viewAttempt = 0;
 
-  /** Tells the owner which Cloud conversation the person views: the open one while the page and
-   * its pane show it, none otherwise (a row that left the list, a page torn down). Only a change
-   * goes out; a local conversation sends nothing (its owner has no viewing presence). `active`
-   * false: the page stops viewing (it closes). */
+  /** Tells the owner which Cloud conversation is viewed: the open one while page and pane show it, else none (row left the list, page torn down). Only changes go out; local conversations send nothing (no viewing presence). `active` false: the page closes. */
   private syncViewing(active = true): void {
     const { selected } = this.snapshot;
     const visible = typeof document === "undefined" || document.visibilityState !== "hidden";
@@ -961,21 +1170,20 @@ export class HomeChannelsStore {
     if (before) void view(before, false);
     if (want)
       void view(want, true)?.then((answer) => {
-        // Not sent (the subscribe was refused): the owner never heard it, so the next show,
-        // switch or reconnect says it again.
+        // Subscribe refused: the owner never heard it, so the next show, switch or reconnect resends.
         if (answer?.sent === false && attempt === this.viewAttempt) this.viewingSent = undefined;
       });
   }
 
   /** Reads the open conversation through its newest loaded message. */
   private readOpen(): void {
-    if (!this.shown) return;
+    if (!this.readsItself()) return;
     const { selected, messages } = this.snapshot;
     const open = selected ? this.snapshot.conversations.get(selected) : undefined;
     if (open) this.markRead(open, messages.at(-1)?.seq ?? 0);
   }
 
-  /** Moves my read cursor to the newest seq I have seen, once per new seq. */
+  /** Moves my read cursor to the newest seen seq, once per new seq. */
   private markRead(conversation: HomeConversation, seen: number): void {
     const seq = Math.max(conversation.lastSeq, seen);
     const cursor = Math.max(conversation.lastSeq - conversation.unread, this.readSeq.get(conversation.id) ?? 0);
@@ -990,11 +1198,10 @@ export class HomeChannelsStore {
   private apply(batch: HomeEventBatch): void {
     const patch: Partial<HomeSnapshot> = {};
     if (batch.connection) patch.connection = batch.connection;
-    // Typing is ephemeral: a reconnect or an inbox refetch ends every indicator.
+    // Typing is ephemeral: a reconnect or inbox refetch ends every indicator.
     if (batch.connection || batch.inboxStale) patch.typing = [];
-    // Each presence frame is the whole set, so only lost frames make it stale: a lost connection
-    // or a stream overflow (an inbox refetch keeps it: the conversation sockets stay subscribed).
-    // Unknown shows as nobody, never as someone who left; the owner's next set brings them back.
+    // Each presence frame is the whole set, so only lost frames make it stale: lost connection or stream overflow (an inbox refetch keeps it: conversation sockets stay subscribed).
+    // Unknown shows as nobody; the owner's next set restores them.
     if (batch.connection || batch.presenceLost) {
       this.viewingBy.clear();
       patch.viewing = [];
@@ -1003,12 +1210,14 @@ export class HomeChannelsStore {
       this.drafts.clear();
       this.live.clear();
     }
-    // Drafts first, then typing off and the posted messages: a reply that posts in the same
-    // batch as its last draft item ends the draft, and a late item cannot bring it back.
+    // Drafts first, then typing off and posted messages: a reply posting in the same batch as its last draft item ends the draft, and a late item cannot revive it.
     for (const item of batch.drafts ?? []) this.drafts.apply(item);
     for (const entry of batch.typing ?? []) if (!entry.on) this.drafts.typingOff(entry.conversation, entry.participant);
     for (const message of batch.messages ?? []) this.drafts.posted(message);
     if (batch.runs?.length) this.runs.apply(batch.runs);
+    if (batch.scheduled?.length) this.scheduled.changed(batch.scheduled);
+    // A reconnect may have missed queue events: reread.
+    if (batch.connection === "online") this.scheduled.changed();
     if (batch.avatars?.length) this.avatars?.changed(batch.avatars);
     if (batch.messages?.length) this.runs.noteMessages(batch.messages);
     this.applyLive(batch);
@@ -1020,6 +1229,7 @@ export class HomeChannelsStore {
     for (const id of batch.removed ?? []) {
       conversations ??= new Map(this.snapshot.conversations);
       conversations.delete(id);
+      this.recent.forget(id);
     }
     for (const change of batch.inbox ?? []) {
       const current = (conversations ?? this.snapshot.conversations).get(change.conversation);
@@ -1035,14 +1245,15 @@ export class HomeChannelsStore {
     if (conversations) patch.conversations = conversations;
     const selected = this.snapshot.selected;
     const incoming = (batch.messages ?? []).filter((message) => message.conversation === selected);
-    if (incoming.length > 0) patch.messages = mergeMessages(this.snapshot.messages, incoming, WINDOW);
+    if (incoming.length > 0)
+      patch.messages = this.withRetracting(mergeMessages(this.snapshot.messages, incoming, WINDOW));
     const left = this.settled(batch.messages ?? []);
     if (left) patch.pending = left;
     const activity = this.activityAfter(batch);
     if (activity) patch.activity = activity;
-    // The open thread's view takes its root and replies from events too (a reply, an edit).
+    // The open thread's view also takes its root and replies from events (reply, edit).
     const view = this.snapshot.threadView;
-    // The merged copies: a reply without a root has its thread's root there (model `withThreadRoots`).
+    // Merged copies: a reply without a root gets its thread's root (model `withThreadRoots`).
     const merged = new Map((patch.messages ?? []).map((m) => [m.id, m]));
     const threadIncoming = view
       ? incoming.map((m) => merged.get(m.id) ?? m).filter((m) => m.id === view.root || threadOf(m) === view.root)
@@ -1052,7 +1263,10 @@ export class HomeChannelsStore {
       const tail = view.hasMore
         ? threadIncoming.filter((m) => view.messages.some((k) => k.seq === m.seq))
         : threadIncoming;
-      patch.threadView = { ...view, messages: mergeMessages(view.messages, tail, Number.MAX_SAFE_INTEGER) };
+      patch.threadView = {
+        ...view,
+        messages: this.withRetracting(mergeMessages(view.messages, tail, Number.MAX_SAFE_INTEGER)),
+      };
     }
     if (batch.presence)
       for (const entry of batch.presence) {
@@ -1075,18 +1289,17 @@ export class HomeChannelsStore {
       if (draft?.text !== this.snapshot.draft?.text || draft?.turn !== this.snapshot.draft?.turn) patch.draft = draft;
     }
     this.set(patch);
-    // The open row left the list (removed, archived): the person no longer views it.
+    // The open row left the list (removed, archived): no longer viewed.
     if (conversations) this.syncViewing();
     const open = selected ? this.snapshot.conversations.get(selected) : undefined;
     if (open && incoming.length > 0 && document.visibilityState === "visible") {
-      if (this.shown) this.markRead(open, Math.max(...incoming.map((m) => m.seq)));
+      if (this.readsItself()) this.markRead(open, Math.max(...incoming.map((m) => m.seq)));
     }
     if (batch.inboxStale) void this.reloadInbox();
     else if (selected && batch.stale?.includes(selected)) void this.reloadPage(selected);
   }
 
-  /** A batch's live frames, then what ends live text: a run that left `running`, a posted reply
-   * (it replaces the streaming text). A missed frame asks for the conversation's snapshot. */
+  /** A batch's live frames, then what ends live text: a run leaving `running`, or a posted reply (replaces streaming text). A missed frame requests the conversation's snapshot. */
   private applyLive(batch: HomeEventBatch): void {
     if (batch.live?.length) {
       for (const conversation of this.live.apply(batch.live.map((frame) => this.withAuthor(frame))))
@@ -1100,7 +1313,7 @@ export class HomeChannelsStore {
     for (const message of batch.messages ?? []) this.live.posted(message, (m) => this.runs.forReply(m)?.run.id);
   }
 
-  /** A frame from an owner that does not stamp the author: its run's (the running run with that id). */
+  /** A frame from an owner that stamps no author: uses its run's (the running run with that id). */
   private withAuthor(frame: HomeLiveFrame): HomeLiveFrame {
     if (frame.type === "run.live") {
       const runs = frame.runs.map((run) =>
@@ -1111,14 +1324,12 @@ export class HomeChannelsStore {
     return frame.author ? frame : { ...frame, author: this.runAuthor(frame.conversation, frame.run) };
   }
 
-  /** Best effort: the first running run with that id (an owner that stamps no author; two Cloud
-   * Chiefs with the same run id could be confused there). */
+  /** Author of the one running run with that id (owner stamps no author). Two Chiefs with the same run id yield nothing, avoiding misattribution. */
   private runAuthor(conversation: string, run: string): string | undefined {
-    return this.runs.running(conversation).find((candidate) => candidate.id === run)?.author;
+    return this.runs.soleRunningAuthor(conversation, run);
   }
 
-  /** The owner's `run.live` snapshot of a conversation (open, reconnect, gap). A Cloud owner
-   * answers with a live event instead; a host without live frames answers nothing. */
+  /** The owner's `run.live` snapshot of a conversation (open, reconnect, gap). A Cloud owner answers with a live event; a host without live frames answers nothing. */
   private async loadLive(conversation: string): Promise<void> {
     if (!this.client) return;
     try {
@@ -1129,11 +1340,9 @@ export class HomeChannelsStore {
     }
   }
 
-  /** Who types or writes a reply in each conversation after this batch (undefined: no change).
-   * Rebuilt from the typing map and the live drafts each time, so a draft that ends with no
-   * posted message, or a reply that ends its draft through a page reload, clears it too. */
+  /** Who types or writes a reply per conversation after this batch (undefined: no change). Rebuilt from the typing map and live drafts each time, so a draft ending without a posted message, or ended by page reload, clears too. */
   private activityAfter(batch: HomeEventBatch): ReadonlyMap<string, ReadonlySet<string>> | undefined {
-    // A reconnect or an inbox refetch ends every indicator (typing is ephemeral).
+    // A reconnect or inbox refetch ends every indicator.
     if (batch.connection || batch.inboxStale) this.typingBy.clear();
     for (const entry of batch.typing ?? []) {
       const people = this.typingBy.get(entry.conversation) ?? new Set<string>();
@@ -1162,20 +1371,17 @@ export class HomeChannelsStore {
       const people = new Set(this.typingBy.get(conversation) ?? []);
       const draft = this.drafts.draft(conversation);
       if (draft) people.add(draft.participant);
-      // A Chief whose run still works is working, also between its tool calls.
+      // A Chief with a running run is working, also between tool calls.
       for (const run of this.runs.running(conversation)) people.add(run.author);
       if (people.size > 0) next.set(conversation, people);
     }
     return next;
   }
 
-  /** Reads the runs of these messages' replies (agent messages carry their run's key), then pages
-   * run history far enough to include silent runs attached to the messages in this window. A host
-   * without runs answers nothing: the page shows no run cards. */
+  /** Reads the runs of these messages' replies (agent messages carry their run's key), then pages run history far enough to include silent runs attached to messages in this window. A host without runs answers nothing: no run cards. */
   private async loadRuns(conversation: string, messages: readonly HomeMessage[], newest: boolean): Promise<void> {
     if (!this.client) return;
-    // A newest reload with no messages still needs background-run discovery. An empty older
-    // page has no new anchors and must not start an unrelated history scan.
+    // A newest reload with no messages still needs background-run discovery; an empty older page has no anchors and must not start a history scan.
     if (messages.length === 0 && !newest) return;
     const generation = this.generation;
     const life = this.life;
@@ -1200,11 +1406,9 @@ export class HomeChannelsStore {
     const messageIds = new Set(messages.map((message) => message.id));
     const unresolvedReplies = new Set(replyKeys);
     const published = new Map<string, HomeRun>();
-    // With no messages there are no direct answer keys to resolve, but the newest-runs
-    // query still restores background activity when a conversation is reopened.
+    // With no messages there are no answer keys to resolve, but the newest-runs query still restores background activity on reopen.
     let answersComplete = true;
-    // Publish and hydrate each successful batch before asking for more history. A slow or failed
-    // later page must not hold back the rows already found for the visible conversation.
+    // Publish and hydrate each successful batch before requesting more history, so a slow or failed later page cannot hold back rows already found.
     const publish = async (runs: readonly HomeRun[], direct = false) => {
       if (!active()) return;
       const fresh: HomeRun[] = [];
@@ -1213,8 +1417,7 @@ export class HomeChannelsStore {
         if (reply) unresolvedReplies.delete(reply);
         const key = `${run.author}\0${run.id}`;
         const previous = published.get(key);
-        // Direct queries and history often return the same summary. Invalidate unversioned
-        // cached steps only once per load, otherwise a later duplicate undoes hydration.
+        // Direct queries and history often return the same summary. Invalidate unversioned cached steps once per load, or a later duplicate undoes hydration.
         if (
           previous &&
           previous.rev >= run.rev &&
@@ -1231,10 +1434,9 @@ export class HomeChannelsStore {
         if (!active()) return;
         const reply = run.turn ? `${run.author}\0${run.turn}` : undefined;
         if (direct || run.answers.some((answer) => messageIds.has(answer)) || (reply && replyKeys.has(reply))) {
-          // Cloud has no increasing revision to unlock a failed read. Each fresh lookup is a
-          // retry boundary; mounted cards alone must not retry failures in a loop.
+          // Cloud has no increasing revision to unlock a failed read, so each fresh lookup is a retry boundary; mounted cards alone must not retry failures in a loop.
           if (run.rev === 0) this.failedRuns.delete(`${run.conversation}\0${run.author}\0${run.id}`);
-          if (readPresentation(conversation) !== "transcript") await this.loadRunSteps(run);
+          if (readDetail(conversation) === "messages") await this.loadRunSteps(run);
         }
       }
     };
@@ -1256,9 +1458,7 @@ export class HomeChannelsStore {
           await publish(list.runs, true);
         }
       }
-      // Local answer lookups cover silent reports regardless of their assignment's start time.
-      // Cloud lacks direct lookups: scan past the timestamp boundary until loaded reply keys
-      // resolve, while making each page visible immediately.
+      // Local answer lookups cover silent reports regardless of assignment start time. Cloud lacks them: scan past the timestamp boundary until loaded reply keys resolve, publishing each page at once.
       const oldestMessageAt = messages.reduce<number | undefined>(
         (oldest, message) => (oldest === undefined ? message.createdAt : Math.min(oldest, message.createdAt)),
         undefined,
@@ -1344,8 +1544,7 @@ export class HomeChannelsStore {
           complete = true;
           break;
         }
-        // An owner that claims another page but returns no new cursor must not spin forever. Keep
-        // this partial read retryable so a later event can advance the owner's revision/sequence.
+        // An owner claiming another page but returning no new cursor must not spin forever. Keep the partial read retryable so a later event can advance it.
         if (read.steps.length === 0 || !advanced) break;
       }
       if (complete) this.failedRuns.delete(key);
@@ -1395,10 +1594,58 @@ function defaultSelection(conversations: readonly HomeConversation[]): string | 
   return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.id;
 }
 
-/** The window's messages a page starting at `first` keeps: those from `first` on (events merged
- * while the page was read), and older ones only while they run without a gap up to the page. A
- * window that ends before the page starts (more than a page came in, a reconnect) would leave a
- * hole no older page fills, so the window then starts at the page (#25570). */
+/** The window's messages a page starting at `first` keeps: those from `first` on (events merged during the read), and older ones only while gapless up to the page. A window ending before the page starts (more than a page arrived, a reconnect) would leave a hole no older page fills, so it restarts at the page (#25570). */
+/**
+ * The newest page of the last few conversations shown (at most `size`, each at most `page`
+ * messages, least recently left dropped first): drawn on a revisit while its page is reread.
+ * Drawn copies are marked (`seeded`) so the page's answer replaces them instead of joining
+ * them as events; an event's newer copy is a new object and joins.
+ */
+export class RecentPages {
+  private readonly pages = new Map<string, readonly HomeMessage[]>();
+  /** Copies the shown conversation was seeded with, until its page answered. */
+  private marks = new WeakSet<HomeMessage>();
+
+  constructor(
+    private readonly size: number,
+    private readonly page: number,
+  ) {}
+
+  /** `conversation` was left showing `messages` (other conversations' are ignored). */
+  keep(conversation: string, messages: readonly HomeMessage[]): void {
+    const own = messages.filter((message) => message.conversation === conversation).slice(-this.page);
+    this.pages.delete(conversation);
+    if (!own.length) return;
+    this.pages.set(conversation, own);
+    for (const oldest of this.pages.keys()) {
+      if (this.pages.size <= this.size) break;
+      this.pages.delete(oldest);
+    }
+  }
+
+  /** What `conversation` showed when left, marked as a seed (empty: nothing kept). */
+  seed(conversation: string): HomeMessage[] {
+    const kept = this.pages.get(conversation);
+    this.marks = new WeakSet(kept);
+    return kept ? [...kept] : [];
+  }
+
+  /** `message` is a kept copy drawn on a revisit, not one the owner sent since. */
+  seeded(message: HomeMessage): boolean {
+    return this.marks.has(message);
+  }
+
+  /** The page answered: no copy on screen is a seed any more. */
+  release(): void {
+    this.marks = new WeakSet();
+  }
+
+  /** The conversation is gone: nothing of it is drawn again. */
+  forget(conversation: string): void {
+    this.pages.delete(conversation);
+  }
+}
+
 function joining(window: readonly HomeMessage[], first: number | undefined): HomeMessage[] {
   if (first === undefined) return [...window];
   const older = window.filter((m) => m.seq < first).sort((a, b) => b.seq - a.seq);
@@ -1410,4 +1657,10 @@ function joining(window: readonly HomeMessage[], first: number | undefined): Hom
     next -= 1;
   }
   return [...kept.reverse(), ...window.filter((m) => m.seq >= first)];
+}
+
+/** The owner refused a send for a file it does not hold (home-core `unknown_attachment`). */
+function unknownAttachment(error: unknown): boolean {
+  if (!isPageError(error)) return false;
+  return error.code.includes("unknown_attachment") || error.message.includes("unknown_attachment");
 }

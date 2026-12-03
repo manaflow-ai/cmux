@@ -16,6 +16,7 @@
 use super::super::tests::captured_writer;
 use super::*;
 use crate::SurfaceOptions;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn run(mux: &Arc<Mux>, request: &Value) -> String {
     run_as(mux, mux.local_test_client(0), request)
@@ -42,7 +43,7 @@ fn timed_as(mux: &Arc<Mux>, client: u64, request: &Value) -> (f64, String) {
 /// `remote: true` (incognito_remote.rs), so it is answered as a remote device.
 fn phone(mux: &Arc<Mux>) -> u64 {
     let (writer, _) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer);
+    let client = mux.control_clients().register(ClientTransport::Unix, writer);
     run_as(
         mux,
         client,

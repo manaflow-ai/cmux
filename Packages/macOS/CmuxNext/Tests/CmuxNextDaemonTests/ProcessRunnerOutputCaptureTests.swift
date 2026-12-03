@@ -5,35 +5,58 @@ import Testing
 struct ProcessRunnerOutputCaptureTests {
     private static let reply = #"{"ok":true,"uploads":[{"path":"/session/original.bin"}]}"#
 
-    @Test func manyHeartbeatsRetainTheFinalReplyWithoutCapturingTheirHistory() throws {
-        let output = try TempOutput()
-        let heartbeats = Data(String(repeating: "{\"progress\":\"upload\"}\n", count: 1_024).utf8)
-        for _ in 0..<128 { try output.handle.write(contentsOf: heartbeats) }
-        try output.handle.write(contentsOf: Data((Self.reply + "\n").utf8))
-        let captured = output.contents(tailBytes: 4_096)
-        #expect(captured.count == 4_096)
-        let final = try #require(String(decoding: captured, as: UTF8.self).split(separator: "\n").last)
+    @Test(.timeLimit(.minutes(1))) func manyHeartbeatsRetainTheFinalReplyWithoutCapturingTheirHistory() async throws {
+        let script = """
+        i=0
+        while [ "$i" -lt 16384 ]; do printf '%s\\n' '{"progress":"upload"}'; i=$((i + 1)); done
+        printf '%s\\n' '\(Self.reply)'
+        """
+        let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script],
+                                                 environment: nil, timeout: .seconds(50), outputTailBytes: 4_096,
+                                                 clock: ContinuousClock())
+        #expect(result.stdout.count == 4_096)
+        let final = try #require(String(decoding: result.stdout, as: UTF8.self).split(separator: "\n").last)
         #expect(String(final) == Self.reply)
         let decoded = try #require(JSONSerialization.jsonObject(with: Data(final.utf8)) as? [String: Any])
         #expect(decoded["ok"] as? Bool == true)
     }
 
-    @Test func sparseOutputLargerThanOneGiBStillAllocatesOnlyTheRequestedTail() throws {
-        let output = try TempOutput()
-        let offset: UInt64 = 1_073_741_825
-        try output.handle.truncate(atOffset: offset)
-        try output.handle.seek(toOffset: offset)
-        try output.handle.write(contentsOf: Data(("\n" + Self.reply + "\n").utf8))
-        let captured = output.contents(tailBytes: 512)
-        #expect(captured.count == 512)
-        #expect(String(decoding: captured, as: UTF8.self).hasSuffix(Self.reply + "\n"))
+    @Test(.timeLimit(.minutes(1))) func completeOutputRemainsTheDefault() async throws {
+        let original = Data(String(repeating: "original output\n", count: 4_096).utf8)
+        let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/bin/cat"), arguments: [],
+                                                 environment: nil, stdin: original, timeout: .seconds(30),
+                                                 clock: ContinuousClock())
+        #expect(result.stdout == original)
     }
 
-    @Test func completeOutputRemainsTheDefault() throws {
-        let output = try TempOutput()
-        let original = Data(String(repeating: "original output\n", count: 4_096).utf8)
-        try output.handle.write(contentsOf: original)
-        #expect(output.contents() == original)
+    /// No temp file per child: a run makes no new path in the temporary directory (each one was a path fseventsd
+    /// recorded).
+    @Test(.timeLimit(.minutes(1))) func aRunMakesNoTemporaryFile() async throws {
+        let temp = URL(fileURLWithPath: NSTemporaryDirectory())
+        func ours() -> Set<String> {
+            Set(((try? FileManager.default.contentsOfDirectory(atPath: temp.path)) ?? [])
+                .filter { $0.hasPrefix("cmux-next-proc.") || $0.hasPrefix("cmux-machine-io.") })
+        }
+        let before = ours()
+        for _ in 0..<8 {
+            let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/bin/echo"), arguments: ["hi"],
+                                                     environment: nil, timeout: .seconds(10), clock: ContinuousClock())
+            #expect(result.status == 0)
+            #expect(result.stdout == Data("hi\n".utf8))
+        }
+        #expect(ours().subtracting(before).isEmpty)
+    }
+
+    /// A grandchild that keeps the output descriptor past the child's exit holds the run at most a little past
+    /// ``PipeOutput/exitGrace``, never until the grandchild ends.
+    @Test(.timeLimit(.minutes(1))) func aGrandchildHoldingStdoutDoesNotHoldTheRun() async throws {
+        let started = ContinuousClock.now
+        let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/bin/sh"),
+                                                 arguments: ["-c", "echo first; (sleep 120) & exit 0"],
+                                                 environment: nil, timeout: .seconds(30), clock: ContinuousClock())
+        #expect(result.status == 0)
+        #expect(result.stdout == Data("first\n".utf8))
+        #expect(ContinuousClock.now - started < .seconds(20))
     }
 
     /// Stdin far past one pipe buffer reaches the child whole: it is fed after launch on the

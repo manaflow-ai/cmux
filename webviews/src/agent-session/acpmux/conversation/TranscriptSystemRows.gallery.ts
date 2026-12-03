@@ -29,7 +29,7 @@ import { backgroundTurnLook, drawsBackgroundTurnLines } from "./backgroundTurnLo
 const run = (description: string, command: string): AcpmuxActivity =>
   tool(command, "execute", "completed", { description, command, output: "ok\n", exitCode: 0 });
 
-const SENDER = "gcp-agent-lane-2/cloud-clouddo";
+const SENDER = "box-agent-lane-2/cloud-clouddo";
 const RECEIVED = "cloud-clouddo: backend.yml is green at 4f2a91c, the candidate is ready to promote.";
 
 const rows = () => [

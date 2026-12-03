@@ -171,6 +171,11 @@ import Testing
 
     private func setup() -> (AppStore, WorkspaceCreator, Recorder, String) {
         let store = AppStore.mock(tabMemory: .inMemory())
+        // The edit windows (10 s confirmed, 30 s unanswered) count on the store's clock. A test that does not move
+        // it stops it: on the wall clock, a runner that stalls the test process for 30 s or more right after launch
+        // (the kit job's macOS swift test, 2026-11-17) expired a held edit mid-test and reopened the group.
+        let now = Date(timeIntervalSince1970: 1_000)
+        store.now = { now }
         let mac = store.activeTeam!.macs.first { $0.isOnline }!
         store.workspaces = ["a", "b", "c"].enumerated().map { index, id in
             var ws = Workspace(id: id, macID: mac.id, title: id.uppercased(), directory: "~", tabs: [], lastActivityAt: Date())
@@ -368,6 +373,30 @@ import Testing
         #expect(ws(store, "b").group?.isCollapsed == false && ws(store, "c").group?.isCollapsed == false)
         staleRefresh(store, mac: mac, collapsed: true)
         #expect(ws(store, "b").group?.isCollapsed == false)
+    }
+
+    /// Quick folder taps, every one refused (2026-11-28: the list's channel closed under eight taps):
+    /// the folder ends as the Mac has it, never on an earlier tap the Mac refused too, and a refusal
+    /// is said only when undoing it changes what shows.
+    @Test(arguments: [2, 3, 8]) func quickTapsAllRefusedEndOnTheMacsGroup(taps: Int) async {
+        let (store, creator, recorder, mac) = setup()
+        recorder.holds = true
+        recorder.fail = "daemon channel closed"
+        var failures: [String] = []
+        creator.onManageFailure = { _, what, _ in failures.append(what) }
+        for tap in 0..<taps {
+            creator.setGroupCollapsed(ws(store, "b").group!, on: mac, tap % 2 == 0)
+        }
+        #expect(ws(store, "b").group?.isCollapsed == (taps % 2 == 1))
+        for _ in 0..<taps {
+            await recorder.waitHeld(1)
+            recorder.held.removeFirst().resume()
+        }
+        await creator.settle()
+        // The Mac has Red open: an even run asked for that last, so nothing is undone and nothing
+        // is said; an odd run's last tap (a collapse) is undone, said once.
+        #expect(ws(store, "b").group?.isCollapsed == false && ws(store, "c").group?.isCollapsed == false)
+        #expect(failures == (taps % 2 == 1 ? ["Couldn't collapse Red"] : []))
     }
 
     /// Both taps accepted: the Mac gets them in tap order, so it ends where the phone does.

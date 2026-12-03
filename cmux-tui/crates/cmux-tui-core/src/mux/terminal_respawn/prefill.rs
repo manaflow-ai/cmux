@@ -5,29 +5,30 @@
 //!   a prompt shell integration marks with the shell in the foreground, so
 //!   it never lands in a program the shell's startup files started;
 //! - else an agent session whose harness is known resumes, started as it was
-//!   (its flags and account directory, `relaunch_store::agent_launch`):
+//!   (its launcher, flags and account directory, `relaunch_store::agent_launch`):
 //!   `CLAUDE_CONFIG_DIR=<dir> claude --resume <id> <flags>`,
+//!   `sr2 claude --resume <id> <flags>` for one a launcher started,
 //!   `CODEX_HOME=<dir> codex resume <id> <flags>` or
-//!   `muse resume <id> <flags>`. It runs (Return after it)
-//!   when all of these hold:
+//!   `muse resume <id> <flags>`. It runs (Return after it), with the flags
+//!   the person started it with, approvals included: a restored agent
+//!   resumes by itself, and a resume opens the session at its prompt and
+//!   starts no turn (https://github.com/manaflow-ai/cmux/issues/55601), when all of these hold:
 //!   - `sessions.resumeAgents` in the settings file is on (the default;
 //!     "Resume Agents After Restart");
 //!   - the new shell is a POSIX shell (sh, bash, zsh, dash, ksh), the
 //!     quoting it is written in;
-//!   - its flags turn no approvals off (`--dangerously-skip-permissions`,
-//!     `--permission-mode bypassPermissions`, codex `--yolo`, `-s
-//!     danger-full-access` or `-a never`, muse `--yolo`, `--disable-approval`,
-//!     `--disable-sandbox` or `--approval-mode never`; a claude settings file
-//!     or agent, a codex profile, and a muse permission profile, preset,
-//!     agent overlay or `-c` setting count too, as they may): a respawn never starts an agent with its
-//!     approvals off by itself (#22292). Such a resume is typed without
-//!     Return instead;
 //!   - when it is written, shell integration itself marks the prompt (OSC
 //!     133), the shell holds the terminal's foreground (no program its
 //!     startup files started, such as tmux or ssh) and nothing was typed on
 //!     the prompt: the Return reaches the shell, with only this command.
 //!
 //!   Otherwise nothing is typed; the marker line shows the resume command.
+//! - else a program in the terminal that reported its own resume command
+//!   (OSC 7577, docs/program-resume.md) runs again in this same tab, as the
+//!   new shell's foreground job, with `sessions.resumeAgents` on (the
+//!   default) and on the same marked, empty, foreground POSIX prompt. What
+//!   is typed is `<daemon> __resume-exec <file>`: the argv and directory go
+//!   through a one-time private file, so no element is ever shell source;
 //! - else a shell the freeing tier parked (`park-tabs`, `relaunch.on_show`)
 //!   gets its last finished command (`kept_tabs.last_command_json`) typed
 //!   without Return, one line only, on the same marked, empty, foreground
@@ -42,6 +43,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::terminal_loss_log::Prefilled;
 use crate::terminal_respawn_text::Ran;
+use crate::workspace_registry::program_resume_store::ProgramResumeRecord;
 use crate::workspace_registry::relaunch_store::{
     AgentLaunch, RelaunchKind, StoredRelaunch, resumable_session_id,
 };
@@ -58,14 +60,36 @@ pub(in crate::mux) struct Prefill {
     text: String,
     /// Return after the text: it runs. Else it waits for the person.
     run: bool,
+    /// What the session ledger records of this resume (an agent's or a
+    /// program's), with how it went.
+    pub(in crate::mux) note: Option<ResumeNote>,
+}
+
+/// One resume after a crash, as the session ledger names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::mux) struct ResumeNote {
+    /// The agent CLI (`claude`), or the program's name.
+    pub(in crate::mux) harness: String,
+    /// The agent session it resumes; none for a program.
+    pub(in crate::mux) session: Option<String>,
+    /// The command shown and run, escaped for reading.
+    pub(in crate::mux) command: String,
+    /// The one-time `__resume-exec` file of a program's resume, removed when
+    /// the resume is not typed (it holds the program's argv and directory).
+    pub(in crate::mux) exec_file: Option<std::path::PathBuf>,
 }
 
 impl Prefill {
     /// Wait for the new shell's prompt, then write the text there when the
-    /// prompt is the shell's own and empty; else write nothing.
-    pub(in crate::mux) fn type_on_prompt(&self, surface: &Surface) {
+    /// prompt is the shell's own and empty; else write nothing. `Err` names
+    /// why nothing was written (the session ledger records it).
+    pub(in crate::mux) fn type_on_prompt(
+        &self,
+        surface: &Surface,
+        before_write: impl FnOnce(),
+    ) -> Result<(), &'static str> {
         let deadline = Instant::now() + PROMPT_WAIT;
-        let Ok(mut seen) = surface.terminal_stream_revision() else { return };
+        let Ok(mut seen) = surface.terminal_stream_revision() else { return Err("terminal_ended") };
         let mut output = false;
         loop {
             let now = Instant::now();
@@ -85,7 +109,7 @@ impl Prefill {
                 }
                 Ok(None) if output => break,
                 Ok(None) => {}
-                Err(_) => return,
+                Err(_) => return Err("terminal_ended"),
             }
         }
         // What the person typed while the shell started is echoed only after
@@ -106,15 +130,25 @@ impl Prefill {
                     || crate::platform::foreground_process_name(pid)
                         .is_some_and(|name| posix_shell(&name)))
         });
-        let Ok(Some(text)) = surface.try_with_terminal(|term| self.input(term, shell_foreground))
-        else {
-            return;
+        let typed = surface.try_with_terminal(|term| {
+            self.input(term, shell_foreground).ok_or_else(|| skipped(term, shell_foreground))
+        });
+        let text = match typed {
+            Ok(Ok(text)) => text,
+            Ok(Err(why)) => {
+                eprintln!("cmux-tui: respawned terminal not pre-filled ({:?}): {why}", self.kind);
+                return Err(why);
+            }
+            Err(_) => return Err("terminal_ended"),
         };
-        if !surface.is_dead()
-            && let Err(error) = surface.write_bytes(text.as_bytes())
-        {
-            eprintln!("cmux-tui: could not pre-fill a respawned terminal: {error}");
+        if surface.is_dead() {
+            return Err("terminal_ended");
         }
+        before_write();
+        surface.write_bytes(text.as_bytes()).map_err(|error| {
+            eprintln!("cmux-tui: could not pre-fill a respawned terminal: {error}");
+            "write_failed"
+        })
     }
 }
 
@@ -126,9 +160,38 @@ impl Prefill {
     fn input(&self, term: &mut ghostty_vt::Terminal, shell_foreground: bool) -> Option<String> {
         let at_empty_prompt = term.prompt_is_marked()
             && term.latest_input_text(0).is_none_or(|input| input.trim().is_empty());
+        // A restored phase (the terminal was rebuilt from a replay) has no
+        // input marks, so what the person typed since reads as an empty
+        // prompt: a line run with Return first erases the line (^U, the
+        // line kill of readline, zle and the tty), so it never runs joined
+        // to their text.
+        let erase = if self.run && term.prompt_phase_is_restored() { "\u{15}" } else { "" };
         (shell_foreground && at_empty_prompt)
-            .then(|| if self.run { format!("{}\r", self.text) } else { self.text.clone() })
+            .then(|| if self.run { format!("{erase}{}\r", self.text) } else { self.text.clone() })
     }
+}
+
+/// Why [`Prefill::input`] wrote nothing on `term`.
+fn skipped(term: &mut ghostty_vt::Terminal, shell_foreground: bool) -> &'static str {
+    if !shell_foreground {
+        "shell_not_foreground"
+    } else if !term.prompt_is_marked() {
+        "no_marked_prompt"
+    } else {
+        "input_on_prompt"
+    }
+}
+
+/// `exe` (this process's executable, as the OS names it) as a path a shell
+/// can run: on Linux an executable replaced in place (an update) reads as
+/// `PATH (deleted)`, and its replacement at PATH is what runs. `None` when
+/// no file is there.
+pub(in crate::mux) fn runnable_exe(exe: std::path::PathBuf) -> Option<std::path::PathBuf> {
+    let exe = match exe.to_str().and_then(|path| path.strip_suffix(" (deleted)")) {
+        Some(path) => std::path::PathBuf::from(path),
+        None => exe,
+    };
+    exe.is_file().then_some(exe)
 }
 
 /// Whether `shell` (a path or name) is a POSIX shell, the quoting of
@@ -139,7 +202,74 @@ pub(in crate::mux) fn posix_shell(shell: &str) -> bool {
     matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ksh93")
 }
 
+/// The session ledger line of the resume `prefill` types on `surface` at
+/// `at_ms`; with `typed`, how it went. `None` for a prefill that is no
+/// resume (a person's resume command, a last command).
+fn resume_line(
+    surface: &Surface,
+    prefill: &Prefill,
+    typed: Option<Result<(), &'static str>>,
+    at_ms: u64,
+) -> Option<Value> {
+    let note = prefill.note.as_ref()?;
+    Some(serde_json::json!({
+        "v": 1,
+        "event": "resume",
+        "harness": note.harness,
+        "session": note.session,
+        "at_ms": at_ms,
+        "machine": crate::session_ledger::machine(),
+        "cmux": {"terminal": surface.terminal_public_id().map(|id| id.as_str().to_owned())},
+        "source": "daemon",
+        "kind": prefill.kind.as_str(),
+        "command": note.command,
+        "outcome": typed.map(|typed| if typed.is_ok() { "typed" } else { "not_typed" }),
+        "why": typed.and_then(Result::err),
+    }))
+}
+
 impl Mux {
+    /// Record in the session ledger how resume `prefill` went on the new
+    /// prompt of `surface` (`typed`: written, or why not), so a resume that
+    /// was never typed or ended at once is visible after the fact. One not
+    /// typed is no longer watched ([`Self::arm_resume_watch`]) and its
+    /// one-time exec file is removed.
+    pub(in crate::mux) fn note_resume_outcome(
+        &self,
+        surface: &Surface,
+        prefill: &Prefill,
+        typed: Result<(), &'static str>,
+        at_ms: u64,
+    ) {
+        let Some(line) = resume_line(surface, prefill, Some(typed), at_ms) else { return };
+        if let Err(error) = crate::session_ledger::append(&line) {
+            eprintln!("cmux-tui: the session ledger did not take a resume: {error}");
+        }
+        if typed.is_err() {
+            if let Some(identity) = surface.terminal_host_identity() {
+                self.forget_resume_watch(&identity.terminal_id);
+            }
+            if let Some(file) = prefill.note.as_ref().and_then(|note| note.exec_file.as_ref()) {
+                let _ = std::fs::remove_file(file);
+            }
+        }
+    }
+
+    /// Watch the resume `prefill` is about to type on `surface` until the
+    /// shell's next prompt after its command starts (`resume_exit`).
+    pub(in crate::mux) fn arm_resume_watch(
+        &self,
+        surface: &Surface,
+        prefill: &Prefill,
+        at_ms: u64,
+    ) {
+        if let (Some(line), Some(identity)) =
+            (resume_line(surface, prefill, None, at_ms), surface.terminal_host_identity())
+        {
+            self.watch_resume(identity.terminal_id, line, at_ms);
+        }
+    }
+
     /// What respawned terminal `terminal_id` ran, for its marker line: the
     /// resume command of its agent session, else its command line, else
     /// its program name.
@@ -147,11 +277,15 @@ impl Mux {
         &self,
         terminal_id: &str,
         record: Option<&StoredRelaunch>,
+        program: Option<&ProgramResumeRecord>,
     ) -> Option<RanText> {
-        let record = record?;
-        if let Some(text) = agent_resume(record) {
+        if let Some(text) = record.and_then(agent_resume) {
             return Some(RanText::Agent(text));
         }
+        if let Some(program) = program {
+            return Some(RanText::Agent(crate::program_resume::display_command(&program.argv)));
+        }
+        let record = record?;
         if record.kind != RelaunchKind::Command {
             return None;
         }
@@ -170,10 +304,13 @@ impl Mux {
         terminal_id: &str,
         record: Option<&StoredRelaunch>,
         resume_agents: bool,
+        program: Option<&ProgramResumeRecord>,
         freed_last: Option<&str>,
     ) -> Option<Prefill> {
         match self.terminal_resume_command(terminal_id) {
-            Ok(Some(text)) => return Some(Prefill { kind: Prefilled::Resume, text, run: false }),
+            Ok(Some(text)) => {
+                return Some(Prefill { kind: Prefilled::Resume, text, run: false, note: None });
+            }
             Ok(None) => {}
             Err(error) => {
                 eprintln!(
@@ -183,7 +320,51 @@ impl Mux {
         }
         record
             .and_then(|record| agent_prefill(record, resume_agents))
+            .or_else(|| {
+                let program = program?;
+                (posix_shell(&launch::respawn_shell(record)))
+                    .then(|| self.program_prefill(program))
+                    .flatten()
+            })
             .or_else(|| freed_last.and_then(last_command_prefill))
+    }
+
+    /// The command that resumes `program` on the new prompt: this daemon's
+    /// executable running `__resume-exec` on a one-time private file that
+    /// holds the argv and directory. `None` when the file cannot be written.
+    fn program_prefill(&self, program: &ProgramResumeRecord) -> Option<Prefill> {
+        let Some(exe) = std::env::current_exe().ok().and_then(runnable_exe) else {
+            eprintln!("cmux-tui: no program resume: this daemon's executable is gone");
+            return None;
+        };
+        let dir = self.terminal_host_root()?.parent()?.join("resume-exec");
+        let file = crate::program_resume::write_exec_file(&dir, program)
+            .inspect_err(|error| eprintln!("cmux-tui: could not prepare a program resume: {error}"))
+            .ok()?;
+        // A leading space keeps the line out of the shell's history
+        // (HISTCONTROL=ignorespace, HIST_IGNORE_SPACE): the file it names is
+        // gone once run.
+        let Some(quoted) = shell_quoted(&[
+            exe.to_string_lossy().into_owned(),
+            "__resume-exec".to_string(),
+            file.to_string_lossy().into_owned(),
+        ]) else {
+            let _ = std::fs::remove_file(&file);
+            return None;
+        };
+        let text = format!(" {quoted}");
+        let name = program.argv.first().map(|program| {
+            Path::new(program)
+                .file_name()
+                .map_or_else(|| program.clone(), |name| name.to_string_lossy().into_owned())
+        });
+        let note = ResumeNote {
+            harness: name.unwrap_or_default(),
+            session: None,
+            command: crate::program_resume::display_command(&program.argv),
+            exec_file: Some(file),
+        };
+        Some(Prefill { kind: Prefilled::Program, text, run: true, note: Some(note) })
     }
 
     /// Set (`Some`) or clear (`None`) the resume command of one hosted
@@ -218,75 +399,27 @@ fn last_command_prefill(command: &str) -> Option<Prefill> {
         kind: Prefilled::LastCommand,
         text: text.to_owned(),
         run: false,
+        note: None,
     })
 }
 
-/// The agent resume `record` types on its new prompt, if any: only with
-/// `resume_agents` and a POSIX shell; run unless its flags turn approvals off.
+/// The agent resume `record` types and runs on its new prompt, if any: only
+/// with `resume_agents` and a POSIX shell.
 fn agent_prefill(record: &StoredRelaunch, resume_agents: bool) -> Option<Prefill> {
     let text = agent_resume(record)?;
-    let (harness, _) = record.agent.as_ref()?;
-    let flags = record.agent_launch.as_ref().map(|launch| launch.args.as_slice()).unwrap_or(&[]);
-    (resume_agents && posix_shell(&launch::respawn_shell(Some(record)))).then(|| Prefill {
+    let (harness, session) = record.agent.as_ref()?;
+    let note = ResumeNote {
+        harness: harness.clone(),
+        session: Some(session.clone()),
+        command: text.clone(),
+        exec_file: None,
+    };
+    (resume_agents && posix_shell(&launch::respawn_shell(Some(record)))).then_some(Prefill {
         kind: Prefilled::Harness,
         text,
-        run: !turns_approvals_off(harness, flags),
+        run: true,
+        note: Some(note),
     })
-}
-
-/// Whether `flags` may start `harness` with its approvals off. A codex
-/// profile (`-p`) may set them, so it counts; an unknown harness counts.
-fn turns_approvals_off(harness: &str, flags: &[String]) -> bool {
-    let has = |names: &[&str]| !flag_values(flags, names).is_empty();
-    let has_value = |names: &[&str], value: &str| flag_values(flags, names).contains(&value);
-    match harness {
-        // A settings file or an agent definition can set the permission mode.
-        "claude" => {
-            has(&["--dangerously-skip-permissions", "--settings", "--agent"])
-                || has_value(&["--permission-mode"], "bypassPermissions")
-        }
-        "codex" => {
-            has(&["--dangerously-bypass-approvals-and-sandbox", "--yolo", "-p", "--profile"])
-                || has_value(&["-s", "--sandbox"], "danger-full-access")
-                || has_value(&["-a", "--ask-for-approval"], "never")
-        }
-        // A permission profile, a preset, an agent overlay or a setting can
-        // turn approval or the sandbox off.
-        "muse" => {
-            has(&[
-                "--yolo",
-                "--disable-approval",
-                "--disable-sandbox",
-                "--permission-profile",
-                "--preset",
-                "--agents",
-                "-c",
-                "--config",
-            ]) || has_value(&["--approval-mode"], "never")
-        }
-        _ => true,
-    }
-}
-
-/// The values `flags` give a flag in `names`: `name value`, `name=value`
-/// or, for a short name, `-nvalue` (`relaunch_store::agent_launch` keeps
-/// each form). A flag given without a value counts with an empty one.
-fn flag_values<'a>(flags: &'a [String], names: &[&str]) -> Vec<&'a str> {
-    let mut values = Vec::new();
-    for (index, flag) in flags.iter().enumerate() {
-        for name in names {
-            if flag == name {
-                values.push(flags.get(index + 1).map_or("", String::as_str));
-            } else if let Some(rest) = flag.strip_prefix(name) {
-                if let Some(value) = rest.strip_prefix('=') {
-                    values.push(value);
-                } else if name.len() == 2 && !rest.is_empty() {
-                    values.push(rest);
-                }
-            }
-        }
-    }
-    values
 }
 
 /// What a respawned terminal ran, as its marker line names it.
@@ -318,8 +451,9 @@ fn agent_resume(record: &StoredRelaunch) -> Option<String> {
 }
 
 /// The resume command of a known harness, with how its CLI was started
-/// (`launch`): the account directory as a variable before it, the flags
-/// around the resume words as each CLI takes them.
+/// (`launch`): the account directory as a variable before it, its launcher
+/// words (`sr2`) before the harness's name, the flags around the resume
+/// words as each CLI takes them.
 pub(in crate::mux) fn resume_command(
     harness: &str,
     session_id: &str,
@@ -329,7 +463,9 @@ pub(in crate::mux) fn resume_command(
         return None;
     }
     let flags = launch.map(|launch| launch.args.clone()).unwrap_or_default();
-    let mut argv = vec![harness.to_string()];
+    // A launcher that started the CLI by name (`sr2 claude`) starts it again.
+    let mut argv = launch.map(|launch| launch.wrapper.clone()).unwrap_or_default();
+    argv.push(harness.to_string());
     match harness {
         "claude" => {
             // The session first: no flag can take it as its value.
@@ -368,196 +504,5 @@ pub(in crate::mux) fn shell_quoted(argv: &[String]) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn strings(args: &[&str]) -> Vec<String> {
-        args.iter().map(|arg| arg.to_string()).collect()
-    }
-
-    #[test]
-    fn known_harnesses_resume_valid_sessions_only() {
-        assert_eq!(
-            resume_command("claude", "abc-123", None).as_deref(),
-            Some("claude --resume abc-123")
-        );
-        assert_eq!(resume_command("codex", "s.1_2", None).as_deref(), Some("codex resume s.1_2"));
-        assert_eq!(resume_command("claude", "abc;rm -rf", None), None);
-        assert_eq!(resume_command("claude", &"a".repeat(129), None), None);
-        assert_eq!(
-            resume_command("muse", "01a14ec1-9cca-7b72-832c-5148ab7bcd41", None).as_deref(),
-            Some("muse resume 01a14ec1-9cca-7b72-832c-5148ab7bcd41")
-        );
-        assert_eq!(resume_command("opencode", "abc", None), None);
-    }
-
-    #[test]
-    fn a_muse_resume_starts_the_cli_with_its_flags() {
-        let launch = AgentLaunch { args: strings(&["--model", "muse-wonder-1.0"]), env: vec![] };
-        assert_eq!(
-            resume_command("muse", "s1", Some(&launch)).as_deref(),
-            Some("muse resume s1 --model muse-wonder-1.0")
-        );
-    }
-
-    #[test]
-    fn a_resume_starts_the_cli_with_its_flags_and_account() {
-        let launch = |args: &[&str], env: &[(&str, &str)]| AgentLaunch {
-            args: strings(args),
-            env: env.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(),
-        };
-        let claude = launch(
-            &["--dangerously-skip-permissions", "--model", "claude-sonnet-5-5"],
-            &[("CLAUDE_CONFIG_DIR", "/Users/a/Claude Work")],
-        );
-        assert_eq!(
-            resume_command("claude", "abc-123", Some(&claude)).as_deref(),
-            Some(
-                "CLAUDE_CONFIG_DIR='/Users/a/Claude Work' claude --resume abc-123 \
-                 --dangerously-skip-permissions --model claude-sonnet-5-5"
-            )
-        );
-        let codex = launch(&["-m", "gpt-5.5"], &[("CODEX_HOME", "/Users/a/.codex-2")]);
-        assert_eq!(
-            resume_command("codex", "s1", Some(&codex)).as_deref(),
-            Some("CODEX_HOME=/Users/a/.codex-2 codex resume s1 -m gpt-5.5")
-        );
-    }
-
-    /// #22292: a respawn never starts an agent with its approvals off by itself.
-    #[test]
-    fn flags_that_turn_approvals_off_are_known() {
-        for flags in [
-            &["--dangerously-skip-permissions"][..],
-            &["--model", "opus", "--permission-mode", "bypassPermissions"],
-            &["--permission-mode=bypassPermissions"],
-            &["--settings", "yolo.json"],
-            &["--agent=reviewer"],
-        ] {
-            assert!(turns_approvals_off("claude", &strings(flags)), "{flags:?}");
-        }
-        for flags in [&["--model", "opus"][..], &["--permission-mode", "acceptEdits"], &[]] {
-            assert!(!turns_approvals_off("claude", &strings(flags)), "{flags:?}");
-        }
-        for flags in [
-            &["--yolo"][..],
-            &["--dangerously-bypass-approvals-and-sandbox"],
-            &["-s", "danger-full-access"],
-            &["--sandbox=danger-full-access"],
-            &["-a", "never"],
-            &["-p", "work"],
-            &["-pwork"],
-            &["-sdanger-full-access"],
-            &["-anever"],
-            &["--profile=work"],
-        ] {
-            assert!(turns_approvals_off("codex", &strings(flags)), "{flags:?}");
-        }
-        for flags in
-            [&["-m", "gpt-5.5"][..], &["--full-auto"], &["-a", "on-request"], &["-aon-request"]]
-        {
-            assert!(!turns_approvals_off("codex", &strings(flags)), "{flags:?}");
-        }
-        for flags in [
-            &["--yolo"][..],
-            &["--disable-approval"],
-            &["--disable-sandbox"],
-            &["--approval-mode", "never"],
-            &["--approval-mode=never"],
-            &["--permission-profile", "open"],
-            &["--preset", "empty"],
-            &["-c", "approval.mode=\"never\""],
-        ] {
-            assert!(turns_approvals_off("muse", &strings(flags)), "{flags:?}");
-        }
-        for flags in [&["--model", "muse-wonder-1.0"][..], &["--approval-mode", "on-request"], &[]]
-        {
-            assert!(!turns_approvals_off("muse", &strings(flags)), "{flags:?}");
-        }
-    }
-
-    /// A 60-column screen that received `bytes`.
-    fn screen(bytes: &[u8]) -> ghostty_vt::Terminal {
-        let mut term = ghostty_vt::Terminal::new(60, 5, 1_000, Default::default()).unwrap();
-        term.vt_write(bytes);
-        term
-    }
-
-    const PROMPT: &[u8] = b"restored\r\n\x1b]133;A\x07user@host:~$ \x1b]133;B\x07";
-
-    #[test]
-    fn a_resume_runs_only_at_an_empty_marked_prompt_of_the_shell_itself() {
-        let prefill =
-            Prefill { kind: Prefilled::Harness, text: "claude --resume a".into(), run: true };
-        // The shell's own prompt, marked by shell integration, nothing typed on it.
-        assert_eq!(
-            prefill.input(&mut screen(PROMPT), true).as_deref(),
-            Some("claude --resume a\r")
-        );
-        // Else nothing is written; the marker line shows the command.
-        // A program the shell's startup files started holds the terminal (tmux, ssh, a question).
-        assert_eq!(prefill.input(&mut screen(PROMPT), false), None);
-        // No mark: a startup question, or a shell without integration.
-        let question: &[u8] = b"Update oh-my-zsh now? [Y/n] ";
-        assert_eq!(prefill.input(&mut screen(question), true), None);
-        // The person typed on the new prompt before it was written: never touch their line.
-        let typed = [PROMPT, b"git sta".as_slice()].concat();
-        assert_eq!(prefill.input(&mut screen(&typed), true), None);
-        // The prompt went back to output (a command runs).
-        let running = [PROMPT, b"make\r\n\x1b]133;C\x07building".as_slice()].concat();
-        assert_eq!(prefill.input(&mut screen(&running), true), None);
-    }
-
-    #[test]
-    fn what_does_not_run_by_itself_is_typed_without_return() {
-        let bypass = Prefill {
-            kind: Prefilled::Harness,
-            text: "claude --resume a --dangerously-skip-permissions".into(),
-            run: false,
-        };
-        assert_eq!(
-            bypass.input(&mut screen(PROMPT), true).as_deref(),
-            Some("claude --resume a --dangerously-skip-permissions")
-        );
-        let resume = Prefill { kind: Prefilled::Resume, text: "npm run dev".into(), run: false };
-        assert_eq!(
-            resume.input(&mut screen(PROMPT), true).as_deref(),
-            Some("npm run dev"),
-            "a person's resume command waits for Return"
-        );
-        let typed = [PROMPT, b"git sta".as_slice()].concat();
-        assert_eq!(resume.input(&mut screen(&typed), true), None);
-    }
-
-    #[test]
-    fn a_freed_shells_last_command_is_typed_without_return() {
-        let last = last_command_prefill("  cargo test -p core  ").expect("one line is typed");
-        assert_eq!(last.kind, Prefilled::LastCommand);
-        assert_eq!(last.input(&mut screen(PROMPT), true).as_deref(), Some("cargo test -p core"));
-        assert_eq!(last.input(&mut screen(PROMPT), false), None, "not over a foreground job");
-        let typed = [PROMPT, b"git sta".as_slice()].concat();
-        assert_eq!(last.input(&mut screen(&typed), true), None);
-        assert_eq!(last_command_prefill("cat <<EOF\nhi\nEOF"), None, "never a multi-line one");
-        assert_eq!(last_command_prefill("   "), None);
-    }
-
-    #[test]
-    fn only_posix_shells_run_the_resume() {
-        for shell in ["/bin/zsh", "/opt/homebrew/bin/bash", "-zsh", "sh", "/bin/dash", "ksh"] {
-            assert!(posix_shell(shell), "{shell}");
-        }
-        for shell in
-            ["/opt/homebrew/bin/fish", "/bin/tcsh", "/usr/local/bin/nu", "csh", "elvish", ""]
-        {
-            assert!(!posix_shell(shell), "{shell}");
-        }
-    }
-
-    #[test]
-    fn argv_is_quoted_for_one_shell_line() {
-        let argv = ["git", "commit", "-m", "it's done", ""].map(String::from);
-        assert_eq!(shell_quoted(&argv).as_deref(), Some("git commit -m 'it'\\''s done' ''"));
-        assert_eq!(shell_quoted(&["echo".into(), "a\nb".into()]), None);
-        assert_eq!(shell_quoted(&[]), None);
-    }
-}
+#[path = "prefill_tests.rs"]
+mod tests;

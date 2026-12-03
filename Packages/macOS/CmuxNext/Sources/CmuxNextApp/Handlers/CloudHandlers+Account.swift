@@ -16,48 +16,48 @@ extension CloudHandlers {
     static func bindCreation(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
         let cloud = context.services.cloud
         bindMachineCreation(into: registry, context: context, reason: reason)
-        bind("newCloudWorkspace", registry, reason: { reason() ?? (cloud.isSignedIn ? nil : CloudStrings.signInFirst) }) { invocation in
+        bind("newCloudWorkspace", registry, context, reason: { reason() ?? (cloud.isSignedIn ? nil : CloudStrings.signInFirst) }) { invocation in
             let target = try workspaceMachine(invocation, context)
-            if let target { try requireAttachableState(target) }
-            let window = invocation.allowsViewChange ? context.services.windows.active?.state : nil
-            let route = CloudHandlerRules().ask("cloud_handler_new_workspace", [
-                "hasTarget": target != nil, "connected": target?.daemon.connection != nil,
-                "byUser": origin(of: invocation) == .user, "hasWindow": window != nil,
-            ])?["route"] as? String
-            guard let session = target, route == "workspace" else {
-                // A person's New Cloud Workspace opens a chat that runs in Cloud (New Cloud Chat), no setup dialog.
-                if route == "setup" {
-                    _ = context.registry.perform("palette.newCloudChat", invocation: invocation)
-                    return
-                }
-                // A new machine, or one still on its way: show its progress
-                // now. An ended app link connects again on this gesture, and
-                // a paused machine resumes (idle auto-pause).
-                target?.attach(origin: connectOrigin(for: invocation))
-                let creation = creationFlow(context, startedByPerson: invocation.origin == .user, capCard: invocation.isPersonsOwnRun, askedBy: invocation.callerAgentSession,
-                                            reveals: invocation.allowsViewChange).start(in: window, existing: target)
-                guard let target else {
-                    // A CLI or agent hears the new machine's id and target once the server has it
-                    // (workspace_id too when it is already open), else pending: true; a refusal
-                    // (a plan the create needs) reaches it as a failure, never a card.
-                    reportCreatedMachine(creation, context)
-                    return
-                }
-                // A CLI or agent hears that the workspace comes later: its machine is connecting.
-                result("new cloud workspace", context) {
-                    machineFields(target.machineID).merging(["pending": .bool(true), "status": .string("connecting")]) { field, _ in field }
-                }
-                return
-            }
+            // A machine pausing or resuming is waited out, never "This machine is pausing" (ask-259986a6c4, Leo 2026-11-25:
+            // "whoa what happened here"); `CMUX_CLOUD_SETTLE=0` refuses at once, as before.
+            guard let changing = target, CloudStrings.machineChanging(changing.machine.shownStatus) != nil else { return try newCloudWorkspace(invocation, target: target, context) }
             result("new cloud workspace", context) {
-                // Made in the window it was asked from, like a local New Workspace; a CLI or agent
-                // run without focus leaves every window's view as it is.
-                // Placed as any new workspace (`workspaces.newPlacement`), in no group of its machine's (Leo 2026-11-06).
-                let id = await context.services.windows.createWorkspace(on: session.daemon, into: window?.id)
-                guard let id else { throw ActionFailure(message: CloudStrings.notConnected) }
-                if invocation.allowsViewChange { show(id, context) }
-                return machineFields(session.machineID, ["workspace_id": .string(id)])
+                try await requireAttachableState(changing, waitingOutResume: CloudStartSession.connectWait); try newCloudWorkspace(invocation, target: changing, context)
+                return machineFields(changing.machineID).merging(["pending": .bool(true)]) { field, _ in field }
             }
+        }
+    }
+
+    /// New Cloud Workspace on `target` (nil: a new machine), its machine past any pause or resume in flight.
+    static func newCloudWorkspace(_ invocation: ActionInvocation, target: CloudMachineSession?, _ context: AppActionContext) throws {
+        let window = invocation.allowsViewChange ? context.services.windows.active?.state : nil
+        let route = CloudHandlerRules().ask("cloud_handler_new_workspace", [
+            "hasTarget": target != nil, "connected": target?.daemon.connection != nil,
+            "byUser": origin(of: invocation) == .user, "hasWindow": window != nil,
+        ])?["route"] as? String
+        guard let session = target, route == "workspace" else {
+            // A person's New Cloud Workspace opens a chat that runs in Cloud (New Cloud Chat), no setup dialog.
+            if route == "setup" { _ = context.registry.perform("palette.newCloudChat", invocation: invocation); return }
+            // A new machine, or one still on its way: show its progress now. An ended app link connects
+            // again on this gesture, and a paused machine resumes (idle auto-pause).
+            target?.attach(origin: connectOrigin(for: invocation))
+            let creation = creationFlow(context, startedByPerson: invocation.origin == .user, capCard: invocation.isPersonsOwnRun, askedBy: invocation.callerAgentSession,
+                                        reveals: invocation.allowsViewChange).start(in: window, existing: target)
+            guard let target else {
+                // A CLI or agent hears the new machine's id and target once the server has it (workspace_id too when it
+                // is already open), else pending: true; a refusal (a plan the create needs) reaches it as a failure, never a card.
+                return reportCreatedMachine(creation, context)
+            }
+            // A CLI or agent hears that the workspace comes later: its machine is connecting.
+            return result("new cloud workspace", context) { machineFields(target.machineID).merging(["pending": .bool(true), "status": .string("connecting")]) { field, _ in field } }
+        }
+        result("new cloud workspace", context) {
+            // Made in the window it was asked from, like a local New Workspace; a CLI or agent run without focus leaves
+            // every window's view as it is. Placed as any new workspace (`workspaces.newPlacement`), in no group of its machine's (Leo 2026-11-06).
+            let id = await context.services.windows.createWorkspace(on: session.daemon, into: window?.id)
+            guard let id else { throw ActionFailure(message: CloudStrings.notConnected) }
+            if invocation.allowsViewChange { show(id, context) }
+            return machineFields(session.machineID, ["workspace_id": .string(id)])
         }
     }
 
@@ -86,7 +86,7 @@ extension CloudHandlers {
     static func newMachineRequest(_ invocation: ActionInvocation) throws -> CloudMachineRequest {
         let checked = try CloudHandlerRules().arg("newMachine", invocation, extra: ["home": NSHomeDirectory()]) as? [String: Any] ?? [:]
         var request = CloudMachineRequest(name: checked["name"] as? String, size: checked["size"] as? String, memoryMb: checked["memoryMb"] as? Int,
-                                          persistent: checked["persistent"] as? Bool ?? false, bootstrapPath: checked["bootstrapPath"] as? String,
+                                          cpu: checked["cpu"] as? Int, persistent: checked["persistent"] as? Bool ?? false, bootstrapPath: checked["bootstrapPath"] as? String,
                                           bootstrapKind: checked["bootstrapKind"] as? String == "lane" ? .lane : .plain)
         request.machineConfigPath = checked["machineConfigPath"] as? String
         // A bare `--environment` (no value) arrives as `true`: refused, never a machine without it.
@@ -104,7 +104,7 @@ extension CloudHandlers {
 
     /// The request's facts for the rules (``CloudHandlerRules``).
     static func requestFacts(_ request: CloudMachineRequest) -> [String: Any] {
-        ["name": request.name as Any, "size": request.size as Any, "memoryMb": request.memoryMb as Any, "persistent": request.persistent,
+        ["name": request.name as Any, "size": request.size as Any, "memoryMb": request.memoryMb as Any, "cpu": request.cpu as Any, "persistent": request.persistent,
          "bootstrapPath": request.bootstrapPath as Any, "bootstrapKind": request.bootstrapKind == .lane ? "lane" : "plain",
          "machineConfigPath": request.machineConfigPath as Any,
          "repo": request.repo.map { ["owner": $0.owner, "name": $0.name, "ref": $0.ref as Any, "host": $0.host,
@@ -129,6 +129,8 @@ extension CloudHandlers {
     /// machine; its bootstrap status file says how far it got).
     static func createRequested(_ request: CloudMachineRequest, flow: CloudCreationFlow, window: WindowState?, _ context: AppActionContext) {
         let cloud = context.services.cloud, creations = cloud.creations, work = context.services.work
+        // When the caller asked: a machine the server made well before it is a reused one, and says so.
+        let askedAt = Date().timeIntervalSince1970
         result("new Cloud machine", context, pendingAfter: createdMachineWait, pending: newMachineFields(request, nil).merging(["status": .string("creating")]) { _, new in new }) {
             var request = request
             do { request.script = try await request.loadScript(work: work) } catch let unreadable as CloudMachineRequest.ScriptUnreadable {
@@ -142,7 +144,7 @@ extension CloudHandlers {
             let creation = flow.start(in: window, existing: nil, request: request)
             if case .failed(let reason)? = await settledCreation(creation, in: creations) { throw ActionFailure(message: "new Cloud machine: \(reason)") }
             guard let session = creation.session else { throw ActionFailure(message: CloudStrings.createDeclined) }
-            var made: [String: Any] = ["machine": machineFacts(session), "workspaceId": creation.workspaceID as Any]
+            var made: [String: Any] = ["machine": machineFacts(session), "workspaceId": creation.workspaceID as Any, "askedAt": askedAt]
             if let script = request.script, let outcome = creation.bootstrap {
                 made["scriptKind"] = script.kind.rawValue
                 made["bootstrap"] = outcomeFacts(status: outcome.status, reason: outcome.reason, statusFile: CloudMachineBootstrap.statusPath, log: CloudMachineBootstrap.logPath)
@@ -234,17 +236,17 @@ extension CloudHandlers {
 
     static func bindAccount(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
         let cloud = context.services.cloud
-        bind("palette.auth.signIn", registry, reason: reason) { _ in
+        bind("palette.auth.signIn", registry, context, reason: reason) { _ in
             guard !cloud.isSignedIn else { throw ActionFailure(message: CloudStrings.alreadySignedIn) }
             run("sign in", context) { _ = await cloud.auth.signIn() }
         }
-        bind("palette.auth.signOut", registry, reason: { cloud.isSignedIn ? nil : CloudStrings.signInFirst }) { _ in
+        bind("palette.auth.signOut", registry, context, reason: { cloud.isSignedIn ? nil : CloudStrings.signInFirst }) { _ in
             run("sign out", context) { await cloud.signOut() }
         }
         // Switch Active Team lists the teams as a Cmd-Shift-P step, the current one marked (its `team`
         // argument); the shortcut opens that step too. The switch goes through ActiveTeam, like
         // every other surface (Settings > Accounts has its own team menu).
-        bind("openTeamPicker", registry, reason: { cloud.isSignedIn ? nil : CloudStrings.signInFirst }) { invocation in
+        bind("openTeamPicker", registry, context, reason: { cloud.isSignedIn ? nil : CloudStrings.signInFirst }) { invocation in
             let active = cloud.auth.activeTeam
             let facts: [String: Any] = ["teams": active.teams.map { ["id": $0.id, "name": $0.displayName] }, "active": active.id as Any,
                                         "team": invocation["team"]?.stringValue as Any]
@@ -260,7 +262,7 @@ extension CloudHandlers {
         registry.choiceState = { action, target in
             action == "openTeamPicker" ? cloud.auth.teamID : otherState?(action, target)
         }
-        bind("cloudDiagnostics", registry, reason: { nil }) { invocation in
+        bind("cloudDiagnostics", registry, context, reason: { nil }) { invocation in
             // A person sees one readable line with the report behind Copy
             // details; a CLI or MCP caller gets both as the run's result and
             // nothing shows in the window.
@@ -389,7 +391,7 @@ extension CloudHandlers {
                 }
             }
             try checkScope(session)
-            try await WorkspaceCreation.create(key, name: folder.map { URL(fileURLWithPath: $0.root).lastPathComponent }, on: connection, repair: session.emptyWorkspaces) { _ = try await WorkspaceCreation.firstTerminal(in: $0, cwd: cwd, on: connection) }
+            try await WorkspaceCreation.create(key, name: folder.map { ($0.root as NSString).lastPathComponent }, on: connection, repair: session.emptyWorkspaces) { _ = try await WorkspaceCreation.firstTerminal(in: $0, cwd: cwd, on: connection) }
             return key.rawValue
         }
         return .started

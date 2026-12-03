@@ -3,6 +3,8 @@
 //! or `{"ok":false,"error":...,"error_code":...}` with exit 1; bad usage exits 64. The app runs
 //! the process (its stdin carries any credential, never argv) and hands the output here.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -78,6 +80,13 @@ pub struct Answer {
     /// `link start-chat plan`'s `seed_refused` for a machine too small for the folder (`machine.too_small`): the
     /// machine's name, for "more than <machine> has room for".
     pub machine_title: Option<String>,
+    /// `link seed push`: how the folder reached the machine (copied, not cloned) and what stayed on
+    /// this Mac, for the done toast; none when it cloned and left nothing ([`super::landed::read`]).
+    pub landed: Option<super::landed::Landed>,
+    /// Where the run's time went, flat, in whole ms ([`phases`]): `link agent move`'s `phases` and
+    /// its `frozen_sync_phases` spans, `link seed pull`'s and `link seed push`'s `sync_phases` spans.
+    /// The app hands them to the place reducer for the step the run was (`Event::Phases`).
+    pub phases: BTreeMap<String, u64>,
 }
 
 impl Answer {
@@ -178,8 +187,37 @@ pub fn parse(output: &Output) -> (Answer, Option<Map<String, Value>>) {
         left_on_mac: left_on_mac(&object),
         size_locked: object.get("size_locked").filter(|size| size.is_object()).cloned(),
         machine_title: string(&object, "machine_title"),
+        landed: super::landed::read(&object),
+        phases: phases(&object),
     };
     (answer, Some(object))
+}
+
+/// An answer line's time split, flat: its `phases` (`{name: ms}`, `link agent move`'s steps) and the
+/// spans (`{"spans": {name: {"ms": N, "n": N}}}`, cmux-tui `link/spans.rs`) of its `frozen_sync_phases`
+/// and `sync_phases`, each span by its own name (`pull.read_here`, `git cat-file`, `rpc fs.read`). The
+/// probe reads them off the place view to say which part of a slow step was slow (2026-11-27: Bring
+/// Back's `carry` read 2684-6071 ms on production with nothing below it). A name in two maps sums.
+pub fn phases(object: &Map<String, Value>) -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    let mut add = |name: &str, ms: Option<u64>| {
+        if let Some(ms) = ms {
+            *out.entry(name.to_owned()).or_insert(0) += ms;
+        }
+    };
+    if let Some(Value::Object(steps)) = object.get("phases") {
+        for (name, ms) in steps {
+            add(name, ms.as_u64());
+        }
+    }
+    for key in ["frozen_sync_phases", "sync_phases"] {
+        if let Some(Value::Object(spans)) = object.get(key).and_then(|split| split.get("spans")) {
+            for (name, span) in spans {
+                add(name, span.get("ms").and_then(Value::as_u64));
+            }
+        }
+    }
+    out
 }
 
 /// A first-pass copy's `left_on_mac` count, at the line's top or in its `copy` summary; None when nothing was left.
@@ -289,12 +327,23 @@ pub struct StartChatPlan {
     pub target_pane: Option<String>,
     pub create_team: Option<String>,
     pub create_sent: bool,
+    /// The route the sent create took (`direct` or `relay`); none: not sent, or sent on the relay
+    /// before routes were kept.
+    pub create_route: Option<String>,
+    /// The ledger keeps a sent create's route (`create-sent --route`): only then may the App send
+    /// a person's own create direct, since a retry must take the first send's route.
+    pub keeps_create_route: bool,
     pub environment_id: Option<String>,
+    pub ensured_environment: Option<String>,
     pub setup: Option<Setup>,
     /// `machine` was made for this send by this plan (the platform's workspace machine it created
     /// now): a start that can't go on after it deletes it, as it deletes one the app made for it.
     /// A machine it found, or a reserved warm one it bound, is never this send's to delete.
     pub made_for_send: bool,
+    /// The automatic pick reused `machine` (not one the person chose, nor one made for this
+    /// send): one that never connects (paused, stuck starting) is planned again without it, as
+    /// `unreachable`, so the send takes a new machine or another of the person's.
+    pub falls_back: bool,
 }
 
 /// The plan an answer names. An ok answer without its keys is no answer: a create or open
@@ -314,7 +363,13 @@ pub fn start_chat_plan(
         target_pane: string(object, "target_pane"),
         create_team: string(object, "create_team"),
         create_sent: boolean(object, "create_sent").unwrap_or(false),
+        create_route: string(object, "create_route"),
+        keeps_create_route: boolean(object, "create_routes").unwrap_or(false),
         environment_id: info.environment_id,
+        ensured_environment: object
+            .get("ensured")
+            .and_then(Value::as_object)
+            .and_then(|ensured| string(ensured, "selected_environment")),
         setup: info.setup,
         made_for_send: string(object, "machine").is_some()
             && object
@@ -322,6 +377,8 @@ pub fn start_chat_plan(
                 .and_then(Value::as_object)
                 .and_then(|ensured| boolean(ensured, "created"))
                 == Some(true),
+        falls_back: string(object, "machine").is_some()
+            && boolean(object, "falls_back").unwrap_or(false),
     };
     if answer.ok && (plan.create_key.is_empty() || plan.tab_key.is_empty()) {
         return (
@@ -433,6 +490,13 @@ pub enum Call {
         vm_kind: Option<String>,
         #[serde(default)]
         to_pid: Option<i32>,
+        /// False: no `--interrupt` ([`agent_move_flags_at_boundary`]), the hybrid start's move. An
+        /// answer without it (every Move to Cloud) interrupts, as before.
+        #[serde(default = "interrupts")]
+        interrupt: bool,
+        /// The owner's agent login comes on stdin ([`super::login`]): `--login-stdin`.
+        #[serde(default)]
+        login: bool,
     },
     /// `link machine update`: `--to-bundled`, and with `--if-older` only onto an older build.
     MachineUpdate {
@@ -444,6 +508,19 @@ pub enum Call {
     },
     /// `link machine pin`: the Linux build this client pins.
     MachinePin,
+    /// `inference gateway status --json [--team TEAM]`: a team's inference gateway and the agents it serves now
+    /// (`serves`), which the Cloud start gate counts when nothing of the person's own serves the chat (hq#15762).
+    /// `team`: the backend team the start's machines are made in (the install's own). A team's gateway serves only
+    /// that team's machines, so the gate reads that one, never the active team's (`--team` absent).
+    InferenceGatewayStatus {
+        #[serde(default)]
+        team: Option<String>,
+        /// The caller hands its held install token on stdin (`--token-stdin`), so the read mints none: the nested
+        /// `cmux auth token --team` mint could take up to 25 s inside this read's 10 s bound, and the gate then
+        /// refused a start the gateway served (hq#19758).
+        #[serde(default)]
+        held: bool,
+    },
     /// `link start-chat reserve|release --request JSON`.
     StartChatReservation {
         release: bool,
@@ -452,6 +529,14 @@ pub enum Call {
     /// `link start-chat warm-spare --request JSON`: the person's paused spare, warmed on intent.
     StartChatWarmSpare {
         request: String,
+    },
+    /// `link start-chat ensure --workspace K --key K --environment ENV [--platform URL]` (the access token on stdin): a new
+    /// machine in a cloud environment (`/v1/cloud-environments`) from the platform's workspace ensure, keyed by `key`.
+    StartChatEnsure {
+        key: String,
+        environment: String,
+        #[serde(default)]
+        platform: Option<String>,
     },
     /// `link start-chat plan --request JSON`.
     StartChatPlan {
@@ -464,18 +549,25 @@ pub enum Call {
         machine: String,
         #[serde(default)]
         workspace: Option<String>,
+        #[serde(default)]
+        provider: Option<String>,
     },
     StartChatCreateBegin {
         key: String,
         account: String,
         name: String,
         create_key: String,
+        #[serde(default)]
+        provider: Option<String>,
     },
     StartChatCreateSent {
         key: String,
         account: String,
         team: String,
         create_key: String,
+        /// `direct` or `relay`; named only for a ledger that keeps routes (the plan's `keepsCreateRoute`).
+        #[serde(default)]
+        route: Option<String>,
     },
     StartChatCreateRefused {
         key: String,
@@ -566,7 +658,12 @@ fn words(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|part| (*part).to_owned()).collect()
 }
 
-/// `link agent move`'s flags after `--cwd`: one `--sync` group per copy, run in order.
+fn interrupts() -> bool {
+    true
+}
+
+/// `link agent move`'s flags after `--cwd`: one `--sync` group per copy, run in order. A running
+/// turn stops for the move (`--interrupt`) and goes on where the chat lands.
 pub fn agent_move_flags(
     syncs: &[&FrozenSync],
     ask_first: bool,
@@ -574,6 +671,21 @@ pub fn agent_move_flags(
     to_pid: Option<i32>,
 ) -> Vec<String> {
     let mut flags = words(&["--interrupt"]);
+    flags.extend(agent_move_flags_at_boundary(syncs, ask_first, vm_kind, to_pid));
+    flags
+}
+
+/// [`agent_move_flags`] without `--interrupt`: the hybrid start's move ([`crate::hybrid`]), which
+/// never stops a turn. Its caller begins it only at a boundary the hybrid machine chose; a turn
+/// that runs then refuses the move (the source's own rule), and the machine tries it again at the
+/// next boundary.
+pub fn agent_move_flags_at_boundary(
+    syncs: &[&FrozenSync],
+    ask_first: bool,
+    vm_kind: Option<&str>,
+    to_pid: Option<i32>,
+) -> Vec<String> {
+    let mut flags = Vec::new();
     for sync in syncs {
         if let Some(from) = &sync.from_socket {
             flags.extend(words(&["--sync", "relay", "--sync-from-socket", from]));
@@ -629,7 +741,19 @@ pub fn invocation(call: &Call) -> Invocation {
         Call::BringBackPull { socket, local, remote } => {
             plain(words(&["link", "seed", "pull", "--socket", socket, local, remote, "--or-copy"]))
         }
-        Call::AgentMove { from, surface, to, cwd, sync, then_sync, ask_first, vm_kind, to_pid } => {
+        Call::AgentMove {
+            from,
+            surface,
+            to,
+            cwd,
+            sync,
+            then_sync,
+            ask_first,
+            vm_kind,
+            to_pid,
+            interrupt,
+            login,
+        } => {
             let surface = surface.to_string();
             let mut args = words(&[
                 "link",
@@ -645,7 +769,11 @@ pub fn invocation(call: &Call) -> Invocation {
                 cwd,
             ]);
             let syncs: Vec<&FrozenSync> = sync.iter().chain(then_sync).collect();
-            args.extend(agent_move_flags(&syncs, *ask_first, vm_kind.as_deref(), *to_pid));
+            let flags = if *interrupt { agent_move_flags } else { agent_move_flags_at_boundary };
+            args.extend(flags(&syncs, *ask_first, vm_kind.as_deref(), *to_pid));
+            if *login {
+                args.push(super::login::FLAG.to_owned());
+            }
             plain(args)
         }
         Call::MachineUpdate { socket, to_bundled, if_older } => {
@@ -667,6 +795,17 @@ pub fn invocation(call: &Call) -> Invocation {
             timeout_seconds: Some(150),
             min_timeout_seconds: None,
         },
+        // One status read on a start's path, before any machine: short, so a slow API costs a start little.
+        Call::InferenceGatewayStatus { team, held } => {
+            let mut args = words(&["inference", "gateway", "status", "--json"]);
+            if let Some(team) = team {
+                args.extend(words(&["--team", team]));
+            }
+            if *held {
+                args.extend(words(&["--token-stdin"]));
+            }
+            Invocation { args, timeout_seconds: Some(10), min_timeout_seconds: None }
+        }
         Call::StartChatReservation { release, request } => Invocation {
             args: words(&[
                 "link",
@@ -684,10 +823,28 @@ pub fn invocation(call: &Call) -> Invocation {
             timeout_seconds: Some(95),
             min_timeout_seconds: None,
         },
+        Call::StartChatEnsure { key, environment, platform } => {
+            let mut args = words(&[
+                "link",
+                "start-chat",
+                "ensure",
+                "--workspace",
+                key,
+                "--key",
+                key,
+                "--environment",
+                environment,
+            ]);
+            if let Some(platform) = platform {
+                args.extend(words(&["--platform", platform]));
+            }
+            // The platform call's own limit is 120 s (a new machine's admission).
+            Invocation { args, timeout_seconds: Some(150), min_timeout_seconds: None }
+        }
         Call::StartChatPlan { request } => {
             plain(words(&["link", "start-chat", "plan", "--request", request]))
         }
-        Call::StartChatPin { key, account, machine, workspace } => {
+        Call::StartChatPin { key, account, machine, workspace, provider } => {
             let mut args = words(&[
                 "link",
                 "start-chat",
@@ -702,34 +859,49 @@ pub fn invocation(call: &Call) -> Invocation {
             if let Some(workspace) = workspace {
                 args.extend(words(&["--workspace", workspace]));
             }
+            if let Some(provider) = provider {
+                args.extend(words(&["--provider", provider]));
+            }
             ledger(args)
         }
-        Call::StartChatCreateBegin { key, account, name, create_key } => ledger(words(&[
-            "link",
-            "start-chat",
-            "create-begin",
-            "--key",
-            key,
-            "--account",
-            account,
-            "--name",
-            name,
-            "--create-key",
-            create_key,
-        ])),
-        Call::StartChatCreateSent { key, account, team, create_key } => ledger(words(&[
-            "link",
-            "start-chat",
-            "create-sent",
-            "--key",
-            key,
-            "--account",
-            account,
-            "--team",
-            team,
-            "--create-key",
-            create_key,
-        ])),
+        Call::StartChatCreateBegin { key, account, name, create_key, provider } => {
+            let mut args = words(&[
+                "link",
+                "start-chat",
+                "create-begin",
+                "--key",
+                key,
+                "--account",
+                account,
+                "--name",
+                name,
+                "--create-key",
+                create_key,
+            ]);
+            if let Some(provider) = provider {
+                args.extend(words(&["--provider", provider]));
+            }
+            ledger(args)
+        }
+        Call::StartChatCreateSent { key, account, team, create_key, route } => {
+            let mut args = words(&[
+                "link",
+                "start-chat",
+                "create-sent",
+                "--key",
+                key,
+                "--account",
+                account,
+                "--team",
+                team,
+                "--create-key",
+                create_key,
+            ]);
+            if let Some(route) = route {
+                args.extend(words(&["--route", route]));
+            }
+            ledger(args)
+        }
         Call::StartChatCreateRefused { key, account, create_key } => ledger(words(&[
             "link",
             "start-chat",

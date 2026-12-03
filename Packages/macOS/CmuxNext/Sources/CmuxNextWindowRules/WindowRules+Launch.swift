@@ -1,4 +1,5 @@
 public import CmuxNextDaemon
+import CmuxNextCompat
 import os
 
 /// The launch snapshot's standing once the live tree applied (cmux-window-rules `launch`, cmuxterm-hq#12660).
@@ -53,19 +54,6 @@ extension WindowRules {
                                                          live: named.filter(isLive).sorted()))
     }
 
-    /// Where the person last was, from the daemon's saved front window: Home is said, never read off a missing tab.
-    public nonisolated enum LastFront: Equatable, Sendable {
-        /// No saved window: a true first launch.
-        case nothing
-        /// The home workspace, or classic Home's top page.
-        case home
-        case workspace(String, pane: String?, tab: String?)
-    }
-
-    /// The saved tab in the live tree: listed and running, listed with its process ended (the daemon relaunches it),
-    /// or not listed.
-    public nonisolated enum TabStanding: String, Encodable, Sendable { case live, ended, gone }
-
     /// Where the launch's front window lands (cmux-window-rules `launch::landing`).
     public nonisolated enum LaunchLanding: Equatable, Sendable {
         /// `why`: `firstLaunch`, `lastWasHome` or `unknownWorkspace`.
@@ -97,16 +85,51 @@ extension WindowRules {
     /// another top page (Settings, History), which reopens on that page as saved, and when the FFI does not answer.
     @MainActor
     public func launchLanding(front record: WindowRecord, workspace: (String) -> WorkspaceModel?) -> LaunchLanding? {
-        if let page = record.page, page != "home" { return nil }
-        guard record.page == nil, let id = record.workspaceKey?.rawValue else {
-            return launchLanding(last: record.page == nil ? .nothing : .home, workspaceLive: false, tab: .gone)
+        struct Saved: Encodable { var dead, relaunch: Bool }
+        struct Live: Encodable { var home: Bool; var tab: Saved? }
+        struct Facts: Encodable { var page, workspace, pane, tab: String?; var live: Live? }
+        struct Landing: Decodable { var kind: String; var why: String?; var workspace: String?; var pane: String?; var tab: String? }
+        struct Reply: Decodable { var landing: Landing? }
+        let id = record.workspaceKey?.rawValue, pane = id.flatMap { record.focusedPanes[$0] } ?? record.focusedPane
+        let tab = pane.flatMap { record.selectedTabs[$0] }
+        let live = id.flatMap(workspace).map { live in
+            let saved = live.screens.lazy.flatMap(\.panes).first { $0.id == pane }?.tabs.first { $0.id == tab }
+            return Live(home: live.isAnyHome, tab: saved.map { Saved(dead: $0.dead, relaunch: $0.relaunch != nil) })
         }
-        let live = workspace(id)
-        if live?.isAnyHome == true { return launchLanding(last: .home, workspaceLive: true, tab: .gone) }
-        let pane = record.focusedPanes[id] ?? record.focusedPane, tab = pane.flatMap { record.selectedTabs[$0] }
-        let saved = live?.screens.lazy.flatMap(\.panes).first { $0.id == pane }?.tabs.first { $0.id == tab }
-        let standing: TabStanding = saved.map { $0.dead || $0.relaunch != nil ? .ended : .live } ?? .gone
-        return launchLanding(last: .workspace(id, pane: pane, tab: tab), workspaceLive: live != nil, tab: standing)
+        let facts = Facts(page: record.page, workspace: id, pane: pane, tab: tab, live: live)
+        guard let landing = call("window_launch_front_landing", facts, as: Reply.self)?.landing else { return nil }
+        if landing.kind == "workspace", let workspace = landing.workspace {
+            return .workspace(workspace, pane: landing.pane, tab: landing.tab)
+        }
+        return landing.kind == "home" ? .home(why: landing.why ?? "") : nil
+    }
+
+    /// Lands Home for a relaunch whose saved workspace the daemon lacks, once Home's workspace is listed: no timer,
+    /// each change of what `facts` reads asks the rule again. `land` gets the saved front window (never the active
+    /// one). Ends when it landed, or when the window closed or the person moved on (the rule's `stop`), or at once
+    /// when the FFI does not answer (one pinned before `window_launch_pending_home`).
+    @MainActor
+    public func landHomeWhenReady(_ facts: @escaping @MainActor @Sendable () -> PendingHome, land: @escaping @MainActor (String) -> Void) {
+        struct Reply: Decodable { var step: String; var window: String? }
+        Task { @MainActor in
+            for await read in ObservationStream(facts) {
+                guard let reply = call("window_launch_pending_home", read, as: Reply.self), reply.step != "stop" else { return }
+                if reply.step == "land", let window = reply.window { return land(window) }
+            }
+        }
+    }
+
+    /// What a launch opens fresh (Leo 2026-11-18: "fresh startup opening home is obv fine but if it's not first time
+    /// and the user was on a workspace and a tab, obv just take them there"): Home or a New Tab workspace for an empty
+    /// tree, a New Tab workspace when no saved window is open, and nothing while Home is not ensured yet. When the FFI
+    /// does not answer (one pinned before `window_launch_fresh_landing`), the launch's path before the rule: it waited
+    /// only for an `ensure_home` in flight (`ensureInFlight`), not for one this launch had not asked yet.
+    public func freshLanding(_ facts: FreshFacts, ensureInFlight: Bool) -> FreshLanding {
+        struct Reply: Decodable { var kind: FreshLanding }
+        if let reply = call("window_launch_fresh_landing", facts, as: Reply.self) { return reply.kind }
+        if ensureInFlight { return .waitForHome }
+        if !facts.emptyTree { return facts.noSavedWindowOpen ? .newTab : .saved }
+        return facts.classicHome || !(facts.homeEnsured || facts.homeListed) ? .newTab : .home
     }
 
     private static let launchLog = Logger(subsystem: "com.cmuxterm.app.next", category: "window-rules")

@@ -39,23 +39,22 @@ async function until(done: () => boolean): Promise<void> {
 
 test("hovering a section link reads that section's host data before any click", async () => {
   page = await renderPage({ path: "/settings/general" });
-  expect(actionReads(page, "advanced")).toBe(0);
-  await hover(link(page, "advanced"));
-  await until(() => actionReads(page!, "advanced") === 1);
+  expect(actionReads(page, "keyboard")).toBe(0);
+  await hover(link(page, "keyboard"));
+  await until(() => actionReads(page!, "keyboard") === 1);
   // A preload changes nothing on screen.
   expect(shown(page)).toBe("general");
 });
 
-test("a click on a hovered section draws its buttons with no second read", async () => {
+test("a click on a hovered section draws its data with no second read", async () => {
   page = await renderPage({ path: "/settings/general" });
-  await hover(link(page, "advanced"));
-  await until(() => actionReads(page!, "advanced") === 1);
-  await click(link(page, "advanced"));
-  expect(shown(page)).toBe("advanced");
-  expect(
-    page.container.querySelector('[data-section-actions="advanced"] [data-action="reloadConfiguration"]'),
-  ).not.toBeNull();
-  expect(actionReads(page, "advanced")).toBe(1);
+  expect(ops(page.provider, "cmux.settings.keys.list").length).toBe(0);
+  await hover(link(page, "developer"));
+  await until(() => ops(page!.provider, "cmux.settings.keys.list").length === 1);
+  await click(link(page, "developer"));
+  expect(shown(page)).toBe("developer");
+  expect(page.container.querySelector('[data-card="keys"]')).not.toBeNull();
+  expect(ops(page.provider, "cmux.settings.keys.list").length).toBe(1);
 });
 
 test("a section opened by its route draws its buttons from the route's loader", async () => {
@@ -70,7 +69,16 @@ test("a section opened by its route draws its buttons from the route's loader", 
 test("the search text is the route's search", async () => {
   page = await renderPage({ path: "/settings/general" });
   const field = page.container.querySelector<HTMLInputElement>("input[data-settings-search]")!;
+  const routes: string[] = [];
+  const stop = page.history.subscribe(() => routes.push(page!.history.location.href));
+  await changeValue(field, "fon");
   await changeValue(field, "font");
+  // A keystroke changes no route (a route change draws the page again, with every key); the route
+  // takes the text once the field rests.
+  expect(routes).toEqual([]);
+  // React reads onBlur from focusout.
+  await act(async () => field.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true })));
+  stop();
   expect(new URLSearchParams(page.history.location.search).get("q")).toBe("font");
   // Typing adds no history entries: Back leaves the search for the page before it.
   await click(link(page, "appearance"));
@@ -79,4 +87,34 @@ test("the search text is the route's search", async () => {
   await run(() => page!.history.back());
   expect(new URLSearchParams(page.history.location.search).get("q")).toBe("font");
   expect(field.value).toBe("font");
+});
+
+test("a section link keeps the search the field did not leave, for Back", async () => {
+  page = await renderPage({ path: "/settings/general" });
+  const field = page.container.querySelector<HTMLInputElement>("input[data-settings-search]")!;
+  await changeValue(field, "cursor");
+  await click(link(page, "appearance"));
+  expect(field.value).toBe("");
+  await run(() => page!.history.back());
+  expect(field.value).toBe("cursor");
+});
+
+test("a route change from elsewhere ends a search the field still holds", async () => {
+  page = await renderPage({ path: "/settings/general" });
+  const field = page.container.querySelector<HTMLInputElement>("input[data-settings-search]")!;
+  await changeValue(field, "font");
+  // The host (or a swipe back) opens a section while the field keeps its focus and its text.
+  await run(() => page!.history.push("/settings/appearance"));
+  expect(field.value).toBe("");
+  expect(page.container.querySelector('[data-category-page][data-shown] [data-section="appearance"]')).not.toBeNull();
+});
+
+test("a route to a row of the same section ends a search the field still holds", async () => {
+  page = await renderPage({ path: "/settings/general" });
+  const field = page.container.querySelector<HTMLInputElement>("input[data-settings-search]")!;
+  await changeValue(field, "font");
+  // The host opens a row of the section the search was typed on (`?focus=`), the text not written.
+  await run(() => page!.history.push("/settings/general?focus=window.titlebar"));
+  expect(field.value).toBe("");
+  expect(page.container.querySelector('[data-category-page][data-shown] [data-row-key="window.titlebar"]')).not.toBeNull();
 });

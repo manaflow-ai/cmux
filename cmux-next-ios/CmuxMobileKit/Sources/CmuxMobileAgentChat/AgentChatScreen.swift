@@ -29,7 +29,11 @@ struct ChatRestingStack: Codable, Equatable {
 @MainActor
 @Observable
 public final class AgentChatSurface {
-    public var text = ""
+    public var text = "" {
+        didSet { if text != oldValue { onTextChange?(text) } }
+    }
+    /// Told when the draft changes: a workspace tab keeps it on disk (`ComposerDraftStore`).
+    @ObservationIgnored public var onTextChange: (@MainActor (String) -> Void)?
     /// The transcript holds its rows as they are (the page is shown as a
     /// small card on the tab grid): streamed changes wait and apply in one
     /// reload when this goes back to false, or on `refreshHeldTranscript()`.
@@ -526,7 +530,7 @@ public struct AgentChatTranscript: View {
 
     public var body: some View {
         // The chat in the light or dark style of the Mac's theme while it follows the Mac.
-        transcript.cmuxMobileChatLookStyle(CmuxMobileMacTheme.shared.chatLook)
+        transcript.cmuxMobileChatLookStyle(CmuxMobileChatLook.current)
     }
 
     private var transcript: some View {
@@ -734,7 +738,8 @@ struct AgentChatJumpButton: View {
                         }
                         .contentShape(.circle)
                 }
-                .buttonStyle(.cmuxPressFill)
+                // The interactive glass disc is the press; a wash here drew a square around it.
+                .buttonStyle(.cmuxPressGlass)
                 .transition(.scale(scale: 0.85).combined(with: .opacity))
                 .accessibilityLabel("Jump to bottom")
             }
@@ -785,7 +790,7 @@ public struct AgentChatBottomStack: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 9)
                     }
-                    .buttonStyle(.cmuxPressFill)
+                    .buttonStyle(.cmuxPressFillCapsule)
                     .glassEffect(.regular, in: .capsule)
                     .transition(.opacity.combined(with: .offset(y: 8)))
                     .accessibilityHint("Dismiss")

@@ -10,7 +10,8 @@ import type { HarnessesState, ProviderAccount } from "./ops";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle } = await import("./testing");
+const { renderCard, settle } = await import("./testing");
+const { HarnessesCard } = await import("./components/HarnessesCard");
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="harnesses"]')!;
 
@@ -58,7 +59,7 @@ const accounts: ProviderAccount[] = [
 ];
 
 async function withAccounts(extra: Partial<HarnessesState> = {}) {
-  const page = await renderPage({ path: "/settings/agents" });
+  const page = await renderCard(<HarnessesCard />);
   await settle();
   await act(async () => page.provider.setHarnesses({ ...page.provider.harnesses, accounts, ...extra }));
   await settle();
@@ -249,7 +250,7 @@ function typeInto(input: HTMLInputElement, value: string) {
 }
 
 test("a daemon without accounts keeps today's card: no account lines, lists or Add account", async () => {
-  const page = await renderPage({ path: "/settings/agents" });
+  const page = await renderCard(<HarnessesCard />);
   await settle();
   expect(page.provider.harnesses.accounts).toBeUndefined();
   expect(card(page.container).querySelector("[data-harness-account-auth]")).toBeNull();
@@ -281,3 +282,14 @@ function page0(): HarnessesState["harnesses"] {
     { id: "codex", name: null, kind: "acp", source: "path", problem: null },
   ];
 }
+
+// Feature map `usage-per-account` (Leo, 2026-11-23): "a hover line names the last miss cause".
+test("an account's usage hover names its last prompt cache miss and its cause, and a cause it does not know reads as unknown", async () => {
+  const { cacheMissLine } = await import("./components/ProviderAccounts");
+  const at = Date.UTC(2026, 10, 23, 14, 5);
+  expect(cacheMissLine({ cause: "expired", at }, "en-US")).toMatch(/^Last prompt cache miss .*: the cache expired$/);
+  expect(cacheMissLine({ cause: "model", at }, "en-US")).toEndWith(": the model changed");
+  expect(cacheMissLine({ cause: "something-new", at }, "en-US")).toEndWith(": cause unknown");
+  expect(cacheMissLine({ cause: "expired", at: 0 })).toBeUndefined();
+  expect(cacheMissLine(undefined)).toBeUndefined();
+});

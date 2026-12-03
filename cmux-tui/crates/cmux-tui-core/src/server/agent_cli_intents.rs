@@ -7,6 +7,7 @@ use std::sync::Arc;
 use super::{MessageWriter, Response, apps, origin_gate, responses::send_response};
 use crate::mux::Mux;
 use crate::resource::{MachinePublicId, SessionPublicId};
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::workspace_registry::agent_cli_intents::AgentCLIIntent;
 
 pub(super) const CAPABILITY: &str = "agent-cli-intents-v1";
@@ -54,7 +55,7 @@ pub(super) fn try_handle(
         return None;
     }
     let id = fields.remove("id");
-    if !mux.control_clients.is_unix(client)
+    if !mux.control_clients().is_unix(client)
         || mux.is_remote_client(client)
         || !origin_gate::is_user(mux, client)
         || !apps::user_origin_allowed(mux, client)

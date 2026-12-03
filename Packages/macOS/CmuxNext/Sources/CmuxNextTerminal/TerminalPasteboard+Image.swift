@@ -1,4 +1,6 @@
 import AppKit
+import CmuxNextCompat
+import ImageIO
 import UniformTypeIdentifiers
 
 /// A clipboard image pasted into a terminal, as in the shipping cmux: when the
@@ -7,7 +9,7 @@ import UniformTypeIdentifiers
 /// or a shell receives the picture as a file. Images of any size are saved:
 /// attachments have no size cap.
 extension TerminalPasteboard {
-    static let imageFilenamePrefix = "clipboard-"
+    static let imageFilenamePrefix = TerminalPastedImageFile.filenamePrefix
 
     /// Directory for pasted images; one per user, under the temp directory.
     static var imageDirectory: URL {
@@ -21,12 +23,27 @@ extension TerminalPasteboard {
 
     /// The image as file bytes and an extension: PNG or JPEG as is, any other
     /// image (TIFF from screenshots) converted to PNG.
-    static func imageData(from contents: TerminalPasteboardContents) -> (data: Data, fileExtension: String)? {
+    /// Whether `contents` holds an image ``imageData(from:)`` can read, without encoding it.
+    nonisolated static func hasImageData(_ contents: TerminalPasteboardContents) -> Bool {
+        [contents.png, contents.jpeg, contents.tiff].contains { $0?.isEmpty == false }
+    }
+
+    /// The pasted image's PNG or JPEG bytes as copied, with no encode: safe on the main thread. Nil for a TIFF only.
+    nonisolated static func copiedImageData(from contents: TerminalPasteboardContents) -> (data: Data, fileExtension: String)? {
         if let data = contents.png, !data.isEmpty { return (data, "png") }
         if let data = contents.jpeg, !data.isEmpty { return (data, "jpg") }
+        return nil
+    }
+
+    /// The pasted image's bytes: its PNG or JPEG as copied, else its TIFF encoded as a PNG. That encode can wait
+    /// seconds on page-ins for a screenshot-sized TIFF (hang-watch 3cbda935f7), so a main-actor caller runs this
+    /// detached (`TerminalClipboardRequests`).
+    nonisolated static func imageData(from contents: TerminalPasteboardContents) -> (data: Data, fileExtension: String)? {
+        if let copied = copiedImageData(from: contents) { return copied }
         guard let tiff = contents.tiff, !tiff.isEmpty,
-              let rep = NSBitmapImageRep(data: tiff),
-              let data = rep.representation(using: .png, properties: [:]), !data.isEmpty else { return nil }
+              let source = CGImageSourceCreateWithData(tiff as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let data = image.pngData(), !data.isEmpty else { return nil }
         return (data, "png")
     }
 
@@ -43,18 +60,31 @@ extension TerminalPasteboard {
     }
 
     /// Writes the pasteboard's image, whatever its size, to `directory`. Nil
-    /// without an image or when the write fails.
+    /// without an image or when the write fails. Blocks on the disk: callers on
+    /// the main thread use ``TerminalPastedImageFile/write(_:fileExtension:directory:)``
+    /// from a detached task instead.
     static func saveImage(from contents: TerminalPasteboardContents, directory: URL = imageDirectory) -> URL? {
         guard let image = imageData(from: contents) else { return nil }
+        return TerminalPastedImageFile.write(image.data, fileExtension: image.fileExtension, directory: directory)
+    }
+}
+
+/// The disk write of a pasted image, free of main-actor state so a detached task can run it:
+/// a synchronous write on the main thread stalls it while the disk does.
+nonisolated enum TerminalPastedImageFile {
+    static let filenamePrefix = "clipboard-"
+
+    /// Writes `data` to a new file under `directory`: nil when the write fails.
+    static func write(_ data: Data, fileExtension: String, directory: URL) -> URL? {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd-HHmmss"
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        let name = "\(imageFilenamePrefix)\(formatter.string(from: Date()))-\(UUID().uuidString.prefix(8)).\(image.fileExtension)"
+        let name = "\(filenamePrefix)\(formatter.string(from: Date()))-\(UUID().uuidString.prefix(8)).\(fileExtension)"
         let url = directory.appendingPathComponent(name)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
-            try image.data.write(to: url, options: .atomic)
+            try data.write(to: url, options: .atomic)
         } catch {
             try? FileManager.default.removeItem(at: url)
             return nil

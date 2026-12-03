@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use cmux_mobile_link::api::{ApiClient, DeviceRegistration, IceCache, IceServer};
 use cmux_mobile_link::dial::{self, SessionEvents};
 use cmux_mobile_link::signaling::{SignalEnvelope, SignalPayload};
-use cmux_mobile_link::{DialOptions, LinkConfig, SignalingClient, Timeline, TransportKind};
+use cmux_mobile_link::{BuildSpace, DialOptions, LinkConfig, SignalingClient, Timeline, TransportKind};
 
 use crate::auth::{Tokens, claims};
 use crate::config::{HostConfig, ServiceConfig};
@@ -39,6 +39,7 @@ pub enum IceSource {
     /// answer never waits on an HTTP round trip.
     Api {
         base_url: String,
+        build_space: Option<BuildSpace>,
         tokens: Arc<Tokens>,
         cache: Arc<IceCache>,
     },
@@ -52,15 +53,15 @@ const QUICK_RECONNECT: Duration = Duration::from_millis(150);
 const ICE_BUDGET: Duration = Duration::from_secs(5);
 
 impl IceSource {
-    pub fn api(base_url: String, tokens: Arc<Tokens>) -> Self {
-        Self::Api { base_url, tokens, cache: Arc::new(IceCache::new()) }
+    pub fn api(base_url: String, build_space: Option<BuildSpace>, tokens: Arc<Tokens>) -> Self {
+        Self::Api { base_url, build_space, tokens, cache: Arc::new(IceCache::new()) }
     }
 
     /// The servers and whether they came from the cache.
     pub(crate) async fn servers(&self) -> (Vec<IceServer>, bool) {
         match self {
             Self::Fixed(servers) => (servers.clone(), true),
-            Self::Api { base_url, tokens, cache } => {
+            Self::Api { base_url, build_space, tokens, cache } => {
                 if let Some(servers) = cache.fresh() {
                     return (servers, true);
                 }
@@ -71,7 +72,8 @@ impl IceSource {
                         return (Vec::new(), false);
                     }
                 };
-                cache.get(&ApiClient::new(base_url, &token), ICE_BUDGET).await
+                let api = ApiClient::new(base_url, &token).with_build_space(build_space.clone());
+                cache.get(&api, ICE_BUDGET).await
             }
         }
     }
@@ -107,12 +109,17 @@ impl IceSource {
 
 /// When a phone first registered (`GET /v1/me/devices` `createdAt`), for the
 /// pairing prompt. Every phone that may dial is the Mac owner's own device.
-fn registration_lookup(base_url: String, tokens: Arc<Tokens>) -> crate::pairing::RegistrationLookup {
+fn registration_lookup(
+    base_url: String,
+    build_space: Option<BuildSpace>,
+    tokens: Arc<Tokens>,
+) -> crate::pairing::RegistrationLookup {
     Arc::new(move |phone: String| {
-        let (base_url, tokens) = (base_url.clone(), Arc::clone(&tokens));
+        let (base_url, build_space, tokens) = (base_url.clone(), build_space.clone(), Arc::clone(&tokens));
         Box::pin(async move {
             let token = tokens.access_token().await.ok()?;
-            let devices = ApiClient::new(&base_url, &token).my_devices().await.ok()?;
+            let devices =
+                ApiClient::new(&base_url, &token).with_build_space(build_space).my_devices().await.ok()?;
             devices
                 .into_iter()
                 .find(|d| d.device_id.eq_ignore_ascii_case(&phone) && d.kind != "mac")
@@ -122,21 +129,48 @@ fn registration_lookup(base_url: String, tokens: Arc<Tokens>) -> crate::pairing:
     })
 }
 
-/// Run until the process is stopped, reconnecting with backoff. Returns `Ok` only when
-/// the owner removed this Mac (`removed`): registering again would undo that.
-pub async fn run(config: HostConfig) -> Result<()> {
+/// Why [`run`] returned: hostd stops for good and exits with the matching status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    /// The owner removed this Mac (`removed`): registering again would undo that ([`EXIT_REMOVED`]).
+    Removed,
+    /// The service refused this Mac's device id: another account registered it (`403 not_owner`).
+    /// Retrying with the same id never helps; the app makes a new id ([`EXIT_NOT_OWNED`]).
+    DeviceNotOwned,
+}
+
+impl Stopped {
+    /// The process exit status a supervisor reads.
+    pub fn exit_status(self) -> i32 {
+        match self {
+            Self::Removed => EXIT_REMOVED,
+            Self::DeviceNotOwned => EXIT_NOT_OWNED,
+        }
+    }
+}
+
+/// Run until the process is stopped, reconnecting with backoff. Returns only when
+/// retrying cannot help ([`Stopped`]).
+pub async fn run(config: HostConfig) -> Result<Stopped> {
     run_with_changes(config, crate::netwatch::changes()).await
 }
 
-async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::Receiver<u64>) -> Result<()> {
+async fn run_with_changes(
+    config: HostConfig,
+    mut changes: tokio::sync::watch::Receiver<u64>,
+) -> Result<Stopped> {
     let tokens = Arc::new(Tokens::new(config.tokens.clone()));
     let mut services = config.services.clone();
     if let Some(pairing) = services.pairing.as_mut() {
-        pairing.registration = Some(registration_lookup(config.base_url.clone(), Arc::clone(&tokens)));
+        pairing.registration = Some(registration_lookup(
+            config.base_url.clone(),
+            config.build_space.clone(),
+            Arc::clone(&tokens),
+        ));
     }
     let services = Arc::new(services);
     // One ICE cache for the life of the process (reconnects keep it).
-    let ice = IceSource::api(config.base_url.clone(), Arc::clone(&tokens));
+    let ice = IceSource::api(config.base_url.clone(), config.build_space.clone(), Arc::clone(&tokens));
     let _notifications = if crate::notify::enabled() {
         // Paired phones that gave a push key get sealed notifications (sealed_notify.rs).
         let sealer = services.pairing.as_ref().map(|pairing| {
@@ -150,6 +184,7 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
         });
         Some(AbortTask(tokio::spawn(crate::notify::run(
             config.base_url.clone(),
+            config.build_space.clone(),
             config.device_id.clone(),
             Arc::clone(&tokens),
             config.services.acpmux.clone(),
@@ -169,6 +204,7 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
             device_id: config.device_id.clone(),
             device_name: config.device_name.clone(),
             base_url: config.base_url.clone(),
+            build_space: config.build_space.clone(),
             tokens: Arc::clone(&tokens),
             ice: ice.clone(),
             signaling: signaling_watch.clone(),
@@ -215,7 +251,7 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
                 // Registering again would undo the owner's removal: stop for good.
                 tracing::warn!(reason, "this Mac was removed from the account's devices; stopping");
                 control::emit(&Event::Removed);
-                return Ok(());
+                return Ok(Stopped::Removed);
             }
             Ok(reason) => {
                 tracing::warn!(reason, "signaling ended; reconnecting");
@@ -225,6 +261,13 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
                 backoff =
                     if started.elapsed() > LONG_LIVED { QUICK_RECONNECT } else { Duration::from_secs(1) };
                 reason
+            }
+            Err(error) if not_owner(&error) => {
+                // Another account registered this device id (an id an older build kept for
+                // whoever signed in first, say): the same id is refused every time.
+                tracing::warn!("the service says another account owns this Mac's device id; stopping");
+                control::emit(&Event::DeviceNotOwned);
+                return Ok(Stopped::DeviceNotOwned);
             }
             Err(error) => {
                 tracing::warn!("connection attempt failed: {error:#}");
@@ -262,7 +305,7 @@ async fn connect_once(
         .clone()
         .or_else(|| claims(&token).sub)
         .context("the access token has no sub; set CMUX_MOBILE_OWNER_USER_ID")?;
-    let api = ApiClient::new(&config.base_url, &token);
+    let api = ApiClient::new(&config.base_url, &token).with_build_space(config.build_space.clone());
     let (machine_id, sibling_device_ids) = config.machine(&owner);
     let device = api
         .register_device(&DeviceRegistration {
@@ -277,9 +320,15 @@ async fn connect_once(
         .await
         .context("POST /v1/devices")?;
     tracing::info!(device = %device, "registered");
-    let signaling = SignalingClient::connect(&config.base_url, &token, &config.team_id, &config.device_id)
-        .await
-        .context("signaling connect")?;
+    let signaling = SignalingClient::connect_in(
+        &config.base_url,
+        &token,
+        &config.team_id,
+        &config.device_id,
+        config.build_space.as_ref(),
+    )
+    .await
+    .context("signaling connect")?;
     // Cancellation on wake/network change must close the old socket and stop
     // its auxiliary tasks; dropping a SignalingClient alone does neither.
     signaling_now.send_replace(Some(signaling.clone()));
@@ -333,10 +382,28 @@ impl Drop for ConnectionLifetime {
 /// hostd's exit status after the owner removed this Mac (`removed`): a supervisor must not restart it.
 pub const EXIT_REMOVED: i32 = 78;
 
+/// hostd's exit status after the service refused this Mac's device id (`not_owner`): the app
+/// forgets that id for the account and starts hostd with a new one.
+pub const EXIT_NOT_OWNED: i32 = 79;
+
 /// Whether the signaling socket closed because the owner removed this device
-/// (`DELETE /v1/devices/:id` closes it with 4002 `removed`, PROTOCOL.md).
+/// (`DELETE /v1/devices/:id` closes it with 4002 `removed`, PROTOCOL.md). Only that
+/// reason: a hub before 2026-11-29 also closed a Mac it had not heard from in a while
+/// with 4002 `silent` (cmux#52200), which is a lost connection, not a removal; reading
+/// it as one stopped hostd for good and left the Mac offline until Allow Again.
 pub fn removed(reason: &str) -> bool {
-    reason.starts_with("signaling closed by server: 4002 ")
+    reason.trim_end() == "signaling closed by server: 4002 removed"
+}
+
+/// Whether registering this device was refused because another account owns its id
+/// (`POST /v1/devices` answered `403 not_owner`, PROTOCOL.md).
+pub fn not_owner(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<cmux_mobile_link::api::ApiError>(),
+            Some(cmux_mobile_link::api::ApiError::Status { status: 403, body }) if body.contains("\"not_owner\"")
+        )
+    })
 }
 
 /// Whether `error` is the backend refusing the access token (HTTP 401 from the API or
@@ -599,7 +666,7 @@ async fn answer_session(
             });
         }
     });
-    let auth = Arc::new(crate::pairing::LinkAuth::default());
+    let auth = Arc::new(crate::pairing::LinkAuth::with_tunnel_keys(connected.tunnel_keys.clone()));
     // The phone may open a WebRTC media session for this link's video.
     let _hybrid = match (&peer.video, connected.webrtc_media) {
         (Some(video), true) => Some(crate::media_session::register(
@@ -665,10 +732,33 @@ mod tests {
     #[test]
     fn a_4002_close_is_a_removal() {
         assert!(removed("signaling closed by server: 4002 removed"));
+        // The hub's reaper of a quiet Mac is a lost connection: reconnect, never stop.
+        assert!(!removed("signaling closed by server: 4002 silent"));
+        assert!(!removed("signaling closed by server: 4005 silent"));
         assert!(!removed("signaling closed by server: 4000 replaced"));
         assert!(!removed("signaling closed by server: 4001 moved"));
         assert!(!removed("signaling read failed: 4002"));
         assert!(!removed("signaling socket closed"));
+    }
+
+    #[test]
+    fn only_a_not_owner_refusal_of_the_registration_stops_hostd() {
+        let refused = anyhow::Error::new(cmux_mobile_link::api::ApiError::Status {
+            status: 403,
+            body: r#"{"error":{"code":"not_owner","message":"this deviceId belongs to another user"}}"#
+                .into(),
+        })
+        .context("POST /v1/devices");
+        assert!(not_owner(&refused));
+        let member = anyhow::Error::new(cmux_mobile_link::api::ApiError::Status {
+            status: 403,
+            body: r#"{"error":{"code":"not_member","message":"not a member"}}"#.into(),
+        })
+        .context("POST /v1/devices");
+        assert!(!not_owner(&member));
+        assert!(!not_owner(&anyhow::anyhow!("signaling connect")));
+        assert_eq!(Stopped::DeviceNotOwned.exit_status(), 79);
+        assert_eq!(Stopped::Removed.exit_status(), 78);
     }
 
     #[test]

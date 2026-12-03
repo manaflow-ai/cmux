@@ -80,6 +80,8 @@ class Origin:
         case.addCleanup(MODULE._BRANCHES.clear)
         MODULE._GIT_FAILED.clear()
         case.addCleanup(MODULE._GIT_FAILED.clear)
+        MODULE._API_BRANCHES.clear()
+        case.addCleanup(MODULE._API_BRANCHES.clear)
         self.bare = self.root / "origin.git"
         # GitHub's GraphQL API over the same repository, for the fallback when git can't reach it.
         self.api = FakeApi(self.bare, branch)
@@ -161,10 +163,15 @@ class FakeApi:
             tip = self.rev(variables["ref"])
             data, errors = {"repository": {"ref": {"target": {"oid": tip}} if tip else None}}, []
         elif "object(expression" in query:
-            oid = self.rev(variables["expression"])
-            kind = self.git("cat-file", "-t", oid).stdout.strip() if oid else ""
-            data = {"repository": {"object": {"__typename": kind.capitalize(), "oid": oid} if oid else None}}
-            errors = []
+            # One aliased object read per path (e0, e1, ...), or the plain single read.
+            names = [name for name in variables if name.startswith("e") and name[1:].isdigit()] or ["expression"]
+            repository = {}
+            for name in names:
+                oid = self.rev(variables[name])
+                kind = self.git("cat-file", "-t", oid).stdout.strip() if oid else ""
+                repository["object" if name == "expression" else name] = \
+                    {"__typename": kind.capitalize(), "oid": oid} if oid else None
+            data, errors = {"repository": repository}, []
         else:
             raise AssertionError(f"unexpected query {query}")
         answer = {"data": data, **({"errors": errors} if errors else {})}
@@ -371,19 +378,68 @@ class MarkdownTests(unittest.TestCase):
 
 
 class GifCommandTests(unittest.TestCase):
+    def passes(self, fps=10, width=900):
+        return MODULE.gif_passes(Path("in.mp4"), Path("p.png"), Path("out.gif"), fps, width)
+
     def test_the_conversion_never_upscales_a_narrow_clip(self):
-        argv = MODULE.gif_argv(Path("in.mp4"), Path("out.gif"), 10, 900)
-        chain = argv[argv.index("-filter_complex") + 1]
-        self.assertIn("min(900\\,iw)", chain)
-        self.assertIn("fps=10", chain)
+        for argv in self.passes():
+            chain = argv[argv.index("-filter_complex") + 1]
+            self.assertIn("min(900\\,iw)", chain)
+            self.assertIn("fps=10", chain)
 
     def test_the_conversion_loops_and_builds_its_own_palette(self):
-        argv = MODULE.gif_argv(Path("in.mp4"), Path("out.gif"), 8, 600)
-        self.assertEqual(argv[argv.index("-loop") + 1], "0")
-        chain = argv[argv.index("-filter_complex") + 1]
-        self.assertIn("palettegen", chain)
-        self.assertIn("paletteuse", chain)
-        self.assertEqual(argv[-1], "out.gif")
+        palette, gif = self.passes(8, 600)
+        self.assertEqual(gif[gif.index("-loop") + 1], "0")
+        self.assertIn("palettegen", palette[palette.index("-filter_complex") + 1])
+        self.assertEqual(palette[-1], "p.png")
+        self.assertIn("paletteuse", gif[gif.index("-filter_complex") + 1])
+        self.assertEqual(gif[gif.index("-i", gif.index("-i") + 1) + 1], "p.png")
+        self.assertEqual(gif[-1], "out.gif")
+
+    def test_no_pass_holds_every_frame(self):
+        """2026-12-03, a build Mac: one graph with split before palettegen held every decoded frame of a
+        hot-verify video until the palette was done, and ffmpeg reached tens of GB. Two passes, no split, and
+        each reads at most GIF_MAX_SECONDS of the clip."""
+        passes = self.passes(50, 900)
+        self.assertEqual(len(passes), 2)
+        for argv in passes:
+            self.assertNotIn("split", argv[argv.index("-filter_complex") + 1])
+            self.assertLess(argv.index("-t"), argv.index("-i"))
+            self.assertEqual(argv[argv.index("-t") + 1], str(MODULE.GIF_MAX_SECONDS))
+
+
+@unittest.skipUnless(MODULE.shutil.which("ffmpeg") and MODULE.shutil.which("ffprobe"), "needs ffmpeg")
+class LongClipGifTests(unittest.TestCase):
+    """A real ffmpeg on a synthetic clip longer than the cap: the gif is made in two passes, capped."""
+
+    def test_a_long_clip_makes_a_capped_gif_in_two_passes(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            clip = Path(scratch) / "long.mp4"
+            seconds = MODULE.GIF_MAX_SECONDS + 30
+            subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi",
+                            "-i", f"testsrc2=size=160x90:rate=10:duration={seconds}",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)], check=True)
+            into = Path(scratch) / "out"
+            into.mkdir()
+            ran = []
+
+            def runner(argv, **kwargs):
+                ran.append(list(argv))
+                return subprocess.run(argv, **kwargs)
+
+            upload = MODULE.Upload(local=clip, name="long.gif", kind="gif", label="long", source_name="long.mp4")
+            # One size step (no inline limit), so exactly one palette pass and one frames pass run.
+            made = MODULE.convert(upload, into, 10, 160, runner=runner, limit=1 << 40)
+            encodes = [argv for argv in ran if argv[0] == "ffmpeg"]
+            self.assertEqual(len(encodes), 2, encodes)
+            self.assertTrue(all("split" not in argv[argv.index("-filter_complex") + 1] for argv in encodes))
+            self.assertIn("palettegen", encodes[0][encodes[0].index("-filter_complex") + 1])
+            self.assertIn("paletteuse", encodes[1][encodes[1].index("-filter_complex") + 1])
+            self.assertEqual(made.read_bytes()[:6], b"GIF89a")
+            self.assertEqual(sorted(path.name for path in into.iterdir()), ["long.gif"])  # no palette left
+            shown = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
+                                    "default=nw=1:nk=1", str(made)], capture_output=True, text=True, check=True)
+            self.assertLessEqual(float(shown.stdout), MODULE.GIF_MAX_SECONDS + 0.5)
 
 
 class GifRateTests(unittest.TestCase):
@@ -510,7 +566,8 @@ class ConvertTests(unittest.TestCase):
             def runner(argv, **kwargs):
                 if argv[0] == "ffprobe":
                     return SimpleNamespace(returncode=0, stdout='{"streams":[{"r_frame_rate":"60/1"}]}', stderr="")
-                calls.append(argv[argv.index("-filter_complex") + 1].split(",")[0])
+                if argv[-1].endswith(".gif"):
+                    calls.append(argv[argv.index("-filter_complex") + 1].split(",")[0].removeprefix("[0:v]"))
                 Path(argv[-1]).write_bytes(GIF + (b"0" * 4096 if len(calls) < 3 else b""))
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
 
@@ -688,6 +745,93 @@ class UploadTests(unittest.TestCase):
         self.assertEqual((files["9/abc/next-tour/a.png"], files["10/b.gif"]), (PNG, GIF))
         self.assertEqual(files["9/abc/next-tour/keep.png"], b"old 9/abc/next-tour/keep.png")
         self.assertEqual(origin.commits(), before + 1)
+
+    def test_an_upload_leaves_none_of_its_objects_in_the_cache_clone(self):
+        # Every upload used to stay in the clone (hash-object -w, never pruned): gigabytes a day on a busy
+        # host. Its blobs, trees and commit now live in a scratch object dir that goes with the push.
+        origin = Origin(self, existing=["12/shot.png"])
+        clone = origin.root / "cache" / "o_r.git"
+        MODULE.existing_sha("o/r", "pr-media", "12/shot.png")
+
+        data = PNG + os.urandom(1 << 20)
+        with tempfile.TemporaryDirectory() as scratch:
+            big = written(scratch, "big.png", data)
+            MODULE.put_files("o/r", "pr-media", {"12/big.png": big, "13/big.png": big}, "m", checked=True)
+            MODULE.put_file("o/r", "pr-media", "12/again.png", big, "m", checked=True)
+        self.assertEqual(origin.files()["12/big.png"], data)
+        blob = origin.blob("12/big.png")
+        self.assertNothingWritten(clone, blob)
+        # The fetched trees are all that is packed: far under the one upload's size.
+        packed = sum(path.stat().st_size for path in (clone / "objects").rglob("*") if path.is_file())
+        self.assertLess(packed, len(data) // 4)
+        # The clone is still whole: every ref names an object it has, and the next read sees the upload.
+        for sha in git(clone, "for-each-ref", "--format=%(objectname)").split():
+            git(clone, "cat-file", "-e", f"{sha}^{{tree}}")
+        self.assertEqual(MODULE.existing_sha("o/r", "pr-media", "12/again.png"), blob)
+        MODULE._BRANCHES.clear()
+        self.assertEqual(MODULE.existing_sha("o/r", "pr-media", "13/big.png"), blob)
+
+    def test_a_killed_uploads_scratch_objects_are_removed_by_the_next_upload(self):
+        origin = Origin(self)
+        MODULE.require_branch("o/r", "pr-media")
+        MODULE.existing_sha("o/r", "pr-media", "12/shot.png")
+        left = origin.root / "cache" / "o_r.git" / MODULE.WRITE_OBJECTS / "ab"
+        left.mkdir(parents=True)
+        (left / "cdef").write_bytes(b"x" * 4096)
+        with tempfile.TemporaryDirectory() as scratch:
+            MODULE.put_file("o/r", "pr-media", "7/mine.png", written(scratch, "mine.png", PNG), "m", checked=True)
+        self.assertEqual(origin.files()["7/mine.png"], PNG)
+        self.assertFalse(left.parent.exists())
+
+    def test_a_failed_upload_leaves_no_objects_either(self):
+        origin = Origin(self)
+        clone = origin.root / "cache" / "o_r.git"
+        MODULE.existing_sha("o/r", "pr-media", "12/shot.png")
+        real_git = MODULE.MediaBranch.git
+
+        def git_refusing(store, *args, **kwargs):
+            if args[0] == "push":
+                return SimpleNamespace(returncode=1, stdout="", stderr="! [remote rejected] hook declined")
+            return real_git(store, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(MODULE.MediaBranch, "git", git_refusing), \
+                self.assertRaises(MODULE.MediaError):
+            MODULE.put_file("o/r", "pr-media", "7/mine.png", written(scratch, "mine.png", PNG), "m", checked=True)
+        uploaded = subprocess.run(["git", "hash-object", "--stdin"], input=PNG, capture_output=True, check=True)
+        self.assertNothingWritten(clone, uploaded.stdout.decode().strip())
+
+    def test_a_replaced_files_old_blob_is_in_the_scratch_dir_when_the_push_runs(self):
+        # A push over https sends a thin pack whatever --no-thin says (git's remote helper drops the option), and a
+        # thin pack deltas a replaced file against its old blob. 2026-12-02, cmux#72362's --force upload failed
+        # "could not fetch 60776025... from promisor remote". (file:// honors --no-thin, so the push is watched.)
+        origin = Origin(self, existing=["15277/shot.png"])
+        clone = origin.root / "cache" / "o_r.git"
+        old = origin.blob("15277/shot.png")
+        real_git = MODULE.MediaBranch.git
+        seen = []
+
+        def git_watching(store, *args, objects=None, **kwargs):
+            if args[0] == "push":
+                seen.append(subprocess.run(["git", "-C", str(store.dir), "cat-file", "-e", old],
+                                           env={**os.environ, "GIT_NO_LAZY_FETCH": "1", **(objects or {})},
+                                           capture_output=True).returncode)
+            return real_git(store, *args, objects=objects, **kwargs)
+
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(MODULE.MediaBranch, "git", git_watching):
+            MODULE.put_files("o/r", "pr-media", {"15277/shot.png": written(scratch, "shot.png", PNG),
+                                                 "15277/new.png": written(scratch, "new.png", GIF)}, "m", checked=True)
+        self.assertEqual(seen, [0])
+        self.assertEqual(origin.files()["15277/shot.png"], PNG)
+        self.assertNothingWritten(clone, old)  # fetched into the scratch dir only, gone with it
+
+    def assertNothingWritten(self, clone, blob):
+        """No loose object (an upload's would be), no scratch dir, and the uploaded blob is not there."""
+        loose = [path for path in (clone / "objects").glob("[0-9a-f][0-9a-f]/*")]
+        self.assertEqual(loose, [])
+        self.assertFalse((clone / MODULE.WRITE_OBJECTS).exists())
+        missing = subprocess.run(["git", "-C", str(clone), "cat-file", "-e", blob],
+                                 env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}, capture_output=True)
+        self.assertNotEqual(missing.returncode, 0)
 
     def test_a_write_that_lost_a_race_is_built_again_on_the_new_tip(self):
         # Two sessions uploading to the branch at once: the rejected push is the branch moving under us,
@@ -953,6 +1097,30 @@ class ApiFallbackUploadTests(unittest.TestCase):
         self.assertEqual((origin.files()["7/a.png"], origin.files()["7/b.gif"]), (PNG, GIF))
         self.assertIn("![", out.getvalue())
 
+    def test_a_batch_is_four_requests_whatever_its_size(self):
+        """Branch, pull request, every path in one read, the commit: not three requests a file (2026-12-01, one
+        lane's uploads made 156 GraphQL requests in 3 h)."""
+        origin = self.unreachable()
+        with tempfile.TemporaryDirectory() as scratch:
+            shots = [written(scratch, f"s{i}.png", PNG + bytes([i])) for i in range(12)]
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = MODULE.main(["--pr", "7", *map(str, shots)], runner=FakeGh())
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertEqual(len(origin.api.calls), 4, [call["query"][:60] for call in origin.api.calls])
+        self.assertEqual(len([path for path in origin.files() if path.startswith("7/")]), 12)
+
+    def test_a_lost_race_reads_the_new_tip_and_its_paths_again(self):
+        origin = self.unreachable()
+        api = MODULE.api_branch("o/r", "pr-media")
+        api.tip()
+        origin.write({"7/other.png": b"other"})  # someone else lands first: the kept tip is stale
+        with tempfile.TemporaryDirectory() as scratch:
+            shot = written(scratch, "shot.png", PNG)
+            with mock.patch.object(MODULE, "retry_pause", lambda seconds: None):
+                api.put({"7/shot.png": shot}, "PR 7 media shot.png", expect={"7/shot.png": None})
+        self.assertEqual(origin.files()["7/shot.png"], PNG)
+        self.assertEqual(origin.files()["7/other.png"], b"other")
+
     def test_an_existing_file_needs_force_through_the_api_too(self):
         origin = self.unreachable(existing=["7/shot.png"])
         with tempfile.TemporaryDirectory() as scratch:
@@ -1007,8 +1175,8 @@ class ApiFallbackUploadTests(unittest.TestCase):
         real_tip = api.tip
         raced = []
 
-        def tip():
-            seen = real_tip()
+        def tip(fresh=False):
+            seen = real_tip(fresh=fresh)
             if not raced:
                 raced.append(seen)
                 origin.write({"9/other.png": b"theirs"})
@@ -1128,7 +1296,8 @@ class MainTests(unittest.TestCase):
 
             def runner(argv, **kwargs):
                 if argv[0] == "ffmpeg":
-                    conversions.append(argv)
+                    if argv[-1].endswith(".gif"):
+                        conversions.append(argv)
                     Path(argv[-1]).write_bytes(GIF)
                     return SimpleNamespace(returncode=0, stdout="", stderr="")
                 return FakeGh()(argv, **kwargs)

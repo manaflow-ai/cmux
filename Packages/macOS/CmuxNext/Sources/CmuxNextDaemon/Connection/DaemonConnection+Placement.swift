@@ -25,20 +25,15 @@ extension DaemonConnection {
         placementEnvironment(workspace: Optional(workspace), terminal: terminal)
     }
 
-    /// Placement keys; `CMUX_WORKSPACE_ID` only when the workspace is known.
+    /// Placement keys; `CMUX_WORKSPACE_ID` only when the workspace is known. The ids are in the old
+    /// app's form (uppercase 8-4-4-4-12), as cmux-app-workspace-creation `env.rs` gives them
+    /// (op `workspace_creation_placement_env`).
     public static func placementEnvironment(workspace: WorkspaceKey?, terminal: TerminalID) -> [String: String] {
-        let surface = uuidForm(terminal.rawValue)
-        var env = ["CMUX_SURFACE_ID": surface, "CMUX_PANEL_ID": surface]
-        if let workspace { env["CMUX_WORKSPACE_ID"] = uuidForm(workspace.rawValue) }
-        return env
-    }
-
-    /// Uppercase 8-4-4-4-12 form of a UUID or 32-hex id (the old app's ids).
-    public static func uuidForm(_ raw: String) -> String {
-        let hex = raw.replacingOccurrences(of: "-", with: "").uppercased()
-        guard hex.count == 32, hex.allSatisfy(\.isHexDigit) else { return raw }
-        var rest = Substring(hex)
-        return [8, 4, 4, 4, 12].map { n -> Substring in defer { rest = rest.dropFirst(n) }; return rest.prefix(n) }.joined(separator: "-")
+        struct Request: Encodable { var workspace: String?, terminal: String }
+        struct Reply: Decodable { var env: [String: String] }
+        let request = Request(workspace: workspace?.rawValue, terminal: terminal.rawValue)
+        return WorkspaceCreationFFI.call("placement_env", request, as: Reply.self)?.env
+            ?? ["CMUX_SURFACE_ID": terminal.rawValue, "CMUX_PANEL_ID": terminal.rawValue]
     }
 
     var supportsPlacementEnv: Bool { identity?.supports(DaemonCapability.terminalPlacementEnv.rawValue) == true }

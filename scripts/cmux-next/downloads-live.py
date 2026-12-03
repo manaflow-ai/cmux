@@ -18,6 +18,7 @@ Downloads menu's Pause, Resume and Retry on a row, as a click there does.
 Quits the app through the socket (by PID if it hangs), stops the tag's daemons and deletes the downloaded files at the end.
 """
 import argparse, glob, hashlib, http.server, json, os, plistlib, subprocess, sys, tempfile, threading, time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
@@ -165,7 +166,9 @@ def to_workspace():
     """Leaves a top page (Home shows at first launch; a page has no tabs) for a workspace with a pane."""
     rpc("action.run", {"action": "workspace.selectFirst"})
     rpc("action.run", {"action": "newTab", "origin": "script", "focus": True})
-    time.sleep(1)  # the workspace's pane comes up
+    # The workspace's pane comes up: a focused pane in the window.
+    wait_for(lambda: any(p.get("focused") for w in rpc("debug.surfaces").get("windows") or [] for p in w.get("panes") or []),
+             "the workspace's focused pane", 20)
 
 
 def downloads(**params):

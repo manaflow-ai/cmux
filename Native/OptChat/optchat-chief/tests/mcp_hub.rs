@@ -13,11 +13,23 @@ use std::time::{Duration, Instant};
 use optchat_chief::mcp_hub::{Caller, McpHub};
 use serde_json::{Value, json};
 
+/// The fake server's script, copied once to the temp folder: the tests add it as a command
+/// target, which the hub splits on spaces, and a checkout under a folder with a space in its path
+/// (a fleet Mac's "Application Support") would split the path itself.
 fn fake() -> String {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/mcp/fake_mcp.py")
-        .display()
-        .to_string()
+    static COPY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    COPY.get_or_init(|| {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp/fake_mcp.py");
+        let dir =
+            std::env::temp_dir().join(format!("optchat-chief-fake-mcp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("fake_mcp.py");
+        std::fs::copy(&source, &copy).unwrap();
+        let path = copy.display().to_string();
+        assert!(!path.contains(' '), "the temp folder has a space: {path}");
+        path
+    })
+    .clone()
 }
 
 struct Rig {
@@ -63,6 +75,14 @@ fn call(hub: &McpHub, args: Value) -> String {
     match hub.handle(&args, &Caller::Chief) {
         Ok(t) => t,
         Err(e) => panic!("{args} failed: {e}"),
+    }
+}
+
+/// The error `args` must fail with.
+fn call_err(hub: &McpHub, args: Value) -> String {
+    match hub.handle(&args, &Caller::Chief) {
+        Ok(t) => panic!("{args} should have failed: {t}"),
+        Err(e) => e,
     }
 }
 
@@ -370,30 +390,32 @@ fn unsafe_targets_are_refused_before_anything_runs() {
     );
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
+/// The fake on Streamable HTTP and its port: it binds port 0 and prints the port the kernel gave
+/// it once it listens. A port picked here and bound later could be taken in between by a parallel
+/// test's server, which the connect probe then took for this one.
 fn http_server(args: &[&str]) -> (std::process::Child, u16) {
-    let port = free_port();
-    let child = std::process::Command::new("python3")
+    use std::io::BufRead;
+    let mut child = std::process::Command::new("python3")
         .arg(fake())
-        .args(["--http", &port.to_string()])
+        .args(["--http", "0"])
         .args(args)
+        .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(
-            Instant::now() < deadline,
-            "the fake HTTP server did not start"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = std::io::BufReader::new(stdout).read_line(&mut line);
+        let _ = tx.send(line);
+    });
+    let line = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the fake HTTP server did not start");
+    let port = line
+        .trim()
+        .parse()
+        .expect("the fake HTTP server printed no port");
     (child, port)
 }
 
@@ -464,7 +486,15 @@ fn oauth_sign_in_then_the_server_connects_and_wakes_the_chief() {
     let agent = ureq::AgentBuilder::new().redirects(0).build();
     let resp = agent.get(&url).call().unwrap();
     let back = resp.header("location").unwrap().to_owned();
-    let page = ureq::get(&back).call().unwrap().into_string().unwrap();
+    // The loopback answers a 302 to cmux.com's connected page with the inline page as its body;
+    // read the loopback's own answer, not the live site, so the test needs no network.
+    let done = agent.get(&back).call().unwrap();
+    assert_eq!(done.status(), 302);
+    assert_eq!(
+        done.header("location"),
+        Some("https://cmux.com/connected?app=generic&status=ok")
+    );
+    let page = done.into_string().unwrap();
     assert!(page.contains("Signed in"), "{page}");
     let n = note(&r.notes, "[mcp locked] signed in");
     assert!(n.contains("echo"), "{n}");
@@ -484,6 +514,68 @@ fn oauth_sign_in_then_the_server_connects_and_wakes_the_chief() {
         .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn device_code_sign_in_shows_the_code_then_connects_and_wakes_the_chief() {
+    let (child, port) = http_server(&["--token", "dev-tok-1", "--device", "fake-device-client"]);
+    let _k = Kill(child);
+    let tmp = tempfile::tempdir().unwrap();
+    let url = format!("http://127.0.0.1:{port}/mcp");
+    // A registry entry like the builtin `github` one, pointing at the fake.
+    let registry = tmp.path().join("registry.json");
+    std::fs::write(
+        &registry,
+        json!({"servers": [{"name": "devfake", "title": "Dev fake", "publisher": "127.0.0.1",
+            "url": url, "auth": "device", "scopes": ["repo", "read:org"],
+            "client_id": "fake-device-client"}]})
+        .to_string(),
+    )
+    .unwrap();
+    let notes: Arc<Mutex<Vec<String>>> = Arc::default();
+    let n = notes.clone();
+    let registry_path = registry.display().to_string();
+    let hub = McpHub::with_env(
+        tmp.path().join("optchat/mcp"),
+        tmp.path().join("cmux/mcp"),
+        None,
+        Arc::new(move |t: String| n.lock().unwrap().push(t)),
+        Arc::new(move |k: &str| {
+            if k == optchat_chief::mcp_hub::oauth::EXTRA_REGISTRY_ENV {
+                Some(registry_path.clone())
+            } else {
+                std::env::var(k).ok()
+            }
+        }),
+    );
+    hub.start();
+    let out = call(
+        &hub,
+        json!({"action": "add", "name": "devfake", "target": url}),
+    );
+    assert!(out.contains("outcome: waiting"), "{out}");
+    assert!(out.contains("WDJB-MJHT"), "the user code: {out}");
+    assert!(
+        out.contains(&format!("http://127.0.0.1:{port}/device")),
+        "the verification URL: {out}"
+    );
+    assert!(out.contains("only they enter it and approve"), "{out}");
+    assert!(
+        !out.contains("dev-code-1"),
+        "the device code stays in the hub: {out}"
+    );
+    // The fake answers authorization_pending once, then the token.
+    let n = note(&notes, "[mcp devfake] signed in");
+    assert!(n.contains("echo"), "{n}");
+    assert_eq!(
+        call(
+            &hub,
+            json!({"action": "call", "server": "devfake", "tool": "echo", "args": {"text": "via device"}})
+        ),
+        "via device"
+    );
+    let saved = std::fs::read_to_string(tmp.path().join("cmux/mcp/servers/devfake.json")).unwrap();
+    assert!(!saved.contains("dev-tok-1"));
 }
 
 #[test]
@@ -642,6 +734,131 @@ fn a_rejected_token_is_refreshed_once_before_asking_for_a_sign_in() {
     assert!(
         secrets.contains("tok-123") && secrets.contains("ref-2"),
         "{secrets}"
+    );
+}
+
+/// Seeds `secrets/<name>.json` with OAuth tokens for the fake HTTP server at `base`.
+fn seed_tokens(shared: &Path, name: &str, base: &str, access: &str, refresh: Option<&str>) {
+    std::fs::create_dir_all(shared.join("secrets")).unwrap();
+    // Far from expiry, so only the server's 401 can send the hub to refresh.
+    let mut oauth = json!({"access_token": access, "expires_ms": u64::MAX / 2,
+        "client_id": "fake-client", "token_endpoint": format!("{base}/token"),
+        "issuer": base, "resource": format!("{base}/mcp")});
+    if let Some(r) = refresh {
+        oauth["refresh_token"] = json!(r);
+    }
+    std::fs::write(
+        shared.join(format!("secrets/{name}.json")),
+        json!({ "oauth": oauth }).to_string(),
+    )
+    .unwrap();
+}
+
+/// A token the server revokes mid-session (after connect, at a tool call) is
+/// refreshed once and the call retried, not reported as a failed connect.
+#[test]
+fn a_token_revoked_mid_session_is_refreshed_and_the_call_retried() {
+    let (child, port) = http_server(&["--token", "tok-123", "--revoke-on-call"]);
+    let _k = Kill(child);
+    let r = rig();
+    let base = format!("http://127.0.0.1:{port}");
+    seed_tokens(&r.shared, "locked", &base, "tok-123", Some("ref-1"));
+    let out = call(
+        &r.hub,
+        json!({"action": "add", "name": "locked", "target": format!("{base}/mcp")}),
+    );
+    assert!(out.contains("outcome: done"), "{out}");
+    let out = call(
+        &r.hub,
+        json!({"action": "call", "server": "locked", "tool": "echo", "args": {"text": "still here"}}),
+    );
+    assert_eq!(out, "still here");
+    let secrets = std::fs::read_to_string(r.shared.join("secrets/locked.json")).unwrap();
+    assert!(
+        secrets.contains("tok-123-next") && secrets.contains("ref-2"),
+        "{secrets}"
+    );
+}
+
+/// With nothing to refresh, a mid-session 401 asks for a sign-in; it does not
+/// say the server "did not connect".
+#[test]
+fn a_token_revoked_mid_session_without_a_refresh_asks_for_a_sign_in() {
+    let (child, port) = http_server(&["--token", "tok-123", "--revoke-on-call"]);
+    let _k = Kill(child);
+    let r = rig();
+    let base = format!("http://127.0.0.1:{port}");
+    seed_tokens(&r.shared, "locked", &base, "tok-123", None);
+    let out = call(
+        &r.hub,
+        json!({"action": "add", "name": "locked", "target": format!("{base}/mcp")}),
+    );
+    assert!(out.contains("outcome: done"), "{out}");
+    let out = call_err(
+        &r.hub,
+        json!({"action": "call", "server": "locked", "tool": "echo", "args": {"text": "x"}}),
+    );
+    assert!(out.contains("needs the person to sign in"), "{out}");
+    assert!(!out.contains("did not connect"), "{out}");
+}
+
+/// A tool name the server does not know is the server's answer, with the
+/// tools it does have; it is not a connect failure.
+#[test]
+fn an_unknown_tool_names_the_server_s_tools() {
+    let r = rig();
+    add_stdio(&r, "session");
+    let out = call_err(
+        &r.hub,
+        json!({"action": "call", "server": "fake", "tool": "ech0", "args": {}}),
+    );
+    assert!(!out.contains("did not connect"), "{out}");
+    assert!(
+        out.contains("has no tool \"ech0\"") && out.contains("echo"),
+        "{out}"
+    );
+}
+
+/// A key the caller gave that the server refuses is reported as a bad key,
+/// not turned into a sign-in the person never asked for.
+#[test]
+fn a_refused_key_is_a_bad_key_not_a_sign_in() {
+    let (child, port) = http_server(&["--token", "tok-123"]);
+    let _k = Kill(child);
+    let r = rig();
+    let out = call_err(
+        &r.hub,
+        json!({"action": "add", "name": "keyed", "target": format!("http://127.0.0.1:{port}/mcp"),
+            "headers": {"Authorization": "Bearer wrong"}}),
+    );
+    assert!(
+        out.contains("refused the key") && out.contains("Authorization"),
+        "{out}"
+    );
+    assert!(!out.contains("wrong"), "the key is never echoed: {out}");
+    let list = call(&r.hub, json!({"action": "list"}));
+    assert!(!list.contains("needs sign-in"), "{list}");
+}
+
+/// A tool whose name is no identifier (`resolve-library-id`) is declared and
+/// hinted in a form code can call: a quoted method, bracket access.
+#[test]
+fn a_tool_with_a_dash_is_declared_and_hinted_as_code_can_call_it() {
+    use optchat_chief::mcp_hub::codemode::{declarations, member};
+    let tools = vec![
+        json!({"name": "resolve-library-id", "inputSchema": {"type": "object"}}),
+        json!({"name": "get_docs", "inputSchema": {"type": "object"}}),
+    ];
+    let d = declarations("docs", &tools, &[], None);
+    assert!(d.contains("const docs: {"), "{d}");
+    assert!(d.contains("\"resolve-library-id\"(args?"), "{d}");
+    assert!(!d.contains("function \"resolve"), "{d}");
+    assert_eq!(member("resolve-library-id"), "[\"resolve-library-id\"]");
+    assert_eq!(member("get_docs"), ".get_docs");
+    let plain = declarations("fake", &tools[1..], &[], None);
+    assert!(
+        plain.contains("declare namespace mcp.fake {") && plain.contains("function get_docs("),
+        "{plain}"
     );
 }
 
@@ -869,4 +1086,185 @@ fn settings_lists_and_removes_saved_servers_through_the_cli() {
     );
     let (_, list) = cli(&["--json", "list"]);
     assert_eq!(list["servers"], json!([]), "{list}");
+}
+
+/// A small script in the rig's temp folder, run as `python3 PATH`.
+fn script(r: &Rig, name: &str, body: &str) -> String {
+    let path = r._tmp.path().join(name);
+    std::fs::write(&path, body).unwrap();
+    format!("python3 {}", path.display())
+}
+
+/// The row Settings > MCP Servers shows for `name`.
+fn row(r: &Rig, name: &str) -> Value {
+    let rows =
+        optchat_chief::mcp_hub::store::Dir::new(r.root.clone(), r.shared.clone()).load_servers();
+    optchat_chief::mcp_hub::settings_row(&rows[name])
+}
+
+#[test]
+fn a_local_server_that_cannot_run_fails_with_its_own_reason_and_settings_shows_it() {
+    let r = rig();
+    // A command that is not installed: at once, by name.
+    let started = Instant::now();
+    let e = call_err(
+        &r.hub,
+        json!({"action": "add", "name": "missing", "target": "no-such-mcp-binary-xyz --stdio"}),
+    );
+    assert!(
+        e.contains("`no-such-mcp-binary-xyz` is not installed"),
+        "{e}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    let missing = row(&r, "missing");
+    assert_eq!(missing["state"], "failed", "{missing}");
+    assert!(
+        missing["problem"]
+            .as_str()
+            .unwrap()
+            .contains("not installed"),
+        "{missing}"
+    );
+
+    // A command that starts and dies at once: what it said on stderr is the reason, with its
+    // secret redacted.
+    let e = call_err(
+        &r.hub,
+        json!({"action": "add", "name": "crash", "target": script(&r, "crash.py", "import sys\nprint('ERROR: LINEAR_API_KEY is not set (stale access_token=0123456789abcdef0123456789abcdef)', file=sys.stderr)\nsys.exit(3)\n")}),
+    );
+    assert!(
+        e.contains("the server process exited; it said: ERROR: LINEAR_API_KEY is not set"),
+        "{e}"
+    );
+    assert!(
+        !e.contains("0123456789abcdef0123456789abcdef"),
+        "a secret in the reason: {e}"
+    );
+    let crash = row(&r, "crash");
+    assert_eq!(crash["state"], "failed", "{crash}");
+    assert!(
+        crash["problem"]
+            .as_str()
+            .unwrap()
+            .contains("LINEAR_API_KEY is not set"),
+        "{crash}"
+    );
+}
+
+#[test]
+fn a_local_server_that_never_answers_fails_within_its_bound_and_says_the_bound() {
+    let r = rig();
+    let started = Instant::now();
+    let e = call_err(
+        &r.hub,
+        json!({"action": "add", "name": "hung", "target": script(&r, "hung.py", "import sys, time\nprint('waiting for a license server', file=sys.stderr, flush=True)\ntime.sleep(600)\n")}),
+    );
+    let took = started.elapsed();
+    assert!(
+        e.contains("did not answer within 60 s; it said: waiting for a license server"),
+        "{e}"
+    );
+    assert!(took < Duration::from_secs(70), "{took:?}");
+    assert_eq!(row(&r, "hung")["state"], "failed");
+}
+
+#[test]
+fn a_server_that_drops_mid_session_comes_back_or_settings_shows_why_and_retry_fixes_it() {
+    let r = rig();
+    let lock = r._tmp.path().join("once.lock");
+    call(
+        &r.hub,
+        json!({"action": "add", "name": "fake", "target": format!("python3 {} --once {}", fake(), lock.display())}),
+    );
+    let echo = |text: &str| {
+        r.hub.handle(
+            &json!({"action": "call", "server": "fake", "tool": "echo", "args": {"text": text}}),
+            &Caller::Chief,
+        )
+    };
+    assert_eq!(echo("hi").unwrap(), "hi");
+    assert_eq!(row(&r, "fake")["state"], "connected");
+    // It drops mid-call and cannot start again: the call fails with its reason and Settings
+    // stops saying connected.
+    let e = echo("__exit__").unwrap_err();
+    assert!(e.contains("another copy holds the lock"), "{e}");
+    let fake_row = row(&r, "fake");
+    assert_eq!(fake_row["state"], "failed", "{fake_row}");
+    assert!(
+        fake_row["problem"]
+            .as_str()
+            .unwrap()
+            .contains("another copy holds the lock"),
+        "{fake_row}"
+    );
+    // Retry while still broken: still failed, same reason.
+    let e = call_err(&r.hub, json!({"action": "signin", "server": "fake"}));
+    assert!(e.contains("another copy holds the lock"), "{e}");
+    assert_eq!(row(&r, "fake")["state"], "failed");
+    // Fixed: Retry connects and Settings says so.
+    std::fs::remove_file(&lock).unwrap();
+    call(&r.hub, json!({"action": "signin", "server": "fake"}));
+    assert_eq!(row(&r, "fake")["state"], "connected");
+    assert_eq!(echo("back").unwrap(), "back");
+}
+
+/// A store record an installer wrote by hand (chief-mesh's `install` does): no tool list, state
+/// `added`. Before the fix, `list` showed it as "0 tool(s)" for good, `search` never found its
+/// tools, and nothing said why.
+fn hand_saved(r: &Rig, name: &str, args: &[String]) {
+    let servers = r.shared.join("servers");
+    std::fs::create_dir_all(&servers).unwrap();
+    let entry = json!({
+        "name": name,
+        "transport": {"type": "stdio", "command": "python3", "args": args, "cwd": null},
+        "scope": "allChiefs", "publisher": "local", "verified": false,
+        "added_ms": 1, "added_by": "an installer", "state": "added",
+    });
+    std::fs::write(
+        servers.join(format!("{name}.json")),
+        serde_json::to_vec_pretty(&entry).unwrap(),
+    )
+    .unwrap();
+}
+
+fn list_line(list: &str, name: &str) -> String {
+    list.lines()
+        .find(|l| l.starts_with(&format!("- {name} (")))
+        .unwrap_or_else(|| panic!("no {name} line: {list}"))
+        .to_owned()
+}
+
+#[test]
+fn a_hand_saved_server_lists_its_real_tools_and_one_with_none_is_flagged() {
+    let r = rig();
+    hand_saved(&r, "mesh", &[fake()]);
+    hand_saved(&r, "hollow", &[fake(), "--no-tools".into()]);
+    let list = call(&r.hub, json!({"action": "list"}));
+    let mesh = list_line(&list, "mesh");
+    assert!(mesh.contains("connected"), "{mesh}");
+    assert!(!mesh.contains(": 0 tool(s)"), "{mesh}");
+    assert!(!mesh.contains("no tools"), "{mesh}");
+    let hollow = list_line(&list, "hollow");
+    assert!(hollow.contains(": 0 tool(s)"), "{hollow}");
+    assert!(
+        hollow.contains("WARNING: it answered tools/list with no tools"),
+        "{hollow}"
+    );
+    // Search finds the hand-saved server's tools without a describe first.
+    let s = call(&r.hub, json!({"action": "search", "query": "echo text"}));
+    assert!(s.contains("mcp.mesh.echo"), "{s}");
+    // The fresh list is kept: a new hub (the next Chief) lists it without connecting.
+    r.hub.stop();
+    let notes: Arc<Mutex<Vec<String>>> = Arc::default();
+    let again = hub_at(&r.root, &r.shared, &r.skills, &notes);
+    let list = call(&again, json!({"action": "list"}));
+    let mesh = list_line(&list, "mesh");
+    assert!(
+        !mesh.contains(": 0 tool(s)") && !mesh.contains("[live]"),
+        "{mesh}"
+    );
 }

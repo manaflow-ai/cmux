@@ -74,7 +74,6 @@ extension ScreenContentView {
         // The bound is the screen's wait, not one change's: a change that comes while a snap waits keeps the count, so
         // a burst of changes or a held key cannot push the frame out without end. It gets the ticks that are left.
         if !frameInput.snapWaitsForContent { frameInput.snapRefreshesWaited = 0 }
-        frameInput.snapAwaitsPrograms = keyPress
         (frameInput.snapWaitsForContent, frameInput.presentationWaiting) = (true, true)
         context.requestFrames()
         return true
@@ -106,38 +105,27 @@ extension ScreenContentView {
 
     /// Whether a held snap waits on at this frame tick. Counts this tick.
     ///
-    /// Any held snap waits for the ``PaneCommitSurface``s of its resized panes, at most ``commitBound`` ticks.
+    /// A held snap waits only for the ``PaneCommitSurface``s of its resized panes, at most ``commitBound`` ticks.
     ///
-    /// A key press's snap also waits for its terminals' programs (RESIZE P0 20; films px-keys-held-2-s1r-claude under
-    /// Reduce Motion, cmux21 1x 120 Hz): the press's grid went to each resized terminal's program with its size drawn
-    /// ahead, and a full-screen program that has not redrawn at it by the tick would show its old picture in the new pane
-    /// (the terminal's presenter keeps its old size and picture for the redraw, while the pane, its divider and its ground
-    /// take the new size: the program's rules and status line end at the old width for a refresh). So the snap waits with
-    /// the terminal, as a key spring's frames do (``PaneMotionHoldFollowing/aheadOfFollowAwaitsContent(refreshesWaited:)``,
-    /// each content bounds its wait), and the tick that shows it shows the redraw with the new size in one commit. A
-    /// structural snap (a split, a close, a zoom) does not wait for programs: its grid goes when it shows.
+    /// It never waits for a terminal's program (the user's rule, 2026-11-28: "resizing windows or panes should never be
+    /// blocked by waiting for something for any reason"; it supersedes RESIZE P0 20 and 21, where a key press's snap
+    /// waited for each full-screen program's redraw at its new grid, up to 4 refreshes). A key press's grid goes to
+    /// each resized terminal's program with its size drawn ahead in the key's turn, so the program can redraw by the
+    /// tick. One that has not trails its pane, as in a divider drag: its presenter keeps the program's last picture
+    /// at its old size, top-left, until the redraw (``TerminalSurfaceView/programHoldTicks``).
     func heldSnapAwaitsContent() -> Bool {
         guard frameInput.snapWaitsForContent, window != nil, !isHiddenOrHasHiddenAncestor else { return false }
         frameInput.snapRefreshesWaited += 1
         let waited = frameInput.snapRefreshesWaited
-        if waited <= Self.commitBound, frameInput.commitAwaited.contains(where: { frameInput.commitSurfaces[$0] != nil }) { return true }
-        guard frameInput.snapAwaitsPrograms else { return false }
-        for pane in paneFrames.keys {
-            guard let host = context.hosts[pane], host.superview === self else { continue }
-            if host.snapAwaitsContent(refreshesWaited: waited) { return true }
-        }
-        return false
+        return waited <= Self.commitBound && frameInput.commitAwaited.contains { frameInput.commitSurfaces[$0] != nil }
     }
 
     /// The frame tick (or a settle: the screen parks, Reduce Motion lands everything) shows the held snap.
     func presentHeldSnap() {
         guard frameInput.snapWaitsForContent else { return }
-        (frameInput.snapWaitsForContent, frameInput.snapAwaitsPrograms) = (false, false)
-        // The snap waited for its content (bounded): each terminal it places shows at its new size in this commit, with
-        // its program's redraw or the size only, never its old size in the new pane (RESIZE P0 21).
+        frameInput.snapWaitsForContent = false
         for pane in paneFrames.keys {
             guard let host = context.hosts[pane], host.superview === self else { continue }
-            host.snapWillShow()
             // A surface that did not report by the bound is late: its pane shows its own ground until it does. Each
             // pane this commit places shows its ground only for a report it is still owed: one whose producer went (an
             // older change left it late, and this one found no surface in it) shows its content again here.
@@ -174,6 +162,14 @@ extension ScreenContentView {
         hideSnapDeparted()
         guard frameInput.changeIsUnshown else { return }
         frameInput.changeIsUnshown = false
+        // A timed change's panes show in this pass's commit: its first frame (a right split's picture was its first
+        // frame, `openSplitFromSnapshot`).
+        showTimedChange(pictured: snapshotOpen != nil)
+        if frameInput.showsSplit {
+            frameInput.showsSplit = false
+            // The split's live panes show in this pass's commit: a picture over them goes after its slide.
+            if snapshotOpen != nil { snapshotOpenLiveShown() }
+        }
         reconcileDock()
         reconcileCanvasStacking()
         guard let chrome = frameInput.heldChrome else { return }
@@ -205,13 +201,7 @@ extension ScreenContentView {
     /// zoom's covered panes at the unzoom) show, at their places. Returns whether any did.
     func showSnapReturning() -> Bool {
         guard !frameInput.snapReturning.isEmpty else { return false }
-        var shown = false
-        for pane in frameInput.snapReturning {
-            guard paneFrames[pane] != nil, let host = context.hosts[pane], host.superview === self, host.isHidden else { continue }
-            host.isHidden = false
-            shown = true
-        }
-        frameInput.snapReturning = []
-        return shown
+        defer { frameInput.snapReturning = [] }
+        return context.showReturning(frameInput.snapReturning.filter { paneFrames[$0] != nil }, on: self)
     }
 }

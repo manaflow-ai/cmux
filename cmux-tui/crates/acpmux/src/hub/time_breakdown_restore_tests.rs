@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A chat's time breakdown survives a daemon restart without folding the chat's journal again
 //! (`hub/views.rs` `seed_time_breakdown`, the copy `time_breakdown::FILE`). An open of a long
 //! chat read its whole journal in the background to fold it (a 40 MB chat: 5 to 15 MB read inside

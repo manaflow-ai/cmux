@@ -63,8 +63,7 @@ fn cmux_next_notification_source_is_on_event_marker_and_snapshot_and_survives_re
     assert!(sources.contains(&serde_json::json!("terminal")), "{sources:?}");
     assert!(sources.contains(&serde_json::json!("cli")), "{sources:?}");
     drop(events);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let mux = open();
     let ledger = mux.resource_notifications(16);
@@ -75,8 +74,7 @@ fn cmux_next_notification_source_is_on_event_marker_and_snapshot_and_survives_re
         mux.terminal_notification(&terminal_id).map(|marker| marker.source),
         Some(NotificationSource::Terminal)
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -100,6 +98,64 @@ fn cmux_next_agent_hook_notifications_have_the_agent_source() {
         mux.terminal_notification(&terminal_id).map(|marker| marker.source),
         Some(NotificationSource::Agent)
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn agent_delivery_posts_a_badge_and_a_banner_and_skips_disabled_completion() {
+    let mux = test_mux();
+    let dir = cmux_unix_socket::short_test_dir("notify-levels");
+    let config = dir.path().join("cmux-next.json");
+    std::fs::write(
+        &config,
+        r#"{"notifications":{"delivery":{
+        "permissionRequest":"banner","question":"badge","taskComplete":"off"
+    }}}"#,
+    )
+    .unwrap();
+    assert!(mux.start_settings_owner(settings::SettingsPaths {
+        config,
+        seed: None,
+        state_dir: None,
+        watch: false,
+        reader: Box::new(cmux_config::managed::FixedManagedReader::default()),
+    }));
+    let surface = mux.new_workspace(None, None).unwrap();
+    let terminal = surface.terminal_public_id().unwrap().to_string();
+    let events = mux.subscribe();
+    for (seq, (event, payload)) in [
+        ("PermissionRequest", serde_json::json!({"tool_name":"Bash"})),
+        ("PermissionRequest", serde_json::json!({"tool_name":"AskUserQuestion"})),
+        ("Stop", serde_json::json!({})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ingress = crate::agent_hooks::agent_hook_journal_ingress(
+            "claude",
+            event,
+            Some(&terminal),
+            payload,
+        )
+        .unwrap();
+        mux.apply_agent_hook_record(&ingress, seq as u64 + 1).unwrap();
+    }
+    let posted: Vec<_> = events
+        .try_iter()
+        .filter_map(|event| match event {
+            MuxEvent::Notification(note) => Some((note.title, note.desktop)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        posted,
+        vec![
+            ("Claude needs approval".to_owned(), true),
+            ("Claude asked a question".to_owned(), false)
+        ]
+    );
+    assert_eq!(mux.resource_notifications(16).len(), 2);
+    assert!(mux.surface_notification(surface.id).is_some_and(|marker| marker.unread));
 }
 
 #[test]
@@ -411,8 +467,7 @@ fn assert_held_agent_finish_retries(release_event: &str) {
     mux.apply_agent_hook_record(&release, 5).unwrap();
     assert_eq!(mux.resource_notifications(16).len(), 1, "a replay must not post twice");
     drop(connection);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -1037,4 +1092,201 @@ fn a_poster_names_the_leader_it_reports() {
         NotificationPoster::of_terminal(7, group, |leader| Some(format!("/bin/program-{leader}")))
             .expect("a poster");
     assert_eq!(poster.executable, format!("/bin/program-{}", poster.pid));
+}
+
+/// A mux whose settings file sets `notifications.delivery.blocked` to
+/// `level` (`None`: the key is absent, its default).
+#[cfg(unix)]
+fn blocked_delivery_mux(level: Option<&str>) -> (Arc<Mux>, cmux_unix_socket::TestDir) {
+    let mux = test_mux();
+    let dir = cmux_unix_socket::short_test_dir("notify-blocked");
+    let config = dir.path().join("cmux-next.json");
+    let delivery =
+        level.map_or(serde_json::json!({}), |level| serde_json::json!({"blocked": level}));
+    std::fs::write(
+        &config,
+        serde_json::json!({"notifications": {"delivery": delivery}}).to_string(),
+    )
+    .unwrap();
+    assert!(mux.start_settings_owner(settings::SettingsPaths {
+        config,
+        seed: None,
+        state_dir: None,
+        watch: false,
+        reader: Box::new(cmux_config::managed::FixedManagedReader::default()),
+    }));
+    (mux, dir)
+}
+
+/// The notifications `report` posts while it runs: title and banner flag.
+#[cfg(unix)]
+fn posted_during(mux: &Mux, report: impl FnOnce()) -> Vec<(String, bool)> {
+    let events = mux.subscribe();
+    report();
+    events
+        .try_iter()
+        .filter_map(|event| match event {
+            MuxEvent::Notification(note) => Some((note.title, note.desktop)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn agent_turning_blocked_posts_once_per_transition_when_blocked_delivery_is_banner() {
+    let (mux, _dir) = blocked_delivery_mux(Some("banner"));
+    let surface = mux.new_workspace(None, None).unwrap();
+    let report = |state| {
+        mux.report_agent(surface.id, state, AgentSource::Plugin, Some("codex".into())).unwrap();
+    };
+    assert!(posted_during(&mux, || report(AgentState::Working)).is_empty());
+    assert_eq!(
+        posted_during(&mux, || report(AgentState::Blocked)),
+        vec![("Agent is blocked".to_owned(), true)]
+    );
+    assert!(mux.surface_notification(surface.id).is_some_and(|marker| marker.unread));
+    // Still Blocked: no second post.
+    assert!(posted_during(&mux, || report(AgentState::Blocked)).is_empty());
+    // Unblocked, then Blocked again: a new transition posts again.
+    report(AgentState::Working);
+    std::thread::sleep(Duration::from_millis(5));
+    assert_eq!(posted_during(&mux, || report(AgentState::Blocked)).len(), 1);
+    let blocked = mux
+        .resource_notifications(16)
+        .into_iter()
+        .filter(|note| note.title == "Agent is blocked")
+        .collect::<Vec<_>>();
+    assert_eq!(blocked.len(), 2);
+    assert!(
+        blocked.iter().all(|note| note.source == NotificationSource::Agent
+            && note.level == NotificationLevel::Warning)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn agent_blocked_delivery_off_or_unset_suppresses_and_badge_skips_the_banner() {
+    for level in [None, Some("off")] {
+        let (mux, _dir) = blocked_delivery_mux(level);
+        let surface = mux.new_workspace(None, None).unwrap();
+        let posted = posted_during(&mux, || {
+            mux.report_agent(surface.id, AgentState::Blocked, AgentSource::Plugin, None).unwrap();
+        });
+        assert!(posted.is_empty(), "{level:?} posted {posted:?}");
+        assert!(mux.resource_notifications(16).is_empty(), "{level:?}");
+    }
+    let (mux, _dir) = blocked_delivery_mux(Some("badge"));
+    let surface = mux.new_workspace(None, None).unwrap();
+    let posted = posted_during(&mux, || {
+        mux.report_agent(surface.id, AgentState::Blocked, AgentSource::Socket, None).unwrap();
+    });
+    assert_eq!(posted, vec![("Agent is blocked".to_owned(), false)]);
+    assert!(mux.surface_notification(surface.id).is_some_and(|marker| marker.unread));
+}
+
+#[cfg(unix)]
+#[test]
+fn agent_hook_block_keeps_its_own_alert_and_posts_no_second_blocked_notification() {
+    let (mux, _dir) = blocked_delivery_mux(Some("banner"));
+    let surface = mux.new_workspace(None, None).unwrap();
+    let terminal = surface.terminal_public_id().unwrap().to_string();
+    let ingress = crate::agent_hooks::agent_hook_journal_ingress(
+        "claude",
+        "PermissionRequest",
+        Some(&terminal),
+        serde_json::json!({"tool_name":"Bash"}),
+    )
+    .unwrap();
+    let posted = posted_during(&mux, || mux.apply_agent_hook_record(&ingress, 1).unwrap());
+    assert_eq!(posted, vec![("Claude needs approval".to_owned(), true)]);
+}
+
+#[test]
+fn antigravity_stop_waits_for_fully_idle_before_notifying_finished() {
+    let mux = test_mux();
+    let surface = mux.new_workspace(None, None).unwrap();
+    let terminal_id = surface.terminal_public_id().cloned().unwrap();
+    let ingress = |event: &str, native: Value| {
+        crate::agent_hooks::agent_hook_journal_ingress(
+            "antigravity",
+            event,
+            Some(&terminal_id.to_string()),
+            native,
+        )
+        .unwrap()
+    };
+
+    let start = ingress(
+        "PreInvocation",
+        serde_json::json!({"conversationId": "conv-agy-1", "invocationNum": 1}),
+    );
+    assert_eq!(start.kind, "agent.turn.started");
+    assert_eq!(start.payload["normalized"]["agent_session_id"], serde_json::json!("conv-agy-1"));
+    mux.apply_agent_hook_record(&start, 1).unwrap();
+    assert_eq!(
+        mux.agent_records.lock().unwrap().get(&terminal_id).map(|record| record.state),
+        Some(AgentState::Working)
+    );
+
+    // Intermediate Stop while background tasks or subagents are still running.
+    let busy_payload = serde_json::json!({
+        "conversationId": "conv-agy-1",
+        "terminationReason": "NO_TOOL_CALL",
+        "fullyIdle": false,
+        "message": "Waiting on subagents"
+    });
+    assert_eq!(
+        crate::agent_hooks::agent_hook_live_reply("antigravity", "Stop", &busy_payload),
+        None
+    );
+    let busy_stop = ingress("Stop", busy_payload);
+    assert_eq!(busy_stop.kind, "agent.state.changed");
+    mux.apply_agent_hook_record(&busy_stop, 2).unwrap();
+    assert!(
+        mux.resource_notifications(16).is_empty(),
+        "Stop with fullyIdle=false must not notify finished"
+    );
+    assert_eq!(
+        mux.agent_records.lock().unwrap().get(&terminal_id).map(|record| record.state),
+        Some(AgentState::Working)
+    );
+
+    // Final Stop once all background work is done.
+    let idle_payload = serde_json::json!({
+        "conversationId": "conv-agy-1",
+        "terminationReason": "NO_TOOL_CALL",
+        "fullyIdle": true,
+        "message": "All done"
+    });
+    assert_eq!(
+        crate::agent_hooks::agent_hook_live_reply("antigravity", "Stop", &idle_payload).as_deref(),
+        Some("All done")
+    );
+    let idle_stop = ingress("Stop", idle_payload);
+    assert_eq!(idle_stop.kind, "agent.turn.completed");
+    mux.apply_agent_hook_record(&idle_stop, 3).unwrap();
+    let posted = mux.resource_notifications(16);
+    assert_eq!(posted.len(), 1);
+    assert_eq!(posted[0].title, "Antigravity finished");
+    assert_eq!(
+        mux.agent_records.lock().unwrap().get(&terminal_id).map(|record| record.state),
+        Some(AgentState::Idle)
+    );
+}
+
+#[test]
+fn antigravity_stop_without_fully_idle_still_completes() {
+    let ingress = crate::agent_hooks::agent_hook_journal_ingress(
+        "antigravity",
+        "Stop",
+        None,
+        serde_json::json!({"conversationId": "conv-agy-legacy"}),
+    )
+    .unwrap();
+    assert_eq!(ingress.kind, "agent.turn.completed");
+    assert_eq!(
+        ingress.payload["normalized"]["agent_session_id"],
+        serde_json::json!("conv-agy-legacy")
+    );
 }

@@ -74,8 +74,8 @@ extension WorkspaceTabsSource {
     }
 
     /// `tab`'s facts, as Rust reads them.
-    /// Off (Settings → Terminal → Terminal and Chat Toggle, the default), no tab offers the toggle
-    /// and nothing below reads the Mac's chats for it.
+    /// With the Terminal and Chat toggle off (`CmuxMobilePreferences.terminalChatToggle`, on by
+    /// default), no tab offers the toggle and nothing below reads the Mac's chats for it.
     func terminalChatFacts(_ tab: WorkspaceTab, in workspace: Workspace) -> TerminalChatFacts {
         let on = terminalChatToggleOn()
         switch tab.kind {
@@ -182,7 +182,10 @@ extension WorkspaceTabsSource {
                 // The terminal stays reachable: the tab falls back to it, and says why.
                 guard let self else { return }
                 terminalChatLog.error("view only chat failed: \(String(describing: error), privacy: .public)")
-                if self.chosenFaces[tabID] != .terminal { self.chosenFaces[tabID] = .terminal }
+                // Not while the Mac's link is down or coming back: the failure is the link's, and the
+                // person's own chat face stays what they chose.
+                let linkUp = self.store.macConnection[macID].map { $0 == .connected } ?? true
+                if linkUp, self.chosenFaces[tabID] != .terminal { self.chosenFaces[tabID] = .terminal }
                 self.show(Self.message(error))
             }
         }
@@ -257,6 +260,7 @@ struct TerminalChatPair<Terminal: View, Chat: View>: View {
                 .opacity(showsChat ? 1 : 0)
                 .allowsHitTesting(showsChat)
                 .accessibilityHidden(!showsChat)
+                .environment(\.chatFaceHidden, !showsChat)
         }
     }
 }
@@ -271,8 +275,8 @@ struct TerminalChatPage<Terminal: View>: View {
     let topInset: CGFloat
     let reportScroll: (CGFloat) -> Void
     @ViewBuilder let terminal: Terminal
-    /// Settings → Terminal → Terminal and Chat Toggle: read so turning it off drops a shown chat
-    /// face at once (`terminalChatFacts` reads the same key).
+    /// The Terminal and Chat toggle: read so turning it off drops a shown chat face at once
+    /// (`terminalChatFacts` reads the same key).
     @AppStorage(CmuxMobilePreferences.Key.terminalChatToggle)
     private var toggleOn = CmuxMobilePreferences.defaultTerminalChatToggle
 

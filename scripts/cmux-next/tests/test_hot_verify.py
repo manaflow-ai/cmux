@@ -12,7 +12,9 @@ import contextlib
 import importlib.util
 import io
 import json
+import re
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -30,6 +32,12 @@ _spec = importlib.util.spec_from_file_location("hot_verify", ENGINE)
 hv = importlib.util.module_from_spec(_spec)
 sys.modules["hot_verify"] = hv
 _spec.loader.exec_module(hv)
+# The real reader, kept before PlanTest.setUp replaces it so no test reads the live controller.
+REAL_POOL_METRICS = hv._linux_pool_metrics
+# No test submits a real fleet build: a look that reaches build_swift_app without its own _ci_client patch finds no
+# client (LookError). 2026-11-28: once FFI changes took the fleet app path, a refusal test ran the real cmux-ci and
+# queued a cmux build on the fleet.
+os.environ["CMUX_CI"] = "/nonexistent/cmux-ci-in-tests"
 
 # cmuxterm-hq build-fleet/hot-verify MARKER, copied: the line the PR comment and the NOW metric read.
 HQ_MARKER = r"<!-- cmux-hot-verify sha=([0-9a-f]{40}) app=(\S+) layers=([a-z,]+) source=(worktree|pr) -->"
@@ -92,6 +100,10 @@ class PlanTest(unittest.TestCase):
         self.saved = (h.tree_key, h.published)
         h.tree_key = lambda repo, sha: self.fx.git("rev-parse", f"{sha}:cmux-tui", cwd=Path(repo))
         h.published = lambda key: True
+        # No test reads the live controller: the app build's wait reads no pool metrics unless a test gives some.
+        metrics = unittest.mock.patch.object(hv, "_linux_pool_metrics", return_value=None)
+        metrics.start()
+        self.addCleanup(metrics.stop)
 
     def tearDown(self):
         h = hv.hot()
@@ -116,6 +128,13 @@ class PlanTest(unittest.TestCase):
         planned = self.plan(self.fx.change({"cmux-tui/crates/cmux-tui/src/main.rs": "fn main() {}\n"}))
         self.assertEqual(planned["layers"], ["rust"])
         self.assertFalse(planned["needs_build"])
+
+    def test_a_daemon_plan_says_whether_the_head_s_tree_is_published(self):
+        # The worker builds the head's daemon (look --rust-binary-head) only when CI published none (a lane head).
+        head = self.fx.change({"cmux-tui/crates/cmux-tui/src/main.rs": "fn main() {}\n"})
+        self.assertTrue(self.plan(head)["tree_published"])
+        hv.hot().published = lambda key: False
+        self.assertFalse(self.plan(head)["tree_published"])
 
     def test_web_and_daemon(self):
         planned = self.plan(self.fx.change({"webviews/src/app.tsx": "export const title = 'x'\n",
@@ -201,6 +220,31 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(planned["fork"], tip)
         self.assertTrue(any("behind" in note for note in planned["notes"]), planned["notes"])
 
+    def test_an_app_newer_than_the_change_s_fork_is_noted(self):
+        # cmux#64758: a look of a PR forked before the nightly overlaid its older web bundle on the newer app and
+        # drew a blank New Tab with no note saying the app was ahead of the change's fork.
+        head = self.fx.change({"webviews/src/app.tsx": "export const title = 'Home 4'\n"})
+        app = self.advance_base({"webviews/src/newtab.tsx": "export const newTab = 2\n", "docs/notes.md": "x\n"})
+        planned = self.plan(head, base=app)
+        self.assertEqual(planned["fork"], self.fx.base)
+        self.assertEqual(planned["base"], app)
+        ahead = [note for note in planned["notes"] if "ahead of the change's fork" in note]
+        self.assertEqual(len(ahead), 1, planned["notes"])
+        self.assertIn("1 commits ahead", ahead[0])
+        self.assertIn("(1 of them in webviews/)", ahead[0])
+
+    def test_an_app_that_already_has_the_head_has_no_gap_note(self):
+        # A merged PR looked at on a nightly that ships it: "the app already contains" it, not "ahead of its fork".
+        head = self.fx.change({"webviews/src/app.tsx": "export const title = 'Home 6'\n"})
+        app = self.fx.commit({"docs/notes.md": "later\n"}, "after the change", parent=head)
+        planned = self.plan(head, base=app)
+        self.assertFalse([note for note in planned["notes"] if "ahead of the change's fork" in note],
+                         planned["notes"])
+
+    def test_an_app_at_the_change_s_fork_has_no_gap_note(self):
+        planned = self.plan(self.fx.change({"webviews/src/app.tsx": "export const title = 'Home 5'\n"}))
+        self.assertFalse([note for note in planned["notes"] if "ahead" in note or "behind" in note], planned["notes"])
+
     def test_the_change_s_own_swift_still_needs_a_build_after_drift(self):
         tip = self.advance_base({"docs/notes.md": "drift\n"})
         head = self.fx.commit({"Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift":
@@ -219,16 +263,6 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(planned["layers"], ["rust"])
         self.assertFalse(planned["needs_build"], planned["build"])
 
-    def test_ffi_drift_still_needs_a_build_for_a_daemon_change(self):
-        # Review of #43811: the head's daemon would speak FFI changes merged after the nightly, which it does not link.
-        tip = self.advance_base({"cmux-tui/crates/cmux-app-ffi/src/lib.rs": "pub fn ffi() -> u32 { 2 }\n"})
-        head = self.fx.commit({"cmux-tui/crates/cmux-tui/src/main.rs": "fn main() { println!(\"mine\"); }\n"},
-                              "change", parent=tip)
-        planned = self.plan(head)
-        self.assertTrue(planned["needs_build"])
-        self.assertIn("Rust the app links (FFI), in the commits the app lacks", planned["build"])
-        self.assertEqual(planned["layers"], [])
-
     PIN = ('{"url": "https://github.com/manaflow-ai/cmux/releases/download/'
            'cmux-app-ffi-%s/CCmuxAppFFI.xcframework.zip", "checksum": "%s"}\n')
 
@@ -245,16 +279,17 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(planned["layers"], ["rust"])
         self.assertFalse(planned["needs_build"], planned["build"])
 
-    def test_ffi_drift_that_moves_the_pin_still_needs_a_build(self):
-        self.fx.base = self.fx.commit({hv.FFI_PIN_FILE: self.PIN % ("a" * 40, "0" * 64)}, "pin",
-                                      parent=self.fx.base)
+    def test_ffi_drift_that_moves_the_pin_swaps_the_daemon_applied_onto_the_app(self):
+        # Before cmuxterm-hq#13435 this needed a build; the change's own commits on the app's commit keep its pin.
+        pin = self.PIN % ("a" * 40, "0" * 64)
+        self.fx.base = self.fx.commit({hv.FFI_PIN_FILE: pin}, "pin", parent=self.fx.base)
         tip = self.advance_base({"cmux-tui/crates/cmux-app-ffi/src/lib.rs": "pub fn ffi() -> u32 { 2 }\n",
                                  hv.FFI_PIN_FILE: self.PIN % ("b" * 40, "1" * 64)})
         head = self.fx.commit({"cmux-tui/crates/cmux-tui/src/main.rs": "fn main() { println!(\"mine\"); }\n"},
                               "change", parent=tip)
         planned = self.plan(head)
-        self.assertTrue(planned["needs_build"])
-        self.assertIn("Rust the app links (FFI), in the commits the app lacks", planned["build"])
+        self.assert_onto_app(planned, self.fx.base, {hv.FFI_PIN_FILE: pin,
+                                                     "cmux-tui/crates/cmux-app-ffi/src/lib.rs": "pub fn ffi() -> u32 { 1 }\n"})
 
     def test_a_repin_the_app_lacks_puts_the_fork_s_release_in_first(self):
         # 2026-11-17: 7 of the 8 Rust looks that failed planned `rust` here, then ended `hot-apply.py apply --parts
@@ -274,12 +309,13 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(planned["ffi_baseline"]["app_pin_source"], "a" * 40)
         with unittest.mock.patch.object(h.ffi_part, "additive", return_value=["drops ffi_old()"]):
             planned = self.plan(head)
-        self.assertTrue(planned["needs_build"])
-        self.assertEqual(planned["build"]["Rust the app links (FFI), in the commits the app lacks"], [hv.FFI_PIN_FILE])
+        # The app cannot take the fork's release: since cmuxterm-hq#13435 the change's own commits go onto the app's
+        # commit, which keeps the app's release, instead of needing a build.
+        self.assert_onto_app(planned, self.fx.base, {hv.FFI_PIN_FILE: self.PIN % ("a" * 40, "0" * 64)})
         self.assertNotIn("ffi_baseline", planned)
         self.assertTrue(any("drops ffi_old()" in note for note in planned["notes"]), planned["notes"])
 
-    def test_a_repin_the_app_lacks_with_rust_the_swift_build_reads_still_needs_a_build(self):
+    def test_a_repin_the_app_lacks_with_rust_the_swift_build_reads_goes_onto_the_app(self):
         # Review of cmux#46195: the fork's release brings the library up, not what the Swift build reads itself;
         # hot-apply leaves that, then holds the daemon back, so the look would end in exit 3 again.
         self.fx.base = self.fx.commit({hv.FFI_PIN_FILE: self.PIN % ("a" * 40, "0" * 64)}, "pin",
@@ -291,8 +327,8 @@ class PlanTest(unittest.TestCase):
         with unittest.mock.patch.object(h.ffi_part, "additive", return_value=[]), \
                 unittest.mock.patch.object(h, "swift_read_rust", return_value=["cmux-tui/include/cmux.h"]):
             planned = self.plan(head)
-        self.assertTrue(planned["needs_build"], planned)
-        self.assertIn("Rust the app links (FFI), in the commits the app lacks", planned["build"])
+        # Since cmuxterm-hq#13435 the change's own commits go onto the app's commit instead: its header and pin.
+        self.assert_onto_app(planned, self.fx.base, {hv.FFI_PIN_FILE: self.PIN % ("a" * 40, "0" * 64)})
         self.assertNotIn("ffi_baseline", planned)
 
     def test_a_repin_of_the_same_release_is_no_release_change(self):
@@ -308,7 +344,7 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(planned["needs_build"], planned["build"])
         self.assertNotIn("ffi_baseline", planned)
 
-    def test_a_change_branched_before_an_app_a_repin_ahead_needs_a_build(self):
+    def test_a_change_branched_before_an_app_a_repin_ahead_goes_onto_the_app(self):
         # cmux#44876's look: the change forked before the NIGHTLY, which pinned a newer release; hot-apply holds the
         # daemon back (an older release does not go in), so the plan must not say `rust`.
         self.fx.base = self.fx.commit({hv.FFI_PIN_FILE: self.PIN % ("a" * 40, "0" * 64)}, "pin",
@@ -319,9 +355,8 @@ class PlanTest(unittest.TestCase):
         app = self.fx.commit({hv.FFI_PIN_FILE: self.PIN % ("b" * 40, "1" * 64)}, "repin", parent=self.fx.base)
         with unittest.mock.patch.object(hv.hot().ffi_part, "additive", return_value=["drops ffi_new()"]):
             planned = self.plan(head, base=app)
-        self.assertTrue(planned["needs_build"], planned)
-        self.assertIn("Rust the app links (FFI): the app's release is not the change's", planned["build"])
-        self.assertNotIn("rust", planned["layers"])
+        # Since cmuxterm-hq#13435 the change's own commits go onto the app's commit: the app's newer release.
+        self.assert_onto_app(planned, app, {hv.FFI_PIN_FILE: self.PIN % ("b" * 40, "1" * 64)})
 
     def test_a_checkout_without_the_xcode_project_reads_the_rules_root(self):
         # The 2026-11-18 swap-vs-dev-build sample planned from such a checkout: with no project file every cmux-tui
@@ -392,14 +427,63 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(planned["layers"], [])
         self.assertFalse(planned["needs_build"])
 
-    def test_rust_branched_before_newer_app_rust_needs_build(self):
+    def assert_onto_app(self, planned: dict, app: str, files: dict) -> str:
+        """PLANNED swaps in the daemon of the change's own commits applied onto APP: a commit whose parent is APP
+        and whose FILES read as given (the app's other Rust, the change's own)."""
+        self.assertEqual(planned["layers"], ["rust"])
+        self.assertFalse(planned["needs_build"], planned["build"])
+        onto = planned["daemon_from"]
+        self.assertRegex(onto, r"^[0-9a-f]{40}$")
+        self.assertEqual(self.fx.git("rev-parse", f"{onto}^1"), app)
+        for path, text in files.items():
+            self.assertEqual(self.fx.git("show", f"{onto}:{path}") + "\n", text, path)
+        self.assertEqual(planned["tree_key"], hv.hot().tree_key(self.fx.repo, onto))
+        self.assertEqual(planned["head"], planned["marker_sha"])
+        self.assertTrue(any("applied onto the app's commit" in note for note in planned["notes"]), planned["notes"])
+        return onto
+
+    def test_rust_branched_before_newer_app_rust_swaps_the_daemon_applied_onto_the_app(self):
+        # cmuxterm-hq#13435: 73 of 132 needs-build steps in a week were this class, and none for the PR's own paths.
         head = self.fx.change({"cmux-tui/crates/cmux-tui/src/main.rs": "fn main() {}\n"})
-        app = self.fx.commit({"cmux-tui/crates/cmux-tui/Cargo.toml": '[package]\nname = "cmux-tui"\nversion = "1.0.0"\n'},
-                             "the app's newer Rust", parent=self.fx.base)
+        newer = '[package]\nname = "cmux-tui"\nversion = "1.0.0"\n'
+        app = self.fx.commit({"cmux-tui/crates/cmux-tui/Cargo.toml": newer}, "the app's newer Rust",
+                             parent=self.fx.base)
         planned = self.plan(head, base=app)
         self.assertEqual(planned["fork"], self.fx.base)
+        onto = self.assert_onto_app(planned, app, {"cmux-tui/crates/cmux-tui/Cargo.toml": newer,
+                                                   "cmux-tui/crates/cmux-tui/src/main.rs": "fn main() {}\n"})
+        self.assertEqual(self.plan(head, base=app)["daemon_from"], onto, "the same change plans the same commit")
+
+    def test_rust_branched_before_conflicting_app_rust_still_needs_a_build(self):
+        head = self.fx.change({"cmux-tui/crates/cmux-tui/src/main.rs": "fn main() { println!(\"mine\"); }\n"})
+        app = self.fx.commit({"cmux-tui/crates/cmux-tui/src/main.rs": "fn main() { println!(\"theirs\"); }\n"},
+                             "the app's newer Rust", parent=self.fx.base)
+        planned = self.plan(head, base=app)
         self.assertTrue(planned["needs_build"])
         self.assertIn("Rust the app has and the change lacks", planned["build"])
+        self.assertNotIn("daemon_from", planned)
+        self.assertTrue(any("do not apply cleanly" in note for note in planned["notes"]), planned["notes"])
+
+    def test_ffi_drift_swaps_the_daemon_applied_onto_the_app(self):
+        # cmuxterm-hq#13435: 59 of 132. The head's daemon would speak FFI changes merged after the nightly; the
+        # change's own commits applied onto the nightly's commit speak the FFI the nightly links.
+        tip = self.advance_base({"cmux-tui/crates/cmux-app-ffi/src/lib.rs": "pub fn ffi() -> u32 { 2 }\n"})
+        head = self.fx.commit({"cmux-tui/crates/cmux-tui/src/main.rs": "fn main() { println!(\"mine\"); }\n"},
+                              "change", parent=tip)
+        planned = self.plan(head)
+        self.assert_onto_app(planned, self.fx.base, {
+            "cmux-tui/crates/cmux-app-ffi/src/lib.rs": "pub fn ffi() -> u32 { 1 }\n",
+            "cmux-tui/crates/cmux-tui/src/main.rs": "fn main() { println!(\"mine\"); }\n"})
+
+    def test_the_change_s_own_ffi_still_needs_a_build_after_drift(self):
+        tip = self.advance_base({"cmux-tui/crates/cmux-tui/src/main.rs": "fn main() { println!(\"drift\"); }\n",
+                                 "cmux-tui/crates/cmux-app-ffi/src/lib.rs": "pub fn ffi() -> u32 { 2 }\n"})
+        head = self.fx.commit({"cmux-tui/crates/cmux-app-ffi/src/lib.rs": "pub fn ffi() -> u32 { 3 }\n"},
+                              "change", parent=tip)
+        planned = self.plan(head)
+        self.assertTrue(planned["needs_build"])
+        self.assertIn("Rust the app links (FFI)", planned["build"])
+        self.assertNotIn("rust", planned["layers"])
 
     def test_web_branched_before_the_app_stays_hot(self):
         head = self.fx.change({"webviews/src/app.tsx": "export const title = 'y'\n"})
@@ -430,6 +514,123 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(planned["layers"], ["web"])
         self.assertTrue(any("working tree has changes" in note for note in planned["notes"]))
         self.assertEqual(self.fx.git("status", "--porcelain"), "M webviews/src/app.tsx")  # nothing staged
+
+    def test_a_repeat_snapshot_reuses_its_kept_index_and_follows_every_change(self):
+        # team-dev-build-swap's 18:50Z 2026-11-28 row: the swap's second `app try` of an unchanged tree spent 4.0 s
+        # planning, through a throwaway index copy. The kept copy must give the same commit a fresh copy would.
+        repo = self.fx.repo
+        app = repo / "webviews/src/app.tsx"
+        app.write_text("export const title = 'one'\n")
+        first = hv.snapshot(repo)
+        slot = next((Path(os.environ["CMUX_HOT_VERIFY_CACHE"]) / "index").iterdir())
+        kept = (slot / "index").stat().st_mtime_ns
+        tree = lambda commit: self.fx.git("rev-parse", f"{commit}^{{tree}}")
+        self.assertEqual(tree(hv.snapshot(repo)), tree(first))  # unchanged: the same tree, through the kept copy
+        self.assertTrue((slot / "stamp").is_file())
+        self.assertGreaterEqual((slot / "index").stat().st_mtime_ns, kept)
+        # An edit, a new file, a deleted new file: each read as a fresh copy reads it.
+        app.write_text("export const title = 'two'\n")
+        (repo / "webviews/src/new.ts").write_text("export {}\n")
+        second = hv.snapshot(repo)
+        self.assertEqual(self.fx.git("show", f"{second}:webviews/src/app.tsx"), "export const title = 'two'")
+        self.assertEqual(self.fx.git("show", f"{second}:webviews/src/new.ts"), "export {}")
+        (repo / "webviews/src/new.ts").unlink()
+        third = hv.snapshot(repo)
+        self.assertNotIn("new.ts", self.fx.git("ls-tree", "-r", "--name-only", third))
+        # A file an earlier snapshot added that a .gitignore now ignores is left out, as a fresh copy leaves it.
+        (repo / "scratch.log").write_text("x\n")
+        self.assertIn("scratch.log", self.fx.git("ls-tree", "-r", "--name-only", hv.snapshot(repo)))
+        (repo / ".git/info").mkdir(exist_ok=True)
+        (repo / ".git/info/exclude").write_text("*.log\n")
+        self.assertNotIn("scratch.log", self.fx.git("ls-tree", "-r", "--name-only", hv.snapshot(repo)))
+        # A commit moves HEAD and the real index: the copy is made again, and a clean tree is HEAD itself.
+        app.write_text("export const title = 'one'\n")
+        self.fx.git("add", "webviews/src/app.tsx")
+        self.fx.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one")
+        self.assertEqual(hv.snapshot(repo), self.fx.git("rev-parse", "HEAD"))
+        self.assertEqual(self.fx.git("status", "--porcelain", "--untracked-files=no"), "")  # nothing staged
+
+    def test_the_lean_plan_plans_as_the_one_call_per_question_plan(self):
+        # team-dev-build-swap's probe: a repeat `app try` of a clean checkout at the app's commit ran 17 git
+        # processes in its plan. The lean plan must give every field the before arm gives, with fewer spawns.
+        repo = self.fx.repo
+        app = Path(self.tmp.name) / "Fake.app"
+        (app / "Contents").mkdir(parents=True)
+        plist = {"CMUXCommit": self.fx.base[:9]}
+        with open(app / "Contents/Info.plist", "wb") as fh:
+            plistlib.dump(plist, fh)
+        self.fx.git("checkout", "-q", "--detach", self.fx.base)
+        real = subprocess.run
+        # A dirty tree's snapshot is a new commit each time: one date makes the two arms' the same commit.
+        same_date = {"GIT_AUTHOR_DATE": "2026-11-29T00:00:00Z", "GIT_COMMITTER_DATE": "2026-11-29T00:00:00Z"}
+
+        def planned(arm: str) -> tuple[dict, int]:
+            spawned = []
+
+            def counted(cmd, *args, **kwargs):
+                spawned.append(cmd)
+                return real(cmd, *args, **kwargs)
+            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_LEAN_PLAN": arm, **same_date}), \
+                    unittest.mock.patch.object(subprocess, "run", counted):
+                return hv.plan(repo, f"dir:{repo}", str(app), None), len(spawned)
+        for case in ("clean at the app's commit", "a dirty tree", "a commit on the app's"):
+            if case == "a dirty tree":
+                (repo / "webviews/src/app.tsx").write_text("export const title = 'dirty'\n")
+            elif case == "a commit on the app's":
+                self.fx.git("add", "-A")
+                self.fx.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "on the app")
+            (before, spawned_before), (after, spawned_after) = planned("0"), planned("1")
+            self.assertEqual(after, before, case)
+            self.assertLess(spawned_after, spawned_before, case)
+            if case == "clean at the app's commit":
+                self.assertEqual(after["head"], self.fx.base)
+                self.assertEqual(after["layers"], [])
+                self.assertFalse(after["needs_build"])
+                self.assertIn("the app already contains SHA", after["notes"])
+            else:
+                self.assertNotEqual(after["head"], self.fx.base, case)
+                self.assertTrue(after["needs_build"], (case, after))  # the web change planned in full: a web ABI check
+
+    def test_the_status_led_add_stages_what_a_bare_add_all_stages(self):
+        # team-dev-build-swap's 01:20Z 2026-11-29 row: a repeat try's plan was 2.6 s, add -A's untracked walk,
+        # which git's untracked cache never serves. Status finds the paths; the tree must match a bare add -A's.
+        repo = self.fx.repo
+        tracked = self.fx.git("ls-files").splitlines()
+        (repo / tracked[0]).write_text("edited\n")
+        (repo / tracked[1]).unlink()
+        for name in (" lead.txt", "a*b.txt", "[x].txt", "sp ace.txt", "nested/deep/er/one.txt", "nested/two.txt"):
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(name + "\n")
+        (repo / "ab.txt").write_text("not matched by a*b as a glob\n")
+        (repo / ".git/info").mkdir(exist_ok=True)
+        (repo / ".git/info/exclude").write_text("*.log\n")
+        (repo / "nested/skip.log").write_text("ignored\n")
+        cache = Path(os.environ["CMUX_HOT_VERIFY_CACHE"])
+        trees = {}
+        for arm in ("0", "1"):
+            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_STATUS_ADD": arm,
+                                              "CMUX_HOT_VERIFY_CACHE": str(cache / arm)}):
+                trees[arm] = [self.fx.git("rev-parse", f"{hv.snapshot(repo)}^{{tree}}") for _ in range(2)]
+        self.assertEqual(trees["1"], trees["0"])
+        names = self.fx.git("ls-tree", "-r", "--name-only", trees["1"][0])
+        self.assertIn("nested/deep/er/one.txt", names)
+        self.assertNotIn("skip.log", names)
+        self.assertNotIn(tracked[1], names.splitlines())
+        # Nothing changed: no add at all, HEAD itself.
+        self.fx.git("checkout", "-q", "--", ".")
+        self.fx.git("clean", "-q", "-fd")
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(cache / "clean")}):
+            self.assertEqual(hv.snapshot(repo), self.fx.git("rev-parse", "HEAD"))
+
+    def test_a_held_kept_index_falls_back_to_a_throwaway_copy(self):
+        repo = self.fx.repo
+        (repo / "webviews/src/app.tsx").write_text("export const title = 'held'\n")
+        index = Path(self.fx.git("rev-parse", "--path-format=absolute", "--git-path", "index"))
+        head = self.fx.git("rev-parse", "HEAD")
+        with hv.kept_index(index, head) as (held, fresh):
+            self.assertTrue(fresh)
+            made = hv.snapshot(repo)  # a second snapshot while the first holds the slot
+        self.assertEqual(self.fx.git("show", f"{made}:webviews/src/app.tsx"), "export const title = 'held'")
 
     def test_a_clone_with_no_working_tree_reads_the_rules_from_feat_cmux_next(self):
         # The fleet's engine is an export of scripts/cmux-next over a blob-less clone with no checkout: the FFI
@@ -493,7 +694,9 @@ class PlanTest(unittest.TestCase):
                 parsed["needs_build"] = value.strip() == "true"
         self.assertEqual(parsed, {"layers": [], "needs_build": True})
 
-    def test_look_on_a_change_that_needs_a_build_exits_3_with_a_receipt(self):
+    def test_look_on_an_ffi_change_goes_to_the_fleet_app_build(self):
+        # The app links the FFI, so the change needs a build: the fleet app of the head carries it (built from
+        # source when the pin is stale). Here no client is reachable, so the look fails at that build, not exit 3.
         head = self.fx.change({"cmux-tui/crates/cmux-app-ffi/src/lib.rs": "pub fn ffi() -> u32 { 3 }\n"})
         app = Path(self.tmp.name) / "cmux NIGHTLY.app"
         (app / "Contents").mkdir(parents=True)
@@ -503,12 +706,569 @@ class PlanTest(unittest.TestCase):
         out = Path(self.tmp.name) / "look"
         code, _ = self.cli("look", "--source", f"sha:{head}", "--app", str(app), "--repo", str(self.fx.repo),
                            "--out", str(out), "--no-video")
-        self.assertEqual(code, 3)
         receipt = json.loads((out / "receipt.json").read_text())
         self.assertEqual(receipt["schema"], 1)
-        self.assertIsNone(receipt["marker"])
         self.assertTrue(receipt["plan"]["needs_build"])
+        self.assertTrue(receipt["plan"]["fleet_app"])
         self.assertIn("plan", receipt["phases"])
+        self.assertNotEqual(code, 3)
+
+    def fake_app(self, commit: str) -> Path:
+        import plistlib
+        app = Path(self.tmp.name) / "cmux NIGHTLY.app"
+        (app / "Contents").mkdir(parents=True, exist_ok=True)
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CMUXCommit": commit, "CFBundleVersion": "1"}))
+        return app
+
+    def test_run_on_uncarried_app_change_exits_3_with_its_plan_and_makes_no_copy(self):
+        """A resource or manifest change still needs a complete build and makes no copy."""
+        head = self.fx.change({"Packages/macOS/CmuxNext/Resources/Info.plist": "plist\n"})
+        app = self.fake_app(self.fx.base)
+        made = []
+        with unittest.mock.patch.object(hv.Side, "run", lambda side, *a, **k: made.append(a) or ""):
+            code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app), "--repo", str(self.fx.repo),
+                                  "--side", "try-test")
+        self.assertEqual(code, 3)
+        result = json.loads(text.strip().splitlines()[-1])
+        self.assertTrue(result["plan"]["needs_build"])
+        self.assertTrue(any("Swift" in why for why in result["plan"]["build"]), result["plan"]["build"])
+        self.assertEqual((result["side"], result["copy"]), ("try-test", None))
+        self.assertEqual(made, [])
+
+    def test_swift_app_fallback_is_only_for_the_carried_swift_layer(self):
+        self.assertTrue(hv.can_build_swift_app({"needs_build": True, "build": {"Swift": ["App.swift"]}}))
+        self.assertFalse(hv.can_build_swift_app({
+            "needs_build": True,
+            "build": {"Swift, resources or manifests": ["Resources/Info.plist"]},
+        }))
+        self.assertTrue(hv.can_build_swift_app({
+            "needs_build": True, "build": {"Swift, resources or manifests": ["App.swift"]},
+        }))
+
+    def test_a_fleet_app_covers_manifests_and_an_ffi_the_nightly_cannot_take(self):
+        def fleet(build):
+            return hv.can_build_swift_app({"needs_build": True, "build": build})
+
+        # 2026-11-28, cmux#62151's plan: Swift beside a Package.swift edit, its FFI not additive to the NIGHTLY's.
+        self.assertTrue(fleet({"Swift": ["Packages/macOS/CmuxNext/Sources/CmuxNextApp/Usage/AppResourceSource.swift"],
+                               "Swift, resources or manifests": ["Packages/macOS/CmuxNext/Package.swift"]}))
+        self.assertTrue(fleet({"Swift, resources or manifests": ["Packages/App/Package.resolved"]}))
+        self.assertTrue(fleet({"Swift": ["App.swift"], "Rust the app links (FFI)": ["pin.json"]}))
+        self.assertTrue(fleet({"Rust the app links (FFI): the app's release is not the change's": ["pin.json"]}))
+        self.assertTrue(fleet({"Rust the app links (FFI), in the commits the app lacks": ["lib.rs"]}))
+        self.assertTrue(fleet({"web ABI": ["the change's web needs ABI 5, the app has 4"]}))
+        # What changes what the app is, or has no NIGHTLY before, stays a build.
+        self.assertFalse(fleet({"Swift, resources or manifests": ["Resources/Info.plist"]}))
+        self.assertFalse(fleet({"Swift, resources or manifests": ["Resources/cmux.entitlements"]}))
+        self.assertFalse(fleet({"Swift": ["App.swift"], "unrelated history": ["x"]}))
+        self.assertFalse(fleet({"Swift": []}))
+
+    def test_fleet_zip_fallback_preserves_app_archive_with_ditto(self):
+        for code in (3, 1):
+            with self.subTest(bundle_exit=code):
+                self.zip_fallback(code)
+
+    def zip_fallback(self, code):
+        # Exit 1 too: a Linux-pool build's bundle fetch answered 404 (cmux#47278) while its zip was there.
+        scratch = Path(self.tmp.name) / f"zip-fallback-{code}"
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            if argv[1:3] == ["build", "cmux"]:
+                return subprocess.CompletedProcess(argv, 0, '{"id":"zip-job"}', "")
+            if "--bundle" in argv:
+                Path(argv[3]).mkdir(parents=True, exist_ok=True)
+                (Path(argv[3]) / "partial").write_text("partial")
+                return subprocess.CompletedProcess(argv, code, "", "no bundle")
+            if argv[0] == "ditto":
+                bundle = Path(argv[-1])
+                self.assertFalse((bundle / "partial").exists())
+                app = bundle / "cmux DEV.app/Contents"
+                app.mkdir(parents=True)
+                (app / "Info.plist").write_text("plist")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with unittest.mock.patch.object(hv, "_ci_client", return_value="/fake/cmux-ci"), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+            app = hv.build_swift_app(self.fx.repo, {"head": self.fx.base}, f"sha:{self.fx.base}", scratch)
+        self.assertEqual(app.name, "cmux DEV.app")
+        self.assertEqual(calls[-1][:3], ["ditto", "-x", "-k"])
+
+    def test_fleet_artifact_selects_outer_app_not_embedded_helpers(self):
+        bundle = Path(self.tmp.name) / "bundle"
+        outer = bundle / "App.app"
+        contents = outer / "Contents"
+        nested = contents / "Frameworks/Helper.app/Contents"
+        nested.mkdir(parents=True)
+        (nested / "Info.plist").write_text("plist")
+        (contents / "Info.plist").write_text("plist")
+        self.assertEqual(hv._artifact_app(bundle), outer)
+
+    def test_failed_fleet_steps_say_why_instead_of_crashing(self):
+        scratch = Path(self.tmp.name) / "scratch"
+
+        def fails_on(step, code, out):
+            def run(argv, **kwargs):
+                if argv[1] == step:
+                    return subprocess.CompletedProcess(argv, code, out, "")
+                if argv[1:3] == ["build", "cmux"]:
+                    return subprocess.CompletedProcess(argv, 0, '{"id":"job-9"}', "")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return run
+
+        for step, code, out, said in (("build", 1, "builder refused\n", "builder refused"),
+                                      ("build", 0, "not json", "no job id: not json"),
+                                      ("wait", 4, "job timed out\n", "job timed out"),
+                                      ("artifact", 2, "no artifact\n", "cmux-ci artifact job-9: no artifact"),
+                                      # A step that failed and said nothing: each of the 3 messages says so, and
+                                      # does not end at its colon.
+                                      ("build", 1, "", "app-try:%s: no output" % self.fx.base),
+                                      ("build", 0, "", "no job id: no output"),
+                                      ("artifact", 2, "", "cmux-ci artifact job-9: no output")):
+            with self.subTest(step=step, code=code), \
+                    unittest.mock.patch.object(hv, "_ci_client", return_value="/fake/cmux-ci"), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=fails_on(step, code, out)):
+                with self.assertRaises(hv.LookError) as raised:
+                    hv.build_swift_app(self.fx.repo, {"head": self.fx.base}, f"sha:{self.fx.base}", scratch)
+                self.assertIn(said, str(raised.exception))
+
+    def test_a_failed_fleet_app_build_says_its_error_not_the_waits_progress(self):
+        # 2026-11-28, cmux#63536: the build had failed on a link error, the look said "... still waiting".
+        scratch = Path(self.tmp.name) / "scratch"
+        progress = ("cmux-ci: job job-9 running on cmux-linux-pool-1 after 11m05s; still waiting "
+                    "(deadline 2026-11-28T08:17Z)\n")
+        failed = json.dumps({"id": "job-9", "state": "failed", "error": "exit status 1; rust_compile: tui-fetch: "
+                             "error: could not compile `cmux-tui`"})
+
+        def run(argv, **kwargs):
+            if argv[1:3] == ["build", "cmux"]:
+                return subprocess.CompletedProcess(argv, 0, '{"id":"job-9"}', "")
+            if argv[1] == "wait":
+                return subprocess.CompletedProcess(argv, 1, "", progress)
+            if argv[1] == "status":
+                return subprocess.CompletedProcess(argv, 0, failed + "\n", "")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with unittest.mock.patch.object(hv, "_ci_client", return_value="/fake/cmux-ci"), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+            with self.assertRaises(hv.LookError) as raised:
+                hv.build_swift_app(self.fx.repo, {"head": self.fx.base}, f"sha:{self.fx.base}", scratch)
+        said = str(raised.exception)
+        self.assertIn("fleet app build job-9 failed: exit status 1; rust_compile", said)
+        self.assertIn("cmux-ci log job-9", said)
+        self.assertNotIn("still waiting", said)
+
+    def test_swift_app_fallback_builds_a_clean_ref_with_cmux_ci(self):
+        head = self.fx.change({"Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift": "struct App { let x = 3 }\n"})
+        scratch = Path(self.tmp.name) / "scratch"
+        planned = {"head": head}
+        ci = "/fake/cmux-ci"
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            if argv[1:3] == ["build", "cmux"]:
+                return subprocess.CompletedProcess(argv, 0, '{"id":"job-1"}\n', "")
+            if argv[1] == "wait":
+                return subprocess.CompletedProcess(argv, 0, "done\n", "")
+            bundle = Path(argv[3])
+            app = bundle / "cmux DEV.app/Contents"
+            (app / "Resources").mkdir(parents=True)
+            (app / "Info.plist").write_bytes(b"plist")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with unittest.mock.patch.object(hv, "_ci_client", return_value=ci), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+            built = hv.build_swift_app(self.fx.repo, planned, f"sha:{head}", scratch)
+        self.assertEqual(built.name, "cmux DEV.app")
+        self.assertEqual(calls[0][0], [ci, "build", "cmux", "--builder", "linux", "--backend-mode", "local",
+                                      "--tag", f"app-try-{head[:12]}", "--ref", head, "--workspace", f"app-try:{head}"])
+        self.assertEqual(calls[0][1]["cwd"], self.fx.repo)
+        self.assertEqual(calls[1][0], [ci, "wait", "--timeout", str(hv.APP_BUILD_UNREAD), "job-1"])
+
+    def test_the_app_builds_wait_follows_the_pools_measured_p90_queue_and_run(self):
+        # 2026-11-27 from 12Z: the pool's cmux builds ran 2672 s at p90 after a 593 s p90 queue, past the old fixed
+        # 900 s wait (APPLY_SECONDS), so every Swift look stopped waiting mid-build.
+        today = {"done": 160, "queue_p90": 593.0, "run_p90": 2672.0}
+        self.assertEqual(hv.app_build_seconds(today), 4082)  # (593 + 2672) * 1.25, rounded up
+        self.assertGreater(hv.app_build_seconds(today), 593 + 3331)  # past that day's slowest build after a p90 queue
+        self.assertEqual(hv.app_build_seconds({"done": 9, "queue_p90": 10.0, "run_p90": 300.0}), hv.APP_BUILD_FLOOR)
+        self.assertEqual(hv.app_build_seconds({"done": 9, "queue_p90": 9000.0, "run_p90": 9000.0}), hv.APP_BUILD_CAP)
+        for unread in (None, {}, {"done": 0, "queue_p90": 0, "run_p90": 0}, {"done": 3, "queue_p90": "x"},
+                       {"done": 3, "queue_p90": float("nan"), "run_p90": 1.0}, {"done": 3, "run_p90": 2000.0}):
+            with self.subTest(metrics=unread):
+                self.assertEqual(hv.app_build_seconds(unread), hv.APP_BUILD_UNREAD)
+        self.assertEqual(hv.app_build_seconds({"done": 3, "queue_p90": float("inf"), "run_p90": 1.0}), hv.APP_BUILD_CAP)
+        self.assertGreaterEqual(hv.APP_BUILD_UNREAD, 593 + 2672)
+
+        scratch = Path(self.tmp.name) / "scratch"
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            if argv[1:3] == ["build", "cmux"]:
+                return subprocess.CompletedProcess(argv, 0, '{"id":"job-p90"}\n', "")
+            if argv[1] == "wait":
+                return subprocess.CompletedProcess(argv, 0, "done\n", "")
+            app = Path(argv[3]) / "cmux DEV.app/Contents"
+            app.mkdir(parents=True)
+            (app / "Info.plist").write_bytes(b"plist")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with unittest.mock.patch.object(hv, "_ci_client", return_value="/fake/cmux-ci"), \
+                unittest.mock.patch.object(hv, "_linux_pool_metrics", return_value=today), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+            hv.build_swift_app(self.fx.repo, {"head": self.fx.base}, f"sha:{self.fx.base}", scratch)
+        wait = next((argv, kwargs) for argv, kwargs in calls if argv[1] == "wait")
+        self.assertEqual(wait[0], ["/fake/cmux-ci", "wait", "--timeout", "4082", "job-p90"])
+        self.assertEqual(wait[1]["timeout"], 4082 + 30)
+
+    def test_the_pool_metrics_come_from_the_configured_controller(self):
+        seen = []
+
+        class Answer(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def urlopen(request, timeout):
+            seen.append((request.full_url, timeout))
+            return Answer(json.dumps({"metrics_24h": {"done": 4, "queue_p90": 1.0, "run_p90": 2.0}}).encode())
+
+        config = Path(self.tmp.name) / "client.json"
+        config.write_text(json.dumps({"controller": "http://controller.test:1/"}))
+        with unittest.mock.patch.dict(os.environ, {"CMUX_CI_CONTROLLER": ""}), \
+                unittest.mock.patch.object(hv, "FLEET_CLIENT_CONFIG", config), \
+                unittest.mock.patch.object(hv.urllib.request, "urlopen", side_effect=urlopen):
+            got = REAL_POOL_METRICS()
+        self.assertEqual(got, {"done": 4, "queue_p90": 1.0, "run_p90": 2.0})
+        self.assertEqual(seen, [("http://controller.test:1/v1/linux-pool", 10)])
+        with unittest.mock.patch.dict(os.environ, {"CMUX_CI_CONTROLLER": "http://env.test:2"}), \
+                unittest.mock.patch.object(hv.urllib.request, "urlopen", side_effect=OSError("down")):
+            self.assertIsNone(REAL_POOL_METRICS())
+
+    def test_swift_app_fallback_uses_the_exact_dirty_working_tree(self):
+        head = self.fx.change({"Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift": "struct App { let x = 5 }\n"})
+        (self.fx.repo / "Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift").write_text("struct App { let x = 6 }\n")
+        scratch = Path(self.tmp.name) / "scratch"
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            if argv[1:3] == ["build", "cmux"]:
+                return subprocess.CompletedProcess(argv, 0, '{"id":"job-2"}\n', "")
+            if argv[1] == "wait":
+                return subprocess.CompletedProcess(argv, 0, "done\n", "")
+            bundle = Path(argv[3]); app = bundle / "cmux DEV.app/Contents"
+            app.mkdir(parents=True); (app / "Info.plist").write_bytes(b"plist")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        planned = {"head": head}
+        with unittest.mock.patch.object(hv, "_ci_client", return_value="/fake/cmux-ci"), \
+                unittest.mock.patch.object(hv, "resolve_tree", return_value=self.fx.repo), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+            hv.build_swift_app(self.fx.repo, planned, f"dir:{self.fx.repo}", scratch)
+        self.assertIn("--working-tree", calls[0][0])
+        self.assertNotIn("--ref", calls[0][0])
+        self.assertEqual(calls[0][1]["cwd"], self.fx.repo)
+
+    def test_run_on_swift_uses_the_fleet_app_before_launch(self):
+        self.assert_run_app_case(swift=True)
+
+    def test_run_without_swift_keeps_scratch_for_live_overlays(self):
+        self.assert_run_app_case(swift=False)
+
+    def test_reusable_copy_only_when_nothing_of_the_last_try_stays(self):
+        app = self.fake_app(self.fx.base)
+        kept = {"try_from": str(app), "try_app": hv.app_info(app), "try_label": "cmux t", "try_layers": ["web"]}
+        self.assertIsNone(hv.reusable_copy(kept, app, "cmux t", ["rust", "web"]))
+        self.assertEqual(hv.reusable_copy(kept, app, "cmux t", ["rust"]), "the last try's web would stay")
+        self.assertEqual(hv.reusable_copy({**kept, "try_from": "/other.app"}, app, "cmux t", ["web"]),
+                         "another golden app")
+        self.assertEqual(hv.reusable_copy({**kept, "try_app": {"built": "abc"}}, app, "cmux t", ["web"]),
+                         "the golden app changed")
+        self.assertEqual(hv.reusable_copy({k: v for k, v in kept.items() if k != "try_app"}, app, "cmux t",
+                                          ["web"]), "the golden app changed")
+        self.assertEqual(hv.reusable_copy(kept, app, "cmux u", ["web"]), "another label")
+
+    def test_a_second_run_reuses_the_kept_copy(self):
+        self.assert_run_app_case(swift=False, kept=True)
+
+    def test_a_second_run_from_another_app_clones_afresh(self):
+        self.assert_run_app_case(swift=False, kept=True, kept_from="/Applications/cmux OLD.app")
+
+    def test_a_second_run_into_a_running_copy_of_web_only_keeps_it_running(self):
+        # goal team-dev-build-is-swap: a web-only re-try reloads the running copy's pages, no stop or relaunch.
+        stops = self.assert_run_app_case(swift=False, kept=True, running=True)
+        self.assertEqual(stops, [])
+
+    def test_a_second_run_into_a_stopped_copy_stops_and_launches_as_before(self):
+        stops = self.assert_run_app_case(swift=False, kept=True, running=False)
+        self.assertEqual(len(stops), 1)
+
+    def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False):
+        app = self.fake_app(self.fx.base)
+        abi = app / hv.hot().APP_ABI
+        abi.parent.mkdir(parents=True, exist_ok=True)
+        abi.write_text('{"abi": 3}\n')
+        files = {"webviews/src/app.tsx": "export const title = 'new'\n"}
+        if swift:
+            files["Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift"] = "struct App { let x = 4 }\n"
+        head = self.fx.change(files)
+        built = Path(self.tmp.name) / "cmux DEV.app"
+        (built / "Contents").mkdir(parents=True)
+        calls = []
+        stops = []
+
+        tmp = self.tmp.name
+        class FakeSide:
+            def __init__(self, name):
+                self.name = name
+
+            def exists(self):
+                return kept
+
+            def state(self):
+                return {"try_from": kept_from or str(app), "try_app": hv.app_info(app), "try_label": "cmux try-test",
+                        "try_layers": ["web"]}
+
+            def run(self, *args, **kwargs):
+                calls.append(args)
+                return "try-test: pid 123" if args[0] == "launch" else ""
+
+            def remember(self, **fields):
+                calls.append(("remember", fields))
+
+            def socket(self):
+                return "/tmp/try-test.sock"
+
+            def app(self):
+                return Path(tmp) / "try-test.app"
+
+            def stop(self, keep_dev_server_of=None):
+                stops.append(keep_dev_server_of)
+                return []
+
+            def running_pid(self):
+                return 123 if running else None
+
+        scratch_paths = []
+
+        def apply_overlay(rules, planned, src_tree, side, scratch, settle=True, kept=None):
+            self.assertIsInstance(scratch, Path)
+            self.assertTrue(scratch.is_dir())
+            (scratch / "overlay-input").write_text("payload")
+            scratch_paths.append(scratch)
+            return {"how": "test overlay"}
+
+        with unittest.mock.patch.object(hv, "Side", FakeSide), \
+                unittest.mock.patch.object(hv, "build_swift_app", return_value=built) as app_build, \
+                unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo), \
+                unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
+                unittest.mock.patch.object(hv, "apply_web", side_effect=apply_overlay) as apply_web, \
+                unittest.mock.patch.object(hv, "control_socket", return_value="/tmp/try-test.sock"), \
+                unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+            code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
+                                  "--repo", str(self.fx.repo), "--side", "try-test")
+        self.assertEqual(code, 0)
+        result = json.loads(text.strip().splitlines()[-1])
+        if swift:
+            self.assertEqual(result["applied"]["app"]["how"], "fleet app build (re-sealed side instance)")
+            self.assertEqual(calls[0][:3], ("make", "--from", str(built)))
+            app_build.assert_called_once()
+            apply_web.assert_not_called()
+        elif kept and not kept_from:
+            self.assertTrue(result["copy_reused"])
+            self.assertEqual(result.get("copy_kept_running", False), running)
+            self.assertIn("launch", [c[0] for c in calls])
+            self.assertNotIn("make", [c[0] for c in calls])
+            self.assertNotIn("remove", [c[0] for c in calls])
+            self.assertEqual(calls[0][0], "remember")
+            self.assertEqual(calls[0][1]["try_layers"], ["web"])
+            apply_web.assert_called_once()
+        elif kept:
+            self.assertFalse(result["copy_reused"])
+            self.assertEqual(result["remade_because"], "another golden app")
+            self.assertEqual(calls[0][:2], ("remove", "--keep-sign-in"))
+            self.assertEqual(calls[1][:3], ("make", "--from", str(app)))
+        else:
+            self.assertEqual(calls[0][:3], ("make", "--from", str(app)))
+            app_build.assert_not_called()
+            apply_web.assert_called_once()
+            self.assertFalse(scratch_paths[0].exists())
+        return stops
+
+    def test_run_needs_an_app(self):
+        code, _ = self.cli("run", "--source", f"dir:{self.fx.repo}", "--app", hv.NO_APP, "--repo", str(self.fx.repo),
+                           "--side", "try-test")
+        self.assertEqual(code, 2)
+
+    def test_extract_keeps_the_swapped_code_as_a_branch_and_a_patch(self):
+        self.fx.git("checkout", "-q", "--detach", self.fx.base)
+        (self.fx.repo / "webviews/src/app.tsx").write_text("export const title = 'kept'\n")
+        head = hv.resolve_source(self.fx.repo, f"dir:{self.fx.repo}")["head"]
+        state = {"try_head": head, "try_fork": self.fx.base, "try_repo": str(self.fx.repo)}
+        out = Path(self.tmp.name) / "kept.patch"
+        with unittest.mock.patch.object(hv.Side, "exists", lambda side: True), \
+                unittest.mock.patch.object(hv.Side, "state", lambda side: state):
+            code, text = self.cli("extract", "--side", "try-test", "--out", str(out))
+        self.assertEqual(code, 0)
+        result = json.loads(text.strip().splitlines()[-1])
+        self.assertEqual(result["branch"], "cmux-try/try-test")
+        self.assertEqual(self.fx.git("rev-parse", "refs/heads/cmux-try/try-test"), head)
+        self.assertEqual(result["files"], ["webviews/src/app.tsx"])
+        self.assertIn("+export const title = 'kept'", out.read_text())
+        self.assertEqual(self.fx.git("status", "--porcelain"), "M webviews/src/app.tsx")  # working tree as it was
+
+    def test_extract_without_a_run_is_a_usage_error(self):
+        with unittest.mock.patch.object(hv.Side, "exists", lambda side: True), \
+                unittest.mock.patch.object(hv.Side, "state", lambda side: {}):
+            code, _ = self.cli("extract", "--side", "try-test")
+        self.assertEqual(code, 2)
+
+    def test_stop_remove_deletes_the_copy(self):
+        calls = []
+        with unittest.mock.patch.object(hv.Side, "stop", lambda side: []), \
+                unittest.mock.patch.object(hv.Side, "exists", lambda side: True), \
+                unittest.mock.patch.object(hv.Side, "run", lambda side, *a, **k: calls.append(a) or ""):
+            self.assertEqual(self.cli("stop", "--side", "try-test", "--remove")[0], 0)
+            self.assertEqual(calls, [("remove",)])
+            calls.clear()
+            self.assertEqual(self.cli("stop", "--side", "try-test")[0], 0)
+            self.assertEqual(calls, [])
+
+
+class ApplyRustTest(unittest.TestCase):
+    """apply_rust over a plan whose daemon is the change applied onto the app's commit (daemon_from)."""
+
+    HEAD, ONTO = "1" * 40, "2" * 40
+
+    class StubSide:
+        def __init__(self, root: Path):
+            self.root = root
+
+        def app(self) -> Path:
+            return self.root / "copy.app"
+
+        def dir(self) -> Path:
+            return self.root / "side"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="hot-verify-apply-")
+        self.root = Path(self.tmp.name)
+        self.calls: list[list[str]] = []
+        h = hv.hot()
+        self.saved = h.published
+        self.published = False
+        h.published = lambda key: self.published
+
+    def tearDown(self):
+        hv.hot().published = self.saved
+        self.tmp.cleanup()
+
+    def apply(self, planned: dict, src_tree: Path | None = None, binary: Path | None = None,
+              head_binary: Path | None = None) -> dict:
+        def run(argv, **kw):
+            self.calls.append([str(a) for a in argv])
+            return subprocess.CompletedProcess(argv, 0, stdout='{"phases": {}}\n', stderr="")
+        with unittest.mock.patch.object(hv.subprocess, "run", run), \
+                unittest.mock.patch.object(hv.shutil, "which", lambda name: "/usr/bin/" + name):
+            return hv.apply_rust(self.root, planned, src_tree, self.StubSide(self.root), self.root, binary,
+                                 head_binary)
+
+    def test_an_unpublished_head_takes_the_binary_built_from_the_head(self):
+        # 2026-11-23: CI publishes no cmux-tui tree for a lane head, so a rust look of one failed on the fetch.
+        built = self.root / "head-cmux-tui"
+        applied = self.apply({"head": self.HEAD, "tree_key": "k"}, head_binary=built)
+        (argv,) = self.calls
+        self.assertIn(self.HEAD, argv)
+        self.assertEqual(argv[argv.index("--binary") + 1], str(built))
+        self.assertEqual(applied["how"], "given binary built from the head")
+
+    def test_a_published_head_tree_wins_over_a_head_binary(self):
+        self.published = True
+        applied = self.apply({"head": self.HEAD, "tree_key": "k"}, head_binary=self.root / "head-cmux-tui")
+        (argv,) = self.calls
+        self.assertNotIn("--binary", argv)
+        self.assertEqual(applied["how"], "published tree build")
+
+    def test_a_head_binary_never_goes_in_for_a_daemon_onto_the_app(self):
+        with self.assertRaisesRegex(hv.LookError, "--rust-binary"):
+            self.apply({"head": self.HEAD, "daemon_from": self.ONTO, "tree_key": "k"},
+                       head_binary=self.root / "head-cmux-tui")
+        self.assertEqual(self.calls, [])
+
+    def test_an_unbuilt_daemon_onto_the_app_is_never_the_head_s(self):
+        planned = {"head": self.HEAD, "daemon_from": self.ONTO, "tree_key": "k"}
+        with self.assertRaisesRegex(hv.LookError, "--rust-binary"):
+            self.apply(planned)
+        self.assertEqual(self.calls, [], "neither the head's published daemon nor a build of the head's tree")
+
+    def test_a_given_binary_goes_in_for_the_commit_onto_the_app(self):
+        binary = self.root / "cmux-tui"
+        applied = self.apply({"head": self.HEAD, "daemon_from": self.ONTO, "tree_key": "k"}, binary=binary)
+        (argv,) = self.calls
+        self.assertIn(self.ONTO, argv)
+        self.assertNotIn(self.HEAD, argv)
+        self.assertEqual(argv[argv.index("--binary") + 1], str(binary))
+        self.assertEqual(applied["how"], "given binary of the change applied onto the app's commit")
+
+    def test_a_published_daemon_onto_the_app_is_fetched_by_its_commit(self):
+        self.published = True
+        self.apply({"head": self.HEAD, "daemon_from": self.ONTO, "tree_key": "k"})
+        (argv,) = self.calls
+        self.assertIn(self.ONTO, argv)
+        self.assertNotIn("--binary", argv)
+
+    def test_a_working_tree_is_not_built_for_a_daemon_onto_the_app(self):
+        # A dir: source's working tree is the head's: building it would bring the skew back.
+        tree = self.root / "tree"
+        (tree / "cmux-tui").mkdir(parents=True)
+        (tree / "cmux-tui/Cargo.toml").write_text("[workspace]\n")
+        with self.assertRaisesRegex(hv.LookError, "--rust-binary"):
+            self.apply({"head": self.HEAD, "daemon_from": self.ONTO, "tree_key": "k"}, src_tree=tree)
+        self.assertFalse(any(argv[0] == "cargo" for argv in self.calls))
+
+    def test_a_given_binary_without_daemon_from_is_refused(self):
+        # Review: a binary the worker built for its plan's daemon_from, given to a look whose own plan has none,
+        # would go in labelled as the head's daemon.
+        with self.assertRaisesRegex(hv.LookError, "daemon_from"):
+            self.apply({"head": self.HEAD, "tree_key": "k"}, binary=self.root / "cmux-tui")
+        self.assertEqual(self.calls, [])
+
+    def test_a_plan_without_daemon_from_applies_the_head_as_before(self):
+        self.published = True
+        self.apply({"head": self.HEAD, "tree_key": "k"})
+        (argv,) = self.calls
+        self.assertIn(self.HEAD, argv)
+
+    def test_the_copy_s_acpmux_daemons_take_the_change_and_the_receipt_says_which(self):
+        # 2026-11-21 hot-swap end to end: an acpmux change's look left the copy's acpmux daemon on the old build,
+        # and the look's receipt kept only hot-apply's phases, so nothing said so.
+        self.published = True
+        left = [{"home": "/h/old", "pid": 7, "why": "its launch environment is unreadable"}]
+        stdout = json.dumps({"phases": {"swap": 1.0}, "steps": {
+            "rust": {"to": "x", "acpmux_left_on_old_build": left},
+            "acpmux": [{"home": "/h/new", "from_pid": 5, "pid": 6}]}}) + "\n"
+
+        def run(argv, **kw):
+            self.calls.append([str(a) for a in argv])
+            return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
+        with unittest.mock.patch.object(hv.subprocess, "run", run):
+            applied = hv.apply_rust(self.root, {"head": self.HEAD, "tree_key": "k"}, None,
+                                    self.StubSide(self.root), self.root)
+        for planned in ({"head": self.HEAD, "tree_key": "k"}, {"head": self.HEAD, "daemon_from": self.ONTO,
+                                                               "tree_key": "k"}):
+            self.calls.clear()
+            self.apply(planned)
+            (argv,) = self.calls
+            self.assertIn("--restart-acpmux", argv)
+        self.assertEqual(applied["acpmux"], [{"home": "/h/new", "from_pid": 5, "pid": 6}])
+        self.assertEqual(applied["acpmux_left_on_old_build"], left)
+        self.assertEqual(applied["phases"], {"swap": 1.0})
 
 
 class PublishedPullRequestWebTest(unittest.TestCase):
@@ -540,11 +1300,664 @@ class PublishedPullRequestWebTest(unittest.TestCase):
         self.assertEqual(done, {"how": "published bundles", "key": self.KEY})
         self.assertEqual(ran, ["fetch-web-bundles.sh", "web-overlay.sh"])
 
+    def test_a_squash_merged_head_with_no_published_layer_is_landed_code_not_a_fork(self):
+        # cmux#62289 (2026-11-27): head 19e26fb9 is an ancestor of nothing once squashed and its branch is deleted,
+        # so apply_web raised "is on no branch of origin" and the look kept only the default scene.
+        planned = {"head": self.HEAD, "pr": 62289}
+
+        def run(argv, **_kw):
+            if "merge-base" in argv:
+                return subprocess.CompletedProcess(argv, 1, "", "")
+            if "log" in argv:
+                return subprocess.CompletedProcess(argv, 0, "Fix hat deck (#62289)\n", "")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        side = unittest.mock.Mock(env=lambda: {}, state=lambda: {})
+        side.name = "side"  # the pooled web tree's folder (web_checkout's pool)
+        with unittest.mock.patch.object(hv, "published_web_key", return_value=None), \
+                unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
+                unittest.mock.patch.object(hv, "git", return_value=""), \
+                unittest.mock.patch.object(hv, "base_tip", return_value="origin/feat-cmux-next"), \
+                unittest.mock.patch.object(hv, "web_checkout", return_value=Path("/tree")), \
+                unittest.mock.patch.object(hv, "free_port", return_value=1), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+            done = hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
+        self.assertEqual(done["how"], "dev server")
+
+    def test_a_head_of_a_pr_not_on_the_base_still_stops(self):
+        planned = {"head": self.HEAD, "pr": 62289}
+
+        def run(argv, **_kw):
+            return subprocess.CompletedProcess(argv, 1 if "merge-base" in argv else 0, "", "")
+
+        side = unittest.mock.Mock(env=lambda: {})
+        with unittest.mock.patch.object(hv, "published_web_key", return_value=None), \
+                unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
+                unittest.mock.patch.object(hv, "git", return_value=""), \
+                unittest.mock.patch.object(hv, "base_tip", return_value="origin/feat-cmux-next"), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+            with self.assertRaises(hv.LookError):
+                hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
+
+    def test_stop_ends_a_dev_server_still_starting_before_server_off(self):
+        side = hv.Side("t")
+        order = []
+        with unittest.mock.patch.object(hv.Side, "exists", return_value=True), \
+                unittest.mock.patch.object(hv.Side, "state", return_value={"dev_server": True,
+                                                                           "dev_server_starter_pid": 99}), \
+                unittest.mock.patch.object(hv.Side, "env", return_value={}), \
+                unittest.mock.patch.object(hv.Side, "run", return_value=""), \
+                unittest.mock.patch.object(hv.Side, "remember") as remember, \
+                unittest.mock.patch.object(hv, "starting_dev_server", return_value=True), \
+                unittest.mock.patch.object(hv.os, "killpg", side_effect=lambda pid, sig: order.append(("kill", pid))), \
+                unittest.mock.patch.object(hv.subprocess, "run",
+                                           side_effect=lambda argv, **_kw: order.append(tuple(argv[1:3]))):
+            self.assertEqual(side.stop(), [])
+        self.assertEqual(order, [("kill", 99), ("server", "off")])
+        self.assertIsNone(remember.call_args.kwargs["dev_server_starter_pid"])
+
     def test_a_pointer_for_another_head_is_not_used(self):
         planned = {"head": "1" * 40, "pr": 45917}
         with unittest.mock.patch.object(hv, "fetch_json", side_effect=self.pointer), \
                 unittest.mock.patch.object(hv.hot(), "web_key", return_value="f" * 64):
             self.assertIsNone(hv.published_web_key(Path("/nonexistent"), planned))
+
+
+NIGHTLY_FEED_XML = """<?xml version="1.0" encoding="utf-8"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"
+     xmlns:cmux="https://cmux.com/xml-namespaces/cmux"><channel>
+<item><title>1.0.0-nightly.2</title><sparkle:shortVersionString>1.0.0-nightly.2</sparkle:shortVersionString>
+<enclosure url="https://files-next.cmux.com/nightly-next/n2.dmg" length="1" type="application/octet-stream"/>
+<cmux:sourceCommit>{nightly}</cmux:sourceCommit></item>
+<item><title>no commit</title><enclosure url="https://files-next.cmux.com/nightly-next/n0.dmg"/></item>
+</channel></rss>"""
+TIP_FEED_XML = """<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel>
+<item><title>1.0.0-tip.9</title><sparkle:shortVersionString>1.0.0-tip.9</sparkle:shortVersionString>
+<sparkle:fullReleaseNotesLink>https://github.com/manaflow-ai/cmux/commit/{tip}</sparkle:fullReleaseNotesLink>
+<enclosure url="https://files.cmux.com/nightly-next/tip/t9.dmg" length="1" type="application/octet-stream"/></item>
+<item><title>plain http</title>
+<sparkle:fullReleaseNotesLink>https://github.com/manaflow-ai/cmux/commit/{tip}</sparkle:fullReleaseNotesLink>
+<enclosure url="http://example.com/t.dmg"/></item>
+</channel></rss>"""
+
+
+class ZigProvisionTest(unittest.TestCase):
+    # goal team-dev-build-is-swap, probe row 2026-11-29 01:37Z: the head's cmux-tui tree was unpublished, app try
+    # built it here, and the probe Mac had no Zig 0.17: "LookError: cargo build cmux-tui: ... Install it with ...".
+    UNMET = ("error: ghostty-vt-sys@0.1.0: ghostty-next pins Zig 0.17.0 (build.zig.zon minimum_zig_version) and no "
+             "zig of that series was found. Tried:\n  zig: 0.16.0\n Install it with `ZIG_FORCE_LOCAL_INSTALL=1 "
+             "ZIG_INSTALL_ROOT=$HOME/.local/zig-ci GHOSTTY_ZIG_SOURCE=ghostty-next scripts/install-zig-ci.sh`")
+
+    def tree(self):
+        held = tempfile.TemporaryDirectory()
+        self.addCleanup(held.cleanup)
+        root = Path(held.name)
+        (root / "scripts").mkdir()
+        (root / "scripts/install-zig-ci.sh").write_text("#!/bin/bash\n")
+        return root
+
+    def runner(self, answers):
+        calls = []
+
+        def run(argv, **kw):
+            calls.append((argv, kw))
+            code, err = answers.pop(0)
+            return subprocess.CompletedProcess(argv, code, "", err)
+        return run, calls
+
+    def test_a_build_missing_the_pinned_zig_installs_it_and_builds_once_more(self):
+        tree = self.tree()
+        run, calls = self.runner([(101, self.UNMET), (0, "installed"), (0, "")])
+        with unittest.mock.patch.dict(os.environ, {"GITHUB_ENV": "/x", "GITHUB_PATH": "/y"}):
+            binary, zig_s = hv.cargo_build_daemon(tree, run=run)
+        self.assertEqual(binary, tree / "cmux-tui/target/release/cmux-tui")
+        self.assertIsInstance(zig_s, float)
+        self.assertEqual([c[0][0] for c in calls], ["cargo", "bash", "cargo"])
+        env = calls[1][1]["env"]
+        self.assertEqual(env["ZIG_FORCE_LOCAL_INSTALL"], "1")
+        self.assertEqual(env["GHOSTTY_ZIG_SOURCE"], "ghostty-next")
+        self.assertTrue(env["ZIG_INSTALL_ROOT"].endswith(".local/zig-ci"))
+        self.assertNotIn("GITHUB_ENV", env)
+        self.assertNotIn("GITHUB_PATH", env)
+        self.assertEqual(calls[1][1]["timeout"], hv.ZIG_PROVISION_S)
+
+    def test_a_build_that_needs_no_zig_installs_nothing(self):
+        run, calls = self.runner([(0, "")])
+        _, zig_s = hv.cargo_build_daemon(self.tree(), run=run)
+        self.assertIsNone(zig_s)
+        self.assertEqual(len(calls), 1)
+
+    def test_another_build_error_is_not_retried(self):
+        run, calls = self.runner([(101, "error[E0308]: mismatched types")])
+        with self.assertRaisesRegex(hv.LookError, "cargo build cmux-tui"):
+            hv.cargo_build_daemon(self.tree(), run=run)
+        self.assertEqual(len(calls), 1)
+
+    def test_a_failed_or_slow_install_says_so_and_builds_no_more(self):
+        run, calls = self.runner([(101, self.UNMET), (1, "download failed")])
+        with self.assertRaisesRegex(hv.LookError, "install-zig-ci.sh exited 1"):
+            hv.cargo_build_daemon(self.tree(), run=run)
+        self.assertEqual(len(calls), 2)
+
+        def slow(argv, **kw):
+            if argv[0] == "bash":
+                raise subprocess.TimeoutExpired(argv, kw["timeout"])
+            return subprocess.CompletedProcess(argv, 101, "", self.UNMET)
+        with self.assertRaisesRegex(hv.LookError, "ran past"):
+            hv.cargo_build_daemon(self.tree(), run=slow)
+
+
+class RecycledCheckoutTest(unittest.TestCase):
+    """rules_root and web_checkout move an existing worktree to the new commit instead of writing a new tree: fseventsd
+    counts every file a fresh checkout writes (2026-12-01)."""
+
+    def make_repo(self, root: Path) -> tuple[Path, list[str]]:
+        repo = root / "repo"
+        repo.mkdir()
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t"}
+        def run(*a):
+            return subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True,
+                                  env=env).stdout.strip()
+        run("init", "-q")
+        (repo / ".gitignore").write_text("node_modules/\n")
+        heads = []
+        for n in range(3):
+            (repo / "scripts/ci").mkdir(parents=True, exist_ok=True)
+            (repo / "webviews").mkdir(exist_ok=True)
+            (repo / hv.ROUTE).write_text(f"# {n}\n")
+            (repo / "other.txt").write_text(f"{n}\n")
+            (repo / "webviews/bun.lock").write_text("a\n" if n < 2 else "b\n")  # the third head changes the lockfile
+            run("add", "-A")
+            run("commit", "-qm", str(n))
+            heads.append(run("rev-parse", "HEAD"))
+        return repo, heads
+
+    def setUp(self):
+        self.addCleanup(hv.HELD.close)  # the in-use and pool locks a call takes for the rest of the process
+
+    def rules_trees(self, repo: Path, heads: list[str], sparse=None) -> list[Path]:
+        """rules_root for each head in turn, as separate processes: each one's locks go when it ends."""
+        trees = []
+        for n, head in enumerate(heads):
+            with unittest.mock.patch.object(hv, "base_tip", return_value=head), \
+                    unittest.mock.patch.object(hv, "RULES_SPARSE", sparse[n] if sparse else hv.RULES_SPARSE):
+                trees.append(hv.rules_root(repo))
+            hv.HELD.close()
+            os.utime(trees[-1], (len(trees) * 1000, len(trees) * 1000))
+        return trees
+
+    def web(self, *args, **kw) -> Path:
+        """web_checkout with web-bundle-key.py (absent from the test repo) naming no extra input."""
+        real = subprocess.run
+
+        def run(argv, *a, **k):
+            if any(str(arg).endswith("web-bundle-key.py") for arg in argv):
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return real(argv, *a, **k)
+        with unittest.mock.patch.object(hv, "WEB_SPARSE", ["/*"]), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+            return hv.web_checkout(*args, **kw)
+
+    def other_fd_lock(self, path: Path, how: int):
+        """PATH locked from another open file, as another process's look or rules read would hold it."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        held = open(path, "a")
+        self.addCleanup(held.close)
+        hv.fcntl.flock(held, how | hv.fcntl.LOCK_NB)
+
+    def test_rules_root_reuses_the_oldest_tree_for_a_third_tip(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
+            repo, heads = self.make_repo(Path(tmp))
+            trees = self.rules_trees(repo, heads)
+            self.assertEqual(trees[2].name, heads[2])
+            self.assertEqual((trees[2] / hv.ROUTE).read_text(), "# 2\n")
+            self.assertFalse(trees[0].exists())
+            self.assertTrue(trees[1].exists())
+
+    def test_a_recycled_rules_tree_takes_todays_sparse_patterns(self):
+        # Side effect 3: a tree made under older RULES_SPARSE kept them after `worktree move` + checkout.
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
+            repo, heads = self.make_repo(Path(tmp))
+            old, new = ["/scripts/"], ["/scripts/", "/other.txt"]
+            trees = self.rules_trees(repo, heads, sparse=[old, old, new])
+            self.assertFalse((trees[1] / "other.txt").exists())
+            self.assertFalse(trees[0].exists())  # the third tree is the first one, moved
+            self.assertEqual((trees[2] / "other.txt").read_text(), "2\n")
+
+    def test_a_rules_tree_another_process_reads_is_never_moved_or_removed(self):
+        # Side effect 4: rules_root's flock covered the move, not the callers reading a tree after it returned.
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
+            repo, heads = self.make_repo(Path(tmp))
+            trees = self.rules_trees(repo, heads[:2])
+            self.other_fd_lock(hv.rules_use(trees[0].parent, heads[0]), hv.fcntl.LOCK_SH)
+            trees += self.rules_trees(repo, heads[2:])
+            self.assertEqual((trees[0] / hv.ROUTE).read_text(), "# 0\n")
+            self.assertFalse(trees[1].exists())  # the oldest tree no one reads went to the new tip
+            self.assertEqual((trees[2] / hv.ROUTE).read_text(), "# 2\n")
+
+    def test_web_checkout_moves_a_pooled_tree_without_the_last_heads_leftovers(self):
+        # Side effect 2: a plain checkout carried edits to tracked files and left untracked files for the next head.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, heads = self.make_repo(Path(tmp))
+            pool, scratch = Path(tmp) / "pool", Path(tmp) / "s"
+            first = self.web(repo, heads[0], scratch, pool)
+            (first / "marker").write_text("x")
+            (first / "other.txt").write_text("edited\n")
+            (first / "webviews/node_modules").mkdir()
+            second = self.web(repo, heads[1], scratch, pool)
+            self.assertEqual(first, second)
+            self.assertFalse((second / "marker").exists())
+            self.assertEqual((second / "other.txt").read_text(), "1\n")
+            self.assertTrue((second / "webviews/node_modules").is_dir())  # same lockfile: the packages stay
+
+    def test_a_head_with_another_lockfile_gets_its_packages_again(self):
+        # Side effect 2: web-overlay.sh installs only when node_modules is missing, so a moved tree kept the old ones.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, heads = self.make_repo(Path(tmp))
+            pool, scratch = Path(tmp) / "pool", Path(tmp) / "s"
+            first = self.web(repo, heads[1], scratch, pool)
+            (first / "webviews/node_modules").mkdir()
+            with unittest.mock.patch.object(hv.shutil, "which", return_value=None):
+                third = self.web(repo, heads[2], scratch, pool)
+            self.assertFalse((third / "webviews/node_modules").exists())  # the dev server's start installs anew
+            installs = []
+            (third / "webviews/node_modules").mkdir()
+            real = subprocess.run
+            with unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=lambda argv, *a, **k: (
+                        installs.append((argv, k.get("cwd"))) or subprocess.CompletedProcess(argv, 0, "", ""))
+                    if argv[0] == "bun" else real(argv, *a, **k)):
+                hv.refresh_packages(third, heads[0], heads[2])
+            self.assertEqual(installs, [(["bun", "install", "--frozen-lockfile"], third / "webviews")])
+
+    def test_a_pooled_tree_a_dev_server_still_serves_is_not_moved(self):
+        # Side effect 1: a kept or --watch dev server serves the pooled tree's files; moving it changes its head.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, heads = self.make_repo(Path(tmp))
+            pool, scratch = Path(tmp) / "pool", Path(tmp) / "s"
+            first = self.web(repo, heads[0], scratch, pool)
+            state = {"dev_server_tree": str(first), "dev_server_port": 5173, "dev_server_head": heads[0]}
+            with unittest.mock.patch.object(hv, "dev_server_answers", return_value=True):
+                second = self.web(repo, heads[1], scratch, pool, state)
+            self.assertEqual(second, scratch / "web-tree")
+            self.assertEqual((first / "other.txt").read_text(), "0\n")
+            self.assertEqual((second / "other.txt").read_text(), "1\n")
+            with unittest.mock.patch.object(hv, "dev_server_answers", return_value=False):
+                self.assertEqual(self.web(repo, heads[1], Path(tmp) / "s2", pool, state), first)
+
+    def test_another_look_of_the_side_holding_the_pool_gets_a_scratch_tree(self):
+        # Side effect 4: two looks of one side could check out two heads in one pooled tree at once.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, heads = self.make_repo(Path(tmp))
+            pool, scratch = Path(tmp) / "pool", Path(tmp) / "s"
+            self.other_fd_lock(pool / ".lock", hv.fcntl.LOCK_EX)
+            tree = self.web(repo, heads[0], scratch, pool)
+            self.assertEqual(tree, scratch / "web-tree")
+            self.assertFalse((pool / "web-tree").exists())
+
+    def test_a_pooled_trees_dev_server_is_kept_only_for_its_own_head(self):
+        # Side effect 1: the pooled path is the same for every head, so the path alone named the wrong head's server.
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": tmp}), \
+                unittest.mock.patch.object(hv, "dev_server_answers", return_value=True):
+            tree = Path(tmp) / "web-trees/side/web-tree"
+            state = {"dev_server_tree": str(tree), "dev_server_port": 5173, "dev_server_head": "a" * 40}
+            self.assertEqual(hv.kept_dev_server(state, tree, "a" * 40), 5173)
+            self.assertIsNone(hv.kept_dev_server(state, tree, "b" * 40))
+            self.assertIsNone(hv.kept_dev_server(state, tree))
+            # A person's own checkout: its path is its identity (its server serves its files live).
+            own = {**state, "dev_server_tree": "/tree"}
+            self.assertEqual(hv.kept_dev_server(own, Path("/tree"), "b" * 40), 5173)
+
+
+class KeptWebTest(unittest.TestCase):
+    # goal team-dev-build-is-swap, probe run 46182881121 (2026-11-28): a repeat `app try dir:` of the same tree
+    # read apply 9.1 s, hashing the tree and copying in the bundles phase A had put into the same copy.
+    HEAD = "59518be6c8a5142d5ae42f49f1ef09175bf40340"
+    TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    KEY = "8c95ee2270c26fe36d1c127cdc1061570026b045223f1d160c23b4a7f9b316ff"
+
+    def side(self):
+        remembered = []
+        return unittest.mock.Mock(env=lambda: {}, remember=lambda **kw: remembered.append(kw)), remembered
+
+    def test_a_reused_copy_holding_this_trees_bundles_takes_no_key_and_no_install(self):
+        side, remembered = self.side()
+        kept = {"how": "published bundles", "key": self.KEY, "tree": self.TREE}
+        with unittest.mock.patch.object(hv, "git", return_value=self.TREE), \
+                unittest.mock.patch.object(hv, "tree_web_key", side_effect=AssertionError("hashed the tree")), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=AssertionError("installed again")), \
+                unittest.mock.patch.object(hv, "start_dev_server_behind", return_value=7) as behind:
+            done = hv.apply_web(Path("/rules"), {"head": self.HEAD}, Path("/tree"), side, Path("/s"), settle=False,
+                                kept=kept)
+        self.assertEqual(done["key"], self.KEY)
+        self.assertEqual(done["dev_server_starter_pid"], 7)
+        self.assertIn("reused", done)
+        behind.assert_called_once()
+        self.assertEqual(remembered, [])
+
+    def test_another_tree_or_no_kept_apply_installs_and_records_the_tree(self):
+        for kept in (None, {"how": "published bundles", "key": self.KEY, "tree": "0" * 40},
+                     {"how": "dev server", "tree": self.TREE}):
+            side, remembered = self.side()
+            ran = []
+
+            def run(argv, **_kw):
+                ran.append(Path(argv[0]).name)
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            with unittest.mock.patch.object(hv, "git", return_value=self.TREE), \
+                    unittest.mock.patch.object(hv, "tree_web_key", return_value=self.KEY), \
+                    unittest.mock.patch.object(hv, "fetch_bundles", return_value=Path("/b")), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=run), \
+                    unittest.mock.patch.object(hv, "start_dev_server_behind", return_value=None):
+                done = hv.apply_web(Path("/rules"), {"head": self.HEAD}, Path("/tree"), side, Path("/s"),
+                                    settle=False, kept=kept)
+            self.assertNotIn("reused", done)
+            self.assertEqual(ran, ["web-overlay.sh"])
+            self.assertEqual(remembered, [{"web_applied": None},
+                                          {"web_applied": {"how": "published bundles", "key": self.KEY,
+                                                           "tree": self.TREE}}])
+
+    def test_a_look_never_reuses(self):
+        side, _ = self.side()
+        kept = {"how": "published bundles", "key": self.KEY, "tree": self.TREE}
+        with unittest.mock.patch.object(hv, "git", side_effect=AssertionError("read the tree")), \
+                unittest.mock.patch.object(hv.shutil, "which", return_value=None):
+            with self.assertRaises(hv.LookError):
+                hv.apply_web(Path("/rules"), {"head": self.HEAD}, Path("/tree"), side, Path("/s"), kept=kept)
+
+
+class KeptDevServerTest(unittest.TestCase):
+    # goal team-dev-build-is-swap, probe run 46229652160 (2026-11-29, first run after a Nightly update): no published
+    # bundles for the head, so both tries applied a dev server; the repeat try started it again (apply 9.3 s).
+    TREE = Path("/tree")
+
+    def test_kept_only_for_the_same_checkout_while_it_answers(self):
+        state = {"dev_server_tree": str(self.TREE), "dev_server_port": 5173}
+        with unittest.mock.patch.object(hv, "dev_server_answers", return_value=True):
+            self.assertEqual(hv.kept_dev_server(state, self.TREE), 5173)
+            self.assertIsNone(hv.kept_dev_server(state, Path("/other")))
+            self.assertIsNone(hv.kept_dev_server(state, None))
+            self.assertIsNone(hv.kept_dev_server({}, self.TREE))
+        with unittest.mock.patch.object(hv, "dev_server_answers", return_value=False):
+            self.assertIsNone(hv.kept_dev_server(state, self.TREE))
+
+    def test_a_run_reuses_the_kept_server_port_and_records_a_new_one(self):
+        remembered, ran = [], []
+        side = unittest.mock.Mock(env=lambda: {}, remember=lambda **kw: remembered.append(kw),
+                                  state=lambda: {"dev_server_tree": str(self.TREE), "dev_server_port": 5173})
+
+        def run(argv, **_kw):
+            ran.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        with unittest.mock.patch.object(hv, "tree_web_key", return_value=None), \
+                unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
+                unittest.mock.patch.object(hv, "widen_sparse"), \
+                unittest.mock.patch.object(hv, "dev_server_answers", return_value=True), \
+                unittest.mock.patch.object(hv, "free_port", side_effect=AssertionError("a new port")), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+            done = hv.apply_web(Path("/rules"), {"head": "a" * 40}, self.TREE, side, Path("/s"), settle=False)
+        self.assertEqual(done["port"], 5173)
+        self.assertIn("reused", done)
+        served = [argv for argv in ran if Path(argv[0]).name == "web-overlay.sh"]
+        self.assertEqual(len(served), 1)
+        self.assertEqual(served[0][-1], "5173")
+        self.assertIn({"dev_server_tree": str(self.TREE), "dev_server_port": 5173, "dev_server_head": "a" * 40},
+                      remembered)
+
+
+class GoldenCopyTest(unittest.TestCase):
+    """`cmux app try .` copied only the installed NIGHTLY: a checkout at the feat-cmux-next tip exited 3 against a
+    nightly 354 commits behind it whose app FFI pin the commits since had moved (2026-11-18). `run --pick` takes the
+    nearest published build the tree goes into instead."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="hot-verify-golden-")
+        self.root = Path(self.tmp.name)
+        self.fx = Fixture(self.root)
+        self.c1 = self.fx.commit({"docs/notes.md": "one\n"}, "c1", parent=self.fx.base)
+        self.c2 = self.fx.commit({"docs/notes.md": "two\n"}, "c2")
+        self.fx.git("push", "-q", "origin", f"{self.c2}:refs/heads/feat-cmux-next")
+        self.fx.git("fetch", "-q", "origin")
+        self.ahead = self.fx.commit({"docs/notes.md": "three\n"}, "after the tree")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def feeds(self, nightly: str, tip: str):
+        texts = {hv.NIGHTLY_FEED: NIGHTLY_FEED_XML.format(nightly=nightly), hv.TIP_FEED: TIP_FEED_XML.format(tip=tip)}
+        return unittest.mock.patch.object(hv, "fetch_text", side_effect=texts.get)
+
+    def test_feeds_name_their_commits_both_ways(self):
+        nightly = hv.appcast_builds(NIGHTLY_FEED_XML.format(nightly="abc1234"), "nightly")
+        self.assertEqual([(b["commit"], b["label"]) for b in nightly], [("abc1234", "1.0.0-nightly.2")])
+        tip = hv.appcast_builds(TIP_FEED_XML.format(tip="d" * 40), "tip")
+        self.assertEqual([b["url"] for b in tip], ["https://files.cmux.com/nightly-next/tip/t9.dmg"])
+        self.assertEqual(hv.appcast_builds("not xml", "tip"), [])
+
+    def test_candidates_are_nearest_first_and_never_ahead_of_the_tree(self):
+        with self.feeds(self.fx.base, self.c1), unittest.mock.patch.object(hv, "cmux_ci", return_value=None):
+            found = hv.golden_candidates(self.fx.repo, self.c2, None, [])
+        self.assertEqual([(b["kind"], b["commit"], b["behind"]) for b in found],
+                         [("tip", self.c1, 1), ("nightly", self.fx.base, 2)])
+        with self.feeds(self.ahead, self.c1), unittest.mock.patch.object(hv, "cmux_ci", return_value=None):
+            found = hv.golden_candidates(self.fx.repo, self.c2, self.c1, [])
+        self.assertEqual(found, [], "a build after the tree and the installed app's commit are not candidates")
+
+    def test_a_nightly_wins_a_tie_with_a_dev_build(self):
+        with self.feeds(self.c1, self.c1[:9]), unittest.mock.patch.object(hv, "cmux_ci", return_value=None):
+            found = hv.golden_candidates(self.fx.repo, self.c2, None, [])
+        self.assertEqual([b["kind"] for b in found], ["nightly"], "the same commit is one candidate")
+
+    def test_the_nearest_finished_fleet_build(self):
+        tool = self.root / "cmux-ci"
+        jobs = {self.c1: [{"kind": "cmux", "state": "running", "artifact": "sha256:x", "id": "j0"},
+                          {"kind": "cmux", "state": "done", "artifact": "sha256:y", "id": "j1", "tag": "ahead-c1"}]}
+        tool.write_text("#!/usr/bin/env python3\nimport json, sys\n"
+                        f"jobs = {json.dumps(jobs)}\nprint(json.dumps(jobs.get(sys.argv[3], [])))\n")
+        tool.chmod(0o755)
+        with unittest.mock.patch.object(hv, "cmux_ci", return_value=str(tool)):
+            found = hv.fleet_build(self.fx.repo, self.c2, [])
+        self.assertEqual(found, {"kind": "fleet", "commit": self.c1, "job": "j1", "label": "ahead-c1"})
+
+    def test_pick_keeps_the_installed_app_when_it_fits_and_moves_off_it_when_it_does_not(self):
+        app = self.root / "cmux NIGHTLY.app"
+        (app / "Contents").mkdir(parents=True)
+        (app / "Contents/Info.plist").write_bytes(b"")
+
+        def fake_plan(repo, source, the_app, base):
+            commit = base or self.fx.base
+            return {"head": self.c2, "base": commit, "fork": commit, "layers": ["rust"],
+                    "needs_build": commit != self.c1 or self.fit_installed is False and the_app is not None,
+                    "build": {} if commit == self.c1 else {"Rust the app links (FFI)": ["pin"]}, "notes": []}
+
+        self.fit_installed = False
+        found = [{"kind": "nightly", "commit": self.fx.base, "behind": 2, "identity": "nightly", "label": "n"},
+                 {"kind": "fleet", "commit": self.c1, "behind": 1, "identity": "dev", "label": "ahead", "job": "j"}]
+        with unittest.mock.patch.object(hv, "plan", side_effect=fake_plan), \
+                unittest.mock.patch.object(hv, "golden_candidates", return_value=found):
+            chosen = hv.pick_golden(self.fx.repo, "dir:.", app)
+        self.assertEqual((chosen["kind"], chosen["commit"], chosen["job"]), ("fleet", self.c1, "j"))
+        self.assertIn("1 commit behind", chosen["why"])
+        self.assertIn("needs one (Rust the app links (FFI))", chosen["why"])
+        self.assertEqual(len(chosen["tried"]), 2)
+        with unittest.mock.patch.object(hv, "plan", side_effect=fake_plan), \
+                unittest.mock.patch.object(hv, "golden_candidates", return_value=found[:1]):
+            chosen = hv.pick_golden(self.fx.repo, "dir:.", app)
+        self.assertEqual(chosen["kind"], "installed")
+        self.assertTrue(chosen["plan"]["needs_build"])
+        self.assertTrue(chosen["why"].startswith("no published build takes this tree"))
+
+    def test_a_fleet_dev_build_is_stamped_with_its_commit(self):
+        import plistlib
+        app = self.root / "cmux DEV ahead.app"
+        (app / "Contents").mkdir(parents=True)
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.cmuxterm.app.debug.x"}))
+        hv.stamp_commit(app, self.c1)
+        self.assertEqual(hv.app_info(app)["commit"], self.c1)
+        hv.stamp_commit(app, self.c2)
+        self.assertEqual(hv.app_info(app)["commit"], self.c1, "a commit the app names is kept")
+
+    def test_apply_web_sleeps_for_no_page_reload(self):
+        # A look waits for the reload on the window's own pixels (Repaint), never a fixed sleep in apply_web.
+        tree = self.root / "tree"
+        (tree / "webviews").mkdir(parents=True)
+        side = unittest.mock.Mock(env=lambda: {})
+        ok = subprocess.CompletedProcess([], 0, "", "")
+        for settle, waits in ((False, []), (True, [])):
+            slept = []
+            with unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
+                    unittest.mock.patch.object(hv.subprocess, "run", return_value=ok), \
+                    unittest.mock.patch.object(hv.time, "sleep", side_effect=slept.append):
+                done = hv.apply_web(self.fx.repo, {"head": self.c2}, tree, side, self.root, settle=settle)
+            self.assertEqual(done["how"], "dev server")
+            self.assertEqual(slept, waits)
+
+    def test_a_run_of_a_checkout_whose_web_is_published_takes_the_bundles_and_starts_its_server_behind(self):
+        """team-dev-build-is-swap cut 3: `cmux app try dir:CHECKOUT` of a clone CI published the web of waits for
+        no cold dev server; the server still starts, unwaited, so later edits hot reload."""
+        tree = self.root / "tree"
+        (tree / "scripts/cmux-next").mkdir(parents=True)
+        (tree / "scripts/cmux-next/web-bundle-key.py").write_text("")
+        key = "c" * 64
+        cache = self.root / "cache"
+        (cache / "web-bundles" / key).mkdir(parents=True)
+        (cache / "web-bundles" / key / ".manifest.json").write_text("{}")
+        side = unittest.mock.Mock(env=lambda: {}, name="t")
+        side.name = "t"
+        ran, slept = [], []
+
+        def run(argv, **_kw):
+            ran.append(Path(argv[1] if argv[0] == sys.executable else argv[0]).name)
+            return subprocess.CompletedProcess(argv, 0, key + "\n" if argv[0] == sys.executable else "", "")
+
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(cache)}), \
+                unittest.mock.patch.object(hv, "fetch_json", return_value={"key": key}), \
+                unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run), \
+                unittest.mock.patch.object(hv.subprocess, "Popen") as popen, \
+                unittest.mock.patch.object(hv.time, "sleep", side_effect=slept.append):
+            popen.return_value.pid = 4242
+            done = hv.apply_web(self.fx.repo, {"head": self.c2}, tree, side, self.root, settle=False)
+        self.assertEqual(done, {"how": "published bundles", "key": key, "dev_server_starter_pid": 4242})
+        # The leading git is kept_web's `rev-parse HEAD^{tree}` (on the base since the kept-bundles apply fix): the
+        # tree id the apply records for a repeat try. Not added by the kept dev server change.
+        self.assertEqual(ran, ["git", "web-bundle-key.py", "web-overlay.sh"], "the cached bundles are not fetched again")
+        self.assertEqual(slept, [])
+        self.assertEqual(popen.call_args.args[0][1:4], ["server", "--local", "--worktree"])
+        side.remember.assert_any_call(dev_server=True)
+        side.remember.assert_called_with(dev_server_starter_pid=4242)
+
+    def test_a_repeat_try_of_an_unchanged_checkout_keys_its_web_once(self):
+        """team-dev-build-swap 2026-11-28 22:01Z: the timed re-try of an unchanged checkout re-hashed its whole web
+        (apply 9.1 s against a 5 s budget). A clean tree's key is kept by HEAD; an edit keys the tree again."""
+        tree = self.root / "keyed"
+        (tree / "scripts/cmux-next").mkdir(parents=True)
+        counter = self.root / "keyed-runs"
+        script = tree / "scripts/cmux-next/web-bundle-key.py"
+        script.write_text(
+            "import hashlib, pathlib, sys\n"
+            f"with open({str(counter)!r}, 'a') as f: f.write('x')\n"
+            "root = pathlib.Path(sys.argv[1])\n"
+            "print(hashlib.sha256((root / 'webviews/page.ts').read_bytes()).hexdigest())\n")
+        (tree / "webviews").mkdir()
+        (tree / "webviews/page.ts").write_text("one\n")
+        for argv in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"]):
+            subprocess.run(["git", "-C", str(tree), *argv], check=True)
+        runs = lambda: len(counter.read_text()) if counter.exists() else 0
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(self.root / "cache")}), \
+                unittest.mock.patch.object(hv, "fetch_json", return_value={"published": True}):
+            first = hv.tree_web_key(tree)
+            self.assertRegex(first, r"^[0-9a-f]{64}$")
+            self.assertEqual(hv.tree_web_key(tree), first)
+            self.assertEqual(runs(), 1, "the unchanged tree was keyed again")
+            (tree / "webviews/page.ts").write_text("two\n")
+            edited = hv.tree_web_key(tree)
+            self.assertNotEqual(edited, first)
+            self.assertEqual(hv.tree_web_key(tree), edited)
+            self.assertEqual(runs(), 3, "an edited tree is keyed every time")
+            (tree / "webviews/page.ts").write_text("one\n")
+            (tree / "webviews/new.ts").write_text("untracked\n")
+            hv.tree_web_key(tree)
+            self.assertEqual(runs(), 4, "an untracked file keys the tree again")
+
+    def test_a_look_of_a_checkout_keeps_its_dev_server_first(self):
+        tree = self.root / "tree"
+        (tree / "webviews").mkdir(parents=True)
+        side = unittest.mock.Mock(env=lambda: {})
+        ok = subprocess.CompletedProcess([], 0, "", "")
+        with unittest.mock.patch.object(hv, "tree_web_key", side_effect=AssertionError("keyed the tree")), \
+                unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
+                unittest.mock.patch.object(hv.subprocess, "run", return_value=ok), \
+                unittest.mock.patch.object(hv.time, "sleep"):
+            self.assertEqual(hv.apply_web(self.fx.repo, {"head": self.c2}, tree, side, self.root)["how"], "dev server")
+
+    def test_an_edited_or_unpublished_checkout_web_is_served_by_its_dev_server(self):
+        tree = self.root / "tree"
+        (tree / "scripts/cmux-next").mkdir(parents=True)
+        (tree / "scripts/cmux-next/web-bundle-key.py").write_text("")
+        done = subprocess.CompletedProcess([], 0, "d" * 64 + "\n", "")
+        with unittest.mock.patch.object(hv.subprocess, "run", return_value=done), \
+                unittest.mock.patch.object(hv, "fetch_json", return_value=None):
+            self.assertIsNone(hv.tree_web_key(tree))
+        self.assertIsNone(hv.tree_web_key(self.root / "no-script"))
+
+    def test_no_published_daemon_and_no_cargo_says_so(self):
+        """A fleet Mac (2026-11-19) has no cargo, and the tree's daemon was not published: hot-apply said only
+        `exited 1: apply 4.0 s: key 3.2, plan 0.4, fetch 0.3`."""
+        tree = self.root / "tree"
+        (tree / "cmux-tui").mkdir(parents=True)
+        side = unittest.mock.Mock(app=lambda: self.root / "copy.app", dir=lambda: self.root)
+        with unittest.mock.patch.object(hv.shutil, "which", return_value=None), \
+                unittest.mock.patch.object(hv.hot(), "published", return_value=False), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=AssertionError("ran hot-apply")):
+            with self.assertRaisesRegex(hv.LookError, "no cargo on this Mac"):
+                hv.apply_rust(self.root, {"head": self.c2, "tree_key": "k" * 40}, tree, side, self.root)
+
+    def test_a_local_cargo_build_says_how_long_first(self):
+        tree = self.root / "tree"
+        cold = hv.cargo_note("k" * 64, tree)
+        self.assertIn("about 10 min (cold", cold)
+        self.assertIn("cmux-ci build cmux", cold)
+        (tree / "cmux-tui/target/release").mkdir(parents=True)
+        (tree / "cmux-tui/target/release/cmux-tui").write_text("")
+        self.assertIn("about 4 min (warm)", hv.cargo_note(None, tree))
+
+    def test_cleanup_keeps_a_golden_app_another_try_is_cloning(self):
+        """fetch_golden let the cache lock go before the try cloned its app, so another try's cleanup could delete
+        the app mid-clone (review on #46939). A try now holds the app's in-use lock until its clone is made."""
+        import fcntl
+        root = self.root / "golden"
+        root.mkdir()
+        names = [f"nightly-{n:012d}" for n in range(hv.GOLDEN_KEEP + 1)]
+        for age, name in enumerate(names):
+            (root / name).mkdir()
+            (root / name / hv.GOLDEN_READY).write_text("{}\n")
+            os.utime(root / name, (1000 - age, 1000 - age))
+        oldest = names[-1]
+        held = contextlib.ExitStack()
+        build = {"kind": "nightly", "commit": oldest.split("-", 1)[1]}
+        with unittest.mock.patch.object(hv, "golden_root", return_value=root), \
+                unittest.mock.patch.object(hv, "golden_app", side_effect=lambda p: p):
+            self.assertEqual(hv.fetch_golden(build, held), root / oldest)
+            # The held app is now the newest, and that fetch's cleanup left GOLDEN_KEEP apps. Add one and age the held
+            # app, so it is the one past GOLDEN_KEEP.
+            (root / "nightly-extra").mkdir()
+            (root / "nightly-extra" / hv.GOLDEN_READY).write_text("{}\n")
+            os.utime(root / oldest, (1, 1))
+            other = {"kind": "nightly", "commit": names[0].split("-", 1)[1]}
+            hv.fetch_golden(other)
+            self.assertTrue((root / oldest).is_dir(), "an app a try holds is never removed")
+            held.close()
+            hv.fetch_golden(other)
+            self.assertFalse((root / oldest).exists(), "once let go, the cleanup removes it")
+        with hv.golden_use_lock(root, oldest) as free:
+            fcntl.flock(free, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 class MarkerTest(unittest.TestCase):
@@ -559,9 +1972,221 @@ class MarkerTest(unittest.TestCase):
     def test_marker_refuses_what_hq_cannot_read(self):
         with self.assertRaises(ValueError):
             hv.marker("abc", "x", ["web"], "pr")
-        with self.assertRaises(ValueError):
-            hv.marker("a" * 40, "x", [], "pr")
         self.assertIn("app=1.2-345", hv.marker("a" * 40, "1.2 345", ["web"], "pr"))
+
+    def test_a_look_with_no_layers_writes_none_that_hq_reads(self):
+        # 2026-12-03: nightly-look.sh's look at the NIGHTLY's own commit (no layers) stopped at the marker, 0 shots.
+        import re
+        line = hv.marker("a" * 40, "99ac949", [], "pr")
+        self.assertEqual(re.fullmatch(HQ_MARKER, line).group(3), "none")
+
+
+class WhyFailedTest(unittest.TestCase):
+    # The stderr of `cargo build --release -p cmux-tui` that `cmux app try .` ran on cmux17 (2026-11-19), cut.
+    ZIG_TOO_OLD = """warning: `cmux-supervise-core` (lib) generated 2 warnings
+error: failed to run custom build command for `ghostty-vt-sys v0.1.0 (/Users/cmux/try-bench/bench/cmux-tui/crates/ghostty-vt-sys)`
+
+Caused by:
+  process didn't exit successfully: `.../build-script-build` (exit status: 101)
+  --- stderr
+  src/build/Config.zig:132:17: error: invalid builtin function: '@backingInt'
+                  @backingInt(std.Target.wasm.Feature.simd128),
+  build.zig:28:45: error: no field named 'root' in struct 'Build'
+  src/build/zig.zig:13:9: error: Your Zig version v0.16.0 does not meet the required build version of v0.17.0
+          @compileError(std.fmt.comptimePrint(
+      4 reference(s) hidden; use '-freference-trace=6' to see all references
+
+  thread 'main' (10585823) panicked at crates/ghostty-vt-sys/build.rs:148:9:
+  zig build of libghostty-vt failed with exit status: 2
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+warning: build failed, waiting for other jobs to finish...
+"""
+
+    def test_a_failed_build_says_its_cause_not_its_last_lines(self):
+        old = self.ZIG_TOO_OLD.strip()[-300:]
+        self.assertNotIn("Your Zig version", old)  # what the engine printed before
+        said = hv.why_failed(self.ZIG_TOO_OLD, 300)
+        self.assertIn("Your Zig version v0.16.0 does not meet the required build version of v0.17.0", said)
+        self.assertIn("zig build of libghostty-vt failed", said)
+        self.assertLessEqual(len(said), 300)
+
+    def test_a_build_script_panic_keeps_its_message(self):
+        out = ("error: failed to run custom build command for `ghostty-vt-sys v0.1.0`\n"
+               "  thread 'main' panicked at crates/ghostty-vt-sys/build.rs:30:9:\n"
+               "  ghostty-next is not a checkout of manaflow-ai/ghostty-next. Run `git submodule update --init "
+               "ghostty-next` at the cmux repo root, or set CMUX_GHOSTTY_SRC to a manaflow-ai/ghostty-next checkout.\n"
+               "  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+               "warning: build failed, waiting for other jobs to finish...\n")
+        self.assertIn("git submodule update --init ghostty-next", hv.why_failed(out, 300))
+
+    def test_output_with_no_error_line_keeps_its_end(self):
+        self.assertEqual(hv.why_failed("one\ntwo\nthree", 5), "three")
+        self.assertEqual(hv.why_failed("", 300), "")
+        self.assertEqual(hv.why_failed(None, 300), "")
+
+    def test_rustc_and_git_errors_count(self):
+        self.assertEqual(hv.why_failed("ok\nerror[E0425]: cannot find value `x`\n  --> a.rs:1:1", 300),
+                         "error[E0425]: cannot find value `x`")
+        self.assertEqual(hv.why_failed("fatal: not a git repository\n", 300), "fatal: not a git repository")
+
+    def test_a_thrown_script_error_is_kept_beside_bun_s_summary(self):
+        out = ("ENOENT: no such file or directory, scandir '/t/release-notes/next/highlights'\n"
+               "    at generatedTips (/t/webviews/scripts/pages/gen-feature-tips.mjs:59:6)\n"
+               "error: postinstall script from \"@cmux/webviews\" exited with 1\n")
+        said = hv.why_failed(out, 300)
+        self.assertIn("ENOENT: no such file or directory, scandir", said)
+        self.assertIn("TypeError: x is not a function", hv.why_failed("a\nTypeError: x is not a function\nb", 300))
+
+    def test_a_step_that_printed_nothing_still_says_why(self):
+        done = subprocess.CompletedProcess(["web-overlay.sh"], 1, stdout="", stderr="")
+        self.assertEqual(hv.why_exited(done), "exited 1 and printed nothing")
+        done = subprocess.CompletedProcess(["web-overlay.sh"], 1, stdout="no webviews/ in /t\n", stderr="")
+        self.assertEqual(hv.why_exited(done), "no webviews/ in /t")
+
+
+class GitRetryTest(unittest.TestCase):
+    """cmux#72362's ui-proof (2026-12-02 12:41Z) got 0 screens: the web checkout's lazy blob fetch died with
+    "curl 18 ... early EOF" once and the look failed with it. A git call the network cut short runs again."""
+
+    def run_git(self, results):
+        calls = []
+
+        def fake(argv, **kwargs):
+            calls.append(argv)
+            code, err = results[min(len(calls), len(results)) - 1]
+            return subprocess.CompletedProcess(argv, code, stdout="ok\n" if code == 0 else "", stderr=err)
+
+        with unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake), \
+                unittest.mock.patch.object(hv.time, "sleep") as slept, \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                out = hv.git(Path("/repo"), "checkout", "-q", "d1a7d874")
+            except hv.Usage as error:
+                out = error
+        return out, calls, slept
+
+    def test_a_dropped_transfer_runs_again_and_succeeds(self):
+        cut = "error: RPC failed; curl 18 Transferred a partial file\nfatal: early EOF\n"
+        out, calls, slept = self.run_git([(128, cut), (0, "")])
+        self.assertEqual((out, len(calls), slept.call_count), ("ok", 2, 1))
+
+    def test_a_network_failure_stops_after_its_tries(self):
+        out, calls, _ = self.run_git([(128, "fatal: the remote end hung up unexpectedly\n")])
+        self.assertIsInstance(out, hv.Usage)
+        self.assertEqual(len(calls), hv.GIT_TRIES)
+
+    def test_any_other_failure_is_final_at_once(self):
+        out, calls, slept = self.run_git([(128, "fatal: reference is not a tree: d1a7d874\n")])
+        self.assertIsInstance(out, hv.Usage)
+        self.assertEqual((len(calls), slept.call_count), (1, 0))
+
+
+class FetchRemotesTest(unittest.TestCase):
+    """2026-12-02: the NIGHTLY read-back on cmux-austin-mini-0 fetched afaeee23 straight from GitHub (no origin in a
+    step's source), stalled 600 s and took no shot. A step with no origin goes through the fleet git cache
+    (CMUX_CI_GIT_PROXY) first, then GitHub, each attempt bounded."""
+
+    def fetches(self, origin, proxy, fail, shallow=False, one_commit=False, argvs=None):
+        seen = []
+
+        def fake(argv, **kwargs):
+            args = argv[3:]
+            if args[:2] == ["remote", "get-url"]:
+                return subprocess.CompletedProcess(argv, 0 if origin else 2, stdout="x\n" if origin else "", stderr="")
+            if args[:2] == ["rev-parse", "--is-shallow-repository"]:
+                return subprocess.CompletedProcess(argv, 0, stdout="true\n" if shallow else "false\n", stderr="")
+            if args[0] == "fetch":
+                remote = next(a for a in args[1:] if not a.startswith("-"))
+                if argvs is not None:
+                    argvs.append(args)
+                seen.append((remote, kwargs.get("timeout"), kwargs["env"].get("GIT_HTTP_LOW_SPEED_TIME")))
+                code = 128 if any(f in remote for f in fail) else 0
+                return subprocess.CompletedProcess(argv, code, stdout="", stderr="fatal: bad\n" if code else "")
+            raise AssertionError(argv)
+
+        with unittest.mock.patch.dict(os.environ, {"CMUX_CI_GIT_PROXY": proxy}), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                hv.fetch_upstream(Path("/repo"), "afaeee23", one_commit=one_commit)
+                error = None
+            except hv.Usage as caught:
+                error = caught
+        return seen, error
+
+    def test_a_step_with_no_origin_fetches_through_the_fleet_cache_first(self):
+        seen, error = self.fetches(False, "http://cache:18765/v1/git/", [])
+        self.assertIsNone(error)
+        self.assertEqual([s[0] for s in seen], ["http://cache:18765/v1/git/manaflow-ai/cmux.git"])
+        self.assertEqual((seen[0][1], seen[0][2]), (hv.FETCH_SECONDS, hv.FETCH_STALL_S))
+
+    def test_github_is_the_fallback_when_the_cache_fails(self):
+        seen, error = self.fetches(False, "http://cache:18765/v1/git", ["cache"])
+        self.assertIsNone(error)
+        self.assertEqual([s[0] for s in seen], ["http://cache:18765/v1/git/manaflow-ai/cmux.git", hv.PUBLIC_URL])
+
+    def test_every_remote_failing_names_each(self):
+        seen, error = self.fetches(False, "http://cache:18765/v1/git", ["cache", "github"])
+        self.assertEqual(len(seen), 2)
+        self.assertIn("every remote failed", str(error))
+
+    def test_a_clone_with_origin_uses_origin(self):
+        seen, error = self.fetches(True, "http://cache:18765/v1/git", [])
+        self.assertEqual(([s[0] for s in seen], error), (["origin"], None))
+
+    def test_no_cache_named_goes_to_github(self):
+        seen, _ = self.fetches(False, "", [])
+        self.assertEqual([s[0] for s in seen], [hv.PUBLIC_URL])
+
+    def test_one_commit_in_a_shallow_source_fetches_that_commit_alone(self):
+        # 2026-12-02 cmux26: def23940 fetched into a shallow step source with no depth ran out its 600 s.
+        argvs = []
+        _, error = self.fetches(False, "http://cache:18765/v1/git", [], shallow=True, one_commit=True, argvs=argvs)
+        self.assertIsNone(error)
+        self.assertIn("--depth=1", argvs[0])
+
+    def test_a_full_clone_or_a_ref_fetch_keeps_its_history(self):
+        for shallow, one in ((False, True), (True, False)):
+            argvs = []
+            self.fetches(False, "http://cache:18765/v1/git", [], shallow=shallow, one_commit=one, argvs=argvs)
+            self.assertNotIn("--depth=1", argvs[0])
+
+
+class WidenSparseTest(unittest.TestCase):
+    """`cmux app try .` from a wt checkout (sparse: /scripts/ and /webviews/ only) stopped at bun's postinstall,
+    which read release-notes/ and schemas/ the checkout did not have (2026-11-22): the engine adds them."""
+
+    def test_a_sparse_checkout_gets_what_its_web_reads_and_keeps_what_it_had(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "repo"
+            files = {"scripts/cmux-next/web-bundle-key.py": "import sys\nprint('webviews\\n:(glob)release-notes/next/*.md')\n",
+                     "webviews/package.json": "{}\n", "release-notes/next/a.md": "x\n",
+                     "schemas/gallery/fixtures.json": "{}\n", "docs/big.md": "x\n"}
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            env = git_fixture_env.fixture_env()
+            run = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, env=env)
+            git_fixture_env.init_repo(root, "-q")
+            run("add", "-A")
+            run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+            run("sparse-checkout", "set", "--no-cone", "/*", "!/*/", "/scripts/", "/webviews/")
+            self.assertFalse((root / "release-notes/next/a.md").exists())
+            with contextlib.redirect_stderr(io.StringIO()), unittest.mock.patch.dict(os.environ, env, clear=True):
+                hv.widen_sparse(root)
+            self.assertTrue((root / "release-notes/next/a.md").exists())
+            self.assertTrue((root / "schemas/gallery/fixtures.json").exists())
+            self.assertTrue((root / "webviews/package.json").exists())
+            self.assertFalse((root / "docs/big.md").exists())
+
+    def test_a_full_checkout_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            git_fixture_env.init_repo(root, "-q")
+            with unittest.mock.patch.object(hv.subprocess, "run", wraps=subprocess.run) as ran, \
+                    unittest.mock.patch.dict(os.environ, git_fixture_env.fixture_env(), clear=True):
+                hv.widen_sparse(root)
+            self.assertFalse(any("web-bundle-key.py" in " ".join(map(str, c.args[0])) for c in ran.call_args_list))
 
 
 class BrowserEngineTest(unittest.TestCase):
@@ -868,6 +2493,306 @@ class VideoTest(unittest.TestCase):
         self.assertEqual(args[:3], ["make", "--from", "/Apps/cmux NIGHTLY.app"])
         self.assertIn("--neutral-shell", args)
 
+
+class LookKitErrorTest(unittest.TestCase):
+    def test_a_kit_runtime_error_still_writes_a_failed_receipt(self):
+        """The kit's window_shot raises a plain RuntimeError when CuaDriver is stopped or its grants are pending: the
+        look ends EXIT_FAILED with a receipt naming it (the CI posts that), never an escaped error and no receipt
+        (2026-11-22: 11 fleet looks on cmuxs-Mac-mini-3 and ultra2 posted nothing)."""
+        class FakeSide:
+            name = "look-test"
+
+            def exists(self):
+                return False
+
+            def run(self, *args, **kwargs):
+                return "look-test: pid 123" if args[0] == "launch" else ""
+
+            def env(self):
+                return {"CMUX_NEXT_CONFIG_FILE": "/nonexistent/config.json"}
+
+            def socket(self):
+                return "/tmp/look-test.sock"
+
+            def remember(self, **fields):
+                pass
+
+            def stop(self):
+                return []
+
+        def shooter(kit):
+            def shoot(pid, dest):
+                raise RuntimeError("window 7; CuaDriver: daemon is not running")
+            return shoot
+
+        args = type("Args", (), {"kit": None, "state": None, "watch": False, "no_video": True, "source": "sha:x"})()
+        planned = {"layers": ["web"], "head": "x"}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            receipt = {"errors": [], "app": {}}
+            with unittest.mock.patch.object(hv, "prepare_kit_home",
+                                            return_value=({}, unittest.mock.Mock(notes={}))), \
+                    unittest.mock.patch.object(hv, "kit_launch_args", return_value=[]), \
+                    unittest.mock.patch.object(hv, "load_kit", return_value=unittest.mock.Mock(__file__="/kit/nightly_steps.py")), \
+                    unittest.mock.patch.object(hv, "load_steps", return_value=[]), \
+                    unittest.mock.patch.object(hv, "steps_engine", return_value="webkit"), \
+                    unittest.mock.patch.object(hv, "Shooter", side_effect=shooter), \
+                    unittest.mock.patch.object(hv, "rules_for", return_value=None), \
+                    unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
+                    unittest.mock.patch.object(hv, "set_browser_engine"), \
+                    unittest.mock.patch.object(hv, "set_theme"), \
+                    unittest.mock.patch.object(hv, "control_socket", return_value="/tmp/look-test.sock"), \
+                    unittest.mock.patch.object(hv.time, "sleep"):
+                code = hv.look(args, None, planned, FakeSide(), Path(tmp) / "app", out, receipt,
+                               hv.hot().Phases(), 0.0)
+            self.assertEqual(code, hv.EXIT_FAILED)
+            written = json.loads((out / "receipt.json").read_text())
+        self.assertIn("RuntimeError: window 7; CuaDriver: daemon is not running", written["errors"])
+
+
+
+class IsolatedHarnessTest(unittest.TestCase):
+    def test_watched_copy_restores_preparation_from_its_saved_kit(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "capture/keychain").mkdir(parents=True)
+            (root / "capture/keychain/state.json").write_text("{}")
+            prepared = SimpleNamespace(notes={}, home=None, keychain=None)
+            prepared.finish = lambda: prepared.notes.update(keychain_restored=True)
+            keychain = object()
+            kit = SimpleNamespace(Prepared=lambda: prepared, rig_keychain=lambda *a: keychain)
+            side = SimpleNamespace(dir=lambda: root, exists=lambda: True,
+                                   state=lambda: {"capture_kit": "/kit"}, run=unittest.mock.Mock(),
+                                   remember=unittest.mock.Mock())
+            with unittest.mock.patch.object(hv, "load_kit", return_value=kit):
+                self.assertEqual(hv.Side.stop(side), [])
+            self.assertEqual(prepared.home, str(root / "capture/home"))
+            self.assertIs(prepared.keychain, keychain)
+            side.remember.assert_any_call(capture_kit=None)
+
+            prepared.finish = lambda: prepared.notes.update(keychain_restored=False)
+            side.remember.reset_mock()
+            with unittest.mock.patch.object(hv, "load_kit", return_value=kit):
+                self.assertIn("keychain was not restored", hv.Side.stop(side)[0])
+            self.assertNotIn(unittest.mock.call(capture_kit=None), side.remember.call_args_list)
+
+    def test_failed_stop_does_not_remove_the_copy_or_its_cleanup_state(self):
+        from types import SimpleNamespace
+        side = unittest.mock.Mock()
+        side.stop.return_value = ["capture keychain was not restored"]
+        with unittest.mock.patch.object(hv, "Side", return_value=side):
+            self.assertEqual(hv.command_stop(SimpleNamespace(side="copy", remove=True)), hv.EXIT_FAILED)
+        side.run.assert_not_called()
+
+    def test_runner_receives_the_apps_environment_and_preparation(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            prepared = object()
+            env = git_fixture_env.fixture_env({"HOME": str(out / "home"), "CFFIXED_USER_HOME": str(out / "home")})
+            seen = {}
+            class Runner:
+                def __init__(self, *args):
+                    pass
+                def __call__(self, process, sock, actual_env, app, output, report):
+                    seen.update(env=actual_env, prepared=self.prepared)
+                    (output / "result.json").write_text('{"steps": []}')
+            kit = SimpleNamespace(Steps=Runner, RESULT="result.json", __file__=str(out / "nightly_steps.py"))
+            hv.run_kit_steps(kit, [], 123, "/tmp/copy.sock", out / "copy.app", out,
+                             env=env, prepared=prepared)
+            self.assertEqual(seen["env"], env)
+            self.assertIs(seen["prepared"], prepared)
+
+    def test_fake_harness_needs_a_kit_instead_of_silently_using_a_real_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "steps.json"
+            state.write_text(json.dumps({"fakeHarness": True, "steps": [{"shot": "chat"}]}))
+            with self.assertRaisesRegex(hv.Usage, "fakeHarness.*kit"):
+                hv.load_steps(str(state), None)
+
+
+    def test_preparation_keeps_profiles_and_trust_inside_the_copy(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "steps.json"
+            state.write_text(json.dumps({"fakeHarness": {"id": "claude"}, "steps": []}))
+            side = SimpleNamespace(dir=lambda: root, app=lambda: root / "copy.app",
+                                   env=lambda: {"CMUX_NEXT_CONFIG_FILE": str(root / "config.json")})
+            spec = {"id": "claude"}
+            fake = SimpleNamespace(normalize=lambda value: spec, AGENT_PATH="tests/fake_agent.py", SIBLINGS=("data.json",))
+            prepared = SimpleNamespace(notes={"fake_harness": {"id": "claude"}}, finish=unittest.mock.Mock())
+            def prepare(env, bundle, capture, **kw):
+                self.assertEqual(kw["account_home"], env["HOME"])
+                self.assertEqual(env["CFFIXED_USER_HOME"], env["HOME"])
+                self.assertNotIn("ACPMUX_HOME", env)
+                self.assertNotIn("ACPMUX_SOCKET", env)
+                self.assertNotIn("XDG_CONFIG_HOME", env)
+                self.assertTrue(Path(env["HOME"]).is_relative_to(capture))
+                files = kw["fake_dir"]
+                self.assertEqual((files / "fake_agent.py").read_text(), "agent at head\n")
+                self.assertEqual((files / "data.json").read_text(), "data at head\n")
+                self.assertEqual(json.loads((files / "fake_harness.json").read_text()), spec)
+                config = capture / "settings.json"
+                config.write_text('{"agents": {"trust": {"autoTrust": true}}}')
+                env["CMUX_NEXT_CONFIG_FILE"] = str(config)
+                return prepared
+            kit = SimpleNamespace(__file__=str(root / "kit/nightly_steps.py"), _load=lambda *a: fake,
+                                  prepare_home=prepare, acpmux_home=lambda env, app: (env["HOME"] + "/.acpmux", False),
+                                  acpmux_socket=lambda env, app: env["ACPMUX_HOME"] + "/socket")
+            def git(repo, *args, **kw):
+                self.assertTrue(args[-1].startswith("exact-head:"))
+                return "blob" if args[0] == "cat-file" else ("data at head" if args[-1].endswith("data.json") else "agent at head")
+            with unittest.mock.patch.object(hv, "git", side_effect=git), unittest.mock.patch.dict(os.environ, {
+                    "ACPMUX_HOME": "/account/daemon", "ACPMUX_SOCKET": "/account/socket", "XDG_CONFIG_HOME": "/account/config"}):
+                env, actual = hv.prepare_kit_home(kit, str(state), root, "exact-head", side, "webkit")
+            self.assertIs(actual, prepared)
+            self.assertEqual(json.loads((root / "config.json").read_text())["agents"]["trust"]["autoTrust"], True)
+            self.assertEqual(env["ACPMUX_SOCKET"], env["HOME"] + "/.acpmux/socket")
+            args = hv.kit_launch_args(env)
+            self.assertIn("HOME=" + env["HOME"], args)
+            self.assertIn("CFFIXED_USER_HOME=" + env["HOME"], args)
+            self.assertIn("ACPMUX_SOCKET=" + env["ACPMUX_SOCKET"], args)
+            prepared.finish.assert_not_called()
+            with unittest.mock.patch.object(hv, "git", side_effect=git), \
+                    unittest.mock.patch.object(hv.shutil, "copyfile", side_effect=OSError("config unavailable")):
+                with self.assertRaisesRegex(OSError, "config unavailable"):
+                    hv.prepare_kit_home(kit, str(state), root, "exact-head", side, "webkit")
+            prepared.finish.assert_called_once()
+
+
+class LaunchBound(unittest.TestCase):
+    """side-instance.sh launch waits for the Mac's memory budget before it opens the copy (Air Blue,
+    2026-11-23): its bound covers that wait, so the launcher's own "budget stayed full" error reaches the
+    person instead of a bare TimeoutExpired."""
+
+    def test_the_launch_bound_covers_the_budget_wait(self):
+        self.assertEqual(hv.launch_seconds({}), 1800 + hv.LAUNCH_SECONDS)
+        self.assertEqual(hv.launch_seconds({"SIDE_INSTANCE_BUDGET_WAIT_S": "60"}), 60 + hv.LAUNCH_SECONDS)
+        self.assertEqual(hv.launch_seconds({"SIDE_INSTANCE_BUDGET_WAIT_S": "0"}), hv.LAUNCH_SECONDS)
+        self.assertEqual(hv.launch_seconds({"SIDE_INSTANCE_BUDGET_WAIT_S": "soon"}), 1800 + hv.LAUNCH_SECONDS)
+
+    def test_every_launch_uses_the_budget_aware_bound(self):
+        launches = re.findall(r'side\.run\("launch".*\)', ENGINE.read_text())
+        self.assertGreaterEqual(len(launches), 2)
+        for call in launches:
+            self.assertIn("timeout=launch_seconds()", call)
+
+
+class LaunchFailureTest(unittest.TestCase):
+    """A copy whose control socket never answers says why: whether it still runs, and its own output's end
+    (cmuxterm-hq docs/handbook/failure-drops-its-reason.md: the look said only "nothing within 120 s")."""
+
+    def test_a_dead_copy_names_its_end_and_its_output_redacted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            err = Path(tmp) / "app.stderr.log"
+            err.write_text("".join(f"line {i}\n" for i in range(200))
+                           + "dyld: Library not loaded: @rpath/Foo.framework\n"
+                           + "auth token=abcdefgh12345678 bearer: ZZZZZZZZZZZZZZ\n")
+            dead = subprocess.Popen([sys.executable, "-c", "pass"])
+            dead.wait()
+            said = hv.launch_failure(dead.pid, [str(Path(tmp) / "app.stdout.log"), str(err)])
+        self.assertIn("app launch: running False", said)
+        self.assertIn("dyld: Library not loaded", said)
+        self.assertIn("app.stderr.log (last 80 lines)", said)
+        self.assertNotIn("line 100\n", said)
+        self.assertNotIn("abcdefgh12345678", said)
+        self.assertNotIn("ZZZZZZZZZZZZZZ", said)
+
+    def test_a_dead_copys_crash_line_comes_first_past_a_long_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            err = Path(tmp) / "app.stderr.log"
+            err.write_text("cmux: open-file limit 256 -> 61440\n"
+                           "cmux: ignored inherited " + " ".join(f"CMUX_CI_{i}" for i in range(400)) + "\n"
+                           "CmuxNextHostedChief/HostedChiefRules.swift:15: Fatal error: home rules op chiefs_tab: "
+                           "unknownOp\n")
+            dead = subprocess.Popen([sys.executable, "-c", "pass"])
+            dead.wait()
+            said = hv.launch_failure(dead.pid, [str(err)])
+        head = said[:300]
+        self.assertTrue(head.startswith("app launch: running False\ncrash: "), head)
+        self.assertIn("Fatal error: home rules op chiefs_tab: unknownOp", head)
+
+    def test_no_crash_line_adds_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            err = Path(tmp) / "app.stderr.log"
+            err.write_text("just slow\n")
+            said = hv.launch_failure(os.getpid(), [str(err)])
+        self.assertNotIn("crash:", said)
+
+    def test_a_live_copy_with_no_output_says_so(self):
+        said = hv.launch_failure(os.getpid(), [])
+        self.assertEqual(said, "app launch: running True\nno output from the copy")
+
+    def test_a_settings_writer_that_never_connects_names_the_copys_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            err = root / "app.stderr.log"
+            err.write_text("cmux: daemon start refused: socket path too long\n")
+            home = root / "local" / "home"
+            home.mkdir(parents=True)
+            (home / "daemon.log").write_text("acpmux: bind /tmp/x.sock: Address already in use\n")
+            bundled = root / "cmux.app" / "Contents"
+            bundled.mkdir(parents=True)
+            (bundled / "daemon.log").write_text("inside the bundle\n")
+            side = unittest.mock.Mock()
+            side.logs.return_value = [str(err)]
+            side.dir.return_value = root
+            gave_up = {"error": {"code": "unavailable", "message": "settings are not available"},
+                       "attempts": 57, "waited_s": 60.4, "daemon": "debug.daemon: method_not_found"}
+            with unittest.mock.patch.object(hv, "rpc", return_value={"result": {}}), \
+                    unittest.mock.patch.object(hv.control_settings, "settings_set", return_value=gave_up):
+                with self.assertRaises(hv.LookError) as caught:
+                    hv.set_theme("/tmp/look.sock", "light", side, os.getpid())
+        text = str(caught.exception)
+        self.assertIn("settings are not available", text)
+        self.assertIn("app launch: running True", text)
+        self.assertIn("socket path too long", text)
+        self.assertIn("Address already in use", text)
+        self.assertNotIn("inside the bundle", text)
+        self.assertGreater(hv.error_chars(hv.LookError(text)), 500)
+
+    def test_the_socket_wait_raises_the_why_and_the_receipt_keeps_it(self):
+        side = unittest.mock.Mock()
+        side.logs.return_value = []
+        with unittest.mock.patch.object(hv, "LAUNCH_SECONDS", 0.01), \
+                unittest.mock.patch.object(hv, "control_socket", return_value=None):
+            with self.assertRaises(hv.LookError) as caught:
+                hv.copy_socket(side, os.getpid(), None)
+        text = str(caught.exception)
+        self.assertIn("the copy's control socket: nothing within", text)
+        self.assertIn("app launch: running True", text)
+        long = hv.LookError(text + "x" * 5000)
+        self.assertGreater(hv.error_chars(long), 500)
+        self.assertEqual(hv.error_chars(hv.LookError("other")), 500)
+
+    def test_both_launch_sites_use_the_socket_wait_that_says_why(self):
+        source = ENGINE.read_text()
+        self.assertEqual(source.count("copy_socket(side, pid, named)"), 2)
+        self.assertNotIn('until("the copy\'s control socket", LAUNCH_SECONDS, lambda: control_socket(pid, named))\n'
+                         '        until(', source)
+
+    def test_side_instance_keeps_the_copys_output(self):
+        script = (ENGINE.parent / "side-instance.sh").read_text()
+        self.assertIn('--stdout "$dir/app.stdout.log" --stderr "$dir/app.stderr.log"', script)
+        self.assertIn("\n  logs)\n", script)
+
+
+
+class FinishLogsErrors(unittest.TestCase):
+    """A failed look prints each receipt error, not only its phases: a fleet step keeps no receipt.json when it fails
+    (cmux#64610's look, 2026-11-29, said only "look plan 4.5, side 30.1 ... (exit 1)")."""
+
+    def test_errors_reach_stderr(self):
+        phases = hv.hot().Phases()
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = {"errors": ["LookError: side-instance.sh launch said no pid: boom"], "phases": {}}
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = hv.finish(Path(tmp), receipt, phases, 0.0, hv.EXIT_FAILED)
+        self.assertEqual(code, hv.EXIT_FAILED)
+        self.assertIn("hot-verify: look error: LookError: side-instance.sh launch said no pid: boom", err.getvalue())
 
 if __name__ == "__main__":
     unittest.main()

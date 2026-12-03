@@ -18,6 +18,7 @@ for arg in "\$@"; do [[ "\$arg" == -resolvePackageDependencies ]] && exit 0; don
 while [[ \$# -gt 0 ]]; do
   [[ "\$1" == ARCHS=* ]] && printf '%s\n' "\$1" >> "$TMP/archs"
   [[ "\$1" == OTHER_SWIFT_FLAGS=* ]] && printf '%s\n' "\$1" >> "$TMP/swiftflags"
+  [[ "\$1" == SWIFT_OPTIMIZATION_LEVEL=* || "\$1" == CMUX_SWIFT_OPT_* ]] && printf '%s\n' "\$1" >> "$TMP/sizeopts"
   if [[ "\$1" == "-derivedDataPath" ]]; then
     printf '%s\n' "\$2" >> "$TMP/paths"
     [[ -n "\$(ls -A "\$2" 2>/dev/null)" ]] && echo nonempty >> "$TMP/existed"
@@ -56,6 +57,26 @@ first=$(sed -n 1p "$TMP/paths"); second=$(sed -n 2p "$TMP/paths")
 [[ "$first" == "$TMP/steptmp/"* ]] || fail "default DerivedData $first is not in the step TMPDIR"
 [[ ! -e "$TMP/existed" ]] || fail "a run started on a DerivedData that held earlier build state"
 [[ ! -e "$first" && ! -e "$second" ]] || fail "a run left its DerivedData behind"
+
+# 1b. In a fleet step (CI_JOB_DIR set) the fresh DerivedData goes in the step's job directory on the work
+#     volume, not in its TMPDIR, a small disk image per step (lib/build-scratch.sh: steps 7208bc34b3e6,
+#     163d9a39e69a, 54b87cad06b9 and 6d3b075b1117 failed with "No space left on device" on 2026-12-02), and is
+#     still removed. A job directory the step cannot write (a step run as another user) gives its tmp/;
+#     without a job directory it stays in TMPDIR.
+rm -f "$TMP/paths"; mkdir -p "$TMP/work/jobs/j1"
+run CMUX_CI_WORK_ROOT="$TMP/work" CI_JOB_DIR="$TMP/work/jobs/j1" || fail "fleet run exited $?"
+fleet=$(sed -n 1p "$TMP/paths")
+[[ "$fleet" == "$TMP/work/jobs/j1/cmux-next-release-compile."* ]] || fail "fleet DerivedData $fleet is not in the job directory"
+[[ ! -e "$fleet" ]] || fail "a fleet run left its DerivedData behind"
+grep -q "DerivedData $fleet (.* free on " "$TMP/out" || fail "the run did not log its DerivedData and free space"
+rm -f "$TMP/paths"; mkdir -p "$TMP/work/jobs/j2/tmp"; chmod 0555 "$TMP/work/jobs/j2"
+run CI_JOB_DIR="$TMP/work/jobs/j2" || { chmod 0755 "$TMP/work/jobs/j2"; fail "run with a read-only job directory exited $?"; }
+chmod 0755 "$TMP/work/jobs/j2"
+[[ "$(sed -n 1p "$TMP/paths")" == "$TMP/work/jobs/j2/tmp/cmux-next-release-compile."* ]] \
+  || fail "with a read-only job directory the DerivedData is $(sed -n 1p "$TMP/paths"), not in its tmp/"
+rm -f "$TMP/paths"
+run CMUX_CI_WORK_ROOT="$TMP/work" || fail "fleet run without CI_JOB_DIR exited $?"
+[[ "$(sed -n 1p "$TMP/paths")" == "$TMP/steptmp/"* ]] || fail "without a job directory the DerivedData left TMPDIR"
 
 # 2. A failed build keeps its exit status and still removes its DerivedData.
 rm -f "$TMP/paths"
@@ -169,16 +190,26 @@ done
 #    "OTHER_SWIFT_FLAGS=OTHER_SWIFT_FLAGS=...": c6d2865fcf9 passed that to xcodebuild, which then read
 #    "-DXcode..." as an input file and failed every plain Release compile (landq 2026-10-25, tip 7921f4febe78).
 rm -f "$TMP/swiftflags"
+rm -f "$TMP/sizeopts"
 run || fail "the plain release compile exited $?"
 [[ "$(cat "$TMP/swiftflags")" == 'OTHER_SWIFT_FLAGS=$(inherited)' ]] \
   || fail "plain OTHER_SWIFT_FLAGS is '$(cat "$TMP/swiftflags")'"
+[[ ! -e "$TMP/sizeopts" ]] || fail "plain Release unexpectedly passed size settings"
 rm -f "$TMP/swiftflags"
+rm -f "$TMP/sizeopts"
 RC_ARG=--bench-hooks run || fail "the bench-hooks release compile exited $?"
 # The bench defines come from one shared file (lib/bench-swift-defines.sh, also reload.sh's).
 # shellcheck source=../lib/bench-swift-defines.sh
 source "$ROOT/scripts/cmux-next/lib/bench-swift-defines.sh"
 [[ "$(cat "$TMP/swiftflags")" == "OTHER_SWIFT_FLAGS=\$(inherited) $CMUX_BENCH_SWIFT_DEFINES" ]] \
   || fail "bench OTHER_SWIFT_FLAGS is '$(cat "$TMP/swiftflags")'"
+[[ ! -e "$TMP/sizeopts" ]] || fail "bench hooks unexpectedly passed nightly size settings"
+rm -f "$TMP/swiftflags" "$TMP/sizeopts"
+RC_ARG=--nightly run || fail "the nightly release compile exited $?"
+source "$ROOT/scripts/cmux-next/lib/swift-size-opt.sh"
+swift_size_opt_xcodebuild_args > "$TMP/expected-sizeopts"
+cmp -s "$TMP/expected-sizeopts" "$TMP/sizeopts" \
+  || fail "nightly size settings were not passed exactly"
 
 # 8. A measurement step builds the app in <checkout>/.build/DerivedData/cmux-measure (reload.sh,
 #    measurement_derived_data_path), which its worker keeps between steps. A step that reused such a folder

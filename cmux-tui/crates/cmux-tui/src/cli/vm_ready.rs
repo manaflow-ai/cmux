@@ -17,6 +17,9 @@
 //! (delivered and missing names), `elapsed_ms`, and `next`, the commands to start an agent or open a terminal.
 //! [`wait_until_ready`] is the same wait for `cmux vm redo` (vm_redo.rs).
 
+/// The wait for "running" on the machine's pushed state, behind `CMUX_VM_READY_STATE_PUSH=1`.
+#[cfg(unix)]
+pub(super) mod state_push;
 #[cfg(test)]
 pub(super) mod tests;
 
@@ -27,6 +30,7 @@ use serde_json::{Map, Value, json};
 
 use super::GlobalArgs;
 use super::cloud_start_chat::{Runner, step_result};
+use super::start_stages::{Marks, claim_to_bound};
 
 /// The applier's status file on a Cloud machine (cmux-cloud-start-core machine_config.rs `status_path`).
 pub(super) const CONFIG_STATUS: &str = "/home/cmux/.cmux/machine-config/status.json";
@@ -34,7 +38,7 @@ pub(super) const CONFIG_STATUS: &str = "/home/cmux/.cmux/machine-config/status.j
 const CONFIG_LOG: &str = "/home/cmux/.cmux/machine-config/setup.log";
 /// How long `--wait` waits by default: a clone and a dependency install fit.
 pub(super) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
-const MAX_TIMEOUT: Duration = Duration::from_secs(3 * 60 * 60);
+pub(super) const MAX_TIMEOUT: Duration = Duration::from_secs(3 * 60 * 60);
 /// Between two reads of the machine or its status file.
 const POLL: Duration = Duration::from_secs(3);
 
@@ -155,8 +159,14 @@ pub(super) fn wait_until_ready(runner: &mut dyn Runner, ready: Ready<'_>) -> Res
             json!({"machine_config": ready.created.get("machine_config")}),
         ));
     }
+    // The start marks as cloud-journey.ts names them (start_stages.rs): the create answered, running, set up.
+    let mut marks = Marks::new(ready.started);
+    let created = runner.now();
+    marks.mark("created", created);
     let (id, title) =
         wait_running(runner, ready.id.as_deref(), ready.name, ready.replaces, deadline)?;
+    let running = runner.now();
+    marks.mark("running", running);
     let target = format!("vm:{id}");
     let mut answer = Map::new();
     answer.insert("machine_id".into(), json!(id));
@@ -164,12 +174,21 @@ pub(super) fn wait_until_ready(runner: &mut dyn Runner, ready: Ready<'_>) -> Res
     answer.insert("title".into(), json!(title));
     if ready.configured {
         let status = wait_config(runner, &id, deadline)?;
+        let applied = runner.now();
+        marks.mark("machine_config", applied);
         answer.insert("machine_config".into(), status);
         answer.insert("secrets".into(), deliver(runner, &id, deadline)?);
+        let delivered = runner.now();
+        marks.mark("secrets", delivered);
     }
-    let elapsed = runner.now().saturating_duration_since(ready.started);
+    let now = runner.now();
+    let elapsed = now.saturating_duration_since(ready.started);
     answer
         .insert("elapsed_ms".into(), json!(u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)));
+    answer.insert("stages".into(), marks.finish(now));
+    if let Some(split) = claim_to_bound(ready.created) {
+        answer.insert("claim_to_bound".into(), split);
+    }
     answer.insert(
         "next".into(),
         json!({
@@ -218,7 +237,19 @@ fn wait_running(
                 json!({"last": last, "next": "cmux vm ls"}),
             ));
         }
-        runner.pause(POLL);
+        // A known machine is waited on by its pushed state (the runner's machine-state socket, when it has one),
+        // a poll's length at most: "running" ends the wait at once; anything else, a dropped or a silent socket,
+        // is the next list read, as without it.
+        match last.get_str("machine_id").filter(|id| !id.is_empty()) {
+            Some(row_id) => {
+                let team = last.get_str("team").or_else(|| last.get_str("team_id"));
+                if runner.wait_state(row_id, team, POLL).as_deref() == Some("running") {
+                    let title = last.get_str("title").unwrap_or(name).to_owned();
+                    return Ok((row_id.to_owned(), title));
+                }
+            }
+            None => runner.pause(POLL),
+        }
     }
 }
 
@@ -291,7 +322,11 @@ pub(super) fn fresh_vm_name() -> String {
 }
 
 /// Prints `result`: with `--json` the object, else one line a person reads; an error as the app's verbs print one.
-pub(super) fn print(global: &GlobalArgs, result: Result<Value, Value>) -> i32 {
+/// `timings`: the answer's `stages` as a table on stderr too (start_stages.rs).
+pub(super) fn print(global: &GlobalArgs, result: Result<Value, Value>, timings: bool) -> i32 {
+    if let Ok(value) = &result {
+        super::start_stages::print_table(timings, value);
+    }
     match result {
         Ok(value) if global.output == super::OutputMode::Human => {
             let title = value.get_str("title").unwrap_or_default();
@@ -330,8 +365,9 @@ pub(super) fn print(global: &GlobalArgs, result: Result<Value, Value>) -> i32 {
     }
 }
 
-/// `cmux vm new … --wait` with the app: `Some(exit code)`; `None` when `tail` has no `--wait`.
-pub(super) fn run_if_requested(global: &GlobalArgs, tail: &[String]) -> Option<i32> {
+/// `cmux vm new … --wait` with the app: `Some(exit code)`; `None` when `tail` has no `--wait`. `timings`: `--timings`
+/// was given (taken out of `tail`).
+pub(super) fn run_if_requested(global: &GlobalArgs, tail: &[String], timings: bool) -> Option<i32> {
     let request = match parse(tail, fresh_vm_name)? {
         Ok(request) => request,
         Err(message) => {
@@ -344,5 +380,5 @@ pub(super) fn run_if_requested(global: &GlobalArgs, tail: &[String]) -> Option<i
         }
     };
     let mut runner = super::cloud_start_chat::self_runner(global);
-    Some(print(global, new_and_wait(&mut runner, &request)))
+    Some(print(global, new_and_wait(&mut runner, &request), timings))
 }

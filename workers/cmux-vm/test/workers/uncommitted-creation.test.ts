@@ -208,3 +208,31 @@ it("keeps a pending VM whose slug answers 404 after the grace window while its u
   expect(t.upstream.vms.size).toBe(1);
   expect(t.upstream.callsTo("POST", /^\/v5\/vms$/)).toHaveLength(1);
 });
+
+// Production 2026-11-29 04:03-04:08Z: creates cut at 45 s were recovered and resized, and every same-key retry's
+// ownership record wrote nothing ("allocation identity conflict"). The bare 503 database.ownership.record was retried
+// by the platform until create_overdue. A recorded row that differs can never pass on this key, so the retry is the
+// key's final refusal at once, and a tombstoned row answers like a deleted VM.
+it("refuses a same-key retry for good when the recorded allocation differs, instead of a retryable 503", async () => {
+  const t = await setup();
+  const key = await t.failGrow("differs");
+  const [listed] = await t.list();
+  const row = t.resources.find((r) => r.cmuxId === listed!.id)!;
+  expect(row).toBeDefined();
+  t.resources[t.resources.indexOf(row)] = { ...row, displayName: "renamed elsewhere" };
+  const retry = await t.create(key);
+  expect(retry.status).toBe(409);
+  expect(await retry.json()).toMatchObject({ code: "creation.intent_refused", message: expect.stringContaining("recorded allocation differs") });
+  expect(t.upstream.callsTo("POST", /^\/v5\/vms$/)).toHaveLength(1);
+});
+
+it("answers a deleted VM on a same-key retry whose recorded allocation was tombstoned", async () => {
+  const t = await setup();
+  const key = await t.failGrow("tombstoned");
+  const [listed] = await t.list();
+  const row = t.resources.find((r) => r.cmuxId === listed!.id)!;
+  expect(row).toBeDefined();
+  t.tombstone(row.cmuxId);
+  const retry = await t.create(key);
+  expect(retry.status).toBe(404);
+});

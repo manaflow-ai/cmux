@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextCompat
 import CmuxNextDesign
 @testable import CmuxNextPages
 import Foundation
@@ -20,7 +21,7 @@ struct SettingsBackdropThumbnailsTests {
             rect.fill()
             return true
         }
-        try #require(SettingsBackdropThumbnails.thumbnail(image)).write(to: picture)
+        try #require(SettingsBackdropThumbnails.thumbnail(image)?.pngData()).write(to: picture)
         let selection = BackdropSelection.system(path: picture.path)
         let source = SettingsBackdropThumbnails(choices: [selection], userImages: nil)
 

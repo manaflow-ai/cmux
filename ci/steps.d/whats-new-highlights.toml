@@ -1,0 +1,20 @@
+# The What's New tests on the pull request that changes a highlight. They lived only in ci-guards.yml's
+# workflow-guard-tests, which a feat-cmux-next pull request skips (its guard groups are pull_request_skip), so #63005
+# merged release-notes/next/highlights/chat-reply-fold-clearance.md with neither a tryIt action nor a docs link and
+# scripts/whats-new/test_digest.py went red only on the feat-cmux-next push (nightly-guards; fixed by #68865).
+# test_digest.py reads every highlight in the tree, so a bad one now fails its own pull request, in seconds.
+[step.whats-new-highlights]
+job = "linux"
+timeout = 300
+title = "What's New highlights validator"
+about = "scripts/whats-new/test_digest.py (every release-notes/next/highlights file has a tryIt action or a docs link), test_validate.py and test_community.py"
+inputs = [
+  "ci/steps.d/whats-new-highlights.toml",
+  "release-notes/next/highlights/**",
+  "scripts/whats-new/**",
+]
+run = '''
+python3 scripts/whats-new/test_digest.py
+python3 scripts/whats-new/test_validate.py
+python3 scripts/whats-new/test_community.py
+'''

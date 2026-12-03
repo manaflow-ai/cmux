@@ -81,6 +81,15 @@ pub(crate) fn handing_over() -> bool {
     )
 }
 
+/// Why this daemon stops, as a log line names it (`update_turns.rs` notes it with a restart).
+pub(crate) fn cause_label() -> Option<String> {
+    STOPPING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(|c| format!("{c:?}"))
+}
+
 /// The cause of a client's `_acpmux/shutdown`: an update's or a take-over's handover, else a
 /// meant stop.
 pub(crate) fn shutdown_cause(reason: &str, restart: bool) -> StopCause {
@@ -104,6 +113,13 @@ pub(super) fn finish(home: &Path, exit_status: i32) {
         super::stop_causes::EXIT_TASK_PANIC => {
             StopCause::SelfStop("a supervised task could not go on (70)".into())
         }
+        super::stop_causes::EXIT_RUNTIME_STALL => {
+            StopCause::SelfStop("the runtime ran no task past the stall exit's bound (72)".into())
+        }
+        #[cfg(unix)]
+        super::stop_causes::EXIT_HANDOFF_FAILED => {
+            StopCause::SelfStop("a restart's exec in place failed (71)".into())
+        }
         _ => named.unwrap_or_else(|| StopCause::Intentional("stopped".into())),
     };
     if let Err(e) = ends::mark(&files(home), owner.epoch, cause, &write) {
@@ -111,7 +127,8 @@ pub(super) fn finish(home: &Path, exit_status: i32) {
     }
 }
 
-/// The `supervisor` block of `_acpmux/status`: this daemon's owner record and today's stops.
+/// The `supervisor` block of `_acpmux/status`: this daemon's owner record, the app it follows
+/// ([`owner_app`]) and today's stops.
 pub(crate) fn status(home: &Path) -> Value {
     let files = files(home);
     let ledger = files.budget.today();
@@ -121,11 +138,23 @@ pub(crate) fn status(home: &Path) -> Value {
     json!({
         "state": if state.exceeded() { "restart-budget-exceeded" } else { "running" },
         "owner": owner,
+        "ownerApp": owner_app(),
         "budget": state,
         "stopsToday": ledger.stops,
         "faultsToday": ledger.faults,
         "recent": recent,
     })
+}
+
+/// `supervisor.ownerApp`: the app launch this daemon follows (`owner_exit.rs`: the one that started
+/// it, or the same app relaunched), `{pid, gone}`; null for a daemon no app started (the CLI's, a
+/// service unit's). Another launch of the same app reads it to tell a daemon a newer launch
+/// started, which it leaves alone, from a leftover one it may hand off (`AcpmuxPersonKey.swift`):
+/// two launches that each handed off the other's daemon restarted it 267 times in 7 minutes
+/// (2026-12-01, try5).
+fn owner_app() -> Value {
+    crate::owner_exit::current_pid()
+        .map_or(Value::Null, |pid| json!({"pid": pid, "gone": crate::owner_exit::owner_gone()}))
 }
 
 /// The owner record in `home`, if any.

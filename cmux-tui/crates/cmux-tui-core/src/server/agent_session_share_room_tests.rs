@@ -356,13 +356,17 @@ fn serve_host(stream: TcpStream, shared: &Shared, seen: &Sender<Seen>) {
     }
 }
 
+/// Short retries, and the product's heartbeat: a host socket is dropped only when its room
+/// stops answering, which only `a_host_socket_lost_without_a_close_is_opened_again` makes
+/// happen. A 200 ms heartbeat here dropped live sockets whenever the fake room's thread was
+/// not scheduled for 400 ms (a loaded test run), and the test then waited on the old socket.
 fn fast() -> Timing {
     Timing {
         request: Duration::from_secs(2),
         window: Duration::from_millis(400),
         backoff_min: Duration::from_millis(20),
         backoff_max: Duration::from_millis(100),
-        heartbeat: Duration::from_millis(200),
+        heartbeat: Timing::default().heartbeat,
     }
 }
 
@@ -514,6 +518,45 @@ fn an_account_redeem_answers_the_invitees_role_and_nothing_else_about_the_accoun
 }
 
 #[test]
+fn a_transferred_share_reconnects_with_the_same_guest_role() {
+    let room = FakeRoom::start(&[]);
+    let (_fake, mux, surface, mut owner) = bridged("room-transfer-share", &room);
+    let share = create(&mut owner, surface)["data"].clone();
+    let id = share["share_id"].as_str().unwrap();
+    let invite = owner.request(json!({"cmd":"agent-session-share-invite", "share_id":id,
+        "account":"tom@example.com", "role":"talk"}));
+    assert_eq!(invite["ok"], true, "{invite}");
+    let (conn, _) = room.host();
+    assert_eq!(room.frame(conn)["t"], "guests");
+    room.send(json!({"v":1,"t":"redeem","request_id":"before","attempt_id":"attempt-1",
+        "account":"tom@example.com","name":"Tom"}));
+    let redeemed = room.frame(conn);
+    let guest = redeemed["guest_id"].clone();
+    assert_eq!(redeemed["role"], "talk");
+
+    let directory = mux.session_state_directory();
+    let payload = shares(&mux)
+        .export_for_transfer(directory.as_deref(), SESSION)
+        .expect("the active share is carried by the move");
+    shares(&mux).detach_for_transfer(directory.as_deref(), SESSION).unwrap();
+    // Re-open the room host from the imported record after a source daemon handoff. The room's
+    // durable guest and role survive the host replacement, so a retry gets the same talk role.
+    super::super::stage_transferred_chat_shares(&mux, "aborted", SESSION, payload.clone()).unwrap();
+    assert!(shares(&mux).export_for_transfer(directory.as_deref(), SESSION).is_none());
+    super::super::finish_transferred_chat_shares(&mux, "aborted", false).unwrap();
+    super::super::stage_transferred_chat_shares(&mux, "moved", SESSION, payload).unwrap();
+    assert!(shares(&mux).export_for_transfer(directory.as_deref(), SESSION).is_none());
+    room.drop_host();
+    super::super::finish_transferred_chat_shares(&mux, "moved", true).unwrap();
+    let (again, _) = room.host();
+    assert_eq!(room.frame(again)["active"], json!([guest]));
+    room.send(json!({"v":1,"t":"redeem","request_id":"after","attempt_id":"attempt-1",
+        "account":"tom@example.com","name":"Tom"}));
+    let retried = room.frame(again);
+    assert_eq!((retried["guest_id"].clone(), retried["role"].clone()), (guest, json!("talk")));
+}
+
+#[test]
 fn a_kick_is_resent_until_the_room_acknowledges_it_and_a_revoke_ends_and_deletes() {
     let room = FakeRoom::start(&[]);
     let (_fake, _mux, surface, mut owner) = bridged("room-kick", &room);
@@ -658,7 +701,7 @@ fn a_create_without_sign_in_or_that_the_room_refuses_opens_nothing() {
 }
 
 fn shares_of(mux: &Mux) -> &LinkShares {
-    &mux.control_clients.agent_sessions.link_shares
+    &mux.control_clients().agent_sessions.link_shares
 }
 
 #[test]
@@ -873,6 +916,7 @@ fn restart_resumes_roomless_pending_deletes_at_expiry_and_frees_capacity() {
                 pending_room_ops: vec![json!({"op": "delete"})],
                 guests: Vec::new(),
                 invitees: Vec::new(),
+                requests: Vec::new(),
                 role: None,
                 signed_in_role: None,
             }));
@@ -891,11 +935,19 @@ fn restart_resumes_roomless_pending_deletes_at_expiry_and_frees_capacity() {
     let mux = Mux::open_persistent("room-restart", options, &root).unwrap();
     let shares = shares_of(&mux);
 
+    // Hold one tokenless worker at its final read until the expiry timer has tried to
+    // start cleanup. The worker releasing that claim must pick up the missed expiry.
+    let id = "pending-0";
+    assert!(shares.claim_room_delete(id));
+    let worker = DeleteGuard { mux: Arc::downgrade(&mux), share_id: id.into(), tokenless: true };
+
     // A restart has no owner credential or host token for these failed provisions. It must still
     // resume the records and wake a credentialless cleanup at their expiry.
     start_link_share_bridge(&mux, Some(&room.url));
     shares.advance(Duration::from_secs(2 * 86_400));
     shares.expired(&mux);
+    assert!(view(&mux, id).unwrap().delete);
+    drop(worker);
     // Each settles on the bridge's own worker (`delete`), not inside `expired`.
     let pending = || {
         shares
@@ -1228,7 +1280,7 @@ fn closing_the_chat_closes_its_share_its_guests_and_its_room() {
     let (_, bearer, _) = room.request("DELETE");
     assert_eq!(bearer, "host-token-1");
     let deadline = Instant::now() + WAIT;
-    while !mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().is_empty() {
+    while !mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().is_empty() {
         assert!(Instant::now() < deadline, "the guest's connection is closed");
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -1263,6 +1315,7 @@ fn a_restart_reopens_the_host_socket_of_an_active_bridged_share() {
                 pending_room_ops: Vec::new(),
                 guests: Vec::new(),
                 invitees: Vec::new(),
+                requests: Vec::new(),
                 role: None,
                 signed_in_role: None,
             });
@@ -1304,6 +1357,7 @@ fn a_kick_of_an_ended_share_holds_no_capacity_and_goes_with_its_delete() {
                 pending_room_ops: vec![json!({"op": "kick", "guest_id": "g"})],
                 guests: Vec::new(),
                 invitees: Vec::new(),
+                requests: Vec::new(),
                 role: None,
                 signed_in_role: None,
             }));
@@ -1485,7 +1539,9 @@ fn a_whole_chat_list_closes_the_shares_of_chats_it_left_out() {
 #[test]
 fn a_host_socket_lost_without_a_close_is_opened_again() {
     let room = FakeRoom::start(&[]);
-    let (_fake, _mux, surface, mut owner) = bridged("room-silent", &room);
+    let (_fake, mux, surface, mut owner) = bridged("room-silent", &room);
+    let heartbeat = Timing { heartbeat: Duration::from_millis(200), ..fast() };
+    assert!(shares(&mux).bridge.configure(Some(&room.url), heartbeat));
     create(&mut owner, surface);
     let (conn, _) = room.host();
     assert_eq!(room.frame(conn)["t"], "guests");
@@ -1765,7 +1821,7 @@ fn a_guest_relay_frame_of_an_unknown_type_reaches_nothing() {
     while let Some(sent) = fake.next_frame(Duration::from_millis(300)) {
         assert_eq!(sent["method"], "_acpmux/typing", "{sent}");
     }
-    assert!(!mux.control_clients.agent_sessions.sides.contains("acp_side_1"));
+    assert!(!mux.control_clients().agent_sessions.sides.contains("acp_side_1"));
     // The relay still serves what it knows.
     room.send(json!({"v": 1, "t": "guest_prompt", "guest_id": ann, "client_id": "c1",
         "text": "hello"}));
@@ -1980,6 +2036,40 @@ fn state_of(room: &FakeRoom, conn: u64, client_id: &str) -> Value {
             return state;
         }
         assert!(Instant::now() < deadline, "a state of {client_id}");
+    }
+}
+
+/// A Drive guest's accepted prompts take no held slots. The same bound guest can stop the turn.
+#[test]
+fn the_room_reports_drive_prompts_sent_and_forwards_the_drivers_cancel() {
+    let room = FakeRoom::start(&[]);
+    let (fake, _mux, surface, mut owner) = bridged("relay-drive", &room);
+    let share = create(&mut owner, surface);
+    let id = share.pointer("/data/share_id").unwrap();
+    let (conn, _) = room.host();
+    room.next(conn, "guests");
+    let invite = owner.request(json!({"cmd":"agent-session-share-invite",
+        "share_id":id, "account":"ann@example.com", "role":"drive"}));
+    assert_eq!(invite.get("ok"), Some(&json!(true)), "{invite}");
+    let guest = owner.request(json!({"cmd":"agent-session-share-redeem",
+        "share_id":id, "account":"ann@example.com", "name":"Ann", "attempt_id":"a1"}));
+    assert_eq!(guest.pointer("/data/role"), Some(&json!("drive")), "{guest}");
+    let ann = guest.pointer("/data/guest_id").unwrap();
+    room.send(json!({"v":1, "t":"guest_joined", "guest_id":ann}));
+    assert_eq!(room.next(conn, "snapshot").get("to"), Some(ann));
+    for n in 0..17 {
+        let client_id = format!("c{n}");
+        room.send(json!({"v":1, "t":"guest_prompt", "guest_id":ann,
+            "client_id":client_id, "text":"hello"}));
+        assert_eq!(state_of(&room, conn, &client_id).get("state"), Some(&json!("sent")));
+    }
+    room.send(json!({"v":1, "t":"guest_cancel", "guest_id":ann}));
+    loop {
+        let frame = fake.frame();
+        if frame.get("method") == Some(&json!("session/cancel")) {
+            assert_eq!(frame.pointer("/params/sessionId"), Some(&json!(SESSION)));
+            break;
+        }
     }
 }
 
@@ -2267,4 +2357,164 @@ fn a_host_token_or_room_the_shares_file_cannot_keep_is_refused() {
     }
     assert!(origin("https://room.example.com").is_some());
     assert!(origin(&format!("https://{}.com", "a".repeat(MAX_ROOM_URL_BYTES))).is_none());
+}
+
+/// An access request, end to end: the room's own `request` frame with the account it signed in
+/// records a pending request the owner lists, and answers `requested`; an anonymous one, an invited
+/// one and a removed one are refused with the codes a guest page may show; the owner's approval
+/// then lets the account redeem. ask-2a1105b933.
+#[test]
+fn the_rooms_request_frame_records_an_access_request_the_owner_approves() {
+    let room = FakeRoom::start(&[]);
+    let (_fake, mux, surface, mut owner) = bridged("room-access-request", &room);
+    let share = create(&mut owner, surface)["data"].clone();
+    let share_id = share["share_id"].clone();
+    let (conn, _) = room.host();
+    assert_eq!(room.frame(conn)["t"], "guests");
+    let request = |id: &str, account: Option<&str>| {
+        let mut frame = json!({"v": 1, "t": "request", "request_id": id, "attempt_id": id,
+            "name": "Sam Park", "avatar_url": "https://lh3.example.com/a/sam.png"});
+        if let Some(account) = account {
+            frame["account"] = json!(account);
+        }
+        frame
+    };
+    // An anonymous visitor cannot ask.
+    room.send(request("r0", None));
+    assert_eq!(
+        room.frame(conn),
+        json!({"v": 1, "t": "requested", "request_id": "r0", "attempt_id": "r0",
+            "error": "share.needs_sign_in"})
+    );
+    room.send(request("r1", Some("Sam@example.com")));
+    assert_eq!(
+        room.frame(conn),
+        json!({"v": 1, "t": "requested", "request_id": "r1", "attempt_id": "r1",
+            "state": "requested"})
+    );
+    let shown = state(&mut owner);
+    assert_eq!(shown["requests"].as_array().unwrap().len(), 1, "{shown}");
+    assert_eq!(shown["requests"][0]["account"], "sam@example.com");
+    // The owner is told, once, on the chat's surface (ask-fe19418926: Docs-like sharing).
+    let asks = |mux: &Mux| {
+        mux.resource_notifications(256)
+            .into_iter()
+            .filter(|n| n.title.ends_with("asks to join this chat"))
+            .collect::<Vec<_>>()
+    };
+    let told = asks(&mux);
+    assert_eq!(told.len(), 1, "one notification for a new request");
+    assert_eq!(told[0].title, "Sam Park asks to join this chat");
+    assert_eq!(told[0].body, "sam@example.com · Open Share to approve or decline.");
+    assert_eq!(
+        told[0].surface,
+        Some(surface),
+        "it opens the shared chat: {told:?} tab_session={:?} terminal={:?}",
+        crate::server::agent_session_attach::tab_session(&mux, surface),
+        mux.surface(surface).and_then(|s| s.terminal_public_id().cloned())
+    );
+    room.send(request("r1b", Some("sam@example.com")));
+    assert_eq!(room.frame(conn)["state"], "requested");
+    assert_eq!(asks(&mux).len(), 1, "a repeat ask is not told again");
+    // Not yet: the account holds no access.
+    room.send(json!({"v": 1, "t": "redeem", "request_id": "d1", "attempt_id": "a1",
+        "name": "Sam", "account": "sam@example.com"}));
+    assert_eq!(room.frame(conn)["error"], "share.not_invited");
+    let approved = owner.request(json!({"cmd": "agent-session-share-request-approve",
+        "share_id": share_id, "account": "sam@example.com"}));
+    assert_eq!(approved["ok"], true, "{approved}");
+    assert_eq!(approved["data"]["role"], "view");
+    assert_eq!(state(&mut owner)["requests"], json!([]));
+    room.send(json!({"v": 1, "t": "redeem", "request_id": "d2", "attempt_id": "a2",
+        "name": "Sam", "account": "sam@example.com"}));
+    let redeemed = room.frame(conn);
+    assert!(redeemed["guest_id"].is_string(), "{redeemed}");
+    assert_eq!(redeemed["role"], "view");
+    // Now invited: a further ask is told so.
+    room.send(request("r2", Some("sam@example.com")));
+    assert_eq!(room.frame(conn)["error"], "share.invited");
+    // A decline: kept silently, and the owner's list stays empty.
+    room.send(request("r3", Some("eve@example.com")));
+    assert_eq!(room.frame(conn)["state"], "requested");
+    let declined = owner.request(json!({"cmd": "agent-session-share-request-decline",
+        "share_id": share_id, "account": "eve@example.com"}));
+    assert_eq!(declined["data"]["state"], "declined", "{declined}");
+    room.send(request("r4", Some("eve@example.com")));
+    assert_eq!(room.frame(conn)["state"], "requested", "a declined account is not told");
+    assert_eq!(state(&mut owner)["requests"], json!([]));
+    // Sam's and Eve's first asks only: refusals, repeats and the declined ask tell nothing.
+    assert_eq!(asks(&mux).len(), 2, "the owner is not told of a declined account asking again");
+}
+
+#[test]
+fn the_access_request_refusals_a_guest_may_see_are_listed() {
+    for code in ["share.needs_sign_in", "share.invited", "share.limit", "share.kicked"] {
+        assert!(GUEST_REFUSALS.contains(&code), "{code}");
+    }
+}
+
+#[path = "agent_session_share_latency_tests.rs"]
+mod latency;
+
+/// A guest's fork (RFD 0115 step 4): a view guest, or one the share does not hold, is refused
+/// `share.forbidden`; a talk guest's bundle goes up with the host token, holding the records it is
+/// relayed through `through`, masked, and nothing the allowlist leaves out.
+#[test]
+fn a_talk_guests_fork_uploads_its_masked_bundle_and_a_view_guests_is_refused() {
+    let room = FakeRoom::start(&[]);
+    let secret = format!("gh{}_{}", "p", "aZ3kQ9mX7pL2vB8nR4tW6yC1dF5gH0jSaZ3k");
+    let page = vec![
+        json!({"sessionId": SESSION, "seq": 10, "dir": "in", "kind": "user_message",
+            "msg": {"text": format!("my token is {secret}")}}),
+        json!({"sessionId": SESSION, "seq": 11, "dir": "in", "kind": "agent_message",
+            "msg": {"text": "noted"}}),
+        json!({"sessionId": SESSION, "seq": 12, "dir": "in", "kind": "agent_message",
+            "msg": {"text": "later"}}),
+    ];
+    let fixture = Fixture { page, ..Fixture::default() };
+    let (_fake, mux, surface, mut owner) = bridged_with("fork-bundle", &room, fixture);
+    mux.set_share_fork_masker(acpmux::secret_scan::mask);
+    let (share, [ann, _], conn) = two_guests(&room, &mut owner, surface);
+    let id = share["share_id"].as_str().unwrap().to_owned();
+    room.send(redeem("r1", "attempt-view", &share["secret"]));
+    let viewer = room.frame(conn)["guest_id"].as_str().unwrap().to_owned();
+    for (fork, guest) in [("f1", viewer.as_str()), ("f2", "nobody")] {
+        room.send(json!({"v": 1, "t": "guest_fork", "fork_id": fork, "guest_id": guest}));
+        assert_eq!(
+            room.next(conn, "fork_refused"),
+            json!({"v": 1, "t": "fork_refused", "fork_id": fork, "reason": "share.forbidden"})
+        );
+    }
+    // A fork id unfit for the upload's path is not answered.
+    room.send(json!({"v": 1, "t": "guest_fork", "fork_id": "../x", "guest_id": ann}));
+    room.send(json!({"v": 1, "t": "guest_fork", "fork_id": "f3", "guest_id": ann, "through": 11}));
+    // The share's own PUTs (its create) come first; the fork's is the one at its path.
+    let fork_path = format!("/v1/chat-shares/{id}/forks/f3");
+    let (path, bearer, body) = loop {
+        let (path, bearer, body) = room.request("PUT");
+        if path.contains("/forks/") {
+            break (path, bearer, body);
+        }
+    };
+    assert_eq!(path, fork_path);
+    assert_eq!(bearer, "host-token-1");
+    let mut keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["env", "format", "records", "source"], "no folder: no repo");
+    assert_eq!(body["format"], "cmux.share-fork.v1");
+    // The fake's attach page opens with its own prompt (seq 1, `agent_session_attach_tests`), which
+    // the guest is relayed too: two prompts through seq 11.
+    assert_eq!(
+        (body["source"]["turn"].clone(), body["source"]["through_seq"].clone()),
+        (json!(2), json!(11)),
+        "{body}"
+    );
+    let seqs: Vec<u64> =
+        body["records"].as_array().unwrap().iter().map(|r| r["seq"].as_u64().unwrap()).collect();
+    assert_eq!(seqs, [1, 10, 11], "through 11: not the later record 12");
+    assert!(!body.to_string().contains(&secret), "{body}");
+    room.none(
+        "a refusal of the uploaded fork",
+        |s| matches!(s, Seen::Frame { frame, .. } if frame["t"] == "fork_refused"),
+    );
 }

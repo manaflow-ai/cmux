@@ -19,7 +19,8 @@
 //                (the thumb must only go up while the wheel goes up)
 // The pane is a production build (DEV=1: the dev server).
 //   older pages  each older page the transcript asked for: ask to the first painted frame after it settled
-//                whose content height changed (askToDrawn p50/p95/max), asks never drawn, and frames the
+//                whose content height changed, or after the ask whose rows moved down in the list
+//                (askToDrawn p50/p95/max), asks never drawn, and frames the
 //                reader asked to go up while the view could not move (loadingFrames); each page on the wire
 //                (ask to reply, its size). The stand-in serves the page size the pane asks for (SMALL_PAGES=1:
 //                the attach's 160 records, as before)
@@ -28,8 +29,9 @@
 //                (the 100k-row chat of chat-100k-flat.bench.ts, stopped after 24 older pages)
 // STEP scales the wheel's steps (1: about 80 px a frame, a trackpad flick; 0.4 a reading scroll). Prints one
 // summary line per engine and PERF_ROW lines; exits 1 when a goal is missed (0 blank frames, drift under 1 px,
-// p95 frame under 16.7 ms, thumb size change under 5 %, thumb never moving down). Run it yourself, never as a CI
-// gate (`cmux-ci test -- 'cd webviews && bun bench/transcript-scroll-up.bench.ts'`).
+// p95 frame under 16.7 ms, thumb size change under 5 %, thumb never moving down). Run it yourself; it is not a CI
+// gate (written under the 2026-10-23 no-new-CI rule, since lifted):
+// `cmux-ci test -- 'cd webviews && bun bench/transcript-scroll-up.bench.ts'`.
 /// <reference types="bun" />
 import { chromium, webkit } from "./browsers";
 import type { Browser, BrowserType } from "playwright";
@@ -37,6 +39,7 @@ import { godLog } from "./godFixture";
 import { papercutPane, type PapercutStep } from "../test/support/papercutChat";
 import { traceUpwardAnchors } from "../test/support/upwardAnchorTrace";
 import { perfRow } from "./perfRow";
+import { reportOlderSplit, type CpuProfile } from "./olderPageSplit";
 
 const TURNS = Number(process.env.TURNS ?? 600);
 const STEP = Number(process.env.STEP ?? 1);
@@ -61,6 +64,54 @@ const PAGES = Number(process.env.PAGES ?? 0);
 /// SMALL_PAGES=1: the stand-in serves pages of the attach's size (160 records) whatever the pane asks, as the
 /// bench did before it served the asked `limit` and `maxBytes`.
 const ASKED_PAGE_SIZE = process.env.SMALL_PAGES !== "1";
+/// SPLIT=1 (Chromium, implies PROFILE=1): a trace and CPU profile of the run, and each older page's ask to drawn cut
+/// into the wait for its records, its fold, React's render and commit, and style and layout, plus the frames over
+/// 16.7 ms and long tasks by what filled them (olderPageSplit.ts `OLDER-SPLIT` lines).
+const SPLIT = process.env.SPLIT === "1";
+/// RESTYLE=1 (Chromium): a timeline trace of the run, and the elements each frame restyled (UpdateLayoutTree's
+/// elementCount, summed per painted frame), unminified so each forced pass names its forcer. Its own runs: the trace slows the page, so read no frame times there.
+const RESTYLE = process.env.RESTYLE === "1";
+/// Rows mounted per 1,000 px the view moved, over frames that moved with no older page landing, and the px a
+/// moving frame scrolled (p50): a window that mounts what scrolls into it keeps the first flat at any chat length.
+function mountsPerScroll(
+  frames: readonly { scrollTop: number; mounted: number; shifted: number; again: number; live: number }[],
+) {
+  let moved = 0;
+  let mounted = 0;
+  let again = 0;
+  const live = frames.map((frame) => frame.live).sort((a, b) => a - b);
+  const steps: number[] = [];
+  for (let index = 1; index < frames.length; index += 1) {
+    const step = Math.abs(frames[index]!.scrollTop - frames[index - 1]!.scrollTop);
+    if (step < 1 || frames[index]!.shifted > 0) continue;
+    moved += step;
+    mounted += frames[index]!.mounted;
+    again += frames[index]!.again;
+    steps.push(step);
+  }
+  steps.sort((a, b) => a - b);
+  return {
+    mountedRowsPerKpx: moved ? Math.round((mounted / moved) * 100_000) / 100 : 0,
+    movingFrames: steps.length,
+    remountedRowsPerKpx: moved ? Math.round((again / moved) * 100_000) / 100 : 0,
+    remountedRowsAll: frames.reduce((sum, frame) => sum + frame.again, 0),
+    liveRowsP50: live[Math.floor(live.length / 2)] ?? 0,
+    liveRowsP95: live[Math.floor(live.length * 0.95)] ?? 0,
+    scrolledPxPerMovingFrameP50: steps.length ? Math.round(steps[Math.floor(steps.length / 2)]!) : 0,
+  };
+}
+type SelectorTiming = {
+  selector?: string;
+  elapsed?: number;
+  "elapsed (us)"?: number;
+  match_attempts?: number;
+  match_count?: number;
+  fast_reject_count?: number;
+};
+/// SELECTORS=1 with RESTYLE=1: the selectors that cost the run's style passes most, by match time, attempts and
+/// matches (Chromium's selector stats), so a restyle's cost per element names the rules it goes to.
+const SELECTORS = process.env.SELECTORS === "1";
+const PROFILE = process.env.PROFILE === "1" || SPLIT;
 
 // The chat: the generated ordinary log at TURNS turns, its records as the stand-in daemon's lead steps; the
 // papercut chat adds one finished turn after it ("Answer 1:"), which the page waits for. FIXTURE=flat: the
@@ -80,7 +131,23 @@ const prompts = FLAT ? chatTurns : log.events.filter((event) => event.kind === "
 /// top of the whole chat once that row is drawn at the view's top, not only at the loaded rows' top.
 const FIRST_PROMPT = FLAT ? "user-1" : `user-${log.events.find((event) => event.kind === "user_message")!.seq}`;
 
-type Frame = { scrollTop: number; scrollHeight: number; clientHeight: number; paint: number };
+/// `mounted`: rows (`.acpmux-row`) that came into the DOM since the frame before (a full mount each).
+/// `shifted`: mounted rows whose `aria-posinset` changed since the frame before: rows came in above them, an
+/// older page drawn. A full held window sheds as many rows below as a page brings above, and in the flat
+/// fixture every turn is as tall as the next, so the content height alone does not say a page landed.
+type Frame = {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  paint: number;
+  mounted: number;
+  /// Of `mounted`, rows whose id had been mounted before in the run, and the rows in the DOM after the frame.
+  again: number;
+  live: number;
+  /// MOUNT_RUNS=1 only: the mounted rows' positions as runs, `first-last:px`.
+  runs?: string;
+  shifted: number;
+};
 
 const percentile = (values: number[], p: number) => {
   if (!values.length) return 0;
@@ -96,28 +163,51 @@ async function run(name: string, engine: BrowserType) {
     turns: chatTurns,
     running: false,
     lead,
+    ready: FLAT ? ".acpmux-row" : undefined,
     attachPage: 160,
     session: { turnCount: prompts },
     eventsLatencyMs: LATENCY,
     daemonIndexes: true,
     askedPageSize: ASKED_PAGE_SIZE,
     // DEV=1 measures the dev server (React's development build); timing is of the production build.
-    ...(process.env.DEV === "1" ? {} : { production: { minify: process.env.PROFILE === "1" ? false : undefined } }),
+    ...(process.env.DEV === "1" ? {} : { production: { minify: PROFILE || RESTYLE ? false : undefined } }),
   });
   try {
     // Each older page on the wire (its `_acpmux/events` ask with `beforeSeq`, the reply's arrival and size)
     // and each ask the transcript makes and its settling (`__cmuxOlderTrace`), on the page's clock.
+    // SPLIT=1: direct.ts's reply, fold and published phases kept by time, every phase stamped into the trace
+    // (the page's clock there), and each React commit through the DevTools hook React calls in production too.
+    // One init script, so the split's phases and the asks go through one `__cmuxOlderTrace` whatever order
+    // init scripts run in.
     const page = await pane.open({ width: 1100, height: 800 }, async (page) => {
-      await page.addInitScript(() => {
+      await page.addInitScript((splitting: boolean) => {
         const wire = {
           sent: new Map<number, { before: number; limit: number; sentAt: number }>(),
           pages: [] as { before: number; limit: number; sentAt: number; recvAt: number; bytes: number }[],
           asks: new Map<number, { askAt: number; settledAt?: number }>(),
         };
-        (window as unknown as { __olderWire: typeof wire }).__olderWire = wire;
-        (
-          window as unknown as { __cmuxOlderTrace: (phase: "ask" | "settled", at: number, ask: number) => void }
-        ).__cmuxOlderTrace = (phase, at, ask) => {
+        const split = splitting
+          ? { reply: [] as number[], fold: [] as number[], published: [] as number[], commits: [] as number[] }
+          : undefined;
+        const holder = window as unknown as {
+          __olderWire: typeof wire;
+          __olderSplit?: NonNullable<typeof split>;
+          __cmuxOlderTrace: (
+            phase: "ask" | "settled" | "reply" | "fold" | "published",
+            at: number,
+            ask: number,
+          ) => void;
+          __REACT_DEVTOOLS_GLOBAL_HOOK__?: unknown;
+        };
+        holder.__olderWire = wire;
+        holder.__cmuxOlderTrace = (phase, at, ask) => {
+          if (split) {
+            console.timeStamp(`cmux-older ${phase} ${ask} ${at}`);
+            if (phase === "reply" || phase === "fold" || phase === "published") {
+              split[phase].push(at);
+              return;
+            }
+          }
           if (phase === "ask") wire.asks.set(ask, { askAt: at });
           else {
             const entry = wire.asks.get(ask);
@@ -154,7 +244,19 @@ async function run(name: string, engine: BrowserType) {
             super.send(data);
           }
         };
-      });
+        if (!split) return;
+        holder.__olderSplit = split;
+        let renderers = 0;
+        holder.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+          supportsFiber: true,
+          renderers: new Map(),
+          inject: () => ++renderers,
+          checkDCE: () => {},
+          onCommitFiberRoot: () => void split.commits.push(performance.now()),
+          onCommitFiberUnmount: () => {},
+          onPostCommitFiberRoot: () => {},
+        };
+      }, SPLIT);
     });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     // PLAIN=1: no shadows, filters or blends, to tell an engine's raster cost from the page's work.
@@ -186,6 +288,10 @@ async function run(name: string, engine: BrowserType) {
         }),
     );
     console.log(`transcript-scroll-up ${name} idleFrameP95: ${idleP95.toFixed(1)}`);
+    if (process.env.MOUNT_RUNS === "1")
+      await page.evaluate(() => {
+        (window as { __mountRuns?: boolean }).__mountRuns = true;
+      });
     // The thumb and long tasks, read after every painted frame for the whole run.
     await page.evaluate(() => {
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
@@ -207,14 +313,101 @@ async function run(name: string, engine: BrowserType) {
       } catch {
         observer = undefined;
       }
-      const stop = window.cmuxAfterPaint((paint) => {
+      // MOUNT_RUNS=1: each painted frame's mounted rows as runs of positions, with their summed height.
+      const mountRuns = (root: HTMLElement) => {
+        const at = [...root.querySelectorAll<HTMLElement>(".acpmux-row")]
+          .map((row) => [Number(row.getAttribute("aria-posinset")), row.getBoundingClientRect().height] as const)
+          .sort((a, b) => a[0] - b[0]);
+        const out: string[] = [];
+        let start = -1;
+        let prev = -2;
+        let px = 0;
+        for (const [pos, h] of at) {
+          if (pos !== prev + 1) {
+            if (start >= 0) out.push(`${start}-${prev}:${Math.round(px)}`);
+            start = pos;
+            px = 0;
+          }
+          px += h;
+          prev = pos;
+        }
+        if (start >= 0) out.push(`${start}-${prev}:${Math.round(px)}`);
+        const edge = root.getBoundingClientRect();
+        const shown = [...root.querySelectorAll<HTMLElement>(".acpmux-row")]
+          .filter((row) => {
+            const box = row.getBoundingClientRect();
+            return box.bottom > edge.top && box.top < edge.bottom;
+          })
+          .map((row) => Number(row.getAttribute("aria-posinset")));
+        return `${out.join(" ")} view=${Math.min(...shown)}-${Math.max(...shown)}`;
+      };
+      // MOUNT_RUNS=1: each scroll event's offset in the frame, so a correction's step shows beside the fling's.
+      let events: number[] = [];
+      if ((window as { __mountRuns?: boolean }).__mountRuns)
+        scroller.addEventListener("scroll", () => events.push(Math.round(scroller.scrollTop)), { passive: true });
+      // Rows mounted since the last painted frame: each `.acpmux-row` added under the scroller.
+      let mounted = 0;
+      let shifted = 0;
+      // A row id mounted a second time (the window let it go and took it back, or a key changed), and the rows
+      // the DOM holds after each frame: an overshooting window holds more, a churning one mounts ids again.
+      const seen = new Set<string>(
+        [...scroller.querySelectorAll<HTMLElement>(".acpmux-row")].map((row) => row.dataset.rowId ?? ""),
+      );
+      let again = 0;
+      let live = seen.size;
+      const rowsIn = new MutationObserver((records) => {
+        for (const record of records) {
+          if (record.type === "attributes") {
+            const node = record.target as HTMLElement;
+            if (
+              node.classList.contains("acpmux-row") &&
+              Number(node.getAttribute("aria-posinset")) > Number(record.oldValue ?? Infinity)
+            )
+              shifted += 1;
+            continue;
+          }
+          for (const node of record.addedNodes)
+            if (node instanceof HTMLElement && node.classList.contains("acpmux-row")) {
+              mounted += 1;
+              const id = node.dataset.rowId ?? "";
+              if (seen.has(id)) again += 1;
+              seen.add(id);
+              live += 1;
+            }
+          for (const node of record.removedNodes)
+            if (node instanceof HTMLElement && node.classList.contains("acpmux-row")) live -= 1;
+        }
+      });
+      rowsIn.observe(scroller, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["aria-posinset"],
+        attributeOldValue: true,
+      });
+      const stopPaint = window.cmuxAfterPaint((paint) => {
         frames.push({
           paint,
           scrollTop: scroller.scrollTop,
           scrollHeight: scroller.scrollHeight,
           clientHeight: scroller.clientHeight,
+          mounted,
+          shifted,
+          again,
+          live,
+          runs: (window as { __mountRuns?: boolean }).__mountRuns
+            ? `${mountRuns(scroller)} events=${events.join(",")}`
+            : undefined,
         });
+        events = [];
+        again = 0;
+        mounted = 0;
+        shifted = 0;
       });
+      const stop = () => {
+        stopPaint();
+        rowsIn.disconnect();
+      };
       holder.__upWatch = {
         frames,
         long,
@@ -229,11 +422,37 @@ async function run(name: string, engine: BrowserType) {
     });
     // PROFILE=1 (Chromium): a CPU profile of the wheel, its busiest functions by self time printed at the end.
     let profiledAt = 0;
-    const cdp =
-      process.env.PROFILE === "1" && name === "chromium" ? await page.context().newCDPSession(page) : undefined;
+    const cdp = PROFILE && name === "chromium" ? await page.context().newCDPSession(page) : undefined;
+    const splitting = SPLIT && name === "chromium";
+    // The trace through CDP, as much as the browser keeps: Playwright's `startTracing` records until its buffer is
+    // full, which a fling at 100k rows filled within its first two pages.
+    const tracer = splitting ? await page.context().newCDPSession(page) : undefined;
+    const restyler = RESTYLE && !tracer && name === "chromium" ? await page.context().newCDPSession(page) : undefined;
+    if (restyler)
+      await restyler.send("Tracing.start", {
+        transferMode: "ReturnAsStream",
+        traceConfig: {
+          recordMode: "recordAsMuchAsPossible",
+          includedCategories: [
+            "devtools.timeline",
+            "disabled-by-default-devtools.timeline.stack",
+            // SELECTORS=1: each style pass's per-selector match time (DevTools' "selector stats").
+            ...(SELECTORS ? ["disabled-by-default-blink.debug"] : []),
+          ],
+        },
+      });
+    if (tracer)
+      await tracer.send("Tracing.start", {
+        transferMode: "ReturnAsStream",
+        traceConfig: {
+          recordMode: "recordAsMuchAsPossible",
+          includedCategories: ["devtools.timeline", "disabled-by-default-devtools.timeline.stack"],
+        },
+      });
     if (cdp) {
       await cdp.send("Profiler.enable");
-      await cdp.send("Profiler.setSamplingInterval", { interval: 250 });
+      // SPLIT=1 samples each 1 ms: at 250 us the profiler's own cost slowed every frame of a 100k-row fling.
+      await cdp.send("Profiler.setSamplingInterval", { interval: SPLIT ? 1000 : 250 });
       await cdp.send("Profiler.start");
       profiledAt = (await page.evaluate(() => performance.now())) as number;
     }
@@ -310,6 +529,62 @@ async function run(name: string, engine: BrowserType) {
         longtasks: holder.__longtasks,
       };
     });
+    if (process.env.MOUNT_RUNS === "1")
+      for (const [index, frame] of watched.frames.entries())
+        console.log(
+          `mount-runs ${index} top=${Math.round(frame.scrollTop)} h=${frame.clientHeight} mounted=${frame.mounted} ${frame.runs ?? ""}`,
+        );
+    // The DOM after the fling: a style pass's cost follows the elements it may have to match, so a count that
+    // grows with the chat (not the mounted rows) names an O(n) restyle. Printed as `census` lines.
+    const census = await page.evaluate(() => {
+      const all = document.querySelectorAll("*");
+      const scroller = document.querySelector(".acpmux-scroll, [data-acpmux-scroller]") ?? undefined;
+      const byClass = new Map<string, number>();
+      for (const element of all) {
+        const name = (element.getAttribute("class") ?? "").split(/\s+/)[0] || element.localName;
+        byClass.set(name, (byClass.get(name) ?? 0) + 1);
+      }
+      // Rules whose subject (the compound after the last combinator) names no class, id or tag: the engine
+      // buckets a rule by its subject, so each of these is tried against every element it restyles.
+      let rules = 0;
+      const universal: string[] = [];
+      const walk = (list: CSSRuleList) => {
+        for (const rule of list) {
+          if (rule instanceof CSSStyleRule) {
+            rules += 1;
+            for (const selector of rule.selectorText.split(/,(?![^(]*\))/)) {
+              const subject =
+                selector
+                  .trim()
+                  .split(/\s*[\s>+~]\s*(?![^(]*\))/)
+                  .pop() ?? "";
+              const bare = subject.replace(/\([^)]*\)/g, "()");
+              if (!/[.#]|^[a-z]/i.test(bare)) universal.push(selector.trim());
+            }
+          }
+          const inner = (rule as CSSGroupingRule).cssRules;
+          if (inner) walk(inner);
+        }
+      };
+      for (const sheet of document.styleSheets)
+        try {
+          walk(sheet.cssRules);
+        } catch {
+          // A sheet from another origin has no readable rules.
+        }
+      return {
+        elements: all.length,
+        rows: document.querySelectorAll(".acpmux-row").length,
+        inScroller: scroller ? scroller.querySelectorAll("*").length : -1,
+        styled: document.querySelectorAll("[style]").length,
+        sheets: document.styleSheets.length,
+        rules,
+        universal: universal.length,
+        universalSample: universal.slice(0, 40),
+        top: [...byClass].sort((a, b) => b[1] - a[1]).slice(0, 12),
+      };
+    });
+    console.log(`transcript-scroll-up ${name} census ${JSON.stringify(census)}`);
     // Older pages: each ask the transcript made, to the first painted frame after it settled whose content
     // height changed (the page's rows drawn); and each page on the wire, ask to reply.
     const wire = await page.evaluate(() => {
@@ -324,15 +599,41 @@ async function run(name: string, engine: BrowserType) {
       return { pages: held.pages, asks: [...held.asks.values()] };
     });
     const askToDrawn: number[] = [];
+    const drawnAsks: { askAt: number; settledAt: number; drawnAt: number }[] = [];
+    let cpuProfile: CpuProfile | undefined;
     let undrawnAsks = 0;
     for (const ask of wire.asks) {
       if (ask.settledAt === undefined) continue;
       const before = watched.frames.filter((frame) => frame.paint <= ask.settledAt!).at(-1);
+      // Its rows drawn: the content height changed, or rows moved down in the list (`shifted`). A long chat
+      // holds room above its loaded rows and sheds below what a page adds above (#47373), so its height stays
+      // as it was when a page lands: by height alone every page of a 10k-row chat read as undrawn (pool job
+      // 62d474a79786b1869028ced7: 10 asks, 10 undrawn, each one's rows shifted within 80 ms of its ask).
       const drawn = watched.frames.find(
-        (frame) => frame.paint > ask.settledAt! && (!before || frame.scrollHeight !== before.scrollHeight),
+        (frame) =>
+          (frame.paint > ask.settledAt! && (!before || frame.scrollHeight !== before.scrollHeight)) ||
+          (frame.paint > ask.askAt && frame.shifted > 0),
       );
-      if (drawn && drawn.paint - ask.settledAt < 1000) askToDrawn.push(drawn.paint - ask.askAt);
-      else undrawnAsks += 1;
+      if (drawn && drawn.paint - ask.settledAt < 1000) {
+        askToDrawn.push(drawn.paint - ask.askAt);
+        // One line a page: bench/transcript-scroll-up-ab.sh pools them over repeats.
+        console.log(
+          `transcript-scroll-up ${name} page ${askToDrawn.length} askToDrawn ${round2(drawn.paint - ask.askAt)}`,
+        );
+        drawnAsks.push({ askAt: ask.askAt, settledAt: ask.settledAt, drawnAt: drawn.paint });
+      } else undrawnAsks += 1;
+    }
+    // Each ask to the first painted frame after it whose rows moved down in the list (`shifted`): an older
+    // page drawn above them, whatever the content height did (the window sheds below what a page adds above).
+    const askToShifted: number[] = [];
+    let unshiftedAsks = 0;
+    const askAts = wire.asks.map((ask) => ask.askAt).sort((a, b) => a - b);
+    for (const [at, askAt] of askAts.entries()) {
+      const next = askAts[at + 1] ?? Infinity;
+      const drawn = watched.frames.find((frame) => frame.paint > askAt && frame.shifted > 0);
+      // A shift past the next ask may be that ask's page: this one drew nothing of its own before it.
+      if (drawn && drawn.paint <= next + 1000) askToShifted.push(drawn.paint - askAt);
+      else unshiftedAsks += 1;
     }
     const wireMs = wire.pages.map((each) => each.recvAt - each.sentAt);
     // A frame the reader asked to go up and the view moved less (held at the loaded rows' top, or a wheel
@@ -351,8 +652,9 @@ async function run(name: string, engine: BrowserType) {
         children?: number[];
       };
       const { profile } = (await cdp.send("Profiler.stop")) as unknown as {
-        profile: { nodes: Node[]; samples: number[]; timeDeltas: number[] };
+        profile: { nodes: Node[]; samples: number[]; timeDeltas: number[]; startTime: number };
       };
+      cpuProfile = profile;
       // Self time inside the long tasks only (each sample's page time: the profile's start, read on
       // the page, plus the deltas so far), by function.
       const inLong = new Map<string, number>();
@@ -363,13 +665,13 @@ async function run(name: string, engine: BrowserType) {
       const self = new Map<string, number>();
       const total = new Map<string, number>();
       const callers = new Map<string, number>();
+      const label = (each: Node) =>
+        `${each.callFrame.functionName || "(anon)"} ${each.callFrame.url.split("/").pop()?.split("?")[0] ?? ""}:${each.callFrame.lineNumber + 1}`;
       profile.samples.forEach((id, index) => {
         const ms = (profile.timeDeltas[index] ?? 0) / 1000;
         clock += ms;
         const node = byId.get(id)!;
         if (node.callFrame.functionName === "(idle)") return;
-        const label = (each: Node) =>
-          `${each.callFrame.functionName || "(anon)"} ${each.callFrame.url.split("/").pop()?.split("?")[0] ?? ""}:${each.callFrame.lineNumber + 1}`;
         self.set(label(node), (self.get(label(node)) ?? 0) + ms);
         const at = profiledAt + clock;
         if (watched.spans.some(([from, to]) => at >= from && at <= to)) {
@@ -438,6 +740,160 @@ async function run(name: string, engine: BrowserType) {
       }
       for (const [key, ms] of top(total, 40))
         console.log(`transcript-scroll-up profile total ${Math.round(ms)} ms ${key}`);
+      // The hottest lines of the busiest bundled functions (each node's `positionTicks`, a sample's line): a
+      // function's self time with no callee to show is a loop or a builtin (a findIndex, a spread) on a line.
+      const ticks = new Map<string, Map<number, number>>();
+      for (const node of profile.nodes) {
+        const at = (node as { positionTicks?: { line: number; ticks: number }[] }).positionTicks;
+        if (!at || !node.callFrame.url) continue;
+        const key = label(node);
+        const lines = ticks.get(key) ?? new Map<number, number>();
+        for (const tick of at) lines.set(tick.line, (lines.get(tick.line) ?? 0) + tick.ticks);
+        ticks.set(key, lines);
+      }
+      for (const [key] of top(self, 6)) {
+        const lines = ticks.get(key);
+        const at = where.get(key);
+        if (!lines || !at) continue;
+        const source = sources.get(at.url) ?? [];
+        for (const [line, count] of [...lines].sort((a, b) => b[1] - a[1]).slice(0, 8))
+          console.log(
+            `transcript-scroll-up profile line ${count} ticks ${key} @${line}: ${(source[line - 1] ?? "").trim().slice(0, 200)}`,
+          );
+      }
+    }
+    if (tracer) {
+      const complete = new Promise<{ stream?: string; dataLossOccurred?: boolean }>((done) =>
+        tracer.once("Tracing.tracingComplete", done),
+      );
+      await tracer.send("Tracing.end");
+      const { stream, dataLossOccurred } = await complete;
+      const chunks: string[] = [];
+      for (;;) {
+        const read = await tracer.send("IO.read", { handle: stream! });
+        chunks.push(read.base64Encoded ? Buffer.from(read.data, "base64").toString() : read.data);
+        if (read.eof) break;
+      }
+      await tracer.send("IO.close", { handle: stream! });
+      const text = chunks.join("");
+      const parsed = JSON.parse(text) as { traceEvents?: unknown[] } | unknown[];
+      const events = (Array.isArray(parsed) ? parsed : (parsed.traceEvents ?? [])) as Parameters<
+        typeof reportOlderSplit
+      >[0];
+      console.log(
+        `OLDER-SPLIT trace ${events.length} events, ${Math.round(text.length / 1048576)} MiB, data lost: ${dataLossOccurred === true}`,
+      );
+      const split = (await page.evaluate(
+        () => (window as unknown as { __olderSplit: Record<string, number[]> }).__olderSplit,
+      )) as Record<"reply" | "fold" | "published" | "commits", number[]>;
+      reportOlderSplit(events, cpuProfile, {
+        asks: drawnAsks,
+        ...split,
+        frames: traces.map((trace) => trace.samples.map((sample) => sample.paint)),
+        longSpans: watched.spans,
+      });
+    }
+    // RESTYLE=1: the elements restyled over the run, per painted frame and per style pass.
+    let restyled:
+      | ({ perFrame: number; passP95: number; passMax: number; lost: boolean } & Record<string, number | boolean>)
+      | undefined;
+    if (restyler) {
+      const complete = new Promise<{ stream?: string; dataLossOccurred?: boolean }>((done) =>
+        restyler.once("Tracing.tracingComplete", done),
+      );
+      await restyler.send("Tracing.end");
+      const { stream, dataLossOccurred } = await complete;
+      const chunks: string[] = [];
+      for (;;) {
+        const read = await restyler.send("IO.read", { handle: stream! });
+        chunks.push(read.base64Encoded ? Buffer.from(read.data, "base64").toString() : read.data);
+        if (read.eof) break;
+      }
+      await restyler.send("IO.close", { handle: stream! });
+      const parsed = JSON.parse(chunks.join("")) as { traceEvents?: unknown[] } | unknown[];
+      const events = (Array.isArray(parsed) ? parsed : (parsed.traceEvents ?? [])) as {
+        name?: string;
+        ph?: string;
+        dur?: number;
+        args?: {
+          elementCount?: number;
+          data?: { elementCount?: number };
+          beginData?: {
+            dirtyObjects?: number;
+            totalObjects?: number;
+            stackTrace?: { functionName?: string; url?: string; lineNumber?: number }[];
+          };
+        };
+      }[];
+      // Each forced style or layout pass by the script that forced it (the trace's stack on a pass that a read
+      // forced; a frame's own pass has none): the top frame and its caller.
+      const forcers = new Map<string, number>();
+      for (const event of events) {
+        if ((event.name !== "UpdateLayoutTree" && event.name !== "Layout") || event.ph !== "X") continue;
+        const stack = event.args?.beginData?.stackTrace;
+        if (!stack?.length) continue;
+        const at = (frame?: { functionName?: string; url?: string; lineNumber?: number }) =>
+          frame ? `${frame.functionName || "(anon)"}@${(frame.url ?? "").split("/").pop()}:${frame.lineNumber}` : "";
+        const key = `${event.name} ${at(stack[0])} <- ${at(stack[1])} <- ${at(stack[2])}`;
+        forcers.set(key, (forcers.get(key) ?? 0) + 1);
+      }
+      for (const [key, count] of [...forcers].sort((a, b) => b[1] - a[1]).slice(0, 20))
+        console.log(`transcript-scroll-up ${name} forced ${count} ${key}`);
+      const selectors = new Map<string, { us: number; attempts: number; matches: number; rejects: number }>();
+      for (const event of events as { args?: { selector_stats?: { selector_timings?: SelectorTiming[] } } }[]) {
+        for (const timing of event.args?.selector_stats?.selector_timings ?? []) {
+          const key = timing.selector ?? "";
+          const sum = selectors.get(key) ?? { us: 0, attempts: 0, matches: 0, rejects: 0 };
+          sum.us += timing.elapsed ?? timing["elapsed (us)"] ?? 0;
+          sum.attempts += timing.match_attempts ?? 0;
+          sum.matches += timing.match_count ?? 0;
+          sum.rejects += timing.fast_reject_count ?? 0;
+          selectors.set(key, sum);
+        }
+      }
+      const selectorUs = [...selectors.values()].reduce((total, each) => total + each.us, 0);
+      if (selectors.size)
+        console.log(
+          `transcript-scroll-up ${name} selectors ${selectors.size} ${Math.round(selectorUs / 1000)} ms matching`,
+        );
+      for (const [key, sum] of [...selectors].sort((a, b) => b[1].us - a[1].us).slice(0, 40))
+        console.log(
+          `transcript-scroll-up ${name} selector ${Math.round(sum.us / 1000)} ms ${sum.attempts} tried ${sum.matches} matched ${sum.rejects} rejected ${key.slice(0, 160)}`,
+        );
+      const styleEvents = events.filter((event) => event.name === "UpdateLayoutTree" && event.ph === "X");
+      const passes = events
+        .filter((event) => event.name === "UpdateLayoutTree" && (event.ph === "X" || event.ph === "E"))
+        .map((event) => event.args?.elementCount ?? event.args?.data?.elementCount ?? 0);
+      const layouts = events.filter((event) => event.name === "Layout" && event.ph === "X");
+      const ms = (list: typeof events) => round2(list.reduce((sum, event) => sum + (event.dur ?? 0), 0) / 1000);
+      const painted = Math.max(1, watched.frames.length);
+      restyled = {
+        perFrame: round2(passes.reduce((sum, count) => sum + count, 0) / painted),
+        passP95: percentile(passes, 95),
+        passMax: Math.max(0, ...passes),
+        lost: dataLossOccurred === true,
+        // What a frame's style and layout cost, and of what: a pass's time over its elements, and the layout
+        // objects each layout walked (`totalObjects`) against those it had to lay out (`dirtyObjects`).
+        stylePassesPerFrame: round2(styleEvents.length / painted),
+        styleMsPerFrame: round2(ms(styleEvents) / painted),
+        styleUsPerElement: round2(
+          (ms(styleEvents) * 1000) /
+            Math.max(
+              1,
+              passes.reduce((sum, count) => sum + count, 0),
+            ),
+        ),
+        layoutsPerFrame: round2(layouts.length / painted),
+        layoutMsPerFrame: round2(ms(layouts) / painted),
+        layoutTotalObjectsP95: percentile(
+          layouts.map((event) => event.args?.beginData?.totalObjects ?? 0),
+          95,
+        ),
+        layoutDirtyObjectsP95: percentile(
+          layouts.map((event) => event.args?.beginData?.dirtyObjects ?? 0),
+          95,
+        ),
+      };
     }
     const reachedTop = rounds < MAX_ROUNDS;
     const pages = pane.methods.filter((method) => method === "_acpmux/events").length;
@@ -497,6 +953,7 @@ async function run(name: string, engine: BrowserType) {
       frameP50: round2(percentile(intervals, 50)),
       frameP95: round2(percentile(intervals, 95)),
       frameMax: round2(Math.max(0, ...intervals)),
+      lateFrames: intervals.filter((interval) => interval > 1000 / 120).length,
       longTasks: watched.longtasks ? watched.long.length : null,
       longTaskMs: watched.longtasks ? Math.round(watched.long.reduce((sum, ms) => sum + ms, 0)) : null,
       thumbSizeStartPct: round2(first * 100),
@@ -511,6 +968,11 @@ async function run(name: string, engine: BrowserType) {
       askToDrawnP95: round2(percentile(askToDrawn, 95)),
       askToDrawnMax: round2(Math.max(0, ...askToDrawn)),
       undrawnAsks,
+      askToShiftedP50: round2(percentile(askToShifted, 50)),
+      askToShiftedP95: round2(percentile(askToShifted, 95)),
+      askToShiftedMax: round2(Math.max(0, ...askToShifted)),
+      unshiftedAsks,
+      shiftedFrames: watched.frames.filter((frame) => frame.shifted > 0).length,
       loadingFrames,
       wirePages: wire.pages.length,
       wireMsP50: round2(percentile(wireMs, 50)),
@@ -522,6 +984,34 @@ async function run(name: string, engine: BrowserType) {
         ),
       ),
       wireKiBMax: round2(Math.max(0, ...wire.pages.map((each) => each.bytes / 1024))),
+      // Rows mounted per painted frame while the run scrolled (`Frame.mounted`).
+      mountedRowsP95: percentile(
+        watched.frames.map((frame) => frame.mounted),
+        95,
+      ),
+      mountedRowsMax: Math.max(0, ...watched.frames.map((frame) => frame.mounted)),
+      mountedRowsPerFrame: round2(
+        watched.frames.reduce((sum, frame) => sum + frame.mounted, 0) / Math.max(1, watched.frames.length),
+      ),
+      // The same per pixel scrolled: a painted frame of a slow fling scrolls more, so per frame alone reads a slow
+      // frame's extra step as rows the window mounted for nothing. Frames where an older page landed (rows shifted,
+      // the offset moved by the page's height) are left out, and so are frames that did not move.
+      ...mountsPerScroll(watched.frames),
+      ...(restyled
+        ? {
+            restyledPerFrame: restyled.perFrame,
+            restyledPassP95: restyled.passP95,
+            restyledPassMax: restyled.passMax,
+            restyleTraceLost: restyled.lost,
+            stylePassesPerFrame: restyled.stylePassesPerFrame,
+            styleMsPerFrame: restyled.styleMsPerFrame,
+            styleUsPerElement: restyled.styleUsPerElement,
+            layoutsPerFrame: restyled.layoutsPerFrame,
+            layoutMsPerFrame: restyled.layoutMsPerFrame,
+            layoutTotalObjectsP95: restyled.layoutTotalObjectsP95,
+            layoutDirtyObjectsP95: restyled.layoutDirtyObjectsP95,
+          }
+        : {}),
     };
     for (const [key, value] of Object.entries(summary))
       if (key !== "engine") console.log(`transcript-scroll-up ${name} ${key}: ${JSON.stringify(value)}`);

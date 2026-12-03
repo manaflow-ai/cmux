@@ -199,7 +199,7 @@ fn nested_install_is_idempotent_and_migrates_the_legacy_tee() {
 /// Trust hashes of the current `hook_command`, from the same identity hash
 /// that reproduces `LEGACY_CODEX_TRUSTED_HASHES` below.
 const CODEX_TRUSTED_HASHES: &[(&str, &str)] = &[
-    ("session_start", "sha256:62dec7fda2eedda09e521ed25f5a3e56fdf259e2cf6e09c61caf6fde04cf9169"),
+    ("session_start", "sha256:b2182404c976d41901fbe1d9a6aff6bec6a5bee3bb8873e4023a96889242ee4e"),
     (
         "user_prompt_submit",
         "sha256:91bfad4b3a61a1ebf6a96ac16455b6556ae57fd5dacb87b18c52bdc6910d8d97",
@@ -215,7 +215,7 @@ const CODEX_TRUSTED_HASHES: &[(&str, &str)] = &[
     ("post_compact", "sha256:adbb48bf6be51c36f594b09dc5b9b008d2de4b7e72bf20c7e897459beb295d6c"),
     ("subagent_start", "sha256:25a7790bb05c595170f35ce823c0e64080c31ec43e5c65003875466ace055dbd"),
     ("subagent_stop", "sha256:46e1ebc2d41d01b8f4c7ec6ee657e2cfc66ed0b0531fef08cfe52f7fd8f1a479"),
-    ("session_end", "sha256:b8231b7c25e8a4c9ecfbfa026269958f32763c359db6b16d4c7579416f5f3097"),
+    ("session_end", "sha256:3f799ae79732207f0df15c906808bbf7af75d607788cbd92b25eb996c7d167f1"),
 ];
 
 /// Trust hashes of `legacy_hook_command`, verified against the real codex 0.150.1 binary: with these
@@ -1060,7 +1060,7 @@ fn native_pre_tool_wrappers_keep_denials_and_block_helper_failures() {
     for provider in ["claude", "codex"] {
         let installed = hook_command(provider, "PreToolUse");
         let fallback =
-            emit_hook_command(&shell_quote(helper.to_str().unwrap()), provider, "PreToolUse");
+            emit_hook_command(&shell_quote(helper.to_str().unwrap()), provider, "PreToolUse", 90);
         let contextual =
             codex_contextual_hook_command("PreToolUse", Path::new("/unused"), "term_test", &helper);
         for command in [installed, fallback, contextual] {
@@ -1092,6 +1092,26 @@ fn native_pre_tool_wrappers_keep_denials_and_block_helper_failures() {
     assert_eq!(hook["async"], false);
     assert_eq!(hook["timeout"], 90);
     assert!(hook["command"].as_str().unwrap().contains(HOOK_MODE_ARG));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_emit_fallback_ends_itself_before_its_installed_timeout() {
+    assert_eq!(emit_deadline_ms(5), 3500);
+    assert_eq!(emit_deadline_ms(3), 1500);
+    assert_eq!(emit_deadline_ms(10), 8500);
+    assert_eq!(emit_deadline_ms(90), 85000);
+    let settings = claude_session_hook_settings(Some(Path::new("/opt/cmux-tui"))).unwrap();
+    let hooks = settings["hooks"].as_object().unwrap();
+    for (event, groups) in hooks {
+        if event == "PreToolUse" {
+            continue;
+        }
+        let hook = &groups[0]["hooks"][0];
+        let command = hook["command"].as_str().unwrap();
+        let deadline = emit_deadline_ms(hook["timeout"].as_u64().unwrap());
+        assert!(command.contains(&format!("--deadline-ms {deadline} ")), "{event}: {command}");
+    }
 }
 
 #[cfg(unix)]

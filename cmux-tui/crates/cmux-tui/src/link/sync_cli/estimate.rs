@@ -259,6 +259,19 @@ pub(super) fn for_copy(folder: &Path, set: &mut LocalSet) -> Option<Estimate> {
     Some(decide(set, false, false))
 }
 
+/// The cap a fresh copy (`push_inner`) of `folder` lists with: a start that decided a first pass
+/// within [`HOLDS`] has the copy list for at most [`LIST_BOUND`] too, as the start did (a first
+/// pass is picked from what was listed; a folder that took the start seconds to list would take
+/// the copy as long again before anything goes). Otherwise the copy's limits alone.
+pub(super) fn copy_cap(folder: &Path) -> size_cap::Cap {
+    match recorded(folder, HOLDS) {
+        Some(kept) if kept.copy() == Mode::FirstPass => {
+            size_cap::Cap::until(Instant::now() + LIST_BOUND)
+        }
+        _ => size_cap::Cap::new(),
+    }
+}
+
 /// Seconds `bytes` take at `rate` bytes a second, rounded up.
 fn seconds_for(bytes: u64, rate: u64) -> u64 {
     bytes.div_ceil(rate.max(1))

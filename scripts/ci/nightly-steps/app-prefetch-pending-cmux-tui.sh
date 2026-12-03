@@ -21,13 +21,15 @@ case "${1:-}" in
   start)
     rm -rf "${scratch%/*}"
     mkdir -p "$scratch/Contents"
+    # app-bundle-cmux-tui-client.sh counts its bounded tree wait from here, beside the compile.
+    date +%s >"${scratch%/*}/started_epoch"
     GH_TOKEN="${PREFETCH_GH_TOKEN:-}" \
       python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" cmux-tui-client -- \
       bash "$0" run \
       || echo "::warning title=cmux-tui prefetch::could not start; Bundle the cmux-tui client downloads it"
     ;;
   run)
-    read -r -a candidates <<<"$TREE_CANDIDATES"
+    read -r -a candidates < <(printf '%s\n' "$TREE_CANDIDATES")
     commit="$(scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${candidates[@]}")"
     exec ./scripts/install-cmux-tui-client.sh "$scratch" \
       --arch "$client_arch" \

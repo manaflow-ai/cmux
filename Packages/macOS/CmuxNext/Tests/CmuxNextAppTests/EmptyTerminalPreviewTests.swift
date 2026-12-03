@@ -4,13 +4,14 @@ import AppKit
 @testable import CmuxNextDaemon
 @testable import CmuxNextDesign
 @testable import CmuxNextTerminal
+import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
 import Testing
 
 /// Leo 2026-10-13: a brand-new terminal showed a preview in its tab's hover card: a picture of
-/// an empty prompt. A terminal with no output yet has no preview (the card shows its plain
-/// state); once it has output, it has one.
+/// an empty prompt. The cache's default picture of a terminal with no output yet is none; the tab
+/// card and the sidebar tile ask for the prompt too (2026-12-01: the empty well read as broken).
 @Suite(.closesItsWindows)
 @MainActor struct EmptyTerminalPreviewTests {
     @Test func aTerminalWithNoOutputYetHasNoPreview() async throws {
@@ -49,6 +50,11 @@ import Testing
         try await Self.drawn(session)
         let size = CGSize(width: 320, height: 200)
         #expect(await services.cache.previewImage(for: tab.id, maxPixelSize: size) == nil, "a terminal with no output had a preview")
+        // The sidebar workspace card's tile pictures it all the same: two such shells read only "~" (#56159).
+        #expect(await services.cache.previewImage(for: tab.id, maxPixelSize: size, prompts: true) != nil, "a workspace card's tile of a shell at its prompt had no picture")
+        // So does its tab's hover card (2026-12-01: an empty gray well under "Output · 6s" read as a preview
+        // that never loaded): the picture is kept, not dropped as blank.
+        #expect(await services.previews.previewImage(for: TabID(tab.id), maxPixelSize: size) != nil, "a tab card of a shell at its prompt had no picture")
 
         // A command still running, with its first line out: the terminal has something to show
         // (only a finished command is reported).

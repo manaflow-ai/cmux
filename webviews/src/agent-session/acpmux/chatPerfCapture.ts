@@ -17,7 +17,8 @@
 // result says it measured nothing instead of returning numbers no person saw.
 
 import { type FrameOwners, startFrameOwners } from "./frameOwners";
-import { percentile, round2, summary } from "./perf";
+import { acpmuxPerf, type AcpmuxPerf, percentile, round2, summary, typingSummary } from "./perf";
+import { browserShiftEnv, type RenderReport, type ShiftReport, ShiftSampler, startRenderCounts } from "./renderCounts";
 
 /** The record kinds the capture reports apart; any other kind is `other`. */
 export const CAPTURE_KINDS = ["tool_call", "tool_call_update", "agent_message_chunk", "other"] as const;
@@ -88,6 +89,7 @@ export function longTaskSummary(
   source: "long-animation-frame" | "longtask" | null,
   top = 5,
 ) {
+  let scriptMs = 0;
   const scripts = new Map<
     string,
     { invoker: string; source_url: string; function: string; count: number; total: number; max: number }
@@ -99,6 +101,7 @@ export function longTaskSummary(
       const name = String(script.sourceFunctionName ?? "");
       const key = `${invoker}\u0000${sourceUrl}\u0000${name}`;
       const duration = Number(script.duration) || 0;
+      scriptMs += duration;
       const seen = scripts.get(key) ?? { invoker, source_url: sourceUrl, function: name, count: 0, total: 0, max: 0 };
       seen.count += 1;
       seen.total += duration;
@@ -111,11 +114,196 @@ export function longTaskSummary(
     longest_ms: round2(entries.reduce((longest, entry) => Math.max(longest, entry.duration), 0)),
     total_ms: round2(entries.reduce((total, entry) => total + entry.duration, 0)),
     blocking_ms: round2(entries.reduce((total, entry) => total + blockingMs(entry), 0)),
+    // Every script's time inside the long animation frames (not only the top list). Short frames carry no
+    // attribution, so it is a lower bound on the page's script time; null without long-animation-frame.
+    script_ms: source === "long-animation-frame" ? round2(scriptMs) : null,
     top_scripts: [...scripts.values()]
       .sort((a, b) => b.total - a.total)
       .slice(0, top)
       .map(({ total, max, ...script }) => ({ ...script, total_ms: round2(total), max_ms: round2(max) })),
   };
+}
+
+/** The Event Timing threshold the capture asks for: the smallest the API allows (16 ms), so a key that
+ * painted within a frame is not reported and the p95 reads high for a page that mostly keeps up. */
+export const KEYDOWN_THRESHOLD_MS = 16;
+
+/** Keydown-to-next-frame from Event Timing entries: a keydown's `duration` runs from the key event to the
+ * next paint after its handlers (rounded to 8 ms by the browser). Passive: null when nobody typed. */
+export function keydownSummary(entries: readonly { name?: string; duration: number }[]) {
+  const durations = entries
+    .filter((entry) => entry.name === "keydown")
+    .map((entry) => entry.duration)
+    .sort((a, b) => a - b);
+  return {
+    count: durations.length,
+    threshold_ms: KEYDOWN_THRESHOLD_MS,
+    p95_ms: durations.length ? round2(percentile(durations, 0.95)) : null,
+    max_ms: durations.length ? round2(durations[durations.length - 1]) : null,
+  };
+}
+
+/** A keydown's Event Timing entry as far as the phases read it (PerformanceEventTiming). */
+export type KeyEntry = {
+  name?: string;
+  startTime?: number;
+  duration: number;
+  processingStart?: number;
+  processingEnd?: number;
+};
+/** A long animation frame entry with the timing the key phases read (PerformanceLongAnimationFrameTiming). */
+export type FrameEntry = LongEntry & {
+  startTime?: number;
+  renderStart?: number;
+  styleAndLayoutStart?: number;
+  scripts?: readonly (LoafScript & { startTime?: number; forcedStyleAndLayoutDuration?: number })[];
+};
+
+/** A key at or over this keydown-to-paint is a stalled key: its phases and its frames are listed one by one
+ * (ask-1105ee4cc6: a few keys per 100 took 80 to 115 ms in the composer while a reply streamed). */
+export const STALLED_KEY_MS = 60;
+/** At most this many stalled keys are listed (the worst first). */
+const STALLED_KEYS_LISTED = 20;
+
+/** Where a key's time went, from its Event Timing entry:
+ *  queued   the key event to its first handler: the renderer's main thread busy with another task (and the
+ *           browser-to-renderer hop; on CEF the event's time is taken when the host hands it to Chromium)
+ *  handler  the key's own handlers (keydown, beforeinput, input and their microtasks)
+ *  present  the handlers' end to the paint that showed it: that frame's script, style, layout and paint, then
+ *           compositor, raster, GPU and the swap. Split further by the long animation frame it painted in (if any):
+ *           frame_script (callbacks and tasks in that frame before rendering), render (rAF to paint), and
+ *           after_frame (past the main thread's frame: compositor, raster, GPU, swap, the host's present). */
+export const KEY_PHASES = ["queued", "handler", "frame_script", "render", "after_frame"] as const;
+export type KeyPhase = (typeof KEY_PHASES)[number];
+
+const overlaps = (aStart: number, aEnd: number, bStart: number, bEnd: number) => aStart < bEnd && bStart < aEnd;
+
+/** The scripts that ran longest in a long frame: invoker, function, source, ms, and forced style and layout ms. */
+function frameScripts(frame: FrameEntry, top = 3) {
+  return [...(frame.scripts ?? [])]
+    .sort((a, b) => (Number(b.duration) || 0) - (Number(a.duration) || 0))
+    .slice(0, top)
+    .map((script) => ({
+      invoker: String(script.invoker ?? ""),
+      function: String(script.sourceFunctionName ?? ""),
+      source_url: scriptSource(script.sourceURL),
+      ms: round2(Number(script.duration) || 0),
+      forced_layout_ms: round2(Number(script.forcedStyleAndLayoutDuration) || 0),
+    }));
+}
+
+/**
+ * Each keydown's time by phase (KEY_PHASES), and for every key at or over STALLED_KEY_MS: which long animation
+ * frame it queued behind (its scripts: the task that held the key), the frame it painted in (that frame's script
+ * and render split), and the phase that took the most of it. `explains` counts the stalled keys by that phase.
+ * Entries without Event Timing's processing times (an engine without them) give counts only.
+ */
+export function keyPhases(entries: readonly KeyEntry[], frames: readonly FrameEntry[], origin = 0) {
+  const keys = entries.filter(
+    (entry) =>
+      entry.name === "keydown" &&
+      typeof entry.startTime === "number" &&
+      typeof entry.processingStart === "number" &&
+      typeof entry.processingEnd === "number",
+  );
+  const timed = frames.filter((frame) => typeof frame.startTime === "number");
+  const per: Record<KeyPhase, number[]> = {
+    queued: [],
+    handler: [],
+    frame_script: [],
+    render: [],
+    after_frame: [],
+  };
+  const stalled: Record<string, unknown>[] = [];
+  const explains: Record<KeyPhase, number> = { queued: 0, handler: 0, frame_script: 0, render: 0, after_frame: 0 };
+  for (const key of keys) {
+    const start = key.startTime!;
+    const handlerStart = key.processingStart!;
+    const handlerEnd = key.processingEnd!;
+    const end = start + key.duration;
+    const queued = Math.max(0, handlerStart - start);
+    const handler = Math.max(0, handlerEnd - handlerStart);
+    const present = Math.max(0, end - handlerEnd);
+    // The long frame the key painted in: the first that ends after its handlers and starts before its paint.
+    const painted = timed.find(
+      (frame) =>
+        frame.startTime! + frame.duration > handlerEnd &&
+        frame.startTime! < end &&
+        (frame.renderStart ?? 0) >= handlerEnd,
+    );
+    let frameScript = 0;
+    let render = 0;
+    let afterFrame = present;
+    if (painted) {
+      const frameEnd = painted.startTime! + painted.duration;
+      const renderStart = painted.renderStart || frameEnd;
+      frameScript = Math.max(0, renderStart - Math.max(handlerEnd, painted.startTime!));
+      render = Math.max(0, frameEnd - renderStart);
+      afterFrame = Math.max(0, end - frameEnd);
+    }
+    const phases: Record<KeyPhase, number> = {
+      queued,
+      handler,
+      frame_script: frameScript,
+      render,
+      after_frame: afterFrame,
+    };
+    for (const phase of KEY_PHASES) per[phase].push(phases[phase]);
+    if (key.duration < STALLED_KEY_MS) continue;
+    const worst = KEY_PHASES.reduce((most, phase) => (phases[phase] > phases[most] ? phase : most), KEY_PHASES[0]);
+    explains[worst] += 1;
+    // The long frame (task) the key waited behind: one running when the key came in.
+    const behind = timed.find((frame) =>
+      overlaps(frame.startTime!, frame.startTime! + frame.duration, start, handlerStart),
+    );
+    stalled.push({
+      at_ms: round2(start - origin),
+      ms: round2(key.duration),
+      worst,
+      ...Object.fromEntries(KEY_PHASES.map((phase) => [`${phase}_ms`, round2(phases[phase])])),
+      behind: behind
+        ? {
+            frame_ms: round2(behind.duration),
+            blocking_ms: round2(behind.blockingDuration ?? 0),
+            scripts: frameScripts(behind),
+          }
+        : null,
+      painted_in: painted
+        ? {
+            frame_ms: round2(painted.duration),
+            render_ms: round2(painted.startTime! + painted.duration - (painted.renderStart || 0)),
+            style_layout_ms: painted.styleAndLayoutStart
+              ? round2(painted.startTime! + painted.duration - painted.styleAndLayoutStart)
+              : null,
+            scripts: frameScripts(painted),
+          }
+        : null,
+    });
+  }
+  const quantiles = (values: number[]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted.length
+      ? { p50_ms: round2(percentile(sorted, 0.5)), p95_ms: round2(percentile(sorted, 0.95)) }
+      : { p50_ms: null, p95_ms: null };
+  };
+  return {
+    count: keys.length,
+    stalled_ms: STALLED_KEY_MS,
+    phases: Object.fromEntries(KEY_PHASES.map((phase) => [phase, quantiles(per[phase])])) as Record<
+      KeyPhase,
+      ReturnType<typeof quantiles>
+    >,
+    stalled_count: stalled.length,
+    explains,
+    stalled: stalled.sort((a, b) => (b.ms as number) - (a.ms as number)).slice(0, STALLED_KEYS_LISTED),
+  };
+}
+
+/** Every script's duration in the entries. */
+function scriptTotal(entries: readonly LongEntry[]) {
+  let total = 0;
+  for (const entry of entries) for (const script of entry.scripts ?? []) total += Number(script.duration) || 0;
+  return total;
 }
 
 /** Layout shifts not caused by input: their summed score and how many. */
@@ -172,13 +360,23 @@ export type CaptureEnv = {
   visibility(): string;
   onVisibilityChange(listener: () => void): () => void;
   /** Starts an observer of `type`, or returns undefined when the page has none. */
-  observe(type: string, onEntries: (entries: unknown[]) => void): { disconnect(): void } | undefined;
+  observe(
+    type: string,
+    onEntries: (entries: unknown[]) => void,
+    options?: { durationThreshold?: number },
+  ): { disconnect(): void } | undefined;
   supportedEntryTypes(): readonly string[];
   /** Starts the window's frame-owner tally (frameOwners.ts); a test that does not ask has none. */
   startOwners?(): FrameOwners;
   /** Calls `onDraw` after each change to the transcript's DOM (a MutationObserver); without it a record
    *  counts as drawn by the first frame after it arrived. */
   watchDraws?(onDraw: () => void): { disconnect(): void } | undefined;
+  /** The composer's key-to-paint recorder (perf.ts): on for the window, off again after unless it was on. */
+  perf?: AcpmuxPerf;
+  /** Counts React's commits and rerenders by component for the window (renderCounts.ts). */
+  startRenders?(): { stop(): RenderReport };
+  /** Samples layout shifts per frame where the page has no `layout-shift` entries (WebKit; renderCounts.ts). */
+  startShifts?(): { frame(): void; stop(): ShiftReport };
 };
 
 /** The page's own environment. Its frame and timer functions are the page's as they were before
@@ -209,11 +407,11 @@ export function browserEnv(): CaptureEnv {
       document.addEventListener("visibilitychange", listener);
       return () => document.removeEventListener("visibilitychange", listener);
     },
-    observe(type, onEntries) {
+    observe(type, onEntries, options) {
       if (typeof PerformanceObserver === "undefined") return undefined;
       try {
         const observer = new PerformanceObserver((list) => onEntries(list.getEntries()));
-        observer.observe({ type, buffered: false });
+        observer.observe({ type, buffered: false, ...options } as PerformanceObserverInit);
         return observer;
       } catch {
         return undefined;
@@ -222,6 +420,9 @@ export function browserEnv(): CaptureEnv {
     supportedEntryTypes: () =>
       typeof PerformanceObserver === "undefined" ? [] : (PerformanceObserver.supportedEntryTypes ?? []),
     startOwners: () => startFrameOwners(),
+    perf: acpmuxPerf,
+    startRenders: () => startRenderCounts(),
+    startShifts: () => new ShiftSampler(browserShiftEnv()),
     watchDraws(onDraw) {
       if (typeof MutationObserver === "undefined") return undefined;
       const root = document.querySelector(".acpmux-scroll") ?? document.body;
@@ -230,6 +431,12 @@ export function browserEnv(): CaptureEnv {
       return observer;
     },
   };
+}
+
+/** The window's keys as `typingSummary` says them, without the per-key list (`--json` stays short). */
+function typingReport(samples: Parameters<typeof typingSummary>[0]) {
+  const { samples: _samples, ...report } = typingSummary(samples);
+  return report;
 }
 
 type PendingArrival = { kind: CaptureKind; at: number; apply: number };
@@ -249,7 +456,12 @@ export class ChatPerfCapture {
     this.pending.push({ kind: captureKind(kind), at, apply: now - at });
   }
 
-  async capture(options: { seconds?: unknown } = {}, env: CaptureEnv = browserEnv()): Promise<Record<string, unknown>> {
+  /** `shown`: the shown chat's size when the window ends (the pane's rows and its log's event seq). */
+  async capture(
+    options: { seconds?: unknown } = {},
+    env: CaptureEnv = browserEnv(),
+    shown?: () => { rows: number | null; events: number | null },
+  ): Promise<Record<string, unknown>> {
     if (this.active) return { error: "capture_running" };
     const requested = Number(options.seconds);
     const seconds = Number.isFinite(requested) ? Math.min(MAX_CAPTURE_SECONDS, Math.max(1, requested)) : 5;
@@ -259,12 +471,20 @@ export class ChatPerfCapture {
     const arrivals: ArrivalSample[] = [];
     // Records each frame took in, oldest first; the frame's posted message reads them after it paints.
     const painting: PendingArrival[][] = [];
-    const longEntries: LongEntry[] = [];
+    const longEntries: FrameEntry[] = [];
     const shifts: { value: number; hadRecentInput?: boolean }[] = [];
+    const keys: KeyEntry[] = [];
     const visibility: { at: number; state: string }[] = [];
     const cleanups: (() => void)[] = [];
     const start = env.now();
     visibility.push({ at: start, state: env.visibility() });
+    // Keys typed into the composer in the window: keydown to after the frame that drew it (perf.ts).
+    const perf = env.perf;
+    const typedBefore = perf?.typingPushed ?? 0;
+    if (perf && !perf.enabled) {
+      perf.enable();
+      cleanups.push(() => perf.disable());
+    }
     try {
       // A frame's batch is open from its frame callback until its paint: a transcript change made in that frame's
       // callbacks (the pane commits a frame's records there, drawInFrame.ts) is in that frame's paint; one made in a
@@ -286,11 +506,24 @@ export class ChatPerfCapture {
       });
       cleanups.push(() => channel.close());
       let frame = 0;
+      // When the window's first frame callback ran, on the page clock (its rAF timestamp can predate the window).
+      let firstFrameAt: number | undefined;
       const owners = env.startOwners?.();
       if (owners) cleanups.push(() => owners.restore());
+      const renders = env.startRenders?.();
+      let renderReport: RenderReport | null = null;
+      const takeRenders = () => (renderReport ??= renders ? renders.stop() : null);
+      cleanups.push(takeRenders);
+      // Chromium reports layout shifts itself; elsewhere (WebKit) the sampler reads them per frame.
+      const sampler = env.supportedEntryTypes().includes("layout-shift") ? undefined : env.startShifts?.();
+      let shiftReport: ShiftReport | null = null;
+      const takeShifts = () => (shiftReport ??= sampler ? sampler.stop() : null);
+      cleanups.push(takeShifts);
       const onFrame = (time: number) => {
         frames.push(time);
+        firstFrameAt ??= env.now();
         owners?.frame();
+        sampler?.frame();
         if (!draws) {
           drawn = this.pending;
           this.pending = [];
@@ -322,6 +555,12 @@ export class ChatPerfCapture {
           )
         : undefined;
       if (shiftObserver) cleanups.push(() => shiftObserver.disconnect());
+      const eventObserver = types.includes("event")
+        ? env.observe("event", (entries) => keys.push(...(entries as KeyEntry[])), {
+            durationThreshold: KEYDOWN_THRESHOLD_MS,
+          })
+        : undefined;
+      if (eventObserver) cleanups.push(() => eventObserver.disconnect());
       await new Promise<void>((resolve) => {
         const timer = env.setTimer(resolve, seconds * 1000);
         cleanups.push(() => env.clearTimer(timer));
@@ -342,10 +581,26 @@ export class ChatPerfCapture {
         measured: reason === null,
         unmeasured_reason: reason,
         visibility: visible,
-        frames: frameReport,
+        // `first_ms`: from the window's start to its first frame, null when it drew none.
+        frames: { ...frameReport, first_ms: firstFrameAt === undefined ? null : round2(firstFrameAt - start) },
         long_tasks: longTaskSummary(longEntries, longType as "long-animation-frame" | "longtask" | null),
-        layout_shift: layoutShiftSummary(shifts),
+        // `source`: `observer` (Chromium's layout-shift entries, `sum` their score) or `sampled` (renderCounts.ts:
+        // rows and still surfaces that moved, no score); null where the page has neither.
+        layout_shift: shiftObserver
+          ? { source: "observer", ...layoutShiftSummary(shifts) }
+          : (takeShifts() ?? { source: null, count: null, sum: null }),
+        // Commits and component renders in the window, the most re-rendered components first (renderCounts.ts).
+        renders: takeRenders(),
+        // Script time inside long animation frames, per second of the window; null without that entry type.
+        script_ms_per_s: longType === "long-animation-frame" ? round2(scriptTotal(longEntries) / seconds) : null,
+        keydown: eventObserver ? keydownSummary(keys) : null,
+        // Each key's phases (keyPhases), its stalled keys one by one with the long frames they waited behind and painted in.
+        key_phases: eventObserver
+          ? keyPhases(keys, longType === "long-animation-frame" ? longEntries : [], start)
+          : null,
+        transcript: shown?.() ?? { rows: null, events: null },
         records: { ...arrivalSummary(arrivals), unpainted },
+        typing: perf ? typingReport(perf.typingAfter(typedBefore)) : null,
         owners: ownerReport,
       };
     } finally {

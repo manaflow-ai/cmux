@@ -39,11 +39,16 @@ case " \$* " in
 esac
 STUB
 chmod +x "$TMP/bin/git"
+# The host's go (ensure_go uses it and fetches nothing) and the Go pin it reads.
+printf '#!/bin/bash\necho "go $*" >> "%s/go-calls"\n' "$TMP" > "$TMP/bin/go"
+chmod +x "$TMP/bin/go"
+mkdir -p "$TMP/work/cmux-tui/crates/cmux-tailnet"
+cp "$ROOT/cmux-tui/crates/cmux-tailnet/go-version" "$TMP/work/cmux-tui/crates/cmux-tailnet/go-version"
 run() { (cd "$TMP/work" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" "$@" /bin/bash "$ROOT/scripts/ci/cmux-tui-rust-check.sh" "${ARGS[@]}") 2>&1; }
 fail() { echo "FAIL: $*"; exit 1; }
 ARGS=(fmt)
 out=$(run) && fail "ran outside a fleet step"
-grep -q 'cmux-ci run --class isolated --script scripts/ci/cmux-tui-rust-check.sh' <<<"$out" || fail "refusal does not name the fleet command: $out"
+grep -q 'cmux-ci run --class isolated --script scripts/ci/cmux-tui-rust-check.sh' < <(printf '%s\n' "$out") || fail "refusal does not name the fleet command: $out"
 [[ ! -e "$TMP/calls" ]] || fail "cargo ran outside a fleet step"
 ARGS=(all 'cmux_link::')
 (umask 077; run CMUX_CI_STEP_KEY=k) >/dev/null || fail "fleet step refused"
@@ -55,11 +60,16 @@ grep -q '^0022 .*/.build/cmux-tui-rust-target nextest run --workspace --locked -
 # cmux-tailnet's build script runs Go: its caches stay in the checkout's .build, and
 # its module cache is writable, so the step's cleanup can remove it.
 ! grep -v -q '^-modcacherw .*/work/.build/go-path/pkg/mod .*/work/.build/go-cache$' "$TMP/goenv" || fail "go env: $(cat "$TMP/goenv")"
+# Every mode that builds the workspace gets Go first (cmux-tailnet's build script needs it).
+grep -q "^go version$" "$TMP/go-calls" || fail "all mode did not set up Go"
+rm -f "$TMP/go-calls"
 rm -f "$TMP/calls" "$TMP/goenv"
 # CMUX_RUST_CHECK_FAIL_FAST=1 stops clippy at its first red crate too.
 ARGS=(clippy)
 run CMUX_CI_STEP_KEY=k CMUX_RUST_CHECK_FAIL_FAST=1 >/dev/null || fail "fail-fast clippy refused"
 grep -q '^0022 .*/.build/cmux-tui-rust-target clippy --workspace --exclude cmux-holder-v3 --all-targets --locked -- -D warnings$' "$TMP/calls" || fail "fail-fast clippy: $(cat "$TMP/calls")"
+grep -q "^go version$" "$TMP/go-calls" || fail "clippy mode did not set up Go"
+rm -f "$TMP/go-calls"
 rm -f "$TMP/calls" "$TMP/goenv"
 # terminal: only the terminal stack's crates (ghostty-vt's VT, tmux regress and
 # kitty suites, the PTY, sizing, encode and client crates), no fmt, clippy or doc tests.
@@ -67,6 +77,16 @@ ARGS=(terminal)
 run CMUX_CI_STEP_KEY=k >/dev/null || fail "terminal mode refused"
 grep -q '^0022 .*/.build/cmux-tui-rust-target nextest run -p ghostty-vt -p ghostty-vt-sys -p cmux-pty -p cmux-terminal-sizing -p cmux-terminal-client -p cmux-encode --locked --profile ci --no-tests=fail$' "$TMP/calls" || fail "terminal: $(cat "$TMP/calls")"
 ! grep -q -E ' fmt | clippy | --doc|--workspace' "$TMP/calls" || fail "terminal mode ran more than the terminal crates: $(cat "$TMP/calls")"
+[[ ! -e "$TMP/go-calls" ]] || fail "terminal mode set up Go (its crates do not build cmux-tailnet)"
+# The fleet step runs the script by a relative path from the repo root
+# (`bash scripts/ci/cmux-tui-rust-check.sh`): it finds install-nextest.sh after
+# its cd into cmux-tui (cmux#50150: "cd: scripts/ci: No such file or directory").
+mkdir -p "$TMP/work/scripts/ci"
+cp "$ROOT/scripts/ci/cmux-tui-rust-check.sh" "$ROOT/scripts/ci/install-nextest.sh" "$TMP/work/scripts/ci/"
+rm -f "$TMP/calls"
+out=$( (cd "$TMP/work" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k /bin/bash scripts/ci/cmux-tui-rust-check.sh terminal) 2>&1) || fail "terminal mode by a relative path: $out"
+grep -q 'nextest run -p ghostty-vt ' "$TMP/calls" || fail "relative path: nextest did not run: $out"
+rm -rf "$TMP/work/scripts"
 rm -f "$TMP/calls"
 ARGS=(terminal 'tmux_conformance')
 run CMUX_CI_STEP_KEY=k >/dev/null || fail "terminal mode with a filter refused"
@@ -96,7 +116,7 @@ grep -q '^0022 .*/.build/cmux-tui-rust-target nextest show-config test-groups -p
 # The prune keeps only the units that its own build lists. With a crate scope it would delete the
 # units of every other crate from a target that later steps share, so it does not run.
 ! grep -q -- '--no-run' "$TMP/calls" || fail "a crate scope pruned the target: $(cat "$TMP/calls")"
-grep -q 'gate-notice: crate scope: -p cmux-tui-core$' <<<"$out" || fail "the crate scope is not in the log: $out"
+grep -q 'gate-notice: crate scope: -p cmux-tui-core$' < <(printf '%s\n' "$out") || fail "the crate scope is not in the log: $out"
 rm -f "$TMP/calls"
 ARGS=(test 'git_ops' cmux-tui-core,cmux-git)
 run CMUX_CI_STEP_KEY=k >/dev/null || fail "test with two crates refused"
@@ -108,8 +128,23 @@ out=$(run CMUX_CI_STEP_KEY=k) || fail "test with a crate and a test target refus
 grep -q '^0022 .*/.build/cmux-tui-rust-target nextest run -p cmux-tui --test startup_timings --locked --profile ci --no-tests=fail build_step$' "$TMP/calls" || fail "test with a crate and a test target: $(cat "$TMP/calls")"
 ! grep -q -- '--workspace' "$TMP/calls" || fail "a test target scope reached the whole workspace: $(cat "$TMP/calls")"
 ! grep -q -- '--no-run' "$TMP/calls" || fail "a test target scope pruned the target: $(cat "$TMP/calls")"
-grep -q 'gate-notice: crate scope: -p cmux-tui --test startup_timings$' <<<"$out" || fail "the test target scope is not in the log: $out"
+grep -q 'gate-notice: crate scope: -p cmux-tui --test startup_timings$' < <(printf '%s\n' "$out") || fail "the test target scope is not in the log: $out"
 rm -f "$TMP/calls"
+# A crate whose tests/ files are modules of one `it` binary (#56677): CRATE:FILE is --test it,
+# except a file with a [[test]] of its own.
+mkdir -p "$TMP/work/cmux-tui/crates/cmux-tui/tests/it"
+: > "$TMP/work/cmux-tui/crates/cmux-tui/tests/it/main.rs"
+printf '[package]\nname = "cmux-tui"\nautotests = false\n\n[[test]]\nname = "it"\npath = "tests/it/main.rs"\n\n[[test]]\nname = "spill_to_cloud"\npath = "tests/spill_to_cloud.rs"\n' \
+  > "$TMP/work/cmux-tui/crates/cmux-tui/Cargo.toml"
+ARGS=(test 'build_step' cmux-tui:startup_timings)
+out=$(run CMUX_CI_STEP_KEY=k) || fail "test with a module of the it binary refused: $out"
+grep -q '^0022 .*/.build/cmux-tui-rust-target nextest run -p cmux-tui --test it --locked --profile ci --no-tests=fail build_step$' "$TMP/calls" || fail "a module of the it binary: $(cat "$TMP/calls")"
+grep -q 'gate-notice: crate scope: -p cmux-tui --test it$' < <(printf '%s\n' "$out") || fail "the it scope is not in the log: $out"
+rm -f "$TMP/calls"
+ARGS=(test 'spill' cmux-tui:spill_to_cloud)
+run CMUX_CI_STEP_KEY=k >/dev/null || fail "test with a file of its own binary refused"
+grep -q '^0022 .*/.build/cmux-tui-rust-target nextest run -p cmux-tui --test spill_to_cloud --locked --profile ci --no-tests=fail spill$' "$TMP/calls" || fail "a file with its own binary: $(cat "$TMP/calls")"
+rm -f "$TMP/calls" "$TMP/work/cmux-tui/crates/cmux-tui/Cargo.toml" "$TMP/work/cmux-tui/crates/cmux-tui/tests/it/main.rs"
 # 8 crates are the most that a scope takes.
 ARGS=(test 'parked' a,b,c,d,e,f,g,h)
 run CMUX_CI_STEP_KEY=k >/dev/null || fail "test with 8 crates refused"
@@ -132,11 +167,11 @@ for bad in 'cmux tui' '-p' '--workspace' 'cmux-tui-core,' ',cmux-git' 'a,,b' 'cr
   'cmux-tui:a.b' 'cmux-tui:-a' 'cmux-tui:a,cmux-git' 'cmux-git,cmux-tui:a' 'cmux-tui:a,cmux-git:b'; do
   ARGS=(test 'parked' "$bad")
   refused "the crate scope '$bad'" CMUX_CI_STEP_KEY=k
-  grep -q 'error: the crate scope must be crate names' <<<"$out" || fail "crate scope '$bad' was refused without its reason: $out"
+  grep -q 'error: the crate scope must be crate names' < <(printf '%s\n' "$out") || fail "crate scope '$bad' was refused without its reason: $out"
 done
 ARGS=(test '' cmux-tui-core)
 refused "a crate scope without a filter" CMUX_CI_STEP_KEY=k
-grep -q 'error: a crate scope takes the test mode with a TEST_FILTER' <<<"$out" || fail "no filter: refused without its reason: $out"
+grep -q 'error: a crate scope takes the test mode with a TEST_FILTER' < <(printf '%s\n' "$out") || fail "no filter: refused without its reason: $out"
 ARGS=(test '@affected=0123456789abcdef0123456789abcdef01234567' cmux-tui-core)
 refused "a crate scope with an @affected scope" CMUX_CI_STEP_KEY=k
 ARGS=(all 'parked' cmux-tui-core)
@@ -151,16 +186,17 @@ refused "a crate scope with a shard" CMUX_CI_STEP_KEY=k CMUX_RUST_TEST_SHARD=1/2
 # nothing of the second one, so a fourth argument is refused.
 ARGS=(test 'parked' cmux-tui-core cmux-git)
 refused "a fourth argument after the crate scope" CMUX_CI_STEP_KEY=k
-grep -q 'error: the crate scope is one argument' <<<"$out" || fail "a fourth argument: refused without its reason: $out"
+grep -q 'error: the crate scope is one argument' < <(printf '%s\n' "$out") || fail "a fourth argument: refused without its reason: $out"
 [[ ! -e "$TMP/calls" ]] || fail "cargo ran for a refused crate scope: $(cat "$TMP/calls")"
 rm -rf "$TMP/work/.build/cmux-tui-rust-target/debug"
 # api-compat: cmux-tui-spec.yml's protocol compat check, the same cargo command. Its crate
 # needs only serde, so no ghostty-next checkout; it takes no filter and returns nothing.
-rm -f "$TMP/calls" "$TMP/git-calls"
+rm -f "$TMP/calls" "$TMP/git-calls" "$TMP/go-calls"
 ARGS=(api-compat)
 run CMUX_CI_STEP_KEY=k >/dev/null || fail "api-compat mode refused"
 [[ "$(cat "$TMP/calls")" == *"/.build/cmux-tui-rust-target run --locked -p cmux-api-compat --bin api-compat-check" ]] || fail "api-compat: $(cat "$TMP/calls")"
 ! grep -q -E ' fmt | clippy | nextest | --write' "$TMP/calls" || fail "api-compat ran more than the check: $(cat "$TMP/calls")"
+[[ ! -e "$TMP/go-calls" ]] || fail "api-compat set up Go (cmux-api-compat does not build cmux-tailnet)"
 ! grep -q submodule "$TMP/git-calls" 2>/dev/null || fail "api-compat checked out ghostty-next: $(cat "$TMP/git-calls")"
 rm -f "$TMP/calls" "$TMP/git-calls"
 # api-compat-write: the --write form, which rewrites the snapshot and the wire ledger, then packs
@@ -172,7 +208,7 @@ echo '{"wire":1}' >"$TMP/work/cmux-tui/spec/api-compat.wire.json"
 ARGS=(api-compat-write)
 out=$(run CMUX_CI_STEP_KEY=k) || fail "api-compat-write mode refused: $out"
 grep -q '/.build/cmux-tui-rust-target run --locked -p cmux-api-compat --bin api-compat-check -- --write$' "$TMP/calls" || fail "api-compat-write: $(cat "$TMP/calls")"
-grep -q 'api-compat-write: changed: .*(stub)' <<<"$out" || fail "api-compat-write did not report the change: $out"
+grep -q 'api-compat-write: changed: .*(stub)' < <(printf '%s\n' "$out") || fail "api-compat-write did not report the change: $out"
 [[ "$(tar -tf "$TMP/work/.build/artifacts/api-compat-spec.tar" | sort | tr '\n' ' ')" == "cmux-tui/spec/api-compat.surface.json cmux-tui/spec/api-compat.wire.json " ]] || fail "the artifact does not hold both files: $(tar -tf "$TMP/work/.build/artifacts/api-compat-spec.tar")"
 mkdir -p "$TMP/x" && tar -xf "$TMP/work/.build/artifacts/api-compat-spec.tar" -C "$TMP/x" && grep -q wire "$TMP/x/cmux-tui/spec/api-compat.wire.json" || fail "the artifact does not extract at a checkout root"
 # A crate without the wire ledger (feat-cmux-next today): the snapshot alone.
@@ -182,7 +218,7 @@ run CMUX_CI_STEP_KEY=k >/dev/null || fail "api-compat-write without a wire ledge
 ! grep -q -E 'submodule|commit|push|add ' "$TMP/git-calls" || fail "api-compat-write ran git beyond the diff: $(cat "$TMP/git-calls")"
 rm -f "$TMP/calls" "$TMP/git-calls"
 out=$(run CMUX_CI_STEP_KEY=k API_COMPAT_SAME=1) || fail "api-compat-write with a current snapshot is red: $out"
-grep -q 'api-compat.surface.json unchanged' <<<"$out" || fail "api-compat-write did not report a current snapshot: $out"
+grep -q 'api-compat.surface.json unchanged' < <(printf '%s\n' "$out") || fail "api-compat-write did not report a current snapshot: $out"
 rm -rf "$TMP/work/cmux-tui/spec" "$TMP/work/.build/artifacts" "$TMP/x"
 rm -f "$TMP/calls"
 ARGS=(api-compat 'cmux_link::')
@@ -208,30 +244,35 @@ chmod +x "$TMP/bin/uname"
 rm -f "$TMP/calls" "$TMP/ratchet-calls"
 ARGS=(panic)
 out=$(run CMUX_CI_STEP_KEY=k FAKE_UNAME=Darwin) && fail "panic mode ran off Linux: $out"
-grep -q 'runs only on Linux' <<<"$out" || fail "panic off-Linux refusal: $out"
+grep -q 'runs only on Linux' < <(printf '%s\n' "$out") || fail "panic off-Linux refusal: $out"
 [[ ! -e "$TMP/calls" ]] || fail "cargo ran for panic off Linux: $(cat "$TMP/calls")"
 out=$(run CMUX_CI_STEP_KEY=k) || fail "panic mode refused or red: $out"
 [[ "$(cat "$TMP/calls")" == *"/.build/cmux-tui-rust-target clippy --workspace --lib --bins --locked --message-format=json -- -W clippy::unwrap_used -W clippy::indexing_slicing" ]] || fail "panic clippy: $(cat "$TMP/calls")"
 ! grep -q -E ' fmt | nextest |-D warnings|--all-targets' "$TMP/calls" || fail "panic mode ran more than the ratchet's clippy: $(cat "$TMP/calls")"
+grep -q "^go version$" "$TMP/go-calls" || fail "panic mode did not set up Go"
 grep -q '/work/cmux-tui --flags$' "$TMP/ratchet-calls" || fail "panic flags: $(cat "$TMP/ratchet-calls")"
 grep -q '/work/cmux-tui --clippy-json .*/work/.build/artifacts/panic-clippy.jsonl$' "$TMP/ratchet-calls" || fail "panic ratchet: $(cat "$TMP/ratchet-calls")"
-grep -q 'cmux-tui-rust-check: green' <<<"$out" || fail "panic summary: $out"
+grep -q 'cmux-tui-rust-check: green' < <(printf '%s\n' "$out") || fail "panic summary: $out"
 out=$(run CMUX_CI_STEP_KEY=k PANIC_RC=1) && fail "a ratchet over its baseline was green: $out"
-grep -q 'panic ratchet *FAIL (exit 1)' <<<"$out" || fail "panic red summary: $out"
+grep -q 'panic ratchet *FAIL (exit 1)' < <(printf '%s\n' "$out") || fail "panic red summary: $out"
 # A clippy that fails (a compile error) prints its errors, never runs the ratchet, and keeps cargo's exit code.
 rm -f "$TMP/ratchet-calls"
 out=$(run CMUX_CI_STEP_KEY=k CLIPPY_FAIL=1) && fail "a failed clippy was green: $out"
-grep -q 'panic ratchet *FAIL (exit 101)' <<<"$out" || fail "failed clippy summary: $out"
-grep -q 'cannot find value x (stub)' <<<"$out" || fail "failed clippy printed no compiler error: $out"
+grep -q 'panic ratchet *FAIL (exit 101)' < <(printf '%s\n' "$out") || fail "failed clippy summary: $out"
+grep -q 'cannot find value x (stub)' < <(printf '%s\n' "$out") || fail "failed clippy printed no compiler error: $out"
 ! grep -q -- '--clippy-json' "$TMP/ratchet-calls" || fail "the ratchet ran after a failed clippy: $(cat "$TMP/ratchet-calls")"
 rm -f "$TMP/calls"
 ARGS=(panic 'cmux_link::')
 run CMUX_CI_STEP_KEY=k >/dev/null && fail "panic accepted a filter"
 [[ ! -e "$TMP/calls" ]] || fail "cargo ran for a panic filter"
 rm -rf "$TMP/work/scripts" "$TMP/ratchet-calls"
-# One Go pin: the screen mode's checksummed download covers the version the macOS
-# job of cmux-tui.yml installs (crates/cmux-tailnet/go-version).
+# One Go pin: ensure_go's checksummed download covers the version the macOS
+# job of cmux-tui.yml installs (crates/cmux-tailnet/go-version), on every fleet OS and arch,
+# each with its own OS's tarball.
 go_version=$(tr -d '[:space:]' <"$ROOT/cmux-tui/crates/cmux-tailnet/go-version")
-grep -q "^      $go_version-arm64) " "$ROOT/scripts/ci/cmux-tui-rust-check.sh" || fail "no pinned sha256 for Go $go_version (cmux-tailnet/go-version)"
+for pin in Darwin-arm64:darwin-arm64 Darwin-x86_64:darwin-amd64 Linux-x86_64:linux-amd64 Linux-aarch64:linux-arm64; do
+  grep -q "^      $go_version-${pin%%:*}) platform=${pin#*:} sum=[0-9a-f]\{64\} ;;$" "$ROOT/scripts/ci/cmux-tui-rust-check.sh" \
+    || fail "no pinned sha256 for Go $go_version on ${pin%%:*} (cmux-tailnet/go-version)"
+done
 grep -q "go-version-file: cmux-tui/crates/cmux-tailnet/go-version" "$ROOT/.github/workflows/cmux-tui.yml" || fail "cmux-tui.yml's macOS job does not install cmux-tailnet's Go"
 printf 'cmux-tui-rust-check tests: ok\n'

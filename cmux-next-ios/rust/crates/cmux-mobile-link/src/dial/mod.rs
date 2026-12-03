@@ -75,6 +75,28 @@ pub enum LinkPath {
     NoPath,
 }
 
+impl LinkPath {
+    /// The path's wire name (`link_stat`, the debug probes): `direct`, `turn`, `turn-tls`, `none`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Turn => "turn",
+            Self::TurnTls => "turn-tls",
+            Self::NoPath => "none",
+        }
+    }
+}
+
+impl TransportKind {
+    /// The transport's wire name (`link_stat`): `webrtc` or `wireguard`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::WebRtc => "webrtc",
+            Self::WireGuard => "wireguard",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DialOptions {
     /// ICE servers (from `GET /v1/ice`). STUN entries also serve WireGuard
@@ -264,6 +286,17 @@ pub fn is_cgnat(ip: std::net::IpAddr) -> bool {
 pub trait LinkStream: AsyncRead + AsyncWrite + Send + Unpin + 'static {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin + 'static> LinkStream for T {}
 
+/// The two WireGuard static public keys a tunnel handshook with (base64, as
+/// in `wg-init` and `wg-resp`): the dialer's (the phone's) and the
+/// answerer's (the Mac's). `auth`'s identity proofs cover them (PROTOCOL.md
+/// "Mac identity"), so the keys each side signs are the ones its own tunnel
+/// authenticated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TunnelKeys {
+    pub dialer: String,
+    pub answerer: String,
+}
+
 /// A dialed or answered transport.
 pub struct Dialed {
     pub stream: Box<dyn LinkStream>,
@@ -277,6 +310,8 @@ pub struct Dialed {
     pub media: Option<PendingMedia>,
     /// Both sides listed [`WEBRTC_MEDIA_LANE`] (WireGuard).
     pub webrtc_media: bool,
+    /// The tunnel's static keys (WireGuard); `None` on WebRTC.
+    pub tunnel_keys: Option<TunnelKeys>,
 }
 
 /// A negotiated media carrier; the link starts its core once it runs (the
@@ -447,6 +482,8 @@ pub struct Connected {
     /// Both sides agreed on a WebRTC media session beside this (WireGuard)
     /// link; the phone opens it on demand ([`crate::hybrid`]).
     pub webrtc_media: bool,
+    /// The tunnel's static keys (WireGuard); `None` on WebRTC.
+    pub tunnel_keys: Option<TunnelKeys>,
 }
 
 /// Phone side: dial `mac` over `kind` and run a link on the result.
@@ -493,7 +530,14 @@ pub async fn connect(
         link.attach_media(media.start(&link));
     }
     options.timeline.mark("link_ready");
-    Ok(Connected { link, transport: kind, path: dialed.path, session_id, webrtc_media: dialed.webrtc_media })
+    Ok(Connected {
+        link,
+        transport: kind,
+        path: dialed.path,
+        session_id,
+        webrtc_media: dialed.webrtc_media,
+        tunnel_keys: dialed.tunnel_keys,
+    })
 }
 
 /// Mac side: answer `first` and run a link on the result.
@@ -530,7 +574,14 @@ pub async fn answer(
         link.attach_media(media.start(&link));
     }
     options.timeline.mark("link_ready");
-    Ok(Connected { link, transport: kind, path: dialed.path, session_id, webrtc_media: dialed.webrtc_media })
+    Ok(Connected {
+        link,
+        transport: kind,
+        path: dialed.path,
+        session_id,
+        webrtc_media: dialed.webrtc_media,
+        tunnel_keys: dialed.tunnel_keys,
+    })
 }
 
 #[cfg(test)]

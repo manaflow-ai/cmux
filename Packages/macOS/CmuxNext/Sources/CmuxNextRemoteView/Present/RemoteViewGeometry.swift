@@ -9,8 +9,8 @@ public import CoreGraphics
 /// Coordinates are flipped (origin top left), like stream pixels.
 ///
 /// `.fit` is for sources whose frame size the pane cannot choose (an RFB
-/// compatibility host keeps its own screen size): the image is scaled to fit
-/// the pane, aspect preserved, and centered.
+/// compatibility host or a Cloud machine's `cmux-rd` desktop keeps its own
+/// screen size): the image is scaled to fit the pane, aspect preserved, and centered.
 public nonisolated struct RemoteViewGeometry: Sendable, Equatable {
     public enum Scaling: Sendable, Equatable {
         /// One stream pixel per device pixel (`cmux.rd/1` sizes the frame to the pane).
@@ -29,6 +29,25 @@ public nonisolated struct RemoteViewGeometry: Sendable, Equatable {
         self.bounds = bounds
         self.backingScale = max(backingScale, 1)
         self.scaling = scaling
+    }
+
+    /// The geometry of a stream whose decoded picture may be smaller than the stream
+    /// (`cmux.rd/1` cap `video.scaled`: the host's resolution ladder). Input, the cursor and the
+    /// image rect are in stream pixels (`streamPixels`, the welcome's width and height); the
+    /// picture is drawn scaled into the same rect whatever its own size. With no stream size
+    /// (zero or nil: before a welcome, or a host that gave none) the picture's size is used.
+    public init(streamPixels: CGSize?, picturePixels: CGSize, bounds: CGRect, backingScale: CGFloat, scaling: Scaling = .native) {
+        let stream = streamPixels.flatMap { $0.width >= 1 && $0.height >= 1 ? $0 : nil }
+        self.init(framePixels: stream ?? picturePixels, bounds: bounds, backingScale: backingScale, scaling: scaling)
+    }
+
+    /// Whether a decoded picture of `picturePixels` lands on the image rect one picture pixel per
+    /// device pixel (within half a pixel): such a picture needs no filtering (nearest neighbor).
+    public func showsOneToOne(picturePixels: CGSize) -> Bool {
+        let rect = imageRect
+        guard picturePixels.width >= 1, picturePixels.height >= 1, rect.width > 0, rect.height > 0 else { return false }
+        return abs(rect.width * backingScale - picturePixels.width) < 0.5
+            && abs(rect.height * backingScale - picturePixels.height) < 0.5
     }
 
     /// The image's frame in pane points, origins on device pixels.

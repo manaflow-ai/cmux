@@ -32,6 +32,9 @@ Usage: browser-focus-mode-toggle-live.py --socket /tmp/cmux-debug-<tag>.sock [--
 Exit status 0 when no press missed.
 """
 import argparse, http.server, json, os, socket, subprocess, sys, threading, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import in_tree_mode  # noqa: E402  the page mode --key-window page needs
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--socket", required=True)
@@ -138,7 +141,9 @@ def play(steps):
     reply = rpc("debug.key", params) or {}
     if reply.get("error"):
         print("debug.key:", reply.get("error"), flush=True)
-    time.sleep(((reply.get("duration_ms") or 0) + 30) / 1000)  # test harness: the sequence plays out
+    # sleep-ok: the app posts the sequence on its own timer over the duration_ms it reports and sends no done event;
+    # each caller then waits on the sequence's effect (toggled, resolved).
+    time.sleep(((reply.get("duration_ms") or 0) + 30) / 1000)
     return reply
 
 
@@ -176,6 +181,13 @@ class Page(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+def page_eval(script):
+    """The focused page's answer to `script` (browser.page.eval), or None."""
+    tab = browser_tab()
+    reply = rpc("browser.page.eval", {"tab": tab, "script": script}, timeout=10) if tab else None
+    return reply.get("value") if isinstance(reply, dict) and not reply.get("error") else None
 
 
 def browser_tab():
@@ -220,11 +232,12 @@ def setup_state(state, url):
         wait(lambda: resolved()[0] == "browserPage" or None, 2)
         if state == "pageinput":
             play([{"key_code": 48, "down": True}, {"key_code": 48, "down": False, "after_ms": 20}])  # Tab into the field
-            time.sleep(0.1)  # test harness: the page moves its focus
+            wait(lambda: page_eval("document.activeElement && document.activeElement.id") == "f" or None, 2)  # the field has focus
         if state == "navigated":
             if opts.url:
                 run("browserReload")  # a real site: the press right after a reload starts
-                time.sleep(0.05)  # test harness: the load is under way
+                # sleep-ok: the scenario is a press about 50 ms into the reload of a real site (a person's timing)
+                time.sleep(0.05)
                 return browser_tab(), None, "after reload"
             return browser_tab(), [{"key_code": 45, "down": True}, {"key_code": 45, "down": False, "after_ms": 20}], ""
         return browser_tab(), None, ""
@@ -277,6 +290,12 @@ STATE = {"tab": None}
 def main():
     if not wait(lambda: (rpc("debug.windows") or {}).get("windows"), 60):
         sys.exit("the app does not answer on " + opts.socket)
+    if opts.key_window == "page":
+        # `debug.key key_window: page` makes the Chromium page's own window key, which exists only with in-tree pages
+        # off, and they are on by default. This script attaches, so it can only check the mode (in_tree_mode.py).
+        problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+        if problem:
+            sys.exit(f"{problem}: launch the app with CMUX_IN_TREE_PAGES=0 for --key-window page")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = opts.url or f"http://127.0.0.1:{server.server_address[1]}/"
@@ -286,7 +305,9 @@ def main():
     wait(lambda: browser_tab() or None, 15)
     print("openBrowser", run("openBrowser", {"url": url}), flush=True)
     wait(lambda: browser_tab() or None, 15)
-    time.sleep(6 if opts.url else 2)  # test harness: the page loads
+    # Until the page loaded: it reports readyState complete.
+    if not wait(lambda: page_eval("document.readyState") == "complete" or None, 20 if opts.url else 10, 0.1):
+        print("note: the page did not report readyState complete", flush=True)
     STATE["tab"] = browser_tab()
     print("page tab", STATE["tab"], resolved(), flush=True)
 

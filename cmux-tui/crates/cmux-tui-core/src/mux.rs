@@ -8,11 +8,12 @@ mod agent_hooks_at_rest;
 mod agent_plugin_reports_at_rest;
 mod agent_reports_at_rest;
 mod terminal_size_clamp;
+pub(crate) use journal_plugin_demand::demand_tapped as journal_plugin_demand_tapped;
 pub(crate) use terminal_size_clamp::clamp_terminal_size;
 mod terminal_exit_snapshot;
 use terminal_exit_snapshot::{
-    render_terminal_output_plain, run_placement_for_surface, terminal_exit_snapshot_in_state,
-    terminal_output_read_result,
+    ProjectionTooLarge, render_terminal_output_plain, render_terminal_output_plain_lossy,
+    run_placement_for_surface, terminal_exit_snapshot_in_state, terminal_output_read_result,
 };
 mod terminal_records;
 #[cfg(test)]
@@ -26,8 +27,8 @@ mod terminal_host_records;
 #[cfg(any(unix, windows))]
 use terminal_host_records::{
     HostEnd, acknowledge_exact_terminal_host_exit, cleanup_terminal_host_record,
-    request_terminal_host_end, terminal_host_record_liveness,
-    terminate_discovered_terminal_host_in,
+    request_terminal_host_end, schedule_discovered_terminal_host_cleanup,
+    terminal_host_record_liveness, terminate_discovered_terminal_host_in,
 };
 mod detached_terminals;
 pub(crate) use agent_hooks_at_rest::{JournalFollowerFilter, JournalRowFollower};
@@ -107,6 +108,7 @@ pub(crate) mod sizing_fast_path;
 use client_sizing_state::AppliedClientSize;
 use client_sizing_state::ClientResizeRequest;
 pub(crate) use client_sizing_state::ClientSizeRollback;
+pub(crate) use client_sizing_state::ClientSizeUpdate;
 pub(crate) use client_sizing_state::ClientSizingIdentity;
 use client_sizing_state::ClientSizingRollbackToken;
 use client_sizing_state::ClientSizingState;
@@ -190,7 +192,10 @@ pub(crate) use topology_ops::split_direction_field;
 mod agent_chat_columns;
 #[cfg(unix)]
 mod agent_chat_notices;
+#[cfg(unix)]
+mod agent_failure_code;
 pub(crate) mod agent_message_pump;
+mod agent_notice_stats;
 pub(crate) mod app_terminals;
 mod cell_pixels;
 pub(crate) mod chat_index;
@@ -199,6 +204,7 @@ mod cloud_conversations;
 mod construct;
 mod conversations;
 mod deadline_fanout;
+mod terminal_warm_compact;
 #[cfg(test)]
 use deadline_fanout::DeadlineCompletion;
 use deadline_fanout::{
@@ -217,8 +223,10 @@ mod host_close;
 #[cfg(all(test, unix))]
 mod host_death_tests;
 mod idle_close;
+mod idle_freeing;
 mod journal;
 mod journal_maintenance;
+mod journal_plugin_demand;
 mod journal_plugin_host;
 mod journal_retention;
 mod kitty_budget;
@@ -226,10 +234,13 @@ mod kitty_reservation;
 mod launch_identity;
 mod ledger_maintenance;
 mod output_cleanup;
+mod park_eligibility;
 mod pinned_columns;
+mod program_resume;
 #[cfg(unix)]
 mod project_chats;
 mod pty_reclaim;
+mod shell_state_save;
 mod tree_revision;
 mod viewport_scroll;
 mod workspace_name;
@@ -240,6 +251,7 @@ pub use agent_presence::{AgentActivity, AgentPresence};
 pub(crate) use agent_prompts::{
     with_agent_list_replies, with_agent_session, with_kept_session, with_last_reply,
 };
+mod agent_notification_delivery;
 mod agent_types;
 pub use agent_types::{AgentRecord, AgentSource, AgentState};
 use agent_types::{
@@ -267,9 +279,9 @@ pub use events::{
 mod notification_types;
 mod notifications;
 pub use notification_types::{
-    NOTIFICATION_DESKTOP_CAPABILITY, NOTIFICATION_REPLY_CAPABILITY, NotificationEvent,
-    NotificationPost, NotificationPoster, NotificationSource, ResourceNotification,
-    SurfaceNotification,
+    DELIVERY_REASONS, NOTIFICATION_DESKTOP_CAPABILITY, NOTIFICATION_REPLY_CAPABILITY,
+    NotificationDelivery, NotificationDesktopOutcome, NotificationEvent, NotificationPost,
+    NotificationPoster, NotificationSource, ResourceNotification, SurfaceNotification,
 };
 pub(crate) use notifications::NotificationClearScope;
 mod notification_level;
@@ -329,6 +341,8 @@ mod holder_late;
 mod loss_causes;
 mod orphan_hosts;
 mod pending_terminals;
+#[cfg(any(unix, windows))]
+pub mod process_census;
 mod startup_adoption_gate;
 mod startup_record;
 mod terminal_adoption;
@@ -408,7 +422,7 @@ use resource_content::ensure_screen_split_public_ids;
 #[cfg(unix)]
 pub(crate) use resource_topology::AgentCLIJobBusy;
 pub(crate) use resource_topology::{
-    BatchCloseOutcome, BatchCloseTarget, CloseReason, PANE_BROWSER_URL_FIELD,
+    BatchCloseOutcome, BatchCloseTarget, CloseReason, PANE_BROWSER_URL_FIELD, PANE_SPLIT_FIT_FIELD,
     PANE_SPLIT_FOCUS_FIELD, RoomClose, SCREEN_CREATE_FOCUS_FIELD, TabSplit,
     WORKSPACE_CREATE_FOCUS_FIELD,
 };
@@ -517,7 +531,6 @@ type RestoredViewport = (std::collections::BTreeMap<SplitId, f32>, Option<f32>, 
 
 /// Startup diagnostics kept until the frontend installs its sink.
 const MAX_PENDING_DIAGNOSTICS: usize = 8;
-const WORKSPACE_REGISTRY_LIMIT: usize = 4_096;
 const WORKSPACE_KEY_MAX_BYTES: usize = 256;
 const WORKSPACE_NAME_MAX_BYTES: usize = 1_024;
 /// How long a closed terminal's host gets to end its programs (SIGHUP, grace,
@@ -645,6 +658,7 @@ pub struct Mux {
     #[cfg(test)]
     terminal_create_after_terminal_reservation: Mutex<Option<TerminalReservationHook>>,
     pending_terminal_hosts: Mutex<HashMap<SurfaceId, TerminalHostIdentity>>,
+    program_resume: Mutex<program_resume::ProgramResumeState>, // OSC 7577 (program_resume.rs)
     reserved_in_process_terminals: Mutex<HashMap<SurfaceId, TerminalHostIdentity>>,
     #[cfg(test)]
     viewport_split_after_spawn: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -709,6 +723,9 @@ pub struct Mux {
     durable_terminal_defaults: AtomicBool,
     sidebar_plugin: Mutex<SidebarPluginRuntime>,
     journal_plugin: crate::journal_plugin::JournalPluginRuntime,
+    /// Terminal output and agent events for the held journal plugin's watch
+    /// (`mux/journal_plugin_demand.rs`).
+    journal_plugin_demand: journal_plugin_demand::DemandTap,
     machine_usage: Mutex<Option<MachineUsage>>,
     agent_records: Mutex<HashMap<TerminalPublicId, TerminalAgentRecord>>,
     /// Each terminal agent's last prompt and reply, memory only (`agent_prompts.rs`).
@@ -727,6 +744,8 @@ pub struct Mux {
     agent_roster: Mutex<AgentRosterHost>,
     agent_roster_worker: agent_roster_fold::AgentRosterWorker,
     agent_message_pump: agent_message_pump::AgentMessagePump,
+    /// Terminal agents' warm compaction timer (`terminal_warm_compact.rs`).
+    terminal_warm_compact: terminal_warm_compact::TerminalWarmCompact,
     #[cfg(unix)]
     agent_chat_notices: agent_chat_notices::AgentChatNoticesWake,
     /// The chat-index project import's wake (`project_chats.rs`).
@@ -903,16 +922,37 @@ pub struct Mux {
     /// Called after `request_daemon_shutdown`, so the owner loop that waits
     /// for it blocks instead of polling the flag.
     daemon_shutdown_waker: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
-    pub(crate) control_clients: crate::server::ClientRegistry,
+    /// The daemon's connection table behind its port (clients_port.rs). `server` reads the table itself
+    /// with `Mux::control_clients()`.
+    pub(crate) clients: Arc<dyn crate::clients_port::ClientsPort>,
+    /// The daemon's app supervisor slot (`app-screens-v1` checks installs). The connection table holds a
+    /// clone: a connection that leaves ends its app calls.
+    pub(crate) apps: Arc<crate::apps::AppsSlot>,
+    /// The local Tasks owner link of the routed `tasks` namespace (tasks_link.rs).
+    pub(crate) tasks: crate::tasks_link::TasksLink,
+    /// Script sessions by connection (`script-*`, crate::scripts). The connection table holds a clone.
+    pub(crate) scripts: Arc<crate::scripts::ScriptsSlot>,
+    pub(crate) browser_host: crate::browser_host::BrowserHostSupervisor,
+    pub(crate) remote_host: crate::remote_host::RemoteHostSupervisor,
+    /// Agent tickets and the agent share's auto-off (remote_host/agent_share.rs).
+    pub(crate) remote_agents: Arc<crate::remote_host::agent_share::AgentShare>,
+    /// The Linux and Windows Computer Use worker (computer_use_host.rs).
+    pub(crate) computer_use: crate::computer_use_host::ComputerUseHost,
+    /// R-DAEMON-STATE stage S1 (`CMUX_TUI_RDS_INPUT`), shared with the connection table: the line and key
+    /// paths read published facts and routes instead of taking the registry and session locks.
+    pub(crate) input_lane: Arc<crate::rds_switch::InputLaneSwitch>,
     /// One whole-tree `list-workspaces` build for concurrent readers.
-    pub(crate) tree_reply_flight: crate::server::tree_reply_flight::TreeReplyFlight,
+    pub(crate) tree_reply_flight: crate::tree_reply_flight::TreeReplyFlight,
+    /// The ring of changed workspace ids for `list-workspaces {since}`
+    /// (workspace_delta.rs; the request side is server/list_workspaces_delta.rs).
+    pub(crate) workspace_delta: crate::workspace_delta::WorkspaceDelta,
     /// Guarded chat moves (`agent-transfer-v1`, server/agent_transfer.rs).
     #[cfg(unix)]
-    pub(crate) agent_transfers: crate::server::agent_transfer::AgentTransfers,
+    pub(crate) agent_transfers: crate::agent_transfer_state::AgentTransfers,
     /// A Cloud machine's agents' requests for files of the person's Mac
     /// (`access-request-v1`, server/agent_transfer/access_requests.rs).
     #[cfg(unix)]
-    pub(crate) access_requests: crate::server::agent_transfer::access_requests::AccessRequests,
+    pub(crate) access_requests: crate::access_request_store::AccessRequests,
     /// VM activity facts for `subscribe-activity` (server/activity.rs).
     pub(crate) activity: crate::server::activity::ActivityStream,
     idle_close: Mutex<idle_close::IdleCloseTracker>,
@@ -920,6 +960,8 @@ pub struct Mux {
     idle_close_waker: Mutex<Option<std::sync::mpsc::Sender<idle_close::ReaperMessage>>>,
     /// A launch failed for lack of PTYs: the next reclaim pass runs at once (`pty_reclaim.rs`).
     pty_reclaim_forced: AtomicBool,
+    /// The idle freeing timer (`workspaces.freeing.*`, `idle_freeing.rs`).
+    idle_freeing: idle_freeing::IdleFreeing,
     /// Hosts of closed terminals that were asked to exit.
     terminal_host_closes: Arc<host_close::TerminalHostCloses>,
     /// Reap grace period for unplaced terminals, in milliseconds.
@@ -929,6 +971,8 @@ pub struct Mux {
     terminal_reaper: Mutex<terminal_reap::TerminalReaperSlot>,
     /// The launch snapshot file while its writer runs (`launch-snapshot-v1`).
     launch_snapshot_path: Mutex<Option<std::path::PathBuf>>,
+    /// Immediate-write requests to that writer (`flush-launch-snapshot`).
+    launch_snapshot_flush: Mutex<Option<Arc<crate::launch_snapshot_flush::LaunchSnapshotFlush>>>,
     /// The settings owner (the settings file), started on first use or at
     /// daemon start (mux/settings.rs).
     settings: settings::SettingsSlot,
@@ -946,7 +990,8 @@ pub struct Mux {
     pub(crate) shell_runs: crate::shell_runs::ShellRuns,
     /// The history module's session state: journal folds and revision.
     pub(crate) history: crate::history_ops::HistoryHost,
-    pub(crate) surface_operation_admission: Arc<crate::server::ServerSurfaceOperationAdmission>,
+    pub(crate) surface_operation_admission:
+        Arc<crate::worker_admission::ServerSurfaceOperationAdmission>,
     pairing: PairingBroker,
     #[cfg(test)]
     test_surface_runtime: bool,
@@ -1048,7 +1093,7 @@ impl Mux {
     pub(crate) fn published_routes(
         &self,
     ) -> anyhow::Result<Arc<crate::route_table::RouteSnapshot>> {
-        if self.control_clients.input_lane.on() {
+        if self.input_lane.on() {
             let routes = self.state.routes();
             if !self.state.is_poisoned() {
                 return Ok(arc_swap::Guard::into_inner(routes));
@@ -1063,7 +1108,7 @@ impl Mux {
     pub fn surface(&self, id: SurfaceId) -> Option<Arc<Surface>> {
         // The last finished change's routes, no lock (R-DAEMON-STATE S1); loaded before the poison check (poison
         // never clears), and a poisoned state takes the old read, which fails as it does.
-        if self.control_clients.input_lane.on() {
+        if self.input_lane.on() {
             let routes = self.state.routes();
             if !self.state.is_poisoned() {
                 return routes.surface(id);
@@ -1097,7 +1142,7 @@ impl Mux {
     #[cfg(test)]
     pub(crate) fn set_input_lane_for_test(&self, on: bool) {
         self.state.set_route_publishing_for_test(on);
-        self.control_clients.set_input_lane_for_test(on);
+        self.clients.set_input_lane_for_test(on);
         self.remote_relay().peers.set_publishing_for_test(on);
         self.surface_operation_admission.set_lock_free_for_test(on);
         self.client_sizing.set_publishing_for_test(on);
@@ -1153,6 +1198,17 @@ impl Mux {
     /// local terminals are reaped after the creator closes the insert race.
     fn reap_if_dead(self: &Arc<Self>, surface: &Arc<Surface>) {
         if surface.is_dead() {
+            // A never-started lazy tab is parked, not reaped
+            // (mux/terminal_respawn/lazy.rs). Its park waits for the end of
+            // its creating request: a park inside the creation is overwritten
+            // when the creation commits the tab and its terminal.
+            #[cfg(unix)]
+            if surface
+                .terminal_host_identity()
+                .is_some_and(|host| self.lazy_never_started(&host.terminal_id))
+            {
+                return;
+            }
             if self.resource_creation_active.load(Ordering::Acquire) {
                 // The reader's exit callback is fenced by the creation
                 // execution lock. It will reap this surface after the public
@@ -1179,14 +1235,25 @@ impl Mux {
             self.remove_surface_after_registry(surface.id);
             return;
         }
+        // The surface's workspace comes from the placement indexes: no walk of the workspace list.
+        // The scan stays for the transient state where the indexes lack the placement.
         let workspace_key = {
             let state = self.state.lock().unwrap();
-            state.workspaces.iter().find_map(|workspace| {
-                workspace
-                    .screens
-                    .iter()
-                    .any(|screen| screen_tabs(&state, screen).contains(&surface.id))
-                    .then(|| workspace.key.clone())
+            let indexed = state
+                .pane_of(surface.id)
+                .and_then(|pane| state.screen_of(pane))
+                .and_then(|(workspace, _)| state.workspaces.get(workspace))
+                .map(|workspace| workspace.key.clone());
+            indexed.or_else(|| {
+                #[cfg(test)]
+                crate::walk_counters::workspace_list_walked(state.workspaces.len());
+                state.workspaces.iter().find_map(|workspace| {
+                    workspace
+                        .screens
+                        .iter()
+                        .any(|screen| screen_tabs(&state, screen).contains(&surface.id))
+                        .then(|| workspace.key.clone())
+                })
             })
         };
         if let Some(workspace_key) = workspace_key {

@@ -19,13 +19,6 @@ public protocol SettingsDeviceDirectory: AnyObject {
     /// its pairing keys are replaced, and the next connection asks the Mac
     /// again. Sign-out does not do this (verify/persistence.md).
     func removeThisPhoneFromMacs() async
-    /// A scanned Mac pairing code (`cmux-next://pair?…`): the phone moves to
-    /// that Mac and pairs with it. False when the text is no live code for this account.
-    func openPairingCode(_ text: String) -> Bool
-}
-
-extension SettingsDeviceDirectory {
-    public func openPairingCode(_ text: String) -> Bool { false }
 }
 
 /// The account's devices from the service, shared by the Settings root (its
@@ -73,7 +66,7 @@ struct DevicesPage: View {
     @State private var removalError: ServiceFailureMessage?
     /// Rows whose removal is in flight (shown dimmed, not removable twice).
     @State private var removing: Set<String> = []
-    /// "Scan QR on your Mac" is open.
+    /// "Scan QR on your Mac" (a Pair Another Machine invite) is open.
     @State private var scanning = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var dotSize: CGFloat = 8
@@ -83,7 +76,7 @@ struct DevicesPage: View {
         // Once per pass, not once per row (each row's subtitle rebuilt the Mac
         // rows and the same-name tags).
         let macs = macs
-        let rows = DeviceRowContext(sameNames: sameNames, otherBuilds: SettingsDeviceRows.otherBuilds(macs))
+        let rows = DeviceRowContext(sameNames: sameNames)
         List {
             if let relay = directory?.relayAvailable, !relay {
                 Section {
@@ -157,9 +150,7 @@ struct DevicesPage: View {
             }
         }
         .settingsPage("Devices")
-        .sheet(isPresented: $scanning) {
-            PairCodeScannerSheet { directory?.openPairingCode($0) ?? false }
-        }
+        .sheet(isPresented: $scanning) { PairCodeScannerSheet() }
         .toolbar { if directory != nil { EditButton() } }
         .refreshable { await list.load(directory) }
         .task { await list.load(directory) }
@@ -196,8 +187,6 @@ struct DevicesPage: View {
     /// What every row reads from the whole list, worked out once per pass.
     private struct DeviceRowContext {
         let sameNames: MacNameDisambiguation
-        /// Mac rows that are another cmux build of a listed Mac.
-        let otherBuilds: Set<String>
     }
     private var phones: [SettingsDevice] { list.phones }
 
@@ -327,10 +316,9 @@ struct DevicesPage: View {
         } else {
             presence = "Offline"
         }
-        let build = rows.otherBuilds.contains(device.id) ? ["Another cmux build on this Mac"] : []
         // Same-name Macs: when each was added (the tag is next to the name).
         let added = rows.sameNames.added(for: device.id, addedAt: device.addedAt).map { [$0] } ?? []
-        return ([presence] + build + added).joined(separator: " · ")
+        return ([presence] + added).joined(separator: " · ")
     }
 
     /// Presence plus this phone's own connection, for a Mac this phone knows:

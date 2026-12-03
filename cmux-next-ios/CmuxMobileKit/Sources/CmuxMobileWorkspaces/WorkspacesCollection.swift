@@ -83,6 +83,8 @@ struct WorkspacesCollectionActions {
     var swipe: (String, WorkspacesListItem) -> UISwipeActionsConfiguration?
     /// Pull to refresh (live only).
     var refresh: (() async -> Void)?
+    /// A finger began to scroll the list (a pressed row's warm ahead lets go).
+    var scrollBegan: (() -> Void)? = nil
 }
 
 /// Scrolls the Workspaces list from its owner (the close popover, a fold
@@ -131,6 +133,12 @@ struct WorkspacesCollection: UIViewRepresentable {
         // A person's change (pin, group, filter) comes in an animated transaction.
         let animated = context.transaction.animation != nil && !context.transaction.disablesAnimations
         context.coordinator.update(model: model, actions: actions, animated: animated, membershipKey: membershipKey)
+        // Room under the last row for the New Task button that floats over the list's bottom.
+        let bottomRoom = context.environment.cmuxMobileFloatingBottomRoom
+        if view.contentInset.bottom != bottomRoom {
+            view.contentInset.bottom = bottomRoom
+            view.verticalScrollIndicatorInsets.bottom = bottomRoom
+        }
     }
 }
 
@@ -533,6 +541,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             pullToRefresh = nil
             collectionView.accessibilityRefresh = nil
         }
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        actions?.scrollBegan?()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {

@@ -21,20 +21,18 @@ enum OmnibarStyle {
     static var metrics: OmnibarMetrics { .current }
     /// Omnibox height (each suggestion row's too).
     static var barHeight: CGFloat { metrics.barHeight }
-    /// The browser chrome's one vertical gap (R101): above the tab pills,
-    /// from the active tab to the omnibar, and from the omnibar to the
-    /// page. It is the pane chrome's tab gap (`PaneChromeMetrics.tabGap`),
-    /// so density and `layout.panePadding` move all three together.
+    /// The browser chrome's one vertical gap (R101): above the tab pills, from the tab pills to the omnibar, and from
+    /// the omnibar to the page. It is the pane chrome's tab gap (`PaneChromeMetrics.tabGap`, the density's
+    /// `browserRowGap`), so density and `layout.panePadding` move all three together and no second token can split
+    /// them (Lawrence 2026-11-30: "the space above/below the tabs in tabbar ... needs to be even with space under the
+    /// omnibar"; Compact had drawn 2.5 pt above the tab, 3.5 pt under it and 2.5 pt under the omnibar, Default 5, 6 and 6).
     /// `scale` is the window's backing scale (the strip snaps to it too).
     static func chromeGap(scale: CGFloat) -> CGFloat { PaneChromeMetrics.current.tabGap(scale: scale) }
-    /// Space the toolbar leaves above the omnibar. The tab strip above
-    /// already ends `chromeGap` below its pills (`PaneChromeMetrics`), so
-    /// the omnibar starts at the toolbar's top edge, unless the pane is
-    /// outlined (`layout.paneSeparation` borders: Panes, Card Outlined). The
-    /// outline's top line runs along the strip's bottom, so the bar starts
-    /// one `chromeGap` below that line, as the page starts one below the bar
-    /// (Lawrence 2026-10-19: the space above the omnibar row equals the
-    /// space below it).
+    /// Space the toolbar leaves above the omnibar. The tab strip above already ends ``chromeGap(scale:)`` below its
+    /// pills (`PaneChromeMetrics`), so the bar starts at the toolbar's top edge, unless the pane is outlined
+    /// (`layout.paneSeparation` borders: Panes, Card Outlined). The outline's top line runs along the strip's bottom,
+    /// so the bar starts one gap below that line, as the page starts one below the bar (Lawrence 2026-10-19: the space
+    /// above the omnibar row equals the space below it).
     static func toolbarTopPadding(scale: CGFloat) -> CGFloat {
         guard Metrics.paneBorder == .subtle else { return 0 }
         return (Metrics.paneBorderWidth ?? 1 / max(scale, 1)) + chromeGap(scale: scale)
@@ -42,15 +40,17 @@ enum OmnibarStyle {
     /// The toolbar row's content height: the tallest thing in it, the toolbar
     /// buttons beside the omnibar; the omnibar-only row
     /// (`OmnibarToolbarView`) has no buttons and is the bar's height.
-    static func rowContentHeight(withButtons: Bool = true) -> CGFloat { withButtons ? max(barHeight, buttonSize) : barHeight }
+    static func rowContentHeight(scale: CGFloat, withButtons: Bool = true) -> CGFloat {
+        withButtons ? max(barHeight(scale: scale), buttonSize(scale: scale)) : barHeight(scale: scale)
+    }
     /// The omnibar's top in the toolbar row: the top padding, then half the
     /// difference to the buttons, so the bar sits on their center line.
     static func barTop(scale: CGFloat, withButtons: Bool = true) -> CGFloat {
-        toolbarTopPadding(scale: scale) + (rowContentHeight(withButtons: withButtons) - barHeight) / 2
+        toolbarTopPadding(scale: scale) + (rowContentHeight(scale: scale, withButtons: withButtons) - barHeight(scale: scale)) / 2
     }
-    /// Toolbar row: the top padding, the row's content, then `chromeGap` down to the page.
+    /// Toolbar row: the top padding, the row's content, then ``chromeGap(scale:)`` down to the page.
     static func toolbarHeight(scale: CGFloat, withButtons: Bool = true) -> CGFloat {
-        toolbarTopPadding(scale: scale) + rowContentHeight(withButtons: withButtons) + chromeGap(scale: scale)
+        toolbarTopPadding(scale: scale) + rowContentHeight(scale: scale, withButtons: withButtons) + chromeGap(scale: scale)
     }
     /// Horizontal interior margin: the back arrow's ink starts where the first tab's icon does
     /// (`Metrics.firstTabIconLeading`; Lawrence 2026-11-09: "we need proper left alignment of back
@@ -61,8 +61,8 @@ enum OmnibarStyle {
         let inkLeading = (buttonSize - glyph) / 2 + glyph * (1 - DensityTokens.toolbarGlyphInkRatio) / 2
         return max(0, Metrics.firstTabIconLeading - inkLeading)
     }
-    /// Toolbar buttons: square, Helium's 28 pt at Standard (`kToolbarButtonHeight` 28),
-    /// Chrome's 34 at Comfortable, by density (`OmnibarMetrics`).
+    /// Toolbar buttons: square, a tab tall (`Metrics.tabBarControlSide`), as the tab bar's ⋮ above them
+    /// (`OmnibarMetrics.current`; Lawrence 2026-11-23).
     static var buttonSize: CGFloat { metrics.buttonSize }
     /// The trailing buttons' gap to the pane's edge: More's center sits on the pane's trailing control
     /// column, under the tab bar's ⋮ (`Metrics.paneTrailingControlCenter`, Lawrence msg 19627).
@@ -98,6 +98,27 @@ enum OmnibarStyle {
     /// Gap between the reload button and the omnibox, and the omnibox and
     /// the extension slot: Helium's `kLocationBarMargin` (twice the base padding).
     static var barMargin: CGFloat { 2 * basePadding }
+
+    // MARK: On the window's pixels
+
+    /// `value` on a `scale` display's pixel grid. A density's sizes are half points (Default times one factor, #44449),
+    /// and a 1x display cannot draw half a point: AppKit then snapped each frame on its own, so Spacious's 37.5 pt
+    /// reload button drew 38 x 37 and the 2.5 pt gaps between the toolbar buttons came out 2 and 3 pt. Snapped here
+    /// once, every button, gap and bar agrees: whole points at 1x, the density's own half points at 2x.
+    static func onPixels(_ value: CGFloat, scale: CGFloat) -> CGFloat {
+        let scale = max(scale, 1)
+        return (value * scale).rounded() / scale
+    }
+    /// The backing scale `view` draws at: its window's, else the main screen's (a view not in a window yet).
+    static func scale(of view: NSView?) -> CGFloat { view?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    /// ``barHeight`` on the window's pixels.
+    static func barHeight(scale: CGFloat) -> CGFloat { onPixels(barHeight, scale: scale) }
+    /// ``buttonSize`` on the window's pixels: the toolbar buttons stay square.
+    static func buttonSize(scale: CGFloat) -> CGFloat { onPixels(buttonSize, scale: scale) }
+    /// ``buttonSpacing`` on the window's pixels: one gap between every pair of toolbar buttons.
+    static func buttonSpacing(scale: CGFloat) -> CGFloat { onPixels(buttonSpacing, scale: scale) }
+    /// ``barMargin`` on the window's pixels.
+    static func barMargin(scale: CGFloat) -> CGFloat { onPixels(barMargin, scale: scale) }
 
     // MARK: Omnibox
 
@@ -209,9 +230,11 @@ enum OmnibarStyle {
     /// (`TabStripView.computeTabTop`), so its room under them follows from where the strip sits in the window.
     /// Only a horizontal tab strip right above the toolbar has tabs to reach: with the tabs at the bottom, vertical, or
     /// under the toolbar, the bar heads its pane and the card stays at its top edge (0).
+    /// The card reaches only a strip the bar's pane shows right above it (``ToolbarEdgeHosting/meetsTabStrip``): a popup
+    /// window's row has none, and its card would reach into the title bar.
     @MainActor static func cardTopOutset(bar: NSView) -> CGFloat {
         let design = DesignSettings.shared
-        guard design.tabBarPosition == .top, !design.verticalTabs, design.tabBarOrder == .aboveToolbar else { return 0 }
+        guard design.tabBarPosition == .top, !design.verticalTabs, design.tabBarOrder == .aboveToolbar, meetsTabStrip(bar) else { return 0 }
         let scale = bar.window?.backingScaleFactor ?? 2
         let chrome = PaneChromeMetrics.current
         let toolbarPadding = barTop(scale: scale)
@@ -230,6 +253,16 @@ enum OmnibarStyle {
             }
         }
         return underPills + toolbarPadding
+    }
+    /// Whether `bar` sits in an omnibar row its pane shows right under its tab strip: the nearest
+    /// ``ToolbarEdgeHosting`` view around it says (the browser chrome, a page tab with a native bar); false with none.
+    @MainActor static func meetsTabStrip(_ bar: NSView) -> Bool {
+        var view = bar.superview
+        while let current = view {
+            if let host = current as? any ToolbarEdgeHosting { return host.meetsTabStrip }
+            view = current.superview
+        }
+        return false
     }
     /// The card's reach past each side of the bar: the density's `omnibarPopupSideOutset` (Helium's 7 on its 28 pt bar),
     /// else Helium's ratio on this bar.
@@ -282,9 +315,20 @@ enum OmnibarStyle {
     static var chipHoverFill: NSColor { Palette.hoverFill } // theme-scoped
     /// Text selection inside the field.
     static var selection: NSColor { Palette.textSelection } // theme-scoped
-    static var textPrimary: NSColor { Palette.textPrimary } // theme-scoped
-    static var textSecondary: NSColor { Palette.textSecondary } // theme-scoped
-    /// The chip's and the suggestion rows' glyphs: Chrome's `kColorOmniboxResultsIcon` tone, the primary text at 83%
-    /// (#C6C6C6 over Helium's dark bar, #464747 over its light one).
+    /// The bar's ink (`OmnibarInk`): fitted to every ground the bar shows with the look in effect (its rest and
+    /// hover fill, glass or none, a see-through window over any desktop, the editing card), so the URL, the
+    /// placeholder, the site-info chip, the star and the badges read in light, dark and custom backgrounds alike,
+    /// one color per element in every state (https://github.com/manaflow-ai/cmux/issues/50986).
+    static var ink: OmnibarInk { OmnibarGlassLook.current.ink } // theme-scoped
+    /// The host, the typed text and the chip's label.
+    static var textPrimary: NSColor { ink.primaryColor } // theme-scoped
+    /// The path after the host and the placeholder.
+    static var textSecondary: NSColor { ink.secondaryColor } // theme-scoped
+    /// The chip's glyph, the star in both states and the badges: Chrome's `kColorOmniboxResultsIcon` tone, the primary
+    /// text at 83% (#C6C6C6 over Helium's dark bar, #464747 over its light one), where that reads on the bar.
+    static var iconInk: NSColor { ink.iconColor(on: [chipHoverFill, Palette.pressedFill, starHoverFill(isDark: isDarkTheme)]) } // theme-scoped
+    /// Whether the active theme scope is dark.
+    static var isDarkTheme: Bool { Palette.addressBar.isDark } // theme-scoped
+    /// The suggestion rows' glyphs, on the card: Chrome's results-icon tone, the theme's primary text at 83%.
     static var resultsIcon: NSColor { Palette.textPrimary.withAlphaComponent(Palette.textPrimary.alphaComponent * 0.83) } // theme-scoped
 }

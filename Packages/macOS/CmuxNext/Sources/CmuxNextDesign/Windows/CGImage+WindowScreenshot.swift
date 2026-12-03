@@ -1,6 +1,4 @@
 public import AppKit
-import ImageIO
-import UniformTypeIdentifiers
 
 /// Cropping and encoding of a window screenshot (``NSWindow/screenshotImage(includeChild:)``).
 extension CGImage {
@@ -53,13 +51,5 @@ extension CGImage {
         }
         guard drawn else { return true }
         return !stride(from: 3, to: pixels.count, by: 4).contains { pixels[$0] > 0 }
-    }
-
-    /// This image as PNG data, or nil when ImageIO cannot encode it.
-    public nonisolated func pngData() -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, self, nil)
-        return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 }

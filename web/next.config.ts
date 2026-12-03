@@ -5,6 +5,7 @@ import { withSentryConfig } from "@sentry/nextjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { poweredByHeader, securityHeaderRules } from "./security-headers";
+import { nextBuildWorkers } from "./build-workers";
 import { directDevBackendHost } from "./app/lib/direct-dev-backend-origin";
 import {
   docsZoneSelfRewrites,
@@ -14,6 +15,7 @@ import {
 } from "./app/lib/docs-channel";
 
 const withNextIntl = createNextIntlPlugin("./i18n/request.ts");
+const buildWorkers = nextBuildWorkers();
 const webRoot = path.dirname(fileURLToPath(import.meta.url));
 const docsChannel = process.env.CMUX_DOCS_CHANNEL;
 const isDocsZone = isDocsZoneDeployment();
@@ -60,6 +62,16 @@ const nextDocsNightlyMoves = [
   { source: "/en/docs/next/:slug", destination: "/docs/nightly/next/:slug", permanent: false },
 ];
 const tuiInstallerHeaderRules = [
+  // Immutable copies named by their sha256 (cmux-tui/scripts/install-static-pin.py): the commands cmux
+  // shows check the file against that name before they run it, so it never changes.
+  {
+    source: "/tui/install-static/:file",
+    headers: [
+      { key: "Content-Type", value: "text/plain; charset=utf-8" },
+      { key: "Content-Disposition", value: "inline" },
+      { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+    ],
+  },
   {
     source: "/tui/install.sh",
     headers: [
@@ -86,11 +98,17 @@ const nextConfig: NextConfig = {
       process.env.NODE_ENV === "production"
         ? "tsconfig.next.json"
         : "tsconfig.json",
+    // CI's production build sets this: web-typecheck reports a type error as its own red check, and the build
+    // still proves the app compiles and bundles (Leo, 2026-11-19: "the CI doesn't necessarily have to fail and
+    // like give up"). A real deploy (Vercel) never sets it, so a type error still stops a deploy.
+    ignoreBuildErrors: process.env.CMUX_CI_TYPECHECK_SEPARATE === "1",
   },
   allowedDevOrigins: developmentPublicationOrigins,
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
+    // Under a cgroup memory cap (a 14 GiB cmux-linux CI slot), as many build workers as the cap holds (build-workers.ts).
+    ...(buildWorkers === undefined ? {} : { cpus: buildWorkers }),
     exposeTestingApiInProductionBuild: process.env.NEXT_INSTANT_TEST === "1",
     // Vercel restores .next/cache between deployments. Local and CI builds do
     // not have a durable cache, so avoid writing and compacting a large cache

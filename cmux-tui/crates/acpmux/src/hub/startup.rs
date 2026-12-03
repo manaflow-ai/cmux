@@ -40,7 +40,7 @@ pub(crate) fn startup_wait_error(phase: &str, wait: std::time::Duration) -> crat
     );
     error.message.push_str(
         "; no session was created. `acpmux --json daemon status` shows the phase \
-         (`loading.phase`); try again once it reads ready",
+         (`loading.phase`); sessions start once it reads ready",
     );
     if let Some(data) = error.data.as_mut().and_then(serde_json::Value::as_object_mut) {
         data.insert("phase".into(), serde_json::json!(phase));
@@ -53,6 +53,7 @@ impl Hub {
     pub fn begin_startup(&self, login_env: bool) {
         self.login_env_requested.store(login_env, Ordering::SeqCst);
         self.startup_ready.send_replace(false);
+        self.kept_list_probes.send_replace(false);
         self.spawn_ready.send_replace(false);
         self.catalog_ready.send_replace(false);
         self.model_caches_ready.send_replace(false);
@@ -70,7 +71,12 @@ impl Hub {
         }
         // Startup's work is done here (`loading.startupDone`); the sync after it is not startup.
         self.end_startup_work();
-        crate::artifacts_sync::run_background(self.clone()).await;
+        let config = self.config.read().await.clone();
+        // The fleet memory mount (`memory_mount.rs`) runs beside it; each returns when off.
+        tokio::join!(
+            crate::artifacts_sync::run_background(config.clone(), &self.shutdown),
+            crate::memory_mount::run_background(config, &self.shutdown),
+        );
     }
 
     /// What an agent start needs, run beside the chats' logs and adoption (`daemon.rs`): the
@@ -101,14 +107,19 @@ impl Hub {
             if cached {
                 reloaded = self.after_login_env().await;
             }
-            if plan.run_shell && plan.wait {
-                if crate::login_env::import().await {
-                    reloaded = self.after_login_env().await || reloaded;
-                }
-            } else if plan.run_shell {
+            // A read slower than `login_env::TIMEOUT` is read again in the background with
+            // longer limits (`login_env::settle`), never waited on by a spawn: the daemon caches
+            // the login environment even when no agent starts to ask for it.
+            if plan.run_shell && plan.wait && crate::login_env::import().await {
+                reloaded = self.after_login_env().await || reloaded;
+            }
+            if plan.run_shell {
+                // Awaited above, only `settle` runs here (free when that read answered).
+                let read = !plan.wait;
                 let hub = self.clone();
                 tokio::spawn(async move {
-                    if crate::login_env::import().await {
+                    let changed = read && crate::login_env::import().await;
+                    if crate::login_env::settle().await || changed {
                         hub.after_login_env().await;
                     }
                 });
@@ -160,7 +171,10 @@ impl Hub {
             self.resume_queues();
         }
         self.startup_ready.send_replace(true);
+        self.open_kept_list_probes_after(super::model_probe::KEPT_LIST_PROBE_DEFER);
         self.care_worker();
+        // Keeps a locked Mac from idle sleep while a turn runs (`lock_bridge.rs`): opt-in.
+        self.lock_bridge_worker();
         // A spare for each harness this machine used (`pool/spare.rs`).
         {
             let hub = self.clone();

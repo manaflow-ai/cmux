@@ -79,6 +79,63 @@ under the router's 2 s request deadline),
 Site Information opens its panel), `settings` (Settings opens and paints), `alive`, `quit`
 (`quitEndEverything` ends the process within 30 s; else a `sample` and a kill). A crash report fails the run.
 
+### Basics suite (any build, a shipped nightly included)
+
+`basics.py` (`vm.sh --suite basics`) checks what a person does first with the app they download. It needs no
+DEV build: it drives the app through the public CLI bundled in the app (over the automation socket) and the
+person's keys over VNC, and reads the screen with `onboarding/vmeye.swift` OCR, compiled on the host. Checks,
+each ok/FAIL in `result.json` with `shot-<check>.png`: `launch` (a ping and a window), `first_run` (the "Make
+cmux Yours" sheet closes with Esc when it shows), `home` (the Home workspace with its Chief chat, and the
+screen shows Chief), `terminal` (a terminal tab runs `echo cmux-matrix-$((6*7))`, the screen read has the
+output), `browser` (a browser tab loads a page served in the guest, and the screen shows it), `omnibar`
+(Cmd+T opens the New Tab omnibar and typed text shows in it), `split` (Split Right adds a pane), `settings`
+(Cmd+, shows Settings' sections), `restore` (Cmd+Q, its "Quit cmux?" confirmed by a second Cmd+Q, then a
+relaunch brings back the same workspaces, terminals and browser tabs), `alive`, `quit`. A crash report fails
+the run. Steps that read the screen allow for OCR and VNC faults: the VZ VNC server drops a key or stalls a
+frame at times, so a quit whose keys did not arrive falls back to the same Quit action over the CLI and says
+so (`quit_by`).
+
+```bash
+vm.sh --majors 14,14.0,15,26,27 --suite basics nightly     # the newest NIGHTLY DMG from the feed
+vm.sh --majors 14 --suite basics cmux-nightly-next.dmg     # a DMG, .app or .zip
+```
+
+Results of 2026-12-02 (NIGHTLY 4700024674801, a Release build, on cmux-lawrence-2, a macOS 27.0.1 host): every
+check passed, with no crash report, on 14.8.7 (23J520), 15.7.7 (24G720), 26.6.2 (25G83) and 27.2 (26B123). Each
+launch took about 30 s in the VM; Cmd+Q, Cmd+Q quit every time. The gate run on 14, 15 and 26 together (two
+lanes) passed and left no VM or process behind. A harness fault (OCR, VNC, a CLI reply) with no failed check
+and no crash report is NO-VERDICT, never FAIL (`harness_error` in result.json).
+
+The same build ended at launch on **macOS 14.0** (23A339, image `14.0`, the floor): SIGSEGV in
+`swift_getObjectType` when the first window became key. 14.0's text cursor accessory
+(`-[TUINSCursorUIController updateParentWindowIfNeeded]`) sends `-addChildWindow:ordered:` a nil child, and
+ShellWindow's Swift override read it as a window; 14.8.7 sends none. NIGHTLY 4680960600301 (before
+9f7896516a74, which made the override ask the child's type) launched on 14.0 and passed every check but
+`terminal` (that build's pinned dock column refused the tab). The fix takes the child as optional, and
+`scripts/cmux-next/check-appkit-nil-arguments.py` refuses a nonnull override. So the matrix pins the floor
+release as well as the newest 14.x: a fix release changes AppKit too.
+
+### The nightly gate
+
+`scripts/ci/nightly-steps/macos-matrix-gate.sh` runs the basics suite on the DMG that the nightly would
+publish, in nightly.yml's `nightly-next-one` and `verify-final-dmg-nightly`, after the fresh-home launch smoke
+and before publish. A major that fails a check or writes a crash report on both of two attempts fails the job,
+so nothing of the build is published. It runs two VMs at a time and is bounded by `NIGHTLY_MATRIX_SECONDS`
+(2400). It checks the majors whose pinned image the nightly Mac holds, in `NIGHTLY_MATRIX_TART_HOME` (default
+`/Users/Shared/cmux-macos-matrix/tart-home`), with Tart from `NIGHTLY_MATRIX_TART_BIN`, PATH, or
+`/Users/Shared/cmux-macos-matrix/tools/tart-*/`. A host without them checks nothing and holds nothing (a
+warning): provision a nightly Mac with
+
+```bash
+root=/Users/Shared/cmux-macos-matrix; mkdir -p "$root/tools" "$root/tart-home"
+# Tart: the release images.json names, unpacked to $root/tools/tart-<version>/
+for ref in $(python3 -c 'import json; [print(i["ref"] + "@" + i["digest"]) for i in json.load(open("images.json"))["images"]]'); do
+  TART_HOME="$root/tart-home" "$root"/tools/tart-*/tart.app/Contents/MacOS/tart pull --concurrency 12 "$ref"
+done
+```
+
+Each image takes about 17 to 30 GB on disk (about 150 GB for the five).
+
 ### Onboarding suite (ON1)
 
 `--suite onboarding` with `--nightly newest|BUILD` installs a NIGHTLY from its DMG and turns on Computer
@@ -169,7 +226,7 @@ The nightly app itself sends its crashes and its main-thread lag spikes of 250 m
 `CmuxSentryTelemetry` package). Each event carries its OS version, so the Sentry issues split by OS.
 
 Reproduce a finding: `vm.sh --majors 15 --replay <run>/15/steps.jsonl BUILD`. Save a minimal repro as
-`repros/<name>.jsonl`; after it lands, `os-matrix.sh --suite repro:<name>` replays it on the fleet. The same seed with the same
+`repros/<name>.jsonl`; after it lands, `os-matrix.sh --suite repro:<name>` replays it on the fleet. A saved step (inside `"step"`) may add `"shot": "<name>"` (a screenshot `shot-<name>.png` after it), and `{"kind": "wait", "seconds": N}` (at most 120) pauses for the app to answer, so a repro can show a flow screen by screen. The same seed with the same
 build gives the same steps. `fuzz.py --replay … --minimize` delta-debugs a crashing replay to a minimal step list
 (`minimal.jsonl`). At each death the fuzzer saves the app's stderr (`dead-N.stderr.txt`): the Swift runtime's
 fatal-error text is not in the `.ips`. For allocator bugs, `FUZZ_DYLIB=<dylib>` loads a diagnostic dylib into the

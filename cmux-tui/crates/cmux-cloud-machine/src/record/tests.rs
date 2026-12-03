@@ -203,6 +203,21 @@ fn a_next_record_carries_its_size() {
 }
 
 #[test]
+fn a_next_record_carries_the_guests_disk_report() {
+    let record = next(json!({"id": "vm_d", "status": "running", "disk_health": {"total_mb": 20480,
+        "used_mb": 10240, "free_mb": 10240, "system_mb": 4096, "project_mb": 5120, "caches_mb": 1024}}));
+    let disk = record.disk.unwrap();
+    assert_eq!(disk.used_bytes, Some(10 << 30));
+    assert_eq!(disk.caches_bytes, Some(1 << 30));
+    // The app decodes it from the record's JSON as the report's own names.
+    let encoded = serde_json::to_value(&record).unwrap();
+    assert_eq!(encoded["disk"]["project_bytes"], json!(5u64 << 30));
+    // No sample yet, or one it cannot read: no disk, nothing else dropped.
+    assert_eq!(next(json!({"id": "vm_d"})).disk, None);
+    assert_eq!(next(json!({"id": "vm_d", "disk_health": "soon"})).disk, None);
+}
+
+#[test]
 fn a_next_record_carries_when_a_paused_machine_is_deleted() {
     let paused = next(json!({"id": "vm_p", "status": "paused", "evict_at": 1_800_000_000_000_i64}));
     assert_eq!(paused.evict_at, Some(1_800_000_000_000.0));
@@ -533,4 +548,30 @@ fn a_record_in_the_swift_shape_round_trips() {
         assert!(written.get(key).is_some_and(|value| !value.is_null()), "{key} was not written");
     }
     assert_eq!(serde_json::from_value::<Machine>(written).unwrap(), machine);
+}
+
+#[test]
+fn the_records_pending_error_names_the_retrying_create() {
+    let retrying = next(json!({"id": "vm_1", "status": "provisioning", "pending_error": {
+        "code": "cloud.provider.unavailable", "message": "VM API: vm-provider.create_queue_full",
+        "attempts": 2, "retry_after_ms": 3_500, "at": 1_700_000_000_000_i64}}));
+    let pending = retrying.pending_error.clone().unwrap();
+    assert_eq!(pending.code, "cloud.provider.unavailable");
+    assert_eq!(pending.message, "VM API: vm-provider.create_queue_full");
+    assert_eq!(
+        pending.text,
+        "the provider's create is retrying (2 failed tries, next in 4 s): VM API: vm-provider.create_queue_full"
+    );
+    assert!(retrying.last_change_failure.is_none());
+    let one =
+        next(json!({"id": "vm_1", "pending_error": {"code": "x", "message": "m", "attempts": 1}}));
+    assert_eq!(
+        one.pending_error.unwrap().text,
+        "the provider's create is retrying (1 failed try): m"
+    );
+    assert!(next(json!({"id": "vm_1"})).pending_error.is_none());
+    assert!(next(json!({"id": "vm_1", "pending_error": {"code": ""}})).pending_error.is_none());
+    // The app's own record keeps it (camelCase, as the Swift CloudMachine decodes it).
+    let encoded = serde_json::to_value(&retrying).unwrap();
+    assert_eq!(encoded["pendingError"]["code"], "cloud.provider.unavailable");
 }

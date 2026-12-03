@@ -1,7 +1,7 @@
 [package]
 name = "cmux-hub-host"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 rust-version.workspace = true
 license = "GPL-3.0-or-later"
 publish = false
@@ -18,10 +18,17 @@ rustls.workspace = true
 rustls-native-certs = "0.8"
 serde.workspace = true
 serde_json.workspace = true
+cmux-device-kind.workspace = true
+# The dev build's hub data space (X-Cmux-Build-Space), so a tagged dev build's host registers
+# where its viewers look.
+cmux-build-space.workspace = true
+cmux-rd-proto = { path = "../cmux-rd-proto", features = ["serde"] }
 libc.workspace = true
 # The session's helper (`cmux-rd serve`): owned, ended with its session, and on macOS its own
 # responsible process when asked.
 cmux-process.workspace = true
+# The running host's lock on its pid file (host_process.rs).
+cmux-file-lock.workspace = true
 # Relay secrets sealed to the agreement key: HPKE base mode, DHKEM(P-256, HKDF-SHA256),
 # HKDF-SHA256, AES-256-GCM (PROTOCOL.md, Relays). `pkcs8` reads the agreement key as ring
 # wrote it.

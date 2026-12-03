@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use super::{
     Parsed, Reads, Route, Start, TAKES_VALUE, USAGE, cloud_words, global_words, here_preflight,
-    here_wait, here_words, in_environment, names_cloud, new_args, parse, parse_with, peer_words,
-    pick_target, read_setting, route, route_or_joined, route_start, setting_stream, start_words,
+    here_wait, here_words, in_environment, list_spellings, names_cloud, new_args, parse,
+    parse_with, peer_words, pick_target, read_setting, route, route_or_joined, route_start,
+    setting_stream, start_words, verb_not_prompt,
 };
 
 fn words(list: &[&str]) -> Vec<String> {
@@ -222,7 +223,24 @@ fn a_vm_chat_is_the_cloud_start_chat_run() {
     assert_eq!(cloud_words(&start(&["go"]), &Machine::New).unwrap(), words(&["--prompt", "go"]));
     // A Cloud chat needs a prompt, and takes no chat name.
     assert!(cloud_words(&start(&[]), &Machine::New).is_err());
-    assert!(cloud_words(&start(&["--name", "n", "go"]), &Machine::New).is_err());
+    // The chat's name, apart from the machine's (`--on vm:NAME`).
+    assert_eq!(
+        cloud_words(&start(&["--name", "n", "go"]), &Machine::Named("box".into())).unwrap(),
+        words(&["--prompt", "go", "--name", "box", "--chat-name", "n"])
+    );
+    assert_eq!(
+        cloud_words(&start(&["--name", "n", "--force", "go"]), &Machine::New).unwrap(),
+        words(&["--prompt", "go", "--chat-name", "n", "--force"])
+    );
+    assert!(cloud_words(&start(&["--force", "go"]), &Machine::New).is_err());
+    // Leo, 2026-11-29: "now we need to have stuff better for autocloud": a Cloud chat in a clone.
+    assert_eq!(
+        cloud_words(&start(&["--repo", "manaflow-ai/cmux@main", "go"]), &Machine::New).unwrap(),
+        words(&["--prompt", "go", "--repo", "manaflow-ai/cmux", "--ref", "main"])
+    );
+    assert!(
+        cloud_words(&start(&["--repo", "https://gitlab.com/g/p", "go"]), &Machine::New).is_err()
+    );
 }
 
 /// Leo, 2026-11-10: a Cloud chat runs the Claude model the person asked for. `--model` reaches
@@ -288,7 +306,7 @@ fn a_cloud_chat_takes_an_environment_and_auto_is_none() {
     assert_eq!(picked.environment.as_deref(), Some("staging-db"));
     assert!(TAKES_VALUE.contains(&"--environment"));
     // cmux Cloud's choice of place: a new machine in the environment, decided before any VM is
-    // read, so several VMs of yours (which `--on cloud` alone refuses as `which_vm`) never matter.
+    // read, so the VM `--on cloud` alone would pick from yours never matters.
     let reads = |signed_in: bool| Reads {
         catalog: || -> Result<Value, Value> { panic!("no catalog read") },
         signed_in: move || signed_in,
@@ -356,9 +374,10 @@ fn vm_targets_are_new_or_an_existing_vm_never_made_for_them() {
 
 #[test]
 fn cloud_is_a_selector_and_needs_a_sign_in() {
-    // Four VMs, none running: which one is not guessed, for `vm` and for `cloud` (today the same).
+    // Four VMs, none running: `vm` asks which one; `cloud` never asks, and has none to reuse.
+    assert_eq!(code(at("vm", true)), "chat_target.which_vm");
+    assert_eq!(at("cloud", true), Ok(Route::Cloud(Machine::New)));
     for on in ["cloud", "vm"] {
-        assert_eq!(code(at(on, true)), "chat_target.which_vm");
         assert_eq!(code(at(on, false)), "chat_target.signed_out");
     }
     // A device named "cloud" is reached by its id, never by the selector.
@@ -379,6 +398,45 @@ fn on_vm(listed: Value) -> Result<Route, Value> {
             peers: unread_peers,
         },
     )
+}
+
+/// `--on cloud` with the app's VM list `listed`.
+fn on_cloud(listed: Value) -> Result<Route, Value> {
+    route(
+        Some("cloud"),
+        Reads {
+            catalog: || -> Result<Value, Value> { panic!("catalog") },
+            signed_in: || true,
+            cloud_machines: || Ok(listed),
+            peers: unread_peers,
+        },
+    )
+}
+
+/// Leo's NIGHTLY, 2026-11-11: `cmux chat --on cloud` with seven VMs refused `which_vm`, though its
+/// help says "cmux Cloud runs it; where may change". cmux Cloud picks without asking, and since
+/// 2026-11-29 ("never reuse any machines") it always picks a new VM, whatever the list holds.
+#[test]
+fn cloud_always_makes_a_new_vm_and_never_asks() {
+    let vm = |id: &str, title: &str, status: &str| {
+        json!({"machine_id": id, "title": title, "status": status, "created_by": "user_a",
+               "created_at": "2026-11-10T23:56:32Z"})
+    };
+    let leo = |rows: Vec<Value>| json!({"account": {"signed_in": true}, "machines": rows});
+    let seven = vec![
+        vm("vm_e35", "chat-91c33c40", "paused"),
+        vm("vm_4e2", "Cloud Machine 2", "running"),
+        vm("vm_c4f", "chat-1ee79169fa414849", "running"),
+    ];
+    assert_eq!(on_cloud(leo(seven.clone())), Ok(Route::Cloud(Machine::New)));
+    // `--on vm` still asks.
+    assert_eq!(code(on_vm(leo(seven))), "chat_target.which_vm");
+    assert_eq!(on_cloud(leo(vec![])), Ok(Route::Cloud(Machine::New)));
+    // Signed out, or not loaded yet: refused as `--on vm` refuses, never a new VM.
+    let out = json!({"account": {"signed_in": false}, "machines": []});
+    assert_eq!(code(on_cloud(out)), "chat_target.signed_out");
+    let unloaded = json!({"account": {"signed_in": true}, "loaded": false, "machines": []});
+    assert_eq!(code(on_cloud(unloaded)), "chat_target.unavailable");
 }
 
 #[test]
@@ -1177,12 +1235,31 @@ fn cmux_acp_starts_without_the_cmux_credentials() {
         .env("CMUX_JOIN", "cmj_secret")
         .env("CMUX_CLOUD_ACCESS_TOKEN", "bearer_secret")
         .env("KEEP_ME", "kept");
-    let command = joined::acp_command(shell, &["host", "ls"]);
+    let command = joined::acp_command(shell, &["host", "ls"], None);
     let seen = joined::run_acp(command, &["host", "ls"], None, Duration::from_secs(60)).unwrap();
     assert_eq!(seen["join"], "unset", "{seen}");
     assert_eq!(seen["token"], "unset", "{seen}");
     assert_eq!(seen["keep"], "kept", "{seen}");
     assert_eq!(seen["argv"], "acp host ls", "{seen}");
+}
+
+/// Chat-move readback 46240282204: `cmux chat move` under a HOME that is not the app's (a CI
+/// step's) derived another acpmux home, and `session place` there failed with `Permission
+/// denied`. The socket a chat verb names (the app's own) reaches `cmux acp`; none keeps this
+/// process's own.
+#[test]
+fn cmux_acp_reaches_the_socket_the_chat_verb_names() {
+    let read = |socket: Option<&std::path::Path>| {
+        let mut shell = cmux_process::Command::new("/bin/sh");
+        shell
+            .args(["-c", r#"printf '{"socket":"%s"}' "${ACPMUX_SOCKET-unset}""#])
+            .env("ACPMUX_SOCKET", "/tmp/own.sock");
+        let command = joined::acp_command(shell, &["session", "place"], socket);
+        joined::run_acp(command, &["session", "place"], None, Duration::from_secs(60)).unwrap()
+    };
+    let app = std::path::Path::new("/tmp/acpmux-501/app.sock");
+    assert_eq!(read(Some(app))["socket"], "/tmp/acpmux-501/app.sock");
+    assert_eq!(read(None)["socket"], "/tmp/own.sock");
 }
 
 /// The SHIP review's follow-up: a `cmux acp` that never answers is ended at the limit and the
@@ -1599,4 +1676,328 @@ fn a_failing_cmux_acp_keeps_its_pretty_answer() {
         joined::run_acp(shell, &["wait", "h/n"], None, Duration::from_secs(60)).unwrap_err();
     assert_eq!(error["code"], "acpmux.failed", "{error}");
     assert_eq!(error["details"]["answer"]["timedOut"], true, "{error}");
+}
+
+/// A refusal acpmux says may be asked again stays retryable (chat-move readback pass 5, run
+/// 46331554035: `auto.unreachable` with `retryable: true` read back as `retryable: false`); one
+/// that says nothing is not.
+#[test]
+fn a_failing_cmux_acp_keeps_whether_it_may_be_asked_again() {
+    let run = |script: &str| {
+        let mut shell = cmux_process::Command::new("/bin/sh");
+        shell.args(["-c", script]);
+        joined::run_acp(shell, &["session", "place"], None, Duration::from_secs(60)).unwrap_err()
+    };
+    let again = run(
+        r#"printf '%s' '{"error":{"code":"runtime","data":{"reason":"auto.unreachable","retryable":true},"retryable":true}}' >&2; exit 1"#,
+    );
+    assert_eq!(
+        (again["code"].as_str(), &again["retryable"]),
+        (Some("acpmux.failed"), &json!(true)),
+        "{again}"
+    );
+    let final_ = run(
+        r#"printf '%s' '{"error":{"code":"runtime","data":{"reason":"auto.off","retryable":false}}}' >&2; exit 1"#,
+    );
+    assert_eq!(final_["retryable"], json!(false), "{final_}");
+    let plain = run("echo boom >&2; exit 1");
+    assert_eq!(plain["retryable"], json!(false), "{plain}");
+}
+
+/// Door A timing run (huge-blue/doora-timing, 2026-11-16): `cmux device add` printed
+/// `cmux chat --on doora-vm-1 --prompt '…'`, and on a Mac with no cmux session running that
+/// line failed in 0 s with "cannot connect to cmux session": the catalog read had no app to
+/// ask, and that refusal was final. With no session, the joined machine is still found through
+/// acpmux and the account, which need no app.
+#[test]
+fn the_line_device_add_prints_finds_the_machine_with_no_cmux_session() {
+    let no_session = || {
+        Err(json!({"code": "daemon.unreachable", "message": "cannot connect to cmux session",
+                   "details": {}, "retryable": true}))
+    };
+    let on = |on: &'static str| {
+        route_or_joined(
+            Some(on),
+            || {
+                route(
+                    Some(on),
+                    Reads {
+                        catalog: no_session,
+                        signed_in: || true,
+                        cloud_machines: || Ok(listed()),
+                        peers: unread_peers,
+                    },
+                )
+            },
+            Sources {
+                hub: || vec![json!({"name": "doora-vm-1", "connected": true, "via": "hub"})],
+                rows: || {
+                    Ok(vec![json!({"kind": "joined", "id": "m_vm1", "name": "doora-vm-1",
+                                   "hostname": "doora-vm-1", "state": "online"})])
+                },
+            },
+        )
+    };
+    assert_eq!(on("doora-vm-1"), joined_at(Some("m_vm1"), "doora-vm-1", "doora-vm-1"));
+    // A name no joined machine has keeps the session's own refusal.
+    assert_eq!(on("nowhere").unwrap_err()["code"], "daemon.unreachable");
+}
+
+/// Door A timing run: two Ubuntu VMs added as doora-vm-1 and doora-vm-2 both have the host
+/// name `ubuntu`. A current acpmux heartbeats with the name it joined with, so the hub lists
+/// `doora-vm-1`: the chat goes to that host, never to the shared host name.
+#[test]
+fn a_joined_machine_is_reached_by_the_name_it_joined_with_not_its_host_name() {
+    let rows = || {
+        Ok(vec![
+            json!({"kind": "joined", "id": "m_vm1", "name": "doora-vm-1", "hostname": "ubuntu",
+                   "state": "online"}),
+            json!({"kind": "joined", "id": "m_vm2", "name": "doora-vm-2", "hostname": "ubuntu",
+                   "state": "online"}),
+        ])
+    };
+    let hub = || {
+        vec![
+            json!({"name": "doora-vm-1", "connected": true, "via": "hub"}),
+            json!({"name": "doora-vm-2", "connected": true, "via": "hub"}),
+        ]
+    };
+    for (name, id) in [("doora-vm-1", "m_vm1"), ("doora-vm-2", "m_vm2")] {
+        let found = route_or_joined(
+            Some(name),
+            || {
+                route(
+                    Some(name),
+                    Reads {
+                        catalog: || Ok(catalog()),
+                        signed_in: || true,
+                        cloud_machines: || Ok(listed()),
+                        peers: || Ok(peers()),
+                    },
+                )
+            },
+            Sources { hub, rows },
+        );
+        assert_eq!(found, joined_at(Some(id), name, name));
+    }
+}
+
+/// own-machine-parity run 45367945285: two tagged builds signed in on one Mac (A and B, one host
+/// name), and the hub listing neither yet. A's Machines list shows B joined and connected; the
+/// account rows come from that list ([`joined::rows_from_app_list`]), so `--on B` (by its name or
+/// its `joined:ID`) starts on B by the name it joined with, never on the host name A shares.
+#[test]
+fn a_machine_the_apps_list_shows_joined_is_a_chat_target_by_the_name_it_joined_with() {
+    let row_of = |id: &str, name: &str, state: &str| {
+        json!({"id": format!("joined:{id}"), "kind": "joined", "name": name, "online": true,
+               "linkState": "connected",
+               "joined": {"id": id, "name": name, "hostname": "mac-1795", "state": state,
+                          "platform": "macos"}})
+    };
+    let app_list = json!({"machines": [
+        {"id": "local", "kind": "local", "name": "This Mac", "joined": null},
+        {"id": "vm_1", "kind": "cloud", "name": "cmux-vm", "joined": null},
+        row_of("m_a", "mac-1795-iospair-90001", "online"),
+        row_of("m_b", "mac-1795-iospair-90002", "online"),
+        row_of("m_old", "mac-0001-iospair-90002", "offline"),
+    ]});
+    let rows = joined::rows_from_app_list(&app_list);
+    assert_eq!(rows.len(), 3, "only the joined rows, as account rows: {rows:?}");
+    assert!(rows.iter().all(|row| row["kind"] == "joined"));
+    let on = |on: &str| {
+        route_or_joined(
+            Some(on),
+            || {
+                route(
+                    Some(on),
+                    Reads {
+                        catalog: || Ok(catalog()),
+                        signed_in: || true,
+                        cloud_machines: || Ok(listed()),
+                        peers: no_peers,
+                    },
+                )
+            },
+            Sources { hub: Vec::new, rows: || Ok(joined::rows_from_app_list(&app_list)) },
+        )
+    };
+    let b = joined_at(Some("m_b"), "mac-1795-iospair-90002", "mac-1795-iospair-90002");
+    assert_eq!(on("mac-1795-iospair-90002"), b);
+    assert_eq!(on("joined:m_b"), b);
+    // A host name only one live machine has is still what an older acpmux heartbeats with.
+    let single = || {
+        Ok(vec![json!({"kind": "joined", "id": "m_desk", "name": "Desk Mac",
+                       "hostname": "mini-2", "state": "online"})])
+    };
+    let desk = route_or_joined(
+        Some("Desk Mac"),
+        || Err(json!({"code": "chat_target.unknown_device"})),
+        Sources { hub: Vec::new, rows: single },
+    );
+    assert_eq!(desk, joined_at(Some("m_desk"), "Desk Mac", "mini-2"));
+}
+
+/// cmux#46701: `cmux chat --on cloud` takes what the composer's Cloud start picks: harness,
+/// model, effort, mode, and a folder (`--cwd`, `--from-folder`) or No folder (`--no-folder`).
+/// Each reaches `cloud start-chat`, which checks them again.
+#[test]
+fn a_cloud_chat_takes_the_composers_effort_mode_and_no_folder() {
+    let cloud = start(&[
+        "--on",
+        "cloud",
+        "--harness",
+        "codex",
+        "--model",
+        "gpt-x",
+        "--effort",
+        "high",
+        "--mode",
+        "plan",
+        "--no-folder",
+        "-p",
+        "1+1?",
+    ]);
+    assert!(cloud.no_folder);
+    let words_out = cloud_words(&cloud, &Machine::New).unwrap();
+    assert_eq!(
+        words_out,
+        words(&[
+            "--prompt",
+            "1+1?",
+            "--agent",
+            "codex",
+            "--model",
+            "gpt-x",
+            "--effort",
+            "high",
+            "--mode",
+            "plan",
+            "--no-folder",
+        ])
+    );
+    let super::super::cloud_start_chat::Parsed::Run(request) =
+        super::super::cloud_start_chat::parse(&words_out, || Ok(String::new())).unwrap()
+    else {
+        panic!("help")
+    };
+    assert_eq!((request.effort.as_deref(), request.mode.as_deref()), (Some("high"), Some("plan")));
+    assert!(TAKES_VALUE.contains(&"--effort") && TAKES_VALUE.contains(&"--mode"));
+    assert!(USAGE.contains("--effort EFFORT") && USAGE.contains("--no-folder"));
+}
+
+#[test]
+fn no_folder_is_refused_with_a_folder_and_bad_settings_are_refused() {
+    for folder in [&["--cwd", "/w"][..], &["--from-folder", "."], &["--repo", "o/n"]] {
+        let mut list = vec!["--on", "cloud", "--no-folder", "-p", "go"];
+        list.extend_from_slice(folder);
+        assert!(parse(&words(&list), None).is_err(), "{list:?}");
+    }
+    assert!(parse(&words(&["--effort", "a b", "go"]), None).is_err());
+    assert!(parse(&words(&["--mode", "-x", "go"]), None).is_err());
+}
+
+/// The effort and mode of a chat here go to `agents chat new` (they used to be refused).
+#[test]
+fn a_chat_here_takes_effort_and_mode_too() {
+    let here = start(&["--effort", "low", "--mode", "plan", "hi"]);
+    assert_eq!(
+        here_words(&[], &here).unwrap(),
+        words(&["agents", "chat", "new", "--effort", "low", "--mode", "plan", "--", "hi"])
+    );
+    here_preflight(&here).unwrap();
+}
+
+/// A joined machine's start takes no effort or mode: refused, never dropped.
+#[test]
+fn a_joined_machine_refuses_effort_and_mode() {
+    let machine = JoinedMachine {
+        id: None,
+        name: "studio".into(),
+        host: "studio".into(),
+        carrier: Carrier::Hub,
+    };
+    let error = joined::start_words(&start(&["--effort", "low", "go"]), &machine, "n").unwrap_err();
+    assert!(error.0.contains("--effort and --mode"), "{}", error.0);
+}
+
+/// What `lane start` passes `cloud start-chat` (product_cloud_lanes.py), by `cmux chat`'s names:
+/// a VM made or reused by name, no focus taken, the account and making room.
+#[test]
+fn a_lane_start_is_one_cmux_chat() {
+    assert_eq!(at("vm:new:lane-x", true).unwrap(), Route::Cloud(Machine::Named("lane-x".into())));
+    assert_eq!(code(at("vm:new: ", true)), "chat_target.unknown_vm");
+    let lane = start(&[
+        "--on",
+        "vm:new:lane-x",
+        "--no-focus",
+        "--make-room",
+        "--account",
+        "team:t1",
+        "-p",
+        "go",
+    ]);
+    assert_eq!(
+        cloud_words(&lane, &Machine::Named("lane-x".into())).unwrap(),
+        words(&[
+            "--prompt",
+            "go",
+            "--name",
+            "lane-x",
+            "--account",
+            "team:t1",
+            "--no-focus",
+            "--make-room"
+        ])
+    );
+    assert!(parse(&words(&["--account", " ", "go"]), None).is_err());
+}
+
+/// `cmux chat ls` (and `acpmux chat ls`, forwarded) started a chat whose prompt was "ls"
+/// (ask-cbd4994acf): a lone CLI verb is refused with its command; a sentence or `new WORD` starts.
+#[test]
+fn a_lone_cli_verb_is_no_prompt() {
+    for verb in ["ls", "show", "stop", "info", "last", "status", "history"] {
+        let error = verb_not_prompt(&words(&[verb])).expect(verb);
+        assert!(error.0.contains("no chat was started"), "{verb}: {}", error.0);
+    }
+    assert!(verb_not_prompt(&words(&["ls"])).unwrap().0.contains("cmux chats ls"));
+    assert!(verb_not_prompt(&words(&["fix the tests"])).is_none());
+    assert!(verb_not_prompt(&words(&["ls", "the", "files"])).is_none());
+    assert!(verb_not_prompt(&words(&["hello"])).is_none());
+    assert!(verb_not_prompt(&[]).is_none());
+}
+
+/// `cmux chat ls --json` runs `cmux chats ls --json`; `chat lsx`, `chats ls` and a prompt stay.
+#[test]
+fn acpmux_list_spellings_run_in_cmux() {
+    let mut args = words(&["chat", "ls", "--json"]);
+    assert!(list_spellings(&mut args));
+    assert_eq!(args, words(&["chats", "ls", "--json"]));
+    let mut args = words(&["--json", "chat", "ls"]);
+    assert!(list_spellings(&mut args));
+    assert_eq!(args, words(&["--json", "chats", "ls"]));
+    for (typed, runs) in [
+        (&["agents", "ls"][..], &["agent", "ls"][..]),
+        (&["agents", "list", "lane"], &["agent", "ls", "lane"]),
+    ] {
+        let mut args = words(typed);
+        assert!(list_spellings(&mut args), "{typed:?}");
+        assert_eq!(args, words(runs));
+    }
+    for kept in [
+        &["chat", "lsx"][..],
+        &["chats", "ls"],
+        &["chat", "ls the files"],
+        &["chat"],
+        &["session", "ls"],
+        &["agents", "snapshot"],
+        &["sessions", "lane"],
+        &["sessions", "ls"],
+        &["sessions"],
+        &["--json", "sessions", "--all"],
+    ] {
+        let mut args = words(kept);
+        assert!(!list_spellings(&mut args), "{kept:?}");
+        assert_eq!(args, words(kept));
+    }
 }

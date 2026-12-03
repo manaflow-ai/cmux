@@ -34,7 +34,7 @@ public enum DeveloperOptions {
     /// same container can never apply.
     public static let storedKeys = [
         mockDataKey, launchDemoKey, relayOnlyKey, blockUDPKey, browserVideoOnChannelKey, terminalDemoPhasesKey,
-        slowApprovalKey, retiredSlowFaceIDKey,
+        slowApprovalKey, retiredSlowFaceIDKey, CloudBackendOverride.storedKey,
     ]
 
     /// Removes every stored developer setting (Production launch).
@@ -112,6 +112,17 @@ public enum DeveloperOptions {
         let forced = environment["CMUX_MOBILE_MOCK_AUTH"] == "1"
         return (stored || forced, forced)
     }
+
+    /// The web tab's page-history style (CmuxTabsKit's `TabsKitHistoryStyle`, same key and
+    /// names; Thumb Dock ships), live: the toolbar redraws when it changes.
+    public static let tabHistoryStyleKey = "tabs-history-style"
+    public static let tabHistoryStyles: [(id: String, title: String, detail: String)] = [
+        ("dock", "Thumb Dock", "Floating ‹ › at the bottom left"),
+        ("today", "Today", "Back walks the page, then leaves"),
+        ("split", "Split Back", "Exit circle, ← → capsule beside it"),
+        ("address", "Address Pill", "‹ › inside the address field"),
+        ("hold", "Hold Back", "Hold Back for the page's history"),
+    ]
 
     /// Scripted demos a developer can pick for the next launch.
     public static let demos: [(id: String, title: String)] = [

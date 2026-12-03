@@ -24,6 +24,11 @@ XCRUN_TOOL="${CMUX_XCRUN_TOOL:-xcrun}"
 HDIUTIL_TOOL="${CMUX_HDIUTIL_TOOL:-hdiutil}"
 SPCTL_TOOL="${CMUX_SPCTL_TOOL:-spctl}"
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+# The DMG's signature goes through codesign-retry.sh (it runs CMUX_CODESIGN_TOOL), which signs again when only
+# Apple's timestamp service failed. nightly-next run 46975378741 (2026-12-02) signed its app on the second try
+# and then lost the DMG's bare signature to the same outage 58 s later: "A timestamp was expected but was not
+# found.", a red nightly.
+CODESIGN_RETRY_TOOL="$ROOT_DIR/scripts/codesign-retry.sh"
 SMOKE_TOOL="${CMUX_SMOKE_TOOL:-$ROOT_DIR/scripts/smoke-launch-macos-app.sh}"
 VERIFY_METADATA_TOOL="${CMUX_VERIFY_METADATA_TOOL:-$ROOT_DIR/scripts/verify-app-bundle-channel-metadata.sh}"
 # CMUX_DEFER_LAUNCH_SMOKES=true: skip the launch smokes here. The caller runs
@@ -39,9 +44,7 @@ launch_smokes() {
   CMUX_SMOKE_DIRECT_EXEC=1 CMUX_SMOKE_DEBUG_LOGS=1 "$SMOKE_TOOL" "$1"
 }
 VERIFY_LICENSES_TOOL="${CMUX_VERIFY_LICENSES_TOOL:-$ROOT_DIR/scripts/verify-app-bundle-licenses.sh}"
-NOTARIZE_COMPUTER_USE_HELPER_TOOL="${CMUX_NOTARIZE_COMPUTER_USE_HELPER_TOOL:-$ROOT_DIR/scripts/ci/notarize-computer-use-helper.sh}"
 SIGNING_KEYCHAIN_TOOL="${CMUX_SIGNING_KEYCHAIN_TOOL:-$ROOT_DIR/scripts/ci/signing-keychain.sh}"
-COMPUTER_USE_NOTARY_SUBMISSION_FILE="${CMUX_COMPUTER_USE_NOTARY_SUBMISSION_FILE:-}"
 SKIP_NOTARIZATION="${CMUX_SKIP_NOTARIZATION:-false}"
 # CMUX_STAPLE_APP_IN_DMG=true (default): the app inside the shipped DMG carries
 # its own stapled ticket, so a copy taken out of the DMG (Sparkle installs one)
@@ -78,26 +81,20 @@ case "$STAPLE_APP_IN_DMG" in
   *) echo "CMUX_STAPLE_APP_IN_DMG must be true or false, got: $STAPLE_APP_IN_DMG" >&2; exit 2 ;;
 esac
 # Release channel of the app being packaged: `nightly` (default), `next`
-# (nightly-next's cmux NEXT), `rc`, or `stable`. It selects the entitlements
-# file and the bundle-metadata check; the packaging, notarization, and stapling
-# steps are identical for all of them.
+# (nightly-next's cmux NEXT), `next-stable` (stable-next.yml), `rc`, or
+# `stable`. It selects the bundle-metadata check; the packaging, notarization,
+# and stapling steps are identical for all of them.
 # `stable` is used by release.yml (cx-b6r7) and by the nightly-next
 # production-identity notary probe (nightly.yml input
 # notary_probe_production_identity), which publishes nothing.
 CHANNEL="${CMUX_CHANNEL:-nightly}"
 case "$CHANNEL" in
-  nightly|rc) ENTITLEMENTS_NAME="cmux.${CHANNEL}.entitlements" ;;
-  # nightly-next's cmux NEXT (cx-x7hwx): signed without a provisioning profile.
-  next) ENTITLEMENTS_NAME="cmux.next-dev.entitlements" ;;
-  # cmux NEXT Stable (stable-next.yml): the nightly's entitlements under its own identity.
-  next-stable) ENTITLEMENTS_NAME="cmux.next-dev.entitlements" ;;
-  stable) ENTITLEMENTS_NAME="cmux.release.entitlements" ;;
+  nightly|rc|next|next-stable|stable) ;;
   *)
     echo "Unsupported CMUX_CHANNEL: $CHANNEL (expected nightly, next, next-stable, rc or stable)" >&2
     exit 2
     ;;
 esac
-APP_ENTITLEMENTS="${CMUX_APP_ENTITLEMENTS:-$ROOT_DIR/$ENTITLEMENTS_NAME}"
 FIRST_DMG="${DMG_RELEASE%.dmg}.first.dmg"
 STAPLED_DMG_NAME="$(basename "${DMG_IMMUTABLE%.dmg}")-stapled-app.dmg"
 # A later nightly-next run continues an earlier run's submission: the state file
@@ -182,40 +179,10 @@ if [ "$SKIP_NOTARIZATION" != true ]; then
   notary_auth_init "$NOTARY_DIR"
 fi
 
-# A bundle that carries the nested Computer Use helper (the cmux-next nightly
-# does, cx-urd.6) needs its separate notarization and host reseal. A helper
-# Apple still holds after its bounded wait exits 75 (cx-urd.68): it stays
-# unstapled and the run goes on to the DMG. Codesign kept the helper's
-# submitted signature, so the DMG ticket covers its slices; that is checked
-# below before anything is stapled, here or in a continuing run.
-COMPUTER_USE_HELPER="$APP_PATH/Contents/Library/cmux Computer Use.app"
-helper_exit=0
 if [ -n "$CONTINUE_STATE" ]; then
   echo "Continuing Apple submission $CONTINUE_SUBMISSION_ID for $DMG_RELEASE"
 elif [ "$SKIP_NOTARIZATION" = true ]; then
-  echo "Skipping Computer Use and outer notarization for internal dogfood artifact"
-elif [ "${CMUX_COMPUTER_USE_HELPER_ALREADY_FINISHED:-false}" = true ]; then
-  echo "Computer Use helper was finished by the recovery continuation"
-elif [ ! -d "$APP_PATH/Contents/Library/cmux Computer Use.app" ]; then
-  echo "No nested cmux Computer Use app; skipping its notarization"
-elif [ -n "$COMPUTER_USE_NOTARY_SUBMISSION_FILE" ]; then
-  "$NOTARIZE_COMPUTER_USE_HELPER_TOOL" \
-    --finish "$COMPUTER_USE_NOTARY_SUBMISSION_FILE" \
-    "$APP_PATH" \
-    "$APP_ENTITLEMENTS" \
-    "$APPLE_SIGNING_IDENTITY" || helper_exit=$?
-else
-  # The synchronous run re-signs the helper after the host was sealed and
-  # reseals only once stapled, so a pending exit there is a failure.
-  "$NOTARIZE_COMPUTER_USE_HELPER_TOOL" \
-    "$APP_PATH" \
-    "$APP_ENTITLEMENTS" \
-    "$APPLE_SIGNING_IDENTITY"
-fi
-if [ "$helper_exit" -eq 75 ]; then
-  echo "::warning title=Computer Use helper not stapled::Apple still holds the helper's own submission; the DMG ticket must cover it."
-elif [ "$helper_exit" -ne 0 ]; then
-  exit "$helper_exit"
+  echo "Skipping outer notarization for internal dogfood artifact"
 fi
 
 # package_signed_dmg <app> <out-dmg> <empty work dir> [create-keychain]:
@@ -249,9 +216,9 @@ package_signed_dmg() {
     # No later child process needs the certificate.
     unset APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD
   fi
-  # The helper wait can pass the CI keychain's short idle lock.
+  # Apple's wait can pass the CI keychain's short idle lock.
   "$SIGNING_KEYCHAIN_TOOL" unlock
-  "$CODESIGN_TOOL" --force --timestamp --keychain build.keychain \
+  CMUX_CODESIGN_TOOL="$CODESIGN_TOOL" "$CODESIGN_RETRY_TOOL" --force --timestamp --keychain build.keychain \
     --sign "$APPLE_SIGNING_IDENTITY" \
     "$out"
   "$CODESIGN_TOOL" --verify --verbose=2 "$out"
@@ -425,7 +392,7 @@ stapled_app_deadline_passed() {
   echo "Stapled-app DMG clock ($mode) for $STAPLED_DMG_NAME: $verdict (limit ${STAPLED_APP_FALLBACK_SECONDS}s)"
   case "$verdict" in
     passed\ *)
-      STAPLED_APP_FALLBACK_ID="$(awk '{print $2}' <<<"$verdict")"
+      STAPLED_APP_FALLBACK_ID="$(awk '{print $2}' < <(printf '%s\n' "$verdict"))"
       [ "$STAPLED_APP_FALLBACK_ID" != - ] || STAPLED_APP_FALLBACK_ID="unknown"
       return 0 ;;
   esac
@@ -610,19 +577,14 @@ if [ "$DMG_STATUS" != "Accepted" ]; then
   echo "DMG notarization failed for $DMG_RELEASE with status: $DMG_STATUS (submission $DMG_SUBMIT_ID); details: $NOTARY_OUTPUT_FILE" >&2
   exit 1
 fi
-# An unstapled helper (still in Apple's queue above, here or in the run that
-# submitted this DMG) is notarized only through the DMG ticket: every slice
-# must be in it.
-# The Screen Sharing helper ("<app> Screen Sharing.app") shares the Computer
-# Use helper's submission, so it is checked the same way.
-for unstapled_helper in "$COMPUTER_USE_HELPER" "$APP_PATH/Contents/Library/"*" Screen Sharing.app"; do
-  if [ -d "$unstapled_helper" ] && ! "$XCRUN_TOOL" stapler validate "$unstapled_helper" >/dev/null 2>&1; then
+# The Screen Sharing helper ("<app> Helper.app", executable cmux-screen-sharing) has no stapled
+# ticket of its own: it is notarized only through the DMG ticket, so every slice must be in it.
+for unstapled_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
+  if [ -e "$unstapled_helper/Contents/MacOS/cmux-screen-sharing" ] && ! "$XCRUN_TOOL" stapler validate "$unstapled_helper" >/dev/null 2>&1; then
     helper_ticket_log="$NOTARY_DIR/dmg-ticket.json"
     [ -s "$helper_ticket_log" ] || "$XCRUN_TOOL" notarytool log "$DMG_SUBMIT_ID" "${NOTARY_AUTH_ARGS[@]}" > "$helper_ticket_log"
-    unstapled_name="Computer Use"
-    [ "$unstapled_helper" = "$COMPUTER_USE_HELPER" ] || unstapled_name="Screen Sharing"
     if ! verify_ticket_contents_cover_slices "$helper_ticket_log" "$unstapled_helper"; then
-      echo "The DMG ticket does not cover the unstapled $unstapled_name helper; refusing to staple" >&2
+      echo "The DMG ticket does not cover the unstapled Screen Sharing helper; refusing to staple" >&2
       exit 1
     fi
   fi

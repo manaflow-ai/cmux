@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxEgress
 import AuthenticationServices
 import CMUXAuthCore
 import CmuxAuthRuntime
@@ -37,6 +38,17 @@ public final class CmuxMobileAuthModel {
         public let id: String
         public let name: String
         public let email: String?
+        /// The App Review demo account (Stack's read-only `cmuxReviewDemoContent`
+        /// metadata, which only the server writes): the app shows a demo Mac and
+        /// never dials a real one.
+        public let reviewDemo: Bool
+
+        public init(id: String, name: String, email: String?, reviewDemo: Bool = false) {
+            self.id = id
+            self.name = name
+            self.email = email
+            self.reviewDemo = reviewDemo
+        }
 
         public var initials: String {
             let parts = name.split(separator: " ").prefix(2)
@@ -52,6 +64,13 @@ public final class CmuxMobileAuthModel {
     @ObservationIgnored let stack: StackClientApp?
     /// The `cmux-mobile-api` base URL (`CMUX_MOBILE_API_BASE`), when configured.
     @ObservationIgnored let apiBase: URL?
+    /// This build's cloud data space: a Debug build's dev tag (Info.plist `CmuxMobileDevTag`) as
+    /// `X-Cmux-Build-Space: dev:<slug>` on every request to cmux-mobile-api and cloud-api.
+    /// `.nightly` (nightly-paired Demo, Production, TestFlight, App Store, mock) sends no header. A
+    /// Debug build without a usable tag is misconfigured: every client refuses its calls
+    /// (``CMUXBuildSpaceError``). Decided once in ``live(environment:bundleIdentifier:devTag:devBuild:)``;
+    /// every client of this account takes it from here.
+    public let buildSpace: CMUXBuildSpaceState
     /// Where Create Team goes (``TeamCreationRoute``): the cmux team API for production accounts.
     @ObservationIgnored let teamCreationRoute: TeamCreationRoute
     /// The cmux web origin account deletion goes to (`AuthConfig.apiBaseURL`):
@@ -66,6 +85,11 @@ public final class CmuxMobileAuthModel {
     /// (`CloudIdentity.workerUserID` on the Mac). Nil in mock mode.
     public let stackProjectID: String?
     private var mockSignedIn: Bool
+    /// DEBUG `CMUX_MOBILE_REVIEW_DEMO=1`: the signed-in account (a development or the
+    /// mock one) acts as the App Review demo account, for fleet simulator and UI test
+    /// proof of the demo, which the server flag gates in shipping builds. Always false
+    /// outside DEBUG.
+    @ObservationIgnored var forcesReviewDemo = false
 
     /// The provider whose flow is in flight (its button shows a spinner).
     public private(set) var busyProvider: Provider?
@@ -74,10 +98,11 @@ public final class CmuxMobileAuthModel {
 
     init(coordinator: AuthCoordinator?, stack: StackClientApp? = nil, apiBase: URL? = nil,
          teamCreationRoute: TeamCreationRoute? = nil, accountAPIBase: URL? = nil, isMock: Bool, stackProjectID: String? = nil,
-         billingOriginOverride: String? = nil) {
+         billingOriginOverride: String? = nil, buildSpace: CMUXBuildSpaceState = .nightly) {
         self.stackProjectID = stackProjectID
         self.accountAPIBase = accountAPIBase
         self.billingOriginOverride = billingOriginOverride
+        self.buildSpace = buildSpace
         self.coordinator = coordinator
         self.stack = stack
         self.apiBase = apiBase
@@ -95,12 +120,17 @@ public final class CmuxMobileAuthModel {
     /// local mock user, and
     /// `CMUX_MOBILE_STACK_EMAIL` / `CMUX_MOBILE_STACK_PASSWORD` auto-login a Stack test account, and
     /// `CMUX_MOBILE_STACK_REFRESH_TOKEN` restores a session made elsewhere (``launchTokenStore(primary:environment:)``).
-    public static func live(environment: [String: String], bundleIdentifier: String?) -> CmuxMobileAuthModel {
+    /// `devTag` is the build's Info.plist `CmuxMobileDevTag` (set only by the Debug configuration,
+    /// project.yml); a usable one makes ``buildSpace``. `devBuild`: the app was built with the Debug
+    /// configuration (not Demo), so it must have a tag of its own.
+    public static func live(environment: [String: String], bundleIdentifier: String?, devTag: String?,
+                            devBuild: Bool) -> CmuxMobileAuthModel {
         #if DEBUG
         let isDebug = true
         if environment["CMUX_MOBILE_MOCK_AUTH"] == "1" || DeveloperOptions.mockData {
             let model = CmuxMobileAuthModel(coordinator: nil, isMock: true)
             model.mockSignedIn = environment["CMUX_MOBILE_CLEAR_AUTH"] != "1"
+            model.forcesReviewDemo = environment["CMUX_MOBILE_REVIEW_DEMO"] == "1"
             return model
         }
         #else
@@ -172,6 +202,19 @@ public final class CmuxMobileAuthModel {
             serviceEnvironment["CMUX_MOBILE_API_BASE"] = stored
         }
         #endif
+        #if DEBUG
+        // A tag stack's backend (review.sh --backend tag-stack, kept by CloudBackendOverride) brings its
+        // own mobile Worker, the port after its API's, unless a rig names one: the tag's Mac registers
+        // there (the stack's client-config), so the phone must look for it there too.
+        if serviceEnvironment["CMUX_MOBILE_API_BASE"] == nil,
+           let stackMobile = CloudBackendOverride.resolve(environment: environment, defaults: .standard)?.mobileAPI {
+            serviceEnvironment["CMUX_MOBILE_API_BASE"] = stackMobile.absoluteString
+        }
+        #endif
+        let buildSpace = CMUXBuildSpaceState(devBuild: devBuild, devTag: devTag)
+        if let refusal = buildSpace.refusal {
+            authModelLog.fault("cloud calls refused: \(refusal.localizedDescription, privacy: .public)")
+        }
         let apiBase = Self.apiBase(environment: serviceEnvironment, infoValue: Bundle.main.object(forInfoDictionaryKey: "CmuxMobileAPIBase") as? String, isDebug: isDebug)
         // Which backend this build talks to (public ids only, no tokens).
         authModelLog.info("Stack project \(config.stack.projectId, privacy: .public) (\(isDebug || stagingStack ? "development" : "production", privacy: .public)), callback \(config.magicLinkCallbackURL, privacy: .public), service \(apiBase?.host() ?? "none", privacy: .public)")
@@ -180,10 +223,17 @@ public final class CmuxMobileAuthModel {
             teamAPIBase: URL(string: config.apiBaseURL),
             mobileServiceBase: apiBase
         )
-        return CmuxMobileAuthModel(coordinator: coordinator, stack: stack, apiBase: apiBase,
-                                   teamCreationRoute: teamCreationRoute, accountAPIBase: URL(string: config.apiBaseURL),
-                                   isMock: false, stackProjectID: config.stack.projectId,
-                                   billingOriginOverride: isDebug ? environment["CMUX_MOBILE_BILLING_ORIGIN"] : nil)
+        let model = CmuxMobileAuthModel(coordinator: coordinator, stack: stack, apiBase: apiBase,
+                                        teamCreationRoute: teamCreationRoute, accountAPIBase: URL(string: config.apiBaseURL),
+                                        isMock: false, stackProjectID: config.stack.projectId,
+                                        billingOriginOverride: isDebug ? environment["CMUX_MOBILE_BILLING_ORIGIN"] : nil,
+                                        buildSpace: buildSpace)
+        // The welcome screen says why this build's cloud never answers.
+        model.errorMessage = buildSpace.refusal?.localizedDescription
+        #if DEBUG
+        model.forcesReviewDemo = environment["CMUX_MOBILE_REVIEW_DEMO"] == "1"
+        #endif
+        return model
     }
 
     /// The token store a launch uses: the app's own, which a DEBUG build fills, while it holds no
@@ -233,7 +283,29 @@ public final class CmuxMobileAuthModel {
         }
         guard let user = coordinator?.currentUser else { return nil }
         let name = user.displayName?.isEmpty == false ? user.displayName! : (user.primaryEmail ?? "cmux user")
-        return User(id: user.id, name: name, email: user.primaryEmail)
+        return User(id: user.id, name: name, email: user.primaryEmail,
+                    reviewDemo: Self.isReviewDemoAccount(email: user.primaryEmail, serverFlag: user.demonstrationContentEnabled))
+    }
+
+    /// The App Review demo account (App Store Connect's demo account field). Its inbox is a public
+    /// Mailinator one, so anyone can already sign in to it; matching its address gives it the demo
+    /// with no server step. Stack's read-only `cmuxReviewDemoContent` metadata turns it on for
+    /// another account the same way.
+    nonisolated static let reviewDemoAccountEmail = "cmux-rev-0e6ba145@mailinator.com"
+
+    /// Whether an account gets the App Review demo: the review account's exact address, or the
+    /// server-written flag. Case and surrounding spaces in the address do not matter.
+    nonisolated static func isReviewDemoAccount(email: String?, serverFlag: Bool) -> Bool {
+        if serverFlag { return true }
+        guard let email else { return false }
+        return email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == reviewDemoAccountEmail
+    }
+
+    /// Signed in to the App Review demo account (``User/reviewDemo``): its teams, Mac
+    /// and workspaces are the demo's (`AppStore.loadReviewDemo`), with no live data.
+    public var isReviewDemo: Bool {
+        guard isSignedIn, let user else { return false }
+        return forcesReviewDemo || (!isMock && user.reviewDemo)
     }
 
     /// Stack teams for the signed-in account (empty in mock mode, whose
@@ -421,9 +493,9 @@ public final class CmuxMobileAuthModel {
             }
             team = AppStore.AccountTeam(id: created.id, name: created.displayName)
         case .mobileService(let apiBase):
-            let creation = ServiceTeamCreation(apiBase: apiBase)
+            let creation = ServiceTeamCreation(apiBase: apiBase, buildSpace: buildSpace)
             let tokens = try await coordinator.currentTokens()
-            let (data, response) = try await URLSession.shared.data(for: creation.request(accessToken: tokens.accessToken, name: name))
+            let (data, response) = try await CmuxEgress.shared(site: "CmuxMobileAuth.CmuxMobileAuthModel").data(for: creation.request(accessToken: tokens.accessToken, name: name))
             team = try creation.team(from: data, status: (response as? HTTPURLResponse)?.statusCode ?? 0)
         case .unavailable:
             throw ServiceTeamCreation.Failure.unavailable
@@ -453,14 +525,21 @@ public final class CmuxMobileAuthModel {
         case requestFailed
     }
 
+    /// `POST <apiBase>/v1/teams/:teamId/invites`, the request ``inviteLink(teamID:)`` sends.
+    static func inviteRequest(apiBase: URL, teamID: String, accessToken: String, buildSpace: CMUXBuildSpaceState) throws -> URLRequest {
+        var request = URLRequest(url: apiBase.appending(path: "v1/teams/\(teamID)/invites"))
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        try buildSpace.apply(to: &request)
+        return request
+    }
+
     /// A Stack invitation URL for `teamID` from `POST /v1/teams/:teamId/invites`.
     public func inviteLink(teamID: String) async throws -> URL {
         guard let apiBase, let coordinator else { throw InviteError.serviceUnavailable }
         let tokens = try await coordinator.currentTokens()
-        var request = URLRequest(url: apiBase.appending(path: "v1/teams/\(teamID)/invites"))
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(tokens.accessToken)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let request = try Self.inviteRequest(apiBase: apiBase, teamID: teamID, accessToken: tokens.accessToken, buildSpace: buildSpace)
+        let (data, response) = try await CmuxEgress.shared(site: "CmuxMobileAuth.CmuxMobileAuthModel").data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let string = object["url"] as? String, let url = URL(string: string) else {
@@ -505,7 +584,7 @@ public final class CmuxMobileAuthModel {
                 }
             },
             storeKitEnvironment: { await LiveStoreKitClient.appStoreEnvironment() },
-            session: URLSession(configuration: .default)
+            session: CmuxEgress.session(site: "CmuxMobileAuth.CmuxMobileAuthModel", configuration: .default)
         )
         return BillingModel(api: api, store: LiveStoreKitClient(), analytics: nil)
     }

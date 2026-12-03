@@ -32,13 +32,20 @@ pub const MAX_PAYLOAD: usize = 1 << 20;
 /// [`Kind::Attach`]: a holder passes ring segments only on a link of version
 /// 5 or later, and a daemon hands them only to such a holder, so a layout 2
 /// segment never reaches a holder that knows only layout 1, and the daemon
-/// always knows which segment a holder writes.
-pub const VERSION: u16 = 5;
+/// always knows which segment a holder writes. Version 6 adds
+/// [`Kind::SuspendNotice`] and [`Kind::Resumed`] ([`SUSPEND_VERSION`],
+/// `crate::suspend`): a lane microVM's provider snapshots the guest the
+/// holder runs in, and the daemon says so first and after.
+pub const VERSION: u16 = 6;
 /// The first wire version on which ring segments pass between the peers
 /// ([`FLAG_RING`], ring layout 2, [`Kind::Adopted`]). A version 4 holder
 /// passes layout 1 segments; a daemon of this build keeps them and hands
 /// them on, but never hands one to a version 4 holder.
 pub const RING_VERSION: u16 = 5;
+/// The first wire version that carries [`Kind::SuspendNotice`] and
+/// [`Kind::Resumed`] (RFD 0202). A daemon sends neither to an older holder,
+/// which sees the snapshot as a long pause and survives it as before.
+pub const SUSPEND_VERSION: u16 = 6;
 /// Oldest wire version this build still serves.
 pub const MIN_VERSION: u16 = 1;
 /// Output a holder sends one terminal past the offset its daemon last
@@ -132,6 +139,18 @@ pub enum Kind {
     /// exactly this segment as its custody copy, so it never hands a later
     /// holder a segment nobody writes.
     Adopted = 21,
+    /// both (version 6): d->h `nonce u64, reason u8, deadline_ms u32`
+    /// ([`crate::suspend::SuspendNotice`]): the guest is about to be
+    /// snapshotted (reason 0 idle, 1 move, 2 drain) within `deadline_ms`;
+    /// quiesce. h->d `nonce u64`: the holder flushed what it queued for the
+    /// daemon and the snapshot may be taken. A daemon that hears nothing by
+    /// the deadline snapshots anyway; the pause is survivable either way.
+    SuspendNotice = 22,
+    /// d->h (version 6): `paused_ms u64, wall_jump_ms u64` (an `i64`'s
+    /// bits), then the `state_digest` string the provider restored
+    /// ([`crate::suspend::Resumed`]). The guest runs again; the holder
+    /// refreshes what it caches against the wall clock. No answer.
+    Resumed = 23,
 }
 
 impl Kind {
@@ -160,6 +179,8 @@ impl Kind {
             19 => Snapshot,
             20 => Detach,
             21 => Adopted,
+            22 => SuspendNotice,
+            23 => Resumed,
             _ => return None,
         })
     }
@@ -765,46 +786,5 @@ pub fn raw(fd: &OwnedFd) -> RawFd {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::net::UnixStream;
-
-    fn close_on_exec(fd: &OwnedFd) -> bool {
-        // SAFETY: F_GETFD of a descriptor this test owns.
-        let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
-        assert!(flags >= 0, "F_GETFD: {}", io::Error::last_os_error());
-        flags & libc::FD_CLOEXEC != 0
-    }
-
-    /// Every descriptor a frame brings (the daemon's custody copy of a PTY
-    /// master, and of a terminal's ring segment) is close-on-exec once the
-    /// frame is read, though the sender's copies are not: no process the
-    /// multithreaded daemon spawns later inherits a shell's terminal or a
-    /// writable copy of its output.
-    #[test]
-    fn descriptors_a_frame_brings_are_close_on_exec() {
-        let (sender, receiver) = UnixStream::pair().unwrap();
-        let mut ends = [0; 2];
-        // SAFETY: pipe fills two descriptors this test then owns.
-        assert_eq!(unsafe { libc::pipe(ends.as_mut_ptr()) }, 0);
-        // SAFETY: both are fresh descriptors nothing else owns.
-        let (read_end, write_end) =
-            unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) };
-        assert!(!close_on_exec(&read_end) && !close_on_exec(&write_end), "pipe() sets no flag");
-        let frame = encode_with_fds(Kind::Spawned, FLAG_RING, 7, b"spawned", 2);
-        send_all(sender.as_raw_fd(), &frame, &[raw(&read_end), raw(&write_end)]).unwrap();
-
-        let mut reader = Reader::default();
-        let frame = loop {
-            if let Some(frame) = reader.next_frame().unwrap() {
-                break frame;
-            }
-            assert!(reader.fill(receiver.as_raw_fd()).unwrap(), "the stream ended early");
-        };
-        assert_eq!((frame.kind, frame.chan), (Kind::Spawned as u16, 7));
-        assert_eq!(frame.fds.len(), 2, "a ring spawn brings the master and the segment");
-        for (index, fd) in frame.fds.iter().enumerate() {
-            assert!(close_on_exec(fd), "descriptor {index} arrived without close-on-exec");
-        }
-    }
-}
+#[path = "wire_tests.rs"]
+mod tests;

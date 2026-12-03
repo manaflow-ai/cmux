@@ -3,9 +3,9 @@
 display at 120 Hz, light and under load, for every interaction the person feels. Lawrence: "i want us to match
 chrome's smoothness, throughout the entire app, don't stop until it's to chrome's quality".
 
-This is a bench tool, never a CI gate, job, step or perf-gate row (CLAUDE.md). The fleet entry is
-scripts/measure/perf-bench.sh suite=parity (README "Chrome parity"). Run it only on a quiet fleet mini, never on a
-person's Mac.
+This is a bench tool, not a CI gate, job, step or perf-gate row (kept off CI under the 2026-10-23 no-new-CI rule,
+since lifted). The fleet entry is scripts/measure/perf-bench.sh suite=parity (README "Chrome parity"). Run it only
+on a quiet fleet mini, never on a person's Mac.
 
   chrome_parity.py run --cmux CMUX.app --out DIR [--chrome "/Applications/Google Chrome.app"] [--rounds 2]
                        [--rows key-field,...] [--loads light,load] [--vdisplay 120x1] [--max-load 2]
@@ -56,6 +56,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -602,7 +603,7 @@ class CmuxArm(Arm):
         config = os.path.join(profile, "cmux.json")
         if not os.path.exists(config):
             with open(config, "w") as f:
-                json.dump({"updates": {"checkAutomatically": False, "downloadAutomatically": False}}, f)
+                json.dump({"updates": {"automatic": "off"}}, f)
         env = {"HOME": home, "CFFIXED_USER_HOME": home, "USER": os.environ.get("USER", ""), "TMPDIR": tmp + "/",
                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_MODE": "automation",
                "CMUX_NEXT_CONFIG_FILE": config, "CMUX_MOCK_KEYCHAIN": "1"}

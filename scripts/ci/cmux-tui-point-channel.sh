@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Point cmux-tui/channels/<channel>.json at a published, daemon-tested tree:
-# {"key", "commit", "binaries": {"cmux-tui-acpmux-<target>": sha256}}. Linux
+# {"key", "commit", "binaries": {"cmux-tui-acpmux-<target>": sha256, and
+# "cmux-tui-rd-<gnu target>": sha256 when the tree carries cmux-rd}}. Linux
 # hosts read it to keep their daemon on the newest build by themselves
 # (`acpmux host self-update`, run by their acpmux-update.timer). A tree without
 # the daemon-tests.json marker is not pointed at.
@@ -11,7 +12,8 @@
 # it.
 #
 # The pointer only moves forward, and fails closed: it moves when GitHub's
-# compare says this commit is ahead of the one it names, or there is no file
+# compare says this commit is ahead of the one it names (or, when the API never
+# answers, git finds that commit among this one's ancestors), or there is no file
 # yet; behind, identical, diverged, a compare or read that fails, or a file that
 # names no commit (not JSON, no or a malformed "commit") leaves it, exit 0. Every feat-cmux-next push runs this, several at
 # once, so the write is a compare-and-swap on the bytes that were compared
@@ -49,13 +51,47 @@ if [[ "$channel" == windows-* ]]; then
     exit 0
   fi
 else
-  fetch "$base/tree/$key/completion.json" "$tmp/completion.json"
+  # The marker records only that the key's daemon tests passed, and publish-tree-tested writes it on a pass
+  # whether or not the tree is published yet (run 46255018654, 2026-11-29: a same-key run published 2.5 h
+  # after this run's tests passed). So an unpublished tree (404) leaves the channel where it is and the job
+  # green; the channel keeper points at it once it publishes. Any other failed read stays an error.
+  code="$(curl -sS --proto '=https' --connect-timeout 20 --max-time 60 -o "$tmp/completion.json" -w '%{http_code}' \
+    "$base/tree/$key/completion.json?channel=$GITHUB_RUN_ID" 2>/dev/null)" || code=000
+  case "$code" in
+    200) ;;
+    404)
+      echo "Tree $key is daemon-tested but not published yet (no completion.json); the $channel channel stays where it is."
+      exit 0 ;;
+    *)
+      echo "error: could not read $base/tree/$key/completion.json (HTTP ${code:-000})" >&2
+      exit 1 ;;
+  esac
 fi
+
+# The commit's committer time (strict ISO 8601), or empty when git cannot read
+# the commit (fetched without trees when the checkout lacks it). Lane hosts read it as "committed_at" to take the newer of this
+# file and the controller's marker: feat-cmux-next lands by squash merge, so a
+# later committer time is a later commit on the branch. An empty answer leaves the
+# field out and hosts keep the marker-first pick.
+committed_at() {
+  local git_dir="${POINT_GIT_DIR:-${GITHUB_WORKSPACE:-.}}" at
+  at="$(git -C "$git_dir" show -s --format=%cI "$GITHUB_SHA" 2>/dev/null)" || at=""
+  # --depth=1 only in a shallow checkout: in a full clone it would write .git/shallow.
+  local depth=()
+  [[ "$(git -C "$git_dir" rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
+  if [[ -z "$at" ]] && "$script_dir/timeout.sh" 60 git -C "$git_dir" fetch --no-recurse-submodules -q --no-tags ${depth[@]+"${depth[@]}"} --filter=tree:0 origin "$GITHUB_SHA" >/dev/null 2>&1; then
+    at="$(git -C "$git_dir" show -s --format=%cI "$GITHUB_SHA" 2>/dev/null)" || at=""
+  fi
+  echo "$at"
+}
+COMMITTED_AT="$(committed_at)"
+export COMMITTED_AT
 
 # Exit 10 from the reader: a windows-* tree with no acpmux (its companion build is optional).
 status=0
 python3 - "$key" "$tmp/completion.json" "$channel" > "$tmp/channel.json" <<'PY' || status=$?
 import json, os, re, sys
+from datetime import datetime
 key, path, channel = sys.argv[1], sys.argv[2], sys.argv[3]
 completion = json.load(open(path))
 if completion.get("key") != key or not isinstance(completion.get("binaries"), dict):
@@ -63,13 +99,21 @@ if completion.get("key") != key or not isinstance(completion.get("binaries"), di
 binaries = {
     name: digest
     for name, digest in completion["binaries"].items()
-    if name.startswith("cmux-tui-acpmux-") and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
+    if (name.startswith("cmux-tui-acpmux-") or re.fullmatch(r"cmux-tui-rd-(x86_64|aarch64)-unknown-linux-gnu", name))
+    and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
 }
-if not binaries and channel.startswith("windows-"):
+if not any(name.startswith("cmux-tui-acpmux-") for name in binaries) and channel.startswith("windows-"):
     sys.exit(10)
-if not binaries:
+if not any(name.startswith("cmux-tui-acpmux-") for name in binaries):
     raise SystemExit(f"error: tree {key} lists no acpmux binaries")
-print(json.dumps({"key": key, "commit": os.environ["GITHUB_SHA"], "binaries": binaries}, indent=2, sort_keys=True))
+doc = {"key": key, "commit": os.environ["GITHUB_SHA"], "binaries": binaries}
+at = os.environ.get("COMMITTED_AT", "").strip()
+try:
+    if datetime.fromisoformat(at.replace("Z", "+00:00")).tzinfo is not None:
+        doc["committed_at"] = at
+except ValueError:
+    pass
+print(json.dumps(doc, indent=2, sort_keys=True))
 PY
 if [[ "$status" == 10 ]]; then
   echo "Tree $key's Windows build has no acpmux (an optional companion); the $channel channel stays where it is."
@@ -92,12 +136,33 @@ read_current() { # <attempt>
 }
 
 # What GitHub's compare says of this commit against <commit>: ahead, behind,
-# identical, diverged, or empty when it could not be asked.
-compare_status() { # <commit>
+# identical, diverged, or empty when it could not be asked. The API is asked
+# three times; when it never answers, git answers "ahead" when <commit> is an
+# ancestor of this commit in the branch's history (fetched commits only, no
+# trees). The 2026-11-24 feat-cmux-next channel stood 11 hours on one
+# daemon-tested tree whose point found the compare unavailable: the API's
+# answer is not the only proof of ancestry. A shallow fetch can only hide an
+# ancestor, never invent one, so the fallback still fails closed.
+api_compare_status() { # <commit>
   curl -fsSL --proto '=https' --connect-timeout 20 --max-time 30 -H "Authorization: Bearer $GH_TOKEN" \
       -H 'Accept: application/vnd.github+json' \
       "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$1...$GITHUB_SHA" 2>/dev/null |
     python3 -c 'import json,sys; print(json.load(sys.stdin).get("status", ""))' 2>/dev/null || true
+}
+compare_status() { # <commit>
+  local answer try git_dir="${POINT_GIT_DIR:-${GITHUB_WORKSPACE:-.}}"
+  for try in 1 2 3; do
+    answer="$(api_compare_status "$1")"
+    case "$answer" in ahead | behind | identical | diverged) echo "$answer"; return ;; esac
+    [[ "$try" == 3 ]] || sleep "${POINT_COMPARE_RETRY_SLEEP:-10}"
+  done
+  echo "GitHub's compare of $1...$GITHUB_SHA did not answer; asking git." >&2
+  depth=()
+  [[ "$(git -C "$git_dir" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=5000)
+  if "$script_dir/timeout.sh" 120 git -C "$git_dir" fetch --no-recurse-submodules -q --no-tags --filter=tree:0 ${depth[@]+"${depth[@]}"} origin "$GITHUB_SHA" >/dev/null 2>&1 &&
+    git -C "$git_dir" merge-base --is-ancestor "$1" "$GITHUB_SHA" 2>/dev/null; then
+    echo ahead
+  fi
 }
 
 upload=(python3 "$script_dir/upload-r2-object.py" --file "$tmp/channel.json" --endpoint-url "$R2_ENDPOINT"

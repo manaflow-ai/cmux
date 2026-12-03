@@ -78,7 +78,7 @@ struct TerminalChatOfflineRelaunchTests {
                                       lastActivityAt: Date())]
         let source = WorkspaceTabsSource(store: store, workspaceID: "w", sessions: sessions,
                                          creator: WorkspaceCreator(store: store, backend: backend))
-        // Settings → Terminal → Terminal and Chat Toggle (off by default) is on.
+        // The Terminal and Chat toggle is on (the default).
         source.terminalChatToggleOn = { true }
         return source
     }
@@ -114,9 +114,9 @@ struct TerminalChatOfflineRelaunchTests {
     }
 
     static func waitUntil(_ timeout: Duration = .seconds(5), _ done: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
+        var deadline = AwakeDeadline(timeout)
         while !done() {
-            guard ContinuousClock.now < deadline else { return false }
+            guard deadline.hasTimeLeft() else { return false }
             try? await Task.sleep(for: .microseconds(200)) // test: polls the condition until a deadline
         }
         return true

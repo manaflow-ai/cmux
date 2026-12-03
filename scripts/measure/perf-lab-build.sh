@@ -125,9 +125,9 @@ trap 'on_signal HUP' HUP
 # The commit's own tree, submodules and GhosttyKit. A failure here is the fleet's, not the commit's.
 [[ -d "$src/.git" ]] || git init -q "$src" || infra "cannot create $src"
 origin="$(git -C "$tip" remote get-url origin 2>/dev/null || true)"
-if ! { [[ -n "$origin" ]] && git -C "$src" fetch -q --no-tags "$origin" "$build_sha"; }; then
+if ! { [[ -n "$origin" ]] && git -C "$src" fetch --no-recurse-submodules -q --no-tags "$origin" "$build_sha"; }; then
   # The step's own checkout, when its origin cannot serve the commit (it has it when --ref descends from it).
-  git -C "$src" fetch -q --no-tags "$tip" "$build_sha" || infra "cannot fetch $build_sha"
+  git -C "$src" fetch --no-recurse-submodules -q --no-tags "$tip" "$build_sha" || infra "cannot fetch $build_sha"
 fi
 cd "$src"
 git -c advice.detachedHead=false checkout -q --force --detach "$build_sha" || infra "cannot check out $build_sha"
@@ -166,8 +166,8 @@ if [[ -n "$build_log" && -f "$build_log" ]]; then
 fi
 verdict="$("${builds[@]}" outcome --config "$config" --rc "$rc" --log "$out/reload.log" --log "$out/build.log")" \
   || infra "cannot read how reload.sh ended ($rc)"
-kind="$(sed -n 1p <<< "$verdict")"
-reason="$(sed -n 2p <<< "$verdict")"
+kind="$(sed -n 1p < <(printf '%s\n' "$verdict"))"
+reason="$(sed -n 2p < <(printf '%s\n' "$verdict"))"
 case "$kind" in
   ok) ;;
   commit) record_failed "$seconds" "$reason" ;;
@@ -188,7 +188,7 @@ digest="$("${builds[@]}" digest "$out/app.zip")"
 cp "$out/app.zip" "$zips/$digest.zip.tmp"
 mv "$zips/$digest.zip.tmp" "$zips/$digest.zip"
 defines=() names=()
-read -r -a names <<< "$(sed -n 3p <<< "$verdict")" || true
+read -r -a names < <(printf '%s\n' "$(sed -n 3p < <(printf '%s\n' "$verdict"))") || true
 for define in ${names[@]+"${names[@]}"}; do defines+=(--define "$define"); done
 "${builds[@]}" record --ledger "$ledger" --sha "$build_sha" --config "$config" --status ok --seconds "$seconds" \
   --digest "$digest" --app "$name" --job "${CMUX_CI_STEP_KEY:-}" ${defines[@]+"${defines[@]}"} > /dev/null

@@ -14,8 +14,9 @@
 # Bundle cmux-tui phase copies instead of building it from source.
 #
 # Usage: scripts/cmux-next/check-cmux-scheme-compile.sh [derived-data-path]
-#   default derived data: a new directory in $TMPDIR (per fleet step),
-#   removed when the script ends. Never a host-shared fixed path: explicit
+#   default derived data: a new directory (in a fleet step in its job directory
+#   on the work volume, else in $TMPDIR: lib/build-scratch.sh), removed when
+#   the script ends. Never a host-shared fixed path: explicit
 #   precompiled modules are keyed by compile arguments, not header content, so
 #   a kept host-wide DerivedData reused modules built from an older xcframework
 #   header (check-release-compile.sh failed this way on cmuxs-Mac-mini-4,
@@ -58,13 +59,21 @@ case "$configuration" in
 esac
 case "$compilation_cache" in 0|1) ;; *) echo "check-cmux-scheme-compile: CMUX_NEXT_COMPILATION_CACHE must be 0 or 1, not '$compilation_cache'" >&2; exit 2 ;; esac
 case "$swift_compilation_mode" in ""|wholemodule|singlefile) ;; *) echo "check-cmux-scheme-compile: unsupported CMUX_NEXT_SWIFT_COMPILATION_MODE '$swift_compilation_mode'" >&2; exit 2 ;; esac
+# shellcheck source=lib/build-scratch.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/build-scratch.sh"
 kept_path=0
 if [[ -n "${1:-}" ]]; then
   derived_data="$1"
   kept_path=1
+elif [[ -n "${CMUX_DERIVED_DATA_SLOT:-}" ]]; then
+  # The runner's per-stream DerivedData slot (glaeda disk registry): kept, never removed.
+  derived_data="$CMUX_DERIVED_DATA_SLOT"
+  kept_path=1
 else
-  derived_data="$(mktemp -d "${TMPDIR:-/tmp}/cmux-scheme-compile.XXXXXX")"
+  # In a fleet step on the work volume, not in its small TMPDIR image (lib/build-scratch.sh).
+  derived_data="$(cmux_next_build_scratch_dir cmux-scheme-compile)"
 fi
+echo "check-cmux-scheme-compile: DerivedData $derived_data ($(cmux_next_free_space_line "$derived_data"))"
 
 echo "check-cmux-scheme-compile: $(xcodebuild -version | tr '\n' ' ')"
 cd "$repo_root"
@@ -124,7 +133,7 @@ build() {
   result_bundle=""
   [[ -z "$timeline_dir" ]] || result_bundle="$timeline_dir/attempt-${build_attempt}.xcresult"
   xcode_args=(
-    -project cmux.xcodeproj -scheme cmux -configuration "$configuration"
+    -project cmux.xcodeproj -scheme cmux -configuration "$configuration" -skipPackagePluginValidation
     -destination 'platform=macOS,arch=arm64'
     -derivedDataPath "$derived_data"
     # Each build its own SwiftPM download cache: the default ~/Library/Caches/org.swift.swiftpm is shared by
@@ -132,6 +141,7 @@ build() {
     # with "... already exists in file system" (DEV Release compile, 4 feat runs on 2026-11-05). Under
     # SourcePackages, which cmux_next_cas_fresh_tree keeps, so a kept path does not download it again.
     -packageCachePath "$derived_data/SourcePackages/.package-cache"
+    ${package_update_args[@]+"${package_update_args[@]}"}
     ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO
     # This is a compile check; release packaging retains the project dSYM setting.
     DEBUG_INFORMATION_FORMAT=dwarf
@@ -181,12 +191,23 @@ if [[ "$compilation_cache" == 1 ]] && (( kept_path )); then
 fi
 echo "check-cmux-scheme-compile: compilation cache $( (( use_cache )) && echo on || echo off), SWIFT_COMPILATION_MODE=${swift_compilation_mode:-project}"
 SECONDS=0
+package_update_args=()
+# The job's token for github.com package fetches (CMUX_GITHUB_GIT_TOKEN, the
+# workflow passes github.token): anonymous ones share the office's per-address
+# limit (scripts/ci/swiftpm-binary-module-guard.sh, github_git_auth_env).
+# shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
+source "$repo_root/scripts/ci/swiftpm-binary-module-guard.sh"
+github_git_auth_env
 # A cache build starts from a fresh tree: like a fresh directory it has no
 # precompiled modules to guard or clear (and the guard would remove the cache).
 if (( kept_path && ! use_cache )); then
-  # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
-  source "$repo_root/scripts/ci/swiftpm-binary-module-guard.sh"
-  xcode_binary_module_guard "$repo_root" "$derived_data" -project cmux.xcodeproj -scheme cmux
+  xcode_binary_module_guard "$repo_root" "$derived_data" -project cmux.xcodeproj -scheme cmux || {
+    guard_status=$?
+    echo "${0##*/}: the packages did not resolve (exit $guard_status); no build ran" >&2
+    exit "$guard_status"
+  }
+  # Every pin resolved from the kept packages: the build fetches nothing either.
+  [[ "${xcode_binary_module_guard_offline:-0}" != 1 ]] || package_update_args=(-skipPackageUpdates)
 fi
 status=0
 build || status=$?

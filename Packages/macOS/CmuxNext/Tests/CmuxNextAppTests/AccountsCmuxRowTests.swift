@@ -12,9 +12,24 @@ import Testing
         let services = MockAccountsServices()
         let row = AccountsModel(services: services).pageState.cmux
         #expect(row.status == "Signed in")
-        #expect(row.detail == "d…@e…")
+        #expect(row.detail == "dev@example.com")
         #expect(ids(row) == ["cmux.switchAccount", "cmux.signOut"])
         #expect(row.buttons.last?.destructive == true)
+    }
+
+    /// A dev build's row says which Cloud backend it talks to, signed in or out; with no backend
+    /// (release, RC) the row has no such line.
+    @Test func aDevBuildsRowNamesItsCloudBackend() {
+        let label = "https://cmux-dev-backend-1.tail137216.ts.net:3850 (this tag's backend.json)"
+        let services = MockAccountsServices()
+        services.cmuxSignInState = CmuxAccountState(signedIn: false, backend: label)
+        #expect(AccountsModel(services: services).pageState.cmux.note == "Cloud backend: \(label)")
+        services.isSignedInToCmux = false
+        #expect(AccountsModel(services: services).pageState.cmux.note == "Cloud backend: \(label)")
+        services.cmuxSignInState = CmuxAccountState(signedIn: false)
+        #expect(AccountsModel(services: services).pageState.cmux.note == nil)
+        services.isSignedInToCmux = true
+        #expect(AccountsModel(services: services).pageState.cmux.note == nil)
     }
 
     @Test func aSignInInProgressOffersTheBrowserAndCancel() {
@@ -46,7 +61,7 @@ import Testing
         services.cmuxSignInState = CmuxAccountState(signedIn: false, signingIn: true)
         let row = AccountsModel(services: services).pageState.cmux
         #expect(row.status == "Signing in…")
-        #expect(row.detail == "d…@e…")
+        #expect(row.detail == "dev@example.com")
         #expect(row.busy)
         #expect(ids(row) == ["cmux.continueInBrowser", "cmux.cancelSignIn"])
     }
@@ -81,6 +96,18 @@ import Testing
         #expect(CloudSignInWindow.defaultBrowser.opensDefaultBrowser(defaultBrowser: "com.apple.Safari"))
     }
 
+    /// Sign-in opens in a cmux browser tab when the app can open one, so a
+    /// passkey and the emailed code work without leaving cmux; Debug Settings
+    /// can still pick the popup or the default browser.
+    @Test func automaticSignsInInACmuxTabWhenTheAppCan() {
+        #expect(CloudSignInWindow.automatic.place(defaultBrowser: "com.microsoft.edgemac", inApp: true) == .inApp)
+        #expect(CloudSignInWindow.inApp.place(defaultBrowser: "com.apple.Safari", inApp: true) == .inApp)
+        #expect(CloudSignInWindow.automatic.place(defaultBrowser: "com.microsoft.edgemac", inApp: false) == .defaultBrowser)
+        #expect(CloudSignInWindow.automatic.place(defaultBrowser: "com.apple.Safari", inApp: false) == .popup)
+        #expect(CloudSignInWindow.popup.place(defaultBrowser: nil, inApp: true) == .popup)
+        #expect(CloudSignInWindow.defaultBrowser.place(defaultBrowser: nil, inApp: true) == .defaultBrowser)
+    }
+
     /// The Debug Settings choice maps onto Cloud's window by raw value.
     @Test func everySignInWindowChoiceNamesACloudWindow() {
         #expect(SignInWindowChoice.allCases.map(\.rawValue) == CloudSignInWindow.allCases.map(\.rawValue))
@@ -97,10 +124,17 @@ import Testing
         source.signInWaitsInBrowser = false
         source.isSignedIn = true
         source.accountEmail = "leo@example.com"
-        #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: "l…@e…"))
+        #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: "leo@example.com"))
         // Switch Account signs in again while signed in; the row shows both.
         source.isSigningIn = true
-        #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: "l…@e…", signingIn: true))
+        #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: "leo@example.com", signingIn: true))
+        // Whitespace email falls back to trimmed accountName; both blank yields nil.
+        source.isSigningIn = false
+        source.accountEmail = "   "
+        source.accountName = "  Leo  "
+        #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: "Leo"))
+        source.accountName = " "
+        #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: nil))
     }
 
     @Test func gesturesRunTheSourcesSignInAndTheAppsSignOut() async {

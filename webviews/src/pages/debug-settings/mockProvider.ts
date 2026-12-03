@@ -21,6 +21,8 @@ export interface MockTunable {
   help: string;
   control: TunableControl;
   default: TunableValue;
+  /** Read only at launch: the row says it needs a relaunch. */
+  launch?: boolean;
 }
 
 export interface MockSection {
@@ -160,20 +162,6 @@ export const SAMPLE_TUNABLES: MockTunable[] = [
     help: "When the main thread is blocked for 2 seconds, the watchdog writes its stack to ~/Library/Logs/<bundle id>/hangs.",
     control: { type: "bool", on: "On", off: "Off" },
     default: true,
-  },
-  {
-    key: "coderouter.surface",
-    section: "pages",
-    label: "CodeRouter page",
-    help: "Opens the CodeRouter app as the React page. New tabs use it.",
-    control: {
-      type: "choice",
-      options: [
-        { value: "native", title: "Native (Swift page)" },
-        { value: "web", title: "Web (React page)" },
-      ],
-    },
-    default: "native",
   },
 ];
 
@@ -341,6 +329,7 @@ export class MockDebugTunablesProvider implements PageClient {
       changed: !same(value, tunable.default),
       value_text: display(value, tunable.control),
       default_text: `Default: ${display(tunable.default, tunable.control)}`,
+      ...(tunable.launch ? { relaunch_text: "Needs a relaunch" } : {}),
     };
   }
 

@@ -1,0 +1,16 @@
+{
+  "cmuxSetup": 1,
+  "id": "manaflow-ai/rex-preferences",
+  "name": "Rex Preferences",
+  "version": "1.0.0",
+  "description": "Banners, Dock count and larger rows.",
+  "cmuxProfile": 1,
+  "settings": {
+    "notifications.desktop": "whenInactive",
+    "notifications.dockBadge": true,
+    "appearance.statusIndicator.showAgentWorkingOnTabs": true,
+    "notifications.attention.showOnTab": true,
+    "sidebar.textSize": "large",
+    "terminal.fontSize": 13
+  }
+}

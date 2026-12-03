@@ -8,10 +8,19 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 import { CloudStartView } from "./CloudStartView";
-import { currentCloudPlan, readCloudPlanFresh, refreshCloudMachines, setCloudPlanForTest } from "./cloudMachines";
 import {
+  currentCloudPlan,
+  readCloudPlanFresh,
+  refreshCloudMachines,
+  resetPlanRereadForTest,
+  setCloudPlanForTest,
+} from "./cloudMachines";
+import {
+  CLOUD_PLAN_IDS,
+  CLOUD_PLANS,
   cloudPlanFromReply,
   cloudPlanHoldsSend,
+  cloudPlanMachineWords,
   cloudPlansNamed,
   cloudSizeLocked,
   type CloudPlanView,
@@ -116,6 +125,57 @@ test("the plan of a list reply: only an explicit none holds a send; unknown, act
   expect(currentCloudPlan().state).toBe("unknown");
 });
 
+test("a signed-in reply with an unknown plan is read again until the app names the plan, backing off to one read a minute", async () => {
+  setCloudPlanForTest();
+  // The test fires each scheduled read itself: `waits` is what the page asked to wait, `fire` runs the pending one.
+  const waits: number[] = [];
+  let pending: (() => void) | undefined;
+  resetPlanRereadForTest((run, ms) => {
+    waits.push(ms);
+    pending = run;
+    return () => (pending = undefined);
+  });
+  const fire = async () => {
+    const run = pending;
+    pending = undefined;
+    run?.();
+    await refreshCloudMachines(() => Promise.reject(new Error("unused: joins the read in flight")));
+  };
+  // The app is still loading the account (a cold start, a plan read that failed): unknown twice, then Pro.
+  const replies: unknown[] = [
+    { signedIn: true, loaded: false, machines: [] },
+    { signedIn: true, loaded: true, machines: [], plan: { state: "unknown" } },
+    { signedIn: true, loaded: true, machines: [], plan: { state: "active", id: "pro", max_size: "lg" } },
+  ];
+  let asks = 0;
+  const call = () => Promise.resolve(replies[Math.min(asks++, replies.length - 1)]);
+  await refreshCloudMachines(call);
+  expect(currentCloudPlan().state).toBe("unknown");
+  await fire();
+  await fire();
+  expect(currentCloudPlan()).toEqual(PRO);
+  expect(asks).toBe(3);
+  expect(waits).toEqual([2_000, 4_000]);
+  // A known plan stops the reads.
+  expect(pending).toBeUndefined();
+  // Unknown for a long while: reads wait longer each time, then once a minute, and never stop while signed in.
+  waits.length = 0;
+  let stuck = 0;
+  const unknown = () => (stuck++, Promise.resolve({ signedIn: true, loaded: true, machines: [] }));
+  await refreshCloudMachines(unknown);
+  for (let i = 0; i < 8 && pending; i += 1) await fire();
+  expect(stuck).toBe(9);
+  expect(waits).toEqual([2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000, 60_000]);
+  expect(pending).toBeDefined();
+  // Signed out never reads again.
+  setCloudPlanForTest();
+  let out = 0;
+  await refreshCloudMachines(() => (out++, Promise.resolve({ signedIn: false })));
+  expect(pending).toBeUndefined();
+  expect(out).toBe(1);
+  resetPlanRereadForTest();
+});
+
 test("a fresh plan read asks the app past its kept read, and a plain read asked before it never overwrites it", async () => {
   const asked: unknown[] = [];
   const answer = (plan: unknown) => (_method: string, params?: Record<string, unknown>) => {
@@ -146,6 +206,7 @@ test("a send held for want of a plan and the platform's refusal both show the pr
   for (const start of [held, refused!]) {
     const html = renderToStaticMarkup(<CloudStartView start={start} onRunHere={() => undefined} />);
     expect(html).toContain('data-plans="true"');
+    expect(html).toContain('data-plan="next_plus"');
     expect(html).toContain('data-plan="next_pro"');
     expect(html).toContain('data-plan="next_max"');
     expect(html).not.toContain('data-plan="pro"');
@@ -175,6 +236,27 @@ test("the pricing card offers the plans a refusal names: cmux NEXT's own by defa
     details: { plans: ["next_pro", "next_max"] },
   });
   expect(next?.plans).toEqual(["next_pro", "next_max"]);
+  // A server from before cmux NEXT Plus names two plans: the card shows those two, cmux NEXT Pro leading.
+  const two = renderToStaticMarkup(<CloudStartView start={next!} onRunHere={() => undefined} />);
+  expect(two).not.toContain("next_plus");
+  expect(two).toMatch(/data-action="subscribe" data-plan="next_pro"[^>]*data-role="default"/);
+  // The platform's offer with cmux NEXT Plus, in its order.
+  expect(cloudPlansNamed({ plans: ["next_plus", "next_pro", "next_max"] })).toEqual([
+    "next_plus",
+    "next_pro",
+    "next_max",
+  ]);
+  expect(CLOUD_PLAN_IDS).toEqual(["next_plus", "next_pro", "next_max"]);
+  expect(CLOUD_PLANS.next_plus).toEqual({ name: "cmux NEXT Plus", price: "$20", cpu: 4, memory: 16 });
+  expect(cloudPlanMachineWords("next_plus")).toBe("4 vCPU and 16 GB memory");
+  expect(cloudPlanMachineWords("next_pro")).toBe("8 vCPU and 32 GB memory");
+  expect(cloudPlanMachineWords("pro")).toBe("8 vCPU and 16 GB memory");
+  // A size refusal on cmux NEXT Plus names cmux NEXT Pro.
+  expect(cloudSizeLocked({ needed: "lg", allowed: "md", upgrade_plan: "next_pro" })).toEqual({
+    needed: "lg",
+    allowed: "md",
+    upgradePlan: "next_pro",
+  });
   // Unknown or no plans: the card's own offer.
   expect(cloudPlansNamed({ plans: ["ultra", 1] })).toBeUndefined();
   expect(cloudPlansNamed({ plans: ["next_max", "next_max", "ultra"] })).toEqual(["next_max"]);

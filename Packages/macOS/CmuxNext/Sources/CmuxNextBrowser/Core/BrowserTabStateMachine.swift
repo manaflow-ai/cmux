@@ -4,6 +4,9 @@ public import Foundation
 /// callbacks (WKNavigationDelegate, KVO, CEF handlers) into these events.
 public nonisolated enum BrowserNavigationEvent: Hashable, Sendable {
     case started(BrowserNavigationID, url: URL?)
+    /// The address a page will load once its engine has a page for it (a Chromium tab no pane showed yet): the
+    /// address shows, and nothing loads or commits until the engine starts the load (`.started`).
+    case addressPending(URL)
     case redirected(BrowserNavigationID, url: URL?)
     case committed(BrowserNavigationID, url: URL?)
     case finished(BrowserNavigationID)
@@ -91,6 +94,11 @@ public nonisolated struct BrowserTabStateMachine: Sendable {
             if let url { state.url = url }
             startedURL = state.url
 
+        case .addressPending(let url):
+            // Not a navigation: no phase, progress or committed address moves (an unloaded tab is not loading).
+            guard !state.isLoading else { return }
+            state.url = url
+
         case .redirected(let id, let url):
             guard id == state.activeNavigation, let url else { return }
             state.url = url
@@ -109,6 +117,7 @@ public nonisolated struct BrowserTabStateMachine: Sendable {
             state.media = nil
             mediaFrames = BrowserMediaFrames()
             state.phase = .committed
+            state.commits &+= 1
             state.security = Self.security(for: state.url)
             committedURL = state.url
 
@@ -132,6 +141,7 @@ public nonisolated struct BrowserTabStateMachine: Sendable {
                 state.phase = .failed(error)
                 state.progress = 0
                 state.activeNavigation = nil
+                if error.engineShowsPage { state.commits &+= 1 } // the engine's own error page or interstitial replaces the document (an interstitial commits with no load start)
             }
 
         case .stopped:
