@@ -91,12 +91,17 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var stripRestToken = 0
     /// A tapped chip the page is sliding to.
     @State private var stripTapTarget: Int?
-    /// The strip rests on New Tab: its page (`NewTabStartPage`) is on screen, past the active
-    /// tab's, which stays live and active beside it.
+    /// The strip rests on the New Tab chip: the active tab stays on screen as it was, under the
+    /// chip's menu (Aziz, 2026-12-02: "I prefer it to preserve the current tab").
     @State private var parkedOnNewTab = false
-    /// `TabsKitDevSwitch`: live pages beside the one on screen, and New Tab as a page.
+    /// The New Tab chip's menu is open.
+    @State private var newTabMenuOpen = false
+    /// A kind was picked in the menu while this tab was on screen: the tab it makes slides in
+    /// from the right once it is active.
+    @State private var newTabPickedFrom: TabsKitTab.ID?
+    /// `TabsKitDevSwitch`: live pages beside the one on screen, and the New Tab chip's menu.
     @AppStorage(TabsKitDevSwitch.liveNeighborsKey) private var liveNeighborsSwitch = TabsKitDevSwitch.on
-    @AppStorage(TabsKitDevSwitch.newTabWarmKey) private var newTabWarmSwitch = TabsKitDevSwitch.on
+    @AppStorage(TabsKitDevSwitch.newTabMenuKey) private var newTabMenuSwitch = TabsKitDevSwitch.on
     /// Close All Tabs is waiting for the person's answer.
     @State private var confirmingCloseAll: CloseAllConfirmation?
     /// The page <-> grid transition (one interruptible progress value).
@@ -313,7 +318,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // with the other cards instead of appearing as the live page.
         .onChange(of: activeID) { old, new in
             if let new { StripProbe.note { log, now in log.newTabOpened(id: new, at: now) } }
-            // A tab became active (one New Tab's page opened, or any other): it takes the page's place.
+            // The tab a kind picked in the New Tab menu made: it slides in beside the one it was
+            // picked over. Any other tab becoming active just takes the strip off the chip.
+            if let from = newTabPickedFrom, old == from, let new { slideIntoNewTab(from: from, to: new) }
             if parkedOnNewTab { leaveNewTabPage() }
             if zoomState.phase == .overview { activeChangedOnGrid = true }
             guard zoomState.phase == .overview, let new, new != staticCardID else { return }
@@ -349,10 +356,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 // a card that reaches the bar covered (+) and the count
                 // (cmux-next re-audit 3 #11).
                 .mask { BarCutout(bar: overviewLayout.barRect, shown: overviewShown) }
-
-            if newTabIsPage {
-                warmNewTabPage
-            }
 
             // On the grid, and while a zoom heads there (the other cards'
             // badges fade in with their close buttons; the zooming card's
@@ -415,7 +418,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
                         onSwipeUpChanged: swipeUpChanged, onSwipeUpEnded: swipeUpEnded,
                         onSwipeCancelled: swipeCancelled,
                         strip: showsStrip ? ToolbarStrip(entries: stripEntries, activeID: stripShownID, liveID: activeID,
-                                                         newTabIsPage: newTabIsPage, restToken: stripRestToken,
+                                                         newTabIsPage: newTabIsPage,
+                                                         newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
+                                                         onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
+                                                         restToken: stripRestToken,
                                                          onMove: stripMoved, onRelease: stripReleased) : nil)
                 .opacity(1 - overviewShown)
                 // Usable on the page, and while a zoom heads back to the page
@@ -1131,12 +1137,18 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private var stripActiveIndex: Int { stripEntries.firstIndex { $0.id == activeID } ?? 0 }
 
-    /// The entry the strip rests on: New Tab while its page shows, else the active tab.
+    /// The entry the strip rests on: the New Tab chip while it is picked, else the active tab.
     private var stripShownID: String? { parkedOnNewTab ? PagedTabStrip.newTabID : activeID }
 
-    /// New Tab is a page after the last tab (`TabsKitDevSwitch.newTabWarmKey`).
+    /// A swipe past the last tab rolls onto the New Tab chip, which opens its menu
+    /// (`TabsKitDevSwitch.newTabMenuKey`).
     private var newTabIsPage: Bool {
-        showsStrip && TabsKitDevSwitch.isOn(newTabWarmSwitch) && !source.newTabOptions.isEmpty
+        showsStrip && TabsKitDevSwitch.isOn(newTabMenuSwitch) && !source.newTabOptions.isEmpty
+    }
+
+    /// The last tab's index in the strip (the entry before the New Tab chip).
+    private var stripLastTabIndex: Int {
+        stripEntries.lastIndex { !$0.isNewTab } ?? 0
     }
 
     /// The tabs beside the active one are live pages (`TabsKitDevSwitch.liveNeighborsKey`): only
@@ -1169,43 +1181,66 @@ struct TabsScreen<Source: TabsDataSource>: View {
         return CGFloat(index - stripActiveIndex) * size.width
     }
 
-    /// New Tab's page, one page to the right of the last tab, laid out whenever the strip shows
-    /// on the page (warm: Aziz, 2026-12-01, "always warm so that the user experiences no
-    /// delay"): a swipe or a tap on the chip shows the whole page in its first frame. It takes
-    /// touches only while the strip rests on it.
-    @ViewBuilder private var warmNewTabPage: some View {
-        let entries = stripEntries
-        if zoomState.phase == .page, let newIndex = entries.firstIndex(where: { $0.isNewTab }) {
-            let x = CGFloat(newIndex - stripActiveIndex) * size.width + (chrome.swiping ? chrome.swipeOffset : 0)
-            NewTabStartPage(options: source.newTabOptions, topInset: toolbarLayout.capsule.maxY,
-                            bottomInset: safeBottom, onPick: pickFromNewTabPage)
-                .frame(width: size.width, height: size.height)
-                .modifier(StripProbeMount(id: StripLandingLog.newTabKey))
-                .offset(x: x)
-                .allowsHitTesting(parkedOnNewTab && !chrome.menuOpen)
-                .accessibilityHidden(!parkedOnNewTab)
+    /// A kind picked in the New Tab chip's menu: the menu closes and the source makes the tab. The
+    /// tab on screen stays as it is until the new one is active, which then slides in
+    /// (`slideIntoNewTab`). A kind that asks first (a sheet) or a refusal leaves the tab on screen;
+    /// the strip goes back to it if nothing opens.
+    private func pickFromNewTabMenu(_ option: TabsKitNewTabOption) {
+        newTabMenuOpen = false
+        let from = activeID
+        newTabPickedFrom = from
+        Task {
+            _ = await source.createTab(option)
+            try? await Task.sleep(for: .seconds(12))
+            if newTabPickedFrom == from, activeID == from, parkedOnNewTab { leaveNewTabPage() }
         }
     }
 
-    /// A kind picked on New Tab's page: the source opens it, and once it is active it takes the
-    /// page's place (`onChange(of: activeID)`). A kind that asks first (a sheet) or a refusal
-    /// leaves the page as it is.
-    private func pickFromNewTabPage(_ option: TabsKitNewTabOption) {
-        Task { _ = await source.createTab(option) }
+    /// The menu went away with no pick: the strip rolls back to the tab on screen, untouched.
+    private func dismissNewTabMenu() {
+        guard newTabMenuOpen else { return }
+        newTabMenuOpen = false
+        leaveNewTabPage()
     }
 
-    /// Back from New Tab's page to the live page in the middle, with no motion (another tab
-    /// became active, or the grid is opening).
+    /// The tab a picked kind made is active: the row of live pages starts where it was (the
+    /// tab it was picked over in the middle) and runs the swipe spring to the new tab.
+    private func slideIntoNewTab(from: TabsKitTab.ID, to: TabsKitTab.ID) {
+        newTabPickedFrom = nil
+        let entries = stripEntries
+        guard livePagesOn, let fromIndex = entries.firstIndex(where: { $0.id == from }),
+              let toIndex = entries.firstIndex(where: { $0.id == to }), fromIndex != toIndex else { return }
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            chrome.swiping = true
+            chrome.swipeOffset = CGFloat(toIndex - fromIndex) * size.width
+        }
+        withAnimation(theme.motion.resolve(theme.motion.swipe)) {
+            chrome.swipeOffset = 0
+        } completion: {
+            guard stripTapTarget == nil else { return }
+            endStripSwipe()
+        }
+    }
+
+    /// Off the New Tab chip: its menu closes and the strip rolls back to the active tab (another
+    /// tab became active, the grid is opening, or the menu was dismissed).
     private func leaveNewTabPage() {
         parkedOnNewTab = false
-        endStripSwipe()
+        newTabMenuOpen = false
+        StripProbe.shared?.keptID = nil
     }
 
     /// The strip moved under the finger: the page follows it 1:1, a page width per chip.
     private func stripMoved(_ position: CGFloat) {
         guard stripTapTarget == nil else { return }
         if !chrome.swiping { StripProbe.note { log, _ in log.swipeBegan() } }
-        chrome.swipeOffset = (CGFloat(stripActiveIndex) - position) * size.width
+        if parkedOnNewTab, !newTabMenuOpen { leaveNewTabPage() }
+        // The page never follows the strip past the last tab: rolling onto the New Tab chip
+        // leaves the tab on screen where it is.
+        let page = newTabIsPage ? min(position, CGFloat(stripLastTabIndex)) : position
+        chrome.swipeOffset = (CGFloat(stripActiveIndex) - page) * size.width
         if !chrome.swiping { chrome.swiping = true }
     }
 
@@ -1217,10 +1252,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
         guard entries.indices.contains(index) else { return }
         let active = stripActiveIndex
         StripProbe.note { log, now in log.released(at: now) }
+        let toChip = newTabIsPage && entries[index].isNewTab
         stripTapTarget = index
         chrome.swiping = true
         withAnimation(theme.motion.resolve(theme.motion.swipe)) {
-            chrome.swipeOffset = (CGFloat(active) - CGFloat(index)) * size.width
+            // To the New Tab chip the page stays on the tab it shows (springs back to it).
+            chrome.swipeOffset = toChip ? 0 : (CGFloat(active) - CGFloat(index)) * size.width
         } completion: {
             guard stripTapTarget == index else { return }
             stripTapTarget = nil
@@ -1238,10 +1275,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     chrome.swiping = false
                 }
             case .newTab where newTabIsPage:
-                // Its page is already drawn (`warmNewTabPage`): landing on it makes nothing; the
-                // page offers the kinds, and the active tab stays live beside it.
+                // The chip opens its menu over the tab on screen, which stays as it was; nothing
+                // is built for the landing (the menu's rows are the source's options).
+                StripProbe.shared?.keptID = activeID
+                endStripSwipe()
                 parkedOnNewTab = true
-                StripProbe.note { log, now in log.landedOnNewTab(at: now) }
+                newTabMenuOpen = true
             case .newTab:
                 StripProbe.note { log, now in log.landedOnNewTab(at: now) }
                 guard let option = source.newTabOptions.first else { return endStripSwipe() }
@@ -1270,7 +1309,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let active = stripActiveIndex
         let position = CGFloat(active) - chrome.swipeOffset / max(1, size.width)
         let pages = Set([Int(position.rounded(.down)), Int(position.rounded(.up))] + (stripTapTarget.map { [$0] } ?? []))
-            // Live pages (`livePageTabs`) and New Tab's own page draw themselves.
+            // Live pages (`livePageTabs`) draw themselves; with the menu the page never heads to New Tab.
             .filter { entries.indices.contains($0) && $0 != stripActiveIndex
                 && !(livePagesOn && !entries[$0].isNewTab) && !(newTabIsPage && entries[$0].isNewTab) }
             .sorted()

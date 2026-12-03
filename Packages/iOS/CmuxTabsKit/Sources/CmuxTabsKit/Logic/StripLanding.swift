@@ -24,15 +24,15 @@ enum StripLivePages {
 /// could be used. A tab whose live page is built only at the landing replaces the picture it
 /// slid in as, and that swap is the shift.
 struct StripLandingLog: Sendable {
-    /// The live-page key of the New Tab page.
-    static let newTabKey = "tabs.newTabPage"
+    /// The id a landing on the New Tab chip's menu is logged under.
+    static let newTabKey = "tabs.newTabMenu"
 
     struct Landing: Codable, Equatable, Sendable {
         var id: String
         var liveBeforeSwipe: Bool
         var newTab: Bool
-        /// From the release to the page being usable (the landed tab's page, or New Tab's page;
-        /// before New Tab had a page of its own, the tab it made).
+        /// From the release to the page being usable (the landed tab's page, or the New Tab
+        /// chip's menu; with no menu, the tab the chip made).
         var usableMs: Double?
     }
 
@@ -63,16 +63,20 @@ struct StripLandingLog: Sendable {
         end()
     }
 
-    /// The strip came to rest on New Tab. With a page of its own (`newTabKey` live) it is usable
-    /// now; without one, once the tab it made opens (`newTabOpened`).
+    /// The strip came to rest on New Tab with no menu (`TabsKitDevSwitch.newTabMenuKey` off): it
+    /// waits for the tab the chip made (`newTabOpened`).
     mutating func landedOnNewTab(at time: Double) {
-        let before = liveAtSwipeStart?.contains(Self.newTabKey) ?? false
-        if live.contains(Self.newTabKey) {
-            landings.append(Landing(id: Self.newTabKey, liveBeforeSwipe: before, newTab: true,
-                                    usableMs: releasedAt.map { (time - $0) * 1000 }))
-        } else {
-            waitingNewTab = (releasedAt, before)
-        }
+        waitingNewTab = (releasedAt, false)
+        end()
+    }
+
+    /// The strip came to rest on the New Tab chip and its menu showed. `kept` is the tab on screen:
+    /// it stays put under the menu, so the landing counts as live when that tab's page was live
+    /// when the swipe began (nothing on screen was built for the landing).
+    mutating func newTabMenuShown(keeping kept: String?, at time: Double) {
+        let before = kept.map { liveAtSwipeStart?.contains($0) ?? live.contains($0) } ?? false
+        landings.append(Landing(id: Self.newTabKey, liveBeforeSwipe: before, newTab: true,
+                                usableMs: releasedAt.map { (time - $0) * 1000 }))
         end()
     }
 

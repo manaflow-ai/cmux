@@ -11,6 +11,8 @@ final class StripProbe {
     static let shared: StripProbe? = ProcessInfo.processInfo.arguments.contains("-cmux-strip-probe") ? StripProbe() : nil
 
     private(set) var text = "{}"
+    /// The tab on screen while the New Tab chip's menu shows (the strip sets it as it lands there).
+    @ObservationIgnored var keptID: String?
     @ObservationIgnored private var log = StripLandingLog()
 
     private static var now: Double { CACurrentMediaTime() }
@@ -28,7 +30,7 @@ extension StripProbe {
     }
 }
 
-/// Marks a live page (a tab's content, or New Tab's page) for the probe while it is mounted.
+/// Marks a tab's live page for the probe while it is mounted.
 struct StripProbeMount: ViewModifier {
     let id: String
 
