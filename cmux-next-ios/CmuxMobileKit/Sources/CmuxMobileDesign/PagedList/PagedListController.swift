@@ -1691,7 +1691,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // A run of outside pushes against the slide is still open: the interval stays open with it, so
         // the run is measured whole, explained by the scroll if it completes (the reader's) or as a
         // shift if it breaks. Bounded: a run lasts at most two push gaps.
-        if pushRunOpen { return }
+        // What is owed for rows that sized ends at this pass all the same, as in a list with no measure:
+        // it decides what the next move is, which a measure must not change.
+        if pushRunOpen {
+            ledger.closeCorrections()
+            return
+        }
         let width = collectionView.bounds.width
         querying += 1
         // After an update the measure follows the row the next update's restore keeps first, until a

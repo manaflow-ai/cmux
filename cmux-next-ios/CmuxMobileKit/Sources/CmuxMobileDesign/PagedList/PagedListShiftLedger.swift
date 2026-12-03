@@ -87,6 +87,13 @@ struct PagedListShiftLedger {
         return offset - unlaid
     }
 
+    /// The corrections owed end here as they do at every pass (they decide what a move is: `pays`),
+    /// while the measure's account (`explained`, `held`) stays open for a sample that waits.
+    mutating func closeCorrections() {
+        pending = 0
+        owed.removeAll(keepingCapacity: true)
+    }
+
     /// The interval ended (a layout pass, or an update, as the list leaves it): the next one starts
     /// empty. The list ends it at the same points whether or not a probe samples it.
     mutating func reset() {

@@ -144,4 +144,18 @@ struct PagedListShiftLedgerTests {
         #expect(ledger.explained == 0)
         #expect(shift(ledger, moved: -20) == -20)
     }
+
+    /// A sample that waits for a push run still ends what is owed for rows that sized, as a list with
+    /// no measure does at that pass; the measure's account stays open.
+    @Test func closingCorrectionsKeepsTheMeasuresAccount() {
+        var ledger = PagedListShiftLedger()
+        ledger.hold(10)
+        ledger.explain(4)
+        ledger.sized(item: 3, by: 20, aboveReader: true)
+        ledger.closeCorrections()
+        #expect(ledger.pending == 0)
+        #expect(!ledger.pays(20))
+        ledger.explainHeld()
+        #expect(ledger.explained == 14)
+    }
 }

@@ -142,8 +142,10 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
     /// An outside push away from the newest row frame after frame while the slide runs (a rig's display
     /// link, an app's auto-scroll starting a pass at the top) stops the slide, which would otherwise fold
     /// each push in and hold the list near the top for as long as they continue (review r4 of #73462).
-    @Test(.disabled("Reduce Motion: the newest rows jump, no slide runs", noSlide), arguments: [false, true])
-    func pushesAwayDuringTheNewestSlideStopItAndAreTheReaders(varied: Bool) throws {
+    /// `measured`: with the frame-shift measure (it reports none of the run); without, as in the app.
+    @Test(.disabled("Reduce Motion: the newest rows jump, no slide runs", noSlide),
+          arguments: zip([false, true, true], [true, true, false]))
+    func pushesAwayDuringTheNewestSlideStopItAndAreTheReaders(varied: Bool, measured: Bool) throws {
         // Varied: rows not their estimated height, so passes correct the offset between pushes.
         let host = Host(varied: varied)
         host.controller.animatesNewest = true
@@ -155,7 +157,7 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
         let probe = PagedListProbe()
         var worst: CGFloat = 0
         probe.frameShift = { shift in if abs(shift) > abs(worst) { worst = shift } }
-        host.controller.probe = probe
+        if measured { host.controller.probe = probe }
         for _ in 0 ..< 20 {
             host.list.contentOffset.y += 10
             RunLoop.main.run(until: Date().addingTimeInterval(0.016))
@@ -169,9 +171,7 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
             #expect(abs(host.list.contentOffset.y - pushed) <= 0.5,
                     "the list moved \(host.list.contentOffset.y - pushed) pt from where the pushes left it")
         }
-        if !varied {
-            #expect(abs(worst) <= 0.5, "the measure reported a \(worst) pt shift for the reader's pushes")
-        }
+        #expect(abs(worst) <= 0.5, "the measure reported a \(worst) pt shift for the reader's pushes")
         #expect(pushed > host.topEdge + 100, "the slide held the list near the top: \(pushed - host.topEdge) pt down")
     }
 
