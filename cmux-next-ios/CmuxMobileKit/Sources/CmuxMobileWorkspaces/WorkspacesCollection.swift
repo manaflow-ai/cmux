@@ -155,6 +155,51 @@ struct WorkspacesCollection: UIViewRepresentable {
 /// The list's collection view: its screen's content scroll view, so the
 /// navigation bar's scroll edge, the search drawer and the tab bar's
 /// minimize on scroll follow it.
+/// The list's layout: rows inserted or deleted by an animated apply (a group that unfolds or
+/// folds, a workspace that comes or goes) fade beneath the rows that slide past them, never over
+/// them. UIKit draws a fading row at the same level as the moving ones, so a folding group's rows
+/// showed through the rows sliding up over them (2026-12-02).
+final class WorkspacesListLayout: UICollectionViewCompositionalLayout {
+    private var inserted: Set<IndexPath> = []
+    private var deleted: Set<IndexPath> = []
+
+    override func prepare(forCollectionViewUpdates updateItems: [UICollectionViewUpdateItem]) {
+        super.prepare(forCollectionViewUpdates: updateItems)
+        inserted = []
+        deleted = []
+        for update in updateItems {
+            switch update.updateAction {
+            case .insert:
+                if let path = update.indexPathAfterUpdate, path.item != NSNotFound { inserted.insert(path) }
+            case .delete:
+                if let path = update.indexPathBeforeUpdate, path.item != NSNotFound { deleted.insert(path) }
+            default:
+                break
+            }
+        }
+    }
+
+    override func finalizeCollectionViewUpdates() {
+        super.finalizeCollectionViewUpdates()
+        inserted = []
+        deleted = []
+    }
+
+    override func initialLayoutAttributesForAppearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        let attributes = super.initialLayoutAttributesForAppearingItem(at: itemIndexPath)
+        guard inserted.contains(itemIndexPath), let below = attributes?.copy() as? UICollectionViewLayoutAttributes else { return attributes }
+        below.zIndex = -1
+        return below
+    }
+
+    override func finalLayoutAttributesForDisappearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        let attributes = super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath)
+        guard deleted.contains(itemIndexPath), let below = attributes?.copy() as? UICollectionViewLayoutAttributes else { return attributes }
+        below.zIndex = -1
+        return below
+    }
+}
+
 final class WorkspacesCollectionView: UICollectionView {
     /// VoiceOver's three-finger scroll down at the top refreshes, as it does with `UIRefreshControl`.
     var accessibilityRefresh: (() -> Bool)?
@@ -390,7 +435,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             self?.swipeActions(at: indexPath)
         }
         let listConfig = config
-        let layout = UICollectionViewCompositionalLayout { index, environment in
+        let layout = WorkspacesListLayout { index, environment in
             let section = NSCollectionLayoutSection.list(using: listConfig, layoutEnvironment: environment)
             // The gap SwiftUI's plain List drew between sections (`listSectionSpacing(4)`).
             section.contentInsets = NSDirectionalEdgeInsets(top: index == 0 ? 0 : Self.sectionSpacing, leading: 0, bottom: 0, trailing: 0)
@@ -444,8 +489,11 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 .margins(.all, Self.margins(item))
                 .minSize(width: nil, height: 0)
         }
+        // Every cell is opaque in the page's color, headers and titles too: a group that folds
+        // slides the rows under it up over its fading rows (`WorkspacesListLayout` keeps those
+        // beneath), and a clear header showed their text through it (2026-12-02).
         var background = UIBackgroundConfiguration.clear()
-        if item.isRow { background.backgroundColor = theme.colors.bg.uiColor }
+        background.backgroundColor = theme.colors.bg.uiColor
         cell.backgroundConfiguration = background
         // Rows draw the separator under them from the text column; titles, group
         // headers, Mac lines and placeholders draw none (as the SwiftUI list did).

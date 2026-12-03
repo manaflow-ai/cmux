@@ -1554,8 +1554,13 @@ struct GroupHeaderLabel: View {
                 Text(String(count))
                     .font(theme.type.meta)
                     .foregroundStyle(theme.colors.label2)
+                    .transition(.opacity)
             }
         }
+        // The chevron turns and the count fades with the fold, as the rows slide: the cell is
+        // reconfigured in place with no transaction, so without this the chevron jumped a
+        // quarter turn in one frame (2026-12-02).
+        .cmuxMobileAnimation(theme.motion.smooth, value: group.isCollapsed)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(group.displayName)
