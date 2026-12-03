@@ -487,19 +487,18 @@ final class WorkspacesListFeed {
     /// Brings row `id` into the model's window, reading the pages down to it first (Reveal in
     /// List, a row the reader is far from). False when the list has no such row.
     @discardableResult
-    func bringIntoWindow(_ id: String) -> Bool {
+    func bringIntoWindow(_ id: String) async -> Bool {
         guard let read = source.readThrough(id) else { return false }
         // The rows down to it are read as one change after the run's last row (a page the list did
-        // not ask for); then the row becomes the one read, and the rebuild that change runs centers
-        // the window on it, its value read back from disk if the window had left it. The library has
-        // no focus call (lib request I7-1); this is the same move with what it exposes.
-        var changes: [PagedListChange<WorkspacesListEntry>] = []
+        // not ask for); once the model applied it (next main-queue turn), the window goes to the row
+        // and the model holds it there while the list scrolls to it (``PagedListModel/focus(on:)``).
         if !read.rows.isEmpty {
-            changes.append(read.after.map { .insert(read.rows, after: $0) } ?? .newest(read.rows))
+            send([read.after.map { .insert(read.rows, after: $0) } ?? .newest(read.rows)])
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { done.resume() }
+            }
         }
-        model.reading(id)
-        changes.append(.update([]))
-        send(changes)
+        model.focus(on: id)
         return true
     }
 

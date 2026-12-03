@@ -756,8 +756,10 @@ public struct WorkspacesList: View {
         // search drawer, pull to refresh and the reader's place live through an empty search.
         .pagedHeader { Color.clear.frame(height: 0) }
         // Room under the last row for the New Task button that floats over the list's bottom, so the
-        // last rows scroll clear of it (the old list's bottom inset).
-        .pagedFooter { Color.clear.frame(height: bottomRoom).accessibilityHidden(true) }
+        // last rows scroll clear of it and the list's visible bottom ends above it (the old inset).
+        .pagedBottomInset(bottomRoom)
+        // A press that became a scroll was not a tap: its warm ahead lets go (#73099).
+        .pagedOnDragBegan { host.listScrollBegan() }
         .pagedSectionSpacing(Self.sectionSpacing)
         // Close and Rename, trailing only (a rightward swipe from the leading edge is the team
         // sidebar's); a full swipe does nothing, as before.
@@ -769,10 +771,8 @@ public struct WorkspacesList: View {
         .pagedControl(listControl)
         .pagedRefreshIfLive(refresh)
         .pagedIdentifier("workspaces.list")
-        // The screen's content scroll view (search drawer, nav bar edge, tab bar minimize), the old
-        // list's keyboard dismissal, and a drag's start: a press that became a scroll was not a tap,
-        // so its warm ahead lets go (#73099).
-        .background { WorkspacesListHook(identifier: "workspaces.list", ref: listView) { host.listScrollBegan() } }
+        // The old list's keyboard dismissal, and the list's scroll view for the screen.
+        .background { WorkspacesListHook(identifier: "workspaces.list", ref: listView) }
         .onChange(of: searching) { _, now in
             if now {
                 feeds.startSearch(reading: feeds.main.readingRow(listControl, list: listView.list))
@@ -919,18 +919,16 @@ public struct WorkspacesList: View {
             // The list applies a filter or fold change on the next turn; the row exists then. A row
             // far from the reader is read into the list's window first.
             await Task.yield()
-            feeds.main.bringIntoWindow(id)
+            await feeds.main.bringIntoWindow(id)
             // Reduce Motion: the list jumps there. The fill is a fade, not motion: kept either way. A
             // try that finds the row gone from the window again (the list's reader moved it back)
             // brings it in again before the next try.
             scrollWhenHeld(id, at: .center, animated: !UIAccessibility.isReduceMotionEnabled,
-                           beforeRetry: { feeds.main.bringIntoWindow(id) }) { result in
+                           beforeRetry: { _ = feeds.main.model.focus(on: id) }) { result in
                 guard result == .arrived else { return }
                 revealFlash = ws.id
                 // VoiceOver moves to the revealed row, as the old list's reveal did.
-                if let list = listView.list, let cell = Self.cell(showing: ws.id, in: list) {
-                    UIAccessibility.post(notification: .layoutChanged, argument: cell)
-                }
+                _ = listControl.accessibilityFocus(id)
                 Task { @MainActor in
                     // The fill holds, then fades (the row's own fade): about the old list's 0.4 s
                     // hold and 1.2 s fade.
@@ -939,18 +937,6 @@ public struct WorkspacesList: View {
                 }
             }
         }
-    }
-
-    /// The cell drawing workspace `id`'s row (its frame probe is inside it).
-    static func cell(showing id: String, in list: UIScrollView) -> UIView? {
-        func probe(in view: UIView) -> UIView? {
-            if let probe = view as? FrameProbe.Probe, probe.id == id { return probe }
-            for sub in view.subviews { if let hit = probe(in: sub) { return hit } }
-            return nil
-        }
-        var view = probe(in: list)
-        while let current = view, !(current is UICollectionViewCell) { view = current.superview }
-        return view
     }
 
     /// Scrolls the list to row `id` once the list holds it: a row just read into the model's window
@@ -1090,17 +1076,13 @@ public struct WorkspacesList: View {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) {
                     if opening { unfolded.insert(fold.mac.id) } else { unfolded.remove(fold.mac.id) }
                 }
-                // Rows opening below the visible area (above the floating New Task button's room): bring
-                // the first into view. With the button showing, `.visible` would put the row's bottom
-                // at the list's bottom edge, under the button (the room is a footer, not an inset, on
-                // PagedList): the row goes to the middle then.
-                let visibleBottom = listControl.visibleBottom - bottomRoom
+                // Rows opening below the visible area (it ends above the New Task button's room): bring
+                // the first into view.
                 if opening, let first = fold.workspaces.first,
-                   (rowFrames.frame(of: "fold.\(fold.mac.id)")?.maxY ?? 0) + WorkspaceRow.minHeight > visibleBottom {
-                    let position: PagedListScrollPosition = bottomRoom > 0 ? .center : .visible
+                   (rowFrames.frame(of: "fold.\(fold.mac.id)")?.maxY ?? 0) + WorkspaceRow.minHeight > listControl.visibleBottom {
                     Task { @MainActor in
                         await Task.yield()
-                        scrollWhenHeld(WorkspacesListModel.rowID(first.id), at: position, animated: true)
+                        scrollWhenHeld(WorkspacesListModel.rowID(first.id), at: .visible, animated: true)
                     }
                 }
             case .notConnected, .failed:

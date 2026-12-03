@@ -248,12 +248,12 @@ import UIKit
         feed.publish(Self.model(5000), stamp: 1)
         feed.model.reading(WorkspacesListModel.rowID("w0"))
         let target = WorkspacesListModel.rowID("w3000")
-        #expect(feed.bringIntoWindow(target))
+        #expect(await feed.bringIntoWindow(target))
         await settle()
         #expect(feed.source.holds(target))
         #expect(ids(feed).contains(target))
         #expect(feed.model.valuesInMemory <= 200 + 40)
-        #expect(!feed.bringIntoWindow("no-such-row"))
+        #expect(!(await feed.bringIntoWindow("no-such-row")))
     }
 
     // MARK: O(changed) and bursts
@@ -348,7 +348,7 @@ import UIKit
         model.items[WorkspacesListModel.rowID("w3")] = Self.row(3, title: "renamed while away")
         feed.publish(model, stamp: 2)
         await settle()
-        #expect(feed.bringIntoWindow(WorkspacesListModel.rowID("w3")))
+        #expect(await feed.bringIntoWindow(WorkspacesListModel.rowID("w3")))
         await settle()
         let back = feed.model.items.first { $0.id == WorkspacesListModel.rowID("w3") }
         if case .row(let row)? = back?.kind {

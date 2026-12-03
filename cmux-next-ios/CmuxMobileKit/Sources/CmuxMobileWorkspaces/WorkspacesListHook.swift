@@ -3,14 +3,9 @@ import SwiftUI
 import UIKit
 
 /// What the Workspaces list's own collection view did for its screen before it moved onto
-/// ``PagedList``, done from beside the list (no PagedList change; lib request I7-3 would move the
-/// first into the library):
-/// - names the list its screen's content scroll view for the top and bottom edges
-///   (`UIViewController.setContentScrollView(_:for:)`), so the navigation bar's scroll edge, the
-///   pull-down search drawer and the tab bar's minimize on scroll follow it;
-/// - a drag dismisses the keyboard at once (`.onDrag`, the old list's), not interactively;
-/// - tells the screen when a finger begins to drag the list (`dragBegan`: a pressed row's attach
-///   ahead lets go, #73099), from the list's own pan gesture, so no probe runs in the app.
+/// ``PagedList`` and the library does not: a drag dismisses the keyboard at once (`.onDrag`, the old
+/// list's), not interactively. It also hands the screen the list's scroll view (``Ref``). The library
+/// names the list the screen's content scroll view and reports a drag's start (`pagedOnDragBegan`).
 ///
 /// Put it in the list's background. It finds the list by its accessibility identifier (the
 /// ``PagedList``'s `pagedIdentifier`) under the nearest view controller, and hooks it again when the
@@ -25,8 +20,6 @@ struct WorkspacesListHook: UIViewRepresentable {
 
     let identifier: String
     var ref: Ref?
-    var dragBegan: () -> Void = {}
-
     func makeUIView(context: Context) -> HookView {
         let view = HookView()
         view.isUserInteractionEnabled = false
@@ -36,14 +29,12 @@ struct WorkspacesListHook: UIViewRepresentable {
 
     func updateUIView(_ view: HookView, context: Context) {
         view.identifier = identifier
-        view.dragBegan = dragBegan
         view.ref = ref
         view.hook()
     }
 
     final class HookView: UIView {
         var identifier = ""
-        var dragBegan: () -> Void = {}
         weak var ref: Ref?
         private(set) weak var hooked: UIScrollView?
 
@@ -65,23 +56,9 @@ struct WorkspacesListHook: UIViewRepresentable {
             }
             let root = Self.controller(of: self)?.view ?? window
             guard let list = Self.find(identifier, in: root) ?? Self.find(identifier, in: window) else { return }
-            if let controller = Self.controller(of: list) {
-                controller.setContentScrollView(list, for: .top)
-                controller.setContentScrollView(list, for: .bottom)
-            }
             list.keyboardDismissMode = .onDrag
-            list.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
             hooked = list
             ref?.list = list
-        }
-
-        @objc private func panned(_ pan: UIPanGestureRecognizer) {
-            panChanged(pan.state)
-        }
-
-        /// The list's pan gesture moved to `state`: a drag began at `.began`.
-        func panChanged(_ state: UIGestureRecognizer.State) {
-            if state == .began { dragBegan() }
         }
 
         static func controller(of view: UIView) -> UIViewController? {

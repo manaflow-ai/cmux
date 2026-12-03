@@ -46,7 +46,8 @@ import UIKit
     }
 
     /// The Workspaces list on PagedList, hosted as the shell hosts it: a finger that begins to drag
-    /// the list (its pan gesture begins) lets the pressed row's warm ahead go.
+    /// the list (UIKit's `scrollViewWillBeginDragging`, `pagedOnDragBegan`) lets the pressed row's
+    /// warm ahead go.
     @Test func theListTellsItsOwnerWhenAFingerStartsScrolling() throws {
         let (store, _) = Self.store()
         let terminal = RecordingTerminal()
@@ -61,14 +62,9 @@ import UIKit
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         let list = try #require(Self.find(in: window) { ($0 as? UICollectionView)?.accessibilityIdentifier == "workspaces.list" } as? UICollectionView,
                                 "no Workspaces list in the page")
-        // The page's hook holds this list and hears its pan gesture.
-        let hook = try #require(Self.find(in: window) { $0 is WorkspacesListHook.HookView } as? WorkspacesListHook.HookView,
-                                "no list hook in the page")
-        #expect(hook.hooked === list)
-        hook.panChanged(.possible)
-        hook.panChanged(.changed)
         #expect(terminal.letGo == 0)
-        hook.panChanged(.began)
+        let delegate = try #require(list.delegate, "the list has no delegate")
+        delegate.scrollViewWillBeginDragging?(list)
         #expect(terminal.letGo == 1)
     }
 

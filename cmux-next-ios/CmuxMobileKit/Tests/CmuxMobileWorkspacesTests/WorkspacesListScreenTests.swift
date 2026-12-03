@@ -90,6 +90,7 @@ import UIKit
         let (window, list) = try host(count: 30)
         defer { window.isHidden = true }
         let controller = try #require(WorkspacesListHook.HookView.controller(of: list))
+        // PagedList names it (its collection view's own `nameAsContentScrollView`).
         #expect(controller.contentScrollView(for: .top) === list)
         #expect(controller.contentScrollView(for: .bottom) === list)
         // The old list's keyboard dismissal.
@@ -105,11 +106,11 @@ import UIKit
         let maxY = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
         list.setContentOffset(CGPoint(x: 0, y: max(maxY, -list.adjustedContentInset.top)), animated: false)
         settle(0.3)
-        // The list's last cell is the room (its footer), so the last workspace row ends above it.
+        // The room is the list's bottom inset (`pagedBottomInset`): the last workspace row ends above it.
+        #expect(list.adjustedContentInset.bottom >= room)
         let last = try #require(list.visibleCells.max { $0.frame.maxY < $1.frame.maxY }, "no cells drawn")
-        #expect(abs(last.frame.height - room) < 1, "the last cell is \(last.frame.height) pt, not the \(room) pt room")
-        let visibleBottom = list.contentOffset.y + list.bounds.height - list.adjustedContentInset.bottom
-        #expect(last.frame.maxY <= visibleBottom + 1)
+        let roomTop = list.contentOffset.y + list.bounds.height - room
+        #expect(last.frame.maxY <= roomTop + 1, "the last row ends at \(last.frame.maxY), under the room at \(roomTop)")
     }
 }
 #endif
