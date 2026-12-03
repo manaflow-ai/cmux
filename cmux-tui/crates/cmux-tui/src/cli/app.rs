@@ -353,6 +353,11 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("keybinding", _) => keybinding::parse(rest)?,
         ("app", Some("call")) => call::parse(rest)?,
         ("app", Some("try")) => AppCommand::Try(try_cmd::parse(rest.get(1..).unwrap_or_default())?),
+        // `app versions NAME` is a published app's versions (`cmux_apps`); with no NAME
+        // (`app versions [--limit N]`) it is the nightly builds. Both spellings are in `app --help`.
+        ("app", Some("versions")) if rest.get(1).is_some_and(|word| !word.starts_with('-')) => {
+            AppCommand::Published(published::parse(rest).map_err(UsageError::new)?)
+        }
         ("app", Some(verb @ ("versions" | "use"))) => {
             AppCommand::Nightly(nightly::parse_app(verb, rest.get(1..).unwrap_or_default())?)
         }
@@ -1030,9 +1035,12 @@ pub(super) struct ConnectFailure {
 /// [`connect_command`] that says whether its failure may pass by waiting.
 pub(super) fn connect_command_or_wait(global: &GlobalArgs) -> Result<UnixStream, ConnectFailure> {
     let stream = connect_command_or_wait_unchecked(global)?;
-    // Warns, once, when the app on the other end is older than this installed CLI.
-    if let Ok(socket) = command_socket(global) {
-        super::stale_app::warn_if_stale(global, &socket.path);
+    // Warns, once, when the app on the other end is older than this installed CLI: the app the
+    // stream reached (a `--socket` daemon's app, not the daemon).
+    if let Some(path) =
+        stream.peer_addr().ok().and_then(|at| at.as_pathname().map(Path::to_path_buf))
+    {
+        super::stale_app::warn_if_stale(global, &path);
     }
     Ok(stream)
 }
@@ -1078,6 +1086,15 @@ fn connect_command_or_wait_unchecked(global: &GlobalArgs) -> Result<UnixStream, 
             Err(_) => false,
         };
         if !is_app {
+            // `--socket` names a session daemon: its app ([`socket_path`]) answers the app half,
+            // so one `--socket` serves a command that reads the daemon and then the app (`ext shot
+            // --no-reload`'s picture). Only a daemon no app owns is the wrong kind.
+            if let Ok(owner) = socket_path(global) {
+                return connect_for_uid(&owner, uid).map_err(|error| ConnectFailure {
+                    may_pass: socket_gone(&error),
+                    error: typed("app.unreachable", connect_message(&owner, &error), None),
+                });
+            }
             let message = messages.wrong_kind.replace("{path}", &path);
             return Err(fixed(typed("socket.wrong_kind", message, Some(&socket))));
         }
@@ -1504,8 +1521,33 @@ pub(super) fn socket_path(global: &GlobalArgs) -> Result<PathBuf, String> {
         .map_err(|error| super::wire::resolve_failure_message(&error))?;
     match identity {
         Some(identity) if app_owns_daemon(&identity, &daemon) => Ok(identity.control_socket(&home)),
-        _ => Err(no_app()),
+        // A `cmux` in no app (a copied binary, ssh in): the channel app whose daemon this is.
+        // A `cmux` of one app never takes another app's (per-build isolation S4, cx-is1kf.5).
+        None => channel_owner(&daemon).map(|owner| owner.control_socket(&home)).ok_or_else(no_app),
+        Some(_) => Err(no_app()),
     }
+}
+
+/// The untagged channel apps (release, NIGHTLY, RC, staging): one of them owns a daemon a `cmux`
+/// in no app names. A tagged DEV build's daemon is reached with `--app-socket`.
+const CHANNEL_BUNDLE_IDS: [&str; 4] = [
+    "com.cmuxterm.app",
+    "com.cmuxterm.app.nightly",
+    "com.cmuxterm.app.rc",
+    "com.cmuxterm.app.staging",
+];
+
+/// The channel app whose session daemon listens at `daemon`.
+fn channel_owner(daemon: &Path) -> Option<AppIdentity> {
+    CHANNEL_BUNDLE_IDS
+        .into_iter()
+        .map(|bundle_id| AppIdentity {
+            bundle_id: Some(bundle_id.to_owned()),
+            tag: None,
+            socket_override: None,
+            shipped_tag: None,
+        })
+        .find(|identity| app_owns_daemon(identity, daemon))
 }
 
 /// Daemon named, app not: `--socket`, `--session`, or `CMUX_TUI_SOCKET`/`CMUX_MUX_SOCKET`
