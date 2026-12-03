@@ -22,7 +22,7 @@ test("publishes the legal entity, contact, address, and both domains", () => {
 test("the site-wide Organization JSON-LD carries the same legal entity", () => {
   const organization = organizationJsonLd();
 
-  expect(organization.legalName).toBe("Manaflow, Inc.");
+  expect(organization.parentOrganization.legalName).toBe("Manaflow, Inc.");
   expect(organization.email).toBe("founders@cmux.com");
   expect(organization.address.streetAddress).toBe("18428 Vantage Pointe Dr");
   expect(organization.address.postalCode).toBe("91748-5142");

@@ -25,7 +25,7 @@ export const officialProfiles = {
 
 /**
  * The Organization's sameAs: only profiles we own or records that are
- * canonical for cmux itself (Lawrence, 2026-12-03). Third-party directory
+ * canonical for cmux itself (Lawrence, 2026-12-02). Third-party directory
  * listings (AlternativeTo, SaaSHub, F6S) are left out: they are not ours and
  * can tie the entity to pages we do not control. Each was checked on
  * 2026-12-02: the page loads, names cmux, and links back or a founder runs it.
@@ -58,6 +58,7 @@ export const applicationSameAs: readonly string[] = applicationProfiles;
 const parentOrganization = {
   "@type": "Organization",
   name: "Manaflow",
+  legalName: "Manaflow, Inc.",
   url: "https://manaflow.com",
   sameAs: ["https://www.crunchbase.com/organization/manaflow"],
 } as const;
@@ -105,7 +106,6 @@ export function organizationJsonLd() {
     "@type": "Organization",
     "@id": ORGANIZATION_ID,
     name: "cmux",
-    legalName: companyContact.legalName,
     url: SITE_URL,
     logo: {
       "@type": "ImageObject",

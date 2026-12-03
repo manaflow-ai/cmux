@@ -59,7 +59,8 @@ describe("site identity JSON-LD", () => {
 
     expect(organization["@id"]).toBe(ORGANIZATION_ID);
     expect(organization.name).toBe("cmux");
-    expect(organization.legalName).toBe("Manaflow, Inc.");
+    // The legal entity is the parent, Manaflow, Inc.; cmux is its product, not a second name for it.
+    expect(organization.legalName).toBeUndefined();
     expect(organization.url).toBe("https://cmux.com");
     expect((organization.logo as Node).url).toBe("https://cmux.com/logo.png");
     expect(typeof organization.description).toBe("string");
@@ -115,7 +116,7 @@ describe("site identity JSON-LD", () => {
   });
 
   test("sameAs lists only profiles we own or that are canonical for cmux, and Manaflow is the parent", async () => {
-    // Lawrence, 2026-12-03: third-party directory listings in sameAs could hurt the entity; keep only our own
+    // Lawrence, 2026-12-02: third-party directory listings in sameAs could hurt the entity; keep only our own
     // profiles and canonical records, and model Manaflow as the parent organization.
     const nodes = await serverJsonLd();
     const organization = byType(nodes, "Organization");
@@ -143,6 +144,7 @@ describe("site identity JSON-LD", () => {
     expect(organization.parentOrganization).toEqual({
       "@type": "Organization",
       name: "Manaflow",
+      legalName: "Manaflow, Inc.",
       url: "https://manaflow.com",
       sameAs: ["https://www.crunchbase.com/organization/manaflow"],
     });
