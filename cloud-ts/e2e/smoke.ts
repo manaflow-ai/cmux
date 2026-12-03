@@ -9,6 +9,7 @@
 //   env -u BUN_OPTIONS bun run e2e -- --only chat  steps whose name contains "chat" (setup always runs)
 //   env -u BUN_OPTIONS bun run e2e -- --claude     also one chat on the real claude harness (uses this computer's Claude login)
 //   env -u BUN_OPTIONS bun run e2e -- --keep       leave the temp folder for a look
+//   env -u BUN_OPTIONS bun run e2e -- --driver real   the same product on real VMs (see REAL below; server/e2e/ has the launcher)
 //
 // To add a step: `step("name", async () => { ... })` below. A step throws to fail; `skip("why")`
 // marks it skipped. Steps share what earlier ones made through `S` and say what they need
@@ -36,7 +37,27 @@ const FAKE_RICH_ACP = `bun ${join(ROOT, "test", "fake-acp.ts")}`;
 // step makes must be the fake, never the real Claude Code.
 process.env.CLOUD_TS_CLAUDE_ACP = FAKE_ACP;
 const PERSON_TOKEN = "ghp_smoke_person_login";
-const STEP_MS = 180_000;
+// Real machines (`--driver real`, or CLOUD_TS_SMOKE_DRIVER=real): the control planes run here with
+// the provider driver the environment names (CLOUD_TS_DRIVER and its settings pass through), and
+// the VMs dial them through public origins: CLOUD_TS_SMOKE_PUBLIC="PORT=https://origin,PORT=https://origin"
+// (two local ports: the main plane's, and one for the other planes, one at a time). Steps that
+// need a fixture only this computer has (the repo's fake harnesses, the fake GitHub) are skipped;
+// the model route and the claude chat use the real upstream with the platform credential in
+// CLOUD_TS_ANTHROPIC_AUTH_TOKEN or CLOUD_TS_ANTHROPIC_API_KEY, which stays in the control planes.
+// Machines are deleted as the steps finish; CLOUD_TS_SMOKE_SWEEP (a command, given a slug prefix)
+// deletes whatever a stopped plane left at the provider.
+const REAL = (argv.includes("--driver") ? argv[argv.indexOf("--driver") + 1] : process.env.CLOUD_TS_SMOKE_DRIVER) === "real";
+const PUBLIC = (process.env.CLOUD_TS_SMOKE_PUBLIC ?? "")
+  .split(",")
+  .filter(Boolean)
+  .map((p) => ({ port: Number(p.slice(0, p.indexOf("="))), origin: p.slice(p.indexOf("=") + 1).replace(/\/+$/, "") }));
+const SLUG_PREFIX = process.env.CLOUD_TS_SMOKE_SLUG_PREFIX ?? `smoke-${newId("r").slice(2, 8)}-`;
+const MODEL_CREDENTIAL = process.env.CLOUD_TS_ANTHROPIC_AUTH_TOKEN || process.env.CLOUD_TS_ANTHROPIC_API_KEY || "";
+/** Public repositories a real VM can clone (a file:// URL of this computer means nothing there). */
+const PUBLIC_REPOS = (process.env.CLOUD_TS_SMOKE_REPOS ?? "https://github.com/octocat/Hello-World.git,https://github.com/octocat/Spoon-Knife.git").split(",");
+if (REAL && PUBLIC.length < 2) throw new Error("--driver real needs CLOUD_TS_SMOKE_PUBLIC=PORT=https://origin,PORT=https://origin (see server/e2e/)");
+const CLAUDE_MODEL = "claude-haiku-5-5";
+const STEP_MS = REAL ? 420_000 : 180_000;
 const PW = { alice: "correct horse battery", bob: "staple battery horse" };
 
 // ---------- small helpers ----------
@@ -114,8 +135,19 @@ function tail(stream: ReadableStream<Uint8Array>) {
 type Plane = { url: string; port: number; stop(): Promise<void> };
 /** A control plane as its own process: `bun server/control/src/main.ts`. */
 async function startPlane(name: string, env: Record<string, string>): Promise<Plane> {
-  const port = await freePort();
+  // Real VMs reach a plane only through a public origin: the main plane has one, the others share the second.
+  const slot = REAL ? (name === "main" ? 0 : 1) : -1;
+  const port = REAL ? PUBLIC[slot]!.port : await freePort();
   const url = `http://127.0.0.1:${port}`;
+  const slugs = `${SLUG_PREFIX}${slot}-`;
+  const real: Record<string, string> = REAL
+    ? {
+        CLOUD_TS_PUBLIC_WS: `${PUBLIC[slot]!.origin.replace(/^http/, "ws")}/v1/machine`,
+        CLOUD_TS_VM_SLUG_PREFIX: slugs,
+        CLOUD_TS_VM_TTL: process.env.CLOUD_TS_VM_TTL ?? "3600",
+        CLOUD_TS_API_TOKEN: OPERATOR, // the plane is on a public address: never open to "anyone on this computer"
+      }
+    : {};
   const p = spawn(["bun", "server/control/src/main.ts"], {
     env: {
       PORT: String(port),
@@ -127,6 +159,7 @@ async function startPlane(name: string, env: Record<string, string>): Promise<Pl
       CLOUD_TS_API_TOKEN: undefined,
       CLOUD_TS_TOKEN: undefined,
       CLOUD_TS_CLAUDE_ACP: undefined,
+      ...real,
       ...env,
     },
   });
@@ -140,8 +173,26 @@ async function startPlane(name: string, env: Record<string, string>): Promise<Pl
       p.kill("SIGTERM");
       await Promise.race([p.exited, Bun.sleep(5000)]);
       p.kill("SIGKILL");
+      if (REAL) await sweep(slugs);
     },
   };
+}
+
+/** Real VMs a stopped plane left at the provider (pool spares, paused spares): deleted by the launcher's command. */
+async function sweep(slugs: string) {
+  const cmd = process.env.CLOUD_TS_SMOKE_SWEEP;
+  if (!cmd) return;
+  const p = Bun.spawn([...cmd.split(" "), slugs], { cwd: ROOT, env: { ...process.env, BUN_OPTIONS: "" }, stdout: "pipe", stderr: "pipe" });
+  const [out, errs, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  console.log(`      sweep ${slugs}: ${code === 0 ? out.trim() : `failed: ${errs.trim().slice(-300)}`}`);
+}
+
+/** Real mode, after each step: delete the machines the step made, so only a few VMs exist at once. */
+async function reap() {
+  if (!S.main || !S.alice) return;
+  const keep = new Set([S.dev?.machine_id, S.thread?.machine_id]);
+  const all = ((await j(["machine", "ls"]).catch(() => ({ machines: [] }))).machines ?? []) as { machine_id: string }[];
+  for (const m of all) if (!keep.has(m.machine_id)) await cli(["machine", "rm", m.machine_id, "--yes"], { ok: false });
 }
 
 type Ran = { code: number; stdout: string; stderr: string; json: <T = Record<string, any>>() => T };
@@ -365,8 +416,19 @@ step(
 );
 
 step(
-  "setup: control plane on a random port, temp data, local driver; fake GitHub and model upstream",
+  REAL ? "setup: control plane with the real VM driver, reachable from its VMs; model route on" : "setup: control plane on a random port, temp data, local driver; fake GitHub and model upstream",
   async () => {
+    if (REAL) {
+      S.main = await startPlane("main", {
+        CLOUD_TS_POOL: "sm:1",
+        CLOUD_TS_LIFECYCLE_SWEEP_MS: "200",
+        CLOUD_TS_MACHINE_ENV: JSON.stringify({ ECHO_TOKEN_MS: "10" }), // a long prompt is a turn long enough to interrupt
+        CLOUD_TS_MODEL_ROUTE: "on",
+      });
+      stops.push(() => S.main!.stop());
+      await until(() => fetch(`${PUBLIC[0]!.origin}/v1/health`).then((r) => r.ok, () => false), "the plane's public origin to answer", 60_000);
+      return;
+    }
     const bare = join(TMP, "github");
     const src = makeRepo(join(TMP, "github-src", "app"), { "README.md": "# acme/app from the fake GitHub\n" });
     mkdirSync(join(bare, "acme"), { recursive: true });
@@ -470,7 +532,8 @@ step("machine new, ls, status, exec", async () => {
   has(m.machine_id, /^m_/, "machine id");
   S.dev = { machine_id: m.machine_id, name: "dev" };
   assert(((await j(["machine", "ls"])).machines as { name: string }[]).some((x) => x.name === "dev"), "machine ls lists dev");
-  eq((await j(["machine", "status", "dev"])).state, "ready", "status");
+  // A machine is ready once its agent has dialled in: at once for a local process, a moment later for a VM.
+  await until(async () => (await j(["machine", "status", "dev"])).state === "ready", "the machine to be ready", 60_000);
   const r = await cli(["machine", "exec", "dev", "--", "echo $((6*7)); echo oops >&2; exit 3"], { ok: false });
   eq([r.code, r.stdout, r.stderr], [3, "42\n", "oops\n"], "exec passes output and exit code");
   eq((await cli(["machine", "status", "no-such", "--json"], { ok: false })).code, 5, "an unknown machine exits");
@@ -505,7 +568,7 @@ step("machine files: put, ls, cat, mv, get, rm", async () => {
 
 step("machine ssh: through the CLI's own proxy, and through apps/tunnel", async () => {
   const m = need(S.dev, "the dev machine");
-  if (!Bun.which("sshd") && !existsSync("/usr/sbin/sshd")) skip("no sshd on this computer");
+  if (!REAL && !Bun.which("sshd") && !existsSync("/usr/sbin/sshd")) skip("no sshd on this computer");
   const s = await j(["machine", "ssh", m.name, "--print"]);
   eq(s.command, `ssh -F ${s.config} ${s.host}`, "the printed command");
   assert(!readFileSync(s.config, "utf8").includes(S.alice!.token), "the ssh config holds the API token");
@@ -536,14 +599,15 @@ step("machine pause, resume, rename, keep, resize", async () => {
   const kept = await j(["machine", "keep", "dev2", "--for", "1h"]);
   assert(kept.keep === true && kept.keep_until > Date.now() + 3_000_000, `keep --for 1h: ${JSON.stringify(kept)}`);
   eq((await j(["machine", "keep", "dev2", "--off"])).keep, false, "keep --off");
-  const r = await j(["machine", "resize", "dev2", "--size", "lg"]);
-  eq([r.size, r.resized_from], ["lg", "sm"], "resize");
+  const bigger = REAL ? "md" : "lg"; // a real resize grows a real VM: one step up is enough
+  const r = await j(["machine", "resize", "dev2", "--size", bigger]);
+  eq([r.size, r.resized_from], [bigger, "sm"], "resize");
 });
 
 step("machine snapshot, fork, restore, rm", async () => {
   const m = need(S.dev, "the dev machine");
   const snap = await j(["machine", "snapshot", m.name, "--name", "before"]);
-  has(snap.snapshot_id, /^snap_/, "snapshot id");
+  has(snap.snapshot_id, REAL ? /\S/ : /^snap_/, "snapshot id");
   await cli(["machine", "exec", m.name, "--", "echo v2 > note.txt"]);
   const fork = await j(["machine", "fork", m.name, "--name", "dev-fork"]);
   eq(fork.forked_from, m.machine_id, "fork");
@@ -622,6 +686,7 @@ step("chat permission: the card shows, the answer reaches the agent", async () =
 });
 
 step("harnesses: ls with pickers, chat config mid-chat, a question, queue, unqueue, steer", async () => {
+  if (REAL) skip("needs the repo's fake harness, which is on this computer and not on a VM");
   const hs = (await j(["harness", "ls", "--probe", "pi"])).harnesses as { id: string; available: boolean; options?: { models?: string[]; modes?: string[] } }[];
   const pi = hs.find((h) => h.id === "pi");
   assert(pi?.available && pi.options?.models?.includes("beta") && pi.options.modes?.includes("plan"), `harness ls: pi is ${JSON.stringify(pi)}`);
@@ -667,7 +732,26 @@ step("harnesses: ls with pickers, chat config mid-chat, a question, queue, unque
   eq([end.state, end.stop], ["ended", "cancelled"], "the slow turn after interrupt");
 });
 
-step("start-chat in a repo (local file:// git), then chat cd to another", async () => {
+step(REAL ? "start-chat in a repo (a public git URL), then chat cd to another" : "start-chat in a repo (local file:// git), then chat cd to another", async () => {
+  if (REAL) {
+    // A VM cannot read this computer's folders: two small public repositories instead.
+    const [one, two] = PUBLIC_REPOS as [string, string];
+    const name = (u: string) => u.replace(/\.git$/, "").split("/").pop()!;
+    const checkout = "git rev-parse --is-inside-work-tree && git remote get-url origin && git rev-list --count HEAD";
+    S.repoUrl = one;
+    const c = await j(["start-chat", "--agent", "echo", "--repo", one, "-p", "Reply with exactly: in repo", "-w"]);
+    eq([c.reply, c.state], ["in repo", "ended"], "the reply");
+    has(String(c.cwd), new RegExp(`${name(one)}$`), "the chat's folder");
+    const first = (await cli(["machine", "exec", c.machine_id, "--cwd", c.cwd, "--", checkout])).stdout;
+    assert(first.startsWith("true\n") && first.includes(name(one)) && Number(first.trim().split("\n").pop()) > 0, `the clone on the machine: ${JSON.stringify(first)}`);
+    assert(((await j(["repo", "ls", c.machine_id])).repos as { cwd: string }[]).some((r) => r.cwd === c.cwd), "repo ls lists the checkout");
+    const cd = await j(["chat", "cd", c.thread_id, two, "--prompt", "Reply with exactly: moved"]);
+    has(String(cd.cwd), new RegExp(`${name(two)}$`), "chat cd");
+    eq((await j(["chat", "state", c.thread_id, "--wait", "60s"])).reply, "moved", "the reply after cd");
+    const second = (await cli(["machine", "exec", c.machine_id, "--cwd", cd.cwd, "--", checkout])).stdout;
+    assert(second.startsWith("true\n") && second.includes(name(two)), `the second clone: ${JSON.stringify(second)}`);
+    return;
+  }
   const one = makeRepo(join(TMP, "repos", "one"), { "one.txt": "first repo\n" });
   const two = makeRepo(join(TMP, "repos", "two"), { "two.txt": "second repo\n" });
   S.repoUrl = `file://${one}`;
@@ -685,7 +769,7 @@ step("start-chat in a repo (local file:// git), then chat cd to another", async 
 
 step("environment: create, build, start-chat from its snapshot; setup did not run again", async () => {
   const url = need(S.repoUrl, "the repo");
-  const made = await cli(["env", "new", "web", "--repo", url, "--setup", "echo ran >> setup-runs; echo deps > deps.txt", "--wait", "--timeout", "120s", "--json"], { ok: false });
+  const made = await cli(["env", "new", "web", "--repo", url, "--setup", "echo ran >> setup-runs; echo deps > deps.txt", "--wait", "--timeout", REAL ? "400s" : "120s", "--json"], { ok: false });
   assert(made.code === 0, `env new --wait exited ${made.code}: ${made.stderr.trim()} ${made.stdout.slice(0, 300)}`);
   const env = await j(["env", "show", "web"]);
   assert(env.status === "ready" && env.snapshot?.build_id, `env show: ${JSON.stringify(env)}`);
@@ -701,6 +785,7 @@ step("environment: create, build, start-chat from its snapshot; setup did not ru
 });
 
 step("GitHub: connect the App, list repos, start a chat in a private repo with a minted token", async () => {
+  if (REAL) skip("the fake GitHub is on this computer; a VM cannot reach it");
   const gh = need(S.gh, "the fake GitHub");
   const before = await j(["github", "status"]);
   eq([before.configured, before.connected], [true, false], "status before");
@@ -723,7 +808,43 @@ step("GitHub: connect the App, list repos, start a chat in a private repo with a
   assert(typeof th === "object", "github thread answers");
 });
 
-step("model route: a machine reaches the model with no key in its env; usage is recorded", async () => {
+if (REAL)
+  step("model route: a real VM reaches the real model with only a route token; usage is recorded", async () => {
+    if (!MODEL_CREDENTIAL) skip("no platform model credential in CLOUD_TS_ANTHROPIC_AUTH_TOKEN or CLOUD_TS_ANTHROPIC_API_KEY");
+    const m = need(S.dev, "the dev machine");
+    const route = `${PUBLIC[0]!.origin}/v1/model/anthropic`;
+    const env = (await cli(["machine", "exec", m.name, "--", "env; ls ~/.claude/.credentials.json 2>/dev/null; true"])).stdout;
+    assert(!env.includes(MODEL_CREDENTIAL), "the platform credential is in the machine's environment");
+    assert(!env.includes(".credentials.json"), "the machine holds a harness login file");
+    // The harness env names the route itself, or the machine's loopback relay to it (an image's machines).
+    assert(env.includes(`ANTHROPIC_BASE_URL=${route}`) || /ANTHROPIC_BASE_URL=http:\/\/127\.0\.0\.1:\d+\/anthropic/.test(env), "the machine's model route is not in its env");
+    assert(!/ANTHROPIC_API_KEY=|CLAUDE_CODE_OAUTH_TOKEN=|sk-ant-/.test(env), "a model credential name is in the machine's env");
+    // A question whose answer is not in it, in the shape the harness sends (a login token only answers that shape).
+    const body = { model: CLAUDE_MODEL, max_tokens: 16, system: "You are Claude Code, Anthropic's official CLI for Claude.", messages: [{ role: "user", content: "What is 6 times 7? Answer with the number only." }] };
+    await j(["machine", "files", "put", "route-body.json", "--machine", m.name], { stdin: JSON.stringify(body) });
+    const call = 'curl -sS "$ANTHROPIC_BASE_URL/v1/messages" -H "authorization: Bearer $ANTHROPIC_AUTH_TOKEN" -H "anthropic-version: 2023-06-01" -H "content-type: application/json" -d @route-body.json';
+    // A test tunnel in front of the control plane can answer with its own error page: ask again then.
+    let out = "";
+    let answer = "";
+    for (let i = 0; i < 4 && !answer; i++) {
+      if (i) await Bun.sleep(3000);
+      out = (await cli(["machine", "exec", m.name, "--", call])).stdout;
+      try {
+        answer = (JSON.parse(out) as { content?: { text?: string }[] }).content?.map((c) => c.text ?? "").join("") ?? "";
+      } catch {
+        if (!REAL) break;
+      }
+    }
+    has(answer, "42", `the model's answer on the machine (${out.slice(0, 300)})`);
+    const u = await until(async () => {
+      const x = await j(["usage", "--by", "machine", "--rows"]);
+      return (x.rows as { machine_id: string; model: string; credential: string }[] | undefined)?.find((r) => r.machine_id === m.machine_id && String(r.model).startsWith("claude-haiku")) && x;
+    }, "a usage row for this machine");
+    assert(u.output_tokens > 0 && u.input_tokens > 0, `usage totals ${JSON.stringify({ in: u.input_tokens, out: u.output_tokens })}`);
+    const stolen = `curl -s -o /dev/null -w '%{http_code}' "${route}/v1/messages" -H 'authorization: Bearer not-a-token' -d '{}'`;
+    eq((await cli(["machine", "exec", m.name, "--", stolen])).stdout, "401", "a made-up route token");
+  });
+else step("model route: a machine reaches the model with no key in its env; usage is recorded", async () => {
   const model = need(S.model, "the fake model upstream");
   const m = need(S.dev, "the dev machine");
   const env = (await cli(["machine", "exec", m.name, "--", "env"])).stdout;
@@ -747,6 +868,7 @@ step("model route: a machine reaches the model with no key in its env; usage is 
 // ----- this computer and Cloud -----
 
 step("Move to Cloud and Bring Back: a local git folder and harness session", async () => {
+  if (REAL) skip("needs the repo's fake harness, which is on this computer and not on a VM");
   const repo = makeRepo(join(TMP, "local", "proj"), { "a.txt": "a1\n" });
   writeFileSync(join(repo, "a.txt"), "a2 unstaged\n");
   writeFileSync(join(repo, "new.txt"), "untracked\n");
@@ -788,6 +910,7 @@ step("Move to Cloud and Bring Back: a local git folder and harness session", asy
 });
 
 step("host call: an agent in a Cloud chat reaches an allowed operation on this computer", async () => {
+  if (REAL) skip("needs the repo's fake harness, which is on this computer and not on a VM");
   const chat = await j(["start-chat", "--agent", "claude", "-p", "hello", "-w"]);
   eq(chat.reply, "turn 1: hello", "the fake harness");
   const offline = (await cli(["chat", "send", chat.thread_id, "-w", 'hostcall notification.create {"title":"nobody home"}'])).stdout;
@@ -1090,22 +1213,25 @@ step("cmux bridge: use my GitHub login rides at the start of a chat and to a run
 step("paused spare: a new chat claims it instead of booting a machine", async () => {
   const plane = await startPlane("spares", { CLOUD_TS_POOL: "", CLOUD_TS_PAUSED_POOL: "sm:1", CLOUD_TS_LIFECYCLE_SWEEP_MS: "100", CLOUD_TS_SPARE_SETTLE_MS: "200" });
   try {
-    const o = { url: plane.url, who: "spares" };
-    await until(async () => ((await j(["machine", "spares"], o)).spares as { size: string; paused: number }[]).find((s) => s.size === "sm" && s.paused === 1), "a paused spare");
+    const o = { url: plane.url, who: "spares", ...(REAL ? { token: OPERATOR } : {}) };
+    await until(async () => ((await j(["machine", "spares"], o)).spares as { size: string; paused: number }[]).find((s) => s.size === "sm" && s.paused === 1), "a paused spare", REAL ? 180_000 : 30_000);
     eq(((await j(["machine", "ls"], o)).machines as unknown[]).length, 0, "a spare is nobody's machine yet");
     const c = (await cli(["start-chat", "--agent", "echo", "-p", "Reply with exactly: from a spare", "-w", "--timings", "--json"], o)).json();
     eq(c.reply, "from a spare", "the reply");
-    assert(c.path !== "cold" || c.stages.machine_ready < 2000, `the chat booted cold: ${JSON.stringify(c.stages)}`);
+    // A claimed spare only has to be resumed (a VM: about a second). A machine made for the chat would take longer.
+    assert(c.path !== "cold" || c.stages.machine_ready < (REAL ? 10_000 : 2000), `the chat booted cold: ${JSON.stringify(c.stages)}`);
+    if (REAL) console.log(`      paused spare on a real VM: machine ready after ${Math.round(c.stages.machine_ready)} ms, first text after ${Math.round(c.stages.first_text)} ms`);
     const mine = (await j(["machine", "ls"], o)).machines as { machine_id: string; name: string }[];
     eq(mine.map((m) => m.machine_id), [c.machine_id], "the chat's machine is the claimed spare");
     has(mine[0]!.name, /^chat-/, "the claimed spare is renamed for its chat");
-    await until(async () => ((await j(["machine", "spares"], o)).spares as { paused: number; warming: number }[])[0]!.paused === 1, "the spare pool to refill");
+    await until(async () => ((await j(["machine", "spares"], o)).spares as { paused: number; warming: number }[])[0]!.paused === 1, "the spare pool to refill", REAL ? 180_000 : 30_000);
   } finally {
     await plane.stop();
   }
 });
 
 step("edge build in the local simulator: a chat through the CLI", async () => {
+  if (REAL) skip("the edge simulator runs local machines: not a real-VM path");
   const { startEdge } = await import("../server/edge/scripts/stack.ts");
   const edge = await startEdge({ dataDir: join(TMP, "edge"), quiet: true, vars: { CLOUD_TS_POOL: "sm:1", CLOUD_TS_WARM: "echo:0", CLOUD_TS_IDLE_PAUSE_MS: "0" } });
   try {
@@ -1123,14 +1249,16 @@ step("edge build in the local simulator: a chat through the CLI", async () => {
   }
 });
 
-if (flag("claude"))
-  step("real claude harness (claude-haiku-5-5): a real reply streams", async () => {
-    // No fake harness, no model route: the machine runs the real Claude Code ACP agent with this computer's login.
-    const plane = await startPlane("claude", { CLOUD_TS_POOL: "", CLOUD_TS_MODEL_ROUTE: "off" });
+if (flag("claude") || REAL)
+  step(REAL ? `real claude harness on a real VM (${CLAUDE_MODEL}) through the model route: replies, memory, a tool, no credential on the VM` : "real claude harness (claude-haiku-5-5): a real reply streams", async () => {
+    if (REAL && !MODEL_CREDENTIAL) skip("no platform model credential in CLOUD_TS_ANTHROPIC_AUTH_TOKEN or CLOUD_TS_ANTHROPIC_API_KEY");
+    // Local: no fake harness, no model route: the machine runs the real Claude Code ACP agent with this computer's login.
+    // Real VM: the image's Claude Code ACP agent, which holds no login: every model call goes through the plane's route.
+    const plane = await startPlane("claude", REAL ? { CLOUD_TS_POOL: "", CLOUD_TS_WARM: "claude:1", CLOUD_TS_MODEL_ROUTE: "on" } : { CLOUD_TS_POOL: "", CLOUD_TS_MODEL_ROUTE: "off" });
     try {
-      const o = { url: plane.url, who: "claude" };
+      const o = { url: plane.url, who: "claude", ...(REAL ? { token: OPERATOR } : {}) };
       // Prompts whose answers are not in them: an echo or a fake cannot pass.
-      const r = await cli(["start-chat", "--agent", "claude", "--model", "claude-haiku-5-5", "-p", "What is 17 + 25? Answer with the number only.", "-w", "--timings", "--timeout", "180s", "--json"], { ...o, ok: false });
+      const r = await cli(["start-chat", "--agent", "claude", "--model", CLAUDE_MODEL, "-p", "What is 17 + 25? Answer with the number only.", "-w", "--timings", "--timeout", "180s", "--json"], { ...o, ok: false });
       const c = r.json();
       assert(r.code === 0 && c.state === "ended", `the turn did not end: exit ${r.code}, ${JSON.stringify(c).slice(0, 400)} ${r.stderr.slice(-300)}`);
       has(String(c.reply), "42", "the real reply");
@@ -1140,6 +1268,23 @@ if (flag("claude"))
       has(next.stdout, "84", "the follow-up remembers the first turn");
       console.log(`      real claude: follow-up reply ${JSON.stringify(next.stdout.trim())}`);
       has((await cli(["chat", "read", c.thread_id], o)).stdout, "84", "read");
+      if (REAL) {
+        const env = (await cli(["machine", "exec", c.machine_id, "--", "env; ls ~/.claude/.credentials.json 2>/dev/null; true"], o)).stdout;
+        assert(!env.includes(MODEL_CREDENTIAL) && !env.includes(".credentials.json"), "a model credential is on the machine");
+        assert(env.includes(`ANTHROPIC_BASE_URL=${PUBLIC[1]!.origin}/v1/model/anthropic`) || /ANTHROPIC_BASE_URL=http:\/\/127\.0\.0\.1:\d+\/anthropic/.test(env), "the machine's model route is not in its env");
+        assert(!/ANTHROPIC_API_KEY=|CLAUDE_CODE_OAUTH_TOKEN=|sk-ant-/.test(env), "a model credential name is in the machine's env");
+        const rows = (await j(["usage", "--by", "thread", "--rows"], o)).rows as { thread_id: string; model: string; credential: string }[];
+        assert(rows.some((r) => r.thread_id === c.thread_id && String(r.model).startsWith("claude-haiku") && r.credential === "platform"), `no usage row for the chat: ${JSON.stringify(rows).slice(0, 300)}`);
+        // A turn that needs a tool on the machine; a permission card, when the harness shows one, is allowed.
+        let st = (await cli(["chat", "send", c.thread_id, "-w", "--timeout", "180s", "--json", "Run the shell command `uname -s` and reply with only its output."], { ...o, ok: false })).json();
+        for (let i = 0; i < 5 && st.state === "permission_waiting"; i++) {
+          const opts = st.permission.options as { id: string }[];
+          await j(["chat", "permission", c.thread_id, st.permission.request_id, (opts.find((x) => x.id === "allow") ?? opts.find((x) => x.id.startsWith("allow")) ?? opts[0]!).id], o);
+          st = (await cli(["chat", "state", c.thread_id, "--wait", "180s", "--json"], { ...o, ok: false })).json();
+        }
+        has(String(st.reply), "Linux", `the tool turn (${JSON.stringify(st).slice(0, 300)})`);
+        console.log(`      real claude: tool turn reply ${JSON.stringify(st.reply)}`);
+      }
     } finally {
       await plane.stop();
     }
@@ -1155,6 +1300,11 @@ let cleaned = false;
 async function cleanup() {
   if (cleaned) return;
   cleaned = true;
+  if (REAL) {
+    // Every machine the run still holds, before its plane stops.
+    S.dev = S.thread = undefined;
+    await reap().catch(() => {});
+  }
   for (const stop of stops.reverse()) await Promise.resolve(stop()).catch(() => {});
   for (const p of procs) p.kill("SIGKILL");
   if (flag("keep")) console.log(`kept ${TMP}`);
@@ -1182,6 +1332,7 @@ try {
       const skipped = e instanceof Skip;
       rows.push({ name: s.name, result: skipped ? "SKIP" : "FAIL", ms: Date.now() - t0, note: (e as Error).message });
     }
+    if (REAL) await reap().catch(() => {});
     const r = rows.at(-1)!;
     console.log(`${r.result}  ${String(r.ms).padStart(6)} ms  ${r.name}${r.note ? `\n      ${r.note.split("\n").join("\n      ")}` : ""}`);
   }

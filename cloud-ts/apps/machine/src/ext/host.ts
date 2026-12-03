@@ -134,8 +134,10 @@ export const host: MachineExt = {
     else if (msg.type === "error") c.conn.write(`${JSON.stringify({ id: c.reqId, type: "error", error: (b as HostFailure).error } satisfies HostSocketReply)}\n`);
   },
   mcpServers(cwd, api): McpServerEntry[] {
-    // CLOUD_TS_HOST_MCP names the MCP command on an image where this file is compiled in.
-    const cmd = process.env.CLOUD_TS_HOST_MCP?.split(" ") ?? [process.execPath, join(import.meta.dir, "host-mcp.ts")];
+    // From source the MCP server is its own file; in the compiled binary (no files beside it)
+    // it is this same binary with a name (entry.ts). CLOUD_TS_HOST_MCP overrides both.
+    const compiled = import.meta.dir.startsWith("/$bunfs");
+    const cmd = process.env.CLOUD_TS_HOST_MCP?.split(" ") ?? (compiled ? [process.execPath, "host-mcp"] : [process.execPath, join(import.meta.dir, "host-mcp.ts")]);
     return [
       {
         name: "cmux-host",

@@ -14,7 +14,7 @@ import type {
   ThreadInfo,
   ToMachine,
 } from "@cloud-ts/protocol";
-import type { HarnessInfo, PromptPart, SessionResume } from "@cloud-ts/protocol";
+import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { compact, type Store } from "./db.ts";
@@ -83,6 +83,8 @@ export class Control {
   readonly machines = new Map<string, Machine>();
   private links = new Map<string, Link>();
   private linkWaiters = new Map<string, ((l: Link) => void)[]>();
+  /** The last numbered session message taken from each machine (see LinkSeq). */
+  private linkSeq = new Map<string, LinkSeq>();
   private threads = new Map<string, ThreadInfo>();
   private bySession = new Map<string, string>(); // sessionId -> threadId
   private subs = new Map<string, Set<Subscriber>>(); // threadId -> subscribers
@@ -144,7 +146,14 @@ export class Control {
   // ---------- machines ----------
 
   private async boot(m: Machine): Promise<MachineBoot> {
+    // CLOUD_TS_MACHINE_ENV: a JSON object of extra env for every machine's agent. A local machine
+    // inherits this process's env; a real one only gets what its boot carries. Features win.
     const env: Record<string, string> = {};
+    try {
+      for (const [k, v] of Object.entries(JSON.parse(this.ctx.env.CLOUD_TS_MACHINE_ENV || "{}") as Record<string, unknown>)) if (typeof v === "string") env[k] = v;
+    } catch {
+      // not JSON: no extra env
+    }
     for (const f of this.features) Object.assign(env, (await f.machineEnv?.(this.machineInfo(m), this.ctx)) ?? {});
     return { machineId: m.id, token: m.token, controlUrl: this.o.controlUrl(), warm: this.o.warmAgents, env };
   }
@@ -239,8 +248,11 @@ export class Control {
     if (m.state !== "paused") return;
     this.setMachine(m, { state: "resuming" });
     await this.o.driver.resume(m.providerId, await this.boot(m));
-    // A memory-resumed agent keeps its socket; a cold-booted one says hello again.
-    if (this.links.has(m.id)) this.setMachine(m, { state: "ready" });
+    // A memory-resumed agent may keep its socket; one that closed it before the pause, or that
+    // booted from disk, says hello again (and that hello sets the state). A resume is done when
+    // the machine can be used, so wait for the link, but not forever on a machine that never dials.
+    if (!this.links.has(m.id)) await Promise.race([this.waitLink(m.id), new Promise((r) => setTimeout(r, 60_000))]);
+    if (this.links.has(m.id) && (m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: "ready" });
   }
 
   async deleteMachine(id: string) {
@@ -248,6 +260,7 @@ export class Control {
     if (!m) return;
     await this.o.driver.destroy(m.providerId);
     this.links.delete(id);
+    this.linkSeq.delete(id);
     this.setMachine(m, { state: "deleted" });
     this.machines.delete(id);
     this.refillPool();
@@ -329,11 +342,18 @@ export class Control {
   onMachineMessage(machineId: string, link: Link, msg: FromMachine) {
     const m = this.machines.get(machineId);
     if (!m) return;
+    if ((msg.op === "session.event" || msg.op === "session.ready") && msg.seq) {
+      // Sent again after a redial: taken already.
+      const last = this.linkSeq.get(machineId);
+      if (last && last[0] === msg.seq[0] && msg.seq[1] <= last[1]) return;
+      this.linkSeq.set(machineId, msg.seq);
+    }
     switch (msg.op) {
       case "hello": {
         link.warm = msg.warm;
         if (msg.harnesses) link.harnesses = msg.harnesses;
         this.links.set(machineId, link);
+        link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null });
         if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
         for (const w of this.linkWaiters.get(machineId) ?? []) w(link);
         this.linkWaiters.delete(machineId);
@@ -446,6 +466,8 @@ export class Control {
     for (const t of a.terms ?? []) this.termOwners.set(t.termId, { machineId: t.machineId, sub });
   }
 
+  /** Threads whose first turn was cancelled before their session start went out. */
+  private cancelledStart = new Set<string>();
   private execWaiters = new Map<string, (r: Extract<FromMachine, { op: "exec.result" }>) => void>();
   async exec(machineId: string, cmd: string[], cwd?: string) {
     const link = await this.waitLink(machineId);
@@ -599,6 +621,15 @@ export class Control {
     }
     if (cwd && cwd !== t.cwd) this.setThread(t, { cwd });
     stage("harness");
+    // Cancelled while the machine was still coming up: the session starts, the first prompt does not run.
+    const dropPrompt = this.cancelledStart.delete(t.id) && !!promptId;
+    if (dropPrompt) {
+      link.send({ op: "session.start", sessionId: t.sessionId, agent: t.agent, model: t.model ?? undefined, effort: t.effort ?? undefined, mode: t.mode ?? undefined, cwd, env, config: t.config ?? undefined });
+      this.mark(t.id, "session_sent");
+      this.append(t.id, { t: "turn_end", stop: "cancelled" });
+      this.setThread(t, { status: "idle" });
+      return;
+    }
     link.send({
       op: "session.start",
       sessionId: t.sessionId,
@@ -723,7 +754,10 @@ export class Control {
 
   cancel(threadId: string) {
     const t = this.threads.get(threadId);
-    if (t?.machineId) this.links.get(t.machineId)?.send({ op: "session.cancel", sessionId: t.sessionId });
+    if (!t) return;
+    // Before the session start has gone out there is nothing on a machine to cancel yet: remember it.
+    if (t.status === "starting" && t.marks.session_sent === undefined) return void this.cancelledStart.add(threadId);
+    if (t.machineId) this.links.get(t.machineId)?.send({ op: "session.cancel", sessionId: t.sessionId });
   }
 
   permission(threadId: string, requestId: string, optionId: string) {

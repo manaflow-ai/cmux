@@ -462,6 +462,19 @@ export class Ops {
     return { turn, thread, timedOut };
   }
 
+  /**
+   * After a card's answer went out: wait (briefly) until the thread's log shows the card is no
+   * longer the one waiting. The answer travels to the machine and back, so a state read right
+   * after the answer would otherwise still see the card and report the turn as waiting on it.
+   */
+  private async cardGone(threadId: string, requestId: string) {
+    for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((r) => setTimeout(r, 40))) {
+      const turn = new Turn(0);
+      for (const e of await this.client.events(threadId, 0).catch(() => [])) turn.feed(e);
+      if (turn.permission?.id !== requestId && turn.question?.id !== requestId) return;
+    }
+  }
+
   private async sendLive(m: ToControl) {
     if (this.o.sendLive) return this.o.sendLive(m);
     const u = new URL("/v1/live", this.client.o.baseUrl.replace(/^http/, "ws"));
@@ -1373,6 +1386,7 @@ export class Ops {
   async chatPermission(a: { thread: string; request_id: string; option_id: string }) {
     const t = await this.thread(a.thread);
     await this.sendLive({ op: "permission", threadId: t.id, requestId: a.request_id, optionId: a.option_id });
+    await this.cardGone(t.id, a.request_id);
     return { thread_id: t.id, request_id: a.request_id, option_id: a.option_id, answered: true };
   }
 
@@ -1381,6 +1395,7 @@ export class Ops {
     const action = (oneOf("action", a.action, ["accept", "decline", "cancel"]) ?? "accept") as "accept" | "decline" | "cancel";
     const t = await this.thread(a.thread);
     await this.core(`chat ${t.id}`, this.client.answerQuestion(t.id, a.request_id, action, a.content));
+    await this.cardGone(t.id, a.request_id);
     return { thread_id: t.id, request_id: a.request_id, action, answered: true };
   }
 

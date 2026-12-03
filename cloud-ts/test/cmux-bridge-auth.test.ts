@@ -162,7 +162,10 @@ test("the bridge tells cmux where the chat's thread is: status, machine and its 
   try {
     const sessionId = await b.open();
     await b.prompt(sessionId, "where are you");
-    const said = b.updates.filter((u) => u.sessionUpdate === "session_info_update" && u._meta?.["cmux.cloud"]).map((u) => u._meta!["cmux.cloud"] as Json);
+    const read = () => b.updates.filter((u) => u.sessionUpdate === "session_info_update" && u._meta?.["cmux.cloud"]).map((u) => u._meta!["cmux.cloud"] as Json);
+    // The machine says `idle` right after the turn's end, which is what ends the prompt: wait for it.
+    for (let i = 0; i < 200 && read().at(-1)?.status !== "idle"; i++) await Bun.sleep(25);
+    const said = read();
     expect(said.length).toBeGreaterThan(1);
     // The first is said as soon as the thread exists (the start card needs it before any reply).
     expect(said[0]).toMatchObject({ backend: "v2", threadId: expect.stringMatching(/^th_/) });

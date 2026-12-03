@@ -168,14 +168,24 @@ export type ToMachine =
   | { op: "term.close"; termId: string }
   | { op: "exec"; reqId: string; cmd: string[]; cwd?: string; timeoutMs?: number }
   | { op: "ping"; at: number }
+  /** After a hello: the last numbered session message the control plane has from this machine. */
+  | { op: "link.seq"; seq: LinkSeq | null }
   | Ext;
+
+/**
+ * A session message's place in what one agent process has sent: [process, count]. A link that
+ * dies loses what was in flight. So after a hello the control plane says the last one it has,
+ * the agent sends the later ones it still keeps again, and the control plane drops any it
+ * already has.
+ */
+export type LinkSeq = [epoch: string, n: number];
 
 // ---- machine agent -> control plane ----
 export type FromMachine =
   | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[] }
   | { op: "warm"; warm: Partial<Record<AgentKind, number>>; harnesses?: HarnessInfo[] }
-  | { op: "session.ready"; sessionId: string; warmHit: boolean; ms: number; acpSessionId?: string; options?: SessionOptions; resumed?: boolean }
-  | { op: "session.event"; sessionId: string; ev: ChatEvent }
+  | { op: "session.ready"; sessionId: string; warmHit: boolean; ms: number; acpSessionId?: string; options?: SessionOptions; resumed?: boolean; seq?: LinkSeq }
+  | { op: "session.event"; sessionId: string; ev: ChatEvent; seq?: LinkSeq }
   | { op: "term.data"; termId: string; data: string }
   | { op: "term.exit"; termId: string; code: number | null }
   | { op: "exec.result"; reqId: string; code: number | null; stdout: string; stderr: string }

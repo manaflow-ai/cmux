@@ -7,7 +7,7 @@
     "os": "Ubuntu 24.04.5 LTS"
   },
   "agent": {
-    "entry": "apps/machine/src/main.ts",
+    "entry": "apps/machine/src/entry.ts",
     "bunTarget": "bun-linux-x64"
   },
   "adapters": {

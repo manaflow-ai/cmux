@@ -15,6 +15,7 @@ import type { AgentHost, AgentSession, StartOpts } from "./agents/types.ts";
 import { MACHINE_EXTS } from "./ext/index.ts";
 import type { MachineApi } from "./ext/types.ts";
 import { type Identity, ownsIdentity, watchBootFile, watchResume, writePidFile } from "./boot.ts";
+import { startModelProxy } from "./model-proxy.ts";
 
 let bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
 // Who this machine is: from the environment when the host starts one agent per machine, or
@@ -26,6 +27,10 @@ let id: Identity | null = bootFile
 const home = process.env.CLOUD_TS_HOME ?? homedir();
 const chatsDir = join(home, "chats");
 mkdirSync(chatsDir, { recursive: true });
+
+// Before any harness starts: on an image, harnesses reach the model route through a loopback
+// relay, so their environment never changes when the route's token does (model-proxy.ts).
+const modelProxy = startModelProxy();
 
 // Warm targets per harness, e.g. CLOUD_TS_WARM="claude:1,codex:0".
 function parseWarm(s: string) {
@@ -87,9 +92,26 @@ const terms = new Map<string, { proc: ReturnType<typeof Bun.spawn> }>();
 
 let ws: WebSocket | null = null;
 const outbox: string[] = [];
+// Session messages are numbered and the last ones kept. A link that dies loses what was in
+// flight (the socket still reads as open), and a chat whose turn end was lost reads as working
+// for ever. After a hello the control plane says the last one it has (link.seq), and the later
+// ones go again.
+const EPOCH = crypto.randomUUID().slice(0, 8);
+const RECENT_MAX = 4000;
+const recent: { n: number; s: string; sent: boolean }[] = [];
+let seqN = 0;
 function send(m: FromMachine) {
+  const open = !!ws && ws.readyState === WebSocket.OPEN;
+  if (m.op === "session.event" || m.op === "session.ready") {
+    const n = ++seqN;
+    const s = JSON.stringify({ ...m, seq: [EPOCH, n] });
+    recent.push({ n, s, sent: open });
+    if (recent.length > RECENT_MAX) recent.shift();
+    if (open) ws!.send(s);
+    return;
+  }
   const s = JSON.stringify(m);
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(s);
+  if (open) ws!.send(s);
   else outbox.push(s);
 }
 
@@ -219,6 +241,12 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
       connecting = false;
       dbg("hello sent");
       for (const s of outbox.splice(0)) sock.send(s);
+      // What no socket ever took goes now; what one took and the control plane lacks, on its link.seq.
+      for (const r of recent) {
+        if (r.sent) continue;
+        r.sent = true;
+        sock.send(r.s);
+      }
     };
     sock.onmessage = (e) => {
       if (typeof e.data === "string") return void handle(parse<ToMachine>(e.data));
@@ -265,12 +293,16 @@ function bind(next: Identity) {
   dbg("boot file");
   const key = stable(next);
   if (key === boundRaw) {
+    // The host rewrites the file after a resume too short for the clock check to see.
+    if (parked) modelProxy?.woke();
     if (parked || (!ws && !connecting)) dial();
     return;
   }
   // Dial at once; whether the file is this host's is checked while the socket connects (a
   // clone starts with its source's file on disk, and must not say hello with it).
   const owns = soon(next);
+  // Another machine's identity (a clone of a snapshot): its source's messages are not this one's to send.
+  if (id && id.machineId !== next.machineId) recent.length = 0;
   boundRaw = key;
   if (next.t0) bootT0 = next.t0;
   id = next;
@@ -280,6 +312,7 @@ function bind(next: Identity) {
     dbg("identity is this host's");
     let envChanged = false;
     for (const [k, v] of Object.entries(next.env ?? {})) {
+      if (modelProxy?.take(k, v)) continue; // the route's values go to the relay, not into harness env
       if (process.env[k] === v) continue;
       process.env[k] = v;
       envChanged = true;
@@ -376,6 +409,13 @@ async function handle(m: ToMachine) {
   switch (m.op) {
     case "ping":
       return send({ op: "pong", at: m.at });
+    case "link.seq": {
+      // It knows this process's messages up to a count: the later ones were lost with a link.
+      // It knows none of them (it started again): nothing to compare with, nothing is sent twice.
+      if (!m.seq || m.seq[0] !== EPOCH || !ws || ws.readyState !== WebSocket.OPEN) return;
+      for (const r of recent) if (r.n > m.seq[1]) ws.send(r.s);
+      return;
+    }
     case "session.start": {
       const host = hosts[m.agent];
       if (!host) return sessionError(m.sessionId, `no harness ${m.agent} on this machine`);
@@ -396,8 +436,12 @@ async function handle(m: ToMachine) {
       await session.prompt(m.text, { content: m.content, promptId: m.promptId, steer: m.steer });
       return remember(m.sessionId);
     }
-    case "session.cancel":
-      return sessions.get(m.sessionId)?.cancel();
+    case "session.cancel": {
+      // A cancel that arrives while the session is still starting is for its pipelined first
+      // prompt: wait for the start (its handler sends that prompt first), then cancel.
+      const live = sessions.get(m.sessionId) ?? (await opening.get(m.sessionId)?.p);
+      return live?.cancel();
+    }
     case "session.permission":
       return sessions.get(m.sessionId)?.answerPermission(m.requestId, m.optionId);
     case "session.config": {
@@ -484,6 +528,7 @@ if (bootFile) {
     () => (parked ? 400 : 5000),
     (gap) => {
       dbg(`resume gap ${Math.round(gap)} ms`);
+      modelProxy?.woke();
       if (id) dial(soon(id));
     },
   );

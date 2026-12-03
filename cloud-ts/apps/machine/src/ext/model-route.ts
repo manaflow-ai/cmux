@@ -1,5 +1,6 @@
 import type { MachineEnvUpdate } from "@cloud-ts/protocol/ext/model-route";
 import { MODEL_ROUTE_ENV_KEYS, MODEL_ROUTE_NS } from "@cloud-ts/protocol/ext/model-route";
+import { modelProxy } from "../model-proxy.ts";
 import type { MachineExt } from "./types.ts";
 
 /**
@@ -17,7 +18,8 @@ export const modelRouteExt: MachineExt = {
     for (const k of MODEL_ROUTE_ENV_KEYS) {
       const v = set[k];
       if (typeof v !== "string" || !v) continue;
-      process.env[k] = v;
+      // With the loopback relay, running harnesses get the new token too; without it, only later ones.
+      if (!modelProxy()?.take(k, v)) process.env[k] = v;
       applied.push(k);
     }
     if (msg.id) api.reply(msg, { applied });
