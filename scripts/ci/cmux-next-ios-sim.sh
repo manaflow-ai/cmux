@@ -1211,15 +1211,53 @@ if [[ "$mode" == pair-e2e ]]; then
   build_settings+=("CMUX_MOBILE_DEV_TAG=.$mac_tag")
   build_settings+=("CMUX_MOBILE_TAG=.$mac_tag")
 fi
+# device_app_build: the unsigned Demo device app (try, handoff) into $dd_root/dd-device, its log in
+# $work/build-device.log, with Xcode's compilation cache (2026-11-29, Leo: "speaking of. can we do faster iphone
+# builds?"). Every device build compiled every module cold: DerivedData is this step's own $work. The cache is
+# content-addressed, so a hit is the output of the same inputs, never a stale incremental state. On a fleet Mac
+# scripts/ci/fleet-compilation-cache.sh hands out the managed fleet CAS (the macOS nightly and the INTERNAL archive
+# read the same one), with prefix mapping so another checkout root still hits; elsewhere $work/../compilation-cache.
+# A build that fails on the fleet cache runs once more on the local one (lib/fleet-cache-fallback.sh).
+# CMUX_IOS_DEVICE_COMPILATION_CACHE=0 builds it cold, as before.
+device_app_xcodebuild() {
+  local settings=() setting
+  if [[ "${CMUX_IOS_DEVICE_COMPILATION_CACHE:-1}" != 0 ]]; then
+    settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
+    while IFS= read -r setting; do settings+=("$setting"); done < <(bash scripts/ci/fleet-compilation-cache.sh)
+    [[ " ${settings[*]} " == *" COMPILATION_CACHE_CAS_PATH="* ]] ||
+      settings+=(COMPILATION_CACHE_CAS_PATH="$root/.build/compilation-cache")
+  fi
+  xcodebuild -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration Demo \
+    -destination 'generic/platform=iOS' -derivedDataPath "$dd_root/dd-device" \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM=7WLXT3NR37 \
+    ARCHS=arm64 ONLY_ACTIVE_ARCH=YES "${build_settings[@]}" ${settings[@]+"${settings[@]}"} build
+}
+device_app_build() {
+  local log="$work/build-device.log" status last tally started=$SECONDS
+  rm -f "$log" "$log.retry"
+  if [[ "${CMUX_IOS_DEVICE_COMPILATION_CACHE:-1}" == 0 || ! -f scripts/ci/lib/fleet-cache-fallback.sh ||
+        ! -f scripts/ci/fleet-compilation-cache.sh ]]; then
+    CMUX_IOS_DEVICE_COMPILATION_CACHE=0 device_app_xcodebuild >"$log" 2>&1 && status=0 || status=$?
+    note "- device app compilation cache: off; xcodebuild $((SECONDS - started)) s"
+    return "$status"
+  fi
+  # shellcheck disable=SC1091
+  source scripts/ci/lib/fleet-cache-fallback.sh
+  local where=local
+  cmux_fleet_cache_in_use scripts/ci && where="managed fleet CAS"
+  cmux_fleet_cache_build scripts/ci "$log" device_app_xcodebuild >/dev/null && status=0 || status=$?
+  last="$log"; [[ ! -f "$log.retry" ]] || { last="$log.retry"; where="$where, retried on local"; cp "$log.retry" "$log"; }
+  # Xcode's own tally ("N hits / M cacheable tasks"; release-build-summary.sh reads the same line).
+  tally=$(grep -oE '[0-9]+ *(hits? *)?/ *[0-9]+ +cacheable tasks?' "$last" | tail -n 1 || true)
+  note "- device app compilation cache: $where, ${tally:-no hits line}; xcodebuild $((SECONDS - started)) s"
+  return "$status"
+}
 if [[ "$mode" == try ]]; then
   # The cmux Dev app: device only. No CMUX_MOBILE_DEV_TAG (Demo's is empty), so no build space: the
   # person's real data, paired with their NIGHTLY Mac. Unsigned; try.sh signs it on the Mac with the phone.
   build_settings+=("CMUX_MOBILE_TAG=.dev" "CMUX_MOBILE_DISPLAY_NAME=cmux Dev" "CMUX_MOBILE_SOURCE_COMMIT=$(git rev-parse HEAD)")
   set +e
-  xcodebuild -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration Demo \
-    -destination 'generic/platform=iOS' -derivedDataPath "$dd_root/dd-device" \
-    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM=7WLXT3NR37 \
-    ARCHS=arm64 ONLY_ACTIVE_ARCH=YES "${build_settings[@]}" build >"$work/build-device.log" 2>&1
+  device_app_build
   status=$?
   set -e
   grep -E "error:|BUILD (SUCCEEDED|FAILED)" "$work/build-device.log" | sort -u | head -40 || true
@@ -1343,10 +1381,7 @@ elif [[ "$mode" == handoff ]]; then
   # Unsigned: the person's Mac signs it for its phones. DEVELOPMENT_TEAM still names the team, so
   # Info.plist's CmuxMobileKeychainGroup is the group the local signature grants.
   set +e
-  xcodebuild -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration Demo \
-    -destination 'generic/platform=iOS' -derivedDataPath "$dd_root/dd-device" \
-    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM=7WLXT3NR37 \
-    ARCHS=arm64 ONLY_ACTIVE_ARCH=YES "${build_settings[@]}" build >"$work/build-device.log" 2>&1
+  device_app_build
   status=$?
   set -e
   grep -E "error:|BUILD (SUCCEEDED|FAILED)" "$work/build-device.log" | sort -u | head -40 || true

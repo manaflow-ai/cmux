@@ -391,6 +391,79 @@ export const ghGraphql = async (query: string, variables: Record<string, unknown
   }
 }
 
+/** What `stale --issue` does to the `prod-stale` issue; unknown (neither stale nor current) leaves it alone. */
+export type StalePage = { stale: boolean; current: boolean; body: string; marker: string }
+const STALE_TITLE = "cmux-api production is stale"
+const STALE_MARK = "<!-- prod-stale state:"
+/** The newest state marker in an issue's body and comments ("" when none). */
+const lastStaleMarker = (bodies: ReadonlyArray<string>) => [...bodies].reverse().find((b) => b.includes(STALE_MARK)) ?? ""
+
+const pageStaleIssueRest = async ({ stale, current, body, marker }: StalePage): Promise<string> => {
+  const open = ((await gh(`/issues?state=open&labels=prod-stale&per_page=5`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)) as Array<{ number: number; body?: string; pull_request?: unknown }>).filter((i) => !i.pull_request)[0]
+  if (stale && !open) {
+    await gh(`/issues`, { method: "POST", body: JSON.stringify({ title: STALE_TITLE, body, labels: ["prod-stale"] }) }, GH_RETRY_DELAYS_MS, NO_WAIT)
+    return "opened"
+  }
+  if (stale && open) {
+    const comments = (await gh(`/issues/${open.number}/comments?per_page=100`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)) as Array<{ body: string }>
+    if (lastStaleMarker([open.body ?? "", ...comments.map((c) => c.body)]).includes(marker)) return "unchanged"
+    await gh(`/issues/${open.number}/comments`, { method: "POST", body: JSON.stringify({ body }) }, GH_RETRY_DELAYS_MS, NO_WAIT)
+    return "commented"
+  }
+  if (current && open) {
+    await gh(`/issues/${open.number}/comments`, { method: "POST", body: JSON.stringify({ body }) }, GH_RETRY_DELAYS_MS, NO_WAIT)
+    await gh(`/issues/${open.number}`, { method: "PATCH", body: JSON.stringify({ state: "closed", state_reason: "completed" }) }, GH_RETRY_DELAYS_MS, NO_WAIT)
+    return "closed"
+  }
+  return "unchanged"
+}
+
+const STALE_ISSUE_QUERY = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id label(name: "prod-stale") { id }
+  issues(states: OPEN, labels: ["prod-stale"], first: 5, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { id number body comments(last: 100) { nodes { body } } } } } }`
+
+/** The same page over GraphQL, whose hour is apart from REST's. A mutation is never retried (a 5xx may have written it). */
+const pageStaleIssueGraphql = async ({ stale, current, body, marker }: StalePage): Promise<string> => {
+  const [owner, name] = (process.env.GITHUB_REPOSITORY ?? "manaflow-ai/cmux").split("/")
+  const repo = (await ghGraphql(STALE_ISSUE_QUERY, { owner, name })).repository as {
+    id: string; label: { id: string } | null; issues: { nodes: Array<{ id: string; number: number; body: string; comments: { nodes: Array<{ body: string }> } }> }
+  }
+  const open = repo.issues.nodes[0]
+  const comment = (subjectId: string) => ghGraphql(`mutation($id: ID!, $body: String!) { addComment(input: { subjectId: $id, body: $body }) { clientMutationId } }`, { id: subjectId, body }, [])
+  if (stale && !open) {
+    if (!repo.label) throw new Error("GitHub GraphQL: the prod-stale label is missing, and createIssue cannot make it")
+    await ghGraphql(`mutation($repo: ID!, $title: String!, $body: String!, $labels: [ID!]) { createIssue(input: { repositoryId: $repo, title: $title, body: $body, labelIds: $labels }) { issue { number } } }`, { repo: repo.id, title: STALE_TITLE, body, labels: [repo.label.id] }, [])
+    return "opened"
+  }
+  const last = open ? lastStaleMarker([open.body ?? "", ...open.comments.nodes.map((c) => c.body)]) : ""
+  if (stale && open) {
+    if (last.includes(marker)) return "unchanged"
+    await comment(open.id)
+    return "commented"
+  }
+  if (current && open) {
+    // REST may have posted this comment before its hour ran out on the close: post it once.
+    if (!last.includes(marker)) await comment(open.id)
+    await ghGraphql(`mutation($id: ID!) { closeIssue(input: { issueId: $id, stateReason: COMPLETED }) { clientMutationId } }`, { id: open.id }, [])
+    return "closed"
+  }
+  return "unchanged"
+}
+
+/**
+ * Opens, comments on or closes the `prod-stale` issue. A spent REST hour goes to GraphQL at once: in backend.yml run
+ * 46278219787 (2026-11-29 15:36Z) the issue read got "API rate limit exceeded for installation", the step exited 2, and
+ * the page never fired while production sat 47 commits behind a stale G6 hold. Any other error still throws.
+ */
+export const pageStaleIssue = async (page: StalePage): Promise<string> => {
+  try {
+    return await pageStaleIssueRest(page)
+  } catch (e) {
+    if (!(e instanceof GitHubHourSpent)) throw e
+    console.error(`prod-promote: ${e.message}; updating the prod-stale issue over GraphQL instead`)
+    return pageStaleIssueGraphql(page)
+  }
+}
+
 /** backend.yml's workflow node (GET /repos/manaflow-ai/cmux/actions/workflows/backend.yml .node_id; fixed while the file keeps its name). */
 export const BACKEND_WORKFLOW_NODE = "W_kwDORDHQWM4WOJGc"
 
@@ -708,18 +781,8 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     console.log(`prod-promote: ${stale ? "STALE" : state.toUpperCase()} ${reason}`)
     if (rest.includes("--issue")) {
       const marker = `<!-- prod-stale state: ${state} -->`
-      const open = ((await gh(`/issues?state=open&labels=prod-stale&per_page=5`)) as Array<{ number: number; body?: string; pull_request?: unknown }>).filter((i) => !i.pull_request)[0]
       const body = `${reason}\n\nChecked ${new Date(now).toISOString()} by backend.yml promote-gates (scripts/cmux-next/release/prod-promote.ts). Fix: promote the staging-proven commit or release the hold.\n${marker}`
-      if (stale && !open) await gh(`/issues`, { method: "POST", body: JSON.stringify({ title: "cmux-api production is stale", body, labels: ["prod-stale"] }) })
-      else if (stale && open) {
-        const comments = (await gh(`/issues/${open.number}/comments?per_page=100`)) as Array<{ body: string }>
-        const last = [open.body ?? "", ...comments.map((c) => c.body)].reverse().find((b) => b.includes("<!-- prod-stale state:")) ?? ""
-        if (!last.includes(marker)) await gh(`/issues/${open.number}/comments`, { method: "POST", body: JSON.stringify({ body }) })
-      } else if (state === "current" && open) {
-        await gh(`/issues/${open.number}/comments`, { method: "POST", body: JSON.stringify({ body }) })
-        await gh(`/issues/${open.number}`, { method: "PATCH", body: JSON.stringify({ state: "closed", state_reason: "completed" }) })
-      }
-      // unknown: no change to the issue.
+      await pageStaleIssue({ stale, current: state === "current", body, marker })
     }
     return stale ? 1 : state === "unknown" ? 4 : 0
   }

@@ -335,6 +335,9 @@ impl Hub {
     }
 }
 
+#[path = "start_roles.rs"]
+mod start_roles;
+
 #[cfg(test)]
 #[path = "successors_tests.rs"]
 mod tests;

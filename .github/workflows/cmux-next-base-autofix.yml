@@ -1387,8 +1387,11 @@ jobs:
           permission-contents: write
 
       # base-autofix-land.sh opens the pull request for Swift rewrites it cannot compile (as
-      # package-deps-heal does). Its own mint, so a missing pull-requests grant on the App costs only
-      # that pull request (opened with GITHUB_TOKEN instead), never the push.
+      # package-deps-heal does). The route App opens it (ci-guard-attribution.yml): the autofix App's
+      # installation has no pull-requests permission, so asking it for one failed this mint on every
+      # run (422 "The permissions requested are not granted to this installation", runs 46248377601,
+      # 46256141765) and the pull request fell back to GITHUB_TOKEN. Its own mint, so a missing grant
+      # costs only that pull request, never the push.
       - name: Mint the pull-request token
         id: pr-token
         if: steps.commit.outputs.changed == 'true' && vars.CMUX_NEXT_BASE_AUTOFIX == '1'
@@ -1396,12 +1399,31 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
-          private-key: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-pull-requests: write
+
+      # The base-autofix-sources push (the Swift rewrites' proposal branch) only. Making that branch at a
+      # feat-cmux-next commit makes GitHub check its workflow files against main's, which a token without
+      # workflows refuses ("Unable to determine if workflow can be created or updated due to timeout;
+      # `workflows` scope may be required"): runs 46248377601, 46256141765 and 46267761313 (2026-11-29),
+      # every finished run that day. cmux-bot holds workflows (cloud-devbox-image-rebake.yml); the push
+      # App's mint stays contents-only, so a missing grant here costs only the proposal, never the push.
+      - name: Mint the sources-branch token
+        id: sources-token
+        if: steps.commit.outputs.changed == 'true' && vars.CMUX_NEXT_BASE_AUTOFIX == '1' && vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
-          permission-pull-requests: write
+          permission-workflows: write
 
       - name: Push the repairs
         id: push
@@ -1434,6 +1456,8 @@ jobs:
           TOKEN: ${{ steps.push-token.outputs.token || github.token }}
           # The Swift rewrites' pull request only (gh pr list/create in base-autofix-land.sh).
           PR_TOKEN: ${{ steps.pr-token.outputs.token || github.token }}
+          # The base-autofix-sources push only (push_sources in base-autofix-land.sh); empty: TOKEN.
+          SOURCES_TOKEN: ${{ steps.sources-token.outputs.token }}
           # The compile gate (base-autofix-compile-gate.sh): a repair that changes Swift is pushed only after
           # fleet-compile-check.yml passes its candidate. Like TOKEN, only the push sees it.
           COMPILE_GATE_TOKEN: ${{ github.token }}

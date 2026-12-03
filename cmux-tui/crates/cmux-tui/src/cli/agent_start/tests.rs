@@ -406,8 +406,8 @@ fn w3h_antigravity_resume_falls_back_to_agy() {
 /// Cursor CLI on PATH, with its `--resume <chatId>` grammar.
 #[test]
 fn w3h_cursor_resume_falls_back_to_cursor_agent() {
-    let launch = resume_launch(None, &env(), &Options::default(), "cursor", SESSION)
-        .expect("resume launch");
+    let launch =
+        resume_launch(None, &env(), &Options::default(), "cursor", SESSION).expect("resume launch");
     assert_eq!(launch.launcher, "cursor-agent");
     assert_eq!(launch.args, strings(&["--resume", SESSION]));
 }

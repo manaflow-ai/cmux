@@ -63,6 +63,19 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "gh-write",
+        &[
+            (
+                "Merge a pull request through this machine's write meter",
+                "acpmux gh-write -- pr merge 1234 --squash",
+            ),
+            (
+                "Comment on a private repo's issue",
+                "acpmux gh-write --private -- issue comment 12 --body-file note.md",
+            ),
+        ],
+    ),
+    (
         "gh-read",
         &[
             (
@@ -105,6 +118,16 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[
             ("Sample the disk and run a pass if one is due", "acpmux care tick"),
             ("Run the pass even with auto cleanup off", "acpmux care tick --force"),
+        ],
+    ),
+    (
+        "care paused-clean",
+        &[
+            ("Print what a paused machine's clean would remove", "acpmux care paused-clean ~/src/app"),
+            (
+                "Remove it, with week-old npm cache entries too",
+                "acpmux care paused-clean ~/src/app --cache ~/.npm/_cacache --apply",
+            ),
         ],
     ),
     (

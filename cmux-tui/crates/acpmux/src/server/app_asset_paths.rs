@@ -17,10 +17,9 @@ pub(crate) fn asset(path: &str) -> Option<(&str, &'static str)> {
         | "__snapshot/chat.js" => "text/javascript; charset=utf-8",
         _ => {
             let (directory, name) = relative.split_once('/')?;
-            // chunks/c/: each lazy chunk again as a classic script (webviews/scripts/agent-pane/classicScript.mjs),
-            // loaded in place of `import()` under the page's `cmux.paneClassicChunks` key. Scripts only.
-            let (directory, name) = match name.strip_prefix("c/") {
-                Some(classic) if directory == "chunks" => ("chunks/c", classic),
+            // A lazy chunk's classic copy (agent-pane/classicScript.mjs): chunks/c/<chunk>.js.
+            let (directory, name) = match (directory, name.strip_prefix("c/")) {
+                ("chunks", Some(name)) if name.ends_with(".js") => ("chunks/c", name),
                 _ => (directory, name),
             };
             if !matches!(directory, "chunks" | "chunks/c" | "locales")

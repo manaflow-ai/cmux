@@ -99,24 +99,43 @@ fn runnable(row: &HarnessHealth) -> Option<Vec<String>> {
     row.auto_update.then(|| updatable(row)).flatten()
 }
 
+/// A background CLI slot from `gate` for an updater (`asker`; none for a `Person`'s, nor once a
+/// person waits, `person`), then `program`'s install guard, in that order. The guard holds every
+/// new turn of the program, so it is never held while the updater queues for a slot: an ACP
+/// probe can hold the only one for its 60 s bound, and a person's turn waits on no slot.
+async fn slot_then_install<'g>(
+    gate: &'g crate::background_cli::Gate,
+    program: &std::sync::Arc<super::turns::Program>,
+    asker: crate::background_cli::Asker,
+    person: &crate::background_cli::PersonWaits,
+) -> (Option<tokio::sync::SemaphorePermit<'g>>, super::turns::Install) {
+    let slot = gate.slot_unless(asker, person).await;
+    (slot, program.install().await)
+}
+
 /// Runs one updater: whether it succeeded, and its last output line (or why
-/// it did not finish).
+/// it did not finish). `slot`: the background CLI slot it took (`slot_then_install`), held
+/// until it ends; with one it runs at background priority (`background_cli`).
 async fn run_updater(
     argv: &[String],
     channel: super::channel::Channel,
     guard: super::turns::Install,
+    slot: Option<tokio::sync::SemaphorePermit<'static>>,
 ) -> (bool, String) {
+    use crate::background_cli::{Asker, on_this_thread};
     let run = argv.to_vec();
+    let class = if slot.is_some() { Asker::Background } else { Asker::Person };
     let outcome = tokio::task::spawn_blocking(move || {
         // Cancellation of the waiter cannot release the install lock while the subprocess runs.
         let _install = guard;
+        let _slot = slot;
         let run = if channel == super::channel::Channel::Bun {
             super::channel::bun::pin_manager(&run, crate::config::which)
                 .ok_or_else(|| "harness_update_plan.unavailable".to_owned())?
         } else {
             run
         };
-        probe::run(&run, &BTreeMap::new(), UPDATE_LIMIT)
+        on_this_thread(class, || probe::run(&run, &BTreeMap::new(), UPDATE_LIMIT))
     })
     .await
     .unwrap_or_else(|e| Err(e.to_string()));
@@ -212,11 +231,18 @@ impl HealthService {
                 Some(result) => result.clone(),
                 None => {
                     let program = self.turns.program(&row.program);
-                    let guard = program.install().await;
+                    // The slot first, then the install guard (`slot_then_install`).
+                    let (slot, guard) = slot_then_install(
+                        &crate::background_cli::GATE,
+                        &program,
+                        crate::background_cli::Asker::Background,
+                        &self.person,
+                    )
+                    .await;
                     if !is_on(path.as_deref(), &row.id) {
                         continue;
                     }
-                    let (ok, detail) = run_updater(&argv, row.channel, guard).await;
+                    let (ok, detail) = run_updater(&argv, row.channel, guard, slot).await;
                     tracing::info!(harness = %row.id, ok, "auto-update ran");
                     let result = AutoUpdateResult {
                         at: now_ms(),
@@ -248,7 +274,11 @@ impl HealthService {
         check: impl std::future::Future<Output = Vec<HarnessHealth>>,
         ids: Option<&BTreeSet<String>>,
     ) -> (Vec<HarnessHealth>, Vec<(String, Requested)>) {
+        // The person waits behind an auto-update that may hold the lock: its updaters stop
+        // queueing for background CLI slots meanwhile (`background_cli`).
+        let waiting = self.person.wait();
         let _one = self.updating.lock().await;
+        drop(waiting);
         if self.fixed() {
             // A capture fixture's commands describe no install on this machine.
             let rows = self.rows();
@@ -305,7 +335,8 @@ impl HealthService {
                 None => {
                     let program = self.turns.program(&row.program);
                     let guard = program.install().await;
-                    let result = run_updater(&argv, row.channel, guard).await;
+                    // The person's own: no slot.
+                    let result = run_updater(&argv, row.channel, guard, None).await;
                     tracing::info!(harness = %id, ok = result.0, "requested update ran");
                     done.insert(argv, result.clone());
                     result
@@ -320,6 +351,32 @@ impl HealthService {
 #[cfg(all(test, unix))]
 mod owner_only_tests {
     use super::*;
+
+    /// With the background CLI gate full, a queued auto-update has not taken its program's
+    /// install guard: a person's turn on that program starts at once. It takes the guard once
+    /// a slot frees, and then holds new turns, as before.
+    #[tokio::test]
+    async fn a_queued_background_updater_does_not_hold_its_programs_install_guard() {
+        use crate::background_cli::{Asker, Gate, PersonWaits};
+        use futures::FutureExt as _;
+        let gate = Gate::new(1);
+        let person = PersonWaits::default();
+        let turns = super::super::turns::InstallTurns::default();
+        let program = turns.program("/usr/local/bin/codex");
+        let held = gate.slot(Asker::Background).await;
+        assert!(held.is_some());
+        let mut queued = Box::pin(slot_then_install(&gate, &program, Asker::Background, &person));
+        assert!((&mut queued).now_or_never().is_none(), "the gate is full: the updater queues");
+        let turn = program.clone().turn().now_or_never();
+        assert!(turn.is_some(), "a turn on the program is not held behind the queued updater");
+        drop(turn);
+        drop(held);
+        let (slot, install) = queued.await;
+        assert!(slot.is_some());
+        assert!(program.clone().turn().now_or_never().is_none(), "the install now holds turns");
+        drop(install);
+        assert!(program.clone().turn().now_or_never().is_some());
+    }
 
     /// `harness-auto-update.json` is owner-only whatever the umask, like the rest of the acpmux
     /// home (ergo-walk2, 2026-10-25), and a temporary file a crashed run left changes nothing.

@@ -30,9 +30,10 @@ def tree_inputs() -> list[str]:
 
 
 def steps_inputs(job: str) -> list[str]:
-    data = tomllib.loads((ROOT / "ci/steps.toml").read_text())
+    sys.path.insert(0, str(ROOT / "scripts/ci"))
+    import ci_steps  # the table and its ci/steps.d step files, merged
     globs: list[str] = []
-    for step in data.get("step", {}).values():
+    for step in ci_steps.raw_steps().values():
         if step.get("job") == job:
             globs += step.get("inputs", ["**"])  # a step with no inputs reads everything
     return globs

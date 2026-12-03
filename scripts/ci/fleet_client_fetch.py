@@ -42,7 +42,8 @@ def _no_route(exc: BaseException) -> bool:
 
 
 def _get(url: str, timeout: float) -> bytes:
-    with urllib.request.urlopen(url, timeout=timeout) as resp:
+    request = urllib.request.Request(url, headers={"User-Agent": "cmux-fleet-client-fetch/1"})
+    with urllib.request.urlopen(request, timeout=timeout) as resp:
         return resp.read()
 
 

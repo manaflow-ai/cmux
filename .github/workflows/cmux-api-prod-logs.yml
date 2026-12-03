@@ -11,6 +11,11 @@ name: cmux-api production logs
 on:
   workflow_dispatch:
     inputs:
+      service:
+        description: "Worker to read: cmux-api (production) or cmux-api-staging"
+        type: choice
+        options: [cmux-api, cmux-api-staging]
+        default: cmux-api
       account:
         description: "Exact parsed team/account id. Missing or conflicting identities are never published."
         required: true

@@ -315,10 +315,13 @@ class ClippyChangedTests(unittest.TestCase):
             # 141020758253: lint done 16.5 min in, after a 15.5-min run: 23.5 min left, ~33 min needed.
             self.assertFalse(MODULE.autofix_fits(15.5 * 60, now=1000 + 16.5 * 60))
             self.assertTrue(MODULE.autofix_fits(2 * 60, now=1000 + 5 * 60))
+            # Without the budget (a local run) it always fits. The clippy job itself sets both, so clear them here.
+            for key in env:
+                os.environ.pop(key)
+            self.assertTrue(MODULE.autofix_fits(10 ** 6))
         finally:
             for key, value in old.items():
                 os.environ.pop(key, None) if value is None else os.environ.__setitem__(key, value)
-        self.assertTrue(MODULE.autofix_fits(10 ** 6))
 
     def test_autofixed_ok_is_strict_on_an_autofix_head(self) -> None:
         self.write("cmux-tui/crates/b/src/lib.rs", "pub fn changed() {}\n")

@@ -53,7 +53,7 @@ impl HeldConnection {
         let (writer, outbound) = captured_writer();
         let scheduler =
             Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
-        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         let (gates, waits): (Vec<_>, Vec<_>) = (0..held)
             .map(|_| {
                 let (gate, wait) = mpsc::channel::<()>();

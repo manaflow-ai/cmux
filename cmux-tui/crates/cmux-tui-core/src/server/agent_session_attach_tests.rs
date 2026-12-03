@@ -1030,7 +1030,7 @@ fn the_remote_relay_denies_every_agent_session_verb() {
     let surface = agent_tab(&mux, Some(SESSION));
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients.register(ClientTransport::Remote, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Remote, writer.clone());
     for frame in every_verb(surface) {
         assert!(remote_relay::gate::check_frame(&frame.to_string()).is_err());
         remote_relay::handle_frame(&mux, client, &frame.to_string(), &writer);
@@ -1073,10 +1073,10 @@ fn every_verb_is_refused_on_every_untrusted_connection() {
     let surface = agent_tab(&mux, Some(SESSION));
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let websocket = mux.control_clients.register(ClientTransport::WebSocket, writer.clone());
+    let websocket = mux.control_clients().register(ClientTransport::WebSocket, writer.clone());
     // A Unix connection that carries a paired install's link stamp is remote.
     mux.record_remote_check("inst_peer").unwrap();
-    let stamped = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let stamped = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let peer = crate::remote_relay_state::LinkPeer {
         install: "inst_peer".into(),
         user: "42".into(),
@@ -1688,7 +1688,7 @@ fn owner_cloud_chat_login_forwards_non_claude_providers() {
     mux.set_agent_start_host(Arc::new(|| AgentStartHost::OwnerCloud));
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients.register(ClientTransport::Remote, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Remote, writer.clone());
     let peer = crate::remote_relay_state::LinkPeer {
         install: "inst_owner_card".into(),
         user: "42".into(),
@@ -1696,7 +1696,7 @@ fn owner_cloud_chat_login_forwards_non_claude_providers() {
     };
     mux.record_remote_check(&peer.install).unwrap();
     mux.bind_remote_peer_checked(client, &peer, true).unwrap();
-    mux.control_clients.state.lock().unwrap().clients.get_mut(&client).unwrap().native_vm_kind =
+    mux.control_clients().state.lock().unwrap().clients.get_mut(&client).unwrap().native_vm_kind =
         Some(Some(cmux_link::token::VmKind::Owner));
     let surface = agent_tab(&mux, Some(SESSION));
     let send = |id: u64, mut request: Value| {
@@ -2326,20 +2326,21 @@ fn detach_and_disconnect_close_the_acpmux_link() {
     let second = agent_tab(&mux, Some(SESSION));
     let mut client = Client::connect(&mux, "detach");
     assert_eq!(attach(&mut client, first)["ok"], json!(true));
-    assert_eq!(mux.control_clients.agent_sessions.attachment_count(), 1);
+    assert_eq!(mux.control_clients().agent_sessions.attachment_count(), 1);
     assert_eq!(
         client.request(json!({"cmd":"agent-session-detach","surface":first}))["ok"],
         json!(true)
     );
-    assert_eq!(mux.control_clients.agent_sessions.attachment_count(), 0);
+    assert_eq!(mux.control_clients().agent_sessions.attachment_count(), 0);
     assert_eq!(fake.frame()["method"], json!("_acpmux/attach"));
     assert_eq!(attach(&mut client, second)["ok"], json!(true));
     drop(client);
     let deadline = Instant::now() + WAIT;
-    while mux.control_clients.agent_sessions.attachment_count() != 0 && Instant::now() < deadline {
+    while mux.control_clients().agent_sessions.attachment_count() != 0 && Instant::now() < deadline
+    {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(mux.control_clients.agent_sessions.attachment_count(), 0);
+    assert_eq!(mux.control_clients().agent_sessions.attachment_count(), 0);
 }
 
 #[test]
@@ -2351,7 +2352,7 @@ fn attachments_past_the_old_caps_of_8_per_connection_and_64_in_all_attach() {
         let surface = agent_tab(&mux, Some(SESSION));
         assert_eq!(attach(&mut client, surface)["ok"], json!(true));
     }
-    assert_eq!(mux.control_clients.agent_sessions.attachment_count(), 72);
+    assert_eq!(mux.control_clients().agent_sessions.attachment_count(), 72);
 }
 
 #[test]
@@ -2384,7 +2385,7 @@ fn a_record_that_names_a_session_only_by_prefix_is_not_attached() {
     let surface = agent_tab(&mux, Some("acp_sess"));
     let mut client = Client::connect(&mux, "prefix");
     assert_code(&attach(&mut client, surface), "agent_session.unknown_tab");
-    assert_eq!(mux.control_clients.agent_sessions.attachment_count(), 0);
+    assert_eq!(mux.control_clients().agent_sessions.attachment_count(), 0);
 }
 
 #[test]

@@ -17,7 +17,10 @@
 //! session's start takes the policy and harness its CLI would: the session is the person's
 //! agent, not an outside app.
 
-use super::guest::{CliError, machine_rows, machines_text, new_result, run_bounded, session_name};
+use super::guest::{
+    CliError, late_outcome_path, machine_rows, machines_text, new_result, run_bounded,
+    run_bounded_noting, session_name,
+};
 use super::*;
 use cmux_json::JsonSet as _;
 
@@ -133,29 +136,20 @@ async fn new(args: &Value) -> Value {
         Ok(v) => v,
         Err(e) => return error_result(e),
     };
-    match run_acpmux(&argv, Some(&prompt), CLI_WAIT).await {
+    let outcome = late_outcome_path(&name);
+    match run_acpmux(&argv, Some(&prompt), CLI_WAIT, Some(outcome.clone())).await {
         Ok(out) => match serde_json::from_str::<Value>(out.trim()) {
             Ok(record) => new_result(&name, &record),
             Err(_) => ok(format!("Started {name}. {}", out.trim()), json!({"name": name})),
         },
-        Err(CliError::Late) => still_starting(&name),
+        Err(CliError::Late) => super::guest::still_starting(&name, &outcome, CLI_WAIT),
         Err(CliError::Failed(why)) => error_result(why),
     }
 }
 
-fn still_starting(name: &str) -> Value {
-    ok(
-        format!(
-            "{name} is still starting (over {} s); check it with info or ls in a minute.",
-            CLI_WAIT.as_secs()
-        ),
-        json!({"name": name, "starting": true}),
-    )
-}
-
 async fn machines() -> Value {
     let argv = ["--json", "machine", "ls"].map(str::to_owned);
-    match run_acpmux(&argv, None, MACHINES_WAIT).await {
+    match run_acpmux(&argv, None, MACHINES_WAIT, None).await {
         Ok(out) => match serde_json::from_str::<Value>(out.trim()) {
             Ok(list) => {
                 let rows = machine_rows(&list);
@@ -268,10 +262,11 @@ async fn run_acpmux(
     argv: &[String],
     stdin: Option<&str>,
     wait: Duration,
+    late: Option<std::path::PathBuf>,
 ) -> Result<String, CliError> {
     let me = crate::self_command::SelfCommand::current()
         .map_err(|e| CliError::Failed(format!("{e}")))?;
-    run_cli(&me, argv, stdin, wait).await
+    run_cli(&me, argv, stdin, wait, late).await
 }
 
 /// [`run_bounded`] on `me` with `argv`.
@@ -280,12 +275,13 @@ async fn run_cli(
     argv: &[String],
     stdin: Option<&str>,
     wait: Duration,
+    late: Option<std::path::PathBuf>,
 ) -> Result<String, CliError> {
     // The chat's env, caller token included, as its own shell's `acpmux` would have: in the
     // daemon's gateway it is the request's scope, which a child does not inherit.
     let mut command = me.process_command(argv);
     command.envs(crate::tool_env::scoped());
-    run_bounded(command, "acpmux", argv, stdin, wait).await
+    run_bounded_noting(command, "acpmux", argv, stdin, wait, late).await
 }
 
 #[cfg(test)]

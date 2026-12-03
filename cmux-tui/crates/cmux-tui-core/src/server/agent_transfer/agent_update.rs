@@ -190,7 +190,7 @@ pub(in crate::server) fn try_handle(
     };
     let id = object.remove("id");
     // Trust first: an untrusted client gets one answer whatever it sent.
-    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return Some(reply(writer, id, Err(Failure::NotTrusted)));
     }
     let expected_machine = object.remove("expected_machine_id");
@@ -219,7 +219,7 @@ pub(in crate::server) fn try_handle(
             return Some(reply(writer, id, Err(Failure::OwnerMismatch)));
         }
     }
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return Some(reply(writer, id, Err(Failure::Unavailable)));
     };
     let slot = match verb {

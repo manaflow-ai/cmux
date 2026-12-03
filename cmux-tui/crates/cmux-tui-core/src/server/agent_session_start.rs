@@ -269,8 +269,12 @@ pub(in crate::server) fn credentials_admitted(
     vm_kind: &Option<Option<String>>,
 ) -> bool {
     mux.agent_host_gate(client, vm_word(vm_kind)).is_ok()
-        && mux.control_clients.agent_sessions.starts.owner_cloud(vm_word(vm_kind) == Some("owner"))
-        && !mux.control_clients.supports_capability(client, super::CLOUD_MOBILE_CHAT_CAPABILITY)
+        && mux
+            .control_clients()
+            .agent_sessions
+            .starts
+            .owner_cloud(vm_word(vm_kind) == Some("owner"))
+        && !mux.control_clients().supports_capability(client, super::CLOUD_MOBILE_CHAT_CAPABILITY)
 }
 
 /// Starts the binary's acpmux daemon (blocking; acpmux bounds its own start).
@@ -470,7 +474,7 @@ impl AgentSessionStarts {
     /// Takes `surface`'s start slot; None while it starts or at the cap.
     /// The slot is given back when the returned guard drops (also on a panic).
     fn reserve(mux: &Arc<Mux>, surface: SurfaceId) -> Option<StartSlot> {
-        let starts = &mux.control_clients.agent_sessions.starts;
+        let starts = &mux.control_clients().agent_sessions.starts;
         let mut starting = starts.starting.lock().unwrap_or_else(|e| e.into_inner());
         (starting.len() < MAX_STARTS && starting.insert(surface))
             .then(|| StartSlot { mux: mux.clone(), surface })
@@ -603,7 +607,7 @@ struct StartSlot {
 
 impl Drop for StartSlot {
     fn drop(&mut self) {
-        let starts = &self.mux.control_clients.agent_sessions.starts;
+        let starts = &self.mux.control_clients().agent_sessions.starts;
         starts.starting.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.surface);
     }
 }
@@ -730,7 +734,7 @@ pub(super) fn start(
         return super::bad_field::refuse_field(writer, id, Some(field));
     }
     let chooses_credential = params.credentials.is_some() || params.claude_machine_login;
-    if chooses_credential && mux.control_clients.agent_sessions.starts.is_team_vm() {
+    if chooses_credential && mux.control_clients().agent_sessions.starts.is_team_vm() {
         return refuse(writer, id, Refusal::PersonalConnectionOnTeamVm);
     }
     if let Err(refusal) = mux.agent_host_gate(client, vm_word(&params.vm_kind)) {
@@ -746,9 +750,11 @@ pub(super) fn start(
     // A team route carries no personal credential. The Cloud VM's creator can select it
     // on a shared VM as well, under the start's existing host and phone gates.
     if params.claude_team_route
-        && (!mux.control_clients.agent_sessions.starts.on_cloud_vm()
+        && (!mux.control_clients().agent_sessions.starts.on_cloud_vm()
             || vm_word(&params.vm_kind) != Some("owner")
-            || mux.control_clients.supports_capability(client, super::CLOUD_MOBILE_CHAT_CAPABILITY))
+            || mux
+                .control_clients()
+                .supports_capability(client, super::CLOUD_MOBILE_CHAT_CAPABILITY))
     {
         return refuse(writer, id, Refusal::OwnerOnly);
     }
@@ -766,7 +772,7 @@ pub(super) fn start(
     // A pre-capability Cloud caller cannot send the owner word, so preserve
     // its historical work-folder start. Non-Cloud callers still need to send
     // an explicit folder.
-    if params.cwd.is_none() && mux.control_clients.agent_sessions.starts.on_cloud_vm() {
+    if params.cwd.is_none() && mux.control_clients().agent_sessions.starts.on_cloud_vm() {
         params.cwd = super::agent_session_folders::own_work_folder(true)
             .map(|path| path.to_string_lossy().into_owned());
     }
@@ -784,7 +790,7 @@ pub(super) fn start(
     // A phone's start (the Cloud mobile carrier, `cloud-mobile-chat-v1`) gets the phone's floor.
     // Read here, before the worker: a phone that leaves mid-start must not lift it.
     let phone =
-        mux.control_clients.supports_capability(client, super::CLOUD_MOBILE_CHAT_CAPABILITY);
+        mux.control_clients().supports_capability(client, super::CLOUD_MOBILE_CHAT_CAPABILITY);
     let Some(slot) = AgentSessionStarts::reserve(mux, params.surface) else {
         return refuse(writer, id, Refusal::Limit);
     };
@@ -811,7 +817,7 @@ pub(super) fn start(
                     data.insert("timings_ms", timings.wire());
                     // Before the answer: the caller may close the tab as soon as it reads it
                     // (phone_carrier.rs).
-                    worker_mux.control_clients.remember_started_tab(client, surface);
+                    worker_mux.control_clients().remember_started_tab(client, surface);
                     ok(&worker_writer, worker_id, data)
                 }
                 Err((refusal, data)) => match timings.refusal_data(refusal, data) {
@@ -951,7 +957,7 @@ fn run(
     let began = Instant::now();
     // The person's agent home lands before the harness spawns, read beside the connect and
     // the catalog (agent_session_home_pull.rs).
-    let starts = &mux.control_clients.agent_sessions.starts;
+    let starts = &mux.control_clients().agent_sessions.starts;
     let home = starts
         .pulls_agent_home(super::agent_session_trust::callers_own_cloud_vm(mux, &params.vm_kind))
         .then(|| HomePull::begin(starts.agent_home_puller()))
@@ -1152,7 +1158,7 @@ fn connect_noting(mux: &Mux, socket: &std::path::Path) -> Result<(Arc<AcpmuxLink
     if let Ok(link) = open() {
         return Ok((link, false));
     }
-    let starts = &mux.control_clients.agent_sessions.starts;
+    let starts = &mux.control_clients().agent_sessions.starts;
     let starter = starts.starter().ok_or(Refusal::AcpmuxUnavailable)?;
     let _one_start = starts.start_lock.lock().unwrap_or_else(|e| e.into_inner());
     // Another start may have brought acpmux up while this one waited.
@@ -1173,7 +1179,7 @@ pub(in crate::server) fn restart_with(
     socket: &std::path::Path,
     restart: impl FnOnce() -> Result<(), String>,
 ) -> Option<Arc<AcpmuxLink>> {
-    let starts = &mux.control_clients.agent_sessions.starts;
+    let starts = &mux.control_clients().agent_sessions.starts;
     let _one_start = starts.start_lock.lock().unwrap_or_else(|e| e.into_inner());
     if let Err(error) = restart() {
         eprintln!("cmux-tui: acpmux handoff for an agent update failed: {error}");
@@ -1325,7 +1331,7 @@ fn start_and_bind(
 ) -> Result<Value, StartRefused> {
     let cwd = params.cwd.as_deref().ok_or(Refusal::BadRequest)?;
     let owner_cloud = mux
-        .control_clients
+        .control_clients()
         .agent_sessions
         .starts
         .owner_cloud(vm_word(&params.vm_kind) == Some("owner"));
@@ -1416,7 +1422,7 @@ fn start_and_bind(
     // runs at the gateways' interactive class: this daemon's unix socket proves no person to
     // acpmux, so without the tag the chat was a script's, ran `background`, and the gateway
     // refused its turns from the interactive reserve (429, 2026-11-28).
-    let cloud = mux.control_clients.agent_sessions.starts.on_cloud_vm();
+    let cloud = mux.control_clients().agent_sessions.starts.on_cloud_vm();
     if let Some(tags) = person_priority_tags(cloud, phone) {
         meta.insert("tags", tags);
     }
@@ -1508,7 +1514,7 @@ fn start_and_bind(
     timings.at("bind");
     // The tab may have closed, or another start bound it, meanwhile.
     let actor = super::super::origin_gate::connection_actor(mux, client);
-    let _rebinding = mux.control_clients.agent_sessions.rebinding();
+    let _rebinding = mux.control_clients().agent_sessions.rebinding();
     let bound = mux
         .bind_conversation_tab_session_as(&actor, params.surface, &session, None, harness)
         .map_err(|_| end(startable(mux, params.surface).err().unwrap_or(Refusal::Refused)));
@@ -1743,7 +1749,7 @@ impl Mux {
         vm_kind: Option<&str>,
     ) -> Result<(), Refusal> {
         let signed = {
-            let state = self.control_clients.state.lock().map_err(|_| Refusal::HostUnverified)?;
+            let state = self.control_clients().state.lock().map_err(|_| Refusal::HostUnverified)?;
             state.clients.get(&client).ok_or(Refusal::HostUnverified)?.native_vm_kind
         };
         let vm_kind = match signed {
@@ -1757,7 +1763,7 @@ impl Mux {
             }
             None => vm_kind,
         };
-        self.control_clients.agent_sessions.starts.host_gate(vm_kind == Some("owner"))?;
+        self.control_clients().agent_sessions.starts.host_gate(vm_kind == Some("owner"))?;
         match vm_kind {
             Some(kind) if kind != "owner" => Err(Refusal::HostUnverified),
             _ => Ok(()),

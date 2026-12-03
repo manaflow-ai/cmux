@@ -86,6 +86,6 @@ impl Mux {
     /// client registry's lock is a leaf: it may be taken under the registry
     /// and state locks, as the reap close does.
     pub(crate) fn terminal_view_attached(&self, view: SurfaceId) -> bool {
-        self.control_clients.attach_observation(&[view]).0
+        self.clients.attach_observation(&[view]).0
     }
 }

@@ -1,5 +1,6 @@
 //! `cmux-vmd-guest`: the agent inside each microVM. Listens on vsock port 52 and serves ping,
-//! exec, read-file, write-file and set-clock, one framed request per connection (see `cmux_vmd::proto`).
+//! exec, read-file, write-file and set-clock, one framed request per connection (see `cmux_vmd::proto`),
+//! file contents and exec output raw after the frame when the host asks for it.
 //!
 //! At start it applies the `cmux.ip6=ADDR/LEN,GW` and `cmux.dns=IP` kernel parameters the host
 //! sets (IPv4 comes from the kernel's own `ip=`). Run it as root from the image's init.
@@ -29,12 +30,13 @@ mod linux {
     use std::io::{self, Read, Write};
     use std::os::fd::FromRawFd;
     use std::os::unix::fs::PermissionsExt;
-    use std::time::Duration;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
 
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD as B64;
     use cmux_process::{Command, Stdio};
-    use cmux_vmd::proto::{GUEST_AGENT_PORT, GuestRequest, GuestResponse, read_frame, write_frame};
+    use cmux_vmd::proto::{GUEST_AGENT_PORT, GuestRequest, GuestResponse, serve_one};
 
     pub fn run() -> io::Result<()> {
         apply_cmdline_network();
@@ -87,44 +89,115 @@ mod linux {
     }
 
     fn serve(mut conn: File) {
-        let reply = match read_frame::<_, GuestRequest>(&mut conn) {
-            Ok(req) => handle(req),
-            Err(e) => GuestResponse::Error { message: format!("bad request: {e}") },
-        };
-        let _ = write_frame(&mut conn, &reply);
+        let _ = serve_one(&mut conn, handle);
+    }
+
+    /// How long the first exec or file call waits for the guest's early boot.
+    const LOCAL_FS_WAIT: Duration = Duration::from_secs(10);
+    static LOCAL_FS_READY: AtomicBool = AtomicBool::new(false);
+
+    /// Wait (once per boot, at most [`LOCAL_FS_WAIT`]) until systemd reaches `sysinit.target`.
+    /// This agent answers its ping early in boot, so a create returns and the first exec or write
+    /// can land before boot is done with `/tmp`. Two steps lose that write: tmpfs mounted over
+    /// `/tmp` hides it (`local-fs.target`), and `systemd-tmpfiles-setup.service`, which runs after
+    /// local-fs, empties `/tmp` (`D /tmp` in tmpfiles.d's `tmp.conf`, applied with `--remove`).
+    /// `sysinit.target` is ordered after both (docs/findings/2026-11-29-sandbox-same-harness-bench.md
+    /// in cmuxterm-hq). The unit's `After=local-fs.target` covers the mount only, and not on every
+    /// image a host runs, so the agent checks for itself. Ping and set-clock do not wait: a boot's
+    /// time to agent stays what it was. No systemd (no `/run/systemd/system`): nothing to wait on.
+    fn wait_local_fs() {
+        if LOCAL_FS_READY.load(Ordering::Acquire) {
+            return;
+        }
+        if std::path::Path::new("/run/systemd/system").exists() {
+            let end = Instant::now() + LOCAL_FS_WAIT;
+            loop {
+                let state = Command::new("systemctl")
+                    .args(["show", "--property=ActiveState", "--value", "sysinit.target"])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .output();
+                let state = match state {
+                    Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_owned(),
+                    Err(_) => break, // no systemctl to ask
+                };
+                // `failed` is final too: a mount that will not come should not hold every call.
+                if state == "active" || state == "failed" {
+                    break;
+                }
+                if Instant::now() >= end {
+                    eprintln!(
+                        "cmux-vmd-guest: sysinit.target still {state:?} after {LOCAL_FS_WAIT:?}"
+                    );
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        LOCAL_FS_READY.store(true, Ordering::Release);
     }
 
     fn err(e: impl std::fmt::Display) -> GuestResponse {
         GuestResponse::Error { message: e.to_string() }
     }
 
-    fn handle(req: GuestRequest) -> GuestResponse {
+    fn handle(req: GuestRequest, body: Vec<u8>) -> (GuestResponse, Vec<u8>) {
+        if matches!(
+            req,
+            GuestRequest::Exec { .. }
+                | GuestRequest::ReadFile { .. }
+                | GuestRequest::WriteFile { .. }
+                | GuestRequest::WriteFileRaw { .. }
+        ) {
+            wait_local_fs();
+        }
+        let plain = |r| (r, Vec::new());
         match req {
-            GuestRequest::Ping => GuestResponse::Pong { uptime_ms: uptime_ms() },
-            GuestRequest::ReadFile { path } => match std::fs::read(&path) {
-                Ok(data) => GuestResponse::File { data: B64.encode(data) },
-                Err(e) => err(format!("{path}: {e}")),
+            GuestRequest::Ping => plain(GuestResponse::Pong { uptime_ms: uptime_ms() }),
+            GuestRequest::ReadFile { path, raw } => match std::fs::read(&path) {
+                Ok(data) if raw => (GuestResponse::FileRaw { len: data.len() as u64 }, data),
+                Ok(data) => plain(GuestResponse::File { data: B64.encode(data) }),
+                Err(e) => plain(err(format!("{path}: {e}"))),
             },
-            GuestRequest::WriteFile { path, data, mode } => {
-                let data = match B64.decode(data) {
-                    Ok(d) => d,
-                    Err(e) => return err(e),
-                };
-                if let Some(parent) = std::path::Path::new(&path).parent() {
-                    let _ = std::fs::create_dir_all(parent);
+            GuestRequest::WriteFile { path, data, mode } => match B64.decode(data) {
+                Ok(data) => plain(write_file(&path, &data, mode)),
+                Err(e) => plain(err(e)),
+            },
+            GuestRequest::WriteFileRaw { path, mode, .. } => plain(write_file(&path, &body, mode)),
+            GuestRequest::Exec { program, args, env, cwd, stdin, timeout_ms, raw_output } => {
+                match exec(program, args, env, cwd, stdin, timeout_ms) {
+                    Ok((exit_code, stdout, stderr)) if raw_output => {
+                        let head = GuestResponse::ExecRaw {
+                            exit_code,
+                            stdout_len: stdout.len() as u64,
+                            stderr_len: stderr.len() as u64,
+                        };
+                        let mut out = stdout;
+                        out.extend_from_slice(&stderr);
+                        (head, out)
+                    }
+                    Ok((exit_code, stdout, stderr)) => plain(GuestResponse::Exec {
+                        exit_code,
+                        stdout: B64.encode(stdout),
+                        stderr: B64.encode(stderr),
+                    }),
+                    Err(e) => plain(e),
                 }
-                match write_atomic(&path, &data, mode) {
-                    Ok(()) => GuestResponse::Ok,
-                    Err(e) => err(format!("{path}: {e}")),
-                }
-            }
-            GuestRequest::Exec { program, args, env, cwd, stdin, timeout_ms } => {
-                exec(program, args, env, cwd, stdin, timeout_ms)
             }
             GuestRequest::SetClock { unix_ns } => match set_clock(unix_ns) {
-                Ok(stepped_ns) => GuestResponse::Clock { stepped_ns },
-                Err(e) => err(format!("set the clock: {e}")),
+                Ok(stepped_ns) => plain(GuestResponse::Clock { stepped_ns }),
+                Err(e) => plain(err(format!("set the clock: {e}"))),
             },
+        }
+    }
+
+    fn write_file(path: &str, data: &[u8], mode: Option<u32>) -> GuestResponse {
+        if let Some(parent) = std::path::Path::new(path).parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match write_atomic(path, data, mode) {
+            Ok(()) => GuestResponse::Ok,
+            Err(e) => err(format!("{path}: {e}")),
         }
     }
 
@@ -185,11 +258,8 @@ mod linux {
         cwd: Option<String>,
         stdin: String,
         timeout_ms: u64,
-    ) -> GuestResponse {
-        let stdin = match B64.decode(stdin) {
-            Ok(s) => s,
-            Err(e) => return err(e),
-        };
+    ) -> Result<(i32, Vec<u8>, Vec<u8>), GuestResponse> {
+        let stdin = B64.decode(stdin).map_err(err)?;
         let mut cmd = Command::new(&program);
         cmd.args(&args)
             .envs(env)
@@ -202,7 +272,7 @@ mod linux {
         }
         let mut child = match cmd.spawn() {
             Ok(c) => c,
-            Err(e) => return err(format!("spawn {program}: {e}")),
+            Err(e) => return Err(err(format!("spawn {program}: {e}"))),
         };
         let pid = child.id();
         let (stdin_pipe, stdout_pipe, stderr_pipe) =
@@ -244,12 +314,8 @@ mod linux {
             }
         });
         match status {
-            Ok(status) => GuestResponse::Exec {
-                exit_code: status.code().unwrap_or(-1),
-                stdout: B64.encode(stdout),
-                stderr: B64.encode(stderr),
-            },
-            Err(e) => err(e),
+            Ok(status) => Ok((status.code().unwrap_or(-1), stdout, stderr)),
+            Err(e) => Err(err(e)),
         }
     }
 

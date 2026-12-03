@@ -16,10 +16,40 @@ fn a_dead_letter_names_the_target_the_reason_and_the_text() {
     assert_eq!(line["sender"], "s1");
     assert_eq!(line["reason"], "failed attempt 4");
     assert_eq!(line["text"], "hi");
-    let long = "x".repeat(TEXT_CHARS + 5);
-    let mut d = d;
-    d.request["prompt"][0]["text"] = json!(long);
-    assert_eq!(super::text_of(&d).chars().count(), TEXT_CHARS + 1);
+    assert_eq!(line["textChars"], 2);
+    assert!(line.get("blocks").is_none(), "{line}");
+}
+
+/// The dead letter keeps the whole message, so it can be resent from the file; only the waking
+/// notice quotes a preview. Before: the line kept 400 characters and `…` of a 4,000-char brief.
+#[test]
+fn a_dead_letter_keeps_the_whole_text_and_the_notice_a_preview() {
+    let long: String = (0..4000).map(|i| char::from(b'a' + (i % 26) as u8)).collect();
+    let d: Delivery = serde_json::from_value(json!({
+        "id": "d2", "target": "far/lane", "state": "failed", "attempts": 8,
+        "request": {"sessionId": "far/lane", "prompt": [
+            {"type": "text", "text": long},
+            {"type": "image", "mimeType": "image/png", "data": "AAAA",
+             "_meta": {"acpmux": {"attachment": {"name": "shot.png"}}}},
+            {"type": "text", "text": "tail"}
+        ]},
+        "error": "the mesh hub refused it", "createdAt": 1, "updatedAt": 2
+    }))
+    .unwrap();
+    let line = line(&d);
+    let text = line["text"].as_str().unwrap();
+    assert_eq!(text, format!("{long}\ntail"));
+    assert_eq!(line["textChars"], 4005);
+    assert!(!text.ends_with('…'));
+    let blocks = line["blocks"].as_array().unwrap();
+    assert_eq!(blocks.len(), 1, "{line}");
+    assert_eq!(blocks[0]["type"], "image");
+    assert!(blocks[0].get("data").is_none(), "no bytes: {line}");
+    let preview = super::preview(text);
+    assert_eq!(preview.chars().count(), TEXT_CHARS + 1);
+    assert!(preview.ends_with('…'));
+    assert_eq!(super::preview("short"), "short");
+    assert_eq!(super::preview(&"y".repeat(TEXT_CHARS)), "y".repeat(TEXT_CHARS));
 }
 
 /// A `mesh.unknown_recipient` bounce for a target this daemon lists live under another address

@@ -36,6 +36,7 @@ fn test_spawn(watch: Watch) -> Sender<Wake> {
     sender
 }
 
+// affected-reads: scripts/cmux-next/live-apply-rules.json docs/benches/relevance-map.toml .github/change-classes.json
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }

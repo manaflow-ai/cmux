@@ -144,6 +144,8 @@ jobs:
         /scripts/select-ci-xcode.sh
         /scripts/ci/xcode-pins.txt
         /scripts/ci/ios_internal_builder.py
+        /scripts/ci/fleet-compilation-cache.sh
+        /scripts/ci/lib/fleet-cache-fallback.sh
         /scripts/cmux-next/check-app-store-rules.py
         /cmux-next-ios/
         !/cmux-next-ios/verify/**
@@ -318,6 +320,8 @@ jobs:
         timeout-minutes: 40
         env:
           CMUX_INTERNAL_SPARSE_ARCHIVE: '1'
+          # Xcode's compilation cache (testflight-build.sh): the fleet CAS on a fleet Mac. IOS_INTERNAL_COMPILATION_CACHE=0 turns it off.
+          CMUX_MOBILE_COMPILATION_CACHE: ${{ vars.IOS_INTERNAL_COMPILATION_CACHE == '0' && '0' || '1' }}
           MARKETING: ${{ steps.stamp.outputs.marketing }}
           BUILD_NUMBER: ${{ steps.stamp.outputs.build_number }}
         run: |
@@ -549,11 +553,19 @@ jobs:
       # Polls this run's job list (20 s while the archive builds, 5 s once its Archive step ended;
       # about 20 reads a run); fails when the archive job ends without handing the archive off.
       # The note then gets 90 s. Before the key and the certificate, so the keychain's idle lock starts after the wait.
+      # A JavaScript step, so the wait reads this run's artifact list with the job's runtime token (the
+      # artifact service download-artifact uses, outside the repository's shared REST budget; run
+      # 46284261962 lost 20 min to HTTP 403 job-list reads). github-script hands its environment to the
+      # child process only, never to $GITHUB_ENV, and no signing material exists yet.
       - name: Wait for the archive
         timeout-minutes: 90
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 -I scripts/ci/ios_internal_wait_handoff.py --deadline-minutes 88
+        with:
+          script: |
+            const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/ios_internal_wait_handoff.py', '--deadline-minutes', '88'], {stdio: 'inherit'})
+            if (run.status !== 0) core.setFailed(`ios_internal_wait_handoff.py exited ${run.status ?? run.signal}`)
 
       - name: Download the archive
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

@@ -972,7 +972,7 @@ impl LinkShares {
         let mux = self.mux.lock().unwrap_or_else(|e| e.into_inner()).upgrade();
         if let Some(mux) = mux {
             let authors = mux
-                .control_clients
+                .control_clients()
                 .agent_sessions
                 .proxy_authors
                 .lock()
@@ -1574,7 +1574,7 @@ impl LinkShares {
         let weak = self.mux.lock().unwrap_or_else(|e| e.into_inner()).clone();
         self.timers.schedule(wait, move || {
             let Some(mux) = weak.upgrade() else { return };
-            let shares = &mux.control_clients.agent_sessions.link_shares;
+            let shares = &mux.control_clients().agent_sessions.link_shares;
             let directory = mux.session_state_directory();
             let slot = shares.shares.lock().unwrap_or_else(|e| e.into_inner());
             let Some(all) = slot.as_ref() else { return };
@@ -1634,7 +1634,7 @@ impl LinkShares {
         let after = Duration::from_millis(at.saturating_sub(self.now()));
         let timer = self.timers.schedule(after, move || {
             if let Some(mux) = weak.upgrade() {
-                mux.control_clients.agent_sessions.link_shares.expired(&mux);
+                mux.control_clients().agent_sessions.link_shares.expired(&mux);
             }
         });
         *armed = Some((timer, at));
@@ -1681,7 +1681,7 @@ pub(crate) fn close_chat_shares(mux: &Mux, session: &str) {
     if mux.agent_transfers.moving_session(session) {
         return;
     }
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     shares.close_chat(directory.as_deref(), session);
     shares.settle(mux);
@@ -1690,7 +1690,7 @@ pub(crate) fn close_chat_shares(mux: &Mux, session: &str) {
 /// Link shares are protected while their chat is in an outgoing transfer. The acpmux list closes
 /// its source copy as part of a successful move, which must not close the room share first.
 pub(crate) fn detach_transferred_chat_shares(mux: &Mux, session: &str) -> Result<(), &'static str> {
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     shares.detach_for_transfer(directory.as_deref(), session)?;
     shares.settle(mux);
@@ -1703,7 +1703,7 @@ pub(crate) fn close_listed_chat_shares(mux: &Mux, session: &str, before: &HashSe
     if mux.agent_transfers.moving_session(session) {
         return;
     }
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     shares.close_where(directory.as_deref(), |s| {
         before.contains(&s.share_id) && s.session == session
@@ -1714,7 +1714,7 @@ pub(crate) fn close_listed_chat_shares(mux: &Mux, session: &str, before: &HashSe
 /// The ids of the open link shares now: taken before acpmux is asked for its chat list, so the
 /// list's sweep ([`close_unlisted_chat_shares`]) never reaches a share created after it.
 pub(crate) fn open_chat_shares(mux: &Mux) -> HashSet<String> {
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     let mut slot = shares.shares.lock().unwrap_or_else(|e| e.into_inner());
     let open = slot.get_or_insert_with(|| shares.load(directory.as_deref())).iter();
@@ -1732,7 +1732,7 @@ pub(crate) fn close_unlisted_chat_shares(
     listed: &HashSet<String>,
     before: &HashSet<String>,
 ) {
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     // A moved chat is closed in the source daemon as part of the commit. Its room share is
     // detached only after the target has imported it, so this list sweep must leave it alone.
     let directory = mux.session_state_directory();
@@ -1753,7 +1753,7 @@ pub(super) fn op_of(op: &Value) -> Option<&str> {
 fn close(mux: &Mux, ended: impl Fn(&str) -> bool) {
     let clients: Vec<u64> = {
         let authors = mux
-            .control_clients
+            .control_clients()
             .agent_sessions
             .proxy_authors
             .lock()
@@ -1765,7 +1765,7 @@ fn close(mux: &Mux, ended: impl Fn(&str) -> bool) {
             .collect()
     };
     for client in clients {
-        mux.control_clients.abort_connection(client);
+        mux.control_clients().abort_connection(client);
     }
 }
 
@@ -1783,12 +1783,12 @@ pub(super) fn handle(
     // The owner's own connection: a same-user local one, or the owner's signed Native dial to
     // their own Cloud machine (a Cloud chat's share, cloud multiplayer lane C). Redeem stays the
     // room bridge's own (local).
-    let local = mux.control_clients.is_unix(client) && !mux.is_remote_client(client);
+    let local = mux.control_clients().is_unix(client) && !mux.is_remote_client(client);
     let native_owner = mux.is_native_agent_owner(client) && cmd != "agent-session-share-redeem";
     if bound || !(local || native_owner) {
         return fail(writer, id, "share.not_trusted");
     }
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     shares.serve(mux);
     let directory = mux.session_state_directory();
     let directory = directory.as_deref();
@@ -1914,7 +1914,7 @@ pub(super) fn guest_author(mux: &Arc<Mux>, link: Value) -> Result<Value, Refusal
         guest_id: String,
     }
     let link: Link = serde_json::from_value(link).map_err(|_| Refusal::BadRequest)?;
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     shares.serve(mux);
     let found = shares.guest(directory.as_deref(), &link.share_id, &link.guest_id);
@@ -1951,7 +1951,7 @@ pub(super) fn check_guest(
         .strip_prefix(GUEST_PREFIX)
         .and_then(|rest| rest.split_once('.'))
         .ok_or(Refusal::NotTrusted)?;
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     let found = shares.guest(directory.as_deref(), share_id, guest_id);
     shares.settle(mux);
@@ -1973,7 +1973,7 @@ pub(super) fn check_guest(
         // This connection's attachment to the shared chat, on whatever surface it resolved to
         // (after a restart that is not the share's stored one).
         let attached = mux
-            .control_clients
+            .control_clients()
             .agent_sessions
             .lock()
             .attachments

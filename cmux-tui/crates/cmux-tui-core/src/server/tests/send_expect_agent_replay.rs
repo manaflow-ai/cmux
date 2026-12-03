@@ -43,7 +43,7 @@ fn an_expect_agent_send_is_refused_while_the_roster_replays() {
     assert!(mux.settle_agent_roster_for_test());
     assert_eq!(mux.agent_roster_state_now_for_test(&terminal_id).as_deref(), Some("working"));
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     assert!(
         handle_command(&mux, client, reply(surface.id), &writer).is_err(),
         "a working agent takes no reply"
@@ -95,7 +95,7 @@ fn an_expect_agent_send_waits_for_a_direct_reports_echo_after_the_replay() {
     assert!(mux.settle_agent_roster_for_test());
     assert_eq!(mux.agent_roster_state_now_for_test(&terminal_id).as_deref(), Some("idle"));
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
 
     let (entered_tx, entered) = std::sync::mpsc::sync_channel(0);
     let (release, release_rx) = std::sync::mpsc::sync_channel(0);
@@ -163,7 +163,7 @@ fn an_expect_agent_send_waits_for_a_failed_echo_after_the_replay() {
     assert!(mux.settle_agent_roster_for_test());
     assert_eq!(mux.agent_roster_state_now_for_test(&terminal_id).as_deref(), Some("idle"));
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
 
     let (entered_tx, entered) = std::sync::mpsc::sync_channel(0);
     let (release, release_rx) = std::sync::mpsc::sync_channel(0);
@@ -218,7 +218,7 @@ fn an_expect_agent_send_is_refused_while_a_direct_reports_echo_is_not_in_the_jou
     hook(&mux, &terminal_id, "SessionStart");
     assert!(mux.settle_agent_roster_for_test());
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     mux.fail_agent_report_echoes_for_test(2);
     mux.report_agent(
         surface.id,
@@ -255,7 +255,7 @@ fn an_expect_agent_send_waits_for_the_roster_to_fold_a_direct_reports_echo() {
     assert!(mux.settle_agent_roster_for_test());
     assert_eq!(mux.agent_roster_state_now_for_test(&terminal_id).as_deref(), Some("idle"));
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let (entered_tx, entered) = std::sync::mpsc::sync_channel(0);
     let (release, release_rx) = std::sync::mpsc::sync_channel(0);
     mux.pause_agent_roster_fold_after_head_for_test(entered_tx, release_rx);
@@ -297,7 +297,7 @@ fn an_echo_that_always_fails_is_given_up_and_releases_other_terminals_sends() {
     let failing_id = failing.terminal_public_id().cloned().unwrap();
     assert!(mux.settle_agent_roster_for_test());
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
 
     let (entered_tx, entered) = std::sync::mpsc::sync_channel(0);
     let (release, release_rx) = std::sync::mpsc::sync_channel(0);
@@ -352,7 +352,7 @@ fn an_expect_agent_send_waits_for_the_roster_to_fold_a_projected_hook() {
     hook(&mux, &terminal_id, "SessionStart");
     assert!(mux.settle_agent_roster_for_test());
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let (entered_tx, entered) = std::sync::mpsc::sync_channel(0);
     let (release, release_rx) = std::sync::mpsc::sync_channel(0);
     mux.pause_agent_roster_fold_after_head_for_test(entered_tx, release_rx);

@@ -58,6 +58,7 @@ use cmux_cloud_start_core::machine_repo::Repo;
 mod brief;
 mod fallback;
 mod local_repo;
+pub(super) mod topic;
 
 /// This command's flags that take the next word as their value.
 const TAKES_VALUE: &[&str] = &[
@@ -81,6 +82,7 @@ const TAKES_VALUE: &[&str] = &[
     "--done-in-nightly",
     "--done-readback",
     "--account",
+    "--topic",
 ];
 
 /// `--wait` and `--no-wait` take no value in `cmux chat …` and `cloud start-chat` (unlike
@@ -182,6 +184,8 @@ pub(super) struct Start {
     /// `--make-room`: a Cloud chat at the machine limit pauses an idle machine of yours first
     /// (`cloud start-chat --make-room`).
     pub make_room: bool,
+    /// `--topic T`: the role address `topic:T` the chat claims, on every route (topic.rs).
+    pub topic: Option<String>,
 }
 
 // Parsed once per `cmux chat` run and matched at once: the size of `Run` costs nothing, and a
@@ -349,6 +353,7 @@ pub(super) fn parse_with(
         no_focus: false,
         account: None,
         make_room: false,
+        topic: None,
     };
     let mut index = 0;
     while let Some(word) = words.get(index).map(String::as_str) {
@@ -437,6 +442,7 @@ pub(super) fn parse_with(
             "--dry-run" => start.dry_run = true,
             "--no-focus" => start.no_focus = true,
             "--make-room" => start.make_room = true,
+            "--topic" => start.topic = Some(topic::address(&value()?)?),
             "--account" => {
                 let account = value()?.trim().to_owned();
                 if account.is_empty() {
@@ -1261,9 +1267,7 @@ pub(super) fn global_words(global: &GlobalArgs) -> Vec<String> {
         ("--idempotency-key", &global.idempotency_key),
     ];
     for (flag, value) in texts {
-        if let Some(value) = value {
-            words.extend([flag.to_owned(), value.clone()]);
-        }
+        words.extend(value.iter().flat_map(|value| [flag.to_owned(), value.clone()]));
     }
     if global.all_sessions {
         words.push("--all-sessions".to_owned());
@@ -1379,12 +1383,11 @@ fn new_words(start: &Start, prompt: Option<String>) -> Result<Vec<String>, Usage
         ("--cwd", &start.cwd),
         ("--name", &start.name),
     ] {
-        if let Some(value) = value {
-            words.extend([flag.to_owned(), value.clone()]);
-        }
+        words.extend(value.iter().flat_map(|value| [flag.to_owned(), value.clone()]));
     }
     // Inline, so a path that starts with `-` stays a path.
     words.extend(start.attach.iter().map(|file| format!("--attach={file}")));
+    topic::role_words(&mut words, start.topic.as_deref());
     if let Some(prompt) = prompt {
         words.extend(["--".to_owned(), prompt]);
     }
@@ -1425,28 +1428,21 @@ pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String
         ("--environment", &start.environment),
         ("--timeout", &start.timeout),
         ("--account", &start.account),
+        ("--topic", &start.topic),
     ] {
-        if let Some(value) = value {
-            words.extend([flag.to_owned(), value.clone()]);
+        words.extend(value.iter().flat_map(|value| [flag.to_owned(), value.clone()]));
+    }
+    for (on, flag) in [
+        (start.no_focus, "--no-focus"),
+        (start.make_room, "--make-room"),
+        (start.wait, "--wait"),
+        (start.allow_large, "--allow-large"),
+        (start.timings, "--timings"),
+        (start.no_folder, "--no-folder"),
+    ] {
+        if on {
+            words.push(flag.to_owned());
         }
-    }
-    if start.no_focus {
-        words.push("--no-focus".to_owned());
-    }
-    if start.make_room {
-        words.push("--make-room".to_owned());
-    }
-    if start.wait {
-        words.push("--wait".to_owned());
-    }
-    if start.allow_large {
-        words.push("--allow-large".to_owned());
-    }
-    if start.timings {
-        words.push("--timings".to_owned());
-    }
-    if start.no_folder {
-        words.push("--no-folder".to_owned());
     }
     // The chat's name, apart from the machine's (`--on vm:NAME` is `--name` there).
     if let Some(name) = &start.name {

@@ -521,6 +521,9 @@ async fn a_manifest_chat_moves_over_the_hub_with_its_checkout_env_ask_and_offere
     let header = json!({"type": "session", "id": agent, "cwd": top});
     std::fs::write(sessions.join("e2e.jsonl"), format!("{header}\n")).unwrap();
     let recorded = manifest_with_env(&mut ca, &id).await;
+    // The tool settings its manifest holds (`manifestTools`), read on the source before the move.
+    let tools = ca.call(method::MUX_INFO, json!({"sessionId": id})).await["manifestTools"].clone();
+    assert!(tools.is_object(), "the manifest shows its tool settings: {tools}");
 
     // The person's own shell: no session env, the value in it, this process's HOME, a git config
     // that pushes to the origin's bare repository, and no `wt` on PATH.
@@ -580,6 +583,10 @@ async fn a_manifest_chat_moves_over_the_hub_with_its_checkout_env_ask_and_offere
     );
     // The manifest travelled and holds for the folder there (`rebind`): the same env names.
     assert_eq!(info["manifestEnv"]["names"], recorded, "{info}");
+    // The same tool settings arrived, for the folder there (step 13).
+    let mut expected = tools.clone();
+    expected["folder"] = json!(there);
+    assert_eq!(info["manifestTools"], expected, "the tool settings came with the chat: {info}");
 
     // The move put the value nowhere but the agent's env: not the hub's messages, not the
     // relay's bytes, no file of either machine (both homes are this process's HOME; the stores

@@ -407,6 +407,33 @@ def daemon_home_for(socket_path, user_home, uid=None):
     return None
 
 
+def daemon_home_from_lock(socket_path, rows, open_files=None):
+    """The home of the acpmux daemon listening on `socket_path`, from the files it holds open: a daemon keeps its
+    `<home>/daemon.lock` open (and flocked) for its whole life (acpmux daemon/lock.rs), whatever its environment shows.
+    None when no daemon process has both. `rows` is bench_memory.process_table(); `open_files(pid) -> [path]` stands
+    in for lsof in tests."""
+    if not socket_path:
+        return None
+    want = {socket_path, os.path.realpath(socket_path)}
+    if open_files is None:
+        def open_files(pid):
+            listed = subprocess.run(["lsof", "-p", str(pid), "-Fn"], capture_output=True, text=True, timeout=30).stdout
+            return [line[1:] for line in listed.splitlines() if line.startswith("n/")]
+    for pid, _ppid, cmd in rows:
+        if " daemon run" not in cmd:
+            continue
+        try:
+            names = open_files(pid)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if not any(name in want or os.path.realpath(name) in want for name in names):
+            continue
+        for name in names:
+            if os.path.basename(name) == "daemon.lock":
+                return os.path.dirname(name)
+    return None
+
+
 class Agents:
     """Chats on the app's own acpmux (the test agents registered as harnesses of the app)."""
 
@@ -427,11 +454,18 @@ class Agents:
         # ACPMUX_SOCKET counts only beside the ACPMUX_HOME it belongs to (acpmux config.rs autostart_refusal): with the
         # step's own home inherited, `acpmux new` refused the app's socket ("acpmux starts a daemon only where its lock
         # and socket share one home") and the chat rows were unmeasurable on cmux9s and cmux19, 2026-11-28.
-        # The daemon's own environment first (bench_memory.acpmux_daemon_home), then the homes a build picks.
+        # The daemon's own environment first (bench_memory.acpmux_daemon_home), then the daemon.lock it holds open, then
+        # the homes a build picks. Step 74766dab (cmux10, 2026-11-29) had the first and last both None, so acpmux refused
+        # with a bare home mismatch; a refusal now names the socket and each lookup (self.home_lookup, in new()).
         read_home = getattr(bm, "acpmux_daemon_home", None)
-        home = read_home(socket_path) if read_home else None
+        tried = {"daemon env": read_home(socket_path) if read_home else None}
+        home = tried["daemon env"]
+        if not home and hasattr(bm, "process_table"):
+            tried["daemon.lock"] = home = daemon_home_from_lock(socket_path, bm.process_table())
         if not home and getattr(app, "root", None):
-            home = daemon_home_for(socket_path, os.path.join(app.root, "h"))
+            tried["build homes"] = home = daemon_home_for(socket_path, os.path.join(app.root, "h"))
+        self.home_lookup = f"socket {socket_path}, home {home} ({', '.join(f'{k}: {v}' for k, v in tried.items())})"
+        say(f"acpmux {self.home_lookup}")
         if home:
             self.env["ACPMUX_HOME"] = home
         self.streaming = []
@@ -455,7 +489,8 @@ class Agents:
             if made.returncode == 0 and session:
                 return session
             tried.append(f"`acpmux {' '.join(argv)}`: {(made.stdout + made.stderr).strip()[-300:]}")
-        raise Unmeasurable(f"new session on {agent_id}: " + " | ".join(tried))
+        raise Unmeasurable(f"new session on {agent_id} ({getattr(self, 'home_lookup', 'no home lookup')}): "
+                           + " | ".join(tried))
 
     def long_chat(self, turns):
         started = time.monotonic()

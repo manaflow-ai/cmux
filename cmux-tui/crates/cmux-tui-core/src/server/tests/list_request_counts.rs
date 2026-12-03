@@ -184,7 +184,7 @@ impl Connection {
             QueuedSink { outbound: outbound.clone(), control: None },
             render.clone(),
         );
-        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         let scheduler =
             Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
         let connection = Self { client, writer, outbound, scheduler };

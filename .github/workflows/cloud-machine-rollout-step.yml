@@ -37,7 +37,7 @@ jobs:
     if: github.repository == 'manaflow-ai/cmux' && vars.CLOUD_MACHINE_FIRST_PCT != ''
     environment:
       name: artifacts
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 5
     permissions:

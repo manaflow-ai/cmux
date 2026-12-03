@@ -529,7 +529,7 @@ pub(super) fn attach_test_view(
     writer: &MessageWriter,
 ) {
     let stream = writer.start_stream(&attach_overflow_json(surface)).unwrap();
-    mux.control_clients.attach_surface(client, surface, stream.clone()).unwrap();
+    mux.control_clients().attach_surface(client, surface, stream.clone()).unwrap();
     commit_client_attach(mux, client, surface, stream.id, None, None).unwrap();
 }
 

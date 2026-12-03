@@ -147,7 +147,7 @@ def web_needed(repo: Path, base: str, merge: str) -> bool:
 # first (11 of the gate's 13 checks; typecheck and the bundle matrix are the gate's own). 2026-11-28: web lint 220 s
 # beside webviews checks 280 s on the same runner, the same scripts twice. The post-merge workflow keeps the full run.
 WEB_LINT_RUNS = ("check:effect-cleanup", "check:browser-lanes", "check:fixed-waits", "check:whole-list-rows",
-                 "check:design-tokens", "check:ui-review", "check:catalog-keys", "check:catalog-unused",
+                 "check:unbounded-list-maps", "check:design-tokens", "check:ui-review", "check:catalog-keys", "check:catalog-unused",
                  "check:popup-hover-reveals", "check:surface-bypass", "check:status-outside-dot")
 
 

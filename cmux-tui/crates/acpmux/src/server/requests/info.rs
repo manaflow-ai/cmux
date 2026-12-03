@@ -88,6 +88,11 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
         if !names.is_empty() {
             obj.insert("manifestEnv".into(), json!({"names": names, "preset": m.preset}));
         }
+        // The tool settings its manifest holds (`session_manifest::tools_shown`): no env, no
+        // value, and only with the manifest on, so a move's check can compare both sides.
+        if let Some(tools) = crate::session_manifest::tools_shown(m.manifest.as_ref()) {
+            obj.insert("manifestTools".into(), tools);
+        }
     }
     // One message carries it whole, its largest fields trimmed if need be: a detail refused
     // as too large is refused again on every read (`hub/reply_fit.rs`).

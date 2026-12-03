@@ -83,7 +83,9 @@ jobs:
     if: ${{ (vars.FIXIT_HANDOFF || '1') != '0' && github.ref_name == 'feat-cmux-next' && needs.find.outputs.culprit != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
-    environment: ci-routing-agent
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       contents: read
     steps:

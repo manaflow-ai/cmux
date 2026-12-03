@@ -149,7 +149,7 @@ fn a_full_worker_pool_is_waited_for_instead_of_refused() {
 /// presented agent identity, however, may address only its own chat, and a
 /// linked Mac frame must name the chat its surface currently shows.
 fn permitted(mux: &Mux, client: u64, cmd: &str, request: &Value) -> bool {
-    let transport = mux.control_clients.transport_of(client);
+    let transport = mux.control_clients().transport_of(client);
     let principal = mux.frame_principal(client);
     if !matches!(transport, Some(ClientTransport::Unix | ClientTransport::Remote))
         || principal.is_none()

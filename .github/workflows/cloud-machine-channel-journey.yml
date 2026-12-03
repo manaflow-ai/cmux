@@ -218,7 +218,7 @@ jobs:
   machine-channel-settle:
     environment:
       name: artifacts
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: settle the Cloud machine channel on its journey verdict
     needs: [machine-channel-journey]
     if: ${{ !cancelled() && inputs.phase == 'after' && needs.machine-channel-journey.outputs.commit == github.sha && (needs.machine-channel-journey.outputs.verdict == 'pass' || needs.machine-channel-journey.outputs.verdict == 'regressed') }}

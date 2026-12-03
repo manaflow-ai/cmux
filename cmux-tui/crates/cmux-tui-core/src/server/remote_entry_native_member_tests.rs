@@ -205,7 +205,7 @@ fn a_team_member_is_refused_a_side_chat_the_daemon_had_not_seen() {
     let attach =
         call(&mut stream, &mut reader, json!({"cmd":"agent-session-attach", "surface":surface}));
     assert_eq!(attach["error_code"], json!("agent_session.not_trusted"), "{attach}");
-    assert_eq!(entry.mux.control_clients.agent_sessions.attachment_count(), 0);
+    assert_eq!(entry.mux.control_clients().agent_sessions.attachment_count(), 0);
     let list = call(&mut stream, &mut reader, json!({"cmd":"agent-session-team-list"}));
     assert_eq!(list["data"]["chats"], json!([]), "{list}");
     let prompt =
@@ -229,7 +229,7 @@ fn a_fresh_daemons_team_list_omits_a_side_chat_acpmux_tags() {
         // The tagged chat's tab and another chat's (acpmux lists it untagged).
         let side_tab = agent_tab(&entry.mux, Some(SESSION));
         let other_tab = agent_tab(&entry.mux, Some("acp_unrelated"));
-        assert!(!entry.mux.control_clients.agent_sessions.sides.contains(SESSION));
+        assert!(!entry.mux.control_clients().agent_sessions.sides.contains(SESSION));
         let (mut stream, mut reader) = connect_as_link(&entry);
         send(&mut stream, &member_stamp(MEMBER, Some(VmKind::Team)));
         let list = call(&mut stream, &mut reader, json!({"cmd":"agent-session-team-list"}));

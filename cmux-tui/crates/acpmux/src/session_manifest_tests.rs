@@ -497,3 +497,32 @@ fn the_loopback_probe_sees_a_held_port() {
     drop(held);
     assert!(!loopback_taken(port));
 }
+
+#[test]
+fn tools_shown_names_the_tool_settings_and_no_env_or_entry_command() {
+    let m = SessionManifest {
+        folder: PathBuf::from("/w/p"),
+        all_tools: true,
+        servers: vec!["cmux".into(), "other".into()],
+        codex: Some(CodexRecord {
+            key: "k".into(),
+            entry: RecordedEntry::Stdio {
+                command: "/bin/secret-cmd".into(),
+                args: vec!["--x".into()],
+            },
+        }),
+        env: vec!["OPENAI_API_KEY".into()],
+        ports: vec![3000],
+    };
+    let shown = tools_shown_with(true, Some(&m)).unwrap();
+    assert_eq!(
+        shown,
+        json!({"folder": "/w/p", "allTools": true, "servers": ["cmux", "other"], "codex": "stdio"})
+    );
+    let text = shown.to_string();
+    assert!(
+        !text.contains("OPENAI_API_KEY") && !text.contains("secret-cmd") && !text.contains("3000")
+    );
+    assert_eq!(tools_shown_with(false, Some(&m)), None, "off: nothing shown");
+    assert_eq!(tools_shown_with(true, None), None);
+}

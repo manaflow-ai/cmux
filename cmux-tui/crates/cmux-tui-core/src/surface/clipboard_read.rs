@@ -9,7 +9,7 @@ use std::sync::Arc;
 use ghostty_vt::ClipboardReadRequest;
 
 use super::{PtyRuntime, Surface};
-use crate::server::clipboard_read::{HostRead, HostSignal};
+use crate::clipboard_read_signal::{HostRead, HostSignal};
 use crate::terminal_host_runtime::{ClipboardReadSignal, HostAttachment};
 
 impl Surface {
@@ -45,7 +45,7 @@ impl Surface {
                 ClipboardReadSignal::Cancel(token) => HostSignal::Cancel { surface: id, token },
             };
             match (mux.upgrade(), signal) {
-                (Some(mux), signal) => mux.control_clients.clipboard_reads.handle(signal),
+                (Some(mux), signal) => mux.control_clients().clipboard_reads.handle(signal),
                 (None, HostSignal::Request(read)) => {
                     let _ = (read.complete)(None);
                 }

@@ -277,19 +277,20 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # gh prints the new run's URL; older gh prints nothing, so fall back to the newest dispatch since.
-          since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          said="$(gh workflow run machine-vault-e2e.yml --ref feat-cmux-next \
-            -f suite=machine-join -f share=true -f bench=remote-commands-hold -f name="$RCT_TARGET" 2>&1)"
-          echo "$said"
-          run_id="$(printf '%s\n' "$said" | grep -oE '/actions/runs/[0-9]+' | head -1 | grep -oE '[0-9]+$' || true)"
-          for _ in $(seq 1 30); do
-            [ -n "$run_id" ] && break
-            sleep 5
-            run_id="$(gh run list --workflow machine-vault-e2e.yml --branch feat-cmux-next --event workflow_dispatch \
-              --created ">=$since" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-          done
-          [ -n "$run_id" ] || { echo "::error::the target's machine-join run never showed"; exit 1; }
+          # return_run_details makes the dispatch answer with the run it created, so there is no run list to
+          # poll on github.token (tests/test_ci_no_github_token_polling.py).
+          # Shown, not swallowed: run 46287142762's dispatch failed with set -e eating gh's message. One attempt:
+          # a retried dispatch can start a second run, and a sleep loop here is github.token polling.
+          if ! run_id="$(gh api -X POST "repos/$GH_REPO/actions/workflows/machine-vault-e2e.yml/dispatches" \
+            -f ref=feat-cmux-next \
+            -f 'inputs[suite]=machine-join' -f 'inputs[share]=true' -f 'inputs[bench]=remote-commands-hold' \
+            -f "inputs[name]=$RCT_TARGET" \
+            -F return_run_details=true \
+            --jq '.workflow_run_id // ""' 2>&1)"; then
+            echo "::error::could not dispatch the target's machine-join run: $run_id"
+            exit 1
+          fi
+          [ -n "$run_id" ] || { echo "::error::the machine-join dispatch named no run"; exit 1; }
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
           echo "Linux target: $RCT_TARGET, machine-join run $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run_id" | tee -a "$GITHUB_STEP_SUMMARY"
 

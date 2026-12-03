@@ -21,7 +21,7 @@ fi
 if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
   depth=()
   [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
-  timeout 60 git fetch --no-recurse-submodules -q ${depth[@]+"${depth[@]}"} --filter=blob:none --no-tags origin "$sha" 2>/dev/null || true
+  bash "$(dirname "${BASH_SOURCE[0]}")/timeout.sh" 60 git fetch --no-recurse-submodules -q ${depth[@]+"${depth[@]}"} --filter=blob:none --no-tags origin "$sha" 2>/dev/null || true
 fi
 head_t="$(git show -s --format=%ct HEAD 2>/dev/null)"
 src_t="$(git show -s --format=%ct "$sha" 2>/dev/null)"

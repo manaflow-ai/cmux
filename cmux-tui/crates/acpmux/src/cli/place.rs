@@ -161,17 +161,37 @@ pub const PLACE_TRIES: usize = 3;
 /// value) would be refused on every machine, so it ends the start at once with its reason.
 /// `tried`: the hosts started on so far, this one included; at `PLACE_TRIES` it stops. A named
 /// machine is always tried, never moved off: that is how its record clears once it is fixed.
+/// So does a start the mesh hub answered [`HUB_UNLISTED`] for: the pick chose a machine the census
+/// listed but the hub's address book did not (paused, restarting or between heartbeats), so the
+/// hub never asked it and another candidate can take the start. Before, that ended an automatic
+/// `new` with `retryable: false` while three listed machines sat idle and naming one worked
+/// (2026-11-29 10:14Z, fs-agent-lane-59).
 pub fn try_next(placed: bool, host: Option<&str>, tried: usize, error: &anyhow::Error) -> bool {
-    placed
-        && host.is_some()
-        && tried < PLACE_TRIES
-        && error.downcast_ref::<crate::client::DaemonError>().is_some_and(|d| {
-            crate::start_refusals::reason(d.0.data.as_ref()) == Some(crate::start_refusals::REASON)
-        })
+    placed && host.is_some() && tried < PLACE_TRIES && moved_on_for(error).is_some()
 }
 
-/// The line an automatic `new` prints when it moves on from `host` (`try_next`).
-pub fn next_line(host: &str) -> String {
+/// The reason a start through the hub carries when the hub lists no machine by the picked name
+/// (`server/mesh_control_send.rs` `start_error`).
+pub const HUB_UNLISTED: &str = "mesh.unknown_recipient";
+
+/// The refusal reason an automatic start moves on for ([`try_next`]), if `error` carries one.
+fn moved_on_for(error: &anyhow::Error) -> Option<&'static str> {
+    let d = error.downcast_ref::<crate::client::DaemonError>()?;
+    match crate::start_refusals::reason(d.0.data.as_ref())? {
+        crate::start_refusals::REASON => Some(crate::start_refusals::REASON),
+        HUB_UNLISTED => Some(HUB_UNLISTED),
+        _ => None,
+    }
+}
+
+/// The line an automatic `new` prints when it moves on from `host` after `error` (`try_next`).
+pub fn next_line(host: &str, error: &anyhow::Error) -> String {
+    if moved_on_for(error) == Some(HUB_UNLISTED) {
+        return format!(
+            "the mesh hub lists no machine {host} right now (paused, restarting or between \
+             heartbeats), so it never got the start: trying the next machine"
+        );
+    }
     format!("{host} refused the start (its remote chain): trying the next machine")
 }
 

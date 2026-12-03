@@ -983,10 +983,16 @@ impl Peer {
     /// no daemon running (`daemon/unused_exit.rs`).
     fn probe_hello(&self) -> (i64, String) {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let mut mux = serde_json::Map::new();
+        mux.insert("observer".to_owned(), serde_json::json!(true));
+        mux.insert(
+            crate::caller_stats::PEER_MACHINE_FIELD.to_owned(),
+            serde_json::json!(crate::pairing::machine_name()),
+        );
+        crate::abi_hello::stamp(&mut mux);
         let hello = serde_json::json!({"protocolVersion": 1, "clientCapabilities": {},
             "clientInfo": {"name": super::CLIENT_NAME, "version": crate::hub::VERSION},
-            "_meta": {"acpmux": {"observer": true,
-                crate::caller_stats::PEER_MACHINE_FIELD: crate::pairing::machine_name()}}});
+            "_meta": {"acpmux": mux}});
         let line =
             crate::rpc::Message::request(id, crate::rpc::method::INITIALIZE, hello).to_line();
         (id, line.trim_end_matches('\n').to_owned())

@@ -510,6 +510,8 @@ impl Role for CloudRole {
     fn on_event(&mut self, event: &HostEvent) -> Result<(), RoleError> {
         match event {
             HostEvent::Resumed => {
+                // Before anything asks: the pause's quiet (`cloud_http::pausing`) ends, so the asks below go out.
+                cmux_server::cloud_http::resumed();
                 // First: the carrier ticket thread asks for a fresh ticket while the session host finds its
                 // registration from before the pause dead.
                 if let Some(worker) = &self.worker {
@@ -649,7 +651,13 @@ impl Worker {
         // Before the bind, like the carrier socket: a call made meanwhile is answered `vm.unbound`.
         let auto_sessions = listen(&paths, super::auto_session_server::AUTO_SESSION_SOCKET)
             .and_then(|l| {
-                let hooks = super::auto_session_server::Hooks { now: wall_ms, log };
+                // Before a pause every request in flight fails at once, so none is answered into
+                // the paused VM and wakes it (`auto_session_server.rs`, "A pause").
+                let hooks = super::auto_session_server::Hooks {
+                    now: wall_ms,
+                    log,
+                    pausing: cmux_server::cloud_http::network_changed,
+                };
                 super::auto_session_server::AutoSessions::spawn(
                     l,
                     hooks,

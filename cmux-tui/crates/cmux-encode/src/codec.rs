@@ -90,6 +90,15 @@ pub trait VideoEncoder: Send {
     fn idr_cause(&self) -> Option<&'static str> {
         None
     }
+    /// Re-warm after an idle gap, for a measurement only (VideoToolbox's
+    /// `CMUX_RD_VT_REWARM_IDLE_MS`): called while no picture comes, it re-encodes the last
+    /// picture as a repeat frame into `out` when that picture is older than the encoder's idle
+    /// threshold, and returns true. The repeat is a real frame of the stream (the next frame
+    /// references it), so the caller sends it. false: nothing encoded (off, not idle yet, or the
+    /// encoder cannot).
+    fn rewarm_if_idle(&mut self, _out: &mut Vec<u8>) -> Res<bool> {
+        Ok(false)
+    }
 }
 
 /// One video decoder for access units in its codec's framing.

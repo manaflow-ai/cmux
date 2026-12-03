@@ -44,7 +44,9 @@ jobs:
     # The qcow2 build alone runs past an hour on a pool runner; rootfs_only skips it.
     timeout-minutes: 150
     # The dev Freestyle account, as cloud-vm-image-roll.yml's qcow2 job: the recorded dev snapshots live there.
-    environment: cmux-next-vm-image-dev
+    environment:
+      name: cmux-next-vm-image-dev
+      deployment: false
     defaults:
       run:
         working-directory: web

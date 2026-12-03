@@ -57,7 +57,7 @@ fn an_activity_subscriber_from_mid_replay_ends_at_the_final_live_count() {
     }
 
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let snapshot = handle_command(&mux, client, Command::SubscribeActivity, &writer).unwrap();
     assert_eq!(live_agents(&snapshot), 1, "mid-replay the roster says working: {snapshot}");
 
@@ -96,7 +96,7 @@ fn activity_subscribers_past_the_old_cap_of_16_subscribe() {
     let mut writers = Vec::new();
     for _ in 0..64 {
         let (writer, outbound) = captured_writer();
-        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         let subscribed = handle_command(&mux, client, Command::SubscribeActivity, &writer);
         assert!(subscribed.is_ok(), "subscriber refused: {:?}", subscribed.err());
         writers.push((writer, outbound));
@@ -105,6 +105,6 @@ fn activity_subscribers_past_the_old_cap_of_16_subscribe() {
         writer.close();
     }
     let (writer, _outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     assert!(handle_command(&mux, client, Command::SubscribeActivity, &writer).is_ok());
 }

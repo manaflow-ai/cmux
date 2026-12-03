@@ -354,6 +354,7 @@ if [[ "$slot_mode" == 1 && -z "$person" ]]; then
         drop) need_slot; host_sh lease release "$owner" >/dev/null; rm -f "$held_file"; echo "dropped $host/$slot"; exit ;;
       esac ;;
     slots) list_slots; exit ;;
+    measure) ;;  # a whole host, no slot (measure_host)
     ffi-sync|whoami|-h|--help|help) ;;
     *) need_slot ;;
   esac
@@ -462,6 +463,40 @@ case "$cmd" in
         | reach "$to" "rm -rf ~/ios-live/ffi && mkdir -p ~/ios-live/ffi && tar -C ~/ios-live/ffi -xf - && echo $from > ~/ios-live/ffi/synced" 2> >(quiet)
       echo "ios-live: FFI copied from $from to $to"
     done ;;
+  measure)  # measure [HOST] [MAX_PHONES] [MAC_COPIES] [SAMPLE_S] [--keep]: how many warm phones HOST holds (measure-slots.py)
+    # Through this host path (the broker relay), never a hop through another Mac. Take the host first (a fleet lease):
+    # it boots phones until memory pressure leaves normal, swap grows or the compressor passes 25% of RAM.
+    [[ -z "${1:-}" || "$1" =~ ^[0-9]+$ ]] || { host="$1"; shift; }
+    [[ -n "$host" ]] || die "ios-live measure HOST [MAX_PHONES] [MAC_COPIES] [SAMPLE_S] [--keep]"
+    slot=""; person=""
+    id="$(host_sh measure-start "$@" | grep . | tail -n 1 | tr -d '[:space:]')"
+    [[ -n "$id" ]] || die "measure-start failed on $host"
+    echo "ios-live: measuring $host (run $id); polling" >&2
+    while :; do
+      out="$(host_sh measure-status "$id")" || true
+      st="$(python3 -c 'import json,sys
+try: print(json.loads(sys.stdin.read()).get("state", "?"))
+except Exception: print("?")' <<<"$out")"
+      case "$st" in done|failed) echo "$out"; [[ "$st" == done ]]; exit ;; esac
+      sleep "${IOS_LIVE_MEASURE_POLL:-30}"
+    done ;;
+  measure-edit)  # measure-edit FILE [N]: on your slot, N edits to FILE (a Swift file) through swift: ms each, and relaunches
+    # Edit -> visible: each round appends a comment line to FILE, runs `ios-live swift` (diff, send, apply, redraw),
+    # and reads the slot's restart count after; FILE is put back as it was at the end.
+    f="${1:?measure-edit FILE [N]}"; n="${2:-5}"; orig="$(mktemp)"; cp "$f" "$orig"
+    trap 'cp "$orig" "$f"; rm -f "$orig"' EXIT
+    restarts() { host_sh status | sed -n 's/^restarts: \([0-9]*\).*/\1/p' | tail -n 1; }
+    r0="$(restarts)"; streak=0; best=0; times=()
+    for ((i = 1; i <= n; i++)); do
+      printf '\n// ios-live measure-edit %s %d\n' "$(date -u +%H%M%S)" "$i" >>"$f"
+      t0="$(now)"; "$0" swift >/dev/null || die "swift round $i failed"
+      ms="$(perl -e 'printf "%d", $ARGV[0] * 1000' "$(since "$t0")")"; times+=("$ms")
+      r1="$(restarts)"
+      if [[ "$r1" == "$r0" ]]; then streak=$((streak + 1)); else streak=0; r0="$r1"; fi
+      (( streak > best )) && best=$streak
+      echo "round $i: ${ms} ms, restarts ${r1:-?}" >&2
+    done
+    printf '{"rounds": %d, "edit_to_visible_ms": [%s], "no_relaunch_streak": %d}\n' "$n" "$(IFS=,; echo "${times[*]}")" "$best" ;;
   whoami) echo "$owner" ;;
   -h|--help|help) awk 'NR > 1 && /^set -/ {exit} NR > 1' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command $cmd (ios-live help)" ;;

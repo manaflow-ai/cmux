@@ -297,6 +297,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             ci/steps.toml
+            ci/steps.d/
             scripts/ci/ci_steps.py
             scripts/ci/pr_status.py
             scripts/ci/pr_size.py

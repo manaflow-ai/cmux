@@ -126,7 +126,7 @@ fn chief_work_admits_the_owner_channels_page_and_refuses_other_devices_and_agent
             outbound: Arc::new(BoundedOutbound::default()),
             control: None,
         });
-        mux.control_clients.register(transport, writer)
+        mux.control_clients().register(transport, writer)
     };
     let local = connect(ClientTransport::Unix);
     assert!(reader(&mux, local));
@@ -134,7 +134,7 @@ fn chief_work_admits_the_owner_channels_page_and_refuses_other_devices_and_agent
     set_scoped_page(&mux, page, "home-channels".to_owned());
     assert!(reader(&mux, page));
     let paired = connect(ClientTransport::WebSocket);
-    mux.control_clients.mark_person(paired);
+    mux.control_clients().mark_person(paired);
     set_page(&mux, paired, "home-channels".to_owned());
     assert!(!reader(&mux, paired));
     let other = connect(ClientTransport::WebSocket);

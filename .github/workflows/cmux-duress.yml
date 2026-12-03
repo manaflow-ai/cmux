@@ -144,13 +144,16 @@ jobs:
       - name: cargo test -p cmux-duress
         if: steps.crate.outputs.have == 'true'
         working-directory: cmux-tui
-        run: cargo test -p cmux-duress --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test -p cmux-duress --locked
 
       - name: Headless bench (examples/duress_paths.rs)
         if: steps.crate.outputs.have == 'true'
         working-directory: cmux-tui
         run: |
           set -o pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo run --release --locked -p cmux-duress --example duress_paths | tee "$RUNNER_TEMP/duress-bench.md"
           {
             echo "### Headless duress bench"
@@ -176,7 +179,9 @@ jobs:
       - name: Build the cmux-duress binary
         if: steps.crate.outputs.have == 'true'
         working-directory: cmux-tui
-        run: cargo build --release --locked -p cmux-duress --bin cmux-duress
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --release --locked -p cmux-duress --bin cmux-duress
 
       # Every scenario `scenario list` names, each replayed by `scenario run NAME` (one JSON line). A failed run
       # or a missing or unparsable line is recorded and fails the delta step below, after every scenario ran.

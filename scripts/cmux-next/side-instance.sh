@@ -339,6 +339,22 @@ park_start() {
   [[ -n "$pid" ]] && echo "$pid" >"$dir/park.pid"
   sed -n 's/^ready .*screen=\([0-9][0-9]*\).*/\1/p' "$ready"
 }
+# side_log EVENT [KEY=VALUE...]: one JSON line in ROOT/instances.jsonl (append-only), so how many copies ran at once
+# is measured from what happened: launch (with its pid and placement) and stop.
+side_log() {
+  python3 -I - "$root/instances.jsonl" "$1" "$name" "${@:2}" <<'PY' 2>/dev/null || true
+import json, os, sys, time
+path, event, name = sys.argv[1:4]
+rec = {"ts": int(time.time()), "instance": name, "event": event, "owner": next((os.environ[k] for k in ("CMUX_AGENT_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "USER") if os.environ.get(k)), "")}
+for kv in sys.argv[4:]:
+    k, _, v = kv.partition("=")
+    rec[k] = v
+fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+try: os.write(fd, (json.dumps(rec, sort_keys=True) + "\n").encode())
+finally: os.close(fd)
+PY
+}
+
 # Ends this copy's park display: the pid park_start recorded, only while it is still a park display.
 park_stop() {
   local pid
@@ -601,6 +617,7 @@ PY
     done
     [[ -n "$launched" ]] || { park_stop; die "$name did not start"; }
     echo "$launched" >"$dir/pid"
+    side_log launch "pid=$launched" "placement=$placement"
     if [[ -n "$budget" ]]; then
       "$budget" record --name "$name" --kind side --app "$app" --pid "$launched" \
         --stop-argv "[\"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")\", \"stop\", \"$name\"]" \
@@ -645,6 +662,7 @@ PY
     [[ -f "$marker" ]] || { echo "$name is not running"; exit 0; }
     if running; then
       recorded="$(pid_of)"
+      side_log stop "pid=$recorded"
       kill -TERM "$recorded" 2>/dev/null || true
       for _ in $(seq 1 150); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.2; done
       kill -0 "$recorded" 2>/dev/null && die "$name (pid $recorded) is still running after 30 s"

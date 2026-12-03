@@ -151,6 +151,7 @@ jobs:
             scripts/cmux-next/cmux-tui-build-profiles.json
             scripts/cmux-next/cmux-tui-tree-inputs.txt
             ci/steps.toml
+            ci/steps.d/
             .github/workflows/
             .gitmodules
           sparse-checkout-cone-mode: false
@@ -793,6 +794,7 @@ jobs:
             scripts/ci/gh_http.py
             scripts/ci/deadline_http.py
             ci/steps.toml
+            ci/steps.d/
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false

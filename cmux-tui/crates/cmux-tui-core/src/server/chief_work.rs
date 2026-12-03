@@ -77,7 +77,7 @@ fn reader(mux: &Mux, client: u64) -> bool {
     if mux.is_remote_client(client) || mux.conversation_principal(client) != LOCAL_USER {
         return false;
     }
-    match mux.control_clients.transport_of(client) {
+    match mux.control_clients().transport_of(client) {
         Some(ClientTransport::Unix) => true,
         Some(ClientTransport::WebSocket) => {
             super::chief_registry_resource::person_page(mux, client)

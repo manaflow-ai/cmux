@@ -16,37 +16,90 @@ pub async fn request(
     req: &GuestRequest,
     timeout: Duration,
 ) -> Result<GuestResponse> {
-    tokio::time::timeout(timeout, request_inner(vsock_uds, req))
+    Ok(exchange(vsock_uds, req, &[], timeout).await?.0)
+}
+
+/// Send `req` and the raw `body` it names ([`GuestRequest::body_len`]), and wait up to
+/// `timeout` for the reply and the raw body that reply names ([`GuestResponse::body_len`]).
+///
+/// The body is written while the reply is read: a guest that refuses the request after its
+/// frame (one from before [`GuestRequest::WriteFileRaw`]) answers and closes without reading
+/// the body, and that answer is what comes back, not the broken pipe of the unread rest.
+pub async fn exchange(
+    vsock_uds: &Path,
+    req: &GuestRequest,
+    body: &[u8],
+    timeout: Duration,
+) -> Result<(GuestResponse, Vec<u8>)> {
+    tokio::time::timeout(timeout, exchange_inner(vsock_uds, req, body))
         .await
         .context("guest agent did not answer in time")?
 }
 
-async fn request_inner(vsock_uds: &Path, req: &GuestRequest) -> Result<GuestResponse> {
+async fn exchange_inner(
+    vsock_uds: &Path,
+    req: &GuestRequest,
+    body: &[u8],
+) -> Result<(GuestResponse, Vec<u8>)> {
+    if req.body_len() != body.len() as u64 {
+        bail!("request names {} body bytes, {} given", req.body_len(), body.len());
+    }
     let stream = UnixStream::connect(vsock_uds)
         .await
         .with_context(|| format!("connect {}", vsock_uds.display()))?;
-    let mut stream = BufReader::new(stream);
-    stream.get_mut().write_all(format!("CONNECT {GUEST_AGENT_PORT}\n").as_bytes()).await?;
+    let (rd, mut wr) = stream.into_split();
+    let mut rd = BufReader::new(rd);
+    wr.write_all(format!("CONNECT {GUEST_AGENT_PORT}\n").as_bytes()).await?;
     let mut line = String::new();
-    stream.read_line(&mut line).await?;
+    rd.read_line(&mut line).await?;
     if !line.starts_with("OK ") {
         bail!("vsock bridge refused: {:?}", line.trim());
     }
-    let body = serde_json::to_vec(req)?;
-    let len = u32::try_from(body.len()).context("request too large")?;
-    stream.get_mut().write_all(&len.to_be_bytes()).await?;
-    stream.get_mut().write_all(&body).await?;
-    // The guest is not trusted: its reply is capped per operation, and the buffer grows only as
-    // bytes arrive, so a length prefix alone allocates nothing.
-    let mut len = [0u8; 4];
-    stream.read_exact(&mut len).await?;
-    let len = frame_len(len, req.reply_limit()).context("guest reply")?;
-    let mut body = Vec::with_capacity(len.min(FRAME_PREALLOC));
-    (&mut stream).take(len as u64).read_to_end(&mut body).await?;
-    if body.len() != len {
-        bail!("guest reply cut short: {} of {len} bytes", body.len());
+    let frame = serde_json::to_vec(req)?;
+    let len = u32::try_from(frame.len()).context("request too large")?;
+    let mut head = Vec::with_capacity(4 + frame.len());
+    head.extend_from_slice(&len.to_be_bytes());
+    head.extend_from_slice(&frame);
+    let send = async {
+        wr.write_all(&head).await?;
+        if !body.is_empty() {
+            wr.write_all(body).await?;
+        }
+        wr.flush().await
+    };
+    let recv = async {
+        // The guest is not trusted: its reply (frame and raw body together) is capped per
+        // operation, and each buffer grows only as bytes arrive, so a length alone allocates
+        // nothing.
+        let limit = req.reply_limit();
+        let mut len = [0u8; 4];
+        rd.read_exact(&mut len).await?;
+        let len = frame_len(len, limit).context("guest reply")?;
+        let frame = read_capped(&mut rd, len).await.context("guest reply")?;
+        let reply: GuestResponse = serde_json::from_slice(&frame)?;
+        let raw_len = reply.body_len();
+        if raw_len > (limit - len) as u64 {
+            bail!("guest reply's raw body of {raw_len} bytes is over the {limit}-byte reply limit");
+        }
+        let raw = read_capped(&mut rd, raw_len as usize).await.context("the reply's raw body")?;
+        Ok((reply, raw))
+    };
+    let (sent, got) = tokio::join!(send, recv);
+    match (sent, got) {
+        (_, Ok(reply)) => Ok(reply),
+        (Err(w), Err(r)) => Err(r.context(format!("send failed too: {w}"))),
+        (Ok(()), Err(r)) => Err(r),
     }
-    Ok(serde_json::from_slice(&body)?)
+}
+
+/// Read exactly `len` bytes, the buffer growing as they arrive ([`FRAME_PREALLOC`] up front).
+async fn read_capped<R: tokio::io::AsyncRead + Unpin>(r: &mut R, len: usize) -> Result<Vec<u8>> {
+    let mut buf = Vec::with_capacity(len.min(FRAME_PREALLOC));
+    r.take(len as u64).read_to_end(&mut buf).await?;
+    if buf.len() != len {
+        bail!("cut short: {} of {len} bytes", buf.len());
+    }
+    Ok(buf)
 }
 
 /// Step the guest's realtime clock to the host's ([`GuestRequest::SetClock`]); returns how far

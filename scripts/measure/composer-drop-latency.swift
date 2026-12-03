@@ -480,7 +480,7 @@ if !poller.shot() {
 }
 result["capture"] = ["tool": poller.tool, "crop": crop.map { [$0.minX, $0.minY, $0.width, $0.height] as Any } ?? NSNull()] as [String: Any]
 
-_ = cua("move_cursor", ["scope": "desktop", "x": px(start)["x"]!, "y": px(start)["y"]!])
+_ = cua("move_cursor", ["scope": "desktop", "delivery_mode": "foreground", "x": px(start)["x"]!, "y": px(start)["y"]!])
 poller.start(2)
 pump(1.2) // quiet window: tiles that change by themselves (a caret, a spinner) are noise
 let tQuiet = mach_absolute_time()
@@ -489,7 +489,9 @@ let tDown = mach_absolute_time()
 let wallDown = Date().timeIntervalSince1970
 // One call presses on the item, drags in 14 steps over 700 ms and releases over the composer.
 let dragDuration = 700
-var dragArgs: [String: Any] = ["scope": "desktop", "steps": 14, "duration_ms": dragDuration]
+// A desktop drag from Finder (a background app to CuaDriver) is refused as background_unavailable unless it may
+// move the pointer: the step owns the console session, so foreground delivery is what a person dragging does.
+var dragArgs: [String: Any] = ["scope": "desktop", "delivery_mode": "foreground", "steps": 14, "duration_ms": dragDuration]
 dragArgs["from_x"] = px(start)["x"]; dragArgs["from_y"] = px(start)["y"]
 dragArgs["to_x"] = px(target)["x"]; dragArgs["to_y"] = px(target)["y"]
 let dragged = cua("drag", dragArgs, timeout: 30)

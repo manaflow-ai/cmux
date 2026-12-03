@@ -89,6 +89,9 @@ async fn a_manifest_chat_moves_with_its_folder_tools_env_ask_and_offered_value()
     let id = made["sessionId"].as_str().unwrap().to_owned();
     src.call("session/prompt", prompt(&id, "p-hi", "hi")).await;
     let recorded = manifest_with_env(&mut src, &id).await;
+    // The tool settings its manifest holds (`manifestTools`), read on the source before the move.
+    let tools = src.call("_acpmux/info", json!({"sessionId": id})).await["manifestTools"].clone();
+    assert!(tools.is_object(), "the manifest shows its tool settings: {tools}");
 
     // The person's own shell (no session env: `cli_caller::in_session_env`), its HOME the
     // source's, so the plain folder maps to the same place under the target's home.
@@ -133,6 +136,11 @@ async fn a_manifest_chat_moves_with_its_folder_tools_env_ask_and_offered_value()
     // The manifest travelled and holds for the folder there: the target shows the same env
     // names, which it shows only for a manifest whose folder is the chat's (`rebind`).
     assert_eq!(manifest_env(&mut dst, &id).await, recorded, "the manifest came with the chat");
+    // The same tool settings arrived, for the folder there (step 13: the tool listing, the MCP
+    // server names and Codex's answer were carried, not derived again).
+    let mut expected = tools.clone();
+    expected["folder"] = json!(there);
+    assert_eq!(info["manifestTools"], expected, "the tool settings came with the chat: {info}");
 
     // Nothing either daemon kept holds the value: no log, record, manifest or session file.
     for home in [&source.home, &target.home] {

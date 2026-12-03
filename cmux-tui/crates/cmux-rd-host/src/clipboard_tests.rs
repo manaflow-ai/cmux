@@ -54,11 +54,14 @@ fn sent_text(c: Option<Control>) -> Option<String> {
 
 #[cfg(feature = "link")]
 #[test]
-fn the_cap_is_never_offered_unless_the_person_sharing_turned_it_on() {
-    assert!(!offered(false));
-    // Off macOS there is no clipboard to watch, opt-in or not.
-    if !cfg!(target_os = "macos") {
-        assert!(!offered(true));
+fn the_cap_is_never_offered_unless_the_app_asked_for_it() {
+    assert!(!offered(false, ":0"));
+    // A display that is not there has no clipboard to watch, asked or not.
+    if cfg!(target_os = "linux") {
+        assert!(!offered(true, ":4242"));
+    }
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        assert!(!offered(true, "main"));
     }
 }
 

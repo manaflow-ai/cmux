@@ -509,3 +509,72 @@ async fn subscription_device_methods_require_person_proof() {
         assert!(reply["error"].is_object());
     }
 }
+
+/// A ChatGPT connection that needs signing in again fails every credential read the same way.
+/// Each failure announced the connections, each note made the app's key sync read the credential
+/// again, and the two looped at the round trip (about 540 app requests a minute on Leo's Mac).
+/// Now only the first failure on a state announces it; reads on the same state send nothing.
+#[tokio::test]
+async fn a_credential_read_that_fails_again_on_the_same_state_announces_once() {
+    let home = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    config.path = Some(home.path().join("config.json"));
+    config.profile_sources = crate::config::ProfileSources::none();
+    config.profile_sources.cmux_json = Some(home.path().join("cmux.json"));
+    let (routes, _) = crate::routes::places(&config);
+    let dir = routes.as_deref();
+    std::fs::create_dir_all(dir.unwrap()).unwrap();
+    let file = crate::routes::file_from_json(&json!({
+        "kind": "chatgpt-plan", "provider": "openai", "families": ["codex"],
+    }))
+    .unwrap();
+    let id = "chatgpt";
+    crate::routes::add(dir, id, &file, false).unwrap();
+    crate::routes::edit(dir, id, |file| {
+        file.cloud_enabled = Some(true);
+        Ok(())
+    })
+    .unwrap();
+    let hub = hub_with_config(config);
+    let mut changes = hub.subscribe_harness_changes();
+    let mut rpc = Rpc::connect(&hub, &Who::Person).await;
+    // Each read's announcement runs after its answer: wait for it before the next read.
+    let settled = || async {
+        // timeout: test-only bound on the announcement tasks.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !super::connections::announce_scope().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("announcements settled");
+    };
+    let notes = |changes: &mut tokio::sync::broadcast::Receiver<Value>| {
+        let mut count = 0;
+        while let Ok(note) = changes.try_recv() {
+            count += usize::from(note.get(super::connections::CONNECTIONS_NOTE).is_some());
+        }
+        count
+    };
+    for read in 0..5 {
+        let reply = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": id})).await;
+        assert!(
+            reply["error"]["message"].as_str().is_some_and(|e| e.contains("sign in")),
+            "{reply}"
+        );
+        settled().await;
+        assert_eq!(notes(&mut changes), usize::from(read == 0), "read {read}");
+    }
+    // A real change still announces, and a failure after it on its new state announces again.
+    crate::server::connections::announce_later(&hub);
+    settled().await;
+    assert_eq!(notes(&mut changes), 1);
+    crate::routes::edit(dir, id, |file| {
+        file.name = Some("Work ChatGPT".into());
+        Ok(())
+    })
+    .unwrap();
+    rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": id})).await;
+    settled().await;
+    assert_eq!(notes(&mut changes), 1);
+}

@@ -44,7 +44,9 @@ jobs:
 
       - name: Build cas-replay
         working-directory: cmux-tui
-        run: cargo build --locked --release -p cmux-cas --bin cas-replay
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --locked --release -p cmux-cas --bin cas-replay
 
       - name: Replay
         env:

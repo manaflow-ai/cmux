@@ -559,5 +559,34 @@ class ShortTmpdirTests(unittest.TestCase):
         self.assertFalse(Path(path).exists())
 
 
+class LockCheckGateTests(unittest.TestCase):
+    """cmux#67155 bumped cmux-rd-host to 0.2.11 without cmux-tui/Cargo.lock and passed: the lock check was gated on
+    the tier, which the post-merge tier (RFD 0013) makes none on a pull request. feat-cmux-next and every base merge
+    (cmux#64369) went red under --locked. The check is gated on the diff (a manifest or lock changed) alone."""
+
+    WORKFLOW = Path(__file__).resolve().parents[1] / "workflows" / "rust-workspaces.yml"
+
+    def steps(self) -> dict[str, str]:
+        found, name = {}, None
+        for line in self.WORKFLOW.read_text().splitlines():
+            stripped = line.strip()
+            if stripped.startswith("- name:"):
+                name = stripped[len("- name:"):].strip()
+            elif name and stripped.startswith("if:"):
+                found[name] = stripped[len("if:"):].strip()
+                name = None
+        return found
+
+    def test_the_lock_check_runs_on_every_manifest_change_whatever_the_tier(self) -> None:
+        steps = self.steps()
+        for name in ("Set up pinned Rust (lock check)", "Every Cargo.lock matches its manifests"):
+            self.assertIn(name, steps, f"{name}: step or its if: is gone")
+            self.assertIn("steps.diff.outputs.locks", steps[name], name)
+            self.assertNotIn("steps.tier", steps[name], f"{name}: a tier of none must not skip the lock check")
+
+    def test_a_change_to_this_workflow_runs_these_tests(self) -> None:
+        self.assertIn(r"workflows/rust-workspaces\.yml", self.WORKFLOW.read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

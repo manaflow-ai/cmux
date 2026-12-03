@@ -39,7 +39,7 @@ pub(super) fn try_handle(
 
 fn stamp(mux: &Mux, client: u64, fields: &Map<String, Value>) -> Result<(), &'static str> {
     let device = cmux_link::owner_phone::parse(fields).ok_or("owner_phone.malformed")?;
-    let mut state = mux.control_clients.state.lock().map_err(|_| "owner_phone.unavailable")?;
+    let mut state = mux.control_clients().state.lock().map_err(|_| "owner_phone.unavailable")?;
     let record = state.clients.get_mut(&client).ok_or("owner_phone.unavailable")?;
     if !matches!(record.transport, ClientTransport::Unix) {
         return Err("owner_phone.not_unix");
@@ -60,7 +60,7 @@ impl Mux {
         if !self.phone_carrier_client(client) {
             return None;
         }
-        let state = self.control_clients.state.lock().ok()?;
+        let state = self.control_clients().state.lock().ok()?;
         state.clients.get(&client)?.owner_phone.clone()
     }
 }

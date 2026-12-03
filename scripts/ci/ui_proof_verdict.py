@@ -52,7 +52,8 @@ Swift). Switch: vars.CI_UI_PROOF=0 posts success everywhere (counted by `report`
     ui_proof_verdict.py record --out DIR --pr N --repo R --head SHA [--suite S] [--post]
                                                   the proof record of a hot-verify look's DIR
     ui_proof_verdict.py report [--days 7]         env REPO GH_TOKEN: merged PRs, how each passed this gate, and
-                                                  every bypass with its reason (the weekly count)
+                                                  every bypass with its reason (the weekly count), and the
+                                                  push-to-proof time of each proved head per look suite
 
 Stdlib only.
 """
@@ -925,11 +926,51 @@ def classify_merge(status: dict | None, merged_by_override: bool = False) -> tup
     return "proved", desc
 
 
+def push_to_proof(comments: list[dict], sha: str) -> list[dict]:
+    """The proof records at SHA among a PR's COMMENTS: {suite, s} with s = push to the record on the PR (seconds).
+    The record's own push_to_proof_s stops at the look's end; the gate reads the comment, so a record posted late
+    (11-29 10-12Z: 12 ios-flows records waited up to 157 min to post) counts its wait too."""
+    out = []
+    for c in comments:
+        body = c.get("body") or ""
+        m = proof_record.MARKER.search(body)
+        if not m or m.group("sha") != sha:
+            continue
+        rec = proof_record.parse(body) or {}
+        timing = rec.get("timing") or {}
+        took = timing.get("push_to_proof_s")
+        try:
+            pushed = dt.datetime.fromisoformat(timing["pushed_at"].replace("Z", "+00:00"))
+            posted = dt.datetime.fromisoformat(c["created_at"].replace("Z", "+00:00"))
+            took = max(took or 0, (posted - pushed).total_seconds())
+        except (KeyError, TypeError, ValueError, AttributeError):
+            pass
+        if took is not None:
+            out.append({"suite": rec.get("suite") or m.group("suite"), "s": round(float(took), 1)})
+    return out
+
+
+def time_summary(rows: list[dict], target_s: float = 300) -> dict:
+    """Per suite (and "all"): n, p50 and p90 minutes, and how many came within TARGET_S (the 5-minute goal)."""
+    by: dict[str, list[float]] = {}
+    for r in rows:
+        by.setdefault(r["suite"], []).append(r["s"])
+        by.setdefault("all", []).append(r["s"])
+    out = {}
+    for suite, v in sorted(by.items()):
+        v = sorted(v)
+        out[suite] = {"n": len(v), "p50_min": round(v[len(v) // 2] / 60, 1),
+                      "p90_min": round(v[min(len(v) - 1, int(len(v) * 0.9))] / 60, 1),
+                      "within_5_min": sum(x <= target_s for x in v)}
+    return out
+
+
 def report(repo: str, token: str, days: int, base: str = "feat-cmux-next") -> dict:
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime("%Y-%m-%d")
     q = urllib.parse.quote(f"repo:{repo} is:pr is:merged base:{base} merged:>={since}")
     counts: dict[str, int] = {}
     bypasses = []
+    times: list[dict] = []
     for page in range(1, 11):
         got = api(f"search/issues?q={q}&per_page=100&page={page}", token).get("items", [])
         for item in got:
@@ -939,11 +980,16 @@ def report(repo: str, token: str, days: int, base: str = "feat-cmux-next") -> di
             mine = next((s for s in statuses if s.get("context") == STATUS_CONTEXT), None)
             how, why = classify_merge(mine)
             counts[how] = counts.get(how, 0) + 1
+            if how == "proved":
+                try:
+                    times += push_to_proof(proof_record.pr_comments(repo, item["number"], token), sha)
+                except Exception as e:  # noqa: BLE001 - an unread PR leaves the count, not the time
+                    print(f"#{item['number']}: proof records unread ({type(e).__name__})", file=sys.stderr)
             if how in ("bypass", "declared", "off"):
                 bypasses.append({"pr": item["number"], "how": how, "why": why, "title": item["title"][:80]})
         if len(got) < 100:
             break
-    return {"since": since, "counts": counts, "bypasses": bypasses}
+    return {"since": since, "counts": counts, "bypasses": bypasses, "push_to_proof": time_summary(times)}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1081,6 +1127,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"cmux/ui-proof since {got['since']}: " + ", ".join(f"{k} {v}" for k, v in sorted(got["counts"].items())))
             for b in got["bypasses"]:
                 print(f"  #{b['pr']} {b['how']}: {b['why']}  ({b['title']})")
+            for suite, t in got["push_to_proof"].items():
+                print(f"  push to proof {suite}: n {t['n']}, p50 {t['p50_min']} min, p90 {t['p90_min']} min, "
+                      f"{t['within_5_min']} within 5 min")
         return 0
     return 2
 

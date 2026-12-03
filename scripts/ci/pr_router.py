@@ -751,7 +751,12 @@ def run_jobs(run: dict | None, repo: str, token: str) -> list | None:
                          "X-GitHub-Api-Version": "2022-11-28"})
             status, body, _ = head_tier.read_with_spares(
                 req, lambda r: deadline_http.request(r, head_tier.VERDICT_SECONDS))
-            data = json.loads(body) if status == 200 else None
+            if status != 200:
+                from github_refusal import refusal  # noqa: PLC0415 - only a refusal needs it
+                print(f"pr router: this run's jobs unread, everything stays on: HTTP {status} ({refusal(body, _)})",
+                      file=sys.stderr)
+                return None
+            data = json.loads(body)
             if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
                 return None
             out += data["jobs"]

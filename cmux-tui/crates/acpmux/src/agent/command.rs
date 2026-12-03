@@ -461,6 +461,18 @@ fn build_harness_command(
         {
             cmd.env(HOOK_DAEMON_TOKEN_ENV, token);
         }
+        // Its heavy tools (tsgolint, cargo) sized to its scope's room (`heavy_tool_env.rs`); a
+        // value the daemon's env, the login shell or the profile (applied below) sets wins.
+        if !remote_environment {
+            let set = |key: &str| {
+                env.contains_key(key)
+                    || cmd.as_std().get_envs().any(|(k, _)| k == key)
+                    || std::env::var_os(key).is_some()
+            };
+            for (key, value) in crate::heavy_tool_env::for_session(&env, set) {
+                cmd.env(key, value);
+            }
+        }
         // Its own temporary folder (`session_tmp.rs`); a profile's TMPDIR
         // (applied below) still wins. A remote-origin chain keeps its base.
         #[cfg(unix)]

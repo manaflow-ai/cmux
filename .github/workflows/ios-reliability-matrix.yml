@@ -236,6 +236,7 @@ jobs:
           # Every suite, no early stop: the report decides what gates. The
           # matrix cells time themselves, so they run one at a time, in
           # release (the app's host and the phone's FFI ship optimized).
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           { cargo test --locked --workspace --no-fail-fast ;
             cargo test --release --locked -p cmux-mobile-host --test reliability_matrix --no-fail-fast -- --ignored --nocapture --test-threads=1 ; } \
             2>&1 | tee "$RUNNER_TEMP/matrix/rust.log" || true
@@ -247,6 +248,7 @@ jobs:
         working-directory: cmux-next-ios/rust
         run: |
           set -o pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --release --locked -p cmux-mobile-host --test scroll_to_display -- --ignored --nocapture --test-threads=1 \
             2>&1 | tee "$RUNNER_TEMP/matrix/scroll.log"
         timeout-minutes: 10

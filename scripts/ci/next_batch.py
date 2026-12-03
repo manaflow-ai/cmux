@@ -282,7 +282,8 @@ class GitHub:
             ["gh", *args], input=input_text, capture_output=True, text=True, env=self.env,
         )
         if check and completed.returncode != 0:
-            raise RuntimeError(f"gh {' '.join(args[:3])} failed: {completed.stderr.strip()[-500:]}")
+            from github_refusal import gh_reason  # noqa: PLC0415 - only a failure needs it
+            raise RuntimeError(f"gh {' '.join(args[:3])} failed: {gh_reason(completed.stderr)}")
         return completed
 
     def api(self, path: str, *args: str, method: str = "GET", body: dict | None = None) -> Any:

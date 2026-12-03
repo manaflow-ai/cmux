@@ -237,6 +237,13 @@ async fn a_watch_turned_off_stops_waking_for_other_chats_changes() {
     let (head, epoch) = hub.list_cursor();
     assert_eq!(paused["listEpoch"], json!(epoch), "a paused watch names this run's list: {paused}");
     assert!(paused["listSeq"].as_u64().is_some_and(|at| at <= head), "and a position: {paused}");
+    // The rows the hub told while the watch was on (the test chats' own, untold until a list
+    // read) are in the page's inbox already, and its fan-out task can wake for them after the
+    // pause's answer: counted after the line below, they were one or two wakes more (2 or 3 for
+    // 1, 3 of 5 runs on rbx at 7f1dafdfef98). A record on T, routed after the pause, is read
+    // only after them, so every wake from before the pause is counted before.
+    hub.append(&session(&hub, &t), "in", "agent_message_chunk", chunk(&t, "paused-start"));
+    page.until("paused-start").await;
     let before = page.wakes();
     let busy = session(&hub, &s);
     for n in 0..CHANGES {

@@ -73,6 +73,9 @@ pub(crate) struct HarnessWatchState {
     reloader: StdMutex<Option<tokio::task::JoinHandle<()>>>,
     /// Peer state notes and their own feed (`Hub::peer_states`).
     peer_states: std::sync::OnceLock<Arc<crate::peer_states::PeerStates>>,
+    /// The connection state the last `_acpmux/connections.changed` note sent
+    /// (`Hub::send_connections_note`).
+    last_connections: StdMutex<Option<Value>>,
 }
 
 impl Default for HarnessWatchState {
@@ -82,6 +85,7 @@ impl Default for HarnessWatchState {
             changes: broadcast::channel(64).0,
             reloader: StdMutex::new(None),
             peer_states: std::sync::OnceLock::new(),
+            last_connections: StdMutex::new(None),
         }
     }
 }
@@ -214,8 +218,20 @@ impl Hub {
 
     /// Sends a `_acpmux/connections.changed` note (`server/connections.rs` marks it) to the
     /// watchers, through the harness feed every watching connection hears.
-    pub(crate) fn send_watch_note(&self, payload: Value) {
+    /// With `only_changed`, nothing is sent when `payload` is the one the last note sent: a
+    /// credential read that fails again on a state nothing changed (a ChatGPT sign-in that needs
+    /// signing in again) announced it once per read, each note made the app read the credential
+    /// again, and the two looped at the request round trip (about 540 requests a minute). False
+    /// when it sent nothing.
+    pub(crate) fn send_connections_note(&self, payload: Value, only_changed: bool) -> bool {
+        let mut last =
+            self.harness_watch.last_connections.lock().unwrap_or_else(|p| p.into_inner());
+        if only_changed && last.as_ref() == Some(&payload) {
+            return false;
+        }
+        *last = Some(payload.clone());
         let _ = self.harness_watch.changes.send(payload);
+        true
     }
 
     /// Sends one `_acpmux/harnesses_changed` payload to the watchers.

@@ -315,6 +315,13 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "session last-message",
+        &[
+            ("Print coord's last agent reply", "acpmux session last-message coord"),
+            ("Print its last three replies, newest last", "acpmux session last-message coord -n 3"),
+        ],
+    ),
+    (
         "session tail",
         &[
             ("Print coord's last 50 raw events", "acpmux session tail coord"),

@@ -365,6 +365,7 @@ async fn scoped_output_with_budget(
     let live = live || leads;
     patterns.extend(name_patterns);
     let named = !patterns.is_empty();
+    let machines = named_machines(&patterns, host.as_deref());
     let since_ms = since.as_deref().map(parse_duration_ms).transpose()?;
     let selected = limit.is_some() || fields.is_some() || since_ms.is_some();
     let fields = fields.as_deref().map(parse_fields).transpose()?;
@@ -631,9 +632,11 @@ async fn scoped_output_with_budget(
     let mut remote = None;
     let mut far_line = None;
     if !one_page && !rows.local_only() {
-        let far = far.unwrap_or_else(|| {
-            crate::cli::ls_far::start(client.clone(), crate::cli::ls_far::budget())
-        });
+        let far = far
+            .unwrap_or_else(|| {
+                crate::cli::ls_far::start(client.clone(), crate::cli::ls_far::budget())
+            })
+            .only_machines(machines);
         let far = far.finish().await;
         let wanted = |s: &Value| {
             keeps(s)
@@ -989,6 +992,36 @@ impl RowFilter {
                     None => want == "local" || self.own.eq_ignore_ascii_case(want),
                 }
             })
+    }
+}
+
+/// The machines a listing can keep rows of (lowercase), when it names them: `--machine HOST`,
+/// or patterns that are each `HOST/...` with no glob in HOST (a slash pattern matches only a
+/// peer's row, `select::name_matches`). `None`: any machine's row may be kept.
+pub(super) fn named_machines(
+    patterns: &[String],
+    host: Option<&str>,
+) -> Option<std::collections::BTreeSet<String>> {
+    let host = host.map(str::trim).filter(|h| !h.is_empty()).map(str::to_ascii_lowercase);
+    let from_patterns: Option<std::collections::BTreeSet<String>> = if patterns.is_empty() {
+        None
+    } else {
+        patterns
+            .iter()
+            .map(|pattern| {
+                let (machine, _) = pattern.split_once('/')?;
+                (!machine.is_empty() && !machine.contains(['*', '?']))
+                    .then(|| machine.to_ascii_lowercase())
+            })
+            .collect()
+    };
+    match (host, from_patterns) {
+        (Some(host), Some(mut machines)) => {
+            machines.retain(|m| *m == host);
+            Some(machines)
+        }
+        (Some(host), None) => Some(std::collections::BTreeSet::from([host])),
+        (None, machines) => machines,
     }
 }
 

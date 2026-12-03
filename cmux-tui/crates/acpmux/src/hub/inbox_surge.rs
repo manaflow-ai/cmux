@@ -310,7 +310,7 @@ impl Hub {
             from,
             from_session,
             asker: None,
-            sender,
+            sender: sender.into(),
             class,
             report: is_report(provenance),
             // A surge hold is the inbox's own pacing: it stands whether or not the message waited.

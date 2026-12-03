@@ -100,7 +100,7 @@ fn cmux_next_agent_inventory_refresh_foreign_owner_precedes_socket_and_capacity(
     let machine =
         run(&previous, json!({"cmd":"identify","machine_metadata":true}))["machine_id"].clone();
     let mut client = Client::connect(&mux, "inventory-refresh-replacement");
-    mux.control_clients.agent_sessions.inventory_reads.store(8, Ordering::Release);
+    mux.control_clients().agent_sessions.inventory_reads.store(8, Ordering::Release);
     for available in [true, false] {
         if !available {
             mux.set_acpmux_socket(None);
@@ -110,7 +110,7 @@ fn cmux_next_agent_inventory_refresh_foreign_owner_precedes_socket_and_capacity(
         assert!(reply.get("data").is_none_or(Value::is_null));
         assert!(!reply.to_string().contains(mux.machine_public_id.as_str()));
     }
-    mux.control_clients.agent_sessions.inventory_reads.store(0, Ordering::Release);
+    mux.control_clients().agent_sessions.inventory_reads.store(0, Ordering::Release);
     assert!(owner.methods().is_empty());
 }
 
@@ -138,12 +138,12 @@ fn cmux_next_agent_inventory_refresh_uses_the_shared_read_budget() {
     let mux = owner.mux("inventory-refresh-budget");
     let mut client = Client::connect(&mux, "inventory-refresh-budget");
     let machine = identity(&mut client);
-    mux.control_clients.agent_sessions.inventory_reads.store(8, Ordering::Release);
+    mux.control_clients().agent_sessions.inventory_reads.store(8, Ordering::Release);
     assert_code(
         &client.request(json!({"cmd":COMMAND,"expected_machine_id":machine})),
         "agent_inventory.busy",
     );
-    mux.control_clients.agent_sessions.inventory_reads.store(0, Ordering::Release);
+    mux.control_clients().agent_sessions.inventory_reads.store(0, Ordering::Release);
     assert!(owner.methods().is_empty());
 }
 
@@ -193,7 +193,7 @@ fn cmux_next_agent_inventory_refresh_trust_and_relay_denial_precede_params() {
         (ClientTransport::WebSocket, "agent_inventory.not_trusted"),
         (ClientTransport::Remote, "remote_denied"),
     ] {
-        let client = mux.control_clients.register(transport, writer.clone());
+        let client = mux.control_clients().register(transport, writer.clone());
         let request = json!({"id":1,"cmd":COMMAND,"expected_machine_id":null,"command":"no"});
         assert!(handle_connection_frame(
             &mux,

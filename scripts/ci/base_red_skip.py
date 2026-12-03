@@ -113,8 +113,8 @@ def get_json(path: str, token: str, deadline: deadline_http.Deadline, sleep=time
             last = f"{type(err).__name__}: {err}"
             continue
         if status in (403, 429):
-            rate_left = headers.get("x-ratelimit-remaining") if headers is not None else None
-            raise Refused(f"GET {path}: HTTP {status}" + (f" (rate limit left: {rate_left})" if rate_left is not None else ""))
+            from github_refusal import refusal  # noqa: PLC0415 - only a refusal needs it
+            raise Refused(f"GET {path}: HTTP {status} ({refusal(body, headers)})")
         if status in RETRY_STATUSES:
             last = f"HTTP {status}"
             continue

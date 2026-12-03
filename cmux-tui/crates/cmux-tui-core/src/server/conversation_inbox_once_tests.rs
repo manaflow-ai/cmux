@@ -17,7 +17,7 @@ fn run(mux: &Arc<Mux>, client: u64, request: Value) -> anyhow::Result<Value> {
 
 fn setup() -> (Arc<Mux>, u64, String) {
     let mux = Mux::new_for_test("inbox-op-once", crate::SurfaceOptions::default());
-    let client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer());
     let created = run(
         &mux,
         client,

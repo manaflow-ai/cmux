@@ -154,10 +154,44 @@ class ReadTest(unittest.TestCase):
             plan = rb.server_plan("sock", store)
         finally:
             rb.lkr.rpc, urllib.request.urlopen = old
-        self.assertEqual(plan["team_refused"], {"team": "t-1", "http": 403, "error": '{"error":"not a member"}'})
+        self.assertEqual(plan["team_refused"], {"team": "t-1", "header": "t-1", "http": 403, "error": '{"error":"not a member"}'})
         self.assertEqual(rb.plan_text(plan), 'active (plan_id pro, max_size lg) without a team; with team t-1 the server '
                                              'answered HTTP 403: {"error":"not a member"}')
         self.assertNotIn("tok", json.dumps(plan))
+
+    def test_a_stack_team_is_sent_as_the_apps_backend_team_id(self):
+        """Run 46256755950: auth.status's team_id is the Stack team UUID; the read sent it raw and met "x-cmux-team must
+        name a team id", a 403 the app (identity.rs team_header) never meets. The read sends the backend id the app does."""
+        import io
+        import json
+        import tempfile
+        import urllib.request
+        store = Path(tempfile.mkdtemp()) / "store.json"
+        store.write_text(json.dumps({"accessToken": "tok"}))
+        sent = []
+
+        class Reply(io.BytesIO):
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def urlopen(request, timeout):
+            sent.append(request.headers.get("X-cmux-team"))
+            return Reply(json.dumps({"value": {"plan_state": "active", "plan_id": "pro", "max_size": "lg"}}).encode())
+        team = "C05EE6A0-813D-4348-944B-274BC64C2A5F"
+        old = rb.lkr.rpc, urllib.request.urlopen
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"backend": "https://api.example", "team_id": team}
+        urllib.request.urlopen = urlopen
+        try:
+            plan = rb.server_plan("sock", store, "proj-1")
+        finally:
+            rb.lkr.rpc, urllib.request.urlopen = old
+        import hashlib
+        want = "team_" + hashlib.sha256(f"stack-team:proj-1:{team.lower()}".encode()).hexdigest()[:20]
+        self.assertEqual(sent, [want])
+        self.assertEqual(plan["team"], team)
+        self.assertEqual(rb.team_header("proj-1", "team_0123456789abcdef0123"), "team_0123456789abcdef0123")
+        self.assertEqual(rb.team_header(None, team), team)
 
     def toggle(self, screens):
         """step_toggle on a stand-in chat whose tree is SCREENS[face] for the chip's face, plus the menu once open."""

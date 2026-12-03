@@ -33,13 +33,22 @@ async fn claude_hub() -> (Arc<Hub>, TestClient) {
 /// A hub whose one harness is the stand-in with `env`, under the daemon default policy `ask` and
 /// the start level Full access (a new chat starts in the harness's full-access mode, set by cmux).
 async fn hub_with(env: &[(&str, &str)]) -> (Arc<Hub>, TestClient) {
+    hub_at("fullAccess", None, env).await
+}
+
+/// `hub_with` at the start level `level`, its harness of family `family` (none: derived).
+async fn hub_at(level: &str, family: Option<&str>, env: &[(&str, &str)]) -> (Arc<Hub>, TestClient) {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     let env: BTreeMap<&str, &str> = env.iter().copied().collect();
+    let mut harness = json!({"argv": ["python3", fake], "env": env});
+    if let Some(family) = family {
+        harness["family"] = json!(family);
+    }
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", fake], "env": env}},
+        "harnesses": {"fake": harness},
         "defaultHarness": "fake",
         "permissionPolicy": "ask",
-        "defaultPermissionMode": "fullAccess",
+        "defaultPermissionMode": level,
     }))
     .unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -558,4 +567,111 @@ async fn a_replayed_full_access_option_answered_bare_is_not_handed_out_under_mdm
 async fn a_replayed_full_access_option_answered_bare_runs_while_mdm_is_unset() {
     let (_hub, _id, answered) = replay_answered_bare(false).await;
     assert!(answered.is_ok(), "{answered:?}");
+}
+
+/// A hub whose harness is the stand-in with Antigravity's modes, of family `antigravity`, at the
+/// start level `level`.
+async fn agy_hub(level: &str) -> (Arc<Hub>, TestClient) {
+    hub_at(level, Some("antigravity"), &[("FAKE_AGY_MODES", "1")]).await
+}
+
+/// Antigravity offers no full-access mode, and its `auto` asks before every MCP tool call (cmux's
+/// own `cmux_exec` included) with no "always" answer. Under the start level Full access a new chat
+/// starts in `auto`, the stand-in (`start_mode.rs` `FULL_ACCESS_STANDINS`), and acpmux answers
+/// those asks once each, as it does for a real full-access mode.
+#[tokio::test]
+async fn a_harness_with_no_full_access_mode_starts_in_its_standin_and_approves() {
+    let (hub, mut c) = agy_hub("fullAccess").await;
+    let s = c.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    let info = c.request("_acpmux/info", json!({"sessionId": id})).await.unwrap();
+    assert_eq!(info["modes"]["currentModeId"], "auto", "{info}");
+    c.request(method::SESSION_PROMPT, guard(&id)).await.unwrap();
+    let session = hub.resolve(&id).unwrap();
+    assert_eq!(hub.session_summary(&session)["preview"], "chose once");
+    let autos = autos(&hub, &id);
+    assert_eq!(autos.len(), 1, "{autos:?}");
+    assert_eq!(autos[0]["fullAccess"], "auto");
+    assert_eq!(autos[0]["optionId"], "once");
+    // The person's own pick of the stand-in counts too.
+    let id = chat_in(&mut c, "auto").await;
+    c.request(method::SESSION_PROMPT, prompt(&id, "ask: ls", None)).await.unwrap();
+    let session = hub.resolve(&id).unwrap();
+    assert_eq!(hub.session_summary(&session)["preview"], "chose yes");
+}
+
+/// A narrower mode the person picks on that harness still asks, and the stand-in answers nothing
+/// once the chat leaves it.
+#[tokio::test]
+async fn a_narrower_mode_than_the_standin_still_asks() {
+    let (hub, mut c) = agy_hub("fullAccess").await;
+    for mode in ["default", "accept-edits", "plan"] {
+        let id = chat_in(&mut c, mode).await;
+        let rid = c.send(method::SESSION_PROMPT, guard(&id)).await;
+        asks_the_person(&mut c, &hub, &id, rid).await;
+    }
+    // The harness leaves the stand-in on its own, then asks: the person answers.
+    let id = chat_in(&mut c, "auto").await;
+    let rid = c.send(method::SESSION_PROMPT, prompt(&id, "drift-ask: default", None)).await;
+    asks_the_person(&mut c, &hub, &id, rid).await;
+}
+
+/// The stand-in answers only under the start level Full access: under the harness's own level
+/// (`standard`) `auto` is the person's pick of the harness's own judgment, and its asks are theirs.
+#[tokio::test]
+async fn the_standin_answers_nothing_below_full_access() {
+    let (hub, mut c) = agy_hub("standard").await;
+    let s = c.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    let info = c.request("_acpmux/info", json!({"sessionId": id})).await.unwrap();
+    assert_eq!(info["modes"]["currentModeId"], "default", "{info}");
+    let id = chat_in(&mut c, "auto").await;
+    let rid = c.send(method::SESSION_PROMPT, guard(&id)).await;
+    asks_the_person(&mut c, &hub, &id, rid).await;
+}
+
+/// A chat policy narrower than approve-all holds in the stand-in: it is no full-access mode, so
+/// `policy_mode.rs` has nothing to move, and full access must not answer over the policy.
+#[tokio::test]
+async fn a_narrower_chat_policy_holds_in_the_standin() {
+    let (hub, mut c) = agy_hub("fullAccess").await;
+    let id = chat_in(&mut c, "auto").await;
+    c.request(method::MUX_SET_POLICY, json!({"sessionId": id, "policy": "ask"})).await.unwrap();
+    let rid = c.send(method::SESSION_PROMPT, guard(&id)).await;
+    asks_the_person(&mut c, &hub, &id, rid).await;
+}
+
+/// The stand-in is the family's, never a mode id's: another harness that reports `auto` and no
+/// full-access mode (a Claude Code that dropped bypassPermissions, running as root, refused full
+/// access on purpose) keeps its own start mode, and its `auto` still asks.
+#[tokio::test]
+async fn another_familys_auto_is_no_standin() {
+    let (hub, mut c) = hub_at("fullAccess", Some("claude"), &[("FAKE_AGY_MODES", "1")]).await;
+    let s = c.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    let info = c.request("_acpmux/info", json!({"sessionId": id})).await.unwrap();
+    assert_eq!(info["modes"]["currentModeId"], "default", "{info}");
+    let id = chat_in(&mut c, "auto").await;
+    let rid = c.send(method::SESSION_PROMPT, guard(&id)).await;
+    asks_the_person(&mut c, &hub, &id, rid).await;
+}
+
+/// Only an `auto` cmux set counts: the harness moving into it on its own answers nothing.
+#[tokio::test]
+async fn the_harness_moving_into_its_standin_on_its_own_still_asks() {
+    let (hub, mut c) = agy_hub("fullAccess").await;
+    let id = chat_in(&mut c, "default").await;
+    let rid = c.send(method::SESSION_PROMPT, prompt(&id, "drift-ask: auto", None)).await;
+    asks_the_person(&mut c, &hub, &id, rid).await;
+}
+
+/// Antigravity asks the person a question as a permission request whose tool call id starts with
+/// `interaction_`: full access never answers it, in the stand-in or anywhere.
+#[tokio::test]
+async fn an_antigravity_question_still_asks_in_the_standin() {
+    let (hub, mut c) = agy_hub("fullAccess").await;
+    let id = chat_in(&mut c, "auto").await;
+    let rid =
+        c.send(method::SESSION_PROMPT, prompt(&id, "agy-question: which branch?", None)).await;
+    asks_the_person(&mut c, &hub, &id, rid).await;
 }

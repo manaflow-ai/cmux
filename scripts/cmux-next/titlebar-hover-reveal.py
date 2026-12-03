@@ -131,9 +131,6 @@ try:
         wait(lambda: not chrome()[0].get("sidebar_hidden") and chrome()[0].get("band_presence", 0) >= 1, 10)
     controls, _ = chrome()
     bx, by, bw, bh = controls["band_frame"]
-    rpc("action.run", {"action": "toggleSidebar", "origin": "script"})
-    if not wait(lambda: chrome()[0].get("sidebar_hidden") and chrome()[0].get("band_presence", 1) == 0, 10):
-        raise SystemExit("titlebar-hover-reveal: the sidebar did not hide")
     # The main window where it really is (the test frame is a request: a fleet Mac put a 1100x760 ask at 410,93, 1100x720).
     # The probe lists window number, top-left x, y, width, height; debug.window_list's id is that number.
     wx = wy = ww = wh = None
@@ -143,6 +140,16 @@ try:
             wx, wy, ww, wh = (float(v) for v in fields[1:5])
     if wx is None:
         raise SystemExit(f"TRH-FAIL {o.arm} main window {main.get('id')} is not in the on-screen window list")
+    # Park the cursor in the content before hiding: the walk ends on the toggle, so the next arm's window opens under
+    # a cursor already in the band, and the sticky reveal (#60461) rightly keeps the band open over the hidden sidebar
+    # (step 3162aad4, 2026-11-29: base passed every stop, head failed here with "the sidebar did not hide").
+    probe("move", wx + ww / 2, wy + min(320, wh / 2))
+    time.sleep(0.3)
+    rpc("action.run", {"action": "toggleSidebar", "origin": "script"})
+    if not wait(lambda: chrome()[0].get("sidebar_hidden") and chrome()[0].get("band_presence", 1) == 0, 10):
+        c = chrome()[0]
+        raise SystemExit(f"titlebar-hover-reveal: the sidebar did not hide (sidebar_hidden={c.get('sidebar_hidden')} "
+                         f"band_presence={c.get('band_presence')} cursor={where()})")
     row_y = wh - (by + bh / 2)  # window-local, from the top
     print(f"TRH-BAND {o.arm} open_band_frame={[bx, by, bw, bh]} row_y={row_y} window={[wx, wy, ww, wh]}", flush=True)
     toggle, back, forward = bx + bw / 6, bx + bw / 2, bx + bw * 5 / 6

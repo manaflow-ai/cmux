@@ -162,10 +162,10 @@ impl Keepers {
 /// terminals only when nothing else keeps the owner.
 pub(crate) fn owner_keepers(mux: &Mux) -> Keepers {
     let mut keepers = Keepers {
-        armed: mux.control_clients.frontend_seen(),
-        clients: mux.control_clients.user_client_count(),
-        browser_host: mux.control_clients.browser_host.is_running(),
-        app_servers: mux.control_clients.apps().kept_servers(),
+        armed: mux.control_clients().frontend_seen(),
+        clients: mux.control_clients().user_client_count(),
+        browser_host: mux.browser_host.is_running(),
+        app_servers: mux.apps.kept_servers(),
         chief_brains: mux.chiefs().brains.kept(),
         terminals: None,
         unattended: false,
@@ -244,8 +244,8 @@ pub fn watch_owner_keepers(
             shared.wake();
         }
     });
-    mux.control_clients.browser_host.add_state_observer(waker(&shared));
-    mux.control_clients.apps().add_server_observer(waker(&shared));
+    mux.browser_host.add_state_observer(waker(&shared));
+    mux.apps.add_server_observer(waker(&shared));
     let owner = Arc::downgrade(mux);
     let watched = shared.clone();
     let thread = std::thread::Builder::new()

@@ -1213,6 +1213,23 @@ SPOOL = Path(os.environ.get("CMUX_IOS_VERIFY_SPOOL") or Path.home() / ".cache" /
 SPOOLED_EXIT = 5  # main(): the proof is ready but posting failed; it is kept in SPOOL and the repost command printed
 
 
+# The run's work folder (tempfile.mkdtemp, "ios-verify-*" in the caller's TMPDIR) holds the fetched step artifacts,
+# baseline screenshots and the posted comment.md: nothing reads it once main returns (a proof that could not post is
+# copied to SPOOL first, and --from-step fetches again). Kept, it stayed until the session's TMPDIR was swept, hours
+# after (2026-11-29: 16.6 GiB of ios-verify-* folders in one lane VM's session TMPDIRs whose only read was
+# comment.md; 13.8 GiB in another's the same day). CMUX_IOS_VERIFY_KEEP_WORK=1 keeps it
+# (its path is printed) for a look at what a run fetched.
+KEEP_WORK_ENV = "CMUX_IOS_VERIFY_KEEP_WORK"
+
+
+def drop_work(work: Path) -> None:
+    """Remove the run's WORK folder, or name it and keep it when KEEP_WORK_ENV is set."""
+    if os.environ.get(KEEP_WORK_ENV, "") not in ("", "0"):
+        print(f"ios verify: work folder kept ({KEEP_WORK_ENV}): {work}", file=sys.stderr, flush=True)
+        return
+    shutil.rmtree(work, ignore_errors=True)
+
+
 def spool(repo: str, number: int, head: str, record: dict, body: str) -> Path:
     d = SPOOL / f"{repo.replace('/', '-')}-{number}-{head[:12]}"
     d.mkdir(parents=True, exist_ok=True)
@@ -1352,140 +1369,143 @@ def main(argv: list[str] | None = None) -> int:
             print("not iOS-affecting: the proof is a no-flows pass (no simulator run)", file=sys.stderr)
         return 0
     work = Path(tempfile.mkdtemp(prefix="ios-verify-"))
-    if not selection["ios"]:
-        # The gate (scripts/ci/ios_fast_verdict.py plan) asks for a proof when a changed path routes to the iOS step,
-        # read from a sparse checkout; this selection reads the whole tree and can find no flow to run (cmux#58097:
-        # .github/workflows/test-ios.yml and scripts/ci/ios_app_package_paths.py). Returning without a record left
-        # `cmux/ios-fast` pending with no way out, as cmux#62950 was for the gate's own files: post the selection's
-        # answer as the proof instead, a pass with one run, so the gate reads it.
-        runs = [no_flows_run(changed)]
-        video, base_meta, captures, unread = None, None, [], []
-    else:
-        reused = {}
-        for s in steps if a.from_step else []:
-            got = finished_step(s, head, a.from_step)
-            if got is None:
-                raise SystemExit(f"ios verify: no --from-step ran {s['name']} at {head[:12]}")
-            reused[s["name"]] = got
-        stale = [] if merged or a.stale_tooling_ok or not steps else stale_tooling(head, f"origin/{view['baseRefName']}",
-                                                                                    tooling_for(SCRIPTS_AT))
-        if stale and auto_tolerates(head, f"origin/{view['baseRefName']}", stale):
-            print(f"ios verify: {view['baseRefName']} changed {', '.join(stale)} after {head[:12]} forked and the head "
-                  "never edited them: running the head's copy (a fail on a base-only harness fix merges the base)",
-                  file=sys.stderr, flush=True)
-            stale = []
-        if stale:
-            print(f"ios verify: base-merge first: {view['baseRefName']} changed {', '.join(stale)} after {head[:12]} "
-                  "forked, and the simulator steps run the head's copy, so this run would test the old harness and can "
-                  "fail on a fix the base already has. Nothing ran and nothing was posted. Run it without "
-                  "--no-merge-base (or merge the base into the PR), or pass --stale-tooling-ok to run it anyway",
-                  file=sys.stderr, flush=True)
-            return STALE_TOOLING_EXIT
-        unsigned = unsigned_pair(steps, reused)
-        if unsigned:
-            print(f"ios verify: {', '.join(unsigned)} needs the agent account to sign both apps in, and this machine "
-                  f"has none ({'/'.join(AGENT_KEYS)} in the environment, or ~/{AGENT_FILES[0]}); an unsigned step "
-                  "builds the Mac app and then fails at pairing. Nothing ran and nothing was posted. Run this from a "
-                  "machine with the account (a coordinator Mac), or let cmux-next-ios-verify-auto.yml run it",
-                  file=sys.stderr, flush=True)
-            return UNSIGNED_EXIT
-        leased = set() if a.pin_strict or not workers or reused else leased_hosts()
-        queue_s = step_queue_bound(steps, reused, a.queue_timeout)
-        with cf.ThreadPoolExecutor(max_workers=len(steps) + len(selection["scripts"]) or 1) as pool:
-            futs = [pool.submit(lambda r: r, reused[s["name"]]) if s["name"] in reused else
-                    pool.submit(run_step, s, head, int(view["number"]), a.pin_strict, a.attempt, workers, leased,
-                                queue_s, via_mode(a.via))
-                    for s in steps]
-            futs += [pool.submit(run_script, s) for s in selection["scripts"]]
-            runs = [f.result() for f in futs]
-        queued = [r for r in runs if r.get("result") == "queued"]
-        if queued:
-            for r in queued:
-                print(f"ios verify: {r['name']}: step {r.get('step') or '?'} still in the fleet queue after "
-                      f"{queue_s} s; it keeps its place", file=sys.stderr, flush=True)
-            print(f"ios verify: nothing posted at {head[:10]}; the same command at this head attaches to the same "
-                  "steps and posts once they ran", file=sys.stderr, flush=True)
-            if a.queued_out:
-                Path(a.queued_out).write_text(".".join(sorted({str(r["step"]) for r in queued if r.get("step")})))
-            return QUEUED_EXIT
-        runs += delegated(selection)
-        detached = [r["name"] for r in runs if r.get("result") == "detached"]
-        if detached:
-            print(f"ios verify: {', '.join(detached)} detached in the fleet queue; each step's check run "
-                  f"\"{REPORT_CHECK_PREFIX} ...\" dispatches this verify again when it ends, which posts the record. "
-                  "No verdict yet, nothing posted: cmux/ios-fast stays pending", file=sys.stderr, flush=True)
-            return DETACHED_EXIT
-        queued = [r["name"] for r in runs if r.get("result") == "queued"]
-        if queued:
-            print(f"ios verify: {', '.join(queued)} still queued for a simulator worker after {queue_timeout()} s; the "
-                  "step keeps its place and a rerun at this head picks it up by its key. No verdict, nothing posted: "
-                  "cmux/ios-fast stays pending", file=sys.stderr, flush=True)
-            return QUEUED_EXIT
-        shots, video, unread, base_notes = [], None, [], []
-        tests = test_runs(runs)
-        # The head's reads and the baseline's run at once: each is network-bound, and in turn they added up.
-        with cf.ThreadPoolExecutor(max_workers=len(tests) + 1) as pool:
-            base_fut = pool.submit(baseline, repo, view["baseRefName"], work, None, base_notes)
-            reads = [(r, pool.submit(fetch_read, r["step"], work / r["step"]) if r.get("step")
-                      else pool.submit(extract_read, Path(r["evidence"]), work / f"slot-{r['run_id']}"))
-                     for r in tests]
-            again = (f"python3 scripts/ci/ios_verify.py --pr {view['number']} --repo {repo} --no-merge-base " +
-                     " ".join(f"--from-step {r['step']}" for r in runs if r.get("step")))
-            for r, f in reads:
-                got, why = f.result()
-                if why:
-                    unread.append({"what": f"step {r.get('step') or 'slot-' + str(r['run_id'])} ({r['name']})", "why": why, "rerun": again})
-                shots += [p for p in got if p.suffix == ".png"]
-                video = video or next((str(p.relative_to(work)) for p in got if p.name == "ui-video-small.mp4"), None)
-            base_meta, base_shots = base_fut.result()
-        unread += [{"what": "the baseline", "why": n} for n in base_notes]
-        captures = compare(shots, base_shots, view.get("body") or "")
-    proof_at = now()
-    pushed = pushed_at(repo, head)
-    p2p = int((dt.datetime.fromisoformat(proof_at.replace("Z", "+00:00"))
-               - dt.datetime.fromisoformat(pushed.replace("Z", "+00:00"))).total_seconds())
-    record = {
-        "kind": proof_record.KIND, "version": proof_record.VERSION, "suite": SUITE, "repo": repo,
-        "pr": int(view["number"]), "head_sha": head, "base_ref": view["baseRefName"], "base_sha": base_sha,
-        "merged_base": merged,
-        "selection": {k: selection[k] for k in ("flows", "kit", "ui", "swift", "scripts", "compile")},
-        "runs": public_runs(runs),
-        "captures": captures, "baseline": base_meta, "video": video, "unread": unread,
-        "visual": visual(captures, base_meta, video),
-        "verdict": verdict(runs, captures),
-        "timing": {"pushed_at": pushed, "proof_at": proof_at, "push_to_proof_s": p2p,
-                   "verify_s": round(time.monotonic() - t_start)},
-        "tool": "scripts/ci/ios_verify.py@" + git("rev-parse", "--short=12", "HEAD", check=False),
-    }
-    for name in unjustified(captures):
-        print(f"FAIL {name}: changed over {FAIL_RATIO:.0%} of pixels vs the baseline, no Visual-change line", file=sys.stderr)
-    for r in runs:
-        if r["result"] in ("fail", "error"):
-            print(f"FAIL {r['name']} on {r.get('worker', '?')}:\n{r.get('tail', '')}\n", file=sys.stderr)
-    body = scrub_hosts(proof_record.render(record, summary_md(record)),
-                       [*workers, *LEGACY_WORKERS, *FORBIDDEN_WORKERS, os.uname().nodename,
-                        *(r.get("worker") or "" for r in runs),
-                        *(w for r in runs for w in r.get("refused_workers") or [])])
-    if a.out:
-        Path(a.out).write_text(json.dumps(record, indent=1))
-    if not a.no_post:
-        try:
-            posted = post_proof(repo, view["number"], head, record, body, work)
-        except SystemExit as e:
-            kept = spool(repo, int(view["number"]), head, record, body)
-            print(f"{e}\nios verify: {record['verdict']} at {head[:10]}, not posted; the proof is kept in {kept}. "
-                  f"Post it with: python3 scripts/ci/ios_verify.py --repost {kept} (the next run of this tool here "
-                  "posts it too)", file=sys.stderr, flush=True)
-            return SPOOLED_EXIT
-        if not posted:
-            print("ios verify: PR head moved; proof was not applied to the new head", file=sys.stderr)
-            return 1
-        print(rerun_gate(repo, head), file=sys.stderr)
-    else:
-        print(body)
-    print(f"ios verify: {record['verdict']} at {head[:10]} in {record['timing']['verify_s']} s "
-          f"(push to proof {p2p} s)", file=sys.stderr)
-    return 0 if record["verdict"] == "pass" else 1
+    try:
+        if not selection["ios"]:
+            # The gate (scripts/ci/ios_fast_verdict.py plan) asks for a proof when a changed path routes to the iOS step,
+            # read from a sparse checkout; this selection reads the whole tree and can find no flow to run (cmux#58097:
+            # .github/workflows/test-ios.yml and scripts/ci/ios_app_package_paths.py). Returning without a record left
+            # `cmux/ios-fast` pending with no way out, as cmux#62950 was for the gate's own files: post the selection's
+            # answer as the proof instead, a pass with one run, so the gate reads it.
+            runs = [no_flows_run(changed)]
+            video, base_meta, captures, unread = None, None, [], []
+        else:
+            reused = {}
+            for s in steps if a.from_step else []:
+                got = finished_step(s, head, a.from_step)
+                if got is None:
+                    raise SystemExit(f"ios verify: no --from-step ran {s['name']} at {head[:12]}")
+                reused[s["name"]] = got
+            stale = [] if merged or a.stale_tooling_ok or not steps else stale_tooling(head, f"origin/{view['baseRefName']}",
+                                                                                        tooling_for(SCRIPTS_AT))
+            if stale and auto_tolerates(head, f"origin/{view['baseRefName']}", stale):
+                print(f"ios verify: {view['baseRefName']} changed {', '.join(stale)} after {head[:12]} forked and the head "
+                      "never edited them: running the head's copy (a fail on a base-only harness fix merges the base)",
+                      file=sys.stderr, flush=True)
+                stale = []
+            if stale:
+                print(f"ios verify: base-merge first: {view['baseRefName']} changed {', '.join(stale)} after {head[:12]} "
+                      "forked, and the simulator steps run the head's copy, so this run would test the old harness and can "
+                      "fail on a fix the base already has. Nothing ran and nothing was posted. Run it without "
+                      "--no-merge-base (or merge the base into the PR), or pass --stale-tooling-ok to run it anyway",
+                      file=sys.stderr, flush=True)
+                return STALE_TOOLING_EXIT
+            unsigned = unsigned_pair(steps, reused)
+            if unsigned:
+                print(f"ios verify: {', '.join(unsigned)} needs the agent account to sign both apps in, and this machine "
+                      f"has none ({'/'.join(AGENT_KEYS)} in the environment, or ~/{AGENT_FILES[0]}); an unsigned step "
+                      "builds the Mac app and then fails at pairing. Nothing ran and nothing was posted. Run this from a "
+                      "machine with the account (a coordinator Mac), or let cmux-next-ios-verify-auto.yml run it",
+                      file=sys.stderr, flush=True)
+                return UNSIGNED_EXIT
+            leased = set() if a.pin_strict or not workers or reused else leased_hosts()
+            queue_s = step_queue_bound(steps, reused, a.queue_timeout)
+            with cf.ThreadPoolExecutor(max_workers=len(steps) + len(selection["scripts"]) or 1) as pool:
+                futs = [pool.submit(lambda r: r, reused[s["name"]]) if s["name"] in reused else
+                        pool.submit(run_step, s, head, int(view["number"]), a.pin_strict, a.attempt, workers, leased,
+                                    queue_s, via_mode(a.via))
+                        for s in steps]
+                futs += [pool.submit(run_script, s) for s in selection["scripts"]]
+                runs = [f.result() for f in futs]
+            queued = [r for r in runs if r.get("result") == "queued"]
+            if queued:
+                for r in queued:
+                    print(f"ios verify: {r['name']}: step {r.get('step') or '?'} still in the fleet queue after "
+                          f"{queue_s} s; it keeps its place", file=sys.stderr, flush=True)
+                print(f"ios verify: nothing posted at {head[:10]}; the same command at this head attaches to the same "
+                      "steps and posts once they ran", file=sys.stderr, flush=True)
+                if a.queued_out:
+                    Path(a.queued_out).write_text(".".join(sorted({str(r["step"]) for r in queued if r.get("step")})))
+                return QUEUED_EXIT
+            runs += delegated(selection)
+            detached = [r["name"] for r in runs if r.get("result") == "detached"]
+            if detached:
+                print(f"ios verify: {', '.join(detached)} detached in the fleet queue; each step's check run "
+                      f"\"{REPORT_CHECK_PREFIX} ...\" dispatches this verify again when it ends, which posts the record. "
+                      "No verdict yet, nothing posted: cmux/ios-fast stays pending", file=sys.stderr, flush=True)
+                return DETACHED_EXIT
+            queued = [r["name"] for r in runs if r.get("result") == "queued"]
+            if queued:
+                print(f"ios verify: {', '.join(queued)} still queued for a simulator worker after {queue_timeout()} s; the "
+                      "step keeps its place and a rerun at this head picks it up by its key. No verdict, nothing posted: "
+                      "cmux/ios-fast stays pending", file=sys.stderr, flush=True)
+                return QUEUED_EXIT
+            shots, video, unread, base_notes = [], None, [], []
+            tests = test_runs(runs)
+            # The head's reads and the baseline's run at once: each is network-bound, and in turn they added up.
+            with cf.ThreadPoolExecutor(max_workers=len(tests) + 1) as pool:
+                base_fut = pool.submit(baseline, repo, view["baseRefName"], work, None, base_notes)
+                reads = [(r, pool.submit(fetch_read, r["step"], work / r["step"]) if r.get("step")
+                          else pool.submit(extract_read, Path(r["evidence"]), work / f"slot-{r['run_id']}"))
+                         for r in tests]
+                again = (f"python3 scripts/ci/ios_verify.py --pr {view['number']} --repo {repo} --no-merge-base " +
+                         " ".join(f"--from-step {r['step']}" for r in runs if r.get("step")))
+                for r, f in reads:
+                    got, why = f.result()
+                    if why:
+                        unread.append({"what": f"step {r.get('step') or 'slot-' + str(r['run_id'])} ({r['name']})", "why": why, "rerun": again})
+                    shots += [p for p in got if p.suffix == ".png"]
+                    video = video or next((str(p.relative_to(work)) for p in got if p.name == "ui-video-small.mp4"), None)
+                base_meta, base_shots = base_fut.result()
+            unread += [{"what": "the baseline", "why": n} for n in base_notes]
+            captures = compare(shots, base_shots, view.get("body") or "")
+        proof_at = now()
+        pushed = pushed_at(repo, head)
+        p2p = int((dt.datetime.fromisoformat(proof_at.replace("Z", "+00:00"))
+                   - dt.datetime.fromisoformat(pushed.replace("Z", "+00:00"))).total_seconds())
+        record = {
+            "kind": proof_record.KIND, "version": proof_record.VERSION, "suite": SUITE, "repo": repo,
+            "pr": int(view["number"]), "head_sha": head, "base_ref": view["baseRefName"], "base_sha": base_sha,
+            "merged_base": merged,
+            "selection": {k: selection[k] for k in ("flows", "kit", "ui", "swift", "scripts", "compile")},
+            "runs": public_runs(runs),
+            "captures": captures, "baseline": base_meta, "video": video, "unread": unread,
+            "visual": visual(captures, base_meta, video),
+            "verdict": verdict(runs, captures),
+            "timing": {"pushed_at": pushed, "proof_at": proof_at, "push_to_proof_s": p2p,
+                       "verify_s": round(time.monotonic() - t_start)},
+            "tool": "scripts/ci/ios_verify.py@" + git("rev-parse", "--short=12", "HEAD", check=False),
+        }
+        for name in unjustified(captures):
+            print(f"FAIL {name}: changed over {FAIL_RATIO:.0%} of pixels vs the baseline, no Visual-change line", file=sys.stderr)
+        for r in runs:
+            if r["result"] in ("fail", "error"):
+                print(f"FAIL {r['name']} on {r.get('worker', '?')}:\n{r.get('tail', '')}\n", file=sys.stderr)
+        body = scrub_hosts(proof_record.render(record, summary_md(record)),
+                           [*workers, *LEGACY_WORKERS, *FORBIDDEN_WORKERS, os.uname().nodename,
+                            *(r.get("worker") or "" for r in runs),
+                            *(w for r in runs for w in r.get("refused_workers") or [])])
+        if a.out:
+            Path(a.out).write_text(json.dumps(record, indent=1))
+        if not a.no_post:
+            try:
+                posted = post_proof(repo, view["number"], head, record, body, work)
+            except SystemExit as e:
+                kept = spool(repo, int(view["number"]), head, record, body)
+                print(f"{e}\nios verify: {record['verdict']} at {head[:10]}, not posted; the proof is kept in {kept}. "
+                      f"Post it with: python3 scripts/ci/ios_verify.py --repost {kept} (the next run of this tool here "
+                      "posts it too)", file=sys.stderr, flush=True)
+                return SPOOLED_EXIT
+            if not posted:
+                print("ios verify: PR head moved; proof was not applied to the new head", file=sys.stderr)
+                return 1
+            print(rerun_gate(repo, head), file=sys.stderr)
+        else:
+            print(body)
+        print(f"ios verify: {record['verdict']} at {head[:10]} in {record['timing']['verify_s']} s "
+              f"(push to proof {p2p} s)", file=sys.stderr)
+        return 0 if record["verdict"] == "pass" else 1
+    finally:
+        drop_work(work)
 
 
 if __name__ == "__main__":

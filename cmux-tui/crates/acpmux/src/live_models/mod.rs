@@ -82,7 +82,20 @@ pub async fn probe(
     cwd: &Path,
     timeout: Duration,
 ) -> Result<Vec<LiveModel>> {
-    let mut child = Probe::spawn(cli, argv, env, cwd).await?;
+    probe_as(cli, argv, env, cwd, timeout, crate::background_cli::Asker::Person).await
+}
+
+/// `probe` for `asker`: a `Background` one's CLI starts at background priority
+/// (`background_cli::lower_at_exec_tokio`).
+pub async fn probe_as(
+    cli: Cli,
+    argv: &[String],
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+    timeout: Duration,
+    asker: crate::background_cli::Asker,
+) -> Result<Vec<LiveModel>> {
+    let mut child = Probe::spawn(cli, argv, env, cwd, asker).await?;
     let listed = tokio::time::timeout(timeout, async {
         match cli {
             Cli::Claude => claude::list(&mut child).await,
@@ -103,7 +116,8 @@ pub async fn codex_rate_limits(
     cwd: &Path,
     timeout: Duration,
 ) -> Result<Value> {
-    let mut child = Probe::spawn(Cli::Codex, argv, env, cwd).await?;
+    let mut child =
+        Probe::spawn(Cli::Codex, argv, env, cwd, crate::background_cli::Asker::Person).await?;
     let read = tokio::time::timeout(timeout, codex::rate_limits(&mut child)).await;
     child.kill().await;
     read.map_err(|_| anyhow!("the usage limits did not arrive within {} s", timeout.as_secs()))?
@@ -122,6 +136,7 @@ impl Probe {
         argv: &[String],
         env: &BTreeMap<String, String>,
         cwd: &Path,
+        asker: crate::background_cli::Asker,
     ) -> Result<Self> {
         let (program, rest) = argv.split_first().ok_or_else(|| anyhow!("no program to run"))?;
         let family = match cli {
@@ -157,6 +172,9 @@ impl Probe {
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null())
                 .kill_on_drop(true);
+            if asker == crate::background_cli::Asker::Background {
+                crate::background_cli::lower_at_exec_tokio(&mut cmd);
+            }
             cmd
         };
         // As an agent spawn: the login values this probe's env plan takes (`login_env::ChildEnv`).

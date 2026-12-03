@@ -206,6 +206,82 @@ fn machines_reads_one_line_each_this_machine_first() {
     assert_eq!(machines_text(&machine_rows(&json!({"peers": []}))), "this machine  [local]");
 }
 
+/// A connected machine the pick passes over says so in `machines`, with why; one reached only
+/// through the hub says that too (2026-11-29: cmux23 read only `connected`).
+#[test]
+fn machines_says_which_connected_machine_is_not_placeable() {
+    let list = json!({"peers": [
+        {"name": "cmux23", "connected": true, "link": "connected", "via": "hub",
+         "pickPassesOver": "start refused: boom 60s ago; tried again in 9 min"},
+        {"name": "lane-1", "connected": true, "link": "connected", "via": "hub"},
+    ]});
+    let rows = machine_rows(&list);
+    assert_eq!(rows[0]["placeable"], false);
+    assert_eq!(rows[1].get("placeable"), None);
+    assert_eq!(
+        machines_text(&rows),
+        "this machine  [local]\ncmux23  [connected, via hub]  (not placeable now: start refused: \
+         boom 60s ago; tried again in 9 min)\nlane-1  [connected, via hub]"
+    );
+}
+
 fn text_of(result: &Value) -> String {
     result["content"][0]["text"].as_str().unwrap_or_default().to_owned()
+}
+
+fn output_of(script: &str) -> std::io::Result<std::process::Output> {
+    std::process::Command::new("/bin/sh").args(["-c", script]).output()
+}
+
+/// A named `new` whose hub start outlasts the tool's wait (fs-agent-lane-47: `{"name": ..,
+/// "starting": true}`, no session id, no session ever, sends dead-lettered) must say it is not
+/// confirmed and where its outcome lands, never read as a start that worked.
+#[test]
+fn a_new_past_the_wait_is_not_confirmed_and_names_where_its_outcome_lands() {
+    let file = std::path::Path::new("/tmp/new-outcomes/cmux-hosted-full-base-red.json");
+    let result = still_starting("cmux-hosted-full-base-red", file, Duration::from_secs(50));
+    let text = text_of(&result);
+    assert!(text.contains("not confirmed started"), "{text}");
+    assert!(text.contains(&file.display().to_string()), "{text}");
+    assert_eq!(result["structuredContent"]["confirmed"], json!(false));
+    assert_eq!(result["structuredContent"]["outcome"], json!(file.display().to_string()));
+
+    let started = late_outcome(&output_of(r#"printf '{"sessionId":"s-1","name":"n"}'"#));
+    assert_eq!(
+        (started["state"].as_str(), started["sessionId"].as_str()),
+        (Some("started"), Some("s-1"))
+    );
+    let no_id = late_outcome(&output_of(r#"printf '{"name":"n","starting":true}'"#));
+    assert_eq!(no_id["state"], json!("failed"));
+    let refused = late_outcome(&output_of("echo 'mesh.unknown_recipient: 404' >&2; exit 1"));
+    assert_eq!(refused["state"], json!("failed"));
+    assert_eq!(refused["why"], json!("mesh.unknown_recipient: 404"));
+}
+
+/// The start keeps running past the wait, and its end is written where the answer said.
+#[tokio::test]
+async fn a_late_new_writes_pending_then_how_it_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("late.json");
+    let mut command = cmux_process::Command::new("/bin/sh");
+    command.args(["-c", r#"sleep 1; printf '{"sessionId":"s-late"}'"#]);
+    let out = run_bounded_noting(
+        command,
+        "sh",
+        &[],
+        None,
+        Duration::from_millis(100),
+        Some(file.clone()),
+    )
+    .await;
+    assert!(matches!(out, Err(CliError::Late)));
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(read()["state"], json!("pending"));
+    for _ in 0..100 {
+        if read()["state"] == json!("started") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(read()["sessionId"], json!("s-late"));
 }

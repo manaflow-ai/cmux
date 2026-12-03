@@ -470,9 +470,10 @@ class MethodEmitter:
     """Renders `extension WindowRules { public func ... }` from the bindings' `methods` (Swift method name to its
     op and, where Rust's dispatch cannot say it, its labeled args, its reply, a reply field or a fallback).
 
-    - no `args`: `func m(_ facts: T) -> R?`, T the crate fn's argument, R its return (or `reply`);
+    - no `args`: `func m(_ facts: T) -> R?`, T the crate fn's argument (or `facts`), R its return (or `reply`);
     - `args` (`"_ style, wasEnabled"`, `"pane: String"` to retype, `""` for none): a labeled method whose inline
-      `Request` holds those fields of the struct the arm reads, in that order, by their wire names;
+      `Request` holds those fields of the struct the arm reads, in that order, by their wire names (an arm that
+      reads a bare `Value` takes typed args, each sent under its own name);
     - `field` with `reply` T: the reply is `{field: T}` and the method returns that field;
     - `or`: the value when the FFI does not answer (the method's return is then not Optional)."""
 
@@ -494,24 +495,30 @@ class MethodEmitter:
         lines = [f"    /// {line}".rstrip() for line in spec.get("doc", [])]
         body: list[str] = []
         if "args" not in spec:
-            if source.function is None or source.function[0] is None:
-                raise BindingError(f"{context}: the arm does not answer `value(fn(read(request)?))`; give `args`")
-            params = f"_ facts: {self.swift(source.function[0], context)}"
+            if "facts" in spec:
+                params = f"_ facts: {spec['facts']}"
+            elif source.function is None or source.function[0] is None:
+                raise BindingError(f"{context}: the arm does not answer `value(fn(read(request)?))`; give `args` "
+                                   "or the `facts` type")
+            else:
+                params = f"_ facts: {self.swift(source.function[0], context)}"
             request = "facts"
         else:
-            if source.request is None and spec["args"].strip():
-                raise BindingError(f"{context}: the arm reads no request struct for `args`")
             parameters, members, values = [], [], []
             for part in [p.strip() for p in spec["args"].split(",") if p.strip()]:
                 declared, _, retyped = (piece.strip() for piece in part.partition(":"))
                 words = declared.split()
                 label, swift_name = (words[0], words[1]) if len(words) == 2 else (None, words[0])
-                assert source.request is not None
-                prop = self.request_prop(source.request, swift_name, context)
-                swift_type = retyped or prop.type
+                if source.request is not None:
+                    prop = self.request_prop(source.request, swift_name, context, retyped)
+                    wire, swift_type = prop.wire, retyped or prop.type
+                elif retyped:
+                    wire, swift_type = swift_name, retyped
+                else:
+                    raise BindingError(f"{context}: the arm reads no request struct; type `{swift_name}` in `args`")
                 parameters.append(f"{label + ' ' if label else ''}{ident(swift_name)}: {swift_type}")
-                members.append(f"{ident(prop.wire)}: {swift_type}")
-                values.append(f"{prop.wire}: {ident(swift_name)}")
+                members.append(f"{ident(wire)}: {swift_type}")
+                values.append(f"{wire}: {ident(swift_name)}")
             params = ", ".join(parameters)
             body.append(f"        struct Request: Encodable {{ var {', '.join(members)} }}" if members
                         else "        struct Request: Encodable {}")
@@ -540,10 +547,11 @@ class MethodEmitter:
         lines.append("    }")
         return "\n".join(lines)
 
-    def request_prop(self, item: Item, swift_name: str, context: str) -> Prop:
+    def request_prop(self, item: Item, swift_name: str, context: str, retyped: str = "") -> Prop:
         for field in item.fields:
             if camel(field.name) == swift_name:
                 bare = Field(field.name, _PATH.sub("", field.type), field.attrs)
+                options = {"fields": {field.name: {"type": retyped}}} if retyped else {}
                 return self.types.prop(f"{item.module}::{item.name}", bare, item.attrs.serde.get("rename_all"),
-                                       item.attrs.serde.get("default") is True, {})
+                                       item.attrs.serde.get("default") is True, options)
         raise BindingError(f"{context}: {item.name} has no field {swift_name!r}")

@@ -11,13 +11,23 @@
 //! slot's veth to its own chain; a slot with no chain, and every new connection from a guest to the
 //! host itself, is dropped. Inbound connections to guests are dropped (only replies pass).
 //!
+//! Abuse limits ([`Limits`], all off by default) ride in the same table: a slot whose egress
+//! reaches anything gets an SMTP (tcp/25) drop and a new-connection rate limit in its egress chain,
+//! and a bandwidth cap in its own `b<slot>` chain, which `forward` jumps to before it accepts
+//! established traffic (a cap on new packets alone would cap nothing). Each limit counts what it
+//! drops in a named counter (`abuse_<kind>_m<slot>`) that [`abuse_counters`] reads. A quarantined
+//! slot's veth sits in the `quarantined` set, dropped before anything else, established flows too.
+//! With an egress pool each slot leaves through `pool[slot % len]` instead of the host's address.
+//!
 //! A guest sends only from its own address: the namespace drops anything else tap0 hands it
 //! (before its source NAT, which rewrites only the guest's address), and each slot chain drops
 //! a source other than the namespace's veth address, for namespaces built before that rule.
 //! The blocked ranges (`BLOCKED_V4`, `BLOCKED_V6`) apply ahead of an allow list too, so no
 //! policy reaches metadata, the host, the tailnet or another slot.
 
-use std::net::IpAddr;
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::RwLock;
 
 use anyhow::{Context, Result, bail};
 use cmux_process::Command;
@@ -32,6 +42,58 @@ pub const GATEWAY_IP: &str = "172.16.0.1";
 pub const GUEST_IP6: &str = "fd00:cafe::2";
 pub const GATEWAY_IP6: &str = "fd00:cafe::1";
 const TABLE: &str = "cmux_vmd";
+
+/// Per-machine abuse limits for every slot with egress. The default limits nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// Drop outbound tcp/25 (direct-to-MX mail, the spam path). Submission ports (465, 587)
+    /// stay open: they need a mailbox's credentials.
+    pub block_smtp: bool,
+    /// New connections per second a machine may open (burst: twice that); 0 is off.
+    pub new_conns_per_sec: u32,
+    /// Outbound bandwidth per machine in Mbit/s (burst: one second's worth); 0 is off.
+    pub egress_mbit: u32,
+    /// IPv4 addresses routed to this host that guests leave through (slot `n` uses
+    /// `pool[n % len]`), so untrusted traffic never carries the host's own address. Empty: the
+    /// host's address (masquerade).
+    pub egress_pool: Vec<Ipv4Addr>,
+}
+
+impl Limits {
+    pub fn any(&self) -> bool {
+        *self != Limits::default()
+    }
+
+    /// The pool address `slot` leaves through, if there is a pool.
+    pub fn egress_ip(&self, slot: &Slot) -> Option<Ipv4Addr> {
+        let i = usize::from(slot.n).checked_rem(self.egress_pool.len())?;
+        self.egress_pool.get(i).copied()
+    }
+}
+
+static LIMITS: RwLock<Limits> = RwLock::new(Limits {
+    block_smtp: false,
+    new_conns_per_sec: 0,
+    egress_mbit: 0,
+    egress_pool: Vec::new(),
+});
+
+/// The limits [`init_host`] installed.
+pub fn limits() -> Limits {
+    LIMITS.read().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// What one slot's limits dropped since its chain was (re)built.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct AbuseCounts {
+    /// tcp/25 connection attempts (SYN packets) dropped.
+    pub smtp_packets: u64,
+    /// New connections over the rate limit, dropped.
+    pub rate_packets: u64,
+    /// Packets over the bandwidth cap, dropped, and their bytes.
+    pub bw_packets: u64,
+    pub bw_bytes: u64,
+}
 
 /// What a guest may reach. The default reaches nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,7 +172,15 @@ impl Slot {
     fn chain(&self) -> String {
         format!("m{}", self.n)
     }
+    fn shape_chain(&self) -> String {
+        format!("b{}", self.n)
+    }
+    fn counter(&self, kind: &str) -> String {
+        format!("abuse_{kind}_m{}", self.n)
+    }
 }
+
+const COUNTER_KINDS: [&str; 3] = ["smtp", "rate", "bw"];
 
 /// Kernel command line fragment that addresses the guest (the agent reads the `cmux.*` keys).
 pub fn guest_boot_args(dns: &str) -> String {
@@ -153,7 +223,8 @@ async fn nft(script: &str, netns: Option<&str>) -> Result<()> {
 
 /// (Re)create the host table and turn on forwarding. Drops every slot chain; call
 /// [`apply_egress`] again for slots that survive a daemon restart.
-pub async fn init_host(ipv6: bool) -> Result<()> {
+pub async fn init_host(ipv6: bool, limits: &Limits) -> Result<()> {
+    *LIMITS.write().unwrap_or_else(|p| p.into_inner()) = limits.clone();
     run(&["sysctl", "-qw", "net.ipv4.ip_forward=1"]).await?;
     if ipv6 {
         // Forwarding turns off router-advertisement intake unless accept_ra is 2.
@@ -166,7 +237,7 @@ pub async fn init_host(ipv6: bool) -> Result<()> {
         .await?;
         run(&["sysctl", "-qw", "net.ipv6.conf.all.forwarding=1"]).await?;
     }
-    nft(&host_table(), None).await?;
+    nft(&host_table(limits), None).await?;
     open_foreign_forward(ipv6).await;
     Ok(())
 }
@@ -203,14 +274,27 @@ async fn open_foreign_forward(ipv6: bool) {
     }
 }
 
-fn host_table() -> String {
+fn host_table(limits: &Limits) -> String {
+    // Slots with a pool address leave through it; the masquerade below catches the rest.
+    let pool = if limits.egress_pool.is_empty() {
+        String::new()
+    } else {
+        "\n    ip saddr 10.201.0.0/16 oifname != \"vmdh*\" snat ip to ip saddr map @pool4"
+            .to_owned()
+    };
     format!(
         r#"add table inet {TABLE}
 delete table inet {TABLE}
 table inet {TABLE} {{
   map egress {{ type ifname : verdict; }}
+  map shape {{ type ifname : verdict; }}
+  set quarantined {{ type ifname; }}
+  map pool4 {{ type ipv4_addr : ipv4_addr; }}
   chain forward {{
     type filter hook forward priority 0; policy accept;
+    iifname @quarantined drop
+    oifname @quarantined drop
+    iifname "vmdh*" iifname vmap @shape
     ct state established,related accept
     iifname "vmdh*" iifname vmap @egress
     iifname "vmdh*" drop
@@ -218,11 +302,16 @@ table inet {TABLE} {{
   }}
   chain input {{
     type filter hook input priority 0; policy accept;
+    iifname @quarantined drop
     iifname "vmdh*" ct state established,related accept
     iifname "vmdh*" drop
   }}
+  chain output {{
+    type filter hook output priority 0; policy accept;
+    oifname @quarantined drop
+  }}
   chain postrouting {{
-    type nat hook postrouting priority 100; policy accept;
+    type nat hook postrouting priority 100; policy accept;{pool}
     ip saddr 10.201.0.0/16 oifname != "vmdh*" masquerade
     ip6 saddr fd01:cafe::/32 oifname != "vmdh*" masquerade
   }}
@@ -244,19 +333,21 @@ fn blocked() -> String {
     format!("ip daddr {{ {BLOCKED_V4} }} drop\n    ip6 daddr {{ {BLOCKED_V6} }} drop\n    ")
 }
 
-/// `slot`'s whole chain: a source other than its namespace drops, then `egress`'s rules.
-fn slot_rules(slot: &Slot, egress: &Egress) -> Result<String> {
+/// `slot`'s whole chain: a source other than its namespace drops, then its abuse limits and
+/// `egress`'s rules.
+fn slot_rules(slot: &Slot, egress: &Egress, limits: &Limits) -> Result<String> {
     Ok(format!(
         "ip saddr != {} drop\n    ip6 saddr != {} drop\n    {}",
         slot.ns_ip(),
         slot.ns_ip6(),
-        egress_rules(egress)?
+        egress_rules(slot, egress, limits)?
     ))
 }
 
-fn egress_rules(egress: &Egress) -> Result<String> {
-    Ok(match egress {
-        Egress::None => "drop".to_owned(),
+/// `slot`'s abuse limits (when it reaches anything), then `egress`'s allow rules.
+fn egress_rules(slot: &Slot, egress: &Egress, limits: &Limits) -> Result<String> {
+    let allow = match egress {
+        Egress::None => return Ok("drop".to_owned()),
         Egress::Internet => blocked() + "accept",
         Egress::Allow { cidrs } => {
             let mut v4 = Vec::new();
@@ -276,6 +367,30 @@ fn egress_rules(egress: &Egress) -> Result<String> {
             }
             rules + "drop"
         }
+    };
+    let mut rules = String::new();
+    if limits.block_smtp {
+        rules += &format!("tcp dport 25 counter name {} drop\n    ", slot.counter("smtp"));
+    }
+    if limits.new_conns_per_sec > 0 {
+        let r = limits.new_conns_per_sec;
+        rules += &format!(
+            "ct state new limit rate over {r}/second burst {} packets counter name {} drop\n    ",
+            r.saturating_mul(2),
+            slot.counter("rate")
+        );
+    }
+    Ok(rules + &allow)
+}
+
+/// `slot`'s bandwidth chain, or `None` without a cap. nft has no Mbit unit: 1 Mbit/s is 125 kB/s.
+fn shape_rule(slot: &Slot, limits: &Limits) -> Option<String> {
+    (limits.egress_mbit > 0).then(|| {
+        let kbytes = limits.egress_mbit.saturating_mul(125);
+        format!(
+            "limit rate over {kbytes} kbytes/second burst {kbytes} kbytes counter name {} drop",
+            slot.counter("bw")
+        )
     })
 }
 
@@ -286,25 +401,122 @@ pub async fn allow_guest_port(port: u16) -> Result<()> {
 }
 
 fn guest_port_rule(port: u16) -> String {
+    // `index 1`: after the input chain's first rule, the quarantine drop, so a quarantined
+    // machine cannot reach the proxy either.
     format!(
-        "insert rule inet {TABLE} input iifname \"vmdh*\" tcp dport {port} ct state new accept\n"
+        "insert rule inet {TABLE} input index 1 iifname \"vmdh*\" tcp dport {port} ct state new accept\n"
     )
 }
 
-/// Point `slot`'s veth at a chain holding `egress`'s rules (replacing any earlier policy).
+/// Point `slot`'s veth at a chain holding `egress`'s rules (replacing any earlier policy), with
+/// the host's [`Limits`]. Its counters start again from zero.
 pub async fn apply_egress(slot: &Slot, egress: &Egress) -> Result<()> {
+    apply_egress_with(slot, egress, &limits()).await
+}
+
+async fn apply_egress_with(slot: &Slot, egress: &Egress, limits: &Limits) -> Result<()> {
     let (chain, ifname) = (slot.chain(), slot.host_if());
-    let rules = slot_rules(slot, egress)?;
+    let rules = slot_rules(slot, egress, limits)?;
+    let mut script = String::new();
+    // Rules naming a counter need it first; `add` keeps an existing one (and its count).
+    for kind in COUNTER_KINDS {
+        script += &format!("add counter inet {TABLE} {}\n", slot.counter(kind));
+    }
+    script += &format!(
+        "add chain inet {TABLE} {chain}\nflush chain inet {TABLE} {chain}\n\
+         add rule inet {TABLE} {chain} {rules}\n\
+         add element inet {TABLE} egress {{ \"{ifname}\" : jump {chain} }}\n"
+    )
+    .replace("\n    ", &format!("\nadd rule inet {TABLE} {chain} "));
+    let shape = slot.shape_chain();
+    match shape_rule(slot, limits) {
+        Some(rule) if *egress != Egress::None => {
+            script += &format!(
+                "add chain inet {TABLE} {shape}\nflush chain inet {TABLE} {shape}\n\
+                 add rule inet {TABLE} {shape} {rule}\n\
+                 add element inet {TABLE} shape {{ \"{ifname}\" : jump {shape} }}\n"
+            );
+        }
+        // A slot that reaches nothing needs no cap; `add` then `delete` clears a stale one
+        // without failing when there is none.
+        _ => {
+            script += &format!(
+                "add element inet {TABLE} shape {{ \"{ifname}\" : drop }}\n\
+                 delete element inet {TABLE} shape {{ \"{ifname}\" }}\n"
+            );
+        }
+    }
+    if let Some(ip) = limits.egress_ip(slot) {
+        let src = slot.ns_ip();
+        script += &format!(
+            "add element inet {TABLE} pool4 {{ {src} : {ip} }}\n\
+             delete element inet {TABLE} pool4 {{ {src} }}\n\
+             add element inet {TABLE} pool4 {{ {src} : {ip} }}\n"
+        );
+    }
+    nft(&script, None).await?;
+    // Counters restart with the chain, so a count reads "since this policy". A separate batch:
+    // nft cannot reset a counter the same batch creates.
+    let mut reset = String::new();
+    for kind in COUNTER_KINDS {
+        reset += &format!("reset counter inet {TABLE} {}\n", slot.counter(kind));
+    }
+    nft(&reset, None).await
+}
+
+/// Cut `slot` off: drop every packet to or from its veth, established flows included, until
+/// [`release`]. Its egress chain is left as it was so a release restores it.
+pub async fn quarantine(slot: &Slot) -> Result<()> {
+    nft(&format!("add element inet {TABLE} quarantined {{ \"{}\" }}\n", slot.host_if()), None).await
+}
+
+/// Undo [`quarantine`]. Succeeds when `slot` was not quarantined.
+pub async fn release(slot: &Slot) -> Result<()> {
+    let ifname = slot.host_if();
     nft(
         &format!(
-            "add chain inet {TABLE} {chain}\nflush chain inet {TABLE} {chain}\n\
-             add rule inet {TABLE} {chain} {rules}\n\
-             add element inet {TABLE} egress {{ \"{ifname}\" : jump {chain} }}\n"
-        )
-        .replace("\n    ", &format!("\nadd rule inet {TABLE} {chain} ")),
+            "add element inet {TABLE} quarantined {{ \"{ifname}\" }}\n\
+             delete element inet {TABLE} quarantined {{ \"{ifname}\" }}\n"
+        ),
         None,
     )
     .await
+}
+
+/// Every slot's abuse counters, from one `nft -j list counters`.
+pub async fn abuse_counters() -> Result<HashMap<u16, AbuseCounts>> {
+    let mut c = Command::new("nft");
+    c.args(["-j", "list", "counters", "table", "inet", TABLE]);
+    let out = cmd::output(c, None).await.context("spawn nft")?;
+    if !out.status.success() {
+        bail!("nft list counters failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    parse_counters(&out.stdout)
+}
+
+fn parse_counters(json: &[u8]) -> Result<HashMap<u16, AbuseCounts>> {
+    let v: serde_json::Value = serde_json::from_slice(json).context("nft -j output")?;
+    let mut by_slot: HashMap<u16, AbuseCounts> = HashMap::new();
+    for item in v.get("nftables").and_then(|a| a.as_array()).into_iter().flatten() {
+        let Some(c) = item.get("counter") else { continue };
+        let Some(name) = c.get("name").and_then(|n| n.as_str()) else { continue };
+        let Some((kind, n)) = name.strip_prefix("abuse_").and_then(|r| r.split_once("_m")) else {
+            continue;
+        };
+        let Ok(n) = n.parse::<u16>() else { continue };
+        let (packets, bytes) = (
+            c.get("packets").and_then(|x| x.as_u64()).unwrap_or(0),
+            c.get("bytes").and_then(|x| x.as_u64()).unwrap_or(0),
+        );
+        let e = by_slot.entry(n).or_default();
+        match kind {
+            "smtp" => e.smtp_packets = packets,
+            "rate" => e.rate_packets = packets,
+            "bw" => (e.bw_packets, e.bw_bytes) = (packets, bytes),
+            _ => {}
+        }
+    }
+    Ok(by_slot)
 }
 
 /// Run `script` (one `ip` command per line) in a single `ip -batch` process, inside `netns`
@@ -324,6 +536,19 @@ async fn ip_batch(script: &str, netns: Option<&str>, force: bool) -> Result<()> 
         bail!("ip -batch failed: {}\n{script}", String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(())
+}
+
+/// The namespace's own table: tap0 forwards only the guest's own addresses (a spoofed source
+/// would skip the source NAT and leave the host carrying it), then the guest's source NAT.
+/// Chain names must not be nft keywords (`fwd` is one, and fails the whole script).
+fn ns_table(nif: &str, nip: &str, nip6: &str) -> String {
+    format!(
+        "table inet vmdns {{\n  chain forward {{\n    type filter hook forward priority 0; policy accept;\n    \
+         iifname \"tap0\" ip saddr != {GUEST_IP} drop\n    \
+         iifname \"tap0\" ip6 saddr != {GUEST_IP6} drop\n  }}\n  chain postrouting {{\n    type nat hook postrouting priority 100; policy accept;\n    \
+         oifname \"{nif}\" ip saddr {GUEST_IP} snat ip to {nip}\n    \
+         oifname \"{nif}\" ip6 saddr {GUEST_IP6} snat ip6 to {nip6}\n  }}\n}}\n"
+    )
 }
 
 /// Build `slot`'s namespace, veth pair, tap0 and NAT, then its egress policy.
@@ -352,15 +577,7 @@ pub async fn setup(slot: &Slot, egress: &Egress) -> Result<()> {
          addr add {GATEWAY_IP6}/64 dev tap0 nodad\n\
          link set tap0 up\n"
     );
-    // tap0 forwards only the guest's own addresses; a spoofed source would skip the source NAT
-    // below and leave the host carrying it.
-    let ns_nat = format!(
-        "table inet vmdns {{\n  chain fwd {{\n    type filter hook forward priority 0; policy accept;\n    \
-         iifname \"tap0\" ip saddr != {GUEST_IP} drop\n    \
-         iifname \"tap0\" ip6 saddr != {GUEST_IP6} drop\n  }}\n  chain post {{\n    type nat hook postrouting priority 100; policy accept;\n    \
-         oifname \"{nif}\" ip saddr {GUEST_IP} snat ip to {nip}\n    \
-         oifname \"{nif}\" ip6 saddr {GUEST_IP6} snat ip6 to {nip6}\n  }}\n}}\n"
-    );
+    let ns_nat = ns_table(&nif, &nip, &nip6);
     let result = async {
         ip_batch(&host_side, None, false).await?;
         ip_batch(&ns_side, Some(&ns), false).await?;
@@ -391,7 +608,14 @@ pub async fn teardown(slot: &Slot) -> Result<()> {
     let (chain, ifname) = (slot.chain(), slot.host_if());
     // Two scripts: nft rolls a whole script back on its first error.
     let _ = nft(&format!("delete element inet {TABLE} egress {{ \"{ifname}\" }}\n"), None).await;
+    let _ = nft(&format!("delete element inet {TABLE} shape {{ \"{ifname}\" }}\n"), None).await;
+    let _ = release(slot).await;
+    let _ = nft(&format!("delete element inet {TABLE} pool4 {{ {} }}\n", slot.ns_ip()), None).await;
     let _ = nft(&format!("delete chain inet {TABLE} {chain}\n"), None).await;
+    let _ = nft(&format!("delete chain inet {TABLE} {}\n", slot.shape_chain()), None).await;
+    for kind in COUNTER_KINDS {
+        let _ = nft(&format!("delete counter inet {TABLE} {}\n", slot.counter(kind)), None).await;
+    }
     let _ = ip_batch(&format!("netns del {}\nlink del {ifname}\n", slot.netns()), None, true).await;
     Ok(())
 }
@@ -403,11 +627,52 @@ mod tests {
         let r = guest_port_rule(7071);
         assert_eq!(
             r,
-            "insert rule inet cmux_vmd input iifname \"vmdh*\" tcp dport 7071 ct state new accept\n"
+            "insert rule inet cmux_vmd input index 1 iifname \"vmdh*\" tcp dport 7071 ct state new accept\n"
         );
     }
 
     use super::*;
+
+    /// `nft -c` (parse and check, no change) on `script` in a throwaway user and network
+    /// namespace, so it needs no root. `None` where this machine has no `unshare` or `nft`.
+    fn nft_check(script: &str) -> Option<Result<(), String>> {
+        let out = Command::new("unshare")
+            .args([
+                "-rn",
+                "sh",
+                "-c",
+                "command -v nft >/dev/null || exit 99; printf %s \"$1\" | nft -c -f -",
+                "sh",
+                script,
+            ])
+            .output()
+            .ok()?;
+        match out.status.code() {
+            Some(0) => Some(Ok(())),
+            Some(99) => None,
+            // unshare itself refused (no user namespaces here).
+            _ if out.stderr.starts_with(b"unshare:") => None,
+            _ => Some(Err(String::from_utf8_lossy(&out.stderr).into_owned())),
+        }
+    }
+
+    /// Every whole script cmux-vmd hands nft parses: a chain named after an nft keyword
+    /// (`fwd`) once failed every machine's setup, and only a root test on real nftables saw it.
+    #[test]
+    fn nft_scripts_parse() {
+        let slot = Slot { n: 5 };
+        for (name, script) in [
+            ("host table, limits off", host_table(&Limits::default())),
+            ("host table, every limit", host_table(&all_limits())),
+            ("namespace table", ns_table(&slot.ns_if(), &slot.ns_ip(), &slot.ns_ip6())),
+        ] {
+            match nft_check(&script) {
+                None => return eprintln!("nft_scripts_parse: skipped, no unshare or nft here"),
+                Some(Err(e)) => panic!("{name} does not parse:\n{e}\n{script}"),
+                Some(Ok(())) => {}
+            }
+        }
+    }
 
     #[test]
     fn slot_addresses_are_unique_per_slot() {
@@ -423,9 +688,11 @@ mod tests {
 
     #[test]
     fn allow_rules_split_families_and_refuse_injection() {
-        let rules = egress_rules(&Egress::Allow {
-            cidrs: vec!["1.2.3.0/24".into(), "2001:db8::/32".into()],
-        })
+        let rules = egress_rules(
+            &Slot { n: 1 },
+            &Egress::Allow { cidrs: vec!["1.2.3.0/24".into(), "2001:db8::/32".into()] },
+            &Limits::default(),
+        )
         .unwrap();
         assert!(rules.contains("ip daddr { 1.2.3.0/24 } accept"), "{rules}");
         assert!(rules.contains("ip6 daddr { 2001:db8::/32 } accept"), "{rules}");
@@ -436,7 +703,7 @@ mod tests {
 
     #[test]
     fn internet_blocks_v6_ranges_that_reach_private_v4() {
-        let rules = egress_rules(&Egress::Internet).unwrap();
+        let rules = egress_rules(&Slot { n: 1 }, &Egress::Internet, &Limits::default()).unwrap();
         let v6 = rules.lines().find(|l| l.contains("ip6 daddr")).unwrap_or_default();
         // Loopback and unspecified (in ::/96), mapped, NAT64, Teredo, 6to4, ULA, link-local, multicast.
         for prefix in [
@@ -458,9 +725,11 @@ mod tests {
 
     #[test]
     fn allow_lists_never_reach_blocked_ranges() {
-        let rules = egress_rules(&Egress::Allow {
-            cidrs: vec!["169.254.169.254/32".into(), "fd00::/8".into()],
-        })
+        let rules = egress_rules(
+            &Slot { n: 1 },
+            &Egress::Allow { cidrs: vec!["169.254.169.254/32".into(), "fd00::/8".into()] },
+            &Limits::default(),
+        )
         .unwrap();
         let block4 = rules.find("ip daddr { 0.0.0.0/8").expect("v4 block first");
         let block6 = rules.find("ip6 daddr { ::/96").expect("v6 block first");
@@ -476,7 +745,7 @@ mod tests {
         for egress in
             [Egress::None, Egress::Internet, Egress::Allow { cidrs: vec!["1.2.3.4".into()] }]
         {
-            let rules = slot_rules(&slot, &egress).unwrap();
+            let rules = slot_rules(&slot, &egress, &all_limits()).unwrap();
             let mut lines = rules.lines().map(str::trim);
             assert_eq!(lines.next(), Some("ip saddr != 10.201.0.22 drop"), "{rules}");
             assert_eq!(lines.next(), Some("ip6 saddr != fd01:cafe:5::2 drop"), "{rules}");
@@ -486,6 +755,76 @@ mod tests {
     #[test]
     fn default_egress_is_none() {
         assert_eq!(Egress::default(), Egress::None);
-        assert_eq!(egress_rules(&Egress::None).unwrap(), "drop");
+        assert_eq!(
+            egress_rules(&Slot { n: 1 }, &Egress::None, &Limits::default()).unwrap(),
+            "drop"
+        );
+        assert!(!Limits::default().any());
+    }
+
+    fn all_limits() -> Limits {
+        Limits {
+            block_smtp: true,
+            new_conns_per_sec: 50,
+            egress_mbit: 100,
+            egress_pool: vec!["198.51.100.7".parse().unwrap(), "198.51.100.8".parse().unwrap()],
+        }
+    }
+
+    #[test]
+    fn limits_come_before_the_allow_rules_and_count_per_slot() {
+        let slot = Slot { n: 7 };
+        let rules = egress_rules(&slot, &Egress::Internet, &all_limits()).unwrap();
+        let lines: Vec<&str> = rules.lines().map(str::trim).collect();
+        assert_eq!(lines[0], "tcp dport 25 counter name abuse_smtp_m7 drop");
+        assert_eq!(
+            lines[1],
+            "ct state new limit rate over 50/second burst 100 packets counter name abuse_rate_m7 drop"
+        );
+        assert!(lines[2].starts_with("ip daddr"), "{rules}");
+        // A slot that reaches nothing gets no limit rules (it drops everything anyway).
+        assert_eq!(egress_rules(&slot, &Egress::None, &all_limits()).unwrap(), "drop");
+        assert_eq!(
+            shape_rule(&slot, &all_limits()).unwrap(),
+            "limit rate over 12500 kbytes/second burst 12500 kbytes counter name abuse_bw_m7 drop"
+        );
+        assert!(shape_rule(&slot, &Limits::default()).is_none());
+    }
+
+    #[test]
+    fn pool_addresses_spread_by_slot() {
+        let l = all_limits();
+        assert_eq!(l.egress_ip(&Slot { n: 0 }).unwrap().to_string(), "198.51.100.7");
+        assert_eq!(l.egress_ip(&Slot { n: 3 }).unwrap().to_string(), "198.51.100.8");
+        assert!(Limits::default().egress_ip(&Slot { n: 3 }).is_none());
+        assert!(host_table(&l).contains("snat ip to ip saddr map @pool4"));
+        assert!(!host_table(&Limits::default()).contains("snat"));
+    }
+
+    #[test]
+    fn quarantine_drops_before_established_flows_pass() {
+        let t = host_table(&Limits::default());
+        let at = |needle: &str| t.find(needle).unwrap_or_else(|| panic!("{needle} missing:\n{t}"));
+        assert!(at("iifname @quarantined drop") < at("ct state established,related accept"));
+        assert!(at("iifname vmap @shape") < at("ct state established,related accept"));
+        // The host's own connections into a quarantined machine (the front door) too.
+        let output = &t[at("chain output")..];
+        assert!(output.contains("oifname @quarantined drop"), "{t}");
+    }
+
+    #[test]
+    fn counters_parse_by_slot_and_kind() {
+        let json = br#"{"nftables":[{"metainfo":{"version":"1.0.9"}},
+            {"counter":{"family":"inet","name":"abuse_smtp_m3","table":"cmux_vmd","packets":4,"bytes":240}},
+            {"counter":{"family":"inet","name":"abuse_bw_m3","table":"cmux_vmd","packets":9,"bytes":9000}},
+            {"counter":{"family":"inet","name":"abuse_rate_m12","table":"cmux_vmd","packets":2,"bytes":120}},
+            {"counter":{"family":"inet","name":"other","table":"cmux_vmd","packets":1,"bytes":1}}]}"#;
+        let c = parse_counters(json).unwrap();
+        assert_eq!(
+            c[&3],
+            AbuseCounts { smtp_packets: 4, rate_packets: 0, bw_packets: 9, bw_bytes: 9000 }
+        );
+        assert_eq!(c[&12].rate_packets, 2);
+        assert_eq!(c.len(), 2);
     }
 }

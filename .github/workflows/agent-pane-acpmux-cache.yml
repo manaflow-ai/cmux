@@ -68,4 +68,6 @@ jobs:
         if: ${{ steps.cargo-cache.outputs.cache-hit != 'true' }}
         working-directory: cmux-tui
         # The step's own build flags (ci/steps.toml agent-pane-real-acpmux), so the restored dependencies match.
-        run: CARGO_INCREMENTAL=0 cargo build --locked -p acpmux --bin acpmux
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          CARGO_INCREMENTAL=0 cargo build --locked -p acpmux --bin acpmux

@@ -382,7 +382,8 @@ def read_function(src: Path, module: str, name: str) -> tuple[str | None, str, s
             argument = _normalize_type(match.group(1)) if match.group(1) else None
             found.append((argument, _normalize_type(match.group(2)), module_of(path, src)))
     wanted = module.replace("::", "_")
-    own = [entry for entry in found if entry[2] == wanted]
+    # A dispatch module can be an import's last segment (`tabs::{self, panes}`): `panes` is the `tabs_panes` file.
+    own = [entry for entry in found if entry[2] == wanted or entry[2].endswith(f"_{wanted}")]
     if len(own) == 1:
         return own[0]
     if len(found) == 1:

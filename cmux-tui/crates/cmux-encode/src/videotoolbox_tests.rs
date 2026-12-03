@@ -98,3 +98,14 @@ fn keepwarm_runs_only_when_a_measurement_asks() {
     assert_eq!(keepwarm_frames(Some("9999")), KEEPWARM_MAX_FRAMES);
     assert_eq!(keepwarm_frames(Some("yes")), 0);
 }
+
+#[test]
+fn rewarm_runs_only_when_a_measurement_asks() {
+    assert_eq!(rewarm_idle_ms(None), None);
+    assert_eq!(rewarm_idle_ms(Some("")), None);
+    assert_eq!(rewarm_idle_ms(Some("0")), None);
+    assert_eq!(rewarm_idle_ms(Some("50")), Some(50));
+    assert_eq!(rewarm_idle_ms(Some(" 33\n")), Some(33));
+    assert_eq!(rewarm_idle_ms(Some("10001")), None);
+    assert_eq!(rewarm_idle_ms(Some("yes")), None);
+}

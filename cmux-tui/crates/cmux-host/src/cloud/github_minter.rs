@@ -216,7 +216,14 @@ fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: 
                                         let write = |s: &mut UnixStream, v: &Value| {
                                             write_reply(s, v, REPLY_WRITE_TIMEOUT)
                                         };
-                                        pull::spawn(job, waited.minted(minting), asker, Arc::clone(stop), log, write);
+                                        pull::spawn(
+                                            job,
+                                            waited.minted(minting),
+                                            asker,
+                                            Arc::clone(stop),
+                                            log,
+                                            write,
+                                        );
                                         continue;
                                     }
                                     Err(_) => github::transient_refusal(

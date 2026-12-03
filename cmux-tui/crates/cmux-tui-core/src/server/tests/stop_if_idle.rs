@@ -48,7 +48,7 @@ fn stop_if_idle_stops_a_daemon_nobody_uses() {
     mux.mark_server_lifecycle_ready();
     assert_eq!(live_terminals(&mux), 0);
     let (writer, outbound) = captured_writer();
-    let requester = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let requester = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     stop_if_idle(&mux, requester, &writer, 1);
     assert!(mux.daemon_shutdown_requested());
     let response = pop_json(&outbound);
@@ -61,10 +61,10 @@ fn stop_if_idle_refuses_while_another_client_is_connected() {
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
     let (writer, outbound) = captured_writer();
-    let requester = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let requester = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let (tui_writer, _tui_outbound) = captured_writer();
-    let tui = mux.control_clients.register(ClientTransport::Unix, tui_writer);
-    mux.control_clients.set_info(tui, Some("laptop".into()), Some("tui".into()), None).unwrap();
+    let tui = mux.control_clients().register(ClientTransport::Unix, tui_writer);
+    mux.control_clients().set_info(tui, Some("laptop".into()), Some("tui".into()), None).unwrap();
 
     stop_if_idle(&mux, requester, &writer, 2);
     let response = pop_json(&outbound);
@@ -76,7 +76,7 @@ fn stop_if_idle_refuses_while_another_client_is_connected() {
     assert_eq!(response["error_details"]["clients"][0]["name"], "laptop", "{response}");
     assert_eq!(response["error_details"]["terminals"], 0, "{response}");
     assert!(!mux.daemon_shutdown_requested());
-    assert!(mux.control_clients.contains(tui));
+    assert!(mux.control_clients().contains(tui));
 
     // The refusal released the reservation: a plain stop still works.
     let (_, generation) = mux.registry_identity();
@@ -99,7 +99,7 @@ fn stop_if_idle_refuses_while_a_terminal_is_live() {
     let live = live_terminals(&mux);
     assert!(live > 0, "the test needs a live terminal");
     let (writer, outbound) = captured_writer();
-    let requester = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let requester = mux.control_clients().register(ClientTransport::Unix, writer.clone());
 
     stop_if_idle(&mux, requester, &writer, 4);
     let response = pop_json(&outbound);
@@ -119,10 +119,10 @@ fn stop_if_idle_does_not_count_the_owners_own_plugin() {
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
     let (writer, outbound) = captured_writer();
-    let requester = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let requester = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let (plugin_writer, _plugin_outbound) = captured_writer();
     let _plugin =
-        mux.control_clients.register_classified(ClientTransport::Unix, plugin_writer, true);
+        mux.control_clients().register_classified(ClientTransport::Unix, plugin_writer, true);
     stop_if_idle(&mux, requester, &writer, 5);
     let response = pop_json(&outbound);
     assert_eq!(response["ok"], true, "{response}");
@@ -137,7 +137,7 @@ fn an_idle_stop_fences_new_terminals_until_its_handoff_is_cancelled() {
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
     let writer = test_writer();
-    let requester = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let requester = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let (_, generation) = mux.registry_identity();
     // The reservation stays pending: `handle_command` does not commit it.
     handle_command(
@@ -173,8 +173,8 @@ fn a_refused_idle_stop_leaves_terminals_free_to_start() {
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
     let (writer, outbound) = captured_writer();
-    let requester = mux.control_clients.register(ClientTransport::Unix, writer.clone());
-    let _other = mux.control_clients.register(ClientTransport::Unix, test_writer());
+    let requester = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let _other = mux.control_clients().register(ClientTransport::Unix, test_writer());
     stop_if_idle(&mux, requester, &writer, 6);
     assert_eq!(pop_json(&outbound)["error_code"], "daemon_busy");
     mux.new_workspace(None, None).unwrap();
@@ -189,7 +189,7 @@ fn an_idle_stop_fence_ends_when_its_requester_disconnects() {
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
     let writer = test_writer();
-    let requester = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let requester = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let (_, generation) = mux.registry_identity();
     handle_command(
         &mux,
@@ -223,9 +223,9 @@ fn an_idle_stop_fence_ends_when_its_requester_disconnects() {
 fn an_idle_check_whose_reservation_is_gone_raises_no_fence() {
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
-    let requester = mux.control_clients.register(ClientTransport::Unix, test_writer());
-    mux.control_clients.begin_daemon_handoff(requester, false).unwrap();
-    assert!(mux.control_clients.cancel_daemon_handoff(requester));
+    let requester = mux.control_clients().register(ClientTransport::Unix, test_writer());
+    mux.control_clients().begin_daemon_handoff(requester, false).unwrap();
+    assert!(mux.control_clients().cancel_daemon_handoff(requester));
     let error = super::super::stop_if_idle::check(&mux, requester).unwrap_err();
     assert!(format!("{error:#}").contains("cancelled"), "{error:#}");
     assert_eq!(mux.workspace_registry.lock().unwrap().idle_stop_fence_owner(), None);
@@ -239,9 +239,9 @@ fn an_idle_check_whose_reservation_is_gone_raises_no_fence() {
 fn the_fence_stays_while_its_own_reservation_is_held() {
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
-    let requester = mux.control_clients.register(ClientTransport::Unix, test_writer());
-    let other = mux.control_clients.register(ClientTransport::Unix, test_writer());
-    mux.control_clients.begin_daemon_handoff(requester, false).unwrap();
+    let requester = mux.control_clients().register(ClientTransport::Unix, test_writer());
+    let other = mux.control_clients().register(ClientTransport::Unix, test_writer());
+    mux.control_clients().begin_daemon_handoff(requester, false).unwrap();
     super::super::stop_if_idle::check(&mux, requester).unwrap_err();
     // `other` is connected: busy, no fence. Once it leaves, the check passes.
     assert!(disconnect_client(&mux, other, false));
@@ -272,7 +272,7 @@ fn stop_if_idle_names_the_terminals_of_closed_tabs() {
     assert!(mux.close_workspace_at_revision(workspace, None).unwrap().is_some());
     assert_eq!(live_terminals(&mux), 1, "the closed tab's terminal waits out the reap grace");
     let (writer, outbound) = captured_writer();
-    let requester = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let requester = mux.control_clients().register(ClientTransport::Unix, writer.clone());
 
     // No reaper: nothing ends it, so it is not said to end on its own.
     stop_if_idle(&mux, requester, &writer, 8);

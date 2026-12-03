@@ -113,6 +113,49 @@ await_tree() {
 # though by now tree 0a91e0f1 (32 commits, 0 h behind) was published. So with no fallback in
 # hand this step searches again, the same search (pin-cmux-tui.sh resolve-newest-published,
 # 24 h bound), before waiting, and once more if the wait fails.
+# fits APP_COMMIT CLIENT_SOURCE_COMMIT: the one fallback-tree check (scripts/ci/nightly_fallback_covers.py), the
+# one older-tree-for-tip.sh (the nightly-next tick's promotion) and resolve-tree-pending.sh ask. Exit 0 fits;
+# 1 the tree lacks a capability this app needs; 2 could not tell (kept, as the resolver keeps it); 3 this app
+# fails check-app-capability-references.py, which check-daemon-capabilities.sh runs first, so no tree passes.
+fits() {
+  local out
+  out="$(python3 -I scripts/ci/nightly_fallback_covers.py --repo . --app-commit "$1" --client-commit "$2" \
+    --app-references . 2>&1 >/dev/null)" && return 0
+  local rc=$?
+  echo "$(tail -n 1 <<<"$out")" >&2
+  return "$rc"
+}
+# The app itself fails check-app-capability-references.py: fail now, not after a tree wait. Run 46250330635
+# (2026-11-29) refused its fallback on this check, then waited the 1800 s budget for the build commit's own
+# tree, which fails the same check (the check reads this checkout, not the tree).
+fail_if_no_tree_fits() {
+  local rc=0
+  fits HEAD HEAD 2>/dev/null || rc=$?
+  (( rc == 3 )) || return 0
+  echo "::error title=cmux-tui client::this app fails check-app-capability-references.py (scripts/cmux-next/check-daemon-capabilities.sh runs it first), so no cmux-tui tree passes the bundle's check, the build commit's own tree included; not waiting for one"
+  python3 -I scripts/cmux-next/check-app-capability-references.py --repo . >&2 || true
+  exit 1
+}
+rejected_keys=""
+# next_fitting_tree REASON: the next installable tree after a refused one, by the tick's own answer
+# (older-tree-for-tip.sh: the newest published, verified tree within 24 h with this app's
+# daemon-capabilities.json that passes the shared check, never one in rejected_keys). Sets fallback_commit
+# and fallback_key. Patch: a bounded skip for the one Mac this step holds; the root fix is the tick never
+# promoting a commit whose tree the bundle refuses, which the shared check in older-tree-for-tip.sh is.
+next_fitting_tree() {
+  local out commit key
+  [[ "${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}" != off ]] && (( fallback_search_seconds > 0 )) || return 1
+  [[ -f scripts/cmux-next/older-tree-for-tip.sh ]] || return 1
+  echo "looking for the next installable cmux-tui tree ($1; refused:${rejected_keys:- none})" >&2
+  out="$(CMUX_TUI_TREE_REJECTED_KEYS="$rejected_keys" bash scripts/ci/timeout.sh "$fallback_search_seconds" \
+    bash scripts/cmux-next/older-tree-for-tip.sh </dev/null)" || return 1
+  commit="$(sed -n 's/^commit=//p' <<<"$out" | head -1)"
+  key="$(sed -n 's/^key=//p' <<<"$out" | head -1)"
+  [[ "$commit" =~ ^[0-9a-f]{40}$ && "$key" =~ ^[0-9a-f]{40}$ && "$key" != "$CMUX_TUI_CLIENT_KEY" ]] || return 1
+  [[ " $rejected_keys " != *" $key "* ]] || return 1
+  fallback_commit="$commit" fallback_key="$key"
+  echo "::notice title=cmux-tui client::next installable tree $key (published by $commit; $(sed -n 's/^tree_from=//p' <<<"$out" | head -1 | cut -c1-12) and its commits, hours behind)"
+}
 fallback_search_seconds="${CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS:-300}"
 [[ "$fallback_search_seconds" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS must be whole seconds" >&2; exit 2; }
 search_fallback_now() {
@@ -126,6 +169,16 @@ search_fallback_now() {
   key="$(sed -n 's/^key=//p' <<<"$out" | head -1)"
   source="$(sed -n 's/^source_commit=//p' <<<"$out" | head -1)"
   [[ "$commit" =~ ^[0-9a-f]{40}$ && "$key" =~ ^[0-9a-f]{40}$ && "$key" != "$CMUX_TUI_CLIENT_KEY" ]] || return 1
+  # The resolver's TREE_FALLBACK passed the shared check; a tree found here has to as well.
+  local fits_rc=0
+  if [[ "$source" =~ ^[0-9a-f]{40}$ ]]; then fits HEAD "$source" || fits_rc=$?; fi
+  (( fits_rc == 3 )) && fail_if_no_tree_fits
+  if (( fits_rc == 1 )); then
+    rejected_keys+=" $key"
+    echo "::warning title=cmux-tui client::tree $key of $source lacks a capability this app needs (nightly_fallback_covers.py)"
+    next_fitting_tree "tree $key of ${source:0:12} does not fit" || return 1
+    return 0
+  fi
   fallback_commit="$commit" fallback_key="$key"
   echo "::notice title=cmux-tui client::resolve had no fallback tree; found tree $key of ${source:-?} (published by $commit) now"
 }
@@ -216,14 +269,29 @@ static_capabilities() {
 # A fallback tree also has to serve every capability this app's tree needs: run 44975559258 bundled
 # a tree from before language-packs-v1 (#45928), and the static check below failed the nightly
 # instead of taking the tip's tree.
+# A refused fallback used to wait the rest of the 1800 s budget for the build commit's tree (run
+# 46250330635, 2026-11-29: refused on check-app-capability-references.py, which no tree fixes). Now: this
+# app failing that check fails at once; else the next installable tree (next_fitting_tree, the tick's own
+# answer, once); else the build commit's tree within CMUX_TUI_TREE_REJECTED_FALLBACK_WAIT_SECONDS (default
+# 240, the bound the first wait has). Patch for the signing Mac's time; the root fix is the shared check
+# the tick, the resolver and this step ask, so a promoted commit's fallback passes here.
+rejected_wait="${CMUX_TUI_TREE_REJECTED_FALLBACK_WAIT_SECONDS:-240}"
+[[ "$rejected_wait" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_REJECTED_FALLBACK_WAIT_SECONDS must be whole seconds" >&2; exit 2; }
 if [[ "$tree_used" == fallback ]] && ! { install_client && static_capabilities; }; then
   # A fallback tree the installer refuses (an older tree without a required capability), or one
-  # missing a capability this app needs: the tip's own tree after all, with the bounded wait.
-  echo "::warning title=cmux-tui client::the fallback tree $client_key did not install or lacks a needed capability; waiting for the build commit's tree $CMUX_TUI_CLIENT_KEY"
-  cmux_tui_commit="$(await_tree)"
-  client_key="$CMUX_TUI_CLIENT_KEY" tree_used=exact
-  [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "await-tree-client.sh produced no commit" >&2; exit 1; }
-  install_client
+  # missing a capability this app needs.
+  rejected_keys+=" $client_key"
+  fail_if_no_tree_fits
+  echo "::warning title=cmux-tui client::the fallback tree $client_key did not install or lacks a needed capability; taking the next installable tree, else the build commit's tree $CMUX_TUI_CLIENT_KEY within ${rejected_wait} s"
+  if next_fitting_tree "the fallback tree $client_key was refused" \
+    && cmux_tui_commit="$fallback_commit" client_key="$fallback_key" && install_client && static_capabilities; then
+    echo "::warning title=cmux-tui client::bundling the next installable tree $client_key (published by $cmux_tui_commit) instead"
+  else
+    cmux_tui_commit="$(await_tree "$rejected_wait")" || { echo "::error title=cmux-tui client::no installable cmux-tui tree: the fallback was refused, no other tree fits, and the build commit's tree $CMUX_TUI_CLIENT_KEY was not published within ${rejected_wait} s" >&2; exit 1; }
+    client_key="$CMUX_TUI_CLIENT_KEY" tree_used=exact
+    [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "await-tree-client.sh produced no commit" >&2; exit 1; }
+    install_client
+  fi
 elif [[ "$tree_used" != fallback ]]; then
   install_client
 fi
