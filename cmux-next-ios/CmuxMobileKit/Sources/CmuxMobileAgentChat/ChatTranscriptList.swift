@@ -107,6 +107,28 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         setItems(staged)
     }
 
+    /// Times ``installStagedKeepingReader()`` moved the offset to keep the reader (tests).
+    private(set) var readerKeeps = 0
+
+    /// Installs the staged rows outside PagedList's update (nothing it holds changed: a row's
+    /// native layout landed with its real height) and keeps the row being read where it is. Rows
+    /// above it that changed height would otherwise move it: PagedList's anchor runs only inside
+    /// its own update, and the self-sizing correction only for a cell's own measure. A list that
+    /// follows its newest row keeps that instead (the bottom edge).
+    func installStagedKeepingReader() {
+        guard staged != nil, let collectionView else { return }
+        let visibleTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        let reading = followsBottom() ? nil : firstRow(below: visibleTop)
+        installStaged()
+        invalidateLayout()
+        guard let reading, let now = top(of: reading.id) else { return }
+        let delta = now - reading.top
+        guard abs(delta) > 0.01, let row = index[reading.id] else { return }
+        collectionView.contentOffset.y += delta
+        readerKeeps += 1
+        link?.corrected(delta, attributes(row))
+    }
+
     // MARK: Rows
 
     /// The rows in order. Heights come from what cells measured for the same revision at
@@ -1303,9 +1325,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // must keep counting the rows the collection view still holds.
         if layout.staged != nil, !heldOffScreen {
             // Nothing PagedList shows changed (a native layout landed with the row's real height):
-            // the layout takes the items, and the next pass keeps the reader where they were.
-            layout.installStaged()
-            layout.invalidateLayout()
+            // the layout takes the items here, and keeps the row being read in place itself.
+            layout.installStagedKeepingReader()
         }
         if !pendingInPlace.isEmpty {
             // PagedList applied nothing for them: a row engine list draws a stamp change in place
