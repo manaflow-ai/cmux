@@ -141,6 +141,7 @@ mod cloud_secret;
 mod cloud_start_chat;
 #[cfg(unix)]
 mod cloud_team_keys;
+#[cfg(unix)]
 mod cloud_web_session;
 #[cfg(unix)]
 mod cloud_wire_watch;
@@ -316,6 +317,7 @@ pub(crate) fn remote_host_requested(raw_args: &[String]) -> bool {
     Surface::current() == Surface::Cmux && crate::remote_host::handles(raw_args)
 }
 mod agent_card_cmd;
+#[cfg(unix)]
 mod cloud_scope;
 mod idempotency;
 use idempotency::{apply_idempotency_key, idempotency_key};
@@ -329,6 +331,7 @@ mod machine_keep_warm;
 mod machine_link;
 #[cfg(unix)]
 mod machine_list_reads;
+#[cfg(unix)]
 mod machine_preview;
 mod machine_request;
 #[cfg(unix)]
@@ -1007,6 +1010,8 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         return code;
     }
     // An agent chat on a cmux Cloud machine: only what cmux-host's `cloud/agent_scope.rs` lists.
+    // Cloud machines are Linux: Windows has no scope to apply.
+    #[cfg(unix)]
     if let Some(code) = cloud_scope::run_if_refused(args) {
         return code;
     }
