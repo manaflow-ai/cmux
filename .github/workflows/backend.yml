@@ -383,7 +383,7 @@ jobs:
   # Leo, 2026-12-02: "Yes, we can go deeper into tests and such".
   vitest-affected-shadow:
     needs: [api-workerd, test]
-    if: ${{ always() && github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     continue-on-error: true
