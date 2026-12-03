@@ -679,7 +679,13 @@ fn the_reducer_record_backfill_requests_a_flush_of_what_it_committed() {
     mux.request_registry_flush();
     assert_eq!(mux.registry_connection.unrequested_commits_for_test(), 0);
 
-    assert!(!mux.backfill_sealed_reducer_records().unwrap(), "one slice backfills this journal");
+    // A slice stops at its 200 ms wall-clock budget, which a loaded test host can spend before
+    // this small journal is done; each slice asks for its flush, the last one included.
+    let mut slices = 1;
+    while mux.backfill_sealed_reducer_records().unwrap() {
+        slices += 1;
+        assert!(slices <= 100, "the backfill finishes this journal");
+    }
     assert!(kept() > 0, "the backfill kept the agent records again");
     assert_eq!(
         mux.registry_connection.unrequested_commits_for_test(),
