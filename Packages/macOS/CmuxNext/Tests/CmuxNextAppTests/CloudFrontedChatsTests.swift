@@ -283,7 +283,8 @@ struct CloudFrontedChatsTests {
 
     @Test func leaseMachineNamesAreHiddenInNoticesAndFallbackTitles() {
         #expect(CloudFrontedChatAvailability.displayMachineName("lease-lease_1j3_818c3f9a") == nil)
-        #expect(CloudFrontedChatAvailability.displayMachineName("LEASE-abc") == nil)
+        #expect(CloudFrontedChatAvailability.displayMachineName("LEASE-LEASE_abc") == nil)
+        #expect(CloudFrontedChatAvailability.displayMachineName("lease-review-box") == "lease-review-box")
         #expect(CloudFrontedChatAvailability.displayMachineName("  ") == nil)
         #expect(CloudFrontedChatAvailability.displayMachineName("devbox") == "devbox")
 
@@ -349,5 +350,43 @@ struct CloudFrontedChatsTests {
         let untitledFront = CloudFrontedChats.Front(machine: machineID, key: "cloud-tab-2", workspace: "cloud-ws-2")
         services.agentTabs.frontedChats.front(macKey, with: untitledFront)
         #expect(CloudFrontedChats.fallbackTitle(for: macTab, services: services) == "Cloud Chat")
+    }
+
+    @Test func multipleMacTabsFrontingOneCloudTabResolveDeterministicallyAndReturnAllMacs() {
+        let fronts = CloudFrontedChats()
+        let macB = AgentTabKey(machine: "local", key: "mac-b")
+        let macA = AgentTabKey(machine: "local", key: "mac-a")
+        let frontA = CloudFrontedChats.Front(machine: "vm-1", key: "cloud-tab", workspace: "cloud-ws", session: "sess-a")
+        let frontB = CloudFrontedChats.Front(machine: "vm-1", key: "cloud-tab", workspace: "cloud-ws", session: "sess-b")
+        fronts.front(macB, with: frontB)
+        fronts.front(macA, with: frontA)
+        #expect(fronts.macs(showing: frontA.tab) == [macA, macB])
+        #expect(fronts.mac(showing: frontA.tab) == macA)
+        #expect(fronts.front(forCloudTab: frontA.tab) == frontA)
+    }
+
+    @Test func reconcileSyncsTitleChangesWithoutRedrawingConnectedMachine() {
+        let base = CloudFrontedChatMachineSnapshot(
+            listLoaded: true, listed: true, signedIn: true, restoring: false, hasSession: true,
+            status: .running, linkPhase: nil, linkEnded: nil, resuming: false, connected: true,
+            liveTabListRevision: 1, liveTabs: ["cloud-tab": true], liveTitles: ["cloud-tab": "Initial"]
+        )
+        let renamed = CloudFrontedChatMachineSnapshot(
+            listLoaded: true, listed: true, signedIn: true, restoring: false, hasSession: true,
+            status: .running, linkPhase: nil, linkEnded: nil, resuming: false, connected: true,
+            liveTabListRevision: 1, liveTabs: ["cloud-tab": true], liveTitles: ["cloud-tab": "Renamed"]
+        )
+        var synced: [String] = [], redrawn: [String] = []
+        CloudFrontedChatAvailability.reconcile(
+            previous: ["vm-1": base],
+            current: ["vm-1": renamed],
+            clearAutoRetry: { _ in },
+            dropMissingLiveTabs: { _, _ in },
+            dropDeletedSeededTabs: { _ in },
+            redrawMachine: { redrawn.append($0) },
+            syncTitles: { synced.append($0) }
+        )
+        #expect(synced == ["vm-1"])
+        #expect(redrawn.isEmpty)
     }
 }

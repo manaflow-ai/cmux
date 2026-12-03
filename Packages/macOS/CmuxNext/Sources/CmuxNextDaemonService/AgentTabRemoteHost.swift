@@ -39,8 +39,9 @@ public nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
         public var fork: Bool
         public var ownerCloud: Bool
         public var linksHost: String?
+        public var tabHost: String?
 
-        public init(known: Bool, trust: Bool, login: Bool, side: Bool, fork: Bool, ownerCloud: Bool, linksHost: String?) {
+        public init(known: Bool, trust: Bool, login: Bool, side: Bool, fork: Bool, ownerCloud: Bool, linksHost: String?, tabHost: String? = nil) {
             self.known = known
             self.trust = trust
             self.login = login
@@ -48,6 +49,7 @@ public nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
             self.fork = fork
             self.ownerCloud = ownerCloud
             self.linksHost = linksHost
+            self.tabHost = tabHost
         }
     }
 
@@ -177,6 +179,8 @@ public nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
         let effectiveSide = live?.side ?? servesSide
         let effectiveFork = live?.fork ?? servesFork
         let effectiveLinksHost = live?.linksHost ?? linksHost
+        let fallbackHost = cloudMachineID.map { hostID == AgentTabRemoteStart.registryPrefix + $0 } ?? false
+        let effectiveHostID = live?.tabHost ?? (fallbackHost ? effectiveLinksHost : nil) ?? hostID
         let effectiveOwnerCloud = live.map { RemoteAcpmuxWire.ownerCloud(ownerLink, served: $0.ownerCloud) } ?? ownerCloud
         let machineSignIn = if cloudMachineID == nil { true } else { await ownerLink?() != nil }
         let route: AgentPaneRemoteRoute
@@ -187,24 +191,37 @@ public nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
         let machineLogin = AgentTabRemoteClient.machineLogin(tab: tab, reconnect: reconnect, endpoint: endpoint, ownerLink: ownerLink)
         if let session {
             let gate = mode == .attach ? restoreCloudCredential.map { restore in CloudCredentialPromptGate { [existing, surface, session] allowReconnect in
-                let currentSurface = (try? await existing?()?.surface) ?? surface
+                let currentSurface: UInt64
+                if let existing {
+                    guard let liveSurface = try? await existing()?.surface, liveSurface != 0 else { return false }
+                    currentSurface = liveSurface
+                } else {
+                    guard surface != 0 else { return false }
+                    currentSurface = surface
+                }
                 return await restore(currentSurface, session, allowReconnect)
             } } : nil
             let resolveSurface: (@Sendable () async throws -> UInt64?)?
             if let existing {
-                resolveSurface = { @Sendable in try await existing()?.surface }
+                resolveSurface = { @Sendable [existing, liveTreeLoaded, machine] in
+                    if let found = try await existing() { return found.surface }
+                    if await (liveTreeLoaded?() ?? true) {
+                        throw AgentSessionAttachError(code: "agent_session.unknown_tab", message: "No chat tab on \(machine)")
+                    }
+                    return nil
+                }
             } else {
                 resolveSurface = nil
             }
-            route = AgentPaneRemoteRoute(machine: machine, hostID: hostID, approvals: approvals) { [surface, session, endpoint, reconnect, personName, chatNoted, machineSignIn, effectiveKnown, effectiveTrust, effectiveLogin, effectiveSide, effectiveFork, effectiveLinksHost, effectiveOwnerCloud, resolveSurface] in
+            route = AgentPaneRemoteRoute(machine: machine, hostID: effectiveHostID, approvals: approvals) { [surface, session, endpoint, reconnect, personName, chatNoted, machineSignIn, effectiveKnown, effectiveTrust, effectiveLogin, effectiveSide, effectiveFork, effectiveHostID, effectiveLinksHost, effectiveOwnerCloud, resolveSurface] in
                 let client = AgentSessionAttachClient(surface: surface, mode: mode, reconnect: reconnect, personName: personName, resolveSurface: resolveSurface, endpoint: endpoint)
                 let cloudRepository = AgentSessionAttachClient.forwardingCloudRepository(surface: surface, reconnect: reconnect, endpoint: endpoint)
-                return RemoteAcpmuxWire(client: AgentTabRemoteClient(client: client, mode: mode), session: session, host: hostID, linksAlias: effectiveLinksHost, trust: mode == .attach && effectiveTrust ? ask : nil, ownerCloud: mode == .attach ? effectiveOwnerCloud : nil, cloudRepository: cloudRepository, servesLogin: mode == .attach && effectiveLogin, servesSide: mode == .attach && effectiveSide, servesFork: mode == .attach && effectiveFork, knownCapabilities: effectiveKnown, machineSignIn: machineSignIn, claudeSignedIn: claudeSignedIn, chatNoted: mode == .attach ? chatNoted : nil, chatOwned: ownerLink.map { link -> RemoteAcpmuxWire.ChatOwned in { @Sendable in await link() != nil } }, hostCall: mode == .attach ? hostCall : nil, beforePrompt: gate.map { gate in { @Sendable in await gate.waitBeforePrompt() } })
+                return RemoteAcpmuxWire(client: AgentTabRemoteClient(client: client, mode: mode), session: session, host: effectiveHostID, linksAlias: effectiveLinksHost, trust: mode == .attach && effectiveTrust ? ask : nil, ownerCloud: mode == .attach ? effectiveOwnerCloud : nil, cloudRepository: cloudRepository, servesLogin: mode == .attach && effectiveLogin, servesSide: mode == .attach && effectiveSide, servesFork: mode == .attach && effectiveFork, knownCapabilities: effectiveKnown, machineSignIn: machineSignIn, claudeSignedIn: claudeSignedIn, chatNoted: mode == .attach ? chatNoted : nil, chatOwned: ownerLink.map { link -> RemoteAcpmuxWire.ChatOwned in { @Sendable in await link() != nil } }, hostCall: mode == .attach ? hostCall : nil, beforePrompt: gate.map { gate in { @Sendable in await gate.waitBeforePrompt() } })
             }
         } else if let start, mode == .attach {
             // A new chat: nothing runs on that machine until the page's first send (cx-k21v). The
             // page shows the New Tab page or an empty chat; its `session/new` starts the chat.
-            route = AgentPaneRemoteRoute(machine: machine, hostID: hostID, approvals: approvals) { [endpoint, reconnect, chatNoted, effectiveTrust, effectiveLogin, effectiveSide, effectiveFork, effectiveLinksHost, effectiveOwnerCloud] in
+            route = AgentPaneRemoteRoute(machine: machine, hostID: effectiveHostID, approvals: approvals) { [endpoint, reconnect, personName, chatNoted, effectiveTrust, effectiveLogin, effectiveSide, effectiveFork, effectiveHostID, effectiveLinksHost, effectiveOwnerCloud] in
                 RemoteAcpmuxWire(start: { [approvals = approvals, servesKeyedReason, updateMachine, cloudSendMark, restartsInStart = cloudMachineID == nil] cwd, harness, model in
                     let started: AgentTabRemoteStart.Started
                     do {
@@ -215,9 +232,9 @@ public nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
                         throw AgentSessionRemoteError(code: refusal.code, message: effectiveTrust ? refusal.userMessage : refusal.withoutTrust.userMessage, folder: refusal.folder, facts: refusal.pageFacts)
                     }
                     cloudSendMark?("start", started.phases)
-                    let client = AgentSessionAttachClient(surface: started.surface, reconnect: reconnect, endpoint: endpoint)
+                    let client = AgentSessionAttachClient(surface: started.surface, reconnect: reconnect, personName: personName, endpoint: endpoint)
                     return (AgentTabRemoteClient(client: client, mode: .attach), started.session, started.surface)
-                }, host: hostID, linksAlias: effectiveLinksHost, trust: effectiveTrust ? ask : nil, ownerCloud: effectiveOwnerCloud, cloudRepositoryStart: AgentSessionAttachClient.forwardingStartedCloudRepository(reconnect: reconnect, endpoint: endpoint),
+                }, host: effectiveHostID, linksAlias: effectiveLinksHost, trust: effectiveTrust ? ask : nil, ownerCloud: effectiveOwnerCloud, cloudRepositoryStart: AgentSessionAttachClient.forwardingStartedCloudRepository(reconnect: reconnect, endpoint: endpoint),
                 servesLogin: effectiveLogin, servesSide: effectiveSide, servesFork: effectiveFork, machineSignIn: machineSignIn, machineLogin: servesMachineLogin ? machineLogin : nil, claudeSignedIn: claudeSignedIn, milestone: cloudSendMark.map { mark -> RemoteAcpmuxWire.Milestone in { step in mark(step, nil) } }, chatNoted: chatNoted, chatOwned: ownerLink.map { link -> RemoteAcpmuxWire.ChatOwned in { @Sendable in await link() != nil } }, hostCall: hostCall)
             }
         } else {
@@ -260,13 +277,14 @@ public nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
     }
 
     /// Reads `daemon`'s live capabilities on the main actor for handshake-time capability refresh.
-    @MainActor public static func liveCapabilities(of daemon: DaemonService) -> @Sendable () async -> LiveCapabilities {
+    @MainActor public static func liveCapabilities(of daemon: DaemonService, tabKey: String? = nil) -> @Sendable () async -> LiveCapabilities {
         { @MainActor [weak daemon] in
             guard let daemon else {
-                return LiveCapabilities(known: false, trust: false, login: false, side: false, fork: false, ownerCloud: false, linksHost: nil)
+                return LiveCapabilities(known: false, trust: false, login: false, side: false, fork: false, ownerCloud: false, linksHost: nil, tabHost: nil)
             }
             let registryID = daemon.store.registryID ?? daemon.identity?.sessionID
             let linksHost = (!daemon.isLocal && registryID?.isEmpty == false) ? registryID.map { AgentTabRemoteStart.registryPrefix + $0.lowercased() } : nil
+            let tabHost = tabKey.flatMap { daemon.store.tab(id: $0)?.agentSession?.host }
             return LiveCapabilities(
                 known: daemon.connection != nil && daemon.identity != nil,
                 trust: daemon.supports(DaemonCapability.agentSessionTrust.rawValue),
@@ -274,7 +292,8 @@ public nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
                 side: daemon.supports(DaemonCapability.agentSessionSide.rawValue),
                 fork: daemon.supports(DaemonCapability.agentSessionFork.rawValue),
                 ownerCloud: daemon.supports(RemoteAcpmuxWire.ownerCloudCapability),
-                linksHost: linksHost
+                linksHost: linksHost,
+                tabHost: tabHost
             )
         }
     }

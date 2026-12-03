@@ -978,6 +978,7 @@ public actor AgentSessionAttachClient {
     /// the caller's task, so a cancelled call stops waiting, and nothing is sent after it. A failed
     /// first try ends no attachment: its loss is told only when no retry follows or it fails too.
     private func liveConnection() async throws -> (LineTransport, Served) {
+        if closed { throw AgentSessionAttachError(code: "agent_session.closed", message: "closed") }
         guard let reconnect else { return try await sharedConnection(quiet: false) }
         do {
             let connection = try await Self.retrying({ last in try await self.sharedConnection(quiet: !last) }, reconnect: reconnect)

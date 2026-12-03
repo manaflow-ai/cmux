@@ -6,11 +6,11 @@ extension AgentTabStore {
     func shownPageImages(but isIncognito: (AgentTabKey) -> Bool) async -> [String: NSImage?] {
         var images: [String: NSImage?] = [:]
         for (key, view) in views where view.window?.isVisible == true && !view.isHiddenOrHasHiddenAncestor {
-            let scoped = resolvedKey(key)
-            let slotKey = frontedChats.mac(showing: scoped) ?? scoped
-            if !isIncognito(scoped), !isIncognito(slotKey) {
-                images[launchImages.slot(slotKey.key, machine: slotKey.machine)] = .some(view.model.hasPainted ? await view.pageImage() : nil)
-            }
+            let scoped = resolvedKey(key), macs = frontedChats.macs(showing: scoped)
+            let slots = !isIncognito(scoped) ? (macs.isEmpty ? [scoped] : macs).filter { !isIncognito($0) } : []
+            guard !slots.isEmpty else { continue }
+            let image = view.model.hasPainted ? await view.pageImage() : nil
+            for slotKey in slots { images[launchImages.slot(slotKey.key, machine: slotKey.machine)] = .some(image) }
         }
         return images
     }

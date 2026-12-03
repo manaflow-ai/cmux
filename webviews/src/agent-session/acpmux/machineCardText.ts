@@ -31,10 +31,11 @@ export function machineSpecsText(specs: MachineCardModel["specs"], t: Translate)
 }
 
 /// Whether `name` is a machine's raw id, never a name for a person: `chat-9e1847ba4db343bc`, `vm_c813daded688a74e806f`,
-/// a UUID, or a long run of hex. Leo's Session Info read "chat-9e1847ba4db343bc … Cloud" (2026-12-01).
+/// `lease-lease_1j3_818c3f9a`, a UUID, or a long run of hex. Leo's Session Info read "chat-9e1847ba4db343bc … Cloud" (2026-12-01).
 export function isRawMachineId(name: string): boolean {
   const value = name.trim();
   return (
+    /^lease-lease/i.test(value) ||
     /^(?:[a-z]+[-_])?[0-9a-f]{12,}$/i.test(value) ||
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
   );

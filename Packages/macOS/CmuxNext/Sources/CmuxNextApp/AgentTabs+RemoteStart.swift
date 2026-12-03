@@ -269,7 +269,7 @@ extension AgentTabStore {
             }
         }
         host.ownerCloud = RemoteAcpmuxWire.ownerCloud(links?.ownerLink, served: daemon.supports(RemoteAcpmuxWire.ownerCloudCapability))
-        host.readCapabilities = AgentTabRemoteHost.liveCapabilities(of: daemon)
+        host.readCapabilities = AgentTabRemoteHost.liveCapabilities(of: daemon, tabKey: key.key)
         host.liveTreeLoaded = { @MainActor [weak daemon] in daemon?.store.liveTabListRevision != nil }
         if started || offlineCloud {
             host.existing = { [weak tabs] in

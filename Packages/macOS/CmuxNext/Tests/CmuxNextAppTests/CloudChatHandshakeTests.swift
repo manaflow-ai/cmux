@@ -57,8 +57,27 @@ struct CloudChatHandshakeTests {
 
         // Once the live tree is loaded and confirms the tab is gone, handshake refuses it as unknown_tab.
         state.liveTab = nil
-        await #expect(throws: AgentRemoteStartRefusal.self) {
+        await #expect(throws: AgentRemoteStartRefusal(code: "agent_session.unknown_tab", machine: "Cloud machine")) {
             _ = try await host.handshake(sessionId: nil)
         }
+    }
+
+    /// When a remote host has an `existing` store lookup and that lookup returns nil, its credential
+    /// gate must never fall back to a provisional or stale surface to deliver a Copilot grant.
+    @Test(.timeLimit(.minutes(1))) func credentialGateDoesNotFallBackToUnconfirmedSurface() async throws {
+        @MainActor final class Recorder { var surfaces: [UInt64] = [] }
+        let recorder = Recorder()
+        var host = AgentTabRemoteHost(surface: 9, session: "s-paused", machine: "Cloud machine", hostID: "registry:vm-1", endpoint: { throw CancellationError() })
+        host.cloudMachineID = "vm-1"
+        host.existing = { nil }
+        host.liveTreeLoaded = { false }
+        host.restoreCloudCredential = { surface, _, _ in
+            await MainActor.run { recorder.surfaces.append(surface) }
+            return true
+        }
+        let handshake = try await host.handshake(sessionId: nil)
+        #expect(handshake.sessionId == "s-paused")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(recorder.surfaces.isEmpty)
     }
 }

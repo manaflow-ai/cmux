@@ -40,10 +40,7 @@ extension CloudFrontedChats {
                     guard let fronts, let services else { return }
                     CloudFrontedChatAvailability.reconcile(
                         previous: previous, current: current,
-                        clearAutoRetry: {
-                            fronts.clearAutoRetry(machine: $0)
-                            syncMetadata(onMachine: $0, services: services)
-                        },
+                        clearAutoRetry: { fronts.clearAutoRetry(machine: $0); syncMetadata(onMachine: $0, services: services) },
                         dropMissingLiveTabs: { id, liveTabs in
                             for (_, front) in fronts.fronts(onMachine: id) where liveTabs[front.key] == false {
                                 services.agentTabs.release(front.key, machine: front.machine)
@@ -51,7 +48,8 @@ extension CloudFrontedChats {
                             }
                         },
                         dropDeletedSeededTabs: { id in for (_, front) in fronts.fronts(onMachine: id) where services.agentTabs.pageChats.cloudStarted[front.tab] != nil { fronts.gone(front.tab) } },
-                        redrawMachine: { id in for mac in fronts.macs(onMachine: id) { showSelected(mac.key, services: services) } }
+                        redrawMachine: { id in for mac in fronts.macs(onMachine: id) { showSelected(mac.key, services: services) } },
+                        syncTitles: { syncMetadata(onMachine: $0, services: services) }
                     )
                 }
             ),
@@ -66,8 +64,10 @@ extension CloudFrontedChats {
         let machineIDs = fronts.frontedMachineIDs; guard !machineIDs.isEmpty else { return [:] }; let cloud = services.cloud
         return Dictionary(uniqueKeysWithValues: machineIDs.map { id in
             let session = services.machines.session(id), store = session?.daemon.store, revision = store?.liveTabListRevision
-            let liveTabs = (store != nil && revision != nil) ? Dictionary(uniqueKeysWithValues: fronts.cloudTabKeys(onMachine: id).map { ($0, store?.liveTreeLists(tab: $0) == true) }) : [:]
-            return (id, CloudFrontedChatMachineSnapshot(listLoaded: cloud.hasLoadedCurrentMachines, listed: cloud.listedMachineIDs.contains(id), signedIn: cloud.isSignedIn, restoring: cloud.auth.isRestoring, hasSession: session != nil, status: session?.machine.shownStatus, linkPhase: session?.linkPhase, linkEnded: session?.linkEnded, resuming: session?.resuming ?? false, connected: session?.daemon.connection != nil, liveTabListRevision: revision, liveTabs: liveTabs))
+            let keys = (store != nil && revision != nil) ? fronts.cloudTabKeys(onMachine: id) : []
+            let liveTabs = Dictionary(uniqueKeysWithValues: keys.map { ($0, store?.liveTreeLists(tab: $0) == true) })
+            let liveTitles = Dictionary(uniqueKeysWithValues: keys.compactMap { k in store?.tab(id: k).flatMap(persistableTitle).map { (k, $0) } })
+            return (id, CloudFrontedChatMachineSnapshot(listLoaded: cloud.hasLoadedCurrentMachines, listed: cloud.listedMachineIDs.contains(id), signedIn: cloud.isSignedIn, restoring: cloud.auth.isRestoring, hasSession: session != nil, status: session?.machine.shownStatus, linkPhase: session?.linkPhase, linkEnded: session?.linkEnded, resuming: session?.resuming ?? false, connected: session?.daemon.connection != nil, liveTabListRevision: revision, liveTabs: liveTabs, liveTitles: liveTitles))
         })
     }
 
@@ -149,11 +149,9 @@ extension CloudFrontedChats {
         let store = session.daemon.store, tabs = services.agentTabs, fronts = tabs.frontedChats
         for (_, front) in fronts.fronts(onMachine: machineID) {
             let tab = store.tab(id: front.key)
-            let sessionID = tabs.sessions[front.tab] ?? tab?.agentSession?.session
-            let host = tab?.agentSession?.host ?? AgentTabStore.registryHost(of: session.daemon)
-            let surface = tab?.surface.rawValue
-            let title = tab.flatMap { persistableTitle(of: $0) }
-            fronts.updateMetadata(forCloudTab: front.tab, session: sessionID, host: host, surface: surface, title: title)
+            fronts.updateMetadata(forCloudTab: front.tab, session: tabs.sessions[front.tab] ?? tab?.agentSession?.session,
+                                  host: tab?.agentSession?.host ?? AgentTabStore.registryHost(of: session.daemon),
+                                  surface: tab?.surface.rawValue, title: tab.flatMap { persistableTitle(of: $0) })
         }
     }
 

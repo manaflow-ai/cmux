@@ -50,6 +50,8 @@ extension AgentSessionAttachClient {
             return try await body(false)
         } catch is CancellationError {
             throw CancellationError()
+        } catch let error as AgentSessionAttachError {
+            throw error
         } catch {
             guard !Task.isCancelled, await reconnect() else { throw error }
             try Task.checkCancellation()
