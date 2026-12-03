@@ -204,7 +204,7 @@ test(`at most ${KEPT_WINDOWS} chats keep a window, the least recently left going
   for (let n = 2; n <= KEPT_WINDOWS + 1; n += 1) expect(rows.drawKept(`chat-${n}`, HOLDS)).toBe(true);
 });
 
-test("a fall sends the chat to v1 until another is chosen; the client's close closes it", async () => {
+test("a daemon that grants no row store is not asked again on that connection; the client's close closes it", async () => {
   const fallback = steps("fallback").get("upgrade")!;
   const { rows, posts, fell, feed, opens } = source();
   await rows.choose("chat-a", HOLDS);
@@ -213,18 +213,62 @@ test("a fall sends the chat to v1 until another is chosen; the client's close cl
   expect(fell).toEqual([{ chat: "chat-a", code: "surface_off" }]);
   expect(rows.holds("chat-a")).toBe(false);
   expect(rows.view("chat-a")).toBeUndefined();
-  // Per chat, not remembered: the chat stays v1, and the page still asks for the next one.
+  // The daemon grants no row store: on this connection no chat is asked again, so no open falls and
+  // runs its select twice. The switch itself stays on for the next connection.
   expect(await rows.choose("chat-a", HOLDS)).toBe(false);
+  expect(await rows.choose("chat-b", HOLDS)).toBe(false);
+  expect(rows.asks(HOLDS)).toBe(false);
+  expect(rows.drawKept("chat-b", HOLDS)).toBe(false);
   expect(opens()).toBe(1);
   expect(chatRowsState()).toBe("on");
-  expect(await rows.choose("chat-b", HOLDS)).toBe(true);
-  expect(await rows.choose("chat-a", HOLDS)).toBe(true);
+  // A new connection (a daemon restart with the store on) asks again.
+  rows.connecting();
+  const next = HOLDS;
+  expect(rows.asks(next)).toBe(true);
+  expect(await rows.choose("chat-b", next)).toBe(true);
+  expect(await rows.choose("chat-a", next)).toBe(true);
   expect(opens()).toBe(3);
   // The client's close: the chat on the store is closed and keeps its window.
   feed(renamed(chat.get("window")!, "rows.3"));
   rows.close();
   expect(posts.at(-1)).toEqual({ method: "chat.rows.close", params: { sid: "rows.3" } });
-  expect(rows.drawKept("chat-a", HOLDS)).toBe(true);
+  expect(rows.drawKept("chat-a", next)).toBe(true);
+});
+
+test("a late refusal of a sid the old connection opened says nothing of the new connection's daemon", async () => {
+  const fallback = steps("fallback").get("upgrade")!;
+  let answer: (value: unknown) => void = () => {};
+  const { rows, feed, opens } = source((post) =>
+    post.method === "chat.rows.open" && post.params.sid === "rows.1"
+      ? new Promise((resolve) => (answer = () => resolve({ sid: post.params.sid })))
+      : undefined,
+  );
+  const opened = rows.choose("chat-a", HOLDS);
+  // The client connects again while the old open is out; the old daemon's refusal comes after.
+  rows.connecting();
+  feed(fallback);
+  answer(undefined);
+  await opened;
+  expect(rows.asks(HOLDS)).toBe(true);
+  expect(await rows.choose("chat-b", HOLDS)).toBe(true);
+  expect(opens()).toBe(2);
+});
+
+test("a refusal that comes while the open is out is remembered for the connection too", async () => {
+  const fallback = steps("fallback").get("upgrade")!;
+  let answer: (value: unknown) => void = () => {};
+  const { rows, fell, feed, opens } = source((post) =>
+    post.method === "chat.rows.open"
+      ? new Promise((resolve) => (answer = () => resolve({ sid: post.params.sid })))
+      : undefined,
+  );
+  const opened = rows.choose("chat-a", HOLDS);
+  feed(fallback);
+  answer(undefined);
+  expect(await opened).toBe(false);
+  expect(fell).toEqual([]);
+  expect(await rows.choose("chat-b", HOLDS)).toBe(false);
+  expect(opens()).toBe(1);
 });
 
 test("a chat.rows.limit fall is that chat's alone", async () => {

@@ -1166,6 +1166,7 @@
             "rows" : [
               "browser.defaultEngine",
               "browser.siteEngines",
+              "browser.learnedWebKitSites",
               "browser.newTabPage"
             ],
             "title" : {
@@ -1920,6 +1921,7 @@
               "cloud.newWorkspaceFolder",
               "cloud.useMyGitHubLogin",
               "cloud.defaultImage",
+              "cloud.defaultMachineSize",
               "cloud.agentsStartWithoutAsking",
               "cloud.turnCheckpoints",
               "cloud.addFolderLive",
@@ -2221,6 +2223,7 @@
         "id" : "accounts",
         "lead" : [
           "accounts",
+          "billing",
           "machines"
         ],
         "symbol" : "person.crop.circle",
@@ -2229,7 +2232,7 @@
           "text" : "Accounts"
         },
         "trail" : [
-
+          "accountDelete"
         ]
       },
       {
@@ -19107,6 +19110,194 @@
     },
     {
       "accepts" : [
+        "auto",
+        "sm",
+        "md",
+        "lg",
+        "xl",
+        "2xl"
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.cloudMachineSizeAuto",
+            "text" : "Automatic (2 vCPU · 4 GB)"
+          },
+          "value" : "auto"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.cloudMachineSizeSm",
+            "text" : "Small (2 vCPU · 4 GB)"
+          },
+          "value" : "sm"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.cloudMachineSizeMd",
+            "text" : "Medium (4 vCPU · 8 GB)"
+          },
+          "value" : "md"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.cloudMachineSizeLg",
+            "text" : "Large (8 vCPU · 16 GB)"
+          },
+          "value" : "lg"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.cloudMachineSizeXl",
+            "text" : "XL (16 vCPU · 32 GB)"
+          },
+          "value" : "xl"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.cloudMachineSize2xl",
+            "text" : "2XL (32 vCPU · 64 GB)"
+          },
+          "value" : "2xl"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "auto",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.cloudWorkspaces",
+        "text" : "Cloud Workspaces"
+      },
+      "help" : {
+        "key" : "settings.cloud.defaultMachineSize.help",
+        "text" : "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "cloud.defaultMachineSize",
+      "keywords" : [
+        "cloud",
+        "size",
+        "cpu",
+        "vcpu",
+        "memory",
+        "ram",
+        "default",
+        "vm",
+        "machine",
+        "spare",
+        "plus",
+        "pro",
+        "max"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "cloud",
+        "defaultMachineSize"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "machines",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:cloud.defaultMachineSize"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.cloud.defaultMachineSize",
+        "text" : "Default Machine Size"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
         true,
         false
       ],
@@ -33771,7 +33962,7 @@
       "default" : null,
       "default_label" : {
         "key" : "settings.source.ghostty",
-        "text" : "Ghostty"
+        "text" : "Ghostty config"
       },
       "group" : {
         "key" : "settings.group.appTheme",
@@ -43867,7 +44058,7 @@
       "default" : null,
       "default_label" : {
         "key" : "settings.source.ghostty",
-        "text" : "Ghostty"
+        "text" : "Ghostty config"
       },
       "group" : {
         "key" : "settings.group.windowBackground",
@@ -44047,7 +44238,7 @@
       "default" : null,
       "default_label" : {
         "key" : "settings.source.ghostty",
-        "text" : "Ghostty"
+        "text" : "Ghostty config"
       },
       "group" : {
         "key" : "settings.group.windowBackground",
@@ -80341,7 +80532,7 @@
       "default" : null,
       "default_label" : {
         "key" : "settings.source.ghostty",
-        "text" : "Ghostty"
+        "text" : "Ghostty config"
       },
       "group" : {
         "key" : "settings.group.terminalFont",
@@ -80480,7 +80671,7 @@
       "default" : null,
       "default_label" : {
         "key" : "settings.source.ghostty",
-        "text" : "Ghostty"
+        "text" : "Ghostty config"
       },
       "group" : {
         "key" : "settings.group.terminalFont",
@@ -80654,7 +80845,7 @@
       "default" : null,
       "default_label" : {
         "key" : "settings.default.ghosttyConfig",
-        "text" : "Ghostty Config"
+        "text" : "Ghostty config"
       },
       "group" : {
         "key" : "settings.group.terminalCursor",
@@ -80808,7 +80999,7 @@
       "default" : null,
       "default_label" : {
         "key" : "settings.default.ghosttyConfig",
-        "text" : "Ghostty Config"
+        "text" : "Ghostty config"
       },
       "group" : {
         "key" : "settings.group.terminalCursor",
@@ -113722,6 +113913,148 @@
     },
     {
       "accepts" : [
+        [
+
+        ],
+        [
+          "localhost",
+          "*.example.com"
+        ]
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : [
+
+      ],
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.engine",
+        "text" : "Engine"
+      },
+      "help" : {
+        "key" : "settings.browser.learnedWebKitSites.help",
+        "text" : "Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "browser.learnedWebKitSites",
+      "keywords" : [
+        "drm",
+        "widevine",
+        "protected media",
+        "learned",
+        "webkit"
+      ],
+      "kind" : "host_list",
+      "page_hidden" : false,
+      "path" : [
+        "browser",
+        "learnedWebKitSites"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "localhost",
+        [
+          1
+        ]
+      ],
+      "section" : "browser",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:browser.learnedWebKitSites"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.browser.learnedWebKitSites",
+        "text" : "Sites Moved to WebKit"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
         "",
         "https://cmux.com",
         "example.com/path",
@@ -118634,7 +118967,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : "linkPlacement",
+      "default" : "backgroundTab",
       "default_label" : null,
       "group" : {
         "key" : "settings.group.links",

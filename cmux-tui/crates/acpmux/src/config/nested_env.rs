@@ -73,7 +73,7 @@ pub(crate) fn is_prompt_cache_key(key: &str) -> bool {
 /// (`session_env.rs`). Per-session acpmux values
 /// (`ACPMUX_*`, `CMUX_AGENT_SESSION`) are set again for each agent in
 /// `agent/command.rs`; these have no per-agent value, so they are removed.
-pub(crate) const TURN_SCOPED_ENV: [&str; 13] = [
+pub(crate) const TURN_SCOPED_ENV: [&str; 18] = [
     // `sr claude proxy` sends it as X-Subrouter-Session: one sticky account.
     "SUBROUTER_SESSION_KEY",
     // Its opt-in for acpmux to send that header itself (subrouter_session.rs).
@@ -86,6 +86,8 @@ pub(crate) const TURN_SCOPED_ENV: [&str; 13] = [
     "OPTCHAT_SUBAGENT",
     // A stable Chief session's Chief (session_env.rs): its `cmux chief acp` alone.
     "CMUX_CHIEF_PARTICIPANT",
+    // A Cloud chat's hosted MCP pick (session_env.rs, hosted_mcp_select.rs): that chat's alone.
+    "CMUX_HOSTED_MCP_SERVERS",
     // A coding agent's mark for the commands its tools run.
     "AI_AGENT",
     // A terminal agent's answer to cmux's tools (the `claude` shim): a daemon its shell started
@@ -107,7 +109,41 @@ pub(crate) const TURN_SCOPED_ENV: [&str; 13] = [
     "GLAEDA_WAIT_CACHE_WARM_S",
     "TASK_WAIT_MAX_S",
     "TASK_WAIT_DEADLINE",
+    // A Chief turn's tool scope (`agent_tools`: its preset's cmux tool list, its engine, the
+    // folded servers and which servers it keeps): that turn's alone ([`CHIEF_TOOL_SCOPE_ENV`]).
+    "CMUX_MCP_TOOLS",
+    "CMUX_CHIEF_ENGINE",
+    "CMUX_MCP_UPSTREAMS",
+    "ACPMUX_AGENT_TOOL_SERVERS",
 ];
+
+/// A Chief turn's tool scope, which a daemon must never hold as its own: a preset or a chat's
+/// launch sets it per chat (`agent_tools::AgentTools::scoped`). On 2026-12-02 a daemon restarted
+/// from a Chief turn's shell kept the turn's `CMUX_MCP_TOOLS`, and every chat of the machine (the
+/// person's own and the Chief's subagents) then listed only the Chief's 39 cmux tools: no
+/// `cmux_exec`, so no way to stop a background task. A start through the CLI drops them
+/// ([`TURN_SCOPED_ENV`], `daemon/detached_spawn.rs`); a `daemon run` any other launcher started
+/// with one of them runs itself again without them before anything else (`cli/entry.rs`,
+/// [`daemon_start_scrub`]).
+pub const CHIEF_TOOL_SCOPE_ENV: [&str; 4] =
+    ["CMUX_MCP_TOOLS", "CMUX_CHIEF_ENGINE", "CMUX_MCP_UPSTREAMS", "ACPMUX_AGENT_TOOL_SERVERS"];
+
+/// The keys of [`CHIEF_TOOL_SCOPE_ENV`] a process started as `daemon run` (`args`, after the
+/// program name and any `acp` prefix the caller stripped) holds in `env`, which it must drop
+/// before it serves; none for any other command (`cmux mcp serve` reads `CMUX_MCP_TOOLS` on
+/// purpose).
+pub fn daemon_start_scrub(
+    args: &[std::ffi::OsString],
+    env: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Vec<std::ffi::OsString> {
+    let is = |i: usize, word: &str| args.get(i).is_some_and(|a| a.as_os_str() == word);
+    if !(is(0, "daemon") && is(1, "run")) {
+        return Vec::new();
+    }
+    env.into_iter()
+        .filter(|k| CHIEF_TOOL_SCOPE_ENV.iter().any(|only| k.as_os_str() == *only))
+        .collect()
+}
 
 /// Whether `key` belongs to the daemon starter's turn or session alone: the
 /// prompt-cache switches (`is_prompt_cache_key`) and `TURN_SCOPED_ENV`.

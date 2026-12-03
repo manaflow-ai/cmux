@@ -71,6 +71,8 @@ GATE_SCRIPTS = {
     "egress gate": "scripts/ci/egress_new_sites.py",
     "measure bash 3.2 arrays": "scripts/measure/tests/empty-array-bash32.test.py",
     "palette coverage": "scripts/ci/palette_coverage_gate.py",
+    "verify-local": "scripts/ci/fast_gate_verify_local.py",
+    "static capabilities": "tests/test_cmux_next_static_capability_runtime_only.py",
 }
 # Every gate starts in the first batch except webviews checks, which waits behind web lint; derived so a new gate
 # does not leave the parallel barrier one marker short.
@@ -254,7 +256,7 @@ class WorkflowShape(unittest.TestCase):
             git(seed, "add", "-A")
             git(seed, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "two")
             sha = git(seed, "rev-parse", "HEAD").strip()
-            git(tmp, "clone", "-q", "--bare", str(seed), str(tmp / "mirror.git"))
+            git_fixture_env.clone_repo(seed, tmp / "mirror.git", "--bare")
             run = step["run"].replace("/var/lib/cmux-git/cmux.git/objects", str(tmp / "mirror.git/objects")).replace(
                 "https://github.com/$GITHUB_REPOSITORY", "file://" + str(seed))
             ws = tmp / "ws"
@@ -372,7 +374,7 @@ class WorkflowShape(unittest.TestCase):
                                 step.get("name"))
             if step.get("id") == "route":
                 self.assertEqual(step["if"].replace(" ", ""),
-                                 "${{github.event_name=='pull_request'||github.event_name=='workflow_dispatch'}}")
+                                 "${{(github.event_name=='pull_request'||github.event_name=='workflow_dispatch')&&steps.resolve.outputs.gone!='true'}}")
                 self.assertTrue(step["continue-on-error"])
                 body = step["run"]
                 # The pull request branch: the router's SELF blobs are compared before any python3 runs.
@@ -505,12 +507,17 @@ class WorkflowShape(unittest.TestCase):
     def test_dispatch_graphql_fallback_still_refuses_a_fork_or_a_closed_pr(self):
         limited = "gh: API rate limit exceeded for installation (HTTP 403)"
         for fields, words in (("open|fork/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40, "comes from fork/cmux"),
-                              ("merged|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40, "is merged"),
-                              ("open|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|", "incomplete")):
+                                                            ("open|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|", "incomplete")):
             result, calls, waits, output = self.resolve_dispatch(error=limited, failures=1, graphql_fields=fields)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(words, result.stdout + result.stderr)
             self.assertEqual(output, "")
+        # A merged or closed PR into the base is not a failure: a notice and gone=true (#70494).
+        result, calls, waits, output = self.resolve_dispatch(
+            error=limited, failures=1,
+            graphql_fields="merged|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("gone=true", output)
 
     def test_dispatch_empty_owner_is_not_reported_as_a_fork(self):
         result, calls, waits, output = self.resolve_dispatch(fields="open||feat-cmux-next|" + "a" * 40)
@@ -1696,7 +1703,7 @@ class ScriptBehavior(unittest.TestCase):
     def test_pull_request_on_a_pool_mirror_unshallows_locally_without_a_deepen_fetch(self):
         base, head, own = self.pool_merge("11")
         mirror = self.tmp / "mirror.git"
-        subprocess.run(["git", "clone", "-q", "--mirror", str(self.remote), str(mirror)], check=True)
+        git_fixture_env.clone_repo(self.remote, mirror, "--mirror")
         work = self.pool_checkout("11", mirror)
 
         result = self.script(work, "prepare", "--event", "pull_request", "--head", head, "--base", base,
@@ -1711,7 +1718,7 @@ class ScriptBehavior(unittest.TestCase):
 
     def test_pull_request_on_a_stale_pool_mirror_deepens_from_the_remote(self):
         mirror = self.tmp / "mirror.git"
-        subprocess.run(["git", "clone", "-q", "--mirror", str(self.remote), str(mirror)], check=True)
+        git_fixture_env.clone_repo(self.remote, mirror, "--mirror")
         base, head, own = self.pool_merge("12")  # all of it newer than the mirror's sync
         work = self.pool_checkout("12", mirror)
 
@@ -2110,7 +2117,17 @@ class PrTier(unittest.TestCase):
         self.assertIn("CI_FAST_GATES_PR_TIER", text)
         self.assertIn("full-ci", text)
         self.assertIn('--tier "$TIER"', text)
-        self.assertEqual(text.count("--tier"), 3)
+        self.assertEqual(text.count('--tier "$TIER"'), 3)
+
+    def test_the_swift_compiles_read_the_land_tier_and_hand_off_on_a_push(self):
+        # #60244 / #66740 words: an unlabeled push defers the app compile to the landing dispatch and hands the
+        # test-target compile's status to the controller, instead of holding a runner up to 21-25 min per head
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertGreaterEqual(text.count("vars.CI_FAST_SWIFT_LAND_TIER"), 2)
+        self.assertIn('then tier=--tier; fi', text)
+        self.assertIn('then handoff=--handoff; fi', text)
+        self.assertIn("awaiting_land)", text)
+        self.assertIn("handed_off)", text)
 
 
 class GateBudget(unittest.TestCase):
@@ -2796,7 +2813,8 @@ class DeepenFallbackTests(unittest.TestCase):
     BUG = "BUG: builtin/pack-objects.c:5098: should_include_obj\nerror: pack-objects died of signal 6"
     LOCAL = BUG + "\nfatal: could not finish pack-objects to repack local links\nfatal: index-pack failed"
 
-    def run_deepen_fetch(self, failures: dict[str, str], alternates: str | None = None, aside_failures=None):
+    def run_deepen_fetch(self, failures: dict[str, str], alternates: str | None = None, aside_failures=None,
+                         on_call=None, fails_after_repack=True, state=None):
         module = load(SCRIPT)
         calls = []
         tmp = Path(tempfile.mkdtemp())
@@ -2812,8 +2830,14 @@ class DeepenFallbackTests(unittest.TestCase):
             if args[0] == "rev-parse":
                 return subprocess.CompletedProcess(args, 0, f"{alt}\n", "")
             calls.append(args)
+            if on_call:
+                on_call(args)
+            if args[0] == "repack":
+                return subprocess.CompletedProcess(args, 0, "", "")
             self.alternates_seen.append(alt.exists())
             table = failures if alt.exists() or aside_failures is None else aside_failures
+            if state and state.get("repacked") and not fails_after_repack:
+                table = {}
             stderr = next((err for flag, err in table.items() if flag in args), "")
             code = 128 if stderr else 0
             if check and code:
@@ -2846,9 +2870,55 @@ class DeepenFallbackTests(unittest.TestCase):
                                   aside_failures={"--filter=tree:0": "fatal: could not read from remote repository"})
         self.assertEqual(self.alternates_after, "/mirror/objects\n")
 
-    def test_a_local_links_abort_without_an_alternate_store_tries_blob_none(self):
+    def test_a_local_links_abort_without_an_alternate_store_promises_the_local_objects_and_fetches_again(self):
+        # 2026-12-03, job 144300068943: a plain actions/checkout (no alternate store) failed tree:0 and blob:none
+        # alike; blob:none never helped there, since both filters take the local-links path.
+        state = {"repacked": False}
+        calls = self.run_deepen_fetch({"--filter=tree:0": self.LOCAL}, on_call=lambda args: (
+            state.update(repacked=True) if args[0] == "repack" else None),
+            fails_after_repack=False, state=state)
+        self.assertEqual([c[0] if c[0] != "fetch" else c[4] for c in calls],
+                         ["--filter=tree:0", "repack", "--filter=tree:0"])
+
+    def test_a_local_links_abort_that_survives_the_promise_still_tries_blob_none(self):
         calls = self.run_deepen_fetch({"--filter=tree:0": self.LOCAL})
-        self.assertEqual([c[4] for c in calls], ["--filter=tree:0", "--filter=blob:none"])
+        self.assertEqual([c[0] if c[0] != "fetch" else c[4] for c in calls],
+                         ["--filter=tree:0", "repack", "--filter=tree:0", "--filter=blob:none"])
+
+    def test_a_shallow_checkout_with_no_alternate_store_deepens_with_this_git(self):
+        # The real git: a depth-2 checkout without a filter (actions/checkout), a shallow fetch of the head, then the
+        # tree:0 deepen. git 2.56 (d43b9acb05) aborts that deepen in index-pack's local-links repack; job 144300068943.
+        module = load(SCRIPT)
+        logged = []
+        module.log = logged.append
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        server = git_fixture_env.init_repo(tmp / "server", "-b", "main")
+        git(server, "config", "uploadpack.allowFilter", "true")
+        git(server, "config", "uploadpack.allowAnySHA1InWant", "true")
+        commit(server, {"top": "0\n"}, "root")
+        commits(server, [({f"d{n % 7}/e/f": f"{n}\n", "top": f"{n}\n"}, f"main {n}") for n in range(40)])
+        git(server, "branch", "side")
+        commits(server, [({f"d{n % 7}/e/f": f"{n}\n", "top": f"{n}\n"}, f"main {n}") for n in range(40, 60)])
+        git(server, "checkout", "-q", "side")
+        commits(server, [({f"s/x{n % 3}": f"{n}\n"}, f"side {n}") for n in range(10)])
+        git(server, "merge", "-q", "--no-edit", "main")
+        head = git(server, "rev-parse", "HEAD")
+        git(server, "checkout", "-q", "main")
+        commits(server, [({f"d{n % 7}/e/f": f"{n}\n", "top": f"{n}\n"}, f"main {n}") for n in range(60, 80)])
+        base = git(server, "rev-parse", "HEAD")
+        work = git_fixture_env.init_repo(tmp / "work")
+        git(work, "remote", "add", "origin", f"file://{server}")
+        git(work, "fetch", "-q", "--no-tags", "--depth=2", "origin", f"+{base}:refs/remotes/origin/main")
+        git(work, "checkout", "-q", "--force", "-B", "main", "refs/remotes/origin/main")
+        wants = [f"+{head}:{module.HEAD_REF}", f"+{base}:{module.BASE_REF}"]
+        git(work, "fetch", "-q", "--no-tags", "--depth=2", "origin", *wants)
+
+        module.deepen_fetch(work, "origin", "--deepen=32", wants)
+
+        self.assertTrue(git(work, "merge-base", head, base))
+        # commits only: the blob:none fallback brings every passed commit's trees (835 s on 2026-11-23)
+        self.assertFalse([line for line in logged if module.DEEPEN_FALLBACK_FILTER in line], logged)
 
     def test_a_clean_deepen_fetches_once(self):
         self.assertEqual(len(self.run_deepen_fetch({})), 1)
@@ -3010,6 +3080,11 @@ class MergedTreeCompile(unittest.TestCase):
                          {"swift": "false", "rust": "false", "locks": "true", "ts_workspaces": ""})
         self.assertEqual(route(["Packages/macOS/CmuxNext/Sources/A.swift"]),
                          {"swift": "true", "rust": "false", "locks": "false", "ts_workspaces": ""})
+        # The packages' ObjC/C/C++ targets compile in the same app build (cmux#68565: a CEFShim .mm break).
+        for path in ("Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm", "Packages/macOS/X/Sources/C/a.c",
+                     "Packages/macOS/X/Sources/C/include/a.h", "Packages/macOS/X/Sources/C/module.modulemap"):
+            self.assertEqual(route([path])["swift"], "true", path)
+        self.assertEqual(route(["Packages/macOS/CmuxNext/README.md"])["swift"], "false")
         # webviews/ has its own typecheck (the fast-gates job's webviews checks): no TypeScript route.
         self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]),
                          {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": ""})

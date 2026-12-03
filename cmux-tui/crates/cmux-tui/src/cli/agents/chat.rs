@@ -380,7 +380,12 @@ pub(super) fn shown_in_workspace(snapshot: &Value, topology: &Value, chat: &str)
         .as_array()
         .into_iter()
         .flatten()
-        .flat_map(|workspace| [workspace["extra"]["key"].as_str(), workspace["id"].as_str()])
+        .flat_map(|workspace| {
+            [
+                workspace.pointer("/extra/key").and_then(Value::as_str),
+                workspace.get("id").and_then(Value::as_str),
+            ]
+        })
         .flatten()
         .map(|id| workspace_key(id.strip_prefix("ws_").unwrap_or(id)))
         .collect();

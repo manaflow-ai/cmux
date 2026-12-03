@@ -43,10 +43,13 @@ and 4; server `first-party-apps/cloud/server/src/ops/*.rs`, `src/api/models.rs`,
 - Create sends `{name?, size: {memory_mb}, from_snapshot?}`. The sheet shows the plan's
   `memory_options_mb`; sizes in `locked_memory_options_mb` show disabled with "Not in your plan".
   The page computes no limit: `plan_required`, `quota_exceeded {limit, used}` and `size_locked` show
-  as localized sentences (in the sheet for a create, else as a page notice) with "See plans", which
-  links the public plans page (`PLANS_URL`, opened outside the page on the click) when a plan lifts
-  the limit (the error's `details.plan`, else `CloudPlan.upgrade_plan`). Billing is not built
-  (`cloud.billing.checkout` answers owner.unreachable); "See plans" runs the checkout when it lands.
+  as localized sentences (in the sheet for a create, else as a page notice) with "See plans" when a
+  plan lifts the limit (the error's `details.plan`, else `CloudPlan.upgrade_plan`). "See plans" runs
+  that plan's checkout (`cmux.app.action.run {action: "cmux.cloud.billing.checkout", args: {plan}}`):
+  the platform answers cmux.com's classic checkout (`/api/billing/checkout?plan=next_*`, the same
+  Stripe customer, portal and webhook as classic plans) behind `CLOUD_BILLING_CLASSIC_CHECKOUT`.
+  With no plan named, or once checkout answered `cloud.billing.off`, it links `PLANS_URL`. The
+  storefront's locked sizes do the same with `CloudPlan.upgrade_plan`.
 - Classic machines (`classic: true`, contract 4) show a "Classic" badge and are read-only: no
   inline or header actions, no ports or files, snapshots listed without actions. A one-time banner
   ("Machines from cmux Cloud classic: N") shows while `cloud.migration.status` is `available` with

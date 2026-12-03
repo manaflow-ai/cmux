@@ -17,7 +17,6 @@ export type TaxModel = {
 };
 export type TaxFamily = { key: string; name: string; provider: string; models: TaxModel[] };
 export type TaxProvider = { name: string; families: TaxFamily[]; models: TaxModel[] };
-export type Taxonomy = { providers: TaxProvider[]; models: TaxModel[]; byId: Map<string, TaxModel> };
 /// The model and effort a pick lands on. No effort means keep whatever the agent runs.
 export type Landing = { model: string; effort?: string };
 /// What the session runs now; it counts as the most recent use.
@@ -90,25 +89,11 @@ export function familyDefault(family: TaxFamily, recents: Combo[], current: Curr
   return defaultModel(family.models, recents, current);
 }
 
-/// A provider's default: the current or last-used model it serves, else its first family's default.
-export function providerDefault(provider: TaxProvider, recents: Combo[], current: Current = {}): TaxModel | undefined {
-  const serves = (id?: string) => provider.models.some((model) => model.id === id);
-  if (serves(current.model) || recents.some((combo) => serves(combo.model)))
-    return defaultModel(provider.models, recents, current);
-  const first = provider.families[0];
-  return first ? familyDefault(first, recents, current) : undefined;
-}
-
 /// The effort a model lands with: its own current effort, else the one last used with it, else
 /// the session's current effort, so a switch keeps the reasoning the viewer runs.
 export function effortFor(model: string, recents: Combo[], current: Current = {}): string | undefined {
   if (model === current.model) return current.effort;
   return recents.find((combo) => combo.model === model && combo.effort)?.effort ?? current.effort;
-}
-
-/// Where a pick of `model` lands, its effort from the recents.
-export function landOnModel(model: TaxModel, recents: Combo[], current: Current = {}): Landing {
-  return { model: model.id, effort: effortFor(model.id, recents, current) };
 }
 
 /// The rows a level shows before "More…": the first `shown`, unless only one would be left folded.

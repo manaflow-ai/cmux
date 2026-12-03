@@ -225,9 +225,64 @@ fn an_automatic_code_says_why_it_came_and_where_replies_go() {
     assert!(text.contains("replies reach cosmic-gray/claude-desktop-03214b87"), "{text}");
     assert!(text.contains(&by), "names the process that sent: {text}");
     assert!(text.contains("no other code on its own"), "{text}");
-    let asked = code_text("desktop-zoe", "c0de", &Why::Asked);
-    assert!(asked.contains("acpmux register desktop-zoe --code c0de"), "{asked}");
+    // A typed `register` a script ran: who asked, what the name does, the one command.
+    let script =
+        "pid 61 (`acpmux register desktop-zoe`), under this chat's process 60 (`python3 setup.py`)";
+    let why = Why::Asked { host: "cosmic-gray".into(), by: script.to_owned() };
+    let asked = code_text("desktop-zoe", "c0de", &why);
+    assert!(asked.contains(script), "names who asked: {asked}");
+    assert!(asked.contains("message it at cosmic-gray/desktop-zoe"), "says what it does: {asked}");
+    assert!(
+        asked.contains(
+            "run this one command in your shell: acpmux register desktop-zoe --code c0de"
+        ),
+        "{asked}"
+    );
+    assert!(asked.contains("ignore it"), "{asked}");
     assert!(!asked.contains("acpmux send"), "{asked}");
+}
+
+/// Leo, 2026-12-01: "tbh maybe we ought to make the ergo wrt the registering better?" The chat's
+/// own `acpmux register NAME` is one step; a script it started, or an older CLI, keeps the code.
+#[test]
+fn only_a_register_the_chat_itself_ran_finishes_in_one_step() {
+    let p = |exe: &str, args: &[&str]| {
+        (1u32, exe.to_owned(), args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>())
+    };
+    let tool = [p("/bin/zsh", &["/bin/zsh", "-c", "acpmux register desktop-zoe"])];
+    assert!(one_step(true, &tool), "the chat's Bash tool");
+    assert!(one_step(true, &[]), "run by Claude Code itself");
+    assert!(!one_step(false, &tool), "a CLI that does not ask keeps the code");
+    let script = [
+        p("/bin/zsh", &["/bin/zsh", "-c", "python3 setup.py"]),
+        p("/usr/bin/python3", &["python3", "setup.py"]),
+    ];
+    assert!(!one_step(true, &script), "a program the chat started is not the chat");
+    let file = [p("/bin/bash", &["bash", "deploy-loop.sh"])];
+    assert!(!one_step(true, &file), "a script file is not a command line");
+    // `direct` is the plain first step only: never with a code, an automatic ask or a renewal.
+    let direct = |extra: Value| {
+        let mut p = json!({"name": "desktop-zoe", "direct": true});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        RegisterRequest::from_params(&p).unwrap().direct
+    };
+    assert!(direct(json!({})));
+    assert!(!direct(json!({"code": "c0de"})));
+    assert!(!direct(json!({"auto": true})));
+    assert!(!direct(json!({"renew": true})));
+    assert!(!RegisterRequest::from_params(&json!({"name": "desktop-zoe"})).unwrap().direct);
+}
+
+#[test]
+fn a_chat_registered_in_one_step_is_told_its_address_and_who_asked() {
+    let by = "pid 51151 (`acpmux register desktop-zoe`)";
+    let text = registered_text("cosmic-gray", "desktop-zoe", by);
+    assert!(text.contains("this session is now cosmic-gray/desktop-zoe"), "{text}");
+    assert!(text.contains(by), "{text}");
+    assert!(text.contains("`acpmux send cosmic-gray/desktop-zoe MESSAGE`"), "{text}");
+    assert!(text.contains("acpmux register --install-hook"), "{text}");
+    assert!(text.contains("no reply is needed"), "{text}");
+    assert!(!text.contains("--code"), "{text}");
 }
 
 #[test]

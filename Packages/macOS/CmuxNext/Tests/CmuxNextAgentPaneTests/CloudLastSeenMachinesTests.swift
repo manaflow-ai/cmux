@@ -42,6 +42,20 @@ struct CloudLastSeenMachinesTests {
         return try String(contentsOf: dir.appendingPathComponent("cloud-last-seen").appendingPathComponent(name), encoding: .utf8)
     }
 
+    @Test func marksReadyAtLaunchOnlyWithAKeptListItMayShow() async throws {
+        let (lastSeen, dir, _, defaults) = try fixture(shows: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        lastSeen.keep(machines, for: account)
+        await lastSeen.settled()
+        lastSeen.markReadyAtLaunch(for: account) // off: nothing may show, so nothing is ready
+        #expect(!lastSeen.markedReady)
+        defaults.set(true, forKey: CloudLastSeenMachines.showKey)
+        lastSeen.markReadyAtLaunch(for: ["someone-else", "t-last-seen"]) // no kept list for this account
+        #expect(!lastSeen.markedReady)
+        lastSeen.markReadyAtLaunch(for: account)
+        #expect(lastSeen.markedReady)
+    }
+
     @Test func keepsAndShowsTheListForItsAccountOnly() async throws {
         let (lastSeen, dir, clock, defaults) = try fixture()
         defer { try? FileManager.default.removeItem(at: dir) }

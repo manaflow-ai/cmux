@@ -6,7 +6,8 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { click, ops, renderPage } = await import("./testing");
+const { click, ops, renderCard } = await import("./testing");
+const { ThemeStudio } = await import("./components/ThemeStudio");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -23,26 +24,26 @@ const themeOverrides = [
 ];
 
 test("no notice when the Ghostty config sets no colors", async () => {
-  page = await renderPage({ path: "/settings/theme" });
+  page = await renderCard(<ThemeStudio />);
   expect(notice(page)).toBeNull();
 });
 
 test("the notice names the keys, the file and the lines", async () => {
-  page = await renderPage({ path: "/settings/theme", mock: { themeOverrides } });
+  page = await renderCard(<ThemeStudio />, { mock: { themeOverrides } });
   const text = notice(page)!.textContent!;
   expect(text).toContain("background and foreground");
   expect(text).toContain("~/.config/ghostty/config, lines 2, 3");
 });
 
 test("Let Themes Set Colors asks the host and the notice goes", async () => {
-  page = await renderPage({ path: "/settings/theme", mock: { themeOverrides } });
+  page = await renderCard(<ThemeStudio />, { mock: { themeOverrides } });
   await click(action(page, "release"));
   expect(ops(page.provider, "cmux.settings.theme.overrides.release")).toEqual([{}]);
   expect(notice(page)).toBeNull();
 });
 
 test("Open Ghostty Config asks the host to open the file", async () => {
-  page = await renderPage({ path: "/settings/theme", mock: { themeOverrides } });
+  page = await renderCard(<ThemeStudio />, { mock: { themeOverrides } });
   await click(action(page, "open"));
   expect(ops(page.provider, "cmux.settings.theme.overrides.open")).toEqual([{}]);
 });

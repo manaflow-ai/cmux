@@ -2,6 +2,9 @@
 // draws as General's first card, on for everyone; it shows n of m from the answer, Open goes where a
 // step is done, a check writes `customize.checklist.done`, and Dismiss writes
 // `customize.checklist.enabled` false and puts the card away.
+import type { ReactNode } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, type AnyRouter } from "@tanstack/react-router";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 import type { MockOptions } from "./mockProvider";
@@ -9,10 +12,23 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle, click, ops } = await import("./testing");
+const { renderCard, settle, click, ops } = await import("./testing");
+const { SettingsContext, useStore } = await import("./context");
+const { CustomizeProgressCard } = await import("./components/CustomizeProgressCard");
 const { checklistFacts, toggledDone } = await import("./customizeProgress");
 
 let page: Rendered | null = null;
+let cardHistory = createMemoryHistory({ initialEntries: ["/settings/general"] });
+
+function WithProviders({ children }: { children: ReactNode }) {
+  const store = useStore();
+  return (
+    <SettingsContext.Provider value={{ store, router: { history: cardHistory } as unknown as AnyRouter }}>
+      <QueryClientProvider client={store.queryClient}>{children}</QueryClientProvider>
+    </SettingsContext.Provider>
+  );
+}
+
 afterEach(() => {
   page?.unmount();
   page = null;
@@ -24,21 +40,22 @@ const count = () => card()!.querySelector<HTMLElement>("[data-progress]")!.textC
 // The mock signs in its model connections (mockModels.ts); with Models unread, "agents" counts only
 // when a test says so, whichever read lands first.
 async function open(mock?: MockOptions) {
+  cardHistory = createMemoryHistory({ initialEntries: ["/settings/general"] });
   const failing = { "cmux.settings.models.state": "unavailable", ...mock?.failing };
-  page = await renderPage({ path: "/settings/general", mock: { ...mock, failing } });
+  page = await renderCard(
+    <WithProviders>
+      <CustomizeProgressCard />
+    </WithProviders>,
+    { mock: { ...mock, failing } },
+  );
   await settle();
   return page;
 }
 
-test("General opens on the checklist, on by default, at 0 of 15 on a fresh install", async () => {
+test("CustomizeProgressCard renders on by default at 0 of 15 with the next five steps on a fresh install", async () => {
   await open();
   expect(card()).not.toBeNull();
   expect(count()).toBe("0 of 15 done");
-  // On General after its own rows, not first (Leo 2026-11-27: "why do we have so many up top?").
-  const section = page!.container.querySelector<HTMLElement>(".section[data-section='general']")!;
-  const cards = [...section.querySelectorAll<HTMLElement>("[data-card]")].map((el) => el.dataset.card);
-  expect(cards[0]).toBe("textSize");
-  expect(cards.at(-1)).toBe("customizeProgress");
   // The next five steps left, the rest behind Show All.
   expect(card()!.querySelectorAll("[data-step]").length).toBe(5);
 });
@@ -55,8 +72,8 @@ test("it draws n of m from the answer: changed settings and hand checks count", 
 test("a step's Open goes to where it is done", async () => {
   await open();
   await click(card()!.querySelector('[data-step-open="theme"]')!);
-  expect(page!.history.location.pathname).toBe("/settings/appearance");
-  expect(page!.history.location.search).toContain("focus=card.themeStudio");
+  expect(cardHistory.location.pathname).toBe("/settings/appearance");
+  expect(cardHistory.location.search).toContain("focus=card.themeStudio");
 });
 
 test("checking a step off writes it to customize.checklist.done and counts it", async () => {

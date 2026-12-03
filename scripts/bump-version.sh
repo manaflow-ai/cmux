@@ -39,7 +39,7 @@ else
 fi
 
 # Parse current marketing version
-IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT_MARKETING"
+IFS='.' read -r MAJOR MINOR PATCH < <(printf '%s\n' "$CURRENT_MARKETING")
 
 # Determine new marketing version
 if [[ $# -eq 0 ]] || [[ "$1" == "minor" ]]; then

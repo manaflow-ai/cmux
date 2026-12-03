@@ -1,4 +1,4 @@
-//! `cmux app perf doctor [--seconds <1-120>] [--top <1-50>] [--log | --log-file <path>] [--json]`:
+//! `cmux app perf doctor [--seconds <1-120> | --record <1-120>s] [--top <1-50>] [--log | --log-file <path>] [--json]`:
 //! where the running app's frames, CPU and memory go over one window, in one report.
 //!
 //! Leo 2026-11-30: "we should be able to keep having opt in logs and whatever and have good tools (hell
@@ -26,6 +26,10 @@
 //!   sources and watchers waking that process) and `disk_write_bytes_per_s` (store writes and log volume),
 //!   from `proc_pid_rusage` on macOS (`cmux_tui_platform::process_resources::process_activity`).
 //!
+//! - passes (`--record 60s` only): `perf.record` (PerfRecord.swift) sums every signposted pass (sidebar rows,
+//!   main-thread tasks per owner, …) over the window, each with its share of the window, and lists the
+//!   main-thread stalls of 100 ms or more with their stacks symbolicated in the app, so no dSYM step.
+//!
 //! Every number is measured now; nothing is cached or estimated. A probe the app does not have
 //! (an older build) is reported `unavailable` with its error; the rest still run.
 //!
@@ -49,6 +53,7 @@ pub(super) const DEFAULT_SECONDS: u64 = 10;
 pub(super) const MAX_SECONDS: u64 = 120;
 pub(super) const DEFAULT_TOP: usize = 10;
 pub(super) const MAX_TOP: usize = 50;
+// timeout: one local call of the perf doctor's window; past it the command reports the error.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// The probes stay on at most this long past the window if the CLI dies before it turns them off.
 const TTL_MARGIN_S: u64 = 60;
@@ -59,6 +64,8 @@ pub(in crate::cli) struct Command {
     pub top: usize,
     /// Where the report is appended as one JSON line; `None`: nowhere (the default).
     pub log: Option<PathBuf>,
+    /// `--record`: also sum the app's signposted passes and symbolicate its stalls over the window.
+    pub record: bool,
 }
 
 /// `rest` starts with `perf`.
@@ -70,16 +77,21 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     }
     let options = Options::parse(
         rest.get(2..).unwrap_or_default(),
-        &["seconds", "top", "log-file"],
+        &["seconds", "top", "log-file", "record"],
         &["log"],
     )?;
-    let seconds = match options.value("seconds") {
-        None => DEFAULT_SECONDS,
-        Some(text) => text
-            .parse::<u64>()
+    let window = |text: &str| {
+        text.parse::<u64>()
             .ok()
             .filter(|seconds| (1..=MAX_SECONDS).contains(seconds))
-            .ok_or_else(usage)?,
+            .ok_or_else(usage)
+    };
+    // `--record 60s` (or `60`) is the window too, so it cannot also take `--seconds`.
+    let (seconds, record) = match (options.value("seconds"), options.value("record")) {
+        (Some(_), Some(_)) => return Err(usage()),
+        (None, Some(text)) => (window(text.strip_suffix('s').unwrap_or(text))?, true),
+        (Some(text), None) => (window(text)?, false),
+        (None, None) => (DEFAULT_SECONDS, false),
     };
     let top = match options.value("top") {
         None => DEFAULT_TOP,
@@ -95,7 +107,7 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
         (None, true) => Some(default_log_path().ok_or_else(usage)?),
         (None, false) => None,
     };
-    Ok(AppCommand::PerfDoctor(Command { seconds, top, log }))
+    Ok(AppCommand::PerfDoctor(Command { seconds, top, log, record }))
 }
 
 /// The opt-in log's default place.
@@ -179,6 +191,8 @@ pub(super) struct Measured {
     pub input: Option<Result<Value, Value>>,
     pub hangs: Option<(Result<Value, Value>, Result<Value, Value>)>,
     pub layout: Option<(Result<Value, Value>, Result<Value, Value>)>,
+    /// `perf.record`'s report at the window's end (`--record` only).
+    pub record: Option<Result<Value, Value>>,
 }
 
 impl Default for Measured {
@@ -198,6 +212,7 @@ impl Default for Measured {
             input: None,
             hangs: None,
             layout: None,
+            record: None,
         }
     }
 }
@@ -254,7 +269,7 @@ pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Comman
     // The probes: read their state; turn them on for the window if they were off.
     let probes_on = match call("perf.probes.enable", json!({})) {
         Ok(Ok(state)) => {
-            let was_on = state["enabled"].as_bool() == Some(true);
+            let was_on = state.get("enabled").and_then(Value::as_bool) == Some(true);
             measured.probes_were_on = Some(was_on);
             if was_on {
                 true
@@ -283,6 +298,10 @@ pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Comman
         layout_before = Some(answer(call("perf.layout_counters", json!({"sources": true}))));
         let _ = call("perf.frames", json!({"action": "start"}));
         let _ = call("perf.input_latency", json!({"action": "start"}));
+        if command.record {
+            // An app without the recorder answers its error here; the stop below reports it.
+            let _ = call("perf.record", json!({"action": "start"}));
+        }
     }
     for &pid in &pids {
         if let Some((name, sample)) = sample(pid) {
@@ -301,21 +320,31 @@ pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Comman
     if probes_on {
         measured.frames = Some(answer(call("perf.frames", json!({"action": "stop"}))));
         measured.input = Some(answer(call("perf.input_latency", json!({"action": "stop"}))));
+        if command.record {
+            measured.record = Some(answer(call("perf.record", json!({"action": "stop"}))));
+        }
         let layout_after = answer(call("perf.layout_counters", json!({"sources": true})));
         let hangs_after = answer(call("perf.hangs", json!({})));
         measured.layout = layout_before.map(|before| (before, layout_after));
         measured.hangs = hangs_before.map(|before| (before, hangs_after));
         if measured.probes_were_on == Some(false) {
+            // Turning the probes off stops the recorder too (PerfProbes.disable).
             let _ = call("perf.probes.enable", json!({"on": false}));
         }
     }
 
+    if command.record && !probes_on {
+        measured.record = Some(Err(measured.probes_error.clone().unwrap_or(Value::Null)));
+    }
     let mut report = report(&measured);
     if let Some(path) = &command.log {
-        report["log"] = match append_line(path, &report) {
+        let log = match append_line(path, &report) {
             Ok(()) => json!({ "path": path.display().to_string() }),
             Err(error) => json!({ "path": path.display().to_string(), "error": error.to_string() }),
         };
+        if let Some(fields) = report.as_object_mut() {
+            fields.insert("log".into(), log);
+        }
     }
     match global.output {
         OutputMode::Human => {
@@ -351,7 +380,7 @@ fn probe_value(result: Option<&Result<Value, Value>>, probes_error: Option<&Valu
 pub(super) fn report(measured: &Measured) -> Value {
     let at_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let frames = probe_value(measured.frames.as_ref(), measured.probes_error.as_ref());
-    let frame_count = frames["frames"].as_u64().unwrap_or(0);
+    let frame_count = frames.get("frames").and_then(Value::as_u64).unwrap_or(0);
     let layout = match &measured.layout {
         Some((Ok(before), Ok(after))) => layout(before, after, frame_count, measured.top),
         Some((Err(error), _) | (_, Err(error))) => json!({ "unavailable": true, "error": error }),
@@ -362,7 +391,7 @@ pub(super) fn report(measured: &Measured) -> Value {
         Some((Err(error), _) | (_, Err(error))) => json!({ "unavailable": true, "error": error }),
         None => probe_value(None, measured.probes_error.as_ref()),
     };
-    json!({
+    let mut report = json!({
         "schema": "cmux.perf-doctor.v1",
         "at_ms": at_ms,
         "seconds": measured.seconds,
@@ -376,7 +405,13 @@ pub(super) fn report(measured: &Measured) -> Value {
         "stalls": hangs,
         "layout": layout,
         "processes": processes(measured),
-    })
+    });
+    if let Some(record) = &measured.record
+        && let Some(fields) = report.as_object_mut()
+    {
+        fields.insert("passes".to_owned(), probe_value(Some(record), None));
+    }
+    report
 }
 
 /// Each numeric counter's change over the window; `keep` fields are copied from `after` as they are.
@@ -424,7 +459,11 @@ pub(super) fn layout(before: &Value, after: &Value, frames: u64, top: usize) -> 
         .flatten()
         .filter_map(|(site, count)| {
             let now = count.as_u64()?;
-            let was = before["sources"][site].as_u64().unwrap_or(0);
+            let was = before
+                .pointer("/sources")
+                .and_then(|s| s.get(site))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
             let delta = now.checked_sub(was).unwrap_or(now);
             (delta > 0).then(|| (site.clone(), delta))
         })
@@ -459,9 +498,9 @@ fn new_pane_counts(before: &Value, after: &Value) -> Vec<i64> {
     let after: Vec<i64> =
         after.as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
     for start in 0..=before.len() {
-        let tail = &before[start..];
-        if after.starts_with(tail) {
-            return after[tail.len()..].to_vec();
+        let tail = before.get(start..).unwrap_or_default();
+        if let Some(new) = after.strip_prefix(tail) {
+            return new.to_vec();
         }
     }
     after
@@ -469,7 +508,7 @@ fn new_pane_counts(before: &Value, after: &Value) -> Vec<i64> {
 
 /// How many times a count came straight back (1, 2, 1): a pane shown then taken back, a flicker.
 fn flips(changes: &[i64]) -> usize {
-    changes.windows(3).filter(|w| w[0] == w[2] && w[0] != w[1]).count()
+    changes.windows(3).filter(|w| matches!(w, [a, b, c] if a == c && a != b)).count()
 }
 
 /// The app, its daemons and each chat page's process: CPU over the window and memory at its end.
@@ -531,10 +570,15 @@ pub(super) fn processes(measured: &Measured) -> Value {
             }
             _ => Value::Null,
         };
-        row["wakeups_per_s"] = per_s(before.wakeups, after.wakeups);
-        row["disk_write_bytes_per_s"] = per_s(before.disk_written_bytes, after.disk_written_bytes);
-        if let Some(tabs) = chats_by_pid.get(&pid) {
-            row["chats"] = json!(tabs);
+        if let Some(fields) = row.as_object_mut() {
+            fields.insert("wakeups_per_s".into(), per_s(before.wakeups, after.wakeups));
+            fields.insert(
+                "disk_write_bytes_per_s".into(),
+                per_s(before.disk_written_bytes, after.disk_written_bytes),
+            );
+            if let Some(tabs) = chats_by_pid.get(&pid) {
+                fields.insert("chats".into(), json!(tabs));
+            }
         }
         rows.push(row);
     }
@@ -644,6 +688,7 @@ pub(super) fn human(report: &Value) -> String {
         let _ =
             writeln!(out, "  {}: {} {}", messages.layout, messages.unavailable, layout["error"]);
     }
+    passes(&mut out, &report["passes"], messages);
     let processes = &report["processes"];
     if processes["unavailable"] != true {
         let _ = writeln!(
@@ -682,11 +727,11 @@ pub(super) fn human(report: &Value) -> String {
             );
         }
     }
-    if report["probes"]["left_on"] == true {
+    if report.pointer("/probes/left_on") == Some(&Value::Bool(true)) {
         let _ = writeln!(out, "  {}", messages.left_on);
     }
-    if let Some(path) = report["log"]["path"].as_str() {
-        match report["log"]["error"].as_str() {
+    if let Some(path) = report.pointer("/log/path").and_then(Value::as_str) {
+        match report.pointer("/log/error").and_then(Value::as_str) {
             Some(error) => {
                 let _ = writeln!(
                     out,
@@ -700,6 +745,48 @@ pub(super) fn human(report: &Value) -> String {
         }
     }
     out
+}
+
+/// `--record`'s lines: each pass's share of the window, then each stall over 100 ms with its first frames.
+fn passes(out: &mut String, passes: &Value, messages: &crate::localization::PerfDoctorMessages) {
+    const FRAMES_SHOWN: usize = 6;
+    if passes.is_null() {
+        return;
+    }
+    if passes["unavailable"] == true {
+        let _ =
+            writeln!(out, "  {}: {} {}", messages.passes, messages.unavailable, passes["error"]);
+        return;
+    }
+    let _ = writeln!(out, "  {} ({} ms):", messages.passes, num(&passes["window_ms"]));
+    for span in passes["spans"].as_array().into_iter().flatten() {
+        let name = span["name"].as_str().unwrap_or("");
+        let name = match span["detail"].as_str() {
+            Some(detail) => format!("{name} {detail}"),
+            None => name.to_owned(),
+        };
+        let _ = writeln!(
+            out,
+            "    {:>6}%  {:>9} ms  {:>6}x  max {:>7} ms  {name}",
+            num(&span["share_pct"]),
+            num(&span["total_ms"]),
+            num(&span["count"]),
+            num(&span["max_ms"]),
+        );
+    }
+    let _ = writeln!(out, "  {}: {}", messages.recorded_stalls, num(&passes["stalls_over_100ms"]));
+    for stall in passes["stalls"].as_array().into_iter().flatten() {
+        let _ = writeln!(
+            out,
+            "    {} ms (cpu {} ms) {}",
+            num(&stall["duration_ms"]),
+            num(&stall["cpu_ms"]),
+            stall["task"].as_str().or(stall["cause"].as_str()).unwrap_or(""),
+        );
+        for frame in stall["frames"].as_array().into_iter().flatten().take(FRAMES_SHOWN) {
+            let _ = writeln!(out, "      {}", frame.as_str().unwrap_or(""));
+        }
+    }
 }
 
 #[cfg(test)]

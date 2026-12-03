@@ -32,6 +32,65 @@ struct PNGEncodeCallSiteTests {
         "CmuxNextPages/PageWebView+Debug.swift": "debug control command",
     ]
 
+    /// Files that encode with ImageIO (`CGImageDestinationCreateWith*`: the same ColorSync profile write that hung), and
+    /// where that runs. Audited for hang-watch 3cbda935f7's class sweep; a new entry needs a reason it is off the main
+    /// actor. The ones still on the main actor say so and are the next to move.
+    private static let imageIOAllowed: [String: String] = [
+        "CmuxNextCompat/OffMainPNG.swift": "the off-main encoder itself (pngDataOffMain, PNGDataURLCache)",
+        "CmuxNextAgentPane/AgentPaneCapture.swift": "nonisolated encode under @concurrent capture",
+        "CmuxNextAgentPane/AgentPaneReplyImages.swift": "nonisolated struct, reached from @concurrent local/remote",
+        "CmuxNextAgentPane/AgentPaneVideoInfo.swift": "JPEG frames for AgentVideoFrames.read, @concurrent",
+        "CmuxNextApp/Control/AppBrowserPage+Screenshot.swift": "@concurrent pngData",
+        "CmuxNextApp/Control/DebugWindowRecord.swift": "debug control command",
+        "CmuxNextApp/IconAssets/IconAssetStore.swift": "prepare(downloaded:) runs in @concurrent download",
+        "CmuxNextApp/Pages/AppsGlyphResource.swift": "nonisolated png, called from Task.detached",
+        "CmuxNextApp/Pages/SettingsIconAssets.swift": "@concurrent encoded",
+        "CmuxNextApp/Phone/PhoneChiefFeedback.swift": "nonisolated upload path",
+        "CmuxNextApps/Operations/MediaAppOps+Card.swift": "STILL MAIN ACTOR: 176 px artwork, once per track (ArtworkURL); next to move",
+        "CmuxNextBridge/PreviewImageCache+Compression.swift": "compressed() runs in Task.detached",
+        "CmuxNextBrowser/DesignMode/BrowserDesignModeCard+Crop.swift": "nonisolated crop, called from Task.detached",
+        "CmuxNextBrowserImport/Import/ImportDestination.swift": "avatarPNG called from Task.detached",
+        "CmuxNextDesign/BackdropImageStore.swift": "nonisolated write in the store's detached load",
+        "CmuxNextDesign/BackdropShaderRenderer.swift": "poster stills render off the main thread (detached decode)",
+        "CmuxNextDesign/DesktopPicture.swift": "320x200 fill-color PNG, written once per color then reused from disk",
+        "CmuxNextDesign/GlassLens/GlassBackdropImages.swift": "JPEG data URL in Task.detached",
+        "CmuxNextDesign/Launch/PageImageEncoding.swift": "launch frames, encoded in detached tasks / work.run",
+        "CmuxNextDesign/Windows/WindowFrame.swift": "@concurrent writeAll; writeStrip is DEBUG-only",
+        "CmuxNextDictation/VoiceRoom/VoiceRoomScreenReader.swift": "@concurrent read",
+        "CmuxNextFavicons/OriginFaviconKeeper.swift": "write runs in Task.detached",
+        "CmuxNextFloating/ChiefPet/AgentAvatars.swift": "dataURL runs in Task.detached",
+        "CmuxNextFloating/ChiefPet/ChiefAvatarUploads.swift": "prepare runs in Task.detached",
+        "CmuxNextFloating/ChiefPet/ChiefPetController+Debug.swift": "debug control command",
+        "CmuxNextHome/NativeTranscript/HomeFixtureMedia.swift": "test fixture media",
+        "CmuxNextHomeEngine/HomeAttachmentCache.swift": "nonisolated Sendable cache, async thumbnail path",
+        "CmuxNextHomeEngine/HomeChiefFiles.swift": "runs only inside Task.detached",
+        "CmuxNextHomeEngine/HomeChiefPictureCrop.swift": "nonisolated render; the crop panel's Save calls it from Task.detached",
+        "CmuxNextNowPlaying/SystemNowPlaying.swift": "artwork in Task.detached",
+        "CmuxNextOnboarding/Model/FirstRunChoicesSettingsSource.swift": "@concurrent previews",
+        "CmuxNextPages/GlassParity/GlassParityPlayground+Measure.swift": "parity playground (debug)",
+        "CmuxNextPages/PastedImagePNG.swift": "@concurrent addPNG",
+    ]
+
+    @Test func imageIOEncodesAreAudited() throws {
+        let pattern = try Regex(#"CGImageDestinationCreateWith"#)
+        let files = try #require(FileManager.default.enumerator(at: Self.sources, includingPropertiesForKeys: nil))
+        var hits: [String] = []
+        var seen: Set<String> = []
+        for case let url as URL in files where url.pathExtension == "swift" {
+            let relative = String(url.standardizedFileURL.path.dropFirst(Self.sources.standardizedFileURL.path.count + 1))
+            let text = try String(contentsOf: url, encoding: .utf8)
+            for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                let code = line.drop { $0 == " " }
+                guard !code.hasPrefix("//"), line.contains(pattern) else { continue }
+                seen.insert(relative)
+                if Self.imageIOAllowed[relative] == nil { hits.append("\(relative):\(index + 1): \(code)") }
+            }
+        }
+        #expect(hits.isEmpty, "encode with CGImage.pngDataOffMain() or off the main actor, then list the file with where it runs (an image encode on the main thread hung NIGHTLY 2.1 s, hang-watch 3cbda935f7):\n\(hits.joined(separator: "\n"))")
+        let stale = Set(Self.imageIOAllowed.keys).subtracting(seen).sorted()
+        #expect(stale.isEmpty, "these no longer encode with ImageIO; drop them from the allowlist: \(stale)")
+    }
+
     @Test func pngEncodesGoThroughTheOffMainEncoder() throws {
         let pattern = try Regex(#"representation\(using: *\.png|representationOfImageReps"#)
         let files = try #require(FileManager.default.enumerator(at: Self.sources, includingPropertiesForKeys: nil))

@@ -52,7 +52,6 @@ const FunctionComponent = 0;
 const ClassComponent = 1;
 const HostComponent = 5;
 const ForwardRef = 11;
-const MemoComponent = 14;
 const SimpleMemoComponent = 15;
 const PerformedWork = 1;
 const COMPONENTS = new Set([FunctionComponent, ClassComponent, ForwardRef, SimpleMemoComponent]);
@@ -96,10 +95,12 @@ export class RenderTally {
       const before = fiber.alternate;
       const mount = before === null;
       if (COMPONENTS.has(fiber.tag) && (mount || (fiber.flags & PerformedWork) !== 0)) this.count(fiber, mount);
-      // A memo wrapper renders nothing itself; its inner component is its child and is counted there.
-      // A subtree whose fiber kept its child list bailed out: nothing under it rendered.
-      if (fiber.child && (mount || fiber.child !== before!.child || fiber.tag === MemoComponent))
-        stack.push(fiber.child);
+      // A subtree whose fiber kept its child list bailed out: nothing under it rendered. That holds for
+      // a memo wrapper too (memo(fn, compare), a MemoComponent fiber): one that draws, or whose inner
+      // component has its own update, hands down a new inner fiber; one that bailed out keeps the inner
+      // fiber it mounted, whose `alternate` stays null until it draws again, so walking into it read the
+      // whole row as mounted on every commit.
+      if (fiber.child && (mount || fiber.child !== before!.child)) stack.push(fiber.child);
     }
   }
 

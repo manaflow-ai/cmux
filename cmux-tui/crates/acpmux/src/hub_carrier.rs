@@ -1145,7 +1145,7 @@ impl Drop for HubServe {
 /// Where a peer finds its hub carrier: the daemon's one carrier, set once it starts (peers
 /// start before it, `hub/mod.rs` `build`), and whether one is expected at all.
 #[derive(Clone, Default)]
-pub struct HubCarrierSlot(Arc<std::sync::RwLock<Option<Arc<HubCarrier>>>>, bool);
+pub struct HubCarrierSlot(Arc<std::sync::RwLock<Option<Arc<HubCarrier>>>>, bool, bool);
 
 impl HubCarrierSlot {
     /// A slot for a daemon whose startup may run the carrier: one with the joined machine
@@ -1160,7 +1160,15 @@ impl HubCarrierSlot {
             .mesh_relay
             .as_ref()
             .is_some_and(|relay| relay.credential.as_deref() == Some("join"));
-        Self(Arc::default(), joined)
+        Self(Arc::default(), joined, config.hub_by_name)
+    }
+
+    /// `hubByName`: a saved peer whose config names no hub `daemonId` takes the hub path to
+    /// the machine the hub lists under the same name ([`HubCarrier::lent_machine`]), with its
+    /// configured `ssh://` URL kept as the fallback (docs/design/autocloud-hub.md, "Peer
+    /// entries"). Off by default until tested on the person's Mac and phone.
+    pub fn by_name(&self) -> bool {
+        self.2
     }
 
     /// Whether the carrier runs or this daemon's startup may start it.
@@ -1761,3 +1769,7 @@ mod kept_hedge_tests;
 #[cfg(test)]
 #[path = "hub_carrier_kept_prune_tests.rs"]
 mod kept_prune_tests;
+
+#[cfg(test)]
+#[path = "hub_carrier_by_name_tests.rs"]
+mod by_name_tests;

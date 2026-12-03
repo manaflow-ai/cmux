@@ -392,7 +392,9 @@ jobs:
           else
             gh label create "$REVERT_LABEL" --repo "$GITHUB_REPOSITORY" --color B60205 \
               --description "Reverts a merge that broke main's compile (ci-compile-attribution.yml)" 2>/dev/null || true
-            gh pr edit "$url" --add-label "$REVERT_LABEL" || true
+            # REST, not `gh pr edit` (it reads Projects (classic) fields GitHub refuses, so the label never landed).
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/${url##*/}/labels" -f "labels[]=$REVERT_LABEL" >/dev/null \
+              || echo "::warning::could not label $url"
             echo "revert=$url" >> "$GITHUB_OUTPUT"
           fi
           echo "$KIND pull request: $url" >> "$GITHUB_STEP_SUMMARY"

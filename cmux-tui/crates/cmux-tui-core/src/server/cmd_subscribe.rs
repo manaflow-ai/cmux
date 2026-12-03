@@ -15,6 +15,7 @@ use crate::Mux;
 use crate::MuxEvent;
 use crate::SurfaceId;
 use crate::panic_free::JsonFields;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::stream_interrupt::StreamInterrupt;
 use serde_json::Value;
 use serde_json::json;
@@ -443,6 +444,8 @@ pub(super) fn subscribe_command(
                 MuxEvent::ChatsChanged { .. } => continue,
                 // Apps hear it as `github.changed`; no subscribe event carries it.
                 MuxEvent::GitHubChanged { .. } => continue,
+                // Apps hear it as `window_record.changed`; the app that wrote it reads its own.
+                MuxEvent::WindowRecordsChanged => continue,
                 _ => subscribed_event_json(&event),
             };
             if incognito.hides(&event_mux, client, &event, &mut value) {
@@ -537,7 +540,10 @@ pub(super) fn subscribed_event_name(event: &MuxEvent) -> Option<&str> {
         | MuxEvent::SwapDone(payload) => {
             return payload.get("event").and_then(Value::as_str);
         }
-        MuxEvent::ChatsChanged { .. } | MuxEvent::GitHubChanged { .. } | MuxEvent::Empty => {
+        MuxEvent::ChatsChanged { .. }
+        | MuxEvent::GitHubChanged { .. }
+        | MuxEvent::WindowRecordsChanged
+        | MuxEvent::Empty => {
             return None;
         }
     })
@@ -824,7 +830,10 @@ pub(super) fn subscribed_event_json(event: &MuxEvent) -> Value {
         | MuxEvent::ComputerUsePreview(payload)
         | MuxEvent::SwapDone(payload) => payload.as_ref().clone(),
         // The subscribe loop never sends a chat change (apps hear it as `chat.changed`).
-        MuxEvent::ChatsChanged { .. } | MuxEvent::GitHubChanged { .. } | MuxEvent::Empty => {
+        MuxEvent::ChatsChanged { .. }
+        | MuxEvent::GitHubChanged { .. }
+        | MuxEvent::WindowRecordsChanged
+        | MuxEvent::Empty => {
             json!({"event": "empty"})
         }
     }

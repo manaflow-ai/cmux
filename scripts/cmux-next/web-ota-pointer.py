@@ -43,10 +43,13 @@ Usage:
       print the Linux release file's sequence (the stamp in its version for a phase-1 file), 0 when none
       verifies; newer refuses a Linux release pointer that would not raise it
 
-Signing and verifying run openssl (3.0 or newer: `pkeyutl -rawin` with ed25519).
+Signing and verifying run openssl 3.0 or newer (`pkeyutl -rawin` with ed25519): $CMUX_OPENSSL when set,
+else the first OpenSSL 3 `openssl` on PATH, else Homebrew's keg-only openssl@3. A Mac's /usr/bin/openssl is
+LibreSSL, which reads no ed25519 key; taking it signed nothing and refused every pointer.
 """
 import argparse
 import base64
+import functools
 import hashlib
 import json
 import os
@@ -57,6 +60,8 @@ import tempfile
 import time
 
 SCHEMA = 1
+# Homebrew's openssl@3 is keg-only (not on PATH), at one of these on a Mac.
+OPENSSL3_KEGS = ("/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl")
 CHANNELS = ("every-merge", "nightly")
 # The SubjectPublicKeyInfo DER prefix of an ed25519 key; the raw 32 bytes follow.
 ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
@@ -151,17 +156,61 @@ def cas_field(path):
     return {"prefix": CAS_PREFIX, "manifest": cas["manifest"], "pack": cas["pack"]}
 
 
+def openssl_version(path):
+    """The name and version `openssl version` prints for the binary at `path` ("OpenSSL 3.5.1",
+    "LibreSSL 3.3.6"), "" when it does not run."""
+    try:
+        result = subprocess.run([path, "version"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return " ".join(result.stdout.split()[:2]) if result.returncode == 0 else ""
+
+
+def is_openssl3(version):
+    match = re.match(r"OpenSSL (\d+)\.", version)
+    return bool(match) and int(match.group(1)) >= 3
+
+
+@functools.lru_cache(maxsize=None)
+def openssl_binary():
+    """(path, version) of the OpenSSL 3 `openssl` signing and verifying run (the module docstring says
+    which); exits 1 naming each binary it tried, and its version, when there is none."""
+    explicit = os.environ.get("CMUX_OPENSSL")
+    if explicit:
+        version = openssl_version(explicit)
+        if not is_openssl3(version):
+            fail(f"CMUX_OPENSSL={explicit} is {version or 'not a working openssl'}; signing and verifying "
+                 "need OpenSSL 3.0 or newer (ed25519)")
+        return explicit, version
+    candidates = [os.path.join(folder, "openssl") for folder in os.environ.get("PATH", os.defpath).split(os.pathsep)
+                  if folder]
+    tried, seen = [], set()
+    for path in [*candidates, *OPENSSL3_KEGS]:
+        if not (os.path.isfile(path) and os.access(path, os.X_OK)) or os.path.realpath(path) in seen:
+            continue
+        seen.add(os.path.realpath(path))
+        version = openssl_version(path)
+        if is_openssl3(version):
+            return path, version
+        tried.append((path, version or "does not run"))
+    found = "; ".join(f"{path} is {version}" for path, version in tried) or "no openssl on PATH"
+    fail(f"signing and verifying need OpenSSL 3.0 or newer (ed25519), and none was found ({found}); "
+         "install openssl@3 or set CMUX_OPENSSL")
+
+
 def openssl(*argv):
-    result = subprocess.run(["openssl", *argv], capture_output=True)
+    result = subprocess.run([openssl_binary()[0], *argv], capture_output=True)
     return result.returncode == 0, result.stdout
 
 
 def signature_of(payload, pem, keys, keys_path):
-    """(key_id, signature) of `payload` by the ed25519 private key `pem`; Refused unless `keys` lists it."""
-    der = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "DER"], capture_output=True)
-    if der.returncode != 0 or not der.stdout.startswith(ED25519_SPKI_PREFIX) or len(der.stdout) != 44:
-        raise Refused(f"the signing key {pem} is not an ed25519 private key")
-    raw = der.stdout[len(ED25519_SPKI_PREFIX):]
+    """(key_id, signature) of `payload` by the ed25519 private key `pem`; Refused unless `keys` lists it.
+    No message names more of the key than the key list's id."""
+    ok, der = openssl("pkey", "-in", pem, "-pubout", "-outform", "DER")
+    if not ok or not der.startswith(ED25519_SPKI_PREFIX) or len(der) != 44:
+        binary, version = openssl_binary()
+        raise Refused(f"the signing key is not an ed25519 private key {binary} ({version}) can read")
+    raw = der[len(ED25519_SPKI_PREFIX):]
     key_id = hashlib.sha256(raw).hexdigest()[:16]
     if keys.get(key_id) != raw:
         raise Refused(f"the signing key {key_id} is not in {keys_path}; the app would refuse its pointers")

@@ -438,3 +438,15 @@ button.acpmux-hybrid-tri__name {
 .acpmux-hybrid-pin-menu .ui-menu-check-glyph {
   display: block;
 }
+
+/* Session Info: the plan gate line and the move under the machine row (SessionInfoCloud.tsx). */
+.acpmux-machine-place-gate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--grid-half-step) var(--grid-gap);
+}
+.acpmux-machine-place-move .acpmux-move-line {
+  flex: 1 1 auto;
+  min-width: 0;
+}

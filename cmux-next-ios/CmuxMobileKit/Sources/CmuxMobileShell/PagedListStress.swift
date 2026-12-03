@@ -37,6 +37,11 @@ struct PagedStressLoad: Sendable {
         // bounded window (`-cmux-mobile-paged-lab-window`) keeps to a few hundred rows in memory.
         "huge": PagedStressLoad(newestPerSecond: 10, updatesPerSecond: 60, insertsPerSecond: 10, removesPerSecond: 5,
                                 movesPerSecond: 5, burst: 1000, latency: 0.02...0.05, failEvery: 0, pageSize: 200, total: 100_000),
+        // The flood on a list of sections (the lab's `sections` mode): every change can add, split,
+        // empty or retitle a section above the reader, and the list's header above every section
+        // changes height while the reader scrolls (PagedListLabRoot, `sectioned`).
+        "sections": PagedStressLoad(newestPerSecond: 40, updatesPerSecond: 120, insertsPerSecond: 20, removesPerSecond: 6,
+                                    movesPerSecond: 6, burst: 1000, latency: 0.05...0.8, failEvery: 9),
         // The flood with the main thread kept busy 4 ms of every 50 (an app doing other work).
         "busy": PagedStressLoad(newestPerSecond: 40, updatesPerSecond: 120, insertsPerSecond: 20, removesPerSecond: 6,
                                 movesPerSecond: 6, burst: 1000, latency: 0.05...0.8, failEvery: 9, busyMs: 4),

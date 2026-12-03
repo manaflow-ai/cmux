@@ -58,7 +58,11 @@ test("a new snapshot adapts only the rows that changed", async () => {
 
 test("a turn's end is adapted again when its group row changes", async () => {
   const group = row(1, { kind: "group", body: { ms: 1000, calls: 1 } });
-  const notice = row(2, { kind: "notice", group: 1, body: { notice: "turn_result", seq: 9 } });
+  const notice = row(2, {
+    kind: "notice",
+    group: 1,
+    body: { notice: "turn_result", seq: 9 },
+  });
   const { snapshot, op } = await chat([group, notice]);
   const adapter = new ChatAdapter({ sessionId: "s1" });
   expect(adapter.adapt(snapshot()).rows.map((summary) => summary.durationMs)).toEqual([1000]);
@@ -75,7 +79,10 @@ test("a decided ask adapted before the chat's harness is known names its mode on
       ask: "permission",
       permissionId: "perm1",
       decision: { kind: "fullAccess", mode: "acceptEdits" },
-      request: { toolCall: { title: "Edit the plan", kind: "edit" }, options: [] },
+      request: {
+        toolCall: { title: "Edit the plan", kind: "edit" },
+        options: [],
+      },
     },
   });
   const { snapshot } = await chat([ask]);
@@ -91,4 +98,39 @@ test("a decided ask adapted before the chat's harness is known names its mode on
   expect(mode()).toBe("Full access");
   harness = "claude";
   expect(mode()).toBe("Accept edits");
+});
+
+test("a tool call's times are the daemon's: started when its row is born, ended by a later patch", async () => {
+  const call = row(1, {
+    kind: "tool",
+    open: true,
+    body: {
+      callId: "c1",
+      title: "Read a.rs",
+      kind: "read",
+      status: "in_progress",
+      startedAt: 6000,
+    },
+  });
+  const { snapshot, op } = await chat([call]);
+  const adapter = new ChatAdapter({ sessionId: "s1" });
+  const tool = () =>
+    (
+      adapter.adapt(snapshot()).rows[0] as {
+        items: { tool?: Record<string, unknown> }[];
+      }
+    ).items[0]!.tool!;
+  expect(tool().startedAt).toBe(6000);
+  expect(tool().endedAt).toBeUndefined();
+  op({
+    op: "patch",
+    row: {
+      ...call,
+      rev: 2,
+      open: false,
+      body: { ...(call.body as Record<string, unknown>), status: "completed", endedAt: 7000 },
+    },
+  });
+  expect(tool().startedAt).toBe(6000);
+  expect(tool().endedAt).toBe(7000);
 });

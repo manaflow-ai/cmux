@@ -513,6 +513,21 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         finally:
             subprocess.run(["rm", "-rf", str(root)], check=False)
 
+    def test_a_bench_arm_sets_only_allowlisted_app_variables(self):
+        """A bench arm (beachball-long-chat.sh arm-env=) names app variables in CMUX_FRESH_HOME_ARM_ENV: an
+        allowlisted one reaches the app, any other name is refused rather than passed or dropped."""
+        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+        try:
+            with mock.patch.dict(os.environ, {smoke.ARM_ENV_VARIABLE: "CMUX_NEXT_LARGE_CHAT_RENDERERS=0"}):
+                self.assertEqual(smoke.fresh_env(root, root / "s.sock", 3)["CMUX_NEXT_LARGE_CHAT_RENDERERS"], "0")
+            with mock.patch.dict(os.environ, {smoke.ARM_ENV_VARIABLE: ""}):
+                self.assertNotIn("CMUX_NEXT_LARGE_CHAT_RENDERERS", smoke.fresh_env(root, root / "s.sock", 3))
+            for bad in ("GITHUB_TOKEN=x", "CMUX_NEXT_LARGE_CHAT_RENDERERS", "CMUX_NEXT_LARGE_CHAT_RENDERERS=1+PATH=/x"):
+                with self.subTest(bad), self.assertRaises(ValueError):
+                    smoke.arm_env(bad)
+        finally:
+            subprocess.run(["rm", "-rf", str(root)], check=False)
+
     def test_only_a_warm_launch_asks_for_stage_zero(self):
         """Stage 0 (the saved image of the last window) runs in a no-activate launch only when the harness asks
         (CMUX_NEXT_LAUNCH_SHELL, AppEnvironment.launchShellKey): the warm launches do, so the board's saved-image row
@@ -2032,6 +2047,76 @@ class LiveCopyTest(unittest.TestCase):
                                                   (-signal.SIGTERM, [], ["run.exception"], copies),
                                                   (-signal.SIGTERM, [], [], []), (1, [], [], copies), (None, [], [], copies)):
             smoke.stopped_by_live_copy(BUNDLE, status, 1.8, crashes, exceptions, live)  # no CannotRun
+
+class ScreenshotTest(unittest.TestCase):
+    """The smoke's diagnostic screenshot never asks on a screen nobody watches. `screencapture` from a CI job is charged
+    to the runner's bash, so macOS shows '"bash" is requesting to bypass the system private window picker' (Allow /
+    Open System Settings only), and on a Mac nobody sits at it stays up for days (2026-11-30, 2026-12-01: two shared
+    Macs, the alert first up during the nightly launch smoke's window). No Mac: screencapture is a stub that records
+    it ran, and the gate reads the env and a managed-preferences file this test writes."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="smoke-shot-test-"))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.dir)]))
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        self.ran = self.dir / "ran"
+        stub = self.bin / "screencapture"
+        stub.write_text(f"#!/bin/sh\necho \"$@\" >>{self.ran}\nprintf png >\"$2\"\n")
+        stub.chmod(0o755)
+        self.managed = self.dir / "applicationaccess.plist"
+        gate_spec = importlib.util.spec_from_file_location(
+            "unattended_capture", ROOT / "scripts" / "measure" / "unattended_capture.py")
+        self.gate = importlib.util.module_from_spec(gate_spec)
+        gate_spec.loader.exec_module(self.gate)
+
+    def shoot(self, environ, refusal=None):
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin", **environ}
+        refusal = refusal or (lambda: self.gate.capture_refusal(env, self.managed))
+        with mock.patch.dict(os.environ, {"PATH": env["PATH"]}):
+            return smoke.screenshot(self.dir, refusal)
+
+    def test_an_unattended_run_takes_no_shot(self):
+        for name in ("GITHUB_ACTIONS", "CI", "CMUX_CI_JOB_ID"):
+            with self.subTest(name):
+                self.assertIsNone(self.shoot({name: "true" if name != "CMUX_CI_JOB_ID" else "abc"}))
+        self.assertFalse(self.ran.exists(), "screencapture ran on a screen nobody watches")
+
+    def test_a_run_a_person_watches_shoots_as_before(self):
+        self.assertEqual(self.shoot({}), str(self.dir / "fresh-home.png"))
+        self.assertEqual(self.shoot({"GITHUB_ACTIONS": "true", "CMUX_CAPTURE_ATTENDED": "1"}),
+                         str(self.dir / "fresh-home.png"))
+        self.assertEqual(len(self.ran.read_text().splitlines()), 2)
+
+    def test_a_mac_whose_alert_is_bypassed_shoots_unattended(self):
+        with open(self.managed, "wb") as handle:
+            plistlib.dump({"forceBypassScreenCaptureAlert": True}, handle)
+        self.assertEqual(self.shoot({"GITHUB_ACTIONS": "true"}), str(self.dir / "fresh-home.png"))
+
+    def test_the_default_refusal_reads_this_process_env(self):
+        if self.gate.alert_bypassed():
+            self.skipTest("this Mac's MDM bypasses the screen-capture alert, so no run is refused here")
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            os.environ.pop("CMUX_CAPTURE_ATTENDED", None)
+            self.assertIn("unattended", smoke.screenshot_refusal() or "")
+        attended = {name: "" for name in ("GITHUB_ACTIONS", "CI", "CMUX_CI_JOB_ID")}
+        with mock.patch.dict(os.environ, attended):
+            self.assertIsNone(smoke.screenshot_refusal())
+
+    def test_a_broken_gate_refuses_and_never_raises(self):
+        broken = self.dir / "broken.py"
+        for body in ("def capture_refusal(:\n", "def capture_refusal():\n    raise KeyError('x')\n"):
+            with self.subTest(body.splitlines()[-1]):
+                broken.write_text(body)
+                why = smoke.screenshot_refusal(broken)
+                self.assertTrue(why and "not shot" in why, why)
+
+    def test_the_real_gate_is_found_and_a_missing_one_refuses(self):
+        self.assertTrue(smoke.UNATTENDED_CAPTURE.is_file(), smoke.UNATTENDED_CAPTURE)
+        why = smoke.screenshot_refusal(self.dir / "absent.py")
+        self.assertIn("no capture gate", why)
+        self.assertIsNone(self.shoot({}, refusal=lambda: smoke.screenshot_refusal(self.dir / "absent.py")))
+        self.assertFalse(self.ran.exists())
 
 if __name__ == "__main__":
     unittest.main()

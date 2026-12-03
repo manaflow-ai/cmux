@@ -60,9 +60,3 @@ export function useNewTabModules(): NewTabModules | undefined {
   }, [modules]);
   return modules;
 }
-
-/// For tests: forget the loaded chunk.
-export function resetNewTabForTests(): void {
-  loaded = undefined;
-  pending = undefined;
-}

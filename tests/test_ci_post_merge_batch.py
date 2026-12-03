@@ -777,7 +777,7 @@ class WiringTest(unittest.TestCase):
             if key == "gallery-health":
                 self.assertEqual(job["with"]["base"], "${{ needs.plan.outputs.base }}")
             self.assertNotIn("name", job, f"{key}: the caller job's name must be the suite key")
-        self.assertEqual(set(jobs["judge"]["needs"]), {"plan", *self.suites})
+        self.assertEqual(set(jobs["judge"]["needs"]), {"plan", "judge-early", *self.suites})
 
     def test_the_table_suites_reach_every_input_of_their_job(self) -> None:
         # A suite that runs `ci/run run --job J` must start for any path a step of J reads, or a merge that
@@ -864,7 +864,7 @@ class WiringTest(unittest.TestCase):
     def test_a_hung_checkout_is_bounded_and_tried_once_more(self) -> None:
         """A fetch that hangs must not take the job's whole budget and its verdict with it (plan job
         137288423007 and judge job 137302455752, 2026-11-22: cancelled in "Fetching the repository")."""
-        for key in ("plan", "judge", "revert"):
+        for key in ("plan", "judge-early", "judge", "revert"):
             job = self.workflow["jobs"][key]
             steps = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")]
             self.assertEqual(len(steps), 2, f"{key}: one checkout and one retry")
@@ -1174,6 +1174,92 @@ class DispatchProbeRetryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError), unittest.mock.patch("sys.stderr"):
             pmb.dispatch_probe("o/r", "feat-cmux-next", self.probe, api=api, sleep=lambda s: None)
         self.assertEqual(calls.count("POST"), 3)
+
+
+class EarlyJudgeTest(unittest.TestCase):
+    """cmux#71098: a red's range was named a median 7.1 h after its culprit landed, 2.1 h of it the batch waiting on
+    pr-pipeline-linux before its judge started. judge-early judges the fast suites as they end and starts their bisects."""
+
+    def setUp(self) -> None:
+        self.workflow = yaml.safe_load(WORKFLOW.read_text())
+        self.jobs = self.workflow["jobs"]
+        self.early = self.workflow["env"]["POST_MERGE_EARLY_SUITES"].split(",")
+
+    def test_the_filter_keeps_only_and_drops_skip(self) -> None:
+        verdicts = {"web / lint": ("web", "failure"), "pr-pipeline-linux / linux": ("pr-pipeline-linux", "failure"),
+                    "tooling-tests / t": ("tooling-tests", "success")}
+        self.assertEqual(pmb.judged_suites(verdicts), verdicts)
+        self.assertEqual(set(pmb.judged_suites(verdicts, only="web, tooling-tests")), {"web / lint", "tooling-tests / t"})
+        self.assertEqual(set(pmb.judged_suites(verdicts, skip="web,tooling-tests")), {"pr-pipeline-linux / linux"})
+
+    def judge(self, **filters) -> dict:
+        args = Namespace(mode="batch", manifest=str(pmb.MANIFEST), repo="o/r", branch="feat-cmux-next", run_id="70",
+                         sha="f" * 40, reds_dir="", dry_run=True, summary=None, github_output=None, **filters)
+        jobs = [{"name": "web / lint", "status": "completed", "conclusion": "failure"},
+                {"name": "pr-pipeline-linux / linux", "status": "completed", "conclusion": "failure"}]
+        seen: dict = {}
+
+        def new_reds(sha, verdicts, *a, **k):
+            seen["new"] = dict(verdicts)
+            return [], []
+
+        def stuck_reds(sha, verdicts, *a, **k):
+            seen["stuck"] = dict(verdicts)
+            return []
+
+        with mock.patch.object(pmb, "run_jobs", return_value=jobs), mock.patch.object(pmb, "list_runs", return_value=[]), \
+                mock.patch.object(pmb, "failing_steps", return_value={}), mock.patch.object(pmb, "new_reds", new_reds), \
+                mock.patch.object(pmb, "with_deeper_runs", return_value=[]), mock.patch.object(pmb, "stuck_reds", stuck_reds), \
+                mock.patch("sys.stderr"):
+            self.assertEqual(pmb.cmd_judge(args), 0)
+        self.assertEqual(seen["new"], seen["stuck"])
+        return seen["new"]
+
+    def test_the_early_and_final_judges_split_the_reds_between_them(self) -> None:
+        early = ",".join(self.early)
+        self.assertEqual(set(self.judge(suites=early, skip_suites="")), {"web / lint"})
+        self.assertEqual(set(self.judge(suites="", skip_suites=early)), {"pr-pipeline-linux / linux"})
+        # judge-early failed or was skipped: the final judge reads every suite, as before.
+        self.assertEqual(set(self.judge(suites="", skip_suites="")), {"web / lint", "pr-pipeline-linux / linux"})
+
+    def test_the_cli_takes_both_lists(self) -> None:
+        with mock.patch.object(pmb, "cmd_judge", return_value=0) as judge:
+            pmb.main(["judge", "--run-id", "1", "--suites", "web", "--skip-suites", "drill"])
+        self.assertEqual((judge.call_args.args[0].suites, judge.call_args.args[0].skip_suites), ("web", "drill"))
+
+    def test_judge_early_needs_exactly_its_suites_and_judges_only_those(self) -> None:
+        suites = pmb.load_manifest()
+        self.assertLessEqual(set(self.early), set(suites))
+        self.assertNotIn("pr-pipeline-linux", self.early)
+        job = self.jobs["judge-early"]
+        self.assertEqual(set(job["needs"]), {"plan", *self.early})
+        run = next(st for st in job["steps"] if st.get("id") == "judge")["run"]
+        self.assertIn('--suites "$POST_MERGE_EARLY_SUITES"', run)
+        self.assertIn("inputs.mode != 'probe'", job["if"])
+        # Off unless the variable is '1': the bare `vars.POST_MERGE_EARLY_JUDGE != '0'` it shipped with (#71327)
+        # read the unset variable as 0, so it never ran; this keeps that, opt-in, without the bare-zero read
+        # (tests/test_ci_ios_fast_verdict.py test_no_new_switch_reads_unset_as_zero).
+        self.assertIn("format('{0}', vars.POST_MERGE_EARLY_JUDGE) == '1'", job["if"])
+        self.assertIn("!cancelled()", job["if"])
+
+    def test_the_final_judge_skips_them_only_after_judge_early_succeeded(self) -> None:
+        job = self.jobs["judge"]
+        self.assertIn("judge-early", job["needs"])
+        step = next(st for st in job["steps"] if st.get("id") == "judge")
+        self.assertEqual(step["env"]["SKIP_SUITES"],
+                         "${{ inputs.mode != 'probe' && needs.judge-early.result == 'success' && env.POST_MERGE_EARLY_SUITES || '' }}")
+        self.assertIn('--skip-suites "$SKIP_SUITES"', step["run"])
+        # judge-early's own verdict never gates the final one: it still runs when judge-early failed.
+        self.assertNotIn("judge-early", job["if"])
+
+    def test_only_the_final_judge_ticks_defers_and_counts_as_judged(self) -> None:
+        early = self.jobs["judge-early"]
+        self.assertNotIn("name", early)
+        text = str(early["steps"])
+        self.assertNotIn("post_merge_batch.py tick", text)
+        self.assertNotIn("post-merge-judge-deferred", text)
+        self.assertNotIn("outputs", early)
+        self.assertNotIn("judge-early", str(self.jobs["revert"].get("needs")))
 
 
 class JudgeEarlierRunUnreadableTest(unittest.TestCase):

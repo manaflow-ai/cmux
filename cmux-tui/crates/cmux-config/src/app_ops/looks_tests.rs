@@ -91,3 +91,33 @@ fn managed_guard_answers_the_swift_write_cases() {
         json!({})
     );
 }
+
+/// #72495: `appearance.density.ultraCompact` saved nothing, and a custom density based on Ultra-compact
+/// came back as Ultra-compact itself. The built-in's id has a capital, which the custom-id rule refused,
+/// so `densities.writes` and `densities.duplicate` failed and the app fell back to no edits / the base.
+#[test]
+fn every_built_in_density_is_written_and_duplicated_by_its_id() {
+    for (id, name, level, spacing) in [
+        ("ultraCompact", "Ultra-compact", -0.2, 0.8),
+        ("compact", "Compact", 0.15, 0.9),
+        ("spacious", "Spacious", 1.2, 1.2),
+    ] {
+        let active = json!({"id": id, "name": name, "level": level, "spacing": spacing, "tokens": {"tabGap": 2.5}});
+        let reply = call("densities.writes", &json!({"active": active}))
+            .unwrap()
+            .unwrap_or_else(|error| panic!("{id}: {error:?}"));
+        assert_eq!(
+            reply["writes"],
+            json!([
+                {"path": ["appearance", "density"], "value": id},
+                {"path": ["appearance", "customDensity"], "value": null},
+            ]),
+            "{id}"
+        );
+        let copy = call("densities.duplicate", &json!({"base": active, "name": "My Tight", "existing": []}))
+            .unwrap()
+            .unwrap_or_else(|error| panic!("{id}: {error:?}"))["value"]
+            .clone();
+        assert_eq!((copy["id"].as_str(), copy["basedOn"].as_str()), (Some("my-tight"), Some(id)), "{id}");
+    }
+}
