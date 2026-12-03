@@ -1,0 +1,191 @@
+import XCTest
+
+/// The horizontal tabs' quick slide prototypes (developer switch `devswitch.tabs.quickSlide`): each
+/// one is driven, in one gesture, from the first tab of a pane to its last tab, and then to New
+/// Tab, with 3, 12 and 40 tabs, in light and dark. Screens at rest and after each jump; with the
+/// fleet step's `video`, the whole run (the gestures themselves: each one holds a second before it
+/// lifts, logged as `CMUX_QS_HOLD`, so the held frame can be cut from the recording).
+///
+/// Mock data: `CMUX_MOBILE_MOCK_STRIP=1` and `CMUX_MOBILE_MOCK_STRIP_TABS=N` put `ws-strip` first,
+/// its first pane holding `t-strip-g0` ... `t-strip-g<N-1>` (the last titled "Last tab").
+final class QuickSlideUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = true
+    }
+
+    // MARK: rail: an index rail on the trailing edge (Contacts)
+
+    @MainActor func testRailLight3() throws { try run("rail", "light", 3) }
+    @MainActor func testRailDark3() throws { try run("rail", "dark", 3) }
+    @MainActor func testRailLight12() throws { try run("rail", "light", 12) }
+    @MainActor func testRailDark12() throws { try run("rail", "dark", 12) }
+    @MainActor func testRailLight40() throws { try run("rail", "light", 40) }
+    @MainActor func testRailDark40() throws { try run("rail", "dark", 40) }
+
+    // MARK: scrub: hold the strip, slide along it
+
+    @MainActor func testScrubLight3() throws { try run("scrub", "light", 3) }
+    @MainActor func testScrubDark3() throws { try run("scrub", "dark", 3) }
+    @MainActor func testScrubLight12() throws { try run("scrub", "light", 12) }
+    @MainActor func testScrubDark12() throws { try run("scrub", "dark", 12) }
+    @MainActor func testScrubLight40() throws { try run("scrub", "light", 40) }
+    @MainActor func testScrubDark40() throws { try run("scrub", "dark", 40) }
+
+    // MARK: drop: pull the strip down into a drawer of tiles
+
+    @MainActor func testDropLight3() throws { try run("drop", "light", 3) }
+    @MainActor func testDropDark3() throws { try run("drop", "dark", 3) }
+    @MainActor func testDropLight12() throws { try run("drop", "light", 12) }
+    @MainActor func testDropDark12() throws { try run("drop", "dark", 12) }
+    @MainActor func testDropLight40() throws { try run("drop", "light", 40) }
+    @MainActor func testDropDark40() throws { try run("drop", "dark", 40) }
+
+    // MARK: fling: the strip without its one-chip cap
+
+    @MainActor func testFlingLight3() throws { try run("fling", "light", 3) }
+    @MainActor func testFlingDark3() throws { try run("fling", "dark", 3) }
+    @MainActor func testFlingLight12() throws { try run("fling", "light", 12) }
+    @MainActor func testFlingDark12() throws { try run("fling", "dark", 12) }
+    @MainActor func testFlingLight40() throws { try run("fling", "light", 40) }
+    @MainActor func testFlingDark40() throws { try run("fling", "dark", 40) }
+
+    /// The switch off: no quick slide, the strip as before.
+    @MainActor func testOffHasNoQuickSlide() throws {
+        let app = open(mode: "off", appearance: "dark", tabs: 12)
+        XCTAssertTrue(app.descendants(matching: .any)["tabs.strip"].waitForExistence(timeout: 15))
+        pause(1.0)
+        XCTAssertFalse(app.descendants(matching: .any)["tabs.quickSlide"].exists, "no quick slide with the switch off")
+        shot(app, "off-dark-12-rest")
+    }
+
+    // MARK: One run
+
+    @MainActor
+    private func run(_ mode: String, _ a: String, _ n: Int) throws {
+        let name = "\(mode)-\(a)-\(n)"
+        let app = open(mode: mode, appearance: a, tabs: n)
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
+        let quick = app.descendants(matching: .any)["tabs.quickSlide"]
+        XCTAssertTrue(quick.waitForExistence(timeout: 5), "the quick slide's VoiceOver element")
+        XCTAssertEqual(quick.label, "Quick tab slider")
+        pause(1.0)
+        XCTAssertEqual(activeID(app), "t-strip-g0", "starts on the first tab")
+        shot(app, "\(name)-01-rest")
+
+        let last = "t-strip-g\(n - 1)"
+        let entries = n + 1  // the tabs, then New Tab
+        // To the last tab, in one gesture.
+        try slide(app, mode: mode, to: n - 1, of: entries, from: 0, name: "\(name)-last")
+        pause(1.2)
+        print("CMUX_QS_TRACE \(name) last \(strip.value as? String ?? "-")")
+        shot(app, "\(name)-03-landed-last")
+        XCTAssertEqual(activeID(app), last, "\(mode): one gesture reaches the last tab of \(n)")
+        XCTAssertTrue((strip.value as? String ?? "").contains("-> \(n - 1) of \(entries)"), "\(mode) last: \(strip.value ?? "-")")
+
+        // Then to New Tab, in one gesture.
+        try slide(app, mode: mode, to: n, of: entries, from: n - 1, name: "\(name)-new")
+        pause(1.5)
+        let value = strip.value as? String ?? "-"
+        print("CMUX_QS_TRACE \(name) new \(value)")
+        shot(app, "\(name)-04-new-tab")
+        XCTAssertTrue(value.contains("-> \(n) of \(entries)"), "\(mode): one gesture reaches New Tab: \(value)")
+    }
+
+    /// One quick-slide gesture from entry `from` to entry `index` of `count`, holding a second at
+    /// the end before it lifts (the video's held frame).
+    @MainActor
+    private func slide(_ app: XCUIApplication, mode: String, to index: Int, of count: Int, from: Int, name: String) throws {
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let strip = app.descendants(matching: .any)["tabs.strip"].frame
+        let at = { (x: CGFloat, y: CGFloat) in origin.withOffset(CGVector(dx: x, dy: y)) }
+        switch mode {
+        case "rail":
+            let rail = app.descendants(matching: .any)["tabs.quickSlide"].frame
+            let center = { (i: Int) in rail.minY + 8 + (CGFloat(i) + 0.5) * (rail.height - 16) / CGFloat(count) }
+            hold(name, press: 0.1)
+            at(rail.midX, center(from)).press(forDuration: 0.1, thenDragTo: at(rail.midX, center(index)),
+                                               withVelocity: 500, thenHoldForDuration: 1.0)
+        case "scrub":
+            let center = { (i: Int) in strip.minX + 10 + (CGFloat(i) + 0.5) * (strip.width - 20) / CGFloat(count) }
+            hold(name, press: 0.7)
+            at(app.frame.midX, strip.midY).press(forDuration: 0.7, thenDragTo: at(center(index), strip.midY),
+                                                  withVelocity: 400, thenHoldForDuration: 1.0)
+        case "drop":
+            // A short pull lifted above the drawer leaves it open: its tiles' frames, and the open
+            // drawer's screen.
+            at(app.frame.midX, strip.midY).press(forDuration: 0.05, thenDragTo: at(app.frame.midX, strip.maxY + 6),
+                                                  withVelocity: 200, thenHoldForDuration: 0.2)
+            pause(0.8)
+            let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.quickSlide.tile.'")).allElementsBoundByIndex
+            XCTAssertEqual(tiles.count, count, "the drawer lists every tab and New Tab\n\(app.debugDescription)")
+            shot(app, "\(name)-02-drawer-open")
+            guard tiles.indices.contains(index) else { return XCTFail("no tile \(index)") }
+            let tile = tiles[index].frame
+            // Closed again by a tap on the dimmed page under it.
+            at(app.frame.midX, app.frame.maxY - 4).tap()
+            pause(0.6)
+            hold(name, press: 0.05)
+            at(app.frame.midX, strip.midY).press(forDuration: 0.05, thenDragTo: at(tile.midX, tile.midY),
+                                                  withVelocity: 600, thenHoldForDuration: 1.0)
+        case "fling":
+            if index == count - 1 {
+                // New Tab: a slow drag out onto its chip, lifted still.
+                hold(name, press: 0.05)
+                at(app.frame.midX, strip.midY).press(forDuration: 0.05, thenDragTo: at(app.frame.midX - strip.width * 0.42, strip.midY),
+                                                      withVelocity: 150, thenHoldForDuration: 0.6)
+            } else {
+                // A hard throw: to the end.
+                hold(name, press: 0.02)
+                at(app.frame.midX + 60, strip.midY).press(forDuration: 0.02, thenDragTo: at(app.frame.midX - 120, strip.midY),
+                                                           withVelocity: 4000, thenHoldForDuration: 0)
+            }
+        default:
+            XCTFail("unknown mode \(mode)")
+        }
+    }
+
+    // MARK: Helpers
+
+    @MainActor
+    private func open(mode: String, appearance: String, tabs: Int) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP_TABS"] = "\(tabs)"
+        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.settings.appearance", appearance,
+                                "-cmuxMobile.settings.horizontalTabs", "<true/>",
+                                "-devswitch.tabs.quickSlide", mode]
+        app.launch()
+        app.passFirstRunSetup()
+        let row = app.buttons["workspace.row.ws-strip"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
+        row.tap()
+        _ = app.descendants(matching: .any)["workspace.ws-strip"].waitForExistence(timeout: 15)
+        return app
+    }
+
+    private func activeID(_ app: XCUIApplication) -> String? {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
+            .first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
+    }
+
+    /// Logs when a gesture starts and when its end hold begins, to cut the held frame from the video.
+    private func hold(_ name: String, press: TimeInterval) {
+        print("CMUX_QS_HOLD \(name) start=\(String(format: "%.3f", Date().timeIntervalSince1970)) press=\(press)")
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    @MainActor
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        print("CMUX_QS_SHOT \(name) t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = "qs-\(name)"
+        a.lifetime = .keepAlways
+        add(a)
+    }
+}
