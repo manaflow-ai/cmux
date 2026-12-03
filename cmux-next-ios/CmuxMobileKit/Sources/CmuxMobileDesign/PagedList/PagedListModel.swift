@@ -558,6 +558,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         backtrack = 0
         prepared.removeAll()
         preparing.removeAll()
+        unsizable.removeAll()
         sizingRun = nil
         prepareRun &+= 1
         moveWaiting = false
