@@ -8,7 +8,7 @@ import UIKit
 /// Mac changes rows' values many times a second (the Workspaces list: titles, statuses, a working
 /// agent's report). Each such update draws the changed rows on screen in place: no snapshot, no
 /// diff, no layout pass and no reader anchor per update; a row whose height changes sizes on its own
-/// and the reader stays put. The list rig's scroll from code holds reorders as a finger does.
+/// and the reader stays put. A scroll from code holds reorders as a finger does.
 @MainActor
 @Suite(.serialized) struct PagedListLiveValuesTests {
     struct Row: Identifiable, Equatable {
@@ -184,12 +184,10 @@ import UIKit
         #expect(tall > short + 8, "row 70 came into view at \(tall) pt, its old value's height (\(short) pt)")
     }
 
-    /// The list rig scrolls from code (no finger flag): while it moves the list, a reorder waits as it
-    /// does under a finger, the rows' values still update, and it lands once the list rests.
+    /// A scroll from code (a screen's, VoiceOver's, an auto-scroller's, the list rig's: no finger flag)
+    /// is the reader's: while it moves the list, a reorder waits as it does under a finger, the rows'
+    /// values still update, and it lands once the list rests.
     @Test func aReorderWaitsWhileTheListScrollsFromCode() throws {
-        let probe = ListApplyProbe.shared
-        probe.codeDrivenScroll = true
-        defer { probe.codeDrivenScroll = false }
         let host = Host()
         host.show()
         host.settle()
