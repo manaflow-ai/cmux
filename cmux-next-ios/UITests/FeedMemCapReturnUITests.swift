@@ -21,7 +21,7 @@ final class FeedMemCapReturnUITests: XCTestCase {
         // Answers and finished cards only: open asks and failures stay in memory whatever the window,
         // and with the default seed's (3 in 8 asks) the head never had to spill.
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS_PLAIN"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore"]
         app.launch()
 
         // The probe's file is found through the simulator's data directory: without it nothing is read.
