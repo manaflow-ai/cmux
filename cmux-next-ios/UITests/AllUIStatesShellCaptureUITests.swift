@@ -104,7 +104,7 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
         var scenes: [Scene] = [
             Scene(group: g, id: "tab-home", args: ["-cmux-mobile-tab", "home"]),
             Scene(group: g, id: "tab-workspaces", args: ["-cmux-mobile-tab", "workspaces"]),
-            Scene(group: g, id: "tab-feed", args: ["-cmux-mobile-tab", "feed"]),
+            Scene(group: g, id: "tab-feed", args: ["-cmux-mobile-tab", "feed"] + feedSwitchOn),
             Scene(group: g, id: "tab-settings", args: ["-cmux-mobile-tab", "settings"]),
             Scene(group: g, id: "sidebar-open", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-sidebar-open"]),
             Scene(group: g, id: "sidebar-transparent-teams", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-sidebar-open", "-cmux-mobile-team-transparent"]),

@@ -14,7 +14,7 @@ final class ApprovalWithoutFaceIDUITests: XCTestCase {
     func testFeedAllowCarriesNoFaceID() {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"] + feedSwitchOn
         app.launch()
         app.passFirstRunSetup()
 
