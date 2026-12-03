@@ -7,7 +7,8 @@ import { isDefaultChoice } from "./defaultChoice";
 const KNOWN: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
-  gemini: "Gemini CLI",
+  gemini: "Antigravity",
+  antigravity: "Antigravity",
   muse: "Muse Code",
   opencode: "OpenCode",
   cursor: "Cursor",
@@ -18,6 +19,7 @@ const KNOWN: Record<string, string> = {
   copilot: "GitHub Copilot",
   aider: "Aider",
   deepseek: "DeepSeek",
+  openclaw: "OpenClaw",
   // acpmux's built-in Chief harness (`cmux chief acp`): the person's chat with their Chief.
   chief: "Chief",
 };

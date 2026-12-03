@@ -5,6 +5,7 @@
 //! that drops stops the shares it served: the hub does not replay a revocation pushed while no
 //! socket listened. A daemon that stops leaves them running for the next daemon to adopt.
 
+use super::hub_read::{self, BACKGROUND, WAITED_ON};
 use super::records::{self, Record};
 use super::route::{self, Consent, Route};
 use super::state::Shared;
@@ -20,6 +21,10 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 const PING_EVERY: Duration = Duration::from_secs(30);
+/// How long a ping may go unanswered (the hub's auto-response answers it at once) before the
+/// socket counts as dead and is reconnected. Well under the hub's 75 s silence bound, so a host
+/// ticket pushed meanwhile reaches the new socket rather than one that no longer delivers.
+const PONG_WAIT: Duration = Duration::from_secs(10);
 /// The first and the longest wait before signing in again after the hub refused.
 const SIGN_IN_FIRST: Duration = Duration::from_secs(30);
 const SIGN_IN_MOST: Duration = Duration::from_secs(30 * 60);
@@ -219,23 +224,42 @@ fn hold_socket(shared: &Arc<Shared>, stop: &CancellationToken) -> Res<()> {
         link.detail = None;
     });
     tracing::info!("{LOG}: online as \"{}\" ({})", printable(&hub.device.name), hub.device.id);
-    refresh_devices(shared);
+    // An app that asked for the identity before the daemon signed in (or before a new device)
+    // runs another one; this tells it to take the daemon's.
+    shared.announce_online();
+    refresh_devices_later(shared);
     // Within the hub's offline grace: the shares a daemon left running that ended meanwhile.
     check_adopted(shared);
     let mut sent_status = helper::status(&shared.home);
     let mut last_ping = Instant::now();
+    // The last ping and whether anything arrived after it: a socket that dropped without a FIN
+    // (a NAT or Wi-Fi change) still takes writes, so only a missing pong says it is gone.
+    let mut ping_at: Option<Instant> = None;
+    let mut heard_after_ping = true;
     loop {
         if stop.is_cancelled() {
             ws.close();
             return Ok(());
         }
+        let since_ping = ping_at.map(|at| at.elapsed());
+        if pong_overdue(since_ping, heard_after_ping) {
+            ws.close();
+            let secs = since_ping.unwrap_or_default().as_secs();
+            return Err(format!("no pong from the hub for {secs} s").into());
+        }
         if last_ping.elapsed() >= PING_EVERY {
             // Exactly these bytes: the hub's auto-response matches them.
             ws.send_text(r#"{"type":"ping"}"#)?;
             last_ping = Instant::now();
+            ping_at = Some(last_ping);
+            heard_after_ping = false;
             sent_status = send_screen_share(shared, sent_status.as_ref()).or(sent_status);
         }
-        match ws.recv(Duration::from_secs(1))? {
+        let message = ws.recv(Duration::from_secs(1))?;
+        if message.is_some() {
+            heard_after_ping = true;
+        }
+        match message {
             None => {}
             Some(Message::Closed(code, reason)) => {
                 let removed = |message: &str| HubError {
@@ -254,11 +278,50 @@ fn hold_socket(shared: &Arc<Shared>, stop: &CancellationToken) -> Res<()> {
     }
 }
 
-/// `GET /v1/devices`: the platform of each device, to route tickets.
-fn refresh_devices(shared: &Shared) {
-    match shared.hub().call("GET", "/v1/devices", None) {
-        Ok(devices) => shared.set_devices(&devices),
+/// Whether the hub missed its pong: a ping went out `since_ping` ago and nothing arrived after it
+/// within [`PONG_WAIT`].
+pub(crate) fn pong_overdue(since_ping: Option<Duration>, heard_after_ping: bool) -> bool {
+    !heard_after_ping && since_ping.is_some_and(|since| since > PONG_WAIT)
+}
+
+/// `GET /v1/devices`: the platform of each device, to route tickets, read again after a
+/// timeout or a cut-off answer (`hub_read`) with `waits` between the tries. A list that could not
+/// be read leaves the one before it; a read that ends after a newer one does not replace it.
+fn refresh_devices(shared: &Shared, waits: &[std::time::Duration]) {
+    let n = shared.with_device_reads(hub_read::DeviceReads::start);
+    let hub = shared.hub();
+    match hub_read::retry("device list", waits, || hub.call("GET", "/v1/devices", None)) {
+        Ok(devices) => {
+            if shared.with_device_reads(|reads| reads.apply(n)) {
+                shared.set_devices(&devices);
+            }
+        }
         Err(e) => tracing::info!("{LOG}: device list not read: {e}"),
+    }
+}
+
+/// [`refresh_devices`] off the socket thread, so a slow read (the client's bound is 30 s) never
+/// holds the pings and the host tickets behind it. Asks while a read runs make one more read
+/// after it: a burst of `devices.changed` (each Mac of the account that reconnects sends one)
+/// is two reads, not one each.
+fn refresh_devices_later(shared: &Arc<Shared>) {
+    if !shared.with_device_reads(hub_read::DeviceReads::ask) {
+        return;
+    }
+    let reader = shared.clone();
+    let spawned = std::thread::Builder::new().name("share-host-devices".into()).spawn(move || {
+        loop {
+            refresh_devices(&reader, BACKGROUND);
+            if !reader.with_device_reads(hub_read::DeviceReads::finished) {
+                return;
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        // No thread: read here, as before, and leave the reads' state free for the next ask.
+        tracing::info!("{LOG}: device reader not started ({e}); reading here");
+        refresh_devices(shared, WAITED_ON);
+        while shared.with_device_reads(hub_read::DeviceReads::finished) {}
     }
 }
 
@@ -294,12 +357,52 @@ pub(crate) fn handle_push(shared: &Arc<Shared>, text: &str, consent: impl FnOnce
             shared.relay(text);
         }
         "devices.changed" => {
-            refresh_devices(shared);
+            refresh_devices_later(shared);
             shared.relay(text);
         }
         // Not relayed to the app: the approval is this daemon's to admit.
         super::approval::PUSH => receive_approval(shared, push.clone()),
+        super::approval::CONTROL_PUSH => receive_control_approval(shared, push.clone()),
         _ => shared.relay(text),
+    }
+}
+
+/// A control approval the hub carried here (`approval.rs`): the owner's tap on their own
+/// device grants this Mac's "control for my other signed-in machines", so nobody has to be at
+/// the Mac to answer its one ask. Off unless the person turned on
+/// `devices.allowControlFromMyDevices` on this Mac; off, every one is refused. Admitted or refused, audited either way, off the socket
+/// thread. The grant is written by the same consent writer the Mac's own Allow click uses, for
+/// the account the approval was admitted for, and only while this Mac is joined as that account.
+fn receive_control_approval(shared: &Arc<Shared>, push: Value) {
+    use super::approval;
+    let shared = shared.clone();
+    let spawned = std::thread::Builder::new().name("share-host-control".into()).spawn(move || {
+        let hub = shared.hub();
+        let dir = super::dir(&shared.home);
+        let decision = shared.with_seen_approvals(|seen| {
+            approval::receive_control(
+                &*hub,
+                &push,
+                approval::now_secs(),
+                seen,
+                approval::control_allowed(),
+                |entry| approval::append_audit(&dir, entry),
+                crate::cli::cloud_join::grant_signed_in_machines_for,
+            )
+        });
+        match decision {
+            Ok(()) => {
+                tracing::info!("{LOG}: the owner's device allowed control from their machines")
+            }
+            Err(refused) => tracing::info!(
+                "{LOG}: control approval refused: {} {}",
+                refused.code,
+                refused.message
+            ),
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::warn!("{LOG}: the control approval was not read: {e}");
     }
 }
 
@@ -363,7 +466,8 @@ fn decide(shared: &Shared, push: &Value, consent: impl FnOnce() -> Consent) -> D
     };
     let mut platform = shared.platform_of(&ticket.peer_id);
     if platform.is_none() {
-        refresh_devices(shared);
+        // A ticket waits on this one: read now, with one more try after a timeout.
+        refresh_devices(shared, WAITED_ON);
         platform = shared.platform_of(&ticket.peer_id);
     }
     // The person's own device, as the hub authenticated it, needs no consent on this Mac (the
@@ -378,7 +482,7 @@ fn decide(shared: &Shared, push: &Value, consent: impl FnOnce() -> Consent) -> D
         ),
         Route::End(reason) => Decided::End(
             reason,
-            format!("no app is attached to serve {}", printable(&ticket.peer_name)),
+            format!("{} is not served: {reason}", printable(&ticket.peer_name)),
         ),
     }
 }
@@ -461,7 +565,9 @@ fn check_adopted(shared: &Arc<Shared>) {
     let _ = std::thread::Builder::new().name("share-host-adopt".into()).spawn(move || {
         for record in live {
             let path = format!("/v1/sessions/{}/ice", record.session_id);
-            match hub.call("POST", &path, Some(&json!({}))) {
+            match hub_read::retry("adoption check", BACKGROUND, || {
+                hub.call("POST", &path, Some(&json!({})))
+            }) {
                 Ok(_) => tracing::info!("{LOG}: session {} adopted", record.session_id),
                 Err(e) if not_active(&*e) => {
                     tracing::info!("{LOG}: session {} ended meanwhile; stopped", record.session_id);
@@ -482,7 +588,7 @@ pub(crate) fn not_active(e: &(dyn std::error::Error + Send + Sync + 'static)) ->
 fn end_later(hub: Arc<Hub>, id: &str, reason: &'static str) {
     let id = id.to_owned();
     let _ = std::thread::Builder::new().name("share-host-end".into()).spawn(move || {
-        if let Err(e) = hub.end(&id, reason) {
+        if let Err(e) = hub_read::retry("end", BACKGROUND, || hub.end(&id, reason)) {
             tracing::info!("{LOG}: end not sent: {e}");
         }
     });

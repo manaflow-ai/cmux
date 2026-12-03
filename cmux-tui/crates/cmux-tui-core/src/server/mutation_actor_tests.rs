@@ -3,6 +3,8 @@
 //! can never set or change it.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayExt;
+use crate::server::remote_relay::revocation::MuxRevocationExt;
 
 fn create(key: &str) -> Value {
     v2(
@@ -48,16 +50,17 @@ fn a_caller_cannot_forge_the_actor() {
     envelope["actor"] = forged.clone();
     let reply = send(&mux, &plain, &envelope);
     assert_eq!(reply["error"]["code"], "validation.invalid", "{reply}");
-    // An `actor` param.
-    let mut params = create("forged-param");
-    params["params"]["actor"] = forged;
-    let reply = send(&mux, &plain, &params);
-    assert_eq!(reply["error"]["code"], "validation.invalid", "{reply}");
     // An origin claim cannot raise a plain connection to the user's app.
     let mut claimed = create("forged-claim");
     claimed["origin"] = json!({"claim": "user"});
     assert_forbidden(&send(&mux, &plain, &claimed));
     assert_eq!(mutation_count(&mux), before, "a forged request committed");
+    // An `actor` param is no param of the operation: it is dropped unread, so
+    // the mutation runs as the connection's own actor.
+    let mut params = create("forged-param");
+    params["params"]["actor"] = forged;
+    assert_eq!(send(&mux, &plain, &params)["ok"], true);
+    assert_eq!(stored_actor(&mux, "forged-param").as_deref(), Some("user:user_local"));
     // The same connection without the forgery is the local user.
     assert_eq!(send(&mux, &plain, &create("honest"))["ok"], true);
     assert_eq!(stored_actor(&mux, "honest").as_deref(), Some("user:user_local"));
@@ -79,7 +82,7 @@ fn a_replay_keeps_the_first_actor() {
 fn connect_websocket(mux: &Arc<Mux>) -> Conn {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients.register(ClientTransport::WebSocket, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::WebSocket, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     Conn { client, writer, outbound, scheduler }
@@ -100,7 +103,7 @@ fn a_websocket_connection_is_a_peer_never_the_local_user() {
 fn a_connection_with_no_record_is_never_the_local_user() {
     let mux = mux("actor-unregistered");
     let gone = connect(&mux);
-    assert!(mux.control_clients.remove(gone.client).is_some());
+    assert!(mux.control_clients().remove(gone.client).is_some());
     let actor = origin_gate::connection_actor(&mux, gone.client);
     assert_eq!(actor.wire(), "peer:unregistered");
 }
@@ -143,7 +146,7 @@ fn a_link_peer_is_its_install_and_a_bare_remote_connection_is_remote() {
     assert_eq!(origin_gate::connection_actor(&mux, linked.client).wire(), "peer:link:inst_7");
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound, control: None });
-    let bare = mux.control_clients.register(ClientTransport::Remote, writer);
+    let bare = mux.control_clients().register(ClientTransport::Remote, writer);
     assert_eq!(origin_gate::connection_actor(&mux, bare).wire(), "peer:remote");
 }
 

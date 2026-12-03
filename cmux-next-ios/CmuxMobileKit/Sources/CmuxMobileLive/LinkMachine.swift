@@ -52,12 +52,18 @@ public struct LinkMachine: Sendable {
         case blockUDP(Bool)
         case dialSucceeded(generation: Int, path: LinkPathKind)
         case dialFailed(generation: Int, reason: String)
+        /// The dial of `generation` found no way to the Mac on this network
+        /// (PROTOCOL.md "When no path works"); its `dialFailed` follows.
+        case networkBlocked(generation: Int, NetworkBlock)
         /// The link reported a new path or RTT.
         case linkUpdated(generation: Int, path: LinkPathKind, rttMillis: UInt32?)
         /// The WebRTC media session beside a WireGuard link changed.
         case mediaUpdated(generation: Int, VideoMediaState)
         case linkDropped(generation: Int, reason: String)
         case retryDue(generation: Int)
+        /// The dial of `generation` passed its foreground stall bound
+        /// (``Effect/dialDeadline(generation:after:)``) with no answer.
+        case dialStalled(generation: Int)
         /// The app came to the foreground (or the network came back).
         case foreground
         /// A surface of this Mac opened on screen (a terminal tab, a browser
@@ -118,6 +124,9 @@ public struct LinkMachine: Sendable {
         /// Close the current link (if any) and drop its channels.
         case close
         case scheduleRetry(generation: Int, after: Duration)
+        /// Send ``Event/dialStalled(generation:)`` after `after` unless the dial
+        /// of `generation` resolved (or a newer one replaced it) first.
+        case dialDeadline(generation: Int, after: Duration)
         /// Ping the live link; a failure comes back as `probeFailed`.
         case probe(generation: Int)
         /// Ping the live link with a short timeout (presence changed under it).
@@ -161,8 +170,49 @@ public struct LinkMachine: Sendable {
     public private(set) var awakeHolds = 0
     /// The current link's WebRTC media session (browser video), `off` between links.
     public private(set) var media: VideoMediaState = .off
+    /// The last dial found no way to the Mac on this network (`network_blocked`):
+    /// what the status line says (once the quiet bound passed) while the quiet
+    /// retries go on, until a dial succeeds or the target or transport changes.
+    public private(set) var networkBlock: NetworkBlock?
+    /// The dial whose `networkBlocked` set ``networkBlock``: a later dial that
+    /// fails for another reason (no `networkBlocked` before its `dialFailed`,
+    /// say the Mac went to sleep) clears it, so the line never blames the
+    /// network for a failure it did not cause.
+    private var networkBlockGeneration: Int?
     /// Retry delays in seconds after the silent retries; the last one repeats.
-    public var backoff: [Int] = [1, 2, 4, 8, 15, 30]
+    /// About the first 75 s of an outage retries every 5 s or sooner (an elevator,
+    /// a tunnel, Wi-Fi coming back with no path change iOS reports), then relaxes
+    /// to the old 10, 15, 30. Leo, 11-25: "I feel like iOS doesn't retry
+    /// connections aggressively enough." (`network_flaps` in the reliability matrix.)
+    public var backoff: [Int] = [1, 2, 2, 3, 3] + Array(repeating: 5, count: 13) + [10, 15, 30]
+    /// With the app in the foreground, no retry waits longer than this (nil: the
+    /// backoff's own tail, 10, 15, 30 s). Leo, 11-30: "it doesnt stay healthy fast
+    /// enough". Off by default until a real-phone run (`fastForegroundRetry`).
+    public var foregroundRetryCap: Int?
+    /// Each retry waits its backoff step times a factor in `1 +- retryJitter`
+    /// (0: exact), so links that dropped together (several Macs, many phones on one
+    /// network) do not redial in step. Seeded, so tests replay.
+    public var retryJitter: Double = 0
+    /// The jitter's generator state (SplitMix64).
+    public var jitterSeed: UInt64 = 0x9E37_79B9_7F4A_7C15
+    /// The `UserDefaults` key that turns on the foreground cap and jitter.
+    public static let fastForegroundRetryKey = "cmuxMobile.settings.fastForegroundRetry"
+    /// The foreground cap and jitter `fastForegroundRetryKey` turns on.
+    public static let fastForegroundCap = 5
+    public static let fastJitter = 0.2
+    /// In the foreground, a dial with no answer after this is abandoned and
+    /// redialed (nil: it waits out its own 25 s timeout). A dial sent while the
+    /// network was down can hang to that timeout after the network is back
+    /// (`network_flaps`: 30% of them); a fresh one on the live network takes
+    /// about 0.4 s. Each stall doubles the bound for the next dial (4, 8, 16 s), and after
+    /// ``maxDialStalls`` the dial keeps its full timeout, so a slow path that
+    /// really needs longer still connects.
+    public var foregroundDialStall: Duration?
+    /// The stall bound `fastForegroundRetryKey` turns on.
+    public static let fastDialStall: Duration = .seconds(4)
+    public static let maxDialStalls = 3
+    /// Dials abandoned in a row by their stall bound.
+    public private(set) var dialStalls = 0
     /// A background shorter than this keeps the link: a quick probe, no redial.
     public static let shortSuspend: Duration = .seconds(30)
     /// Failed dials retried at once, before any failure shows.
@@ -267,6 +317,7 @@ public struct LinkMachine: Sendable {
             return effects
         case .target(let next):
             let sameMac = next?.macID == target?.macID
+            if !sameMac { networkBlock = nil }
             target = next
             guard let next else { return reset(to: .idle) }
             if !next.isOnline {
@@ -285,6 +336,7 @@ public struct LinkMachine: Sendable {
         case .transport(let next):
             guard next != transport else { return [] }
             transport = next
+            networkBlock = nil
             guard let target, target.isOnline else { return [] }
             return dial(attempt: 1, closing: true)
         case .relayOnly(let next):
@@ -300,6 +352,7 @@ public struct LinkMachine: Sendable {
             return dial(attempt: 1, closing: true)
         case .dialSucceeded(let gen, let path):
             guard gen == generation, case .connecting = phase else { return [] }
+            networkBlock = nil
             phase = .connected(transport, path, rttMillis: nil)
             // The new link is up: the old one beside it has nothing left to do.
             return dropStandby()
@@ -309,6 +362,7 @@ public struct LinkMachine: Sendable {
             switch phase {
             case .connecting, .waiting:
                 generation += 1
+                networkBlock = nil
                 phase = .connected(transport, path, rttMillis: rtt)
                 return [.promoteStandby(generation: generation)]
             default:
@@ -317,8 +371,14 @@ public struct LinkMachine: Sendable {
         case .standbyLost(let gen):
             guard gen == standby else { return [] }
             return dropStandby()
+        case .networkBlocked(let gen, let block):
+            guard gen == generation, case .connecting = phase else { return [] }
+            networkBlock = block
+            networkBlockGeneration = gen
+            return []
         case .dialFailed(let gen, let reason):
             guard gen == generation, case .connecting(_, let attempt) = phase else { return [] }
+            if networkBlockGeneration != gen { networkBlock = nil }
             // Presence said offline and a dial (``Event/open``) confirmed it:
             // offline now, no retry loop until presence brings the Mac back.
             if target?.isOnline == false {
@@ -370,6 +430,8 @@ public struct LinkMachine: Sendable {
             case .connecting(_, let attempt): return dial(attempt: attempt, closing: false)
             default: return []
             }
+        // A new path, or the cmux service reachable again (the presence socket's
+        // hello after an outage, which covers Wi-Fi back with no path event).
         case .networkChanged:
             switch phase {
             case .waiting(_, let attempt, _, _): return dial(attempt: attempt + 1, closing: false)
@@ -382,6 +444,11 @@ public struct LinkMachine: Sendable {
         case .retryDue(let gen):
             guard gen == generation, case .waiting(_, let attempt, _, _) = phase else { return [] }
             return dial(attempt: attempt + 1, closing: false)
+        case .dialStalled(let gen):
+            // The dial hung (its offer or handshake went out on a path that was
+            // dead then): a new one, same attempt, nothing shown.
+            guard gen == generation, !isBackgrounded, case .connecting(_, let attempt) = phase else { return [] }
+            return dial(attempt: attempt, closing: false, stalled: true)
         case .open:
             switch phase {
             case .macOffline: return dial(attempt: 1, closing: false)
@@ -421,13 +488,17 @@ public struct LinkMachine: Sendable {
         return [.closeStandby]
     }
 
-    private mutating func dial(attempt: Int, closing: Bool) -> [Effect] {
+    private mutating func dial(attempt: Int, closing: Bool, stalled: Bool = false) -> [Effect] {
         guard let target else { return [] }
         let wasActive = isActive
         generation += 1
         media = .off
         phase = .connecting(transport, attempt: attempt)
-        let effects: [Effect] = [.dial(generation: generation, macID: target.macID, transport: transport)]
+        dialStalls = stalled ? dialStalls + 1 : 0
+        var effects: [Effect] = [.dial(generation: generation, macID: target.macID, transport: transport)]
+        if let stall = foregroundDialStall, !isBackgrounded, dialStalls < Self.maxDialStalls {
+            effects.append(.dialDeadline(generation: generation, after: stall * (1 << dialStalls)))
+        }
         // `.close` closes the standby link too.
         if closing && wasActive { standby = nil }
         return closing && wasActive ? [.close] + effects : effects
@@ -436,9 +507,33 @@ public struct LinkMachine: Sendable {
     private mutating func wait(attempt: Int, reason: String) -> [Effect] {
         generation += 1
         media = .off
-        let seconds = backoff[min(max(attempt - 1 - Self.silentRetries, 0), backoff.count - 1)]
-        phase = .waiting(transport, attempt: attempt, reason: reason, retryIn: .seconds(seconds))
-        return [.scheduleRetry(generation: generation, after: .seconds(seconds))]
+        let after = retryDelay(attempt: attempt)
+        phase = .waiting(transport, attempt: attempt, reason: reason, retryIn: after)
+        return [.scheduleRetry(generation: generation, after: after)]
+    }
+
+    /// The backoff step for `attempt`, capped in the foreground and jittered.
+    private mutating func retryDelay(attempt: Int) -> Duration {
+        var seconds = backoff[min(max(attempt - 1 - Self.silentRetries, 0), backoff.count - 1)]
+        if !isBackgrounded, let cap = foregroundRetryCap { seconds = min(seconds, cap) }
+        guard retryJitter > 0 else { return .seconds(seconds) }
+        jitterSeed &+= 0x9E37_79B9_7F4A_7C15
+        var z = jitterSeed
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        z ^= z >> 31
+        let unit = Double(z >> 11) / Double(1 << 53) // [0, 1)
+        let factor = 1 + retryJitter * (2 * unit - 1)
+        return .milliseconds(Int64((Double(seconds) * 1000 * factor).rounded()))
+    }
+
+    /// Turns on the foreground cap, jitter and dial stall bound (`fastForegroundRetryKey`), seeding
+    /// the jitter per device so phones on one network spread out.
+    public mutating func useFastForegroundRetry(seed: UInt64) {
+        foregroundRetryCap = Self.fastForegroundCap
+        retryJitter = Self.fastJitter
+        jitterSeed = seed
+        foregroundDialStall = Self.fastDialStall
     }
 }
 
@@ -466,9 +561,17 @@ extension LinkMachine.Phase {
 
     /// One short line for the Mac's section header and Settings. Transport,
     /// path, latency, and daemon failures remain available to diagnostics;
-    /// the normal UI says what the person can do next.
-    public func statusLine(macName _: String, media _: VideoMediaState = .off) -> String? {
-        switch self {
+    /// the normal UI says what the person can do next. `block`: the network
+    /// blocks the link (``LinkMachine/networkBlock``): while it is down, the
+    /// line says so and what to do, and the quiet retries go on beneath it.
+    public func statusLine(macName _: String, media _: VideoMediaState = .off, block: NetworkBlock? = nil) -> String? {
+        if let block {
+            switch self {
+            case .connecting, .waiting: return block.statusLine
+            default: break
+            }
+        }
+        return switch self {
         case .idle: nil
         case .macOffline: "Offline"
         case .signedOut: "Signed out"
@@ -482,8 +585,14 @@ extension LinkMachine.Phase {
     }
 
     /// Technical detail for the explicit diagnostics disclosure only.
-    public func diagnosticLine(macName: String, media: VideoMediaState = .off) -> String? {
-        switch self {
+    public func diagnosticLine(macName: String, media: VideoMediaState = .off, block: NetworkBlock? = nil) -> String? {
+        if let block {
+            switch self {
+            case .connecting, .waiting: return block.sentence
+            default: break
+            }
+        }
+        return switch self {
         case .idle: nil
         case .macOffline: "\(macName) is offline"
         case .signedOut: "This device was signed out (the cmux service refused a fresh token)"
@@ -500,6 +609,15 @@ extension LinkMachine.Phase {
     public var isConnected: Bool {
         if case .connected = self { return true }
         return false
+    }
+
+    /// Connected on the same transport and path as `other`, with only the
+    /// measured round trip changed: a pong. Over LTE every pong's round trip
+    /// differs, so this is most phase changes on a link that is up.
+    public func differsOnlyInRoundTrip(from other: Self) -> Bool {
+        guard case .connected(let transport, let path, _) = self,
+              case .connected(let otherTransport, let otherPath, _) = other else { return false }
+        return transport == otherTransport && path == otherPath
     }
 }
 
@@ -521,6 +639,7 @@ extension LinkPathKind {
         case .direct: "direct"
         case .turn: "relay (TURN)"
         case .turnTLS: "relay (TURN over TLS)"
+        case .httpsRelay: "relay (cmux, HTTPS)"
         case .noPath: "no path"
         }
     }

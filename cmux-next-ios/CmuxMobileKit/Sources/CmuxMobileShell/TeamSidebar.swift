@@ -20,6 +20,7 @@ struct TeamSidebar: View {
     @State private var creatingTeam = false
     @State private var joiningTeam = false
     @State private var newTeamName = ""
+    @State private var inviteLink = ""
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -32,11 +33,12 @@ struct TeamSidebar: View {
                     ForEach(store.teams) { team in
                         row(team)
                     }
-                    if store.teams.isEmpty, store.awaitsAccountData {
-                        // Teams still loading: never "No teams".
+                    if store.teams.isEmpty, !shell.auth.hasKnownTeams, store.awaitsAccountData {
+                        // placeholder-ok: This account has never returned a team list.
                         CmuxSpinner(label: Text("Loading teams…"))
                             .padding(.horizontal, theme.metrics.sideMargin)
                             .padding(.vertical, 8)
+                            .placeholderBound("teams.loading", .milliseconds(2000))
                             .accessibilityIdentifier("sidebar.teams.loading")
                     } else if store.teams.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
@@ -67,7 +69,7 @@ struct TeamSidebar: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(CmuxMobileBackdrop().ignoresSafeArea())
+        .background(theme.colors.bg.color.ignoresSafeArea())
         .alert("Create team", isPresented: $creatingTeam) {
             TextField("Team name", text: $newTeamName)
                 // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
@@ -80,12 +82,11 @@ struct TeamSidebar: View {
             Text("Teams share Macs and workspaces.")
         }
         .alert("Join with invite link", isPresented: $joiningTeam) {
-            // The pasted link stays until the join works (ShellModel.inviteLinkDraft).
-            TextField("Invite link", text: Bindable(shell).inviteLinkDraft)
+            TextField("Invite link", text: $inviteLink)
                 .textInputAutocapitalization(.never)
                 .keyboardType(.URL)
-            Button("Cancel", role: .cancel) { shell.inviteLinkDraft = "" }
-            Button("Join") { shell.joinTeam(inviteLink: shell.inviteLinkDraft) }
+            Button("Cancel", role: .cancel) { inviteLink = "" }
+            Button("Join") { shell.joinTeam(inviteLink: inviteLink); inviteLink = "" }
                 .keyboardShortcut(.defaultAction)
         }
     }

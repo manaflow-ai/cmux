@@ -152,7 +152,9 @@ public struct DaemonLauncher: Sendable {
         let (session, stateDirectory) = appNames(build: build, applicationSupport: applicationSupport, log: true)
         let keyStore = FrontendInstallKeyStores.forApp(stateDirectory: stateDirectory)
         let configuration = Configuration(binary: binary, session: session, stateDirectory: stateDirectory,
-                                          rememberedSocket: socketMemory.socket(session: session),
+                                          rememberedSocket: socketMemory.socket(session: session).flatMap {
+                                              DaemonLaunchRules.rememberedSocketFits($0, home: processEnvironment["HOME"]) ? $0 : nil
+                                          },
                                           installKey: keyStore?.loadOrCreate(),
                                           binaryIsBundled: isBundledBinary(binary, bundle: bundle), webSocketPageOrigins: webSocketPageOrigins)
         var overrides = terminalEnvironment
@@ -239,7 +241,7 @@ public struct DaemonLauncher: Sendable {
     /// (``ChiefHome``) makes the owner this build's alone, so no other build or space shares it.
     public static func chiefEnvironment(_ base: [String: String]) -> [String: String] {
         let kept = ["HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "SHELL", "CMUX_TUI_CHIEF_TOOLS_SOCKET",
-                    "CMUX_TUI_CHIEF_BRAINS", buildSpaceKey]
+                    "CMUX_TUI_CHIEF_BRAINS", buildSpaceKey, egressModeKey]
         var environment = base.filter { kept.contains($0.key) }
         // The same absolute path the app's terminals and daemon get (``SettingsFileOverride``).
         let home = base["HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -258,6 +260,8 @@ public struct DaemonLauncher: Sendable {
 
     /// The variable that carries a build's cloud data space to its Rust children (cmux-tui `cmux-build-space`).
     public static let buildSpaceKey = "CMUX_BUILD_SPACE"
+    /// The build's egress mode (`LaunchIdentity.egressModeKey`), kept for every Rust child so it enforces as the app does.
+    public static let egressModeKey = "CMUX_EGRESS"
 
     /// The app launcher's `server ensure` environment: the login
     /// environment `cache` has now (`LoginEnvironmentCache.immediate()`:
@@ -427,8 +431,8 @@ public struct DaemonLauncher: Sendable {
                 stdin: configuration.installKey?.payload,
                 timeout: progress ? nil : max(ensureTimeout, Self.ensureRestoreCap),
                 progressIdle: progress ? ensureTimeout : nil,
-                progressed: note.map { note in { @Sendable in note.progressed() } },
-                stdoutLine: reports?.line,
+                // App health counts stdout restore lines, not stderr: a refused replace's JSON error is no start.
+                stdoutLine: reports.map { r in { @Sendable line in r.line(line); note?.progressed() } },
                 clock: clock
             )
             let ensured = try Self.parseEnsure(result)

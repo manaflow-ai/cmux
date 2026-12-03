@@ -53,6 +53,18 @@ struct LaunchShellTests {
         #expect(movedClick.windowNumber == real.windowNumber && movedClick.locationInWindow == CGPoint(x: 40, y: 30))
     }
 
+    /// A swap that does not order the real window front still moves key off stage 0 (app 4236d7e5:
+    /// the closed stage 0 stayed the key window), unless another window took key meanwhile.
+    @Test func aPlainSwapHandsStage0sKeyToTheRealWindow() {
+        let stage0 = LaunchShellWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), title: "stage 0")
+        let other = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
+                             backing: .buffered, defer: false)
+        defer { stage0.close(); other.close() }
+        #expect(LaunchShell.handsKey(from: stage0, keyWindow: stage0))
+        #expect(LaunchShell.handsKey(from: stage0, keyWindow: nil))
+        #expect(!LaunchShell.handsKey(from: stage0, keyWindow: other))
+    }
+
     @Test func eventKindsMatchTheRustInputKinds() {
         #expect(LaunchShellReplay.kind(.keyDown) == 1 && LaunchShellReplay.kind(.keyUp) == 2)
         #expect(LaunchShellReplay.kind(.flagsChanged) == 3)
@@ -61,9 +73,29 @@ struct LaunchShellTests {
         #expect(LaunchShellReplay.kind(.mouseMoved) == 8 && LaunchShellReplay.kind(.appKitDefined) == 0)
     }
 
+    /// A fresh home (no launch record, no layout cache) knows no theme: stage 0 makes no window rather
+    /// than paint a guessed colour that flashes to the real theme (startup video at e77af242).
+    @Test func noSavedLookMakesNoWindow() throws {
+        let support = FileManager.default.temporaryDirectory.appending(path: "launch-shell-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: support) }
+        let marks = LaunchShellMarks()
+        let shell = LaunchShell.prepare(support: support, build: "test+0", mark: { marks.append($0) })
+        shell.show(title: "stage 0")
+        #expect(shell.window == nil)
+        #expect(marks.all.contains("launch_shell.none_unknown_look"))
+    }
+
     @Test func theBuildKeyKeepsOnlyKeyCharacters() {
         #expect(LaunchShellPaths.build(info: ["CFBundleVersion": "4294", "CMUXCommit": "abc123"]) == "4294+abc123")
         #expect(LaunchShellPaths.build(info: ["CFBundleVersion": "1/../2 x"]) == "1..2x")
         #expect(LaunchShellPaths.build(info: [:]) == "unknown")
     }
+}
+
+private nonisolated final class LaunchShellMarks: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+    func append(_ value: String) { lock.lock(); values.append(value); lock.unlock() }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return values }
 }

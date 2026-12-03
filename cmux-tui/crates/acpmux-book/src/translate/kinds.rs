@@ -93,6 +93,7 @@ const NOTICE_TEXT: &[&str] = &["text", "error", "reason", "detail"];
 pub(super) const TURN_END: &[Field] = &[
     f("status", "status", Ty::Str(64)),
     f("errorCode", "errorCode", Ty::Str(64)),
+    f("harness", "harness", Ty::Str(64)),
     f("cancelForced", "stopForced", Ty::True),
 ];
 
@@ -188,6 +189,7 @@ pub(super) const MUX: &[Kind] = &[
     not("mcp_connect_decision", UNREAD),
     not("mcp_connect_request", UNREAD),
     not("mcp_connect_result", UNREAD),
+    not("mcp_listed", UNREAD),
     card("memory_offer", "memoryOffer", &[("memory_resolved", "offerId")]),
     code("memory_resolved", PATCHES),
     code("message_superseded", "hides the superseded reply (State::supersede)"),
@@ -261,6 +263,10 @@ pub(super) const MUX: &[Kind] = &[
         &[("session_offer_decision", "offerId"), ("session_offer", "groupId")],
     ),
     code("session_offer_decision", PATCHES),
+    not(
+        "sidecar_notice",
+        "a sidecar rule fired (acpmux `hub/sidecars.rs`); the chat view does not draw it yet",
+    ),
     not("start_default_skipped", UNREAD),
     page("status"),
     not("stderr", UNREAD),
@@ -280,9 +286,8 @@ pub(super) const MUX: &[Kind] = &[
     not("subagents_working", UNREAD),
     page("subsession"),
     not("subsessions_waiting", UNREAD),
-    not("summarized", UNREAD),
     not("tags", UNREAD),
-    not("task_list", UNREAD),
+    not("task_list", "an old log's agent to-do list: cmux shows none (acpmux todo_tools.rs)"),
     not("team_message_consumed", UNREAD),
     not("team_message_read", UNREAD),
     not("titled", UNREAD),
@@ -331,7 +336,7 @@ pub(super) const UPDATES: &[Kind] = &[
     code("compaction", "a compaction notice, open while it runs"),
     page("config_option_update"),
     page("current_mode_update"),
-    code("plan", "the turn's plan row (State::plan)"),
+    not("plan", "an agent to-do list: cmux shows none (acpmux todo_tools.rs)"),
     not("prompt_suggestion", LIVE),
     page("session_info_update"),
     code("subagent_progress", "a sub row (State::sub)"),

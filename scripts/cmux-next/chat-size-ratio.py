@@ -36,6 +36,8 @@ chat_size.missing_readings counts them (target 0).
 
 Runs on a fleet Mac (never a person's Mac): every process of the bundle ends after each launch (bench_memory.end_bundle;
 bench_memory.launch refuses to start while any process of the bundle runs, so each one ended is this run's).
+Each launch has in-tree pages off (CMUX_IN_TREE_PAGES=0, in_tree_mode.py): key_paint_ms types into the chat's page
+window, which exists only with them off (on by default); a launch whose app reports another mode reads nothing.
   chat-size-ratio.py --app BUNDLE --json report.json [--sizes mb1,mb100,gb1,gb4] [--runs 3]
   chat-size-ratio.py --copy-from "/Applications/cmux NIGHTLY.app" --json report.json   # a copy of the NIGHTLY
   chat-size-ratio.py --rows-from report.json --json rows.json   # rows again from a kept report (no app)
@@ -63,6 +65,7 @@ import uuid
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from state_wait import wait_stable, wait_until  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 PREFIX = "chat_size."
 BASE = "mb1"
@@ -411,13 +414,19 @@ def one_launch(bm, app_path: str, home: str, session: str, opts) -> dict:
     scratch = None
     try:
         try:
-            pid, sock, scratch = bm.launch(app_path, {}, {"ACPMUX_HOME": home})
+            # key_paint_ms types into the chat's page window in Chromium (typing: debug.key target page), which exists
+            # only with in-tree pages off, and they are on by default.
+            pid, sock, scratch = bm.launch(app_path, {}, in_tree_mode.apply("off", {"ACPMUX_HOME": home}))
         except SystemExit as error:  # bench_memory says why a launch did not come up
             return {"error": f"launch: {error}"}
         app = bm.App(app_path, sock)
         deadline = time.monotonic() + 60
         while not app.ping() and time.monotonic() < deadline:
             time.sleep(0.5)  # test script: the app's socket answers once it runs
+        in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(lambda method: rpc(sock, method)))
+        if in_tree_problem:
+            out["error"] = in_tree_problem
+            return out
         quiet(bm, pid, app_path, "the launched app", max(20.0, 3 * opts.settle))
 
         def alive(step):

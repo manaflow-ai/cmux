@@ -421,6 +421,8 @@ async fn a_model_probe_runs_its_agent_outside_the_home_folder() {
     let hub = Hub::new(cfg, store);
     hub.begin_startup(false);
     hub.finish_startup().await;
+    // A background probe waits for the lists' first read (or the startup bound): read them.
+    hub.models_catalog().await;
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     let mut cwd = String::new();
     while cwd.is_empty() && std::time::Instant::now() < deadline {
@@ -476,6 +478,8 @@ async fn the_model_probes_start_only_the_listed_harnesses() {
     hub.set_probe_only(Some(["used".to_owned()].into()));
     hub.begin_startup(false);
     hub.finish_startup().await;
+    // A background probe waits for the lists' first read (or the startup bound): read them.
+    hub.models_catalog().await;
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     while !report("used").exists() && std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -686,6 +690,38 @@ async fn the_persons_slow_start_keeps_waiting_past_the_start_budget_and_says_so(
         .expect("the person's slow start failed");
     assert!(created["sessionId"].is_string(), "{created}");
     let _ = std::fs::remove_file(&gate);
+}
+
+/// no-hangs (2026-11-24): the person's start has no deadline, so a harness that waits on input
+/// or a lock (no CPU, no thread ready, nothing read in) held the new chat "starting" forever, and
+/// on Linux nothing read the harness's state at all. Now it ends `harness_hung` once its harness
+/// did no work for `START_HUNG` (shortened here), on Linux as on macOS.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn the_persons_start_of_a_harness_that_does_nothing_ends_as_hung() {
+    let gate = std::env::temp_dir().join(format!("acpmux-idle-gate-{}", uuid::Uuid::now_v7()));
+    let mut cfg = gated_config(&gate, &[]);
+    let idle = HarnessProfile {
+        argv: vec!["sleep".into(), "600".into()],
+        ..cfg.harnesses["fake"].clone()
+    };
+    cfg.harnesses.insert("idle".to_owned(), idle);
+    let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    hold_person_key(&hub);
+    hub.config.write().await.agent_start_timeout_ms = Some(300);
+    hub.set_start_hung(Duration::from_secs(2));
+    let mut person = connect(&hub).await;
+    let began = std::time::Instant::now();
+    let answered = tokio::time::timeout(
+        Duration::from_secs(30),
+        person.request(method::SESSION_NEW, new_params("idle-start", "idle")),
+    )
+    .await
+    .expect("the person's start of an idle harness never ended");
+    let error = answered.expect_err("an idle harness answered its start");
+    assert!(error.contains("did no work"), "{error}");
+    assert!(began.elapsed() >= Duration::from_secs(2), "ended before START_HUNG");
 }
 
 /// A Chief turn answers a person's message, so killing its start at a wall clock on a loaded host

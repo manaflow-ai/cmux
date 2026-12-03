@@ -289,6 +289,22 @@ async fn a_stop_kills_a_child_that_ignores_sigterm_and_holds_no_pipe() {
     r.until("a child that ignored SIGTERM outlived the stop", || !alive(child)).await;
 }
 
+/// A task that ends on SIGTERM stops at once: the stop waits out no fixed grace (it took 5 s
+/// a stop, every stop, while the runner slept the whole grace before looking).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stop_of_a_task_that_ends_on_sigterm_returns_well_inside_the_grace() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "quick").await;
+    let task = start(&mut r, &id, "echo up; sleep 600").await["id"].as_str().unwrap().to_owned();
+    r.until("the task never started", || text(&r, &id, &task).ends_with('\n')).await;
+    let at = std::time::Instant::now();
+    let stopped = r.c.request(method::MUX_BG_STOP, json!({"sessionId": id, "id": task})).await;
+    assert_eq!(stopped.unwrap()["state"], "stopped");
+    assert!(at.elapsed() < acpmux::bg_run::GRACE / 2, "the stop took {:?}", at.elapsed());
+}
+
 /// The processes under `root` (pid, process group, command name), from `ps`.
 #[cfg(unix)]
 fn under(root: u32) -> Vec<(u32, u32, String)> {
@@ -535,6 +551,43 @@ async fn a_task_with_notify_tells_its_chat_once_when_it_ends() {
     let list = r.hub.bg_list(&r.hub.resolve(&id).unwrap());
     let statuses: Vec<_> = list["tasks"].as_array().unwrap().iter().map(|t| &t["status"]).collect();
     assert_eq!(statuses, [&json!("ok"), &json!("failed")], "{list}");
+}
+
+/// A command whose exit is its last stage's, not its work's (2026-11-11: `cmux-ci test -- ... >
+/// log 2>&1; echo "cmux-ci exit $?" >> log` failed with exit 1 and its end said exit 0), still
+/// runs, and its start and its end say the exit may not be its own (`bg_exit_masking.rs`). A
+/// command that keeps its exit says nothing.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_that_hides_its_exit_runs_and_its_end_says_so() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "masked").await;
+    let masked = json!({"sessionId": id, "notify": true, "description": "wrapped run",
+        "command": "false > /dev/null 2>&1; echo \"run exit $?\""});
+    let task = r.c.request(method::MUX_BG_START, masked).await.unwrap();
+    assert_eq!(task["exitWarning"], "last stage is echo", "{task}");
+    let masked = task["id"].as_str().unwrap().to_owned();
+    let clean = start(&mut r, &id, "set -o pipefail; false | cat").await;
+    assert!(clean.get("exitWarning").is_none(), "{clean}");
+    let clean = clean["id"].as_str().unwrap().to_owned();
+    r.until("the masked task's end never reached its chat", || ends(&r.hub, &id).len() == 1).await;
+    r.until("the clean task never ended", || state(&r, &id, &clean) == "exited").await;
+    let end = &ends(&r.hub, &id)[0];
+    assert!(
+        end.contains("Background command finished: wrapped run (exit 0; this command's exit may not be its own: last stage is echo)"),
+        "{end}"
+    );
+    assert!(end.contains("run exit 1"), "{end}");
+    let list = r.hub.bg_list(&r.hub.resolve(&id).unwrap());
+    let tasks = list["tasks"].as_array().unwrap();
+    let of = |task: &str| tasks.iter().find(|t| t["id"] == task).cloned().unwrap();
+    assert_eq!(of(&masked)["status"], "ok", "{list}");
+    assert_eq!(
+        of(&clean)["summary"],
+        "Background command finished: set -o pipefail; false | cat (exit 1)",
+        "{list}"
+    );
 }
 
 /// A task that dies under nobody's stop still brings its end to its chat: one SIGKILLed from
@@ -810,8 +863,11 @@ async fn a_task_end_is_sent_once_across_a_restart() {
         acpmux::bg_run::notified_path(&bg, &first).exists() && ends(&hub, &id).len() == 1
     })
     .await;
-    // The second ends while no daemon runs.
-    let second = c.request(method::MUX_BG_START, start("sleep 1; echo second")).await.unwrap();
+    // The second ends while no daemon runs. It fails: an exit-0 end in a chat that is idle
+    // after a turn waits a short while in its inbox (`bg_notify.rs` `end_hold`, #59782), while a
+    // failure is sent at once, so the restart's send is what this reads.
+    let second =
+        c.request(method::MUX_BG_START, start("sleep 1; echo second; exit 3")).await.unwrap();
     let second = second["id"].as_str().unwrap().to_owned();
     hub.shutdown_all().await;
     drop(c);
@@ -832,4 +888,71 @@ async fn a_task_end_is_sent_once_across_a_restart() {
     assert!(acpmux::bg_run::notified_path(&bg, &second).exists());
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A chat runs as many tasks as it starts: no count cap refuses one (Leo, 2026-11-22, on
+/// "acpmux background task cap of 32": "shouldn't have these arbitrary caps yo"). Twice the old
+/// cap of 32 run at once, half of them with `notify`, whose watch threads (a small stack each)
+/// still bring every end to the chat once.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_chat_runs_past_the_old_cap_of_32_tasks_and_every_end_is_sent() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "many").await;
+    let go = acpmux::config::home().join("many-may-end");
+    let command = format!("until [ -e '{}' ]; do sleep 0.05; done; echo done", go.display());
+    const TASKS: usize = 64;
+    let mut ids = Vec::new();
+    for i in 0..TASKS {
+        let params = json!({"sessionId": id, "command": command, "notify": i % 2 == 0});
+        let task = r.c.request(method::MUX_BG_START, params).await;
+        let task = task.unwrap_or_else(|e| panic!("start {i} of {TASKS} was refused: {e:?}"));
+        assert_eq!(task["state"], "running", "start {i}: {task}");
+        ids.push(task["id"].as_str().unwrap().to_owned());
+    }
+    let list = r.hub.bg_list(&r.hub.resolve(&id).unwrap());
+    let running = list["tasks"].as_array().unwrap().iter().filter(|t| t["state"] == "running");
+    assert_eq!(running.count(), TASKS, "{list}");
+    std::fs::write(&go, "").unwrap();
+    r.until("not every task ended", || ids.iter().all(|t| state(&r, &id, t) == "exited")).await;
+    // 32 ends at once outrun the chat's reply period, so the receiver's surge rate holds most
+    // of them in its inbox (`hub/inbox_surge.rs`) instead of running a turn each: an end has
+    // reached its chat when a turn or a held inbox message names its task.
+    let notified: Vec<&String> = ids.iter().step_by(2).collect();
+    r.until("not every notify task's end reached its chat", || {
+        let seen = reached(&r.hub, &id);
+        notified.iter().all(|t| seen.iter().any(|text| text.contains(t.as_str())))
+    })
+    .await;
+    let seen = reached(&r.hub, &id);
+    for quiet in ids.iter().skip(1).step_by(2) {
+        assert!(
+            !seen.iter().any(|t| t.contains(quiet.as_str())),
+            "{quiet} had no notify: {seen:?}"
+        );
+    }
+    let bg = acpmux::config::home().join("bg").join(&id);
+    for (i, task) in ids.iter().enumerate() {
+        let marked = acpmux::bg_run::notified_path(&bg, task).exists();
+        assert_eq!(
+            marked,
+            i % 2 == 0,
+            "{task}: a notify task's end is marked sent, a quiet one's is not"
+        );
+    }
+}
+
+/// The task ends chat `id` took: as a turn's message, or held in its inbox, by the surge rate or,
+/// once the chat ran a turn, as its own exit-0 end (`bg_notify.rs` `OWN_END_HOLD_MS`, #59782).
+fn reached(hub: &Hub, id: &str) -> Vec<String> {
+    let events = hub.events(id, 0, 10_000).unwrap();
+    let held = |e: &&acpmux::store::EventRecord| e.kind == "inbox";
+    events
+        .iter()
+        .filter(|e| e.kind == "user_message" || held(e))
+        .filter_map(|e| e.msg["text"].as_str())
+        .filter(|t| t.contains("Background command"))
+        .map(str::to_owned)
+        .collect()
 }

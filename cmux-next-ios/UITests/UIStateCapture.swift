@@ -181,10 +181,8 @@ class UIStateCaptureCase: XCTestCase {
         }
         if let gallery = value("-cmux-mobile-recovery-gallery") { return "recoveryGallery.\(gallery)" }
         if args.contains("-cmux-mobile-browser-events") { return "browser.page" }
-        if args.contains("-CmuxMobileScreenSharingDemo") {
-            // Connected: the trackpad's notch shows; a locked or asleep Mac's notice once the picture is judged.
-            return args.contains("-CmuxMobileScreenSharingDemoSource") ? "screen.sourceNotice" : "screen.trackpad.handle"
-        }
+        // Connected: the trackpad's notch shows.
+        if args.contains("-CmuxMobileScreenSharingDemo") { return "screen.trackpad.handle" }
         if args.contains("-CmuxMobileTerminalDemo") || args.contains("-CmuxMobileDemo") { return "" }
         return nil
     }
@@ -308,6 +306,25 @@ class UIStateCaptureCase: XCTestCase {
         guard onScreen(element) else { return "\(what) is not on screen" }
         element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.0)
         return nil
+    }
+
+    /// Scrolls down, a short drag at a time, until `element` is on screen (at most 12 drags).
+    @MainActor
+    static func scrollTo(_ app: XCUIApplication, _ element: XCUIElement, _ what: String) -> String? {
+        // Visible means wholly within the top 70 % of the window, clear of the floating tab bar:
+        // a row under the tab bar still has a finite frame, and a tap there hits the tab bar.
+        func clear() -> Bool {
+            guard element.exists, onScreen(element) else { return false }
+            let window = app.windows.firstMatch.frame
+            return element.frame.minY >= window.minY + window.height * 0.1
+                && element.frame.maxY <= window.minY + window.height * 0.7
+        }
+        for _ in 0..<12 {
+            if clear() { return nil }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+        }
+        return clear() ? nil : "\(what) is not clear of the tab bar after 12 scrolls"
     }
 
     @MainActor

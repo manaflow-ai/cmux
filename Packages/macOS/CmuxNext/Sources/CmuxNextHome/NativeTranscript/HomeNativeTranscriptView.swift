@@ -59,6 +59,9 @@ public final class HomeNativeTranscriptView: NSView {
     public var keepLocation: () -> Bool = { false }
     /// The app's clipboard history for the + menu's Clipboard rows (`home.clipboardHistory`); nil: none.
     public var clipboardHistory: HomeClipboardHistory?
+    /// Builds a + menu row from the app's registered action, when the host supplies one.
+    public var plusMenuRow: ((Int, Int, String) -> NSMenuItem?)?
+    var plusMenuItems: [[HomePlusMenuItem]] = []
     /// The chain of attachment preparations, in the order they arrived.
     // task-owner: replaced by the next intake; awaited by attachmentsReady
     var intake: Task<Void, Never>?
@@ -137,6 +140,11 @@ public final class HomeNativeTranscriptView: NSView {
     public var onChiefRetry: ((MessageID) -> Void)? {
         get { transcript.onChiefRetry }
         set { transcript.onChiefRetry = newValue }
+    }
+    /// Sign in on a signed-out Chief's failed-turn card; the host runs the agent's own login.
+    public var onChiefSignIn: ((String) -> Void)? {
+        get { transcript.onChiefSignIn }
+        set { transcript.onChiefSignIn = newValue }
     }
     /// A chosen sent-bubble colour (opt in); nil keeps the style's (iMessage blue, or the theme's accent).
     public var accentOverride: NSColor? { didSet { applyTheme() } }
@@ -513,6 +521,8 @@ public final class HomeNativeTranscriptView: NSView {
     }
 
     public override func layout() {
+        let liveStart = ResizeStepTimes.startIfLive(window?.inLiveResize)
+        defer { ResizeStepTimes.recordLive("home_transcript_layout", since: liveStart) }
         super.layout()
         // Showing the tab again re-attaches the same views: the transcript is
         // laid out only when the size changed (no bitmap or backdrop rebuild).
@@ -590,11 +600,13 @@ public final class HomeNativeTranscriptView: NSView {
             || !(transcript.isEmpty && transcript.conversationSummary?.kind(me: me) == .chief)
     }
 
-    /// The typing hold gives back what it holds while the views are still in the old window.
+    /// The typing hold gives back what it holds while the views are still in the old window. The view moves to the new
+    /// window's resize-drag followers (`HomeNativeTranscriptView+PaneResize`): one off that list hears no drag.
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         cursorHold?.remove(self)
         cursorHold = nil
+        paneResizeGestureFollowerWillMove(toWindow: newWindow)
     }
 
     public override func viewDidMoveToWindow() {

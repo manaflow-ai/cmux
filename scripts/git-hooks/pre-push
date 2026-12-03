@@ -13,11 +13,15 @@
 #    load average 300-770: each `git worktree add` of a lint tree took 2-6 minutes, every gate ran past its limit
 #    and no push finished. The wait never refuses a push: past CMUX_PREPUSH_QUEUE_WAIT_SECONDS [1800] the hook
 #    runs anyway. A Mac that stays too loaded pushes through another one: scripts/cmux-next/push-from-host.sh.
-# 0b. Checks refresh (a push to feat-cmux-next): scripts/git-hooks/refresh_checks.py.
+# 0b. Checks refresh (a push of any ref to manaflow-ai/cmux, a tag's too): scripts/git-hooks/refresh_checks.py
+#    brings the installed checks copy up to the fetched feat-cmux-next. Agents push feature branches, so a refresh
+#    only on a push to feat-cmux-next never reached them: the SwiftLint fix #72925 landed 2026-12-02 and their pushes
+#    kept passing with SwiftLint crashed and unjudged.
 # 1. Web lint (always, never refuses): runs the web checks CI runs on what the push changes and prints what they
 #    find; the push goes on, and CI's `web lint` job checks it (lint never stops a push). CMUX_WEB_LINT_STRICT=1
 #    refuses on a finding, as `scripts/web-lint.sh` by hand always does. Skip once with
 #    CMUX_WEB_LINT_SKIP_REASON="<the failing check and the base SHA where it also fails>".
+#    CMUX_WEB_LINT_REMOTE=1 leaves it to CI's remote web lint jobs and runs nothing here, unless STRICT=1.
 # 2. cmux-next checks (always): scripts/cmux-next/prepush-gate.py runs the static
 #    checks of the "cmux-next checks" CI job, ast-grep, SwiftFormat and SwiftLint
 #    on what the push changes and refuses a push that adds a violation. Skip once with
@@ -32,7 +36,10 @@
 #    `wt push` of the same head) skips the queue, the fast tier, the web lint and the gate, and says so. A record lasts
 #    CMUX_PREPUSH_PASS_TTL_MINUTES [360] in the clone's common git dir (cmux-prepush-pass/), shared by its worktrees.
 #    CMUX_PREPUSH_PASS_CACHE=0 judges anyway. 2026-11-22 on cosmic-gray (load 163-234 while Leo typed): 181 of 511
-#    pushes in six hours repeated a sha already tried, and each ran the whole hook again.
+#    pushes in six hours repeated a sha already tried, and each ran the whole hook again. A pass answers only the
+#    checks it was found under: when the refresh (0b) then moves the checks copy or rewrites an entry point beside it,
+#    the push is judged again, after a turn in the queue (0a) when the hit skipped it. That turn runs the hook again
+#    from the top: the extras (0) run a second time, and its hook-times line names only the second run's phases.
 # Loaded host (always): when the 1-minute load average is at CMUX_PREPUSH_DEFER_LOAD_PER_CPU [1] per core or past it,
 #    the gate leaves the layers the PR's fast-gates CI job runs with the same refusal (scanners, ast-grep, SwiftLint:
 #    the gate's --base/--head run) to that job, for a push of a branch other than feat-cmux-next, main and perf/*;
@@ -113,6 +120,35 @@ if (( PUSHED_REF_COUNT > 0 && DELETED_REF_COUNT == PUSHED_REF_COUNT )); then
     exit 0
 fi
 
+# A machine checkpoint push passes here too: every ref a `refs/heads/lane/...-wip` side ref (tools/wip_checkpoint.py
+# in leo-workspace) whose pushed commit is that tool's "WIP: automatic checkpoint" commit carrying "[skip ci]". Such a
+# ref only keeps a session's uncommitted work on GitHub so it cannot die with the session; it never lands, runs no CI,
+# and whoever picks the work up pushes a commit of their own, which this hook and CI's pushed-commits check judge.
+# Judging it here held the work on disk instead: a lane VM's lane/sidebar-root-fix was refused by the cmux-next
+# gate for 2 days (263 NOW passes, red wip-dirty), the same for the handoffs cmuxterm-hq#41846, #41954 and #41970.
+# Only these hooks are skipped; the clone's other pre-push hooks (the secret scrub, pr-owner) run as before.
+# CMUX_PREPUSH_CHECKPOINT_PASS=0 judges a checkpoint anyway.
+if [[ "${CMUX_PREPUSH_CHECKPOINT_PASS:-1}" != 0 ]] && (( PUSHED_REF_COUNT > DELETED_REF_COUNT )); then
+    CHECKPOINT_ONLY=1
+    while IFS=' ' read -r _ CP_LOCAL_SHA CP_REMOTE_REF _; do
+        [[ -z "$CP_LOCAL_SHA" || "$CP_LOCAL_SHA" =~ ^0+$ ]] && continue
+        if [[ ! "$CP_REMOTE_REF" =~ ^refs/heads/lane/.+-wip$ ]]; then
+            CHECKPOINT_ONLY=0
+            break
+        fi
+        CP_MESSAGE="$(git log -1 --format=%B "$CP_LOCAL_SHA" 2>/dev/null || true)"
+        if [[ "$CP_MESSAGE" != "WIP: automatic checkpoint"* || "$CP_MESSAGE" != *"[skip ci]"* ]]; then
+            CHECKPOINT_ONLY=0
+            break
+        fi
+    done < "$REFS_FILE"
+    if (( CHECKPOINT_ONLY )); then
+        echo "pre-push: a machine checkpoint (lane/...-wip, [skip ci]) is kept, not judged: it never lands; the" \
+            "commit that picks the work up runs every check (CMUX_PREPUSH_CHECKPOINT_PASS=0 judges it)." >&2
+        exit 0
+    fi
+fi
+
 TIMED=1  # a push with commits to check: report the phase times (header)
 phase setup
 HOOK_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd -P)"
@@ -168,6 +204,19 @@ fi
 PASS_KEY=""
 PASS_HIT=""
 PASS_DIR=""
+PASS_JUDGES=""
+# What the refresh (0b) can replace after the lookup: the checks copy the link names, and each entry point
+# refresh_checks.py writes beside it with the copy (its ENTRY_POINTS: the gate and three helpers it loads). The hook's
+# other files (the hook, the web lint, workflow_job_bounds.py and the rest) only the installer writes. A hit remembers
+# them; the hook compares after the refresh.
+PASS_ENTRY_POINTS=(cmux_next_prepush_gate.py git_batch.py github_release_download.py deadline_http.py)
+pass_judges() {  # pass_judges LINK: LINK, then each entry point with its blob id ("none" when it is absent)
+    local name
+    printf '%s\n' "$1"
+    for name in "${PASS_ENTRY_POINTS[@]}"; do
+        printf '%s %s\n' "$name" "$(cd "$HOOK_DIR" && git hash-object -- "$name" 2>/dev/null || echo none)"
+    done
+}
 PASS_TTL="${CMUX_PREPUSH_PASS_TTL_MINUTES:-360}"
 [[ "$PASS_TTL" =~ ^[0-9]+$ ]] || PASS_TTL=360
 if [[ "${CMUX_PREPUSH_PASS_CACHE:-1}" != 0 ]]; then
@@ -178,8 +227,8 @@ if [[ "${CMUX_PREPUSH_PASS_CACHE:-1}" != 0 ]]; then
         PASS_SOURCE="$(cd "$HOOK_DIR" && git hash-object -- pre-push web_lint_prepush.py cmux_next_prepush_gate.py \
             2>/dev/null || echo unreadable)"$'\n'
         PASS_SOURCE+="remote ${1:-} ${2:-}"$'\n'
-        for PASS_VAR in CMUX_WEB_LINT_SKIP_REASON CMUX_NEXT_CHECKS_SKIP_REASON CMUX_LOCAL_HEAVY_CHECKS \
-                CMUX_LOCAL_HEAVY_WHEN_FREE_GB CMUX_FAST_TIER_DISABLED CMUX_NEXT_GATE_LIMIT_SECONDS; do
+        for PASS_VAR in CMUX_WEB_LINT_SKIP_REASON CMUX_WEB_LINT_REMOTE CMUX_NEXT_CHECKS_SKIP_REASON \
+                CMUX_LOCAL_HEAVY_CHECKS CMUX_LOCAL_HEAVY_WHEN_FREE_GB CMUX_FAST_TIER_DISABLED CMUX_NEXT_GATE_LIMIT_SECONDS; do
             PASS_SOURCE+="$PASS_VAR=${!PASS_VAR-<unset>}"$'\n'
         done
         while IFS=' ' read -r PASS_LOCAL_REF PASS_LOCAL_SHA PASS_REMOTE_REF PASS_REMOTE_SHA; do
@@ -205,6 +254,7 @@ if [[ "${CMUX_PREPUSH_PASS_CACHE:-1}" != 0 ]]; then
             PASS_FILE="$PASS_DIR/$PASS_KEY.${PASS_CHECKS##*/}.$PASS_KIND"
             if [[ -f "$PASS_FILE" && -n "$(find "$PASS_FILE" -mmin "-$PASS_TTL" 2>/dev/null)" ]]; then
                 PASS_HIT="$PASS_KIND"
+                PASS_JUDGES="$(pass_judges "$PASS_CHECKS")"
                 break
             fi
         done
@@ -216,8 +266,7 @@ fi
 # opens it close-on-exec), so nothing a check starts can keep a slot after the hook ends. The locks are in /tmp,
 # not $TMPDIR: every agent has its own $TMPDIR, and the queue is for the whole Mac. The program is a -c argument
 # and free of single quotes (bash 5.1+ writes a here-document into a pipe first; see REFS_FILE above).
-if [[ -z "${CMUX_PREPUSH_QUEUE_HELD:-}" && -z "$PASS_HIT" ]]; then
-    QUEUE_HOLDER='
+QUEUE_HOLDER='
 import fcntl
 import os
 import signal
@@ -273,11 +322,22 @@ for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
 code = child.wait()
 sys.exit(code if code >= 0 else 128 - code)
 '
+# take_a_turn KEY ARGS...: run this hook again, with ARGS and the pushed refs, as QUEUE_HOLDER's child; never returns.
+# KEY is the pass-cache key the child uses; an empty one makes it work out its own. The hook's own path, not
+# ${BASH_SOURCE[0]} alone: the second caller (below) runs after the cd into the work tree.
+take_a_turn() {
     exec 3< "$REFS_FILE"
-    rm -f "$REFS_FILE"
-    export CMUX_PREPUSH_PASS_KEY_HELD="$PASS_KEY"
-    exec "$PYTHON3_BIN" -I -c "$QUEUE_HOLDER" "${CMUX_PREPUSH_QUEUE_DIR:-/tmp}" "${BASH_SOURCE[0]}" "$@" <&3
+    rm -f "$REFS_FILE" "$REFS_FILE.let-through"
+    export CMUX_PREPUSH_PASS_KEY_HELD="$1"
+    shift
+    exec "$PYTHON3_BIN" -I -c "$QUEUE_HOLDER" "${CMUX_PREPUSH_QUEUE_DIR:-/tmp}" \
+        "$HOOK_DIR/${BASH_SOURCE[0]##*/}" "$@" <&3
+}
+if [[ -z "${CMUX_PREPUSH_QUEUE_HELD:-}" && -z "$PASS_HIT" ]]; then
+    take_a_turn "$PASS_KEY" "$@"
 fi
+QUEUED=0  # this run holds a turn (or was told it does): a hit dropped after the refresh judges here, not queued again
+[[ -z "${CMUX_PREPUSH_QUEUE_HELD:-}" ]] || QUEUED=1
 if [[ "${CMUX_PREPUSH_QUEUE_HELD:-}" =~ ^[0-9]+$ ]]; then
     PHASE_TIMES="queue ${CMUX_PREPUSH_QUEUE_HELD}s"  # the wait for a turn, first in the hook-times line
 fi
@@ -337,8 +397,9 @@ if [[ -n "$EXTRAS" ]]; then
     done < <(printf '%s\n' "$EXTRAS")
 fi
 
-# The checks copy is refreshed from the fetched feat-cmux-next before a push to it (refresh_checks.py says why);
-# it never refuses a push.
+# The checks copy is refreshed from the fetched feat-cmux-next before any push to manaflow-ai/cmux, a feature
+# branch's too: agents rarely push feat-cmux-next itself, so a gate fix never reached their pushes (refresh_checks.py
+# says why); it never refuses a push.
 # bounded NAME LIMIT_VAR DEFAULT_SECONDS WHY_IT_IS_SAFE FINDINGS -- COMMAND...: COMMAND in its own process group, stdin
 # passed on, under the limit (header, "Time limits"). FINDINGS "pass": a non-zero exit is printed as a warning and the
 # push goes on, unless CMUX_WEB_LINT_STRICT=1. A signal the hook gets is passed to the group and its exit stays a failure.
@@ -430,6 +491,19 @@ if [[ -f "$REFRESH" ]]; then
     bounded "checks refresh" CMUX_PREPUSH_REFRESH_TIMEOUT_SECONDS 120 "the next push refreshes them" refuse -- \
         "$PYTHON3_BIN" -I "$REFRESH" --hook-dir "$HOOK_DIR" --repo "$REPO_ROOT" \
         --remote-url "${2:-}" < "$REFS_FILE" || true
+fi
+# A hit answers only the checks it was found under (header, "Pass cache"). The lookup runs before the refresh, so a push
+# that passed under a stale copy (SwiftLint gave no verdict before #72925) skipped the copy the refresh had just
+# installed on an exact retry, and #73074 made that reachable from every push (review of #73074). When the link or an
+# entry point changed since the lookup, the push is judged again. A run whose hit skipped the queue takes its turn
+# first, with no key: its child works one out from the new gate (the extras run again there, and the refresh finds the
+# copy current).
+if [[ -n "$PASS_HIT" && "$(pass_judges "$(readlink "$CHECKS" 2>/dev/null || echo none)")" != "$PASS_JUDGES" ]]; then
+    PASS_HIT=""
+    echo "pre-push: the cmux-next checks changed since these refs passed (a refresh); judging them again." >&2
+    if (( ! QUEUED )); then
+        take_a_turn "" "$@"
+    fi
 fi
 
 if [[ -n "$PASS_HIT" ]]; then

@@ -43,6 +43,16 @@ struct CloudNewMachineTests {
         let request = try CloudHandlers.newMachineRequest(Self.invocation(["size": .string("xlarge")]))
         #expect(request.memoryMb == 24576)
         #expect(CloudHandlers.newMachineFields(request, nil)["cpu"] == .int(12), "24 GiB is the 12 vCPU row, not resize's 16")
+        #expect(request.cpu == 12, "the create sends the vCPUs, not only the memory")
+    }
+
+    /// Leo, 2026-11-29: "a user woudl literally want an arbitarry vm at any size from 1 to 64 ... and just... use it for stuff".
+    @Test func anyShapeIsASizeTheCreateSendsAsAsked() throws {
+        let request = try CloudHandlers.newMachineRequest(Self.invocation(["size": .string("6x12")]))
+        #expect(request.cpu == 6)
+        #expect(request.memoryMb == 12 * 1024)
+        let floor = try CloudHandlers.newMachineRequest(Self.invocation(["size": .string("1x2")]))
+        #expect(floor.cpu == 2 && floor.memoryMb == 4096, "below the 2 vCPU floor is raised, not refused")
     }
 
     /// `cmux cloud start-chat --environment` (Leo, 2026-11-06: "Like with a ... environment"): the create takes an

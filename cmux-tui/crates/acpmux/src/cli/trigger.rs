@@ -184,7 +184,7 @@ pub struct TriggerClient {
 impl TriggerClient {
     pub fn new(origin: String, bearer: Zeroizing<String>) -> Result<Self> {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = reqwest::Client::builder()
+        let http = crate::happy_dial::http_client()
             .default_headers(cmux_build_space::headers()?)
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("acpmux/", env!("CARGO_PKG_VERSION")))
@@ -486,6 +486,6 @@ pub async fn run(cmd: TriggerCmd, json_out: bool) -> Result<()> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "trigger_tests.rs"]
 mod tests;

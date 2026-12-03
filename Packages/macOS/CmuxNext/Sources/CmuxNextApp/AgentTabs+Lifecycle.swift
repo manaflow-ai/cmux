@@ -97,7 +97,7 @@ extension AgentTabStore {
         if session == nil { seeds[scoped] = seed }
         if linked { linkedSessions.insert(scoped) }
         if let adopt { adoptions["\(adopt.harness):\(adopt.agentSessionId)"] = scoped.relaunchKeyCandidates[0] } // the tab and its machine
-        track(key, in: store, machine: daemon.machineID)
+        track(key, in: store, machine: daemon.machineID); openedInPane[scoped] = pane // its workspace's folders before a pane lists it
         if let spare, let newTab { adoptSpare(spare, key: scoped, page: newTab.page) }
         let pending = AgentTabPending(key: key, surface: snapshot.surface)
         if remote { remoteCreations[scoped] = pending }
@@ -224,7 +224,7 @@ extension AgentTabStore {
         if let value = wakeStates.removeValue(forKey: scoped) { wakeStates[realKey] = value }
         if linkedSessions.remove(scoped) != nil { linkedSessions.insert(realKey) }
         adoptions = adoptions.mapValues { $0 == scoped.relaunchKeyCandidates[0] ? realKey.relaunchKeyCandidates[0] : $0 }
-        if let store = tabStores.removeValue(forKey: scoped) { tabStores[realKey] = store }
+        if let store = tabStores.removeValue(forKey: scoped) { tabStores[realKey] = store }; if let value = openedInPane.removeValue(forKey: scoped) { openedInPane[realKey] = value }
         if checkpointFocusTab == key { checkpointFocusTab = real }
         // The provisional alias goes once the tree settles: live callbacks then name the store tab (conversion, project reads).
         if let view = views[realKey] { wire(view.model, key: real, machine: scoped.machine); followBound(realKey) }
@@ -238,7 +238,7 @@ extension AgentTabStore {
         standaloneViews.remove(spare)
         (views[key], spare.model.allowsTabConversion) = (spare, true)
         wire(spare.model, key: key.key, machine: key.machine)
-        spare.adoptNewTab(page)
+        spare.adoptNewTab(page) // the tab's New Tab context only: it adopts no chat (ask-acaf57cddd); a chat opens by its own bind (track's followBound)
     }
 
     /// Local tab `key`, which shows this Mac's chat `session`, adopts the prewarmed, connected `spare`:
@@ -394,12 +394,14 @@ extension AgentTabStore {
         linkedSessions.remove(tabKey(key, machine: machine))
         pendingTurns[scoped] = nil
         wakeStates[scoped] = nil
-        tabStores[scoped] = nil
+        tabStores[scoped] = nil; openedInPane[scoped] = nil
         unsentDrafts.set("", for: key, machine: scoped.machine)
         launchImages.drop(launchImages.slot(key, machine: scoped.machine))
         seenLive.remove(scoped)
         forgetUnusedStores()
         stopCustomizationWhenUnused(); if !frontedChats.isEmpty, record(for: scoped) == nil { frontedChats.gone(scoped) } // a gone tab ends its Cloud chat shown in place, or its Mac tab shows its own page (CloudFrontedChats)
+        // A page this release left with no owner (the pool's wait ended, a view a rekey replaced) closes now.
+        scheduleOrphanSweep()
     }
 
     /// Lets go of the view state of tabs `store` listed and no longer lists, once it is connected
@@ -410,7 +412,7 @@ extension AgentTabStore {
         for entry in tabStores.entries where entry.value === store {
             let scoped = entry.key
             if store.liveTreeLists(tab: scoped.key) == true {
-                seenLive.insert(scoped)
+                seenLive.insert(scoped); openedInPane[scoped] = nil // a pane lists it now
             } else if seenLive.contains(scoped) {
                 release(scoped.key, machine: scoped.machine)
             }
@@ -420,8 +422,8 @@ extension AgentTabStore {
         }
     }
 
-    /// Tab `scoped`'s page with no chat takes one another device binds to the tab (a phone's first send; AgentPaneView.adoptWhenBound).
-    func followBound(_ scoped: AgentTabKey) { if sessions[scoped] == nil { views[scoped]?.adoptWhenBound({ [weak self] in self?.record(for: scoped)?.record.session }, tab: scoped.key) { [weak self] in self?.sessions[scoped] = $0 } } }
+    /// Tab `scoped`'s page with no chat takes one another device binds to the tab (a phone's first send; AgentPaneView.adoptWhenBound), while the view is that tab's: a moved one (``idlePage(for:leaving:take:)``, the pool) adopted it in another tab (ask-acaf57cddd).
+    func followBound(_ scoped: AgentTabKey) { if sessions[scoped] == nil, let view = views[scoped] { view.adoptWhenBound({ [weak self, weak view] in guard let self, let view, views[resolvedKey(scoped)] === view else { return "" }; return record(for: scoped)?.record.session }, tab: scoped.key) { [weak self] in self?.sessions[scoped] = $0 } } }
 
     /// Follows tab `key` in `store`'s tree, so its view state goes when the tree drops it.
     func track(_ key: String, in store: DaemonStore, machine: String? = nil) {
@@ -470,4 +472,29 @@ final class AgentTabPending {
 /// A refusal to open an agent chat tab, with its localized reason.
 struct AgentTabRefusal: Error {
     let message: String
+}
+
+/// One owner of agent page liveness, keyed by tab (``AgentPageLiveness``): every live page is a tab's page or is
+/// held by an owner that bounds it (the New Tab pool, the retirer, a standalone caller); a page none holds is an
+/// orphan, closed by the sweep after a tab's release once it is out of sight.
+extension AgentTabStore {
+    /// How long after a tab's release the sweep runs: the release's own moves (the pool's recycle, the retirer's keep) are done.
+    static let orphanSweepDelay: Duration = .seconds(1)
+
+    /// The owner of each live page; nil: none (an orphan).
+    func pageOwner() -> (AgentPaneView) -> AgentPageRole? {
+        let tabPages = Set(views.values.map(ObjectIdentifier.init)), standalone = Set(standaloneViews.allObjects.map(ObjectIdentifier.init))
+        return { [retirer = self.retirer, poolRole = self.poolRole] view in
+            if tabPages.contains(ObjectIdentifier(view)) { return .tab }
+            return retirer.role(of: view) ?? poolRole?(view) ?? (standalone.contains(ObjectIdentifier(view)) ? .standalone : nil)
+        }
+    }
+
+    @discardableResult
+    func sweepOrphans() -> Int { livePages.sweep(owner: pageOwner()) { [retirer = self.retirer] in retirer.retire($0) } }
+
+    func scheduleOrphanSweep() {
+        // wakeup-allow: one sweep per burst of tab releases; none while no tab closes.
+        orphanSweep.schedule(after: Self.orphanSweepDelay) { @MainActor [weak self] in self?.sweepOrphans() }
+    }
 }

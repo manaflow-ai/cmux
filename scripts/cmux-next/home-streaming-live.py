@@ -30,7 +30,7 @@ Chief's daemon, binds a stand-in brain as agent_mux on its socket, and sends
 draft A, then draft B (a new turn), then late items of A. Home must show B's
 text and never bring A back (debug.home draft and window snapshots).
 
-Usage (under `zsh -lic`, for the subrouter route):
+Usage (under `zsh -lic`, for the account gateway route):
   home-streaming-live.py --tag <tag> --app <path to cmux DEV <tag>.app> --out DIR [--late-turn | --live-frames]
 """
 import argparse, fcntl, glob, json, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time

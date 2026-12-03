@@ -64,7 +64,7 @@ fn every_recipe_has_a_unique_name_and_every_group_a_recipe() {
 /// stylesheet and sets the sidebar and chat settings.
 #[test]
 fn each_app_look_alike_carries_its_theme_its_chat_stylesheet_and_its_settings() {
-    for name in ["codex-app", "codex-app-dark", "claude-code-app"] {
+    for name in ["codex-app", "codex-app-dark", "claude-code-app", "web-coding-app"] {
         let recipe = find(name).unwrap_or_else(|| panic!("no {name} recipe"));
         assert_eq!(recipe.group, Group::Apps, "{name}");
         let profile = recipe.profile().unwrap();
@@ -235,6 +235,45 @@ fn a_folder_with_shell_characters_stays_one_argument_in_every_run_command() {
     }
 }
 
+/// Lamina (a layered, translucent desktop look): four variants, each dark and light, each a
+/// theme file whose every key is a look key the schema accepts, with its own chat stylesheet.
+#[test]
+fn every_lamina_recipe_carries_a_theme_file_the_reader_takes_whole_and_a_squarer_toast() {
+    let names: Vec<_> =
+        RECIPES.iter().map(|recipe| recipe.name).filter(|n| n.starts_with("lamina")).collect();
+    assert_eq!(names.len(), 8, "{names:?}");
+    for name in names {
+        let profile = find(name).unwrap().profile().unwrap();
+        assert_eq!(profile.settings.get("appearance.themeFile"), Some(&serde_json::json!(name)));
+        assert_eq!(
+            profile.settings.get("notifications.toast.style"),
+            Some(&serde_json::json!("flat")),
+            "{name}: the native toast is flat, not a glass pill"
+        );
+        let theme = profile.files.get(&format!("themes/{name}.json")).expect("a theme file");
+        let read = cmux_config::theme_file::ThemeFile::read(
+            name,
+            Some(Ok(theme)),
+            &serde_json::json!({}),
+            None,
+            cmux_config::schema::Schema::embedded(),
+            &Default::default(),
+        );
+        assert!(read.is_loaded && !read.is_unparsable, "{name}");
+        let shown: Vec<_> = read.diagnostics.iter().map(|d| d.display()).collect();
+        assert!(shown.is_empty(), "{name}: {shown:?}");
+        let sets = |key: &str| read.values.iter().any(|(path, _)| path.join(".") == key);
+        for key in ["layout.paneCornerRadius", "layout.paneBorderWidth", "sidebar.density"] {
+            assert!(sets(key), "{name} does not set {key}");
+        }
+        let chat = profile.files.get("agent-pane/theme.css").expect("a chat stylesheet");
+        assert!(chat.contains("--cv-bubble"), "{name}");
+        assert!(chat.contains("--acpmux-composer-radius: 8px"), "{name}: composer corner");
+        assert!(chat.contains(".ui-notice"), "{name}: the toast");
+        assert_eq!(find(name).unwrap().parts(), ["settings", "themes", "styles"], "{name}");
+    }
+}
+
 /// ask-b07eb505f0, Leo: "make repos of customiztion themes that go broad strokes blank cheque on
 /// proper redesigns". Plush brings three tints, each as a light and a dark theme file; every one
 /// reads with no key dropped and no color the contrast guard has to raise, and its chat stylesheet
@@ -306,4 +345,41 @@ fn the_layout_and_behaviour_looks_change_layout_and_keys_not_colors() {
         assert!(entry.keys.len() >= 2, "{} is the bare leader", entry.command);
     }
     assert_eq!(find("review-desk").unwrap().parts(), ["settings", "keybindings"]);
+}
+
+/// Leo, 2026-11-27: "im not a fan of the descriptions on our themes and whatnot". Every recipe's
+/// description (the line `cmux customize recipes` lists, and the profile library shows) and every
+/// theme file a recipe carries (the theme picker's line) is one short plain phrase, the rule
+/// `cmux_customize::setup::looks::plain_phrase` holds for the looks too.
+#[test]
+fn every_recipe_and_theme_it_carries_says_it_in_a_few_plain_words() {
+    fn walk(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path.extension().is_some_and(|e| e == "json") {
+                found.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("recipes"), &mut files);
+    let mut checked = 0;
+    let mut long = Vec::new();
+    for path in files {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let value =
+            cmux_config::jsonc::parse(&text).unwrap_or_else(|error| panic!("{path:?}: {error}"));
+        for key in ["description", "tagline"] {
+            if let Some(words) = value[key].as_str() {
+                checked += 1;
+                if !cmux_customize::setup::looks::plain_phrase(words) {
+                    long.push(format!("{}: {words:?}", path.display()));
+                }
+            }
+        }
+    }
+    assert!(long.is_empty(), "not one short plain phrase:\n{}", long.join("\n"));
+    assert!(checked >= 70, "checked only {checked} phrases");
 }

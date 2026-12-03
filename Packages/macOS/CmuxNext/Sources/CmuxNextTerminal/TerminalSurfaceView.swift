@@ -129,6 +129,20 @@ public final class TerminalSurfaceView: NSView {
     private var volatileFrame: IOSurface?
     /// A frame another view shows now (``giveAway(_:)``): never made volatile here again.
     private var givenAwayFrame: IOSurface?
+    /// The last frame pictured as the surface paused (``pausedPicture``): which surface and its seed.
+    private var pausedPictureSource: (frame: ObjectIdentifier, seed: UInt32)?
+    /// The paused frame being pictured now: it turns volatile only once its picture is taken.
+    private var picturing: IOSurface?
+
+    /// A downscaled picture (at most ``pausedPictureSide`` px) of the frame the surface showed when it last paused.
+    ///
+    /// The user, 2026-11-24 (hover cards and the sidebar miniature blank for background and hibernated tabs): a paused
+    /// surface's frame is volatile, so memory pressure purges it, and then ``beginFrameRead()`` finds nothing and every
+    /// card that pictures the terminal (a tab's, a workspace's tiles, a drag) drew an empty tile. On a Mac under
+    /// pressure that happened within seconds of a tab leaving the screen. The picture is taken off the main thread as
+    /// the surface pauses, before its frame turns volatile, and stands in once the frame is gone.
+    private(set) var pausedPicture: CGImage?
+    nonisolated static let pausedPictureSide: CGFloat = 640
     private var lastFocus: Bool?
     private var windowObservers: [any NSObjectProtocol] = []
     /// The display scale last given to Ghostty (``updateContentScale()``); nil before it was set.
@@ -520,14 +534,14 @@ public final class TerminalSurfaceView: NSView {
         // send, a 120 Hz refresh is 8.3 ms). Sent only when the size showed (STATUS 14461), the program redrew after its
         // frame was on screen, and every drawn-ahead frame showed the program's picture of the previous grid, clipped or
         // banded at the new edge (diag 2b50b18e, cmux21, macOS 26, 1x 120 Hz, px-keys-held-2-s1r: 35 of 37 judged edge
-        // frames). A retarget can leave one such grid unshown; the next refresh sends the grid it asks for. Elsewhere it
-        // is the grid the view's committed bounds fit (a split's, close's or zoom's spring holds its grid to the landing),
-        // and the landing calls this again with the new bounds (``frameDidLand()``). A divider drag follows the same rule
-        // as a key resize (RESIZE P0 12, m55): its grid goes with the size asked, and the presenter holds that size's
-        // frame for the program's redraw (``programHoldTicks``). It went only once its size showed (cmux-ad m29), so the
-        // program redrew a refresh after the divider and every drag frame showed its previous picture clipped.
+        // frames). A retarget can leave one such grid unshown; the next refresh sends the grid it asks for. A divider drag
+        // and a pane's split, close, zoom or unzoom move (one final size from its first frame,
+        // ``TerminalFramePresenter/ridesCommitMotion(_:)``) send it the same way (RESIZE P0 12, m55; Aziz, 2026-12-01).
+        // They sent it only once the size showed, so the program redrew after its frame was on screen (a drag's frames
+        // showed its previous picture clipped, cmux-ad m29; a zoom's the screen a program cleared, 60 to 90 ms in).
+        // Elsewhere it is the grid the committed bounds fit; the landing calls this again (``frameDidLand()``).
         let keyResize = followsKeyResize
-        let asksGrid = keyResize || isFollowingResizeGesture
+        let asksGrid = keyResize || isFollowingResizeGesture || TerminalFramePresenter.ridesCommitMotion(self)
         let reported = asksGrid ? Self.grid(fitting: size) : shownGrid(on: surface, fallback: size)
         guard let desired = reported else { return publish(size: size, grid: nil) }
         publish(size: size, grid: desired)
@@ -561,13 +575,13 @@ public final class TerminalSurfaceView: NSView {
     }
 
     /// Whether a key resize drives this view's size (``updateSurfaceSize(forceReport:justShown:drawingAhead:)``): its host
-    /// follows its pane's key hold, or the key's turn drew the press's first size ahead or the hold's end asked its final
-    /// size (``TerminalHostView`` `aheadOfKeyResize`, never a snapped split's, close's or zoom's) and that size is with
+    /// follows its pane's key hold, or a press drew its size ahead or its snap asked it (``TerminalHostView``
+    /// `aheadOfKeyResize`, `frameOwnership.keyResize`; never a split's, close's or zoom's) and that size is with
     /// Ghostty. A drag that began meanwhile is not a key resize (it sends the same asked grid, ``isFollowingResizeGesture``).
     var followsKeyResize: Bool {
         guard !isFollowingResizeGesture, let host = superview as? TerminalHostView else { return false }
         return host.surfaceFollowsArea
-            || (host.aheadOfKeyResize && (frameOwnership.ahead != nil || frameOwnership.inFlight != nil))
+            || frameOwnership.followsKeyResize(hostMark: host.aheadOfKeyResize)
     }
 
     /// The grid Ghostty fits to the size it was given; nil when no whole cell fits.
@@ -687,7 +701,7 @@ public final class TerminalSurfaceView: NSView {
     private func holdPresentedFrame(volatile: Bool) -> TerminalRevealReport.SavedFrame {
         if volatile {
             volatileFrame = presentedFrame === givenAwayFrame ? nil : presentedFrame
-            volatileFrame?.makeVolatile()
+            if let frame = volatileFrame { pictureThenMakeVolatile(frame) }
             return .none
         }
         guard let frame = volatileFrame else { return .none }
@@ -699,6 +713,28 @@ public final class TerminalSurfaceView: NSView {
             return .purged
         }
         return .kept
+    }
+
+    /// Pictures `frame` (paused now) off the main thread, then makes it volatile while it is still the paused frame.
+    /// A frame already pictured (the same surface, unchanged since) turns volatile at once: a plain switch back and
+    /// forth costs no render.
+    private func pictureThenMakeVolatile(_ frame: IOSurface) {
+        let source = (frame: ObjectIdentifier(frame), seed: frame.seed)
+        if let last = pausedPictureSource, last.frame == source.frame, last.seed == source.seed, pausedPicture != nil {
+            return frame.makeVolatile()
+        }
+        picturing = frame
+        let surface = SendableSurface(surface: frame), side = Self.pausedPictureSide
+        Task { [weak self] in  // task-owner: one bounded off-main render per pause; the frame stays non-volatile until it ends
+            let picture = await Task.detached(priority: .utility) { TerminalSnapshotRenderer.render(surface, maxPixelSize: side) }.value
+            guard let self else { return }
+            if self.picturing === frame { self.picturing = nil }
+            if let picture {
+                self.pausedPicture = picture
+                self.pausedPictureSource = source
+            }
+            if self.volatileFrame === frame { frame.makeVolatile() }
+        }
     }
 
     /// The presented frame for one reader (hover pictures): a paused surface's volatile frame is
@@ -715,7 +751,7 @@ public final class TerminalSurfaceView: NSView {
     }
 
     func endFrameRead(_ frame: IOSurface) {
-        if frame === volatileFrame { frame.makeVolatile() }
+        if frame === volatileFrame, frame !== picturing { frame.makeVolatile() }  // one being pictured turns volatile after
     }
 
     /// `frame` is shown by another view from now on (a replacement session's carried frame): this

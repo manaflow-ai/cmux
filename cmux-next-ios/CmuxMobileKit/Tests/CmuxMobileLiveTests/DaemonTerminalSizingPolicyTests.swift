@@ -14,7 +14,7 @@ import Testing
 @MainActor @Suite struct DaemonTerminalSizingPolicyTests {
     private func session(_ daemon: FakeTerminalDaemon) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        return DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        return DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
     }

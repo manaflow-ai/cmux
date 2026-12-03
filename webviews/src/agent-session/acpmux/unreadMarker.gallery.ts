@@ -96,6 +96,23 @@ const afterTool = newChat(
   12,
 );
 
+// Leo, 2026-11-29: "ok i just saw "8 new messages" settle in between two of my steered messages instead
+// of going on the closest worked for. new or old, doesn't matter". The place the person left falls
+// between two of their steers inside one turn; the line rides that turn's closest Worked for.
+const betweenSteers = chat(
+  [
+    ...seenTurns,
+    user("Run the whole suite and fix whatever breaks", 70),
+    activity([tool("bun test src/fetch", "execute", "completed")], 69),
+    assistant("Two retry cases fail; reading the client next.", 68),
+    user("also keep the request id on retries", 67, { steer: "landed" }),
+    newLine(66.5),
+    user("and run the fuzz corpus after", 66, { steer: "landed" }),
+    ...newMessages(8, 65),
+  ],
+  { sinceKey: NEW_MARK, sinceLands: true },
+);
+
 /// A return: the view lands at the line, not the latest message.
 const landed: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector(".cv-since[data-shown]"));
@@ -201,6 +218,11 @@ export default agentPaneEntry({
     "after-user-message": {
       note: "The line straight after the person's own message (Leo's screenshot): what they asked, then where the replies they missed begin.",
       snapshot: afterUser,
+      play: landed,
+    },
+    "between-steers": {
+      note: 'The place the person left falls between two of their steers: "8 new messages" goes on the turn\'s closest Worked for, not between the steers (Leo, 2026-11-29).',
+      snapshot: betweenSteers,
       play: landed,
     },
     "after-tool-run": {

@@ -349,28 +349,66 @@ class WorkflowTest(unittest.TestCase):
         jobs = wf["jobs"]
         self.assertEqual(jobs["find"]["permissions"], {"contents": "read"})
         self.assertNotIn("environment", jobs["find"])
-        self.assertIn("vars.FIXIT_HANDOFF != '0'", jobs["find"]["if"])
-        self.assertEqual(jobs["land"]["environment"], "ci-routing-agent")
+        self.assertIn("(vars.FIXIT_HANDOFF || '1') != '0'", jobs["find"]["if"])
+        # A secrets-only environment is a mapping that records no deployment (#67951: deployment: false).
+        environment = jobs["land"]["environment"]
+        self.assertEqual(environment["name"] if isinstance(environment, dict) else environment, "ci-routing-agent")
         self.assertIn("GLAEDA_ROUTE_APP_KEY", json.dumps(jobs["land"]))
         self.assertIn("feat-cmux-next", jobs["land"]["if"])
+
+    def test_cargo_option(self) -> None:
+        # Leo, 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge".
+        wf = self.load(fh.WORKFLOW)
+        dispatch = (wf.get("on") or wf.get(True))["workflow_dispatch"]["inputs"]["check"]
+        self.assertEqual(sorted(dispatch["options"]), sorted(fh.CHECKS))
+        find_steps = json.dumps(wf["jobs"]["find"]["steps"])
+        self.assertIn("setup-cmux-tui-rust", find_steps)
+        self.assertIn("install-zig-ci.sh", find_steps)
+        self.assertIn("fixit-handoff-patch", find_steps)
+        self.assertIn("needs.find.outputs.patched == 'true'", wf["jobs"]["land"]["if"])
+        self.assertIn("--patch", json.dumps(wf["jobs"]["land"]["steps"]))
 
     def test_callers_dispatch_from_a_job_of_their_own(self) -> None:
         for name, check_jobs in (("nightly.yml", ("check-nightly-webviews", "nightly-next-one")),):
             jobs = self.load(name)["jobs"]
             dispatch = jobs["fixit-handoff"]
             self.assertEqual(dispatch["permissions"], {"actions": "write"})
-            self.assertIn("vars.FIXIT_HANDOFF != '0'", dispatch["if"])
+            self.assertIn("(vars.FIXIT_HANDOFF || '1') != '0'", dispatch["if"])
             self.assertIn(fh.WORKFLOW, json.dumps(dispatch["steps"]))
             for job in check_jobs:
                 self.assertIn("fixit_nofix", jobs[job]["outputs"])
             self.assertEqual(jobs["check-nightly-webviews"]["permissions"], {"contents": "read"})
         post = self.load("cmux-next-post-merge.yml")["jobs"]["fixit-handoff"]
         self.assertEqual(post["permissions"], {"actions": "write"})
-        self.assertIn("vars.FIXIT_HANDOFF != '0'", post["if"])
+        self.assertIn("(vars.FIXIT_HANDOFF || '1') != '0'", post["if"])
         web = self.load("ci-web.yml")
         self.assertIn("fixit_nofix", (web.get("on") or web[True])["workflow_call"]["outputs"])
         for job in ("web-typecheck", "webviews-typecheck"):
             self.assertIn("fixit_nofix", web["jobs"][job]["outputs"])
+
+    def test_every_nightly_type_check_reaches_the_handoff(self) -> None:
+        """Every nightly.yml job that runs the webview type check hands a red with no machine fix to fixit-handoff.
+
+        2026-11-25 01:59-04:26Z: a TS2339 (`rollingSummary`, #51813 against #49723) failed four NEXT nightlies in
+        early-nightly-webviews, "nightly webview checks before the signer". fixit-compile logged "the red is left for
+        a fix agent", but that job had no fixit_nofix output and fixit-handoff neither needed it nor read it, while
+        the two jobs it does read (check-nightly-webviews, nightly-next-one) are skipped on that path. So
+        fixit-handoff.yml had 0 runs ever, and the feed published nothing for 5 h."""
+        jobs = self.load("nightly.yml")["jobs"]
+        dispatch = jobs["fixit-handoff"]
+        needs = dispatch["needs"] if isinstance(dispatch["needs"], list) else [dispatch["needs"]]
+        checkers = [name for name, job in jobs.items()
+                    if "fast_gate_webviews_checks.py" in json.dumps(job.get("steps", []))
+                    and "--skip typecheck" not in json.dumps(job.get("steps", []))]
+        self.assertIn("early-nightly-webviews", checkers)
+        for name in checkers:
+            with self.subTest(job=name):
+                self.assertIn("fixit_nofix", jobs[name].get("outputs", {}), f"{name} gives the hand-off no signal")
+                steps = jobs[name]["steps"]
+                self.assertTrue(any("fixit_handoff.py signal" in str(step.get("run", "")) for step in steps),
+                                f"{name} never reads fixit-compile's record")
+                self.assertIn(name, needs, f"fixit-handoff does not wait for {name}")
+                self.assertIn(f"needs.{name}.outputs.fixit_nofix == 'true'", dispatch["if"])
 
 
 if __name__ == "__main__":

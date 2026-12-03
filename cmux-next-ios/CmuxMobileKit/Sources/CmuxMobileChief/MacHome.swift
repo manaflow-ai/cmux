@@ -1,4 +1,5 @@
 import CmuxConversationCore
+import enum CmuxMobileModel.MacPresence
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
 import Foundation
@@ -252,6 +253,15 @@ public enum HomeListNote: Equatable, Sendable {
         if homeMacID != nil { return .connecting }
         return macsMayExist ? .loading : .none
     }
+
+    /// `make`'s `macsMayExist`: a Mac's list can still come with no Mac chosen. Only while Macs
+    /// are tracked live (`live`; the mock and a demo without a Mac link never answer), and the
+    /// account's Macs are not known yet or one of them is online. Before, a mock Home, or an
+    /// account whose every Mac is offline, said "Loading conversations…" forever (iOS release
+    /// bar read-back, 2026-11-22, shot 04).
+    public static func macsMayAnswer(live: Bool, macsKnown: Bool, anyOnline: Bool) -> Bool {
+        live && (!macsKnown || anyOnline)
+    }
 }
 
 /// What Home says while its Mac's list is not live (CMUX-489), in the Workspaces tab's words
@@ -292,12 +302,20 @@ public struct HomeConnectionStatus: Equatable, Sendable {
     /// `failed`: the last read failed. `retrying`: a retry runs.
     public static func make(linkDown: Bool, macOnline: Bool?, failed: Bool, retrying: Bool,
                             macName: String?) -> HomeConnectionStatus? {
+        make(presence: linkDown ? .down(listedOnline: macOnline) : .up, failed: failed, retrying: retrying,
+             macName: macName)
+    }
+
+    /// Home's status from the Mac's shared ``MacPresence`` (``AppStore/macPresence(_:)``), the one
+    /// answer every screen reads: "offline" only where that says the Mac is offline.
+    public static func make(presence: MacPresence, failed: Bool, retrying: Bool,
+                            macName: String?) -> HomeConnectionStatus? {
         // The Mac's name, or "your Mac" ("Your Mac" where it starts a sentence).
         let mac = macName ?? String(localized: "your Mac")
         let macAtStart = macName ?? String(localized: "Your Mac")
         let kind: Kind
-        if linkDown {
-            kind = macOnline == false ? .macOffline : .unreachable
+        if presence.isDown {
+            kind = presence.isMacOffline ? .macOffline : .unreachable
         } else if failed {
             kind = .failed
         } else if retrying {
@@ -639,9 +657,7 @@ public final class MacHomeFeed {
     /// The open session when there is one; nil when nothing can be kept (no account or Mac),
     /// unless `orEmpty`: then an empty one (its title and composer) for a conversation whose
     /// first open failed, so its screen never falls back to a full-screen error.
-    /// Its screen shows it only once it has a message (``ChiefSession/lastMessage``), with no bar:
-    /// a normal reconnect says nothing, and its loader marks it only past the quiet bound
-    /// (``MacConversationLoader``; Leo, 2026-11-16).
+    /// Its screen shows it only once it has a message (``ChiefSession/lastMessage``).
     public func keptSession(for route: MacConversationRoute, orEmpty: Bool = false) -> ChiefSession? {
         if let session = sessions[route.conversationID] ?? keptSessions[route.conversationID] { return session }
         let key = transcripts == nil ? nil : transcriptKey(route.conversationID)
@@ -651,12 +667,15 @@ public final class MacHomeFeed {
                                     participants: [identity.me, identity.chief])
         let session = ChiefSession(backend: ChiefOfflineBackend(reason: Self.keptReason, info: info), identity: identity,
                                    transcripts: key == nil ? nil : transcripts, transcriptKey: key)
+        session.unavailableTitle = Self.keptTitle
+        session.status = Self.keptReason
         session.macID = macID
         keptSessions[route.conversationID] = session
         return session
     }
 
-    /// Why a conversation shown from what the phone kept is not live (its offline backend's reason).
+    /// The bar over a conversation shown from what the phone kept while its channel opens.
+    static var keptTitle: String { String(localized: "Connecting to your Mac…") }
     static var keptReason: String { String(localized: "Showing the last messages. New ones load when it connects.") }
 
     /// Bumped each time the opened conversations close (a new link or another Mac):

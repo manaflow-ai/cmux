@@ -455,6 +455,7 @@ extension ConversationViewController {
     func presentPollVoteFailed(messageID: String) {
         let alert = UIAlertController(
             title: String(localized: "conversation.poll.voteFailed", defaultValue: "Poll vote failed.", bundle: .module),
+            // retry-prompt-ok: re-sends the person's vote
             message: String(localized: "conversation.poll.voteFailedDescription", defaultValue: "Your vote was not sent. Tap “Try Again” to resend your vote.", bundle: .module),
             preferredStyle: .alert
         )

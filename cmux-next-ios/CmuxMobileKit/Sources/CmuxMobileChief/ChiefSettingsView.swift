@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxConversationCore
 import CmuxMobileDesign
+import CmuxMobileModel
 import CmuxSpinner
 import OSLog
 import SwiftUI
@@ -215,6 +216,8 @@ public struct ChiefSettingsView: View {
             return session.isWorking ? String(localized: "Working in cmux Cloud") : String(localized: "Runs in cmux Cloud")
         }
         guard hasControl else {
+            // The Mac's link up (the shared ``MacPresence``): it is Chief, not the Mac, that is missing.
+            if session.macPresence.isUp { return session.unavailableReason ?? String(localized: "Chief isn't answering on your Mac") }
             return session.unavailableReason ?? String(localized: "Not connected to your Mac")
         }
         let mac = session.macName ?? String(localized: "your Mac")
@@ -427,24 +430,17 @@ public struct ChiefSettingsView: View {
     private var diagnosticsSection: some View {
         Section {
             DisclosureGroup(String(localized: "mobile.chief.diagnostics", defaultValue: "Diagnostics", bundle: .module)) {
-                diagnostic(String(localized: "Engine read"), session.engineError.map { String(describing: $0) } ?? "OK")
-                diagnostic(String(localized: "Report"), session.engineReportIsCurrent ? "Current" : (report == nil ? "None" : "Kept from earlier"))
+                LabeledContent("Engine read", value: session.engineError.map { String(describing: $0) } ?? "OK")
+                LabeledContent("Report", value: session.engineReportIsCurrent ? "Current" : (report == nil ? "None" : "Kept from earlier"))
                 if let failure = session.lastTurnFailure {
-                    diagnostic(String(localized: "Last failed turn"), failure.detail)
+                    LabeledContent("Last failed turn", value: failure.detail)
                 }
             }
         }
         .font(.caption)
+        .textSelection(.enabled)
         .accessibilityIdentifier("chief.settings.diagnostics")
         .listRowBackground(ChiefInfoGeometry.card)
-    }
-
-    private func diagnostic(_ name: String, _ value: String) -> some View {
-        LabeledContent {
-            InPlaceSelectionLabel(value, textStyle: .caption1, color: .secondaryLabel, alignment: .natural)
-        } label: {
-            InPlaceSelectionLabel(name, textStyle: .caption1)
-        }
     }
     #endif
 
@@ -488,6 +484,7 @@ public struct ChiefSettingsView: View {
         if let backend = error as? ConversationBackendError, backend.code == -1 { return backend.message }
         // No answer from the Mac is not Chief refusing (the old copy blamed Chief for a dropped link).
         switch ChiefEngineProblem(error) {
+        // retry-prompt-ok: a failed settings change or stop the person made
         case .macUnreachable: return String(localized: "Can't reach your Mac. Make sure it's awake and connected, then try again.")
         case .chiefBusy: return String(localized: "mobile.chief.busy", defaultValue: "Chief is busy. Try again.", bundle: .module)
         default: break

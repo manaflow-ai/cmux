@@ -35,8 +35,15 @@ use crate::store::ColdMoved;
 pub(crate) const SETTING_ON: &str = "agents.chats.coldSegments";
 /// zstd's level for them.
 pub(crate) const SETTING_LEVEL: &str = "agents.chats.coldSegmentsLevel";
+/// Whether segment `000000`, a fork's or moved chat's history, goes cold too (on unless false).
+pub(crate) const SETTING_HISTORY: &str = "agents.chats.coldSegmentsHistory";
 /// The most sealed segments of one chat a round moves.
 pub const PER_PASS: usize = 2;
+
+/// Held by each move ([`Hub::cold_segments_of`]): the worker and the store budget pass
+/// (`hub/session_budget_watch.rs`) both move segments, and a segment's archive is staged under
+/// one temporary name (`store/cold_segments.rs` `tmp_of`), so two moves never run at once.
+static MOVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The zstd level to move segments at, from the settings document; None when the setting is off.
 pub(crate) fn level_of(doc: &Value) -> Option<i32> {
@@ -49,6 +56,20 @@ pub(crate) fn level_of(doc: &Value) -> Option<i32> {
         .filter(|v| (1..=19).contains(v))
         .unwrap_or(crate::store::cold_segments::DEFAULT_LEVEL);
     Some(level)
+}
+
+/// [`SETTING_HISTORY`] from the settings document: on unless it is `false`.
+pub(crate) fn history_of(doc: &Value) -> bool {
+    crate::user_settings::value(doc, SETTING_HISTORY) != Some(Value::Bool(false))
+}
+
+/// [`history_of`] of the settings file as it is now; on when it does not read.
+#[cfg(not(test))]
+fn history_now() -> bool {
+    match crate::user_settings::read() {
+        crate::user_settings::Settings::Parsed(doc) => history_of(&doc),
+        _ => true,
+    }
 }
 
 /// [`level_of`] of the settings file as it is now.
@@ -134,12 +155,15 @@ impl Hub {
         id: &str,
         level: Option<i32>,
     ) -> anyhow::Result<(ColdMoved, bool)> {
+        let _one = MOVING.lock().unwrap_or_else(|e| e.into_inner());
         let session = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
         if session.as_deref().is_some_and(|s| !self.cold_segments_movable(s)) {
             return Ok((ColdMoved::default(), false));
         }
         self.store.settle_cold_segments(id)?;
         let Some(level) = level else { return Ok((ColdMoved::default(), false)) };
+        #[cfg(not(test))]
+        crate::store::cold_segments::set_history(history_now());
         let Some(staged) = self.store.stage_cold_segments(id, PER_PASS, level)? else {
             return Ok((ColdMoved::default(), false));
         };
@@ -240,6 +264,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "cold_segments_tests.rs"]
 mod tests;

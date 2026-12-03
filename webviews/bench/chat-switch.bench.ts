@@ -42,6 +42,7 @@ import { diff as heapDiff, takeSnapshot, type Snapshot } from "./heapProbe";
 import { perfRow as printRow, TARGET_MS } from "./perfRow";
 import { addStabilityProbe, cpuSession, measureIdle, settledAt, type Idle } from "./stability";
 import { addRenderCountProbe, formatRenderCounts, renderCountsReset, renderCountsTake } from "./renderCounts";
+import { sharedPaneDir } from "./support/sharedBuilds";
 
 const ROUNDS = Number(process.argv[2] ?? 7);
 const TURNS = Number(process.argv[3] ?? 300);
@@ -313,18 +314,22 @@ try {
     },
   ]);
 
-  const out = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "chat-switch-bench-"));
-  releases.push(["pane build", () => fs.rmSync(out, { recursive: true, force: true })]);
+  // Under bench/web-ui-suite.ts, the suite's one pane build of the run (bench/support/sharedBuilds.ts).
+  const variant = Boolean(PROFILE || RENDERS || process.env.HEAP_PROBE);
+  const shared = sharedPaneDir({ variant });
+  const out = shared ?? fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "chat-switch-bench-"));
+  if (!shared) releases.push(["pane build", () => fs.rmSync(out, { recursive: true, force: true })]);
   const { build } = await import("vite");
-  await build({
-    configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
-    build: {
-      outDir: out,
-      emptyOutDir: true,
-      ...(PROFILE || RENDERS || process.env.HEAP_PROBE ? { minify: false } : {}),
-    },
-    logLevel: "error",
-  });
+  if (!shared)
+    await build({
+      configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
+      build: {
+        outDir: out,
+        emptyOutDir: true,
+        ...(variant ? { minify: false } : {}),
+      },
+      logLevel: "error",
+    });
   const statics = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -416,6 +421,36 @@ try {
         timeout: 120_000,
         polling: 100,
       });
+      // DUMP_DOM=path: write A's painted page (its sheets inlined) for bench/chat-hide-storm.bench.ts, then stop.
+      if (process.env.DUMP_DOM) {
+        // fixed-wait: let the pane's late rows and heights settle before the markup is taken.
+        await page.waitForTimeout(2_000);
+        const html = await page.evaluate(() => {
+          const css = [...document.styleSheets]
+            .map((sheet) => {
+              try {
+                return [...sheet.cssRules].map((rule) => rule.cssText).join("\n");
+              } catch {
+                return "";
+              }
+            })
+            .join("\n");
+          const doc = document.documentElement.cloneNode(true) as HTMLElement;
+          for (const node of doc.querySelectorAll("script, link[rel=stylesheet], style")) node.remove();
+          const style = document.createElement("style");
+          // The pane's main sheet's id (chatSnapshot/shared.ts PAGE_STYLE_ID): a capture carries no copy of it.
+          style.id = "cmux-pane-styles";
+          style.textContent = css;
+          doc.querySelector("head")!.append(style);
+          return `<!doctype html>${doc.outerHTML}`;
+        });
+        fs.writeFileSync(process.env.DUMP_DOM, html);
+        console.log(
+          `chat-switch: wrote the ${TURNS}-turn painted page (${html.length} bytes) to ${process.env.DUMP_DOM}`,
+        );
+        await release();
+        process.exit(0);
+      }
       // fixed-wait: the arm deliberately switches before or after the known idle read-ahead delay.
       await page.evaluate((idle) => new Promise<void>((resolve) => setTimeout(resolve, idle)), idle);
       if (
@@ -671,8 +706,8 @@ try {
       if (still) {
         await settledAt(page);
         [quiet] = await measureIdle([{ page, cdp }]);
-        // Then the chat left alone, past the 10 s a page beats before it rests (pageHealth.ts): with
-        // nothing changing, nothing should wake.
+        // Then the chat left alone, past the beat before a page rests (pageHealth.ts) and its slack
+        // jobs' windows (slackTimers.ts): with nothing changing, nothing should wake.
         await new Promise((resolve) => setTimeout(resolve, STEADY_AFTER_MS));
         [steady] = await measureIdle([{ page, cdp }], STEADY_MS);
       }
@@ -792,6 +827,7 @@ try {
       unit: "count",
       target: 0,
       floor: 0.5,
+      ...(quiet.sources.length ? { sources: quiet.sources } : {}),
     });
     if (quiet.cpuMs !== null)
       perfRow({
@@ -819,6 +855,7 @@ try {
         unit: "count",
         target: 0,
         floor: 0.5,
+        ...(steady.sources.length ? { sources: steady.sources } : {}),
       });
     }
   }

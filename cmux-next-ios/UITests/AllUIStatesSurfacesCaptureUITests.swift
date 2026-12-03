@@ -41,8 +41,8 @@ final class AllUIStatesSurfacesCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "attach-menu", args: ["-cmux-mobile-demo", "ws-terminal-armed"]) { app in
                 C.tap(C.any(app, "terminal.composer.attach"), "attach")
             },
-            Scene(group: g, id: "voice-button-agent-running", args: ["-cmux-mobile-demo", "voice-terminal", "-composer.voiceButton", "sendButton"]),
-            Scene(group: g, id: "voice-mode-terminal", args: ["-cmux-mobile-demo", "voice-terminal", "-composer.voiceButton", "sendButton"],
+            Scene(group: g, id: "voice-button-agent-running", args: ["-cmux-mobile-demo", "voice-terminal"]),
+            Scene(group: g, id: "voice-mode-terminal", args: ["-cmux-mobile-demo", "voice-terminal"],
                   env: ["CMUX_MOBILE_VOICE_MODE_DEMO": "1", "CMUX_MOBILE_VOICE_MODE_DEMO_PROMPT": "list the files"]) { app in
                 C.steps([{ C.tap(app.buttons["terminal.composer.voice"], "voice button") }, { C.wait(app.staticTexts["voiceMode.caption"].firstMatch, "voice caption", timeout: 10) }])
             },
@@ -119,17 +119,6 @@ final class AllUIStatesSurfacesCaptureUITests: UIStateCaptureCase {
             Scene(group: s, id: "viewer-keyboard", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore"], signedIn: false) { app in
                 C.tap(app.buttons["Keyboard"].firstMatch, "Keyboard button")
             },
-            // The Mac is locked or its display asleep (a black picture): the notice, in each placement.
-            Scene(group: s, id: "viewer-mac-locked-banner", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore",
-                                                                   "-CmuxMobileScreenSharingDemoSource", "locked"], signedIn: false),
-            Scene(group: s, id: "viewer-mac-asleep-banner", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore",
-                                                                   "-CmuxMobileScreenSharingDemoSource", "asleep"], signedIn: false),
-            Scene(group: s, id: "viewer-mac-locked-card", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore",
-                                                                 "-CmuxMobileScreenSharingDemoSource", "locked",
-                                                                 "-CmuxMobileScreenSharingDemoNotice", "card"], signedIn: false),
-            Scene(group: s, id: "viewer-mac-locked-toolbar", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore",
-                                                                    "-CmuxMobileScreenSharingDemoSource", "locked",
-                                                                    "-CmuxMobileScreenSharingDemoNotice", "toolbar"], signedIn: false),
             Scene(group: s, id: "viewer-landscape", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore"], signedIn: false) { app in
                 XCUIDevice.shared.orientation = .landscapeLeft
                 let window = app.windows.firstMatch
@@ -170,6 +159,20 @@ final class AllUIStatesSurfacesCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "image-zoom", args: ["-CmuxMobileDemo", "acp-parity", "-CmuxMobileDemoPhases", "artifacts", "-cmux-mobile-image-zoom-demo"], ready: .clock(16)),
             Scene(group: g, id: "large-preview", args: ["-cmux-mobile-demo", "large-preview"]),
             Scene(group: g, id: "large-preview-low-space", args: ["-cmux-mobile-demo", "large-preview-low-space"]),
+        ])
+    }
+
+    /// The stand-ins a tab card's picture draws (math, running tool, menu; A, B and C), each through
+    /// `ImageRenderer`, in light and dark and under two Mac themes. Fails when a picture holds no image.
+    @MainActor
+    func testStillPictures() {
+        let g = "11 Tab card still pictures"
+        capture([
+            // The gallery takes its scheme from -cmux-mobile-gallery-appearance, not the device's look.
+            Scene(group: g, id: "stills-light", args: ["-cmux-mobile-recovery-gallery", "stills", "-cmux-mobile-gallery-appearance", "light"], looks: [.light], ready: .clock(3)),
+            Scene(group: g, id: "stills-dark", args: ["-cmux-mobile-recovery-gallery", "stills", "-cmux-mobile-gallery-appearance", "dark"], looks: [.dark], ready: .clock(3)),
+            Scene(group: g, id: "stills-mocha", args: ["-cmux-mobile-recovery-gallery", "stills-mocha", "-cmux-mobile-gallery-appearance", "dark"], looks: [.dark], ready: .clock(3)),
+            Scene(group: g, id: "stills-solarized", args: ["-cmux-mobile-recovery-gallery", "stills-solarized", "-cmux-mobile-gallery-appearance", "light"], looks: [.light], ready: .clock(3)),
         ])
     }
 }

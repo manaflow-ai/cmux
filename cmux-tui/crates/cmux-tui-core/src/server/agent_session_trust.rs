@@ -38,6 +38,8 @@ use serde_json::{Value, json};
 use super::agent_session_start::{connect, store_host, vm_word};
 use super::{MessageWriter, Refusal, SurfaceId, ok, refuse};
 use crate::mux::Mux;
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 
 pub const AGENT_SESSION_TRUST_CAPABILITY: &str = "agent-session-trust-v1";
@@ -175,7 +177,7 @@ pub(super) fn home_rule(cwd: &str, home_confirmed: bool) -> Result<(), Refusal> 
 /// VM, #28788). The machine kind gate ran before, so a word it refused never
 /// reaches here.
 pub(super) fn callers_own_cloud_vm(mux: &Mux, vm_kind: &Option<Option<String>>) -> bool {
-    vm_word(vm_kind) == Some("owner") && mux.control_clients.agent_sessions.starts.on_cloud_vm()
+    vm_word(vm_kind) == Some("owner") && mux.control_clients().agent_sessions.starts.on_cloud_vm()
 }
 
 /// The folder a start on the caller's own Cloud VM runs in when no folder was
@@ -183,7 +185,21 @@ pub(super) fn callers_own_cloud_vm(mux: &Mux, vm_kind: &Option<Option<String>>) 
 /// never share state. An older caller that supplied the home folder without a
 /// confirmation is treated as the same no-folder choice; an explicitly chosen
 /// folder (including Use Home Folder) is preserved.
+///
+/// `agent-session-prewarm` resolves its folder with this too, so a no-folder chat's agent warms
+/// in the very folder its start then runs in (agent_session_prewarm.rs).
 pub(super) fn owner_cloud_cwd(
+    own: bool,
+    cwd: Option<&str>,
+    home_confirmed: bool,
+    chat_id: u64,
+) -> Option<String> {
+    owner_cloud_cwd_in(crate::platform::home_dir().as_deref(), own, cwd, home_confirmed, chat_id)
+}
+
+/// [`owner_cloud_cwd`] under `home` (tests use a temporary one).
+pub(super) fn owner_cloud_cwd_in(
+    home: Option<&std::path::Path>,
     own: bool,
     cwd: Option<&str>,
     home_confirmed: bool,
@@ -192,16 +208,16 @@ pub(super) fn owner_cloud_cwd(
     if !own || home_confirmed {
         return None;
     }
+    let home = home?;
     let no_folder = match cwd {
         None => true,
-        Some(cwd) => {
-            let home =
-                crate::platform::home_dir().and_then(|home| std::fs::canonicalize(home).ok());
-            home.zip(std::fs::canonicalize(cwd).ok()).is_some_and(|(home, cwd)| home == cwd)
-        }
+        Some(cwd) => std::fs::canonicalize(home)
+            .ok()
+            .zip(std::fs::canonicalize(cwd).ok())
+            .is_some_and(|(home, cwd)| home == cwd),
     };
     no_folder
-        .then(|| super::agent_session_folders::own_chat_folder(chat_id, true))
+        .then(|| super::agent_session_folders::own_chat_folder(home, chat_id))
         .flatten()
         .map(|path| path.to_string_lossy().into_owned())
 }
@@ -284,14 +300,14 @@ pub(super) fn routed(
     if params.home_confirmed || params.vm_kind.is_some() {
         return Err(fail(Refusal::BadRequest));
     }
-    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return Err(fail(Refusal::NotTrusted));
     }
     mux.agent_host_gate(client, None).map_err(fail)?;
     if !own_agent_tab(mux, params.surface) {
         return Err(fail(Refusal::UnknownTab));
     }
-    let socket = mux.control_clients.agent_sessions.socket().ok_or(fail(Refusal::Unavailable))?;
+    let socket = mux.control_clients().agent_sessions.socket().ok_or(fail(Refusal::Unavailable))?;
     let Some(_slot) = CallSlot::take() else { return Err(fail(Refusal::Limit)) };
     run(mux, &socket, &params).map_err(fail)
 }
@@ -314,3 +330,7 @@ fn run(mux: &Mux, socket: &std::path::Path, params: &TrustParams) -> Result<Valu
     link.close();
     result
 }
+
+#[cfg(test)]
+#[path = "agent_session_trust_tests.rs"]
+mod tests;

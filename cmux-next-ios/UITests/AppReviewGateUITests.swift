@@ -96,25 +96,39 @@ final class AppReviewGateUITests: XCTestCase {
         let app = launch(setupComplete: false)
         defer { app.terminate() }
         var seen: [String] = []
-        for step in 0..<8 {
+        for step in 0..<10 {
             if app.tabBars.firstMatch.exists { break }
-            if app.scrollViews["setup.teams.choose"].exists, app.buttons["Manaflow"].exists {
+            // Each tap pushes the next page; the tapped page's controls stay in the tree while it
+            // slides out, so wait for them to leave before looking again (a second tap on the
+            // intro's Continue mid-push found nothing and failed the gate).
+            if app.buttons["setup.intro.continue"].exists {
+                seen.append("intro")
+                capture("onboarding-\(step)-intro", app)
+                app.leaveIntro()
+                _ = app.buttons["setup.intro.continue"].waitForNonExistence(timeout: 5)
+            } else if app.scrollViews["setup.teams.choose"].exists, app.buttons["Manaflow"].exists {
                 seen.append("team")
                 capture("onboarding-\(step)-team", app)
                 app.buttons["Manaflow"].tap()
+                _ = app.scrollViews["setup.teams.choose"].waitForNonExistence(timeout: 5)
             } else if app.buttons["setup.pair-mac.cta"].exists {
                 seen.append("pair-mac")
                 capture("onboarding-\(step)-pair-mac", app)
                 XCTAssertEqual(app.buttons["setup.pair-mac.cta"].label, "Not now",
                                "with no Mac online, Connect your Mac must offer Not now")
                 app.buttons["setup.pair-mac.cta"].tap()
+                _ = app.buttons["setup.pair-mac.cta"].waitForNonExistence(timeout: 5)
             } else if app.buttons["Not now"].exists {
                 seen.append("notifications")
                 capture("onboarding-\(step)-notifications", app)
                 app.buttons["Not now"].tap()
+                _ = app.buttons["Not now"].waitForNonExistence(timeout: 5)
             } else {
-                _ = waitForAny([app.tabBars.firstMatch, app.scrollViews["setup.teams.choose"],
-                                app.buttons["setup.pair-mac.cta"], app.buttons["Not now"]], timeout: 10)
+                // The team page's button, not its scroll view: the page can show before its
+                // teams load, and waiting on the page alone would spend a pass.
+                _ = waitForAny([app.tabBars.firstMatch, app.buttons["Manaflow"],
+                                app.buttons["setup.pair-mac.cta"], app.buttons["Not now"],
+                                app.buttons["setup.intro.continue"]], timeout: 10)
             }
         }
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10),
@@ -130,7 +144,8 @@ final class AppReviewGateUITests: XCTestCase {
     func testOnboardingHasNoDeadControls() throws {
         let dead = walkControls(screen: "onboarding", reach: {
             let app = self.launch(setupComplete: false)
-            XCTAssertTrue(self.waitForAny([app.scrollViews["setup.teams.choose"], app.buttons["setup.pair-mac.cta"]], timeout: 20),
+            XCTAssertTrue(self.waitForAny([app.buttons["setup.intro.continue"], app.scrollViews["setup.teams.choose"],
+                                           app.buttons["setup.pair-mac.cta"]], timeout: 20),
                           "onboarding must show; on screen: \(self.onScreen(app))")
             return app
         }, skip: ["setup.sign-out", "Sign out", "Sign Out"])
@@ -217,10 +232,11 @@ final class AppReviewGateUITests: XCTestCase {
             XCTAssertTrue(consent.buttons["Not Now"].exists, "the AI sharing question must offer Not Now")
             if agree.exists { agree.tap() }
         }
-        capture("chief-02-sent", app)
         let mine = messages.matching(NSPredicate(format: "label CONTAINS %@", draft)).firstMatch
         XCTAssertTrue(mine.waitForExistence(timeout: 10),
                       "the sent message must show; app alert: \(app.alerts.firstMatch.exists ? app.alerts.firstMatch.label : "none"); transcript: \(transcript(messages)); on screen: \(onScreen(app))")
+        // Once the message has landed: taken at the tap, the still caught the bubble in flight.
+        capture("chief-02-sent", app)
         // The mock Chief reads, types, then replies within about 4 s: a
         // message from Chief below the one sent.
         let fromChief = messages.matching(NSPredicate(format: "label BEGINSWITH %@", "Chief"))
@@ -405,6 +421,8 @@ final class AppReviewGateUITests: XCTestCase {
         let email = app.buttons["Continue with email"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "sign-in must show; on screen: \(onScreen(app))")
         capture("type-xxxl-signin", app)
+        // Judged at the top, as it opens, and again after scrolling to the end.
+        assertNothingOffscreen(app, step: "type-xxxl-signin-top")
         for label in ["Continue with Apple", "Continue with Google", "Continue with GitHub", "Continue with email"] {
             let button = app.buttons[label]
             scrollTo(button, in: app)
@@ -618,6 +636,12 @@ final class AppReviewGateUITests: XCTestCase {
         environment: [String: String] = [:]
     ) -> XCUIApplication {
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore"]
+        // The same stills on every run, so a run's screens compare with its base's: mock data
+        // stamped at one fixed instant (2026-10-02 21:20 UTC) read in one time zone, and every
+        // spinner held still. Unfixed, a third of the screens differed between two runs of the
+        // same commit (a row's "12:41 AM", a spinner's angle).
+        app.launchArguments += ["-cmux-mobile-fixed-now", "1790976000", "-cmux-stills"]
+        app.launchEnvironment["TZ"] = "America/Los_Angeles"
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if signedIn {
             app.launchArguments += ["-cmuxMobile.setupComplete", setupComplete ? "YES" : "NO"]
@@ -772,8 +796,16 @@ final class AppReviewGateUITests: XCTestCase {
             guard button.exists, button.isHittable else { continue }
             let frame = button.frame
             if keyboards.contains(where: { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) }) { continue }
-            // A row of a scrolling list may run past the bottom edge; a
-            // control cut off at the sides is a layout glitch.
+            // A row of a scrolling list may run past the top or bottom edge;
+            // it is judged where it is whole (at the top, or once scrolled
+            // to). On iPad a control scrolled partly off the top reports its
+            // frame in the iPhone app's own unscaled points, not the screen's
+            // (feat-cmux-next gate run 45740664901: Continue with Apple at
+            // (20, -30, 350, 217.5), 390 pt wide less 20 pt margins, while it
+            // drew inside the window at (199, 0, 635, 1376)), so its sides
+            // would be judged against the wrong space.
+            guard frame.minY >= window.minY - 1, frame.maxY <= window.maxY + 1 else { continue }
+            // A control cut off at the sides is a layout glitch.
             XCTAssertTrue(
                 frame.minX >= window.minX - 1 && frame.maxX <= window.maxX + 1 && frame.intersects(window),
                 "\(step): \(button.identifier.isEmpty ? button.label : button.identifier) is outside the window \(frame) vs \(window)"
@@ -785,9 +817,25 @@ final class AppReviewGateUITests: XCTestCase {
     private func capture(_ name: String, _ app: XCUIApplication) {
         // The whole screen: on iPad the app's own screenshot is cropped to the
         // phone-sized frame at the screen's corner, not to its window.
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let shot = XCTAttachment(screenshot: settledScreenshot())
         shot.name = "gate-\(isIPad ? "ipad" : "iphone")-\(name)"
         shot.lifetime = .keepAlways
         add(shot)
+    }
+
+    /// The screen once it holds still: two shots a quarter second apart that match (a transition,
+    /// a scroll or a keyboard has finished moving), else the last one after 3 s.
+    @MainActor
+    private func settledScreenshot() -> XCUIScreenshot {
+        var shot = XCUIScreen.main.screenshot()
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            // An intentional, bounded wait: a quarter second between two shots.
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "settle")], timeout: 0.25)
+            let next = XCUIScreen.main.screenshot()
+            if next.pngRepresentation == shot.pngRepresentation { return next }
+            shot = next
+        }
+        return shot
     }
 }

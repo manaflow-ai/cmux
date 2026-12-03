@@ -62,9 +62,15 @@ public struct ScreenSharingPage: View {
             service.listChanged()
             connectToNamedMac()
         }
-        .fullScreenCover(item: Binding(get: { service.viewerOnScreen }, set: { if $0 == nil { service.dismissViewer() } })) { viewer in
-            ScreenSharingViewerScreen(viewer: viewer, retry: { viewer.request(viewer.lastScope) },
-                                      close: { service.dismissViewer() })
+        // One cover for both paths, so a link stream that fails hands over to the hub's viewer.
+        .fullScreenCover(item: Binding(get: { service.screenOnScreen }, set: { if $0 == nil { service.dismissViewer() } })) { screen in
+            switch screen {
+            case let .hub(viewer):
+                ScreenSharingViewerScreen(viewer: viewer, retry: { viewer.request(viewer.lastScope) },
+                                          close: { service.dismissViewer() })
+            case let .link(viewer):
+                ScreenSharingLinkScreen(viewer: viewer, close: { service.dismissViewer() })
+            }
         }
         .alert(service.alert.map { $0.refusal.title($0.hostName) } ?? "",
                isPresented: Binding(get: { service.alert != nil }, set: { if !$0 { service.alert = nil } }),
@@ -73,23 +79,12 @@ public struct ScreenSharingPage: View {
         } message: { alert in
             if let message = alert.refusal.message { Text(message) }
         }
-        .alert(service.shareProblem.map { "Couldn't share \($0.hostName)" } ?? "",
-               isPresented: Binding(get: { service.shareProblem != nil }, set: { if !$0 { service.shareProblem = nil } }),
-               presenting: service.shareProblem) { _ in
-            Button("OK", role: .cancel) {}
-        } message: { problem in
-            Text(problem.message)
-        }
         .accessibilityIdentifier("screenSharing.page")
     }
 
     @ViewBuilder private func alertActions(_ alert: ScreenSharingMacAlert) -> some View {
         switch alert.refusal {
         case .notShared, .hostOffline, .permissionNone:
-            if alert.refusal == .notShared {
-                // The person's yes: the only thing that signs a share approval (cmuxterm-hq#18912).
-                Button("Share \(alert.hostName)") { service.share(alert.hostID, scope: alert.requested) }
-            }
             Button("Check Again") {
                 checking?.cancel()
                 // task-owner: one list refresh for the alert's Check Again, then that tap's outcome;
@@ -101,6 +96,7 @@ public struct ScreenSharingPage: View {
             Button("Connect View Only") { service.select(alert.hostID, scope: .view) }
             Button("Cancel", role: .cancel) {}
         case .other:
+            // retry-prompt-ok: asks the Mac to start a screen share again (its person may have to Allow it).
             Button("Try Again") { service.select(alert.hostID, scope: alert.requested) }
             Button("Cancel", role: .cancel) {}
         case .notFound:
@@ -118,7 +114,7 @@ public struct ScreenSharingPage: View {
     /// be shared now. One that can't stays in the list, and says why when it's tapped.
     private func connectToNamedMac() {
         // Only from a read list: a Mac drawn from the last one may be offline or not shared now.
-        guard !connectedOnce, service.discovery == .listed, service.viewer == nil, service.alert == nil,
+        guard !connectedOnce, service.discovery == .listed, service.viewer == nil, service.linkViewer == nil, service.alert == nil,
               let mac = Self.namedMac(connectTo, in: service.macs, unavailable: { service.unavailability(of: $0) }) else { return }
         connectedOnce = true
         service.connect(to: mac, scope: service.preferences.defaultScope)
@@ -161,6 +157,8 @@ public struct ScreenSharingPage: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("screenSharing.failed")
+                    // retry-prompt-ok: starting again takes the connection back from the iPhone's other
+                    // connection, or registers a removed or signed-out iPhone again.
                 Button("Try Again") { Task { await service.refresh() } }
             case .listed:
                 if macs.isEmpty {
@@ -172,12 +170,9 @@ public struct ScreenSharingPage: View {
             ForEach(macs) { mac in
                 ScreenSharingMacRow(mac: mac, access: service.access(to: mac),
                                     connecting: service.pendingSelection?.hostID == mac.id
-                                        || service.sharing?.hostID == mac.id
-                                        || (service.viewerOnScreen == nil && service.viewer?.hostID == mac.id
+                                        || (service.screenOnScreen == nil && service.viewer?.hostID == mac.id
                                             && service.viewer?.phase.isRequesting == true)) { scope in
                     select(mac, scope: scope)
-                } share: {
-                    service.share(mac)
                 }
             }
         } header: {
@@ -197,8 +192,6 @@ struct ScreenSharingMacRow: View {
     var connecting = false
     /// Connect, or say why not; nil asks for the default scope.
     let connect: (SessionScope?) -> Void
-    /// Share this Mac from the iPhone (a Mac that's online and not shared).
-    var share: () -> Void = {}
 
     private var available: Bool { mac.online && mac.macScreenShared && access != .none }
 
@@ -226,8 +219,6 @@ struct ScreenSharingMacRow: View {
             if available {
                 Button("Connect with Full Control", systemImage: "cursorarrow.click.2") { connect(.full) }
                 Button("Connect View Only", systemImage: "eye") { connect(.view) }
-            } else if mac.online, !mac.macScreenShared {
-                Button("Share \(mac.name)", systemImage: "rectangle.on.rectangle") { share() }
             }
         }
         .accessibilityIdentifier("screenSharing.mac.\(mac.name)")
@@ -307,6 +298,7 @@ struct ScreenSharingViewerScreen: View {
         case .idle, .requesting, .approved:
             EmptyState(symbol: "desktopcomputer", title: "Connecting to \(viewer.hostName)…",
                        secondaryTitle: "Cancel", secondary: close)
+                .placeholderBound("screenSharing.connecting", .milliseconds(2000))
         case .waitingForApproval:
             EmptyState(symbol: "hand.raised", title: "Waiting for \(viewer.hostName)",
                        message: "Allow this iPhone on the Mac to start sharing.", secondaryTitle: "Cancel", secondary: close)
@@ -317,13 +309,17 @@ struct ScreenSharingViewerScreen: View {
                        message: "The Mac is still reachable. Reconnecting this screen…", secondaryTitle: "Close", secondary: close)
         case .declined:
             EmptyState(symbol: "hand.raised.slash", title: "\(viewer.hostName) declined",
+                       // retry-prompt-ok: asking again puts Allow / Deny in front of the person at the Mac again.
                        message: "Someone at the Mac said Deny.", primaryTitle: "Ask Again", primary: retry,
                        secondaryTitle: "Close", secondary: close)
         case let .refused(refusal, _):
+            // retry-prompt-ok: Try Again requests a new screen share the Mac must approve.
             EmptyState(symbol: "exclamationmark.triangle", title: refusal.title(viewer.hostName), message: refusal.message,
-                       primaryTitle: refusal.isOther || refusal == .hostOffline ? "Try Again" : nil, primary: retry,
+                       primaryTitle: refusal == .other || refusal == .hostOffline ? "Try Again" : nil, primary: retry,
                        secondaryTitle: "Close", secondary: close)
         case let .ended(reason):
+            // retry-prompt-ok: Connect Again starts a new screen share the Mac must approve (a dropped
+            // one already reattaches on its own while it is .reconnecting).
             EmptyState(symbol: "rectangle.on.rectangle.slash", title: "Sharing ended",
                        message: LocalizedStringKey(ScreenSharingEndCopy.message(reason, host: viewer.hostName)),
                        primaryTitle: "Connect Again", primary: retry, secondaryTitle: "Close", secondary: close)
@@ -348,9 +344,9 @@ extension ScreenSharingRefusal {
         case .permissionNone: "Change this iPhone's access on the Mac, in Settings › Devices."
         case .viewOnly: "Connect View Only, or allow Full Control on the Mac."
         case .hostOffline: "Open cmux on the Mac and make sure it's online."
-        case .notShared: "Share it from this iPhone, or turn on Share This Mac in the Mac's Settings › Devices."
+        case .notShared: "Turn on Share This Mac in the Mac's Settings › Devices."
         case .notFound: nil
-        case let .other(reason?): "The device hub could not start the session: \(reason)"
+        // retry-prompt-ok: starting a share asks the Mac again
         case .other: "Check your connection and try again."
         }
     }

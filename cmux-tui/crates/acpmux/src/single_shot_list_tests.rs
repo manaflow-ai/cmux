@@ -32,7 +32,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
         "`watch_pages`: the link's watch, its cursor followed page by page",
     ),
     (
-        "cmux-tui/crates/acpmux/src/tui/run.rs",
+        "cmux-tui/crates/acpmux-tui/src/run.rs",
         "method::MUX_WATCH",
         1,
         "turns watching on, `limit: 1`",
@@ -158,7 +158,7 @@ const V1_LIST_USES: &[(&str, &str, usize, &str)] = &[
     ("rpc.rs", "\"session/list\"", 1, "the method's name"),
     ("rpc.rs", "\"_acpmux/sessions\"", 1, "the method's name"),
     ("rpc.rs", "\"_acpmux/watch\"", 1, "the method's name"),
-    ("capabilities.rs", "method::MUX_SESSIONS", 4, "the capability ids, no read"),
+    ("capabilities.rs", "method::MUX_SESSIONS", 7, "the capability ids, no read"),
     ("capabilities.rs", "method::MUX_WATCH", 3, "the capability ids and the batch wire, no read"),
     ("pairing/read_only.rs", "method::SESSION_LIST", 1, "a paired device's read-only methods"),
     ("pairing/read_only.rs", "method::MUX_SESSIONS", 1, "a paired device's read-only methods"),
@@ -171,7 +171,7 @@ const V1_LIST_USES: &[(&str, &str, usize, &str)] = &[
     // The peer link's reads: row 8's, which moves them to the list stream on the link.
     ("peer.rs", "method::MUX_SESSIONS", 1, "row 8: the peer link's watch pages"),
     ("peer_list_read.rs", "method::MUX_SESSIONS", 1, "row 8: the peer link's watch pages"),
-    ("peer.rs", "method::MUX_WATCH", 4, "row 8: the peer link's watch"),
+    ("peer.rs", "method::MUX_WATCH", 3, "row 8: the peer link's watch"),
     ("peer_runtime_io.rs", "method::MUX_WATCH", 1, "row 8: the link's watch, page by page"),
     // `deliver::sessions` has no caller outside its own test.
     ("deliver.rs", "method::MUX_SESSIONS", 3, "`deliver::sessions` and its test; no caller"),
@@ -195,10 +195,7 @@ const V1_LIST_USES: &[(&str, &str, usize, &str)] = &[
     ("cli/orchestrate.rs", "method::MUX_SESSIONS", 1, "7b part two: ensure by name"),
     ("cli/place.rs", "method::MUX_SESSIONS", 1, "7b part two: placement"),
     ("cli/run/session_move.rs", "method::MUX_SESSIONS", 1, "7b part two: a session's move"),
-    // Part three of row 7b: the TUI, which follows a mirror once it gives v1 rows.
-    ("tui/mod.rs", "method::MUX_SESSIONS", 2, "7b part three: the TUI's list"),
-    ("tui/run.rs", "method::MUX_SESSIONS", 1, "7b part three: the TUI's list"),
-    ("tui/run.rs", "method::MUX_WATCH", 2, "7b part three: the TUI's watch"),
+    ("cli/run/rebalance.rs", "method::MUX_SESSIONS", 1, "7b part two: rebalance's local rows"),
 ];
 
 /// v1 while a hub machine is listed (decision 210): the one read that says whether the daemon

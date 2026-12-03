@@ -34,6 +34,7 @@ await requireBrowserLane("composer-alignment-centers.test.ts", async () => {
    *  (Leo 2026-11-01: "there's not enough of a space at the bottom"); it was 8 + 28 + 8 = 44.
    *  design/grid.md 5.1's "box | 44 tall for one line (8 + 28 + 8)" row is stale against the token. */
   const BOX_HEIGHT = gridLength("composer-box");
+  const BOX_RADIUS = gridLength("composer-radius");
   setDefaultTimeout(180_000);
   try {
     await (await chromium.launch({ headless: true })).close();
@@ -82,12 +83,13 @@ await requireBrowserLane("composer-alignment-centers.test.ts", async () => {
     const out: string[] = [];
     const off = (a: number, b: number) => Math.abs(a - b) > TOLERANCE;
     const f = (n: number) => n.toFixed(2);
-    // design/grid.md 5.1: a one-line box is the grid's composer-box tall (48 since #29887) with a 12 px
-    // radius, the text's optical center (baseline less half the cap height) is the + glyph's. (The
-    // text's start on the 44 px line is the placeholder-gap check below.)
+    // design/grid.md 5.1: a one-line box is the grid's composer-box tall (48 since #29887) with the
+    // grid's composer-radius (16 since #52622, concentric with the + chip), and the text's optical
+    // center (baseline less half the cap height) is the + glyph's. (The text's start on the 44 px
+    // line is the placeholder-gap check below.)
     if (off(m.box.bottom - m.box.top, BOX_HEIGHT))
       out.push(`box height ${f(m.box.bottom - m.box.top)} is not ${BOX_HEIGHT}`);
-    if (off(parseFloat(m.dom.boxRadius), 12)) out.push(`box radius ${m.dom.boxRadius} is not 12px`);
+    if (off(parseFloat(m.dom.boxRadius), BOX_RADIUS)) out.push(`box radius ${m.dom.boxRadius} is not ${BOX_RADIUS}px`);
     if (m.placeholderOptical && m.plusGlyph && off(m.placeholderOptical.cy, m.plusGlyph.cy))
       out.push(`optical text center ${f(m.placeholderOptical.cy)} differs from + center ${f(m.plusGlyph.cy)}`);
     const plus = m.plusButton;

@@ -12,9 +12,11 @@ extension AppServices: ChiefComputerHost {
     var defaultChiefConversation: String? { home.defaultChiefConversation }
     var cloudPlanID: String? { machines.cloudLimits?.planId }
     var cloudMachinesListed: Bool { machines.cloudLimits != nil }
+    var cloudPlanError: String? { machines.cloudLimits == nil ? cloud.planReadError : nil }
+    func retryCloudPlan() { Task { _ = await cloud.refresh() } } // task-owner: one list and plan read; its answer lands in the store the tab reads
     func cloudMachineRecord(_ id: String) -> CloudMachine? { machines.session(id)?.machine }
     var computerControl: ChiefComputerControlStore { cloud.computerControl }
-    var cloudMachineAPI: CloudAPIClient { cloud.machineAPI }
+    var cloudMachineAPI: CloudDaemon { cloud.machineAPI }
     var chiefBrainRoute: HomeChiefHostedEngine.Send { home.hostedChief.brainRoute }
     func createCloudMachine(name: String?) async throws -> String { try await cloud.createMachine(name: name, startedByPerson: true).machineID }
     func showChiefSettings() { try? settingsWindow.show(section: nil, focus: true, route: "#/settings/chief") }

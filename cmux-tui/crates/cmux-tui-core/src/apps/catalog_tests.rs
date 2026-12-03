@@ -6,8 +6,9 @@ fn catalog_fragments_give_exports_and_palette_commands() {
     let dir = std::env::temp_dir().join(format!("cmux-apps-catalog-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let catalog = json!({ "family": "notes", "operations": [
-        { "name": "notes.export", "export": "exportNotes", "palette": { "title": { "en": "Export" }, "when": "paneFocused:editor" } },
-        { "name": "notes.open", "export": "open" }
+        { "name": "notes.export", "export": "exportNotes", "palette": { "title": { "en": "Export" }, "when": "paneFocused:editor" },
+          "keyboard": [{ "key": "cmd+shift+e", "when": "browserFocused" }, { "key": "f", "when": "browserFocused" }] },
+        { "name": "notes.open", "export": "open", "keyboard": [{ "key": "cmd+shift+o" }] }
     ] });
     std::fs::write(dir.join("catalog.json"), catalog.to_string()).unwrap();
     let package = Package {
@@ -20,14 +21,18 @@ fn catalog_fragments_give_exports_and_palette_commands() {
         fragment: Some(std::sync::Arc::new(catalog)),
     };
     let export = package.export_for_op("notes.open");
-    let commands = package.palette_commands();
+    let commands = package.palette_commands(None);
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(export.as_deref(), Some("open"));
     assert_eq!(
         commands,
         vec![
-            json!({ "op": "notes.export", "title": { "en": "Export" }, "when": "paneFocused:editor" })
-        ]
+            json!({ "op": "notes.export", "title": { "en": "Export" }, "when": "paneFocused:editor",
+                    "keys": [{ "key": "cmd+shift+e", "when": "browserFocused" }],
+                    "page_keys": ["f"],
+                    "page_key_when": { "f": "browserFocused" } })
+        ],
+        "keys ride on palette commands only; a page key (`f`) stays out of the app layer"
     );
 }
 
@@ -117,4 +122,74 @@ fn setup_layers_load_from_the_index_in_its_order_only() {
     assert!(catalog.packages.contains_key(CUSTOMIZE_APP), "the person's own app stays");
     assert!(impostor_refused, "a setup layer id outside the setups folder is refused");
     assert!(escape_refused, "a row naming a folder outside the setups folder is refused");
+}
+
+#[test]
+fn contributed_keybindings_list_in_keybindings_json_form() {
+    let package = Package {
+        id: "local/branchy".into(),
+        version: "1.0.0".into(),
+        tier: Tier::Unverified,
+        source: Source::Local,
+        dir: std::env::temp_dir(),
+        manifest: json!({ "activation": ["onKeybinding"], "contributes": { "keybindings": [
+            { "key": "Cmd+Shift+B", "command": "local.branchy.copy_branch", "when": "terminalFocused" },
+            { "key": "ctrl+k s", "command": "newTab", "args": { "name": "scratch" } },
+            { "key": "b", "command": "newTab" }
+        ] } }),
+        fragment: None,
+    };
+    assert_eq!(
+        package.keybindings(),
+        vec![
+            json!({ "key": "cmd+shift+b", "command": "app.command.run",
+                    "args": { "app": "local/branchy", "command": "local.branchy.copy_branch" }, "when": "terminalFocused" }),
+            json!({ "key": "ctrl+k s", "command": "newTab", "args": { "name": "scratch" } }),
+        ],
+        "a bare first stroke the validator refuses is left out"
+    );
+    assert_eq!(
+        super::super::activation::Activation::of(&package),
+        Default::default(),
+        "onKeybinding keeps no host up"
+    );
+}
+
+/// The ops the Cloud start sends (cmux-cloud-start-core `create_flow`: PLACE_OP, CREATE_OP, BOOT_OP),
+/// through the real supervisor admission: the SOURCE manifest and the copy the app bundles must list
+/// each in `serves.ops`, and the packed backend catalog must hold its policy, or the supervisor refuses
+/// it as "cmux/cloud has no op …" before anything reaches the server (the cloud.machine.place break,
+/// manaflow-ai/cmux#70646). Each is a person's op (gesture required).
+#[test]
+fn the_cloud_start_ops_are_admitted_by_the_real_cloud_manifests_and_catalog() {
+    const START_OPS: &[&str] =
+        &["cloud.machine.place", "cloud.machine.create", "cloud.environment.boot"];
+    // affected-reads: first-party-apps/cloud
+    // affected-reads: Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/first-party/cloud
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    for rel in [
+        "first-party-apps/cloud",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/first-party/cloud",
+    ] {
+        let dir = root.join(rel);
+        let text = std::fs::read_to_string(dir.join("cmux-app.v2.json"))
+            .unwrap_or_else(|e| panic!("{rel}: {e}"));
+        let package = Package {
+            id: "cmux/cloud".into(),
+            version: "0.0.0".into(),
+            tier: Tier::FirstParty,
+            source: Source::Bundled,
+            dir,
+            manifest: serde_json::from_str(&text).unwrap(),
+            fragment: None,
+        };
+        for op in START_OPS {
+            let policy = package.served_op(op).unwrap_or_else(|| {
+                panic!(
+                    "{rel} does not serve {op} (serves.ops), or the packed backend catalog lacks it"
+                )
+            });
+            assert!(policy.person_only, "{op} is a money op: a person's gesture only");
+        }
+    }
 }

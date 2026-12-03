@@ -54,7 +54,8 @@ final class BrowserDownloadsPopup {
 
     /// A download finished in a tab whose toolbar is on screen: opens the
     /// popup there without the keys (typing stays where it was) and closes
-    /// it after `autoCloseDelay`. False when it cannot show (the tab is
+    /// it after `autoCloseDelay`, once every download is done (Chrome).
+    /// False when it cannot show (the tab is
     /// hidden, the app or its window is not active), so the caller falls
     /// back to the notice over the tab.
     @discardableResult
@@ -65,7 +66,10 @@ final class BrowserDownloadsPopup {
               !anchor.isHiddenOrHasHiddenAncestor else { return false }
         // Already open (a click, or another download): it stays as it is and lists the new row.
         if popup.isShown { return true }
-        guard show(list, registry: registry, anchor: anchor, buttons: buttons, showFolder: showFolder, makeKey: false) else { return false }
+        // Chrome opens its partial bubble only when every download is done (download_display_controller.cc:151-185).
+        // While another one still runs the popup waits for the last finish; this one's finish shows as the notice
+        // over the tab (false), so it is never lost when the other one then fails or is cancelled.
+        guard !list.items.contains(where: { $0.status == .inProgress }), show(list, registry: registry, anchor: anchor, buttons: buttons, showFolder: showFolder, makeKey: false) else { return false }
         model.entered = false
         autoClose.schedule(after: Self.autoCloseDelay) { @MainActor [weak self] in
             guard let self, !self.model.entered else { return }
@@ -91,7 +95,7 @@ final class BrowserDownloadsPopup {
         model.list = list
         model.registry = registry
         if !popup.isShown { model.shows += 1 }
-        model.colors = anchor.performWithTheme { BrowserDownloadsPopupColors.resolve() }
+        model.colors = anchor.performWithTheme { PopupCardColors.resolve() }
         model.onShowFolder = { [weak self] in
             self?.close()
             showFolder()
@@ -177,7 +181,7 @@ final class BrowserDownloadsPopupModel {
     var list: BrowserDownloadList?
     /// Runs the rows of a download's menu (`BrowserDownloadsMenu`).
     @ObservationIgnored weak var registry: ActionRegistry?
-    var colors = BrowserDownloadsPopupColors()
+    var colors = PopupCardColors()
     /// The pointer went into the popup: it no longer closes by itself.
     var entered = false
     /// Bumped by every show: the rows are built again, so no row keeps the
@@ -203,25 +207,6 @@ final class BrowserDownloadsPopupModel {
         entered = true
         onEnter()
     }
-}
-
-/// The popup's colors from the toolbar's theme scope (as `BookmarkPageColors`), inks fit to its glass (`GlassMenuMaterial.ink`).
-struct BrowserDownloadsPopupColors: Equatable {
-    var primary = ThemeTokens.unresolved.textPrimary.swiftUIColor
-    var secondary = ThemeTokens.unresolved.textSecondary.swiftUIColor
-    var hover = ThemeTokens.unresolved.hoverFill.swiftUIColor
-    var separator = Color(nsColor: Borders.color(ThemeTokens.unresolved.separator.nsColor))
-    var danger = ThemeTokens.unresolved.danger.swiftUIColor
-
-    /// Call inside `performWithTheme`. theme-scoped
-    static func resolve() -> BrowserDownloadsPopupColors {
-        BrowserDownloadsPopupColors(primary: glass(\.textPrimary), secondary: glass(\.textSecondary),
-                                    hover: fixed(Palette.hoverFill), separator: fixed(Palette.separator),
-                                    danger: fixed(Palette.danger))
-    }
-
-    private static func fixed(_ color: NSColor) -> Color { Color(nsColor: color.usingColorSpace(.sRGB) ?? color) }
-    private static func glass(_ ink: KeyPath<ThemeTokens, ThemeRGB>) -> Color { GlassMenuMaterial.ink(ink).swiftUIColor }
 }
 
 struct BrowserDownloadsPopupView: View {
@@ -266,7 +251,8 @@ struct BrowserDownloadsPopupView: View {
             }
             .padding(.vertical, 4)
         }
-        .frame(width: 340)
+        // Chrome's bubble width: DISTANCE_BUBBLE_PREFERRED_WIDTH = kSmallDialogWidth (download_bubble_primary_view.cc:125).
+        .frame(width: 320)
         .onHover { inside in if inside { model.pointerEntered() } }
         .accessibilityIdentifier("browser.downloads.popup")
     }
@@ -355,7 +341,7 @@ private struct BrowserDownloadPopupRow: View {
 private struct BrowserDownloadsFooterRow: View {
     let symbol: String
     let title: String
-    let colors: BrowserDownloadsPopupColors
+    let colors: PopupCardColors
     let action: () -> Void
     @State private var hovered = false
 

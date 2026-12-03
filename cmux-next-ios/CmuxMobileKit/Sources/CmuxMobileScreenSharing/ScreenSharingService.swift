@@ -1,5 +1,6 @@
 #if os(iOS)
 public import CmuxDeviceHub
+public import CmuxMobileBrowserStream
 import enum CmuxMobileModel.UserFacingError
 public import Foundation
 public import Observation
@@ -75,6 +76,20 @@ public final class ScreenSharingService {
     public private(set) var hub: DeviceHub?
     /// The viewer on screen: one session at a time from this phone.
     public private(set) var viewer: ScreenSharingViewer?
+    /// A Mac's screen shown over its link instead (Settings → Transport → Mac Screen over Link);
+    /// at most one of this and `viewer` is set.
+    public private(set) var linkViewer: ScreenSharingLinkViewer?
+
+    /// The Macs this phone holds a link to, with their `version` capabilities (the shell fills
+    /// it; none: Screen Sharing always uses the device hub).
+    @ObservationIgnored public var linkedMacs: @MainActor () -> [ScreenSharingLinkedMac] = { [] }
+    /// Whether Mac Screen over Link is on (tests replace it).
+    @ObservationIgnored var linkSetting: @MainActor () -> Bool = { ScreenSharingLinkRoute.settingOn() }
+    /// Opens the main display of the link Mac `macID` (`d~0`), view only; nil when not linked.
+    @ObservationIgnored var openMacDisplay: @MainActor (_ macID: String, _ refused: @escaping @MainActor @Sendable (String) -> Void)
+        -> StreamedBrowserModel? = { macID, refused in
+            StreamedBrowserDirectory.shared.macDisplayModel(display: 0, macID: macID, refused: refused)
+        }
     /// Why the tapped Mac can't be shared, shown as an alert over the list (nil: none).
     public internal(set) var alert: ScreenSharingMacAlert?
     /// The person's viewer choices (input mode, quality, stats), kept on this phone.
@@ -93,20 +108,6 @@ public final class ScreenSharingService {
     /// The last stop()'s sign-out and socket close (tests wait for it).
     @ObservationIgnored private(set) var stopping: Task<Void, Never>?
 
-    /// Share <Mac> (cmuxterm-hq#18912): what carries this phone's signed approval to the Mac, so the
-    /// Mac turns sharing on with nobody at it. Cut 2 of #18912 fills it; until then it is nil and
-    /// the tap says sharing from the iPhone isn't available yet, having signed nothing.
-    @ObservationIgnored public var shareCarrier: ShareCarrier?
-    /// Signs an approval's canonical bytes with this phone's hub key (tests count the calls).
-    @ObservationIgnored var signApproval: @Sendable (DeviceIdentity, String) throws -> String = { try $0.sign(canonical: $1) }
-    /// How long a shared Mac has to show up as sharing in the list before the tap says it didn't.
-    @ObservationIgnored var shareDeadline: Duration = .seconds(30)
-    /// The Mac a Share tap is asking (its row spins; nil: none).
-    public internal(set) var sharing: PendingSelection?
-    @ObservationIgnored var shareTask: Task<Void, Never>?
-    /// Why the last Share tap did not get the Mac sharing, as an alert (nil: none).
-    public internal(set) var shareProblem: ScreenSharingShareProblem?
-
     /// Where the hub is and who this phone is to it.
     public struct Configuration: Sendable {
         public var baseURL: URL
@@ -115,14 +116,18 @@ public final class ScreenSharingService {
         public var tokens: any DeviceHubAccountTokenProvider
         /// The signed-in account: the Macs list it last read draws before the next read (nil: none).
         public var accountID: String?
+        /// The build's cloud data space (``DeviceHubBuildSpace``): a tagged Debug build lists and reaches only its
+        /// own tag's Macs on the hub, never NIGHTLY's or another tag's of the same account.
+        public var buildSpace: DeviceHubBuildSpace
 
         public init(baseURL: URL, bundleIdentifier: String, deviceName: String, tokens: any DeviceHubAccountTokenProvider,
-                    accountID: String? = nil) {
+                    accountID: String? = nil, buildSpace: DeviceHubBuildSpace = .nightly) {
             self.baseURL = baseURL
             self.bundleIdentifier = bundleIdentifier
             self.deviceName = deviceName
             self.tokens = tokens
             self.accountID = accountID
+            self.buildSpace = buildSpace
         }
     }
 
@@ -153,22 +158,16 @@ public final class ScreenSharingService {
         attach(hub)
     }
 
-    /// The account's Macs and Linux desktops, those sharing their screen and online first, then by
-    /// name. Until the hub's list is read, the ones the last read list held, so the page draws them
-    /// in its first frame instead of "Finding your Macs…" (conn-quiet).
+    /// The account's Macs, those sharing their screen and online first, then by name. Until the
+    /// hub's list is read, the Macs the last read list held, so the page draws them in its first
+    /// frame instead of "Finding your Macs…" (conn-quiet).
     public var macs: [HubDevice] {
         #if DEBUG
         if demoDiscovery != nil { return demoMacs }
         #endif
-        if discovery == .finding { return Self.hosts(preferences.lastMacs(for: configuration.accountID)) }
+        if discovery == .finding { return preferences.lastMacs(for: configuration.accountID).filter { $0.platform == .macos }.sorted(by: Self.listOrder) }
         guard let hub else { return [] }
-        return Self.hosts(hub.otherDevices)
-    }
-
-    /// The devices in `devices` whose screen this phone can view, in list order: Macs and Linux
-    /// desktops (`DevicePlatform.hostsScreen`), never another iPhone or a device that sent no platform.
-    nonisolated static func hosts(_ devices: [HubDevice]) -> [HubDevice] {
-        devices.filter { $0.platform?.hostsScreen == true }.sorted(by: listOrder)
+        return hub.otherDevices.filter { $0.platform == .macos }.sorted(by: Self.listOrder)
     }
 
     /// Why `mac` can't be shared now, as the list last read it (nil: it can be). Tapping such a
@@ -224,7 +223,8 @@ public final class ScreenSharingService {
             let hub: DeviceHub
             do {
                 hub = try await DeviceHub.forApp(baseURL: configuration.baseURL, bundleIdentifier: configuration.bundleIdentifier,
-                                                 deviceName: configuration.deviceName, platform: .ios, tokens: configuration.tokens)
+                                                 deviceName: configuration.deviceName, platform: .ios, tokens: configuration.tokens,
+                                                 buildSpace: configuration.buildSpace)
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.loadStatus = .failed(UserFacingError.message(error, fallback: "Screen sharing couldn't start. Try again."))
@@ -242,10 +242,9 @@ public final class ScreenSharingService {
         startTask = nil
         viewer?.close(reason: .signedOut)
         viewer = nil
+        closeLinkViewer()
         alert = nil
         pendingSelection = nil
-        endShare()
-        shareProblem = nil
         // The account's Macs are not the next account's to show.
         preferences.forgetMacs()
         if let hub {
@@ -343,7 +342,6 @@ public final class ScreenSharingService {
         }
         let listed = macs
         preferences.rememberMacs(listed, for: configuration.accountID)
-        shareListed(listed)
         guard let pending = pendingSelection else { return }
         pendingSelection = nil
         if let mac = listed.first(where: { $0.id.lowercased() == pending.hostID.lowercased() }) {
@@ -421,16 +419,56 @@ public final class ScreenSharingService {
         dismissViewer()
     }
 
-    /// Asks `mac` for a session and puts its viewer on screen.
+    /// Shows `mac`: over its link when Mac Screen over Link is on and the Mac streams its screen
+    /// there (`mac-display-v1`), else asks the hub for a session and puts its viewer on screen.
     @discardableResult
     public func connect(to mac: HubDevice, scope: SessionScope) -> ScreenSharingViewer? {
+        if showOverLink(mac, scope: scope) { return nil }
+        return connectOverHub(to: mac, scope: scope)
+    }
+
+    /// The link path (`d~0` on the paired Mac's link, view only); false leaves `mac` to the hub.
+    private func showOverLink(_ mac: HubDevice, scope: SessionScope) -> Bool {
+        if let current = linkViewer, current.hostID == mac.id, current.failure == nil { return true }
+        guard let macID = ScreenSharingLinkRoute.linkMac(named: mac.name, settingOn: linkSetting(), linked: linkedMacs()) else {
+            return false
+        }
+        let refusals = LinkRefusals()
+        guard let stream = openMacDisplay(macID, { code in refusals.viewer?.refused(code) }) else { return false }
+        viewer?.close(reason: .viewerDisconnected)
+        viewer = nil
+        closeLinkViewer()
+        let link = ScreenSharingLinkViewer(mac: mac, scope: scope, stream: stream)
+        refusals.viewer = link
+        link.onFailure = { [weak self] failed in self?.linkFailed(failed) }
+        linkViewer = link
+        return true
+    }
+
+    /// The link stream failed: the same Mac goes to the WebRTC path, as if the setting were off.
+    func linkFailed(_ failed: ScreenSharingLinkViewer) {
+        guard linkViewer === failed else { return }
+        closeLinkViewer()
+        connectOverHub(to: failed.mac, scope: failed.scope)
+    }
+
+    private func closeLinkViewer() {
+        linkViewer?.close()
+        linkViewer = nil
+    }
+
+    /// Asks `mac` for a session on the device hub and puts its viewer on screen.
+    @discardableResult
+    func connectOverHub(to mac: HubDevice, scope: SessionScope) -> ScreenSharingViewer? {
         guard let hub else { return nil }
+        closeLinkViewer()
         let viewer: ScreenSharingViewer
         if let current = self.viewer, current.hostID == mac.id {
             viewer = current
         } else {
             self.viewer?.close(reason: .viewerDisconnected)
-            viewer = ScreenSharingViewer(hostID: mac.id, hostName: mac.name, hub: hub, preferences: preferences)
+            viewer = ScreenSharingViewer(hostID: mac.id, hostName: mac.name, hostPlatform: mac.platform, hub: hub,
+                                         preferences: preferences)
             viewer.sessionLeft = { [weak self] id in self?.abandoned.insert(id) }
             viewer.refusedBeforeShown = { [weak self, weak viewer] refusal, requested in
                 guard let self, let viewer, self.viewer === viewer else { return }
@@ -453,6 +491,13 @@ public final class ScreenSharingService {
     public func dismissViewer() {
         viewer?.close(reason: .viewerDisconnected)
         viewer = nil
+        closeLinkViewer()
+    }
+
+    /// What shows full screen: a Mac's screen over its link, else the hub's viewer once shown.
+    var screenOnScreen: ScreenSharingScreen? {
+        if let linkViewer { return .link(linkViewer) }
+        return viewerOnScreen.map { .hub($0) }
     }
 
     /// A `session.*` push: the viewer on screen takes the ones about its session.
@@ -490,5 +535,10 @@ public struct ScreenSharingMacAlert: Identifiable, Equatable, Sendable {
 extension HubDevice {
     /// Sharing and online first, then online, then the rest.
     fileprivate var rank: Int { macScreenShared && online ? 0 : online ? 1 : 2 }
+}
+/// Carries the link stream's refusals (they arrive from its sink) to the viewer made after it opened.
+@MainActor
+private final class LinkRefusals {
+    weak var viewer: ScreenSharingLinkViewer?
 }
 #endif

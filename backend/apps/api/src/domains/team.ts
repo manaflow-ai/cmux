@@ -8,7 +8,7 @@ import { AI_LIMIT_MEMBER_OP, AI_LIMIT_OP, AI_LIMIT_OPS, mayManageBilling, reduce
 // TeamDO reads limits through this module (team-do.ts stays within its size budget).
 export { aiLimitViewOf, codeRunLimit, memberLimit } from "./team-ai-limit.ts"
 import { reduceDomainClaim, reduceDomainLost, reduceDomainRechecked, reduceDomainReleased, reduceDomainVerified, type DomainState } from "./team-domains.ts"
-import { reduceActivated, reduceConnectionCreate, reduceConnectionDisable, reduceSecretSet, type SsoState } from "./team-sso.ts"
+import { reduceActivated, reduceConnectionCreate, reduceConnectionCreateSaml, reduceConnectionDisable, reduceSecretSet, type SsoState } from "./team-sso.ts"
 import { reduceDeviceEnroll, reduceDeviceRelease, reduceReportStatus, reduceTokenCreate, reduceTokenRevoke, type EnrollmentState } from "./team-enrollment.ts"
 import { reduceIntegrationLock, reduceIntegrationSeed, reduceIntegrationSynced, reduceReleaseDone, reduceReleaseLock, type IntegrationSyncState } from "./team-integration-sync.ts"
 import { reducePolicyRollback, reducePolicyUpdate, withNewTeamPolicy } from "./team-policy.ts"
@@ -78,6 +78,10 @@ const HTTP_ONLY_OPS: ReadonlySet<string> = new Set([
   // Team shared agent keys: the key travels only in the HTTP request and is sealed outside the reducer (team-agent-keys.ts).
   "team.agent_key.set",
   "team.agent_key.remove",
+  // Team sandbox provider keys (bring your own key): sealed outside the reducer like the agent keys (team-provider-keys.ts).
+  "team.provider_key.set",
+  "team.provider_key.remove",
+  "team.provider_key.test",
   // The members policy for model connections: a side table beside the shared agent keys (team-models-policy.ts).
   "team.models_policy.set"
 ])
@@ -322,12 +326,14 @@ export const teamDomain: Domain<TeamState> = withAuditRows<TeamState>({
         return withAudit(reduceDomainClaim(state, params, ctx), state.team.id, ctx, op)
       }
       case "sso.connection.create":
+      case "sso.connection.create_saml":
       case "sso.connection.disable": {
         if (!state.team) return reject("validation.invalid", "team not initialized")
         if (p.kind === "agent" || p.agent) return reject("auth.forbidden", "agents cannot change SSO connections")
         const role = roleOf(state, ctx.rows, p.user)
         if (!roleHas(role, "team.manage")) return reject("auth.forbidden", "only team owners and admins may change SSO connections")
-        return withAudit(op === "sso.connection.create" ? reduceConnectionCreate(state, params, ctx) : reduceConnectionDisable(state, params, ctx), state.team.id, ctx, op)
+        const reduce = op === "sso.connection.create" ? reduceConnectionCreate : op === "sso.connection.create_saml" ? reduceConnectionCreateSaml : reduceConnectionDisable
+        return withAudit(reduce(state, params, ctx), state.team.id, ctx, op)
       }
       case AI_LIMIT_OP:
       case AI_LIMIT_MEMBER_OP:
@@ -353,6 +359,14 @@ export const teamDomain: Domain<TeamState> = withAuditRows<TeamState>({
         const what = { set: "added", replaced: "replaced", removed: "removed" }[t.action ?? ""]
         if (!what || typeof t.by !== "string" || typeof t.agent !== "string") return reject("validation.invalid", "action, agent and by required")
         return withAudit({ ok: true, state, value: { audited: true }, audit: { summary: `Team shared ${t.agent} key ${what} by ${t.by} (generation ${t.generation})`, detail: params } }, state.team.id, ctx, op)
+      }
+      case "team.provider_key.audit": {
+        // TeamDO's own submit after an owner or admin set, replaced or removed a sandbox provider key (team-provider-keys.ts): audit only, never the key.
+        if (p.kind !== "system" || p.identity !== "system:team" || !state.team) return reject("auth.forbidden", "internal op")
+        const t = params as { action?: string; provider?: string; generation?: number; by?: string }
+        const what = { set: "added", replaced: "replaced", removed: "removed" }[t.action ?? ""]
+        if (!what || typeof t.by !== "string" || typeof t.provider !== "string") return reject("validation.invalid", "action, provider and by required")
+        return withAudit({ ok: true, state, value: { audited: true }, audit: { summary: `Team ${t.provider} sandbox key ${what} by ${t.by} (generation ${t.generation})`, detail: params } }, state.team.id, ctx, op)
       }
       case "team.models_policy.audit": {
         // TeamDO's own submit after an owner or admin changed the members policy for model connections (team-models-policy.ts).

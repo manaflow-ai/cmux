@@ -303,6 +303,8 @@ impl ArtifactsSync {
         if base.is_empty() {
             return Err(anyhow!("artifacts sync is enabled without baseUrl"));
         }
+        // The person named this host (artifactsSync.baseUrl); a redirect off it is still checked.
+        cmux_egress::allow_named(base);
         Ok(Some(Self {
             config,
             token: access_token.map(Arc::from),
@@ -781,7 +783,7 @@ impl std::error::Error for HttpStatusError {}
 /// client does) so a client built before the mesh's never panics.
 fn http_client() -> Result<Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    Ok(Client::builder()
+    Ok(crate::happy_dial::http_client()
         .default_headers(cmux_build_space::headers()?)
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
@@ -981,6 +983,6 @@ pub fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", digest.finalize())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "artifacts_sync_tests.rs"]
 mod tests;

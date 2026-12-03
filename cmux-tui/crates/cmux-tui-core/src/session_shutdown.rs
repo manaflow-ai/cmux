@@ -359,6 +359,17 @@ fn remove_stale_marker_temporaries(path: &Path) {
 }
 
 /// Replace the marker atomically (a private temporary file, then rename).
+///
+/// No `fsync`: the owner stamps its shutdown start from the signal thread,
+/// and the daemon's exit joins that thread, so a sync here put the whole
+/// stop behind the file system's journal commit, which carries every other
+/// process's dirty data. On a fresh Cloud machine, busy with boot I/O, that
+/// held `SIGTERM` to exit past the host supervisor's stop grace, and the
+/// next daemon's start waited for it. The next owner reads the marker on the
+/// same running kernel, where the rename is visible at once; the sync never
+/// covered a power loss anyway (the directory was never synced), and a lost
+/// marker only means no window. Same rule as the registry lock above: the
+/// shutdown path never waits on anything slow.
 fn write_marker(path: &Path, value: &str) -> anyhow::Result<()> {
     use std::io::Write;
 
@@ -372,7 +383,6 @@ fn write_marker(path: &Path, value: &str) -> anyhow::Result<()> {
     }
     let mut file = options.open(&temporary)?;
     file.write_all(value.as_bytes())?;
-    file.sync_all()?;
     drop(file);
     std::fs::rename(&temporary, path)?;
     Ok(())
@@ -386,3 +396,7 @@ pub(crate) fn unix_now_ms() -> u64 {
         .as_millis()
         .min(u128::from(u64::MAX)) as u64
 }
+
+#[cfg(test)]
+#[path = "session_shutdown_marker_write_tests.rs"]
+mod marker_write_tests;

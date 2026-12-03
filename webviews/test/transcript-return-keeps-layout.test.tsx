@@ -13,6 +13,8 @@ import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import type { MeasurableRenderer, NativeRegistry, RowProps } from "../src/agent-session/acpmux/rows/rowProps";
 import { KeptLayouts, keptHeightFor } from "../src/agent-session/acpmux/conversation/keptLayouts";
 import { teardownDom } from "./support/domTeardown";
+import { actTurn, until } from "./support/until";
+import { installTranscriptScrollHeight } from "./support/transcriptScrollHeight";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -51,11 +53,13 @@ for (const key of Object.getOwnPropertyNames(dom.window))
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 800 });
+installTranscriptScrollHeight(dom.window);
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { layoutAhead } = await import("../src/agent-session/acpmux/transcriptKeptLayouts");
 const { defaultRegistry } = await import("../src/agent-session/acpmux/rows/registry");
 
 afterAll(async () => {
@@ -118,6 +122,173 @@ test("a chat shown again measures only its rows that changed while it was away",
     measured.clear();
     await render("chat-b", chat("b", 50));
     expect(measured.size).toBe(0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("a chat measured ahead while the page was idle measures none of its rows at its first show", async () => {
+  // Before: a chat never shown in this page had nothing kept, so its first show measured every row's text
+  // inside the switch (settled-page bench, chat_switch), though its rows were folded and shaped ahead.
+  const measured = new Map<string, number>();
+  const counting = (kind: string): MeasurableRenderer => {
+    const Renderer = defaultRegistry[kind]!;
+    const Counted: MeasurableRenderer = (props: RowProps) => <Renderer {...props} />;
+    Counted.measure = (row: AcpmuxRow) => {
+      measured.set(row.id, (measured.get(row.id) ?? 0) + 1);
+      return 40;
+    };
+    return Counted;
+  };
+  const registry: NativeRegistry = { ...defaultRegistry, user: counting("user"), assistant: counting("assistant") };
+  const host = dom.window.document.createElement("div");
+  dom.window.document.body.append(host);
+  const root = createRoot(host);
+  const expanded = new Set<string>();
+  const render = (sessionId: string, rows: AcpmuxRow[]) =>
+    act(async () => {
+      root.render(
+        <VirtualTranscript
+          rows={rows}
+          registry={registry}
+          sessionId={sessionId}
+          onToggleActivity={() => {}}
+          expanded={expanded}
+        />,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  const measuredOf = (name: string) => [...measured].filter(([id]) => id.startsWith(`${name}-`)).length;
+  try {
+    await render("chat-ahead-a", chat("p", 30));
+    // Q is folded ahead: its rows are measured in an idle slot, not at its show.
+    await act(async () => layoutAhead("chat-ahead-q", chat("q", 120)));
+    await until(() => measuredOf("q") === 120, actTurn);
+    measured.clear();
+    // Its first show, its rows built again with the newest reply grown since.
+    const shown = chat("q", 120);
+    shown[119] = { ...shown[119]!, version: 2, text: `${shown[119]!.text} and more` };
+    await render("chat-ahead-q", shown);
+    expect([...measured.keys()]).toEqual(["q-119"]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("a chat shown again as it was asks no sync render in its own commit", async () => {
+  // Before: a nested render in each return. The switch's placement pass put the chat's opening offset
+  // in state where its commit had drawn the rows already, asked follow, the scrollbar range, the sent
+  // prompts and the way back again at the values they had, and retained the drawn heights against the
+  // new rows with none gone: each a sync render of the whole transcript before the first paint that
+  // changed nothing, inside the switch's long task
+  // (settled page, Leo 2026-11-21: "workspace switch, opening a recent workspace, chat switch and
+  // restart reach a settled page (zero layout shift after first paint, streaming included) within 2x
+  // of a derived bound").
+  const { Profiler } = await import("react");
+  // jsdom keeps no scroll offset; a browser keeps the one the open writes.
+  const offsets = new WeakMap<object, number>();
+  const proto = dom.window.HTMLElement.prototype;
+  const own = Object.getOwnPropertyDescriptor(dom.window.Element.prototype, "scrollTop");
+  Object.defineProperty(proto, "scrollTop", {
+    configurable: true,
+    get(this: object) {
+      return offsets.get(this) ?? 0;
+    },
+    set(this: object, value: number) {
+      offsets.set(this, value);
+    },
+  });
+  const host = dom.window.document.createElement("div");
+  dom.window.document.body.append(host);
+  const root = createRoot(host);
+  const expanded = new Set<string>();
+  /// Renders asked from the commit's own layout pass (React's "nested-update" phase).
+  let nested = 0;
+  const render = (sessionId: string, rows: AcpmuxRow[]) =>
+    act(async () => {
+      root.render(
+        <Profiler
+          id="transcript"
+          onRender={(_id, phase) => {
+            if (phase === "nested-update") nested += 1;
+          }}
+        >
+          <VirtualTranscript
+            rows={rows}
+            registry={defaultRegistry}
+            sessionId={sessionId}
+            onToggleActivity={() => {}}
+            expanded={expanded}
+          />
+        </Profiler>,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  try {
+    await render("chat-c", chat("c", 60));
+    await render("chat-d", chat("d", 30));
+    nested = 0;
+    // Each return, to the long chat (opened at its latest row) and to the short one.
+    await render("chat-c", chat("c", 60));
+    expect(nested).toBe(0);
+    await render("chat-d", chat("d", 30));
+    expect(nested).toBe(0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    delete (proto as { scrollTop?: number }).scrollTop;
+    if (own) Object.defineProperty(dom.window.Element.prototype, "scrollTop", own);
+  }
+});
+
+test("a switch to another chat commits once, then its reset once, deferred", async () => {
+  // Before: the switch's reset effect set the selection, active row, range and held rows for the new
+  // chat as sync state, a second whole-transcript commit inside the switch's long task. Those values
+  // are drawn by the switch render already; as a transition they land after the first paint
+  // (settled page, Leo 2026-11-21: "workspace switch, opening a recent workspace, chat switch and
+  // restart reach a settled page (zero layout shift after first paint, streaming included) within 2x
+  // of a derived bound").
+  const { Profiler } = await import("react");
+  const { flushSync } = await import("react-dom");
+  const host = dom.window.document.createElement("div");
+  dom.window.document.body.append(host);
+  const root = createRoot(host);
+  const expanded = new Set<string>();
+  let commits = 0;
+  const tree = (sessionId: string, rows: AcpmuxRow[]) => (
+    <Profiler id="transcript" onRender={() => (commits += 1)}>
+      <VirtualTranscript
+        rows={rows}
+        registry={defaultRegistry}
+        sessionId={sessionId}
+        onToggleActivity={() => {}}
+        expanded={expanded}
+      />
+    </Profiler>
+  );
+  try {
+    await act(async () => {
+      root.render(tree("chat-e", chat("e", 40)));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    commits = 0;
+    // The switch as the app does it: one sync task, then the frame.
+    flushSync(() => root.render(tree("chat-f", chat("f", 40))));
+    // Sync work its effects ask runs in microtasks of the same task, still before the frame.
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    expect(commits).toBe(1);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // After the frame come two deferred commits: the reset, in one (as blocking state it took two
+    // whole-transcript renders), and the thread rail's ticks, which draw in the frame after the chat's
+    // first paint (#59677: ThreadMinimap.tsx `ticksDrawn`, threadMinimap/ticksFrame.ts), a commit of
+    // the rail alone.
+    expect(commits).toBe(3);
+    // The new chat shows its own rows once the transition lands.
+    expect(host.textContent).toContain("f message");
   } finally {
     await act(async () => root.unmount());
     host.remove();

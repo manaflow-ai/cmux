@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Combobox } from "../../../ui/Combobox";
 import { Popover } from "../../../ui/Popover";
+import { usePopoverTrigger } from "../../../ui/popoverTrigger";
 import { ThemeBall } from "../../../ui/ThemeBall";
 import type { GhosttyTheme } from "../../../theme/ghosttyTheme";
 import { useSettingsSelector, useStore } from "../context";
@@ -194,6 +195,11 @@ export function ThemePicker({
       if (pickOwner) end(pickOwner);
     });
   };
+  const triggerProps = usePopoverTrigger(open && !disabled, (next) => {
+    if (disabled) return;
+    if (next) setOpen(true);
+    else close();
+  });
   return (
     <>
       <Button
@@ -201,17 +207,17 @@ export function ThemePicker({
         type="button"
         className="button theme-button"
         data-theme-picker=""
+        data-popup-open={open && !disabled ? "" : undefined}
         aria-labelledby={labelId}
-        aria-haspopup="dialog"
-        aria-expanded={open}
         disabled={disabled}
-        onClick={() => setOpen(!open)}
+        {...triggerProps}
       >
         <ThemeBall name={value ?? undefined} colors={value ? colors?.get(value) : configColors} />
         <span className="theme-button-name">{value ? label(value) : configLabel}</span>
         <Icon name="chevron.popup" className="popup-caret" />
       </Button>
       <Popover
+        id={triggerProps["aria-controls"]}
         open={open && !disabled}
         onOpenChange={(next) => (next ? setOpen(true) : close())}
         anchor={anchor}
@@ -239,6 +245,10 @@ export function ThemePicker({
           inputClassName="field theme-search"
           listClassName="theme-list"
           itemClassName="theme-option"
+          // Past a menu's worth of themes only the rows in view mount. A group's heading sits in its
+          // first row's top margin and moves as stars and the search change: that row's size is
+          // keyed by its heading, and every row's by its theme, so one that moves keeps its own.
+          virtualRows={{ estimate: 28, sizeKey: (row) => headings.get(row) ?? "" }}
           renderItem={(row) => {
             const name = rowTheme(row);
             const heading = headings.get(row);

@@ -27,7 +27,8 @@ stub ps 'case "$*" in
   *time=,comm=*) n=$(($(cat "$FAKE_PS_N" 2>/dev/null || echo 0) + 1)); echo $n >"$FAKE_PS_N"
     echo "0:0$n.00 /usr/libexec/syspolicyd"; echo "0:00.$n /usr/libexec/XprotectService"; echo "0:00.00 /usr/libexec/amfid" ;;
 esac'
-stub sudo 'exit 0'
+# sudo: allows everything; FAKE_SUDO_REFUSE=1 refuses the shutdown and lists one purge rule.
+stub sudo 'if [[ -n "${FAKE_SUDO_REFUSE:-}" ]]; then [[ "$*" == "-n -l" ]] && { echo "    (root) NOPASSWD: /usr/sbin/purge"; exit 0; }; exit 1; fi'
 stub stat 'f="${!#}"; /usr/bin/stat -L -c %s "$f"'
 stub xcrun 'while (($#)); do [[ "$1" == -o ]] && { cp "$FAKE_PROBE" "$2"; chmod +x "$2"; }; shift; done'
 stub curl 'out=""; url=""; while (($#)); do case "$1" in -o) out="$2"; shift ;; -A|-H|--proto|--retry) shift ;; -*) ;; *) url="$1" ;; esac; shift; done
@@ -78,6 +79,20 @@ done
 # The after phase with no before step's state (a root the before step never wrote, as under a per-step HOME).
 set +e; out="$(FAKE_BOOT=$(($(date +%s) - 100)) bash "$script" phase=after arm=noread reboot=1)"; rc=$?; set -e
 if [[ $rc != 3 ]] || ! grep -q '^LB-FAIL reboot=1 no before step: ' <<<"$out"; then die "no before step: want LB-FAIL and exit 3, got $rc: $out"; fi
+
+# Before on a host whose sudoers refuse the shutdown: the step user and the rules, then LB-FAIL, nothing installed.
+: >"$calls"
+set +e; out="$(FAKE_SUDO_REFUSE=1 bash "$script" phase=before reboot=1)"; rc=$?; set -e
+if [[ $rc != 3 ]] || ! grep -q "^LB-SUDO user=$(id -un) uid=$(id -u) rules:$" <<<"$out" \
+  || ! grep -q '^LB-SUDO  *(root) NOPASSWD: /usr/sbin/purge$' <<<"$out" \
+  || [[ "$(tail -1 <<<"$out")" != "LB-FAIL reboot=1 no passwordless sudo for /sbin/shutdown -r now" ]]; then
+  die "sudo refused: want LB-SUDO rows, LB-FAIL and exit 3, got $rc: $out"
+fi
+grep -q '^curl' "$calls" && die "sudo refused: fetched the DMG anyway"
+
+# The default root is outside the step's HOME (a fleet step's HOME is removed when the step ends).
+set +e; out="$(LB_ROOT='' FAKE_SUDO_REFUSE=1 bash "$script" phase=before reboot=1)"; set -e
+grep -q "^LB host .* root=/Users/Shared/cmux-launch-reboot-$(id -u)$" <<<"$out" || die "default root: $out"
 
 # Before: installs the copy (reboot=1), primes it, exits 0, then the detached shutdown.
 : >"$calls"
@@ -135,6 +150,23 @@ grep -qE '^LB-LAUNCH arm=read reboot=3 s_since_login=1[2-9][0-9] request_to_star
   || die "read: LB-LAUNCH: $out"
 grep -q '^probe open .* B 6 term$' "$calls" || die "read: no measured launch"
 [[ "$(grep -c '^LB-RESIDENT reboot=3 arm=read t=prelaunch .* resident_pct=25.0 resident_pages=10 pages=40$' <<<"$out")" == 3 ]] || die "read: prelaunch residency: $out"
+
+# Production-reader arm: runs exactly the bundle's helper, retains its report, measures the whole process.
+reader="$LB_ROOT/copy/cmux NEXT.app/Contents/Resources/bin/cmux-launch-preread"
+mkdir -p "$(dirname "$reader")"
+printf '#!/usr/bin/env bash\necho "preread $*" >>"%s"\necho '\''{"bytes":15000,"stop":"done"}'\''\n' "$calls" >"$reader"
+chmod +x "$reader"
+: >"$calls"
+out="$(FAKE_BOOT=$(($(date +%s) - 120)) bash "$script" phase=after arm=preread reboot=3)" || die "preread failed: $out"
+grep -q '^preread $' "$calls" || die "preread: helper did not run with default caps"
+grep -q '^LB-PREREAD .* wall_ms=120 cpu_ms=60 maxrss=1179648$' <<<"$out" || die "preread: cost row: $out"
+grep -q '^LB-PREREAD-REPORT .* {"bytes":15000,"stop":"done"}$' <<<"$out" || die "preread: missing JSON: $out"
+grep -q '^LB-READ ' <<<"$out" && die "preread: also ran uncapped cat"
+chmod -x "$reader"
+: >"$calls"
+set +e; out="$(FAKE_BOOT=$(($(date +%s) - 120)) bash "$script" phase=after arm=preread reboot=3)"; rc=$?; set -e
+[[ $rc == 3 && "$out" == *"no bundled cmux-launch-preread"* ]] || die "preread: absent reader accepted: $out"
+grep -q '^probe open' "$calls" && die "preread: launched after missing reader"
 
 # After, arm=noread: login from loginwindow's age (1 min 30 s), settle falls back to window + 6 s.
 out="$(FAKE_BOOT=$(($(date +%s) - 200)) FAKE_LOGIN_ETIME=01:30 FAKE_NO_USABLE=1 bash "$script" phase=after arm=noread reboot=4)" || die "noread failed: $out"

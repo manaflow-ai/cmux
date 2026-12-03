@@ -1,8 +1,10 @@
 // A drag on a popup's edge or corner sets its size; the edges nearest its anchor stay put. The model
-// menu (QuickModelColumns.tsx) and every composer dropdown (PopupResize.tsx) share this drag and the
-// size store, so they all resize the same way (cmux#51745): a menu that opens up grows from its top
+// menu (QuickModelColumns.tsx) and the composer dropdowns whose lists grow (folders, through
+// PopupResize.tsx) share this drag and the size store, so they resize the same way: a menu that opens up grows from its top
 // edge, the side edge away from the chip, and the corner between them; one that opens down grows
 // from its bottom edge, the same side edge, and that corner.
+
+import { watchPress } from "./pressRelease";
 
 /// One size the person dragged a popup to, in px, kept in local storage under `key`. The sizes kept
 /// under `retired` keys (an older default's) are dropped once, so an update that changes the default
@@ -14,10 +16,12 @@ export function sizeStore(key: string, least: number, retired: readonly string[]
   } catch {
     // A blocked store has nothing to drop.
   }
+  // A size kept under a floor raised since reads as the floor, not the default.
   const stored = (): number | undefined => {
     try {
-      const value = Number(globalThis.localStorage?.getItem(key));
-      return Number.isFinite(value) && value >= least ? Math.round(value) : undefined;
+      const raw = globalThis.localStorage?.getItem(key);
+      const value = raw == null ? Number.NaN : Number(raw);
+      return Number.isFinite(value) && value > 0 ? Math.max(least, Math.round(value)) : undefined;
     } catch {
       return undefined;
     }
@@ -86,6 +90,18 @@ export interface PopupResizeDrag {
   onEnd(size: { width?: number; height?: number }): void;
 }
 
+/// The room the positioner gives `popup`, in px: the --available-width and --available-height Base UI
+/// sets on it. Infinite where it sets none (a popup no positioner sizes).
+function availableRoom(positioner: HTMLElement, popup: HTMLElement): { width: number; height: number } {
+  const computed = popup.ownerDocument.defaultView?.getComputedStyle(popup);
+  const px = (name: string) => {
+    const set = positioner.style.getPropertyValue(name) || computed?.getPropertyValue(name);
+    const value = Number.parseFloat(set || "");
+    return Number.isFinite(value) && value > 0 ? value : Infinity;
+  };
+  return { width: px("--available-width"), height: px("--available-height") };
+}
+
 /// Starts a resize drag from a press on `event.currentTarget` (a grip). Edge and corner drags share one
 /// frame update and pin the sides nearest the anchor. False when the press does not start a drag (not
 /// the primary button, no positioner).
@@ -115,18 +131,21 @@ export function startPopupResize(
   const startHeight = content.getBoundingClientRect().height;
   const startX = event.clientX;
   const startY = event.clientY;
-  // Never less room than the popup already has (a popup against the window's edge keeps its size), and
-  // never a floor above where it started: a popup smaller than the floor (a one-row menu) does not jump
-  // up to it on a press.
+  // Never more than the room the positioner gives the popup (Base UI's --available-width and -height,
+  // inside its collision padding and boundary): the kept size is capped there when the drag ends
+  // (PopupResize.tsx), so a drag that went past it would snap back (cmux#51745). Never less room than
+  // the popup already has (a popup against the window's edge keeps its size), and never a floor above
+  // where it started: a popup smaller than the floor (a one-row menu) does not jump up to it on a press.
+  const room = availableRoom(positioner, popup);
   const mostWidth = Math.max(
     Math.floor(start.width),
-    Math.floor(fromEnd ? start.right - bound.left : bound.right - start.left),
+    Math.floor(Math.min(fromEnd ? start.right - bound.left : bound.right - start.left, room.width)),
   );
   const leastWidth = Math.min(mostWidth, drag.least.width, Math.floor(start.width));
-  const mostHeight = Math.max(
-    Math.floor(startHeight),
-    Math.floor(fromTop ? start.bottom - (bound.top ?? 5) : bound.bottom - start.top),
-  );
+  // The room is the popup's; the height set is its content's, short of it by the popup's own chrome.
+  const chrome = Math.max(0, start.height - startHeight);
+  const roomHeight = fromTop ? start.bottom - (bound.top ?? 5) : bound.bottom - start.top;
+  const mostHeight = Math.max(Math.floor(startHeight), Math.floor(Math.min(roomHeight, room.height - chrome)));
   const leastHeight = Math.min(mostHeight, drag.least.height, Math.floor(startHeight));
   let width = start.width;
   let height = startHeight;
@@ -183,9 +202,6 @@ export function startPopupResize(
   const end = () => {
     if (frame) view?.cancelAnimationFrame(frame);
     if (moved) apply();
-    grip.removeEventListener("pointermove", move);
-    grip.removeEventListener("pointerup", end);
-    grip.removeEventListener("pointercancel", end);
     delete grip.dataset.dragging;
     dragging = false;
     if (pin()) placed.disconnect();
@@ -194,8 +210,9 @@ export function startPopupResize(
       ...(vertical && Math.abs(height - startHeight) >= 1 ? { height } : {}),
     });
   };
-  grip.addEventListener("pointermove", move);
-  grip.addEventListener("pointerup", end);
-  grip.addEventListener("pointercancel", end);
+  // The drag ends where the press does, also where the page never hears its pointerup (released over
+  // another window, or after the window lost focus mid-drag) and when the grip goes mid-drag (its lost
+  // capture): watchPress (pressRelease.ts) removes its listeners as it ends.
+  watchPress(popup.ownerDocument, { pointerId: event.pointerId, move, end: () => end() });
   return true;
 }

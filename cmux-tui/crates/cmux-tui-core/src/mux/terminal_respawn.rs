@@ -32,10 +32,10 @@
 //!
 //! The launch and seed (`terminal_respawn/launch.rs`) and the pre-fill
 //! (`terminal_respawn/prefill.rs`): an agent session's resume runs at the
-//! shell's own empty prompt ("Resume Agents After Restart", on by default)
-//! unless its flags turn approvals off; a resume command a person set, or an
-//! agent resume with approvals off, is typed without Return (#22292); a
-//! command never runs again, and the marker line names it. The manual
+//! shell's own empty prompt ("Resume Agents After Restart", on by default),
+//! through the launcher and with the flags it was started with (`sr2 claude
+//! --resume <id> ...`); a resume command a person set is typed without
+//! Return; a command never runs again, and the marker line names it. The manual
 //! restart of a tab this path leaves dead (`terminal_respawn/manual.rs`,
 //! `restart-tab`) runs the same worker, in the same gate: a frontend restarts
 //! every kept tab of a restored session at its connect, and those launches
@@ -143,9 +143,9 @@ pub(crate) struct TerminalRespawns {
     /// Respawn launches still to fail on purpose with a launch error
     /// (`CMUX_TUI_TEST_RESPAWN_LAUNCH_ERRORS`, debug builds).
     injected_launch_errors: AtomicU64,
-    /// Lazy start (`terminal_respawn/lazy.rs`, `CMUX_TUI_LAZY_START`): a
-    /// lost plain shell of a workspace nobody shows is parked, not
-    /// respawned, and starts on its first need.
+    /// Lazy start (`terminal_respawn/lazy.rs`, `CMUX_TUI_LAZY_START`, on
+    /// by default, `0` turns it off): a lost plain shell of a workspace
+    /// nobody shows is parked, not respawned, and starts on its first need.
     lazy_start: AtomicBool,
     /// Never-started lazy tabs by host terminal id (`lazy.rs`): their
     /// placeholder runtime is placed, and their park is pending or done.
@@ -656,6 +656,9 @@ impl Mux {
         if self.shutting_down.load(Ordering::Acquire) {
             return Ok(None);
         }
+        // Owners that exited before this moment (past the exit grace) are
+        // not resumed; a new shell's prompt may note the lost ones after it.
+        let started_ms = program_resume::now_ms();
         let old_runtime = plan.old_runtime.take();
         // A user restart may replace a runtime whose host still runs (a
         // process end kept by `on_exit` keep keeps its host until the last
@@ -680,7 +683,9 @@ impl Mux {
         // first shell starts as a new tab's does, with no marker line.
         let never_started = self.lazy_never_started(&plan.terminal_id);
         let seed_source = if never_started { None } else { self.previous_screen(&plan) };
-        let mut launch = self.respawn_launch(&plan, record.as_ref(), seed_source, geometry);
+        let program = self.program_resume_candidate(&plan.terminal_id, started_ms);
+        let mut launch =
+            self.respawn_launch(&plan, record.as_ref(), program.as_ref(), seed_source, geometry);
         if never_started {
             launch.seed.clear();
             // From its first start on it is an ordinary terminal.
@@ -803,8 +808,19 @@ impl Mux {
             &plan.terminal_id,
             record.as_ref(),
             crate::user_settings::resume_agents(),
+            program.as_ref().filter(|_| crate::user_settings::resume_agents()),
             freed_last,
         );
+        if let Some(program) = program.as_ref() {
+            let kind = prefill.as_ref().map(|prefill| prefill.kind);
+            eprintln!(
+                "cmux-tui: terminal {} has a program resume record; respawn prefills {kind:?}",
+                plan.terminal_id
+            );
+            if kind == Some(Prefilled::Program) {
+                self.mark_program_resuming(&plan.terminal_id, program.owner_pid);
+            }
+        }
         Ok(Some((surface, prefill)))
     }
 

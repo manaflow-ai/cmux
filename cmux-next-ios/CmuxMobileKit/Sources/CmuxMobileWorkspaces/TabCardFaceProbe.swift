@@ -2,10 +2,9 @@
 import SwiftUI
 import UIKit
 
-/// Records which face a grid card draws (`AgentTabCard.Face`, or a browser
-/// card's own snapshot, last-known picture or placeholder) for the UI tests'
-/// probe (`TabCardFaceProbe`). Draws nothing and changes nothing; outside
-/// DEBUG it is the content as it is.
+/// Records which face a browser grid card draws (its snapshot, a site monogram
+/// or its placeholder) for the UI tests' probe (`TabCardFaceProbe`). Draws
+/// nothing and changes nothing; outside DEBUG it is the content as it is.
 struct TabCardFaceRecord: ViewModifier {
     let tabID: String?
     let face: String
@@ -25,9 +24,8 @@ struct TabCardFaceRecord: ViewModifier {
 /// UI tests only (`-cmux-mobile-card-face-probe`): one accessibility element on
 /// the window, `tabgrid.cardfaces.probe`, whose value says, per tab, the face its
 /// grid card drew first in this launch (the grid is kept built while hidden,
-/// so that may be before it showed) and the face it draws now, whether the
-/// grid shows, and how many last-known pictures this launch wrote to disk:
-/// `grid=1 saves=N saved=t-g2,t-g3 t-g3=live>lastKnown t-g2=placeholder>snapshot`. A card is one
+/// so that may be before it showed) and the face it draws now, and whether the
+/// grid shows: `grid=1 t-g3=placeholder>snapshot t-docs=monogram>monogram`. A card is one
 /// accessibility element (TabsKit's card button), so its content cannot carry
 /// an identifier a test reads; this probe does, as `TabBarProbe` does.
 @MainActor
@@ -54,8 +52,7 @@ enum TabCardFaceProbe {
 
     static var summary: String {
         let cards = faces.keys.sorted().compactMap { tab in faces[tab].map { "\(tab)=\($0.first)>\($0.now)" } }
-        return (["grid=\(gridShown ? 1 : 0)", "saves=\(TabCardSnapshots.shared.saves)",
-                 "saved=" + (TabCardSnapshots.shared.savedTabs.isEmpty ? "-" : TabCardSnapshots.shared.savedTabs.sorted().joined(separator: ","))] + cards).joined(separator: " ")
+        return (["grid=\(gridShown ? 1 : 0)"] + cards).joined(separator: " ")
     }
 
     /// Puts the probe on the key window once (above everything, no touches).

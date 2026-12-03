@@ -105,6 +105,8 @@ public final class BrowserChromeView: NSView {
     private var observation: ObservationLoop?
     var boundState: BrowserChromeTabState?  // the tab state shown now (`bind(_:state:)`); nil: one page only
     var parksLeavingPage = false  // while `bind(_:state:)` switches: the leaving page stays, hidden
+    /// A new tab of the pane waits for its page (`awaitNewTab()`): the bound tab's state is saved and its page hidden.
+    public internal(set) var isAwaitingTab = false
     /// Prompts have their own loop: a state change (a title, progress) does not re-render the prompt
     /// bar, and a new prompt does not re-run the rest of the chrome.
     private var promptObservation: ObservationLoop?
@@ -125,9 +127,9 @@ public final class BrowserChromeView: NSView {
     }
     /// The constraints that put the toolbar rows, page and page bars at the top or bottom.
     let toolbarEdge = ToolbarEdgeConstraints()
-    /// The pane shows its tab strip right above the toolbar (``ToolbarEdgeHosting/meetsTabStrip``); the pane sets it.
+    /// The pane shows its tab strip right above the toolbar (``ToolbarEdgeHosting/meetsTabStrip``): the bar's card reaches it.
     public var meetsTabStrip = false {
-        didSet { if meetsTabStrip != oldValue { density.reapply() } }
+        didSet { if meetsTabStrip != oldValue { addressBar.needsLayout = true; needsLayout = true } }
     }
     /// The person hid this tab's address bar row (Toggle Omnibar).
     public internal(set) var isOmnibarHidden = false
@@ -142,7 +144,7 @@ public final class BrowserChromeView: NSView {
 
     /// R101: the toolbar height on this window's pixel grid (else the main screen's).
     var currentToolbarHeight: CGFloat {
-        OmnibarStyle.toolbarHeight(scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2, underStrip: meetsTabStrip)
+        OmnibarStyle.toolbarHeight(scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
     }
 
     /// Zoom per site (`SiteZoomLevels`).
@@ -279,8 +281,8 @@ public final class BrowserChromeView: NSView {
         // rows mirrored, the page on top (`ToolbarEdgeConstraints`).
         toolbarEdge.top += [
             toolbar.topAnchor.constraint(equalTo: topAnchor),
-            density.bind(addressBar.topAnchor.constraint(equalTo: toolbar.topAnchor)) { [weak self] in
-                OmnibarStyle.barTop(scale: scale(), underStrip: self?.meetsTabStrip ?? false) // R101 gaps
+            density.bind(addressBar.topAnchor.constraint(equalTo: toolbar.topAnchor)) {
+                OmnibarStyle.barTop(scale: scale()) // R101 gaps
             },
             separator.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
             progressLine.bottomAnchor.constraint(equalTo: separator.bottomAnchor),
@@ -292,8 +294,8 @@ public final class BrowserChromeView: NSView {
         ]
         toolbarEdge.bottom += [
             toolbar.bottomAnchor.constraint(equalTo: bottomAnchor),
-            density.bind(addressBar.bottomAnchor.constraint(equalTo: toolbar.bottomAnchor)) { [weak self] in
-                -OmnibarStyle.barTop(scale: scale(), underStrip: self?.meetsTabStrip ?? false)
+            density.bind(addressBar.bottomAnchor.constraint(equalTo: toolbar.bottomAnchor)) {
+                -OmnibarStyle.barTop(scale: scale())
             },
             separator.bottomAnchor.constraint(equalTo: toolbar.topAnchor),
             progressLine.topAnchor.constraint(equalTo: separator.topAnchor),
@@ -413,6 +415,7 @@ public final class BrowserChromeView: NSView {
             old?.clearFind()
             findBar.isHidden = true
         }
+        hideZoomBubble()
         observation = ObservationLoop { [weak self] in self?.render() }
         promptObservation = ObservationLoop { [weak self] in
             self?.renderPrompt()
@@ -449,7 +452,7 @@ public final class BrowserChromeView: NSView {
 
         pageStatus.render(state)
 
-        setToolbarHidden(state.isContentFullscreen || isOmnibarHidden)
+        setToolbarHidden(wantsToolbarHidden)
         updateOcclusion()
         if state.isContentFullscreen != reportedContentFullscreen {
             reportedContentFullscreen = state.isContentFullscreen
@@ -473,6 +476,7 @@ public final class BrowserChromeView: NSView {
         // page bar's glass two levels down on its first show (its hole in the page would be empty).
         for view in [addressBar as NSView] + pageBars.shown.map(\.bar) { view.layoutSubtreeIfNeeded() }
         addressBar.followLayout()
+        if shownZoomBubble != nil, !zoomBubbleFits { hideZoomBubble() }
         updateOcclusion()
         fitLinkStatus()
         syncPageOverlays()
@@ -491,8 +495,8 @@ public final class BrowserChromeView: NSView {
         let bars = pageBars.shown
         var squares = pageStatus.shown
         if let rounded = occluded as? any BrowserRoundedOcclusionHosting {
-            let holes = bars.map { bar, glass in
-                glass.map { CEFClipShape.RoundedRect(rect: $0.convert($0.bounds, to: tab.contentView), radius: $0.cornerRadius) }
+            let holes = bars.map { bar, hole in
+                hole.map { CEFClipShape.RoundedRect(rect: $0.view.convert($0.view.bounds, to: tab.contentView), radius: $0.radius) }
                     ?? CEFClipShape.RoundedRect(rect: convert(bar.frame, to: tab.contentView), radius: 0)
             }
             if rounded.roundedOcclusions != holes { rounded.roundedOcclusions = holes }
@@ -503,10 +507,7 @@ public final class BrowserChromeView: NSView {
         if occluded.occlusionRects != rects { occluded.occlusionRects = rects }
     }
 
-    public override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateColors()
-    }
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors() }
 
     /// Surface token in an opaque window, clear over a see-through one (windows.md);
     /// the toolbar takes `appearance.surfaces.browserChrome` over that (R55).

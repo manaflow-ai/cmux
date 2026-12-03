@@ -23,6 +23,10 @@ Pro plan's 5-hour and weekly windows and credits; then the weekly window moved).
 terminate answers `terminated: false`. "bg-codex-interrupt" leaves `sleep 60`
 (3001) open when the turn is interrupted. FAKE_CODEX_END_FIRST=1 completes a
 terminated item before answering the terminate.
+"bg-codex-wait" hands `cmux-ci wait job1` (1004) to the background in its turn and ends
+it after the turn completed, printing "job1: 2 tests failed" with exit code 1
+("bg-codex-wait-ok": "job1: passed", exit code 0); every later prompt's text is
+written to FAKE_CODEX_PROMPTS when set, one JSON line each.
 FAKE_CODEX_HOLD_SUGGESTIONS=1 never answers a prompt suggestion's ask
 (`thread/prediction/request`, `thread/sample`, a prediction `thread/fork`): what the bridge asks
 after a turn completes stays in flight, as on a loaded machine whose answer lands
@@ -38,7 +42,13 @@ sends `item/commandExecution/requestApproval` and ends the turn with the decisio
 import json
 import os
 import sys
+import threading
 import time
+
+# acpmux's sign-in probe at spawn (`codex_signed_out.rs`): signed in, and not a start.
+if sys.argv[1:3] == ["login", "status"]:
+    print("Logged in using ChatGPT")
+    sys.exit(0)
 
 # Global options (`-c key=value`, `--config key=value`) come before the subcommand, as codex
 # takes them. FAKE_CODEX_ARGS=<path> gets a line with the arguments of each start.
@@ -46,8 +56,11 @@ if os.environ.get("FAKE_CODEX_ARGS"):
     with open(os.environ["FAKE_CODEX_ARGS"], "a") as f:
         f.write(json.dumps(sys.argv[1:]) + "\n")
 args = sys.argv[1:]
+profile = None
 # Global options before the subcommand, as codex takes them (`-m <model> app-server`).
 while len(args) >= 2 and args[0] in ("-c", "--config", "-m", "--model", "-p", "--profile"):
+    if args[0] in ("-p", "--profile"):
+        profile = args[1]
     args = args[2:]
 if not args or args[0] != "app-server":
     sys.stderr.write("usage: codex app-server\n")
@@ -129,6 +142,12 @@ def background_turn(thread, turn, cwd, text):
         item_event("completed", sub, turn, watch)
         running["2001"] = (sub, turn, watch)
         return
+    if "bg-codex-wait" in text:
+        wait = exec_item("call_wait", "cmux-ci wait job1", "1004", cwd)
+        item_event("started", thread, turn, wait)
+        item_event("completed", thread, turn, wait)
+        running["1004"] = (thread, turn, wait)
+        return
     if "bg-codex-interrupt" in text:
         item_event("started", thread, turn, exec_item("call_sleep", "sleep 60", "3001", cwd))
         return
@@ -148,12 +167,29 @@ def background_turn(thread, turn, cwd, text):
         running["1003"] = (thread, turn, watch)
 
 
+# A terminal ending after its turn ("bg-codex-wait") writes from its own thread.
+out_lock = threading.Lock()
+
+
 def reply(message):
     delay = float(os.environ.get("FAKE_DELAY", "0"))
     if delay:
         time.sleep(delay)
-    sys.stdout.write(json.dumps(message) + "\n")
-    sys.stdout.flush()
+    with out_lock:
+        sys.stdout.write(json.dumps(message) + "\n")
+        sys.stdout.flush()
+
+
+def end_wait_later(thread, turn, item, ok):
+    """Ends the "bg-codex-wait" terminal a moment after its turn completed."""
+    def end():
+        time.sleep(0.3)
+        if running.pop(item["processId"], None) is None:
+            return
+        output = "waiting on job1\njob1: passed\n" if ok else "waiting on job1\njob1: 2 tests failed\n"
+        item_event("completed", thread, turn, dict(item, status="completed" if ok else "failed",
+                   exitCode=0 if ok else 1, aggregatedOutput=output))
+    threading.Thread(target=end, daemon=True).start()
 
 
 for line in sys.stdin:
@@ -204,6 +240,10 @@ for line in sys.stdin:
                 data, cursor = json.load(f), None
         else:
             data, cursor = PAGES[message.get("params", {}).get("cursor")]
+        if profile and cursor is None:
+            data = list(data) + [{"model": profile, "id": profile, "displayName": profile,
+                                  "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
+                                  "serviceTiers": ["priority"]}]
         reply({"id": rid, "result": {"data": data, "nextCursor": cursor}})
     elif method == "thread/start":
         thread = {"id": "fake-thread-1", "cwd": message.get("params", {}).get("cwd"), "turns": []}
@@ -227,6 +267,9 @@ for line in sys.stdin:
         text = " ".join(i.get("text") or "" for i in params.get("input") or [] if isinstance(i, dict))
         if "codex-die" in text:
             sys.exit(1)
+        if os.environ.get("FAKE_CODEX_PROMPTS"):
+            with open(os.environ["FAKE_CODEX_PROMPTS"], "a") as f:
+                f.write(json.dumps(text) + "\n")
         reply({"id": rid, "result": {"turn": {"id": turn, "status": "inProgress", "items": []}}})
         reply({"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn, "status": "inProgress", "items": []}}})
         if APPROVALS:
@@ -259,9 +302,14 @@ for line in sys.stdin:
             reply({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}})
             moved = dict(limits, secondary={"usedPercent": 90, "windowDurationMins": 10080, "resetsAt": 1790500000})
             reply({"method": "account/rateLimits/updated", "params": {"rateLimits": moved}})
-        reply({"method": "item/agentMessage/delta", "params": {"threadId": thread, "turnId": turn, "itemId": "m1", "delta": "ok"}})
+        delta = "ok"
+        if text.strip() == "env: CMUX_CHATGPT_ACCESS_TOKEN":
+            delta = "CMUX_CHATGPT_ACCESS_TOKEN=" + os.environ.get("CMUX_CHATGPT_ACCESS_TOKEN", "")
+        reply({"method": "item/agentMessage/delta", "params": {"threadId": thread, "turnId": turn, "itemId": "m1", "delta": delta}})
         status = "interrupted" if "bg-codex-interrupt" in text else "completed"
         reply({"method": "turn/completed", "params": {"threadId": thread, "turn": {"id": turn, "status": status, "items": []}}})
+        if "bg-codex-wait" in text and "1004" in running:
+            end_wait_later(thread, turn, running["1004"][2], "bg-codex-wait-ok" in text)
     elif method == "account/rateLimits/read":
         # At rest (`_acpmux/account/usage`); FAKE_CODEX_HOME_SEEN=<path> gets the CODEX_HOME it ran in.
         if os.environ.get("FAKE_CODEX_HOME_SEEN"):

@@ -1,0 +1,136 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.models.dialog.antigravity.description" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سيستخدم cmux حسابك لدى Google للوصول إلى Antigravity. تسجيل الدخول باستخدام Google في المتصفح للاتصال."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux će koristiti tvoj nalog za Google za pristup opciji Antigravity. Prijavi se putem Google u pregledniku za povezivanje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux bruger din konto hos Google til at tilgå Antigravity. Log ind med Google i din browser for at oprette forbindelse."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux verwendet dein Konto bei Google für den Zugriff auf Antigravity. Mit Google anmelden, um dich im Browser zu verbinden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux will use your Google account to run Antigravity. Sign in with Google in your browser to connect."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux usará tu cuenta de Google para acceder a Antigravity. Iniciar sesión con Google en tu navegador para conectarte."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux utilisera votre compte Google pour accéder à Antigravity. Se connecter avec Google dans votre navigateur pour vous connecter."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux userà il tuo account Google per accedere a Antigravity. Accedi con Google nel browser per connetterti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmuxはお使いのGoogleアカウントを使用してAntigravityにアクセスします。ブラウザでGoogleでサインインして接続してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux នឹងប្រើ គណនី Google របស់អ្នក ដើម្បីចូលប្រើ Antigravity។ ចូលដោយប្រើ Google ក្នុងកម្មវិធីរុករកដើម្បីភ្ជាប់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux에서 Google 계정로 Antigravity에 액세스합니다. 브라우저에서 Google로 로그인하여 연결하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux bruker kontoen din hos Google for å få tilgang til Antigravity. Logg på med Google i nettleseren for å koble til."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux użyje Twojego konta w usłudze Google, aby uzyskać dostęp do Antigravity. Zaloguj się przez Google w przeglądarce, aby się połączyć."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O cmux usará sua conta de Google para acessar Antigravity. Entrar com Google no navegador para conectar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux будет использовать ваш аккаунт Google для доступа к следующему: Antigravity. Войти через Google в браузере, чтобы подключиться."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux จะใช้บัญชี Google ของคุณเพื่อเข้าถึงAntigravity ลงชื่อเข้าใช้ด้วย Googleในเบราว์เซอร์เพื่อเชื่อมต่อ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux Antigravity kullanmak için Google hesabınızı kullanacak. Bağlanmak için tarayıcınızda Google ile oturum aç."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux використає ваш обліковий запис Google для доступу до такого: Antigravity. Увійти через Google у браузері, щоб підключитися."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux sẽ dùng tài khoản Google của bạn để truy cập Antigravity. Đăng nhập bằng Google trong trình duyệt để kết nối."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 将使用你的Google账号访问Antigravity。在浏览器中使用Google登录以连接。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 將使用你的Google帳號存取Antigravity。在瀏覽器中使用Google登入以連接。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

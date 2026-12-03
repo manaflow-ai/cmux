@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { daemonListening, imageLatency, measureCloneRetrying, providerLatency, providerStall, ProviderUnfinished } from "../scripts/cmux-vm-image/smoke";
+import { daemonListening, imageLatency, lateListeners, measureCloneRetrying, providerLatency, providerStall, ProviderUnfinished } from "../scripts/cmux-vm-image/smoke";
 import type { Vm } from "../scripts/cmux-vm-image/guest";
 
 const clone = (vmId: string) => ({ vm: {} as Vm, vmId, name: `cmuxnp-dev-vmimg-t-smoke-${vmId}` });
@@ -19,11 +19,28 @@ describe("smoke daemon-listening judges the image, not the provider", () => {
     expect(daemonListening([row(500, 900, -1)])).toBe(false);
     expect(daemonListening([])).toBe(false);
   });
+
+  test("a daemon that listened after the 30 s poll but came ready passes, named as late", () => {
+    // Roll 46562866885 clone 3: listen poll ran out (guestWait 30002 ms), ready at 42198 ms.
+    const rows = [row(64332, 11219, 11629), row(3707, -1, 42198)];
+    expect(daemonListening(rows)).toBe(true);
+    expect(lateListeners(rows)).toEqual(["vm ready at 42198 ms"]);
+    expect(lateListeners([row(500, 900, 1200)])).toEqual([]);
+  });
 });
 
 describe("providerStall", () => {
   test("roll 43953739384 clone 3: a guest stalled 13.8 s before its first exec is the provider's", () => {
     expect(providerStall(25760, 39606, 1)).toContain("first exec 13846 ms after the create returned");
+  });
+
+  test("roll 46265509897: guests stalled 7.1 s and 9.4 s before their first exec are the provider's", () => {
+    expect(providerStall(1000, 8081, 1)).toContain("first exec 7081 ms after the create returned");
+    expect(providerStall(1000, 10371, 1)).toContain("first exec 9371 ms after the create returned");
+  });
+
+  test("roll 46224219811: the slowest healthy first exec (3.4 s) with no daemon is still the image's", () => {
+    expect(providerStall(1000, 4363, 1)).toBeUndefined();
   });
 
   test("a guest that answered promptly and has no daemon is the image's", () => {

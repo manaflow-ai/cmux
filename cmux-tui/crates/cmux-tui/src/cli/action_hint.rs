@@ -56,6 +56,53 @@ pub(super) fn action_takes_argument(action: &str, argument: &str) -> bool {
     .is_some_and(|names| names.iter().any(|name| name == argument))
 }
 
+/// `cmux <noun> <verb> VALUE…` for an offered app action: the action's CLI name
+/// and its flags, each VALUE given as `--<argument> VALUE` for the action's
+/// required arguments in order (`apps install REF` is `apps install --app REF`).
+/// The app resolves CLI names exactly and takes arguments only by name, so a
+/// positional REF read as part of the name ("No CLI command 'apps install
+/// REF'"); `cmux setup install`'s extension step, `ext dev` and `ext share`
+/// all ran it that way (ask-b6bc62ad66). `None` when no leading run of
+/// `words` is an offered CLI name, or more values follow than it requires.
+pub(super) fn positional_action(words: &[String]) -> Option<(String, Vec<String>)> {
+    if offered_app_action(&words.join(" ")) {
+        return None;
+    }
+    (1..words.len()).rev().find_map(|n| {
+        let name = words[..n].join(" ");
+        if !offered_app_action(&name) {
+            return None;
+        }
+        let required = required_arguments(&name);
+        let values = &words[n..];
+        if values.len() > required.len() {
+            return None;
+        }
+        let flags = required
+            .iter()
+            .zip(values)
+            .flat_map(|(argument, value)| [format!("--{argument}"), value.clone()])
+            .collect();
+        Some((name, flags))
+    })
+}
+
+/// The required argument names of the offered action with CLI name `name`, in schema order.
+fn required_arguments(name: &str) -> Vec<String> {
+    let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).unwrap_or(Value::Null);
+    doc.get("actions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|action| action.get("cli_name").and_then(Value::as_str) == Some(name))
+        .and_then(|action| action.get("args").and_then(Value::as_array))
+        .into_iter()
+        .flatten()
+        .filter(|arg| arg.get("required").and_then(Value::as_bool) == Some(true))
+        .filter_map(|arg| arg.get("name").and_then(Value::as_str).map(str::to_owned))
+        .collect()
+}
+
 /// Whether the catalog has an app action that the CLI offers as `cmux <name>`.
 pub(super) fn offered_app_action(name: &str) -> bool {
     static OFFERED: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
@@ -117,3 +164,7 @@ pub(super) fn builtin_first_word(word: &str) -> bool {
         })
         .contains(word)
 }
+
+#[cfg(test)]
+#[path = "action_hint_positional_tests.rs"]
+mod positional_tests;

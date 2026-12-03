@@ -14,7 +14,6 @@
       "tabTitleSize": 11.200000000000001,
       "sidebarTitleSize": 11.200000000000001,
       "chatEditorMin": 28,
-      "sidebarRowInset": 5,
       "sidebarContentInset": 5.5,
       "sidebarLineBoxBaseline": 1,
       "sidebarIconColumn": 13,
@@ -67,7 +66,6 @@
       "tabTitleSize": 12.6,
       "sidebarTitleSize": 12.6,
       "chatEditorMin": 31.5,
-      "sidebarRowInset": 5.5,
       "sidebarContentInset": 6.5,
       "sidebarLineBoxBaseline": 1,
       "sidebarIconColumn": 15,
@@ -102,8 +100,7 @@
       "omnibarPopupRowGap": 2,
       "omnibarPopupBottomPadding": 3.5,
       "densityScale": 0.9,
-      "composerZoom": 0.9,
-      "tabToOmnibarGap": 3.5
+      "composerZoom": 0.9
     }
   },
   {
@@ -120,7 +117,6 @@
       "tabTitleSize": 14,
       "sidebarTitleSize": 14,
       "chatEditorMin": 35,
-      "sidebarRowInset": 6,
       "sidebarContentInset": 7,
       "sidebarLineBoxBaseline": 1,
       "sidebarIconColumn": 16.5,
@@ -131,34 +127,36 @@
       "tabMaxWidth": 201,
       "rowCornerRadius": 9,
       "tabCornerRadius": 9,
-      "omnibarCornerRadius": 9.5,
-      "omnibarPopupCornerRadius": 11,
-      "omnibarPopupRowCornerRadius": 7,
+      "omnibarCornerRadius": 17,
+      "omnibarPopupCornerRadius": 16,
+      "omnibarPopupRowCornerRadius": 20,
       "toolbarGlyphSize": 22.5,
       "omnibarHeight": 34,
-      "omnibarFontSize": 15.171943967413672,
+      "omnibarFontSize": 14,
       "omnibarLineBoxBaseline": 1,
       "omnibarButtonSpacing": 2.5,
       "omnibarEdgeInset": 2,
       "omnibarFieldTrailingGap": 4.5,
       "omnibarTrailingPadding": 7,
       "omnibarTrailingIconSize": 16,
-      "omnibarIconViewSize": 22.5,
-      "omnibarIconSize": 18,
+      "omnibarIconViewSize": 24,
+      "omnibarIconSize": 16,
       "omnibarExtensionsGlyphSize": 27,
       "omnibarStarGlyphSize": 28,
       "omnibarButtonSize": 28,
       "omnibarStarPlateSize": 28,
       "omnibarMoreGlyphSize": 20,
-      "omnibarIconLeading": 2,
-      "omnibarTextGap": 4.5,
-      "omnibarPopupTopOutset": 2.5,
-      "omnibarPopupSideOutset": 6.5,
-      "omnibarPopupRowGap": 2,
-      "omnibarPopupBottomPadding": 3.5,
+      "omnibarIconLeading": 5,
+      "omnibarTextGap": 8,
+      "omnibarPopupTopOutset": 5,
+      "omnibarPopupSideOutset": 6,
+      "omnibarPopupRowGap": 0,
+      "omnibarPopupBottomPadding": 10,
       "densityScale": 1,
       "composerZoom": 1,
-      "omnibarRowGap": 6
+      "omnibarPopupIconLeading": 12,
+      "omnibarPopupTextGap": 14,
+      "omnibarPopupRowHeight": 40
     }
   },
   {
@@ -176,7 +174,6 @@
       "tabTitleSize": 15.400000000000002,
       "sidebarTitleSize": 15.400000000000002,
       "chatEditorMin": 38.5,
-      "sidebarRowInset": 6.5,
       "sidebarContentInset": 7.5,
       "sidebarLineBoxBaseline": 1,
       "sidebarIconColumn": 18,
@@ -211,8 +208,7 @@
       "omnibarPopupRowGap": 2,
       "omnibarPopupBottomPadding": 4.5,
       "densityScale": 1.1,
-      "composerZoom": 1.1,
-      "omnibarRowGap": 6.5
+      "composerZoom": 1.1
     }
   },
   {
@@ -230,7 +226,6 @@
       "tabTitleSize": 16.8,
       "sidebarTitleSize": 16.8,
       "chatEditorMin": 42,
-      "sidebarRowInset": 7,
       "sidebarContentInset": 8.5,
       "sidebarLineBoxBaseline": 1,
       "sidebarIconColumn": 20,
@@ -265,8 +260,7 @@
       "omnibarPopupRowGap": 2.5,
       "omnibarPopupBottomPadding": 5,
       "densityScale": 1.2,
-      "composerZoom": 1.2,
-      "omnibarRowGap": 7.5
+      "composerZoom": 1.2
     }
   }
 ]
