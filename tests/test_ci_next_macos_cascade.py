@@ -2626,6 +2626,8 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "cloud-chat-proof.yml proof-prod: runs-on[0]",
         # The staging agent account signs in on an ephemeral VM (#49943), as cloud-rd-link-readback.
         "cmux-next-pair-e2e-vm.yml pair-e2e: runs-on[0]",
+        # The first-run walk hands the fleet-built app to a clean Mac each run (#70534), as pair-e2e: a disposable VM.
+        "first-run-decisions-check.yml walk: runs-on[0]",
         # The AX driver's Accessibility grant takes root, which the owned mac-gui hosts lack (#68684, run 46308821592).
         "screen-share-remote-commands-timing.yml viewer: runs-on[0]",
         "cmux-next-dev-daily.yml sign: runs-on[0]",
