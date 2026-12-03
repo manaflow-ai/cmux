@@ -662,8 +662,7 @@ struct CloudMoveTests {
             }
         }
 
-        /// `cmux cloud move` on the chat tab, naming the harness machine (since cmux#68875 a move naming none makes a new one,
-        /// which this harness has no API for); its error when it stopped.
+        /// `cmux cloud move` on the chat tab, naming the harness machine (cmux#68875: none names a new one); its error when it stopped.
         func run() async -> ControlError? { await cli("cloud move", args: ["path": .string(project.path), "machine": .string("vm-move")]) }
 
         /// `cmux <action>` on the chat tab, as the CLI sends it; its error when it stopped.
@@ -680,8 +679,9 @@ struct CloudMoveTests {
         func runAsAgent(_ action: String = "cloud move") async -> ControlError? {
             // The chat's folder, as this Mac's acpmux reports it for the chat's session.
             services.agentTabs.localSessionHost = SessionFolderHost(folder: project.path)
+            if action == "cloud move" { services.cloud.moveRetries[key] = .move(machineID: "vm-move") } // its approved run names no machine (cmux#68875)
             return await send(["action": .string(action), "cli": .bool(true), "origin": .string("cli"), "wait": .bool(true),
-                        "caller": .object(["agent_session": .string("chat-live")])].merging(action == "cloud move" ? ["args": .object(["machine": .string("vm-move")])] : [:]) { $1 })
+                        "caller": .object(["agent_session": .string("chat-live")])])
         }
 
         /// The chat's page's tool cards as the page gets them (its `toolCards` event), once there are
