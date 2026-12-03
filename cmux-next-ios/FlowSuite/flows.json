@@ -396,6 +396,22 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedJumpTouchCatcher.swift"
       ]
+    },
+    {
+      "id": "screen-share-vnc-rules",
+      "title": "Every Screen Sharing session the phone makes (a Mac's screen, the demo desktop) carries cmux-vnc's handshake rules, so the RFB handshake does not fail with \"no VNC rules channel\"",
+      "source": ["pr:73659"],
+      "kit": [
+        "CmuxMobileScreenSharingTests/ScreenSharingVNCRulesTests",
+        "CmuxMobileScreenSharingTests/ScreenSharingViewerTests"
+      ],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileScreenSharing/**",
+        "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/vnc.rs",
+        "Packages/Shared/CmuxVNC/Sources/CmuxVNC/Protocol/**",
+        "Packages/Shared/CmuxScreenKit/Sources/CmuxScreenKit/ScreenSession.swift"
+      ]
     }
   ]
 }
