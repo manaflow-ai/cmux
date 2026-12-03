@@ -14,7 +14,7 @@ import Testing
 /// outside an input event, from a view that shows to one that does not, and the card had not laid out yet when it
 /// asked: its Auto Layout frame was still zero, so the field inside it had no visible rect and read as unseen.
 /// The page (where the person typed) kept the keys. With the mode off the overlay is its own panel, which has no gate.
-@MainActor @Suite(.serialized, .closesItsWindows) struct InTreePromptKeyboardTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesHeld) struct InTreePromptKeyboardTests {
     /// The page's view in its tab: where the person typed before the page asked.
     private final class PageView: NSView {
         override var acceptsFirstResponder: Bool { true }

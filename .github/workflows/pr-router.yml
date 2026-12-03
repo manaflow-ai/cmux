@@ -157,6 +157,7 @@ jobs:
             ci/steps.toml
             ci/steps.d/
             ci/test-reads.txt
+            ci/shell-guard-reads.txt
             .github/workflows/
             .gitmodules
             scripts/ci/github_refusal.py
@@ -501,7 +502,14 @@ jobs:
         timeout-minutes: 2
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Each its own API hour, tried in order: github.token, then the CI pool tokens (CI_POOL_TOKEN_1/2), as the
+          # status posts above; a missing one drops out. tests/test_ci_pr_dispatch_pool.py refuses a pull request's
+          # dispatch on github.token alone: that hour is every workflow's, and a spent one dropped the report.
+          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          # This step hands a spent identity to the next itself, one POST each. The gh shim's pace
+          # (scripts/ci/api_call_log/gh) would first sleep up to 120 s on a spent github.token, past this 2-minute
+          # step, so no pool token would ever be tried.
+          API_CALL_LOG_PACE: 'off'
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
@@ -514,8 +522,20 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I -c 'import json, os; print(json.dumps({"ref": "feat-cmux-next", "inputs": {"pr": os.environ["PR"], "sha": os.environ["SHA"], "action": os.environ["ACTION"], "before": os.environ["BEFORE"], "size_edit": os.environ["SIZE_EDIT"], "ui_edit": os.environ["UI_EDIT"], "draft": os.environ["DRAFT"]}}))' > "$RUNNER_TEMP/advisory-dispatch.json"
-          gh api -X POST "repos/$REPO/actions/workflows/pr-checks.yml/dispatches" --input "$RUNNER_TEMP/advisory-dispatch.json"
-          echo "advisory report dispatched on feat-cmux-next for #$PR $ACTION at $SHA"
+          read -r -a tokens <<< "$TOKENS"
+          err="$(mktemp)"
+          for t in "${tokens[@]}"; do
+            if GH_TOKEN="$t" gh api -X POST "repos/$REPO/actions/workflows/pr-checks.yml/dispatches" --input "$RUNNER_TEMP/advisory-dispatch.json" 2>"$err"; then
+              echo "advisory report dispatched on feat-cmux-next for #$PR $ACTION at $SHA"
+              exit 0
+            fi
+            cat "$err" >&2
+            # A spent hour, a bad token or one this repository does not grant moves to the next identity at once.
+            # Any other refusal stops: a 5xx may have dispatched already, and a second dispatch runs the report twice.
+            grep -qiE 'rate limit|HTTP 429|HTTP 401|Bad credentials|Resource not accessible' "$err" || exit 1
+          done
+          echo "::warning::advisory report not dispatched for #$PR at $SHA: every identity refused ($(tail -n 1 "$err"))"
+          exit 1
 
   land-tier-status:
     # Runs only when the route job's post did not get through (spent budget, a refused description): when every
@@ -921,6 +941,7 @@ jobs:
             ci/steps.toml
             ci/steps.d/
             ci/test-reads.txt
+            ci/shell-guard-reads.txt
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false
