@@ -76,6 +76,7 @@ private final class BrowserEventsDemoConnection: BrowserStreamConnection, Sendab
     /// 30 fps of real H.264, framed as the Mac sends it, until closed: a bar
     /// sweeping across a background whose hue turns, so any two frames differ.
     private func playVideo() async {
+        // width-allow: the synthetic H.264 picture's pixel size; the page draws it aspect-fit to its own bounds
         guard let encoder = DemoVideoEncoder(width: 390, height: 760) else { return }
         var frame: UInt32 = 0
         while !Task.isCancelled, !state.withLock({ $0.closed }) {

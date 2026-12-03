@@ -146,6 +146,7 @@ export function tabRowToolsFit(
 export function useTabRowTools(
   row: TabRow | undefined,
   report: (width: number, need: number) => void,
+  parked = false,
 ): (element: HTMLElement | null) => void {
   const tools = useRef<HTMLElement | null>(null);
   const stop = useRef<(() => void) | undefined>(undefined);
@@ -153,7 +154,10 @@ export function useTabRowTools(
   const reported = useRef(0);
   const reportedNeed = useRef(0);
   const reportedRow = useRef<TabRow | undefined>(undefined);
+  /// The 0 for this park went out; the next park sends its own.
+  const parkedReported = useRef(false);
   const follow = useCallback(() => {
+    if (!parked) parkedReported.current = false;
     stop.current?.();
     stop.current = undefined;
     const element = tools.current;
@@ -161,9 +165,18 @@ export function useTabRowTools(
       element.style.removeProperty("--acpmux-tab-row-accessory-room");
       element.removeAttribute("data-tab-row-accessories");
     }
-    if (!row || !element || typeof ResizeObserver === "undefined") {
+    // Parked under a New Tab page (App.tsx `parked`), the header is drawn but unseen: its tools leave the row, so the
+    // tabs run up to the pane's own buttons and the row past them is empty strip space, as in Chromium. A 0 goes out
+    // even before any width did: the App keeps a reloaded page's last width until the page reports
+    // (AgentPaneTabRow `awaitingReport`), and a New Tab page kept 106 px of unseen tools beside crowded tabs.
+    if (parked || !row || !element || typeof ResizeObserver === "undefined") {
       reportedRow.current = undefined;
-      if (reported.current > 0) {
+      if (parked && !parkedReported.current) {
+        parkedReported.current = true;
+        reported.current = 0;
+        reportedNeed.current = 0;
+        report(0, 0);
+      } else if (reported.current > 0) {
         reported.current = 0;
         reportedNeed.current = 0;
         report(0, 0);
@@ -207,7 +220,7 @@ export function useTabRowTools(
     if (rowElement) observer.observe(rowElement);
     measure();
     stop.current = () => observer.disconnect();
-  }, [row, report]);
+  }, [row, report, parked]);
   useEffect(() => {
     follow();
     return () => {

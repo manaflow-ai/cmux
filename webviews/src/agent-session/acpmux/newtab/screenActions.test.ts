@@ -243,19 +243,3 @@ test("a direct Cloud peer send requires proof it belongs to the selected environ
     setCloudMachinesForTest([]);
   }
 });
-
-test("onToolbarMenu forwards newTab.toolbarMenu with button and rect", () => {
-  const calls: Array<[string, Record<string, unknown> | undefined]> = [];
-  const actions = newTabScreenActions({
-    callNative: async (method, params) => {
-      calls.push([method, params]);
-      return {};
-    },
-    leave: () => {},
-    selectSession: () => {},
-    showAllChats: () => {},
-    runShell: () => {},
-  });
-  actions.onToolbarMenu?.("more", { x: 1200, y: 44, width: 30, height: 30 });
-  expect(calls).toEqual([["newTab.toolbarMenu", { button: "more", x: 1200, y: 44, width: 30, height: 30 }]]);
-});

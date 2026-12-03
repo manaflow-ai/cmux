@@ -173,6 +173,30 @@ import Testing
         #expect(grown.atLeast(cpu: 4, memoryMb: 16_384, diskMb: 65_536) == (16, 32_768, 136 * 1_024))
     }
 
+    /// A projected folder's footprint is already within the plan, so the create asks its whole row (vCPUs and memory
+    /// too) even with the plan not known, never less than the folder's own size asks.
+    @Test func theAppsCreateAsksAtLeastAProjectedFoldersFootprint() {
+        let small = CloudMachineRequest(startChatKey: "k", sizedFor: nil, team: nil, footprint: .md)
+        #expect(small.atLeast(cpu: 2, memoryMb: 4_096, diskMb: 20_480) == (4, 8_192, 32_768))
+        let lg = CloudMachineRequest(startChatKey: "k", sizedFor: nil, team: nil, size: .md, footprint: .lg)
+        #expect(lg.atLeast(cpu: 2, memoryMb: 4_096, diskMb: 20_480) == (8, 16_384, 65_536))
+        // The folder's disk past the footprint's: the disk the folder asks stays.
+        let grown = CloudMachineRequest(startChatKey: "k", sizedFor: nil, team: nil, size: .xl, planMax: .xxl, footprint: .md)
+        #expect(grown.atLeast(cpu: 2, memoryMb: 4_096, diskMb: 20_480) == (16, 32_768, 131_072))
+    }
+
+    /// The preflight's footprint counts only for a projected folder, and an older cmux-tui that names none is none.
+    @Test func thePreflightReadsAProjectedFoldersFootprint() {
+        let projected = CloudMoveCLI.StartChatPreflight(answer: ["ok": true, "estimate_bytes": 1, "needed_size": "sm",
+                                                                  "projected": true, "footprint_size": "lg"])
+        #expect(projected == .passed(bytes: 1, size: .sm, footprint: .lg))
+        let copied = CloudMoveCLI.StartChatPreflight(answer: ["ok": true, "estimate_bytes": 1, "needed_size": "sm",
+                                                               "projected": false, "footprint_size": "lg"])
+        #expect(copied == .passed(bytes: 1, size: .sm))
+        let older = CloudMoveCLI.StartChatPreflight(answer: ["ok": true, "estimate_bytes": 1, "needed_size": "sm"])
+        #expect(older == .passed(bytes: 1, size: .sm))
+    }
+
     /// The create a start sends for `folder` GiB under `planMax`, on a 4 vCPU, 16 GB, 64 GB machine (the `md` row).
     func asked(folder: Int64, planMax: CloudChatSize?) throws -> (cpu: Int, memoryMb: Int, diskMb: Int) {
         let size = try #require(CloudChatSize.planned(bytes: folder * gib, planMax: planMax))

@@ -102,6 +102,8 @@ extension CEFRuntime {
             // AFTER_CREATED of the popup's tab carries its URL, disposition
             // and gesture (the shim's pending popups).
             break
+        case .linkTabCreatedBy(let browser, let created):
+            orphans.linkOpened(browser: browser, created: created)
         case .chromeCommand(let browser, let command):
             chromeWindowCommandBlocked(command, browser: browser)
         case .beforeClose(let browser):
@@ -120,6 +122,13 @@ extension CEFRuntime {
             evaluationAnswered(token: token, CEFEvaluationResult(status: status, text: value))
         case .pageDragEnter(let browser, let pathsJSON):
             if let tab = tabsByBrowser[browser], let entered = tab.pageFilesDragged { entered(CEFTab.dragPaths(pathsJSON)) }
+        case .jsDialog(let browser, let token, let type, let origin, let textJSON):
+            // A page with no tab to ask in never keeps its script waiting: Cancel.
+            if let tab = tabsByBrowser[browser], let question = CEFJSDialogQuestion(type: type, textJSON: textJSON) {
+                tab.jsDialogAsked(question, token: token, origin: origin)
+            } else {
+                _ = shim?.jsDialogReply(token, 0, nil)
+            }
         case .fileDialog(let browser, let dialogID, let mode, _, let defaultPath):
             // Only while an agent's file offer stands (`CEFRuntime+FileDialogs`).
             answerFileDialog(dialogID, mode: mode, defaultPath: defaultPath, tab: tabsByBrowser[browser])
@@ -261,6 +270,7 @@ extension CEFRuntime {
         if shutdownSequence == nil { spareWindow.webPagesChanged(runtime: self) }
         devToolsCalls.failAll(where: { $0.browser == browser }, with: BrowserTabError.closed)
         unawaitedDevTools = unawaitedDevTools.filter { $0.key.browser != browser }
+        devToolsFreezes[browser] = nil
         siteReplies.failAll(where: { siteReplyBrowsers[$0] == browser }, with: BrowserTabError.closed)
         failEvaluations(of: browser)
         // The fork counts a browser's window until its destructor, after this close.
@@ -450,7 +460,7 @@ extension CEFShimEvent {
         switch self {
         case .address(let b, _), .title(let b, _), .favicon(let b, _), .loadingState(let b, _, _, _, _),
              .loadStart(let b, _, _), .loadEnd(let b, _), .loadError(let b, _, _, _, _), .progress(let b, _),
-             .fullscreen(let b, _), .findResult(let b, _, _, _), .closeRequested(let b), .popup(let b, _, _, _),
+             .fullscreen(let b, _), .findResult(let b, _, _, _), .closeRequested(let b), .popup(let b, _, _, _), .linkTabCreatedBy(let b, _),
              .afterCreated(let b, _, _, _), .beforeClose(let b), .chromeCommand(let b, _), .devToolsResult(let b, _, _, _), .tab(_, let b, _, _),
              .reply(let b, _, _, _), .contextMenu(let b, _, _, _, _, _),
              .devToolsWillOpen(let b), .devToolsOpened(let b, _, _), .devToolsClosed(let b, _),
@@ -458,7 +468,7 @@ extension CEFShimEvent {
              .navigationReroute(let b, _, _), .localFileHandoff(let b, _), .externalURL(let b, _, _), .keyUnhandled(let b, _, _), .installPrompt(let b, _, _), .takeFocus(let b, _),
              .devToolsMessage(let b, _), .authCallback(let b, _), .permissionPrompt(let b, _, _, _), .permissionDismissed(let b, _), .passwordPrompt(let b, _, _), .authPrompt(let b, _, _, _, _),
              .beforeUnloadDialog(let b, _, _), .beforeUnloadDismissed(let b), .pageResource(let b, _, _, _), .pageDragEnter(let b, _),
-             .fileDialog(let b, _, _, _, _),
+             .fileDialog(let b, _, _, _, _), .jsDialog(let b, _, _, _, _), .jsDialogDismissed(let b),
              .pageMessage(let b, _, _, _), .statusMessage(let b, _):
             b
         case .contextInitialized, .omniboxSuggestions, .preferenceChanged, .bookmarks, .download, .evaluateResult, .unknown:

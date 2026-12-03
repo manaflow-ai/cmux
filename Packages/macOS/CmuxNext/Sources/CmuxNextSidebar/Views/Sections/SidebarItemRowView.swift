@@ -115,7 +115,7 @@ class SidebarItemRowView: NSView {
             if info.workspace != nil { needsLayout = true }
         }
     }
-    private var pointerHover: PointerHover?
+    private(set) var pointerHover: PointerHover?
     private(set) var isPressed = false { didSet { if isPressed != oldValue { pointerChanged() } } }
     /// A menu opened from this row is open. The profile control's (the whole pill is that control): the pill holds
     /// the selected step (between hover and pressed) until the menu closes. A workspace tile's hover more button's: the
