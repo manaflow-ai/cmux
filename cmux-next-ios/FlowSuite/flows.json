@@ -460,6 +460,28 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift",
         "cmux-next-ios/UITests/OnboardingFirstRunUITests.swift"
       ]
+    },
+    {
+      "id": "chat-send-glides-once",
+      "title": "A sent message glides into the chat once on the composer's spring, never up then down",
+      "source": [
+        "regression:23"
+      ],
+      "kit": [
+        "CmuxMobileAgentChatTests/SendGlideTests"
+      ],
+      "ui": [
+        "ChatSendMotionUITests"
+      ],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatSendSettle.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptList.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAgentChatTests/SendGlideTests.swift",
+        "cmux-next-ios/UITests/ChatSendMotionUITests.swift"
+      ]
     }
   ]
 }

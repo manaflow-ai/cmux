@@ -551,11 +551,29 @@ public final class AgentChatStore {
         }
         resendable = nil
         let promptID = resend ?? UUID().uuidString.lowercased()
+        justSent = (promptID, ProcessInfo.processInfo.systemUptime)
         keepSent(attachments, promptID: promptID)
         // One of the agent's own slash commands waits for the turn and runs as its own.
         let steers = steer && !Self.commandWaitsForTurn(text, harness: summary.harness, commands: availableCommands)
         source.send(.prompt(text: text, attachments: attachments, steer: steers,
                             promptID: promptID, resend: resend != nil))
+    }
+
+    /// The prompt id of the last send and when it was sent: the turn the Mac opens for it
+    /// settles in on the send's motion instead of fading in (cmux#69229), in every transcript
+    /// that shows it first within a moment.
+    @ObservationIgnored private var justSent: (promptID: String, at: TimeInterval)?
+
+    /// How long after a send its turn still glides in: a Mac's echo over a slow link.
+    static let justSentWindow: TimeInterval = 3
+
+    /// The row key of the turn opened for the prompt sent within ``justSentWindow`` (nil when
+    /// there is none, or the Mac has not shown it yet). Every transcript showing this store reads
+    /// it; each shows a row as new only once.
+    func justSentRowKey(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
+        guard let justSent, now - justSent.at < Self.justSentWindow,
+              let turn = turns.last, turn.promptID == justSent.promptID else { return nil }
+        return turn.id
     }
 
     /// Whether `text` is one of a Claude agent's own slash commands (`commands`, its
