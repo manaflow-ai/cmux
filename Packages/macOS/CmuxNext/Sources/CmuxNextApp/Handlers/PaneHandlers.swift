@@ -72,16 +72,22 @@ enum PaneHandlers {
     /// that side. A shown workspace focuses the new pane.
     static func split(_ ctx: AppActionContext, _ invocation: ActionInvocation, direction: PaneDirection, insertion: DividerInsertion? = nil) {
         guard let pane = ctx.daemonPane(invocation) else { return }
-        // A person's split of a Cloud tab is a terminal on its machine, never a split of this Mac's pane (cmux#57249);
-        // a divider's Insert New names its place.
+        let controller = ctx.services.paneController(for: pane)
+        // A person's split of a browser tab, the New Tab page or a chat opens the New Tab page (cx-jfo7),
+        // unless it asked for a terminal (the chat header's Terminal).
+        // A divider's Insert New ▸ (DividerInsertion) is always a plain split between its two panes.
+        let page = insertion == nil && !invocation.opensTerminal && NewTabPage.splitsToPage(controller, direction: direction, byPerson: invocation.origin == .user)
+        // A person's terminal split of a Cloud tab is a terminal on its machine, never a split of this Mac's pane
+        // (cmux#57249); a divider's Insert New names its place. Cmd-D and Cmd-Shift-D from a Cloud chat open the New
+        // Tab page as from any chat, its chips on that chat's agent and Cloud (NewTabPage.startAs; Austin, 2026-12-02:
+        // "it should open the gui chat with whatever is selected's settings").
         let splitDirection: SplitDirection = (direction == .down || direction == .up) ? .down : .right
-        if CloudFrontedChats.openOnCloud(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil, cwd: invocation["cwd"]?.stringValue,
-                                         split: splitDirection, services: ctx.services) { return }
+        if !page, CloudFrontedChats.openOnCloud(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil,
+                                                cwd: invocation["cwd"]?.stringValue, split: splitDirection, services: ctx.services) { return }
         // The pane's own daemon: a CLI run can target a pane of a machine
         // other than the active window's.
         let daemon = ctx.services.daemon(for: pane)
         guard daemon.connection != nil else { return ctx.refuse(MiscHandlerStrings.daemonOffline) }
-        let controller = ctx.services.paneController(for: pane)
         let content = controller?.workspace
         let handle = pane.handle
         let workspace = ctx.services.workspaceKey(of: pane)
@@ -90,10 +96,6 @@ enum PaneHandlers {
         // The one tool-split rule (AppServices.toolSplit, cx-yihq): never a new column; from the
         // docked chat, a person's terminal opens as a tab in the strip (its cwd the explicit one,
         // else the chat's, else the daemon's resolver, NEW-TERMINAL-INHERITS-CWD).
-        // A person's split of a browser tab, the New Tab page or a chat opens the New Tab page (cx-jfo7),
-        // unless it asked for a terminal (the chat header's Terminal).
-        // A divider's Insert New ▸ (DividerInsertion) is always a plain split between its two panes.
-        let page = insertion == nil && !invocation.opensTerminal && NewTabPage.splitsToPage(controller, direction: direction, byPerson: invocation.origin == .user)
         let tool: ToolSplitDecision = insertion != nil ? .split : ctx.services.toolSplit(from: pane, edge: edge(direction), byPerson: invocation.origin == .user)
         // The plan is Rust's (cmux-window-rules `tabs::panes::split`): the folder is the explicit one,
         // else home when Ghostty's `split-inherit-working-directory` is false (NewTerminalStart), else the
@@ -119,7 +121,7 @@ enum PaneHandlers {
         let planEdge = PaneEdge(rawValue: plan.edge) ?? edge(direction)
         switch (plan.action, tool) {
         case ("pageSplit", _):
-            if let controller { NewTabPage.split(controller, edge: planEdge) }
+            if let controller { NewTabPage.split(controller, edge: planEdge, startAs: NewTabPage.startAs(from: controller)) }
             return
         case ("refuse", .refused(let reason)):
             return ctx.refuse(reason)
@@ -129,7 +131,7 @@ enum PaneHandlers {
             return strip.newTerminalTab(cwd: plan.tabCwd, keep: keep, fromSelectedTab: true, daemonResolvesCwd: true)
         case ("dockPage", .besideDock(let dock)):
             // Every direction is a column on the dock's right: the pinned dock neither splits nor moves.
-            NewTabPage.split(dock, edge: planEdge)
+            NewTabPage.split(dock, edge: planEdge, startAs: NewTabPage.startAs(from: dock))
             return
         case ("dockColumn", .besideDock(let dock)):
             dock.workspace?.newColumn(after: dock.layoutPaneID, options: SpawnOptions(cwd: cwd, workspace: workspace, keep: keep))

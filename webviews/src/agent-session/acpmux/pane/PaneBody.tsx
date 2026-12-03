@@ -1168,6 +1168,7 @@ export function drawPaneBody({
                       {...(newTab.startedProject ? { startedProject: newTab.startedProject } : {})}
                       {...(newTab.cloudStartedProject ? { cloudStartedProject: newTab.cloudStartedProject } : {})}
                       {...(newTab.startsRemote ? { startsRemote: true } : {})}
+                      {...(newTab.startAs ? { startAs: newTab.startAs } : {})}
                       knownProjects={newTabKnownProjects}
                       // The field takes keys from its first render (the host's buffer hands them over at
                       // once); only a submit waits for acpmux (`whenHandshaken`).
