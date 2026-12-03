@@ -54,28 +54,100 @@ struct PagedListShiftLedgerTests {
         #expect(shift(ledger, moved: -8) == 0)
     }
 
-    /// Step ecc34bbc8080: a row above the reader sized 118 pt taller outside a layout pass, UIKit
-    /// moved the offset 118 pt at once, and the next pass held the reader against its cell's frame
-    /// from before that move, so it corrected the same 118 pt again: the reader jumped 118 pt
-    /// (`trail=m+118.0,p+118.0,c+118.0 moved=-118.0`).
-    @Test func aPassAfterUIKitsCorrectionHoldsTheReaderOnce() {
+    /// Step ecc34bbc8080: a row above the reader sized 118 pt taller outside a layout pass and UIKit
+    /// moved the offset 118 pt at once (`trail=m+118.0,p+118.0`). That move pays the correction, so it
+    /// is not the scroll's: the pass after it holds the reader by what the scroll explains, none of it.
+    @Test func uikitsImmediateCorrectionIsPaidOnce() {
         var ledger = PagedListShiftLedger()
         ledger.sized(item: 4, by: 118, aboveReader: true)
         let paid = ledger.pays(118)
         #expect(paid)
-        // The cells were laid out against offset 1000; UIKit's correction made it 1118.
-        let held = ledger.takeDrawnOffset(1118)
-        #expect(held == 1000)
-        // That pass lays them out against 1118: the next one holds against the offset as it is.
-        let next = ledger.takeDrawnOffset(1118)
-        #expect(next == 1118)
-        // A sample in between does not forget a correction no pass has laid out yet.
-        ledger.sized(item: 5, by: 20, aboveReader: true)
-        let again = ledger.pays(20)
-        #expect(again)
+        #expect(ledger.explained == 0)
+        #expect(ledger.pending == 0)
+        #expect(ledger.owedRows == 1)
+        // The interval ends with the pass: nothing is left owed into the next frame.
         ledger.reset()
-        let afterSample = ledger.takeDrawnOffset(1138)
-        #expect(afterSample == 1118)
+        #expect(ledger.owedRows == 0)
+        let again = ledger.pays(118)
+        #expect(!again)
+    }
+
+    /// A fling's own step the same way as a correction still owed, smaller than it, is the fling's:
+    /// taken for part of the correction, it was never explained and the next pass undid it. A set that
+    /// moves by a whole correction (all that is pending, or one row's) still pays it.
+    @Test func aScrollsStepPaysOnlyAWholeCorrection() {
+        var ledger = PagedListShiftLedger()
+        ledger.sized(item: 7, by: 74, aboveReader: true)
+        ledger.sized(item: 8, by: 30, aboveReader: true)
+        let step = ledger.pays(6, exactly: true)
+        #expect(!step)
+        let oneRow = ledger.pays(30, exactly: true)
+        #expect(oneRow)
+        // That row is paid: a step of the same size is the scroll's.
+        let samePaid = ledger.pays(30, exactly: true)
+        #expect(!samePaid)
+        let rest = ledger.pays(74, exactly: true)
+        #expect(rest)
+        #expect(ledger.pending == 0)
+    }
+
+    /// The same once the layout announced each row's correction (`corrected` drops the row from what
+    /// is owed): UIKit's set for one row still pays that row's whole correction, not taken for the
+    /// person's scroll (review r6).
+    @Test func aScrollsSetPaysOneAnnouncedRowsCorrection() {
+        var ledger = PagedListShiftLedger()
+        ledger.sized(item: 7, by: 74, aboveReader: true)
+        ledger.corrected(74, item: 7)
+        ledger.sized(item: 8, by: 30, aboveReader: true)
+        ledger.corrected(30, item: 8)
+        let one = ledger.pays(74, exactly: true)
+        #expect(one)
+        #expect(abs(ledger.pending - 30) < 0.5)
+        let again = ledger.pays(74, exactly: true)
+        #expect(!again)
+    }
+
+    /// A row sized above the reader this interval, or one the layout corrected for, is one whose
+    /// own top a hold must not keep (review r7); a row below the reader is not, and a sample forgets both.
+    @Test func rowsSizedAboveAreKnownUntilTheIntervalEnds() {
+        var ledger = PagedListShiftLedger()
+        ledger.sized(item: 3, by: 40, aboveReader: true)
+        ledger.corrected(22, item: 9)
+        ledger.sized(item: 12, by: 40, aboveReader: false)
+        #expect(ledger.sizedAbove(3))
+        #expect(ledger.sizedAbove(9))
+        #expect(!ledger.sizedAbove(12))
+        ledger.reset()
+        #expect(!ledger.sizedAbove(3))
+    }
+
+    /// UIKit pays two rows' corrections in one set while an earlier row's stays owed (review r8): the
+    /// set pays those two, not taken for the fling, and the earlier one stays pending.
+    @Test func aScrollsSetPaysSomeRowsTogetherWhileAnotherStaysOwed() {
+        var ledger = PagedListShiftLedger()
+        ledger.sized(item: 1, by: 74.3, aboveReader: true)
+        ledger.sized(item: 2, by: 94.3, aboveReader: true)
+        ledger.sized(item: 3, by: 114.7, aboveReader: true)
+        let together = ledger.pays(209, exactly: true)
+        #expect(together)
+        #expect(abs(ledger.pending - 74.3) < 0.5)
+        let step = ledger.pays(20, exactly: true)
+        #expect(!step)
+        let last = ledger.pays(74.3, exactly: true)
+        #expect(last)
+        #expect(abs(ledger.pending) < 0.5)
+    }
+
+    /// A correction UIKit paid in its own work after a pass (settled) is paid: a later step of the
+    /// same size, with another row's correction pending, is the scroll's (review r9 follow-up).
+    @Test func aSettledCorrectionIsNotPaidAgain() {
+        var ledger = PagedListShiftLedger()
+        ledger.corrected(22, item: 10)
+        ledger.settle(22)
+        ledger.sized(item: 11, by: 60, aboveReader: true)
+        let step = ledger.pays(22, exactly: true)
+        #expect(!step)
+        #expect(abs(ledger.pending - 60) < 0.5)
     }
 
     @Test func aSampleStartsTheNextIntervalEmpty() {

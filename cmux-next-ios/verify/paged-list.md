@@ -11,12 +11,12 @@ is `-cmux-mobile-paged-lab DIRECTION:SCENARIO` (`CmuxMobileShell/PagedListLabRoo
 |---|---|---|
 | A page that lands never moves the row being read | The anchor (first row under the reader's top; for an `.up` list at its newest end, the lowest row's bottom, so a change above pushes the older rows up as in Messages) is captured before the snapshot apply and restored after the layout pass that placed it | `test{Down,Up}PageLandsWithoutMovingTheReader*`: row frame from outside, ≤ 0.5 pt, plus the lab probe |
 | A row above the reader that changes height moves nothing | `PagedListLayout` sets `contentOffsetAdjustment` for every self-sizing change of a row that starts above the reader's top. Without it, UIKit's list jumps when you scroll up into rows that had estimated heights | Same tests at the accessibility text size (heights far from the estimate) |
-| A layout pass mid-scroll moves nothing | While a finger or a fling moves the list away from its newest end, each layout pass keeps the row under the reader's top edge where it was drawn when the pass started (a row above that changed out of view, a window move); between passes the scroll moves it. A `.down` list's slide to new rows at its top holds them the same way (the rows it reveals size themselves as they come into view). An update that only changes rows' values (an edit that grows a row) mid-scroll or mid-slide keeps the reader like one that adds or removes rows. At rest, every pass puts the reader back where the last one left it. A row cut by the reader's top edge counts as above the reader everywhere (the layout's correction, the restore, each pass's hold and the frame-shift measure): when it changes height, at rest or mid-scroll, the rows below it stay put. An update keeps the row being read at the last pass first, even when a fling carried it a few points past the top edge. | `testWindowedHugeListKeepsMemoryBounded` and the stress bench (`frameShift` ≤ 0.5 pt while scrolling under load) |
+| A layout pass mid-scroll moves nothing | While a finger or a fling moves the list away from its newest end, each layout pass puts the row being read back where the last frame left it, moved by exactly what the scroll explains since (the account the frame-shift measure keeps, positions read from the layout, not the cells as drawn): a row above that sized itself, in the pass or outside it (a cell UIKit prepared ahead of a fling), UIKit's own correction for it made in the pass, later or never, a window move. It holds the first row the scroll has not carried past the top edge (one it carried past is above the reader, and the layout keeps the rows below it still). The correction lands in the frame the change does, never owed into a later one; between passes the scroll moves it. A finger's or a fling's own step pays a correction UIKit owes only when it moves by a whole one, so a step is never taken for part of a correction and undone. An update mid-scroll that its anchor did not place holds the reader the same way. A `.down` list's slide to new rows at its top holds them the same way (the rows it reveals size themselves as they come into view). An update that only changes rows' values (an edit that grows a row) mid-scroll or mid-slide keeps the reader like one that adds or removes rows. At rest, every pass puts the reader back where the last one left it. A row cut by the reader's top edge counts as above the reader everywhere (the layout's correction, the restore, each pass's hold and the frame-shift measure): when it changes height, at rest or mid-scroll, the rows below it stay put. An update keeps the row being read at the last pass first, even when a fling carried it a few points past the top edge. | `testWindowedHugeListKeepsMemoryBounded`, the stress bench (`frameShift` ≤ 0.5 pt while scrolling under load), `PagedListFlingCorrectionTests` (a fling through rows three times their estimate, and rows above growing mid-fling: the reader moves by the fling's step alone in every frame) |
 | No re-measure flicker | Heights are cached per row value, width and text size. A row that comes back into view takes its height without a SwiftUI sizing pass | Fling tests (frames and hitches in `PAGEDLIST` lines) |
 | No blank edge on a fling | The next page is asked for 2 screens before the edge (`UIScrollView.pagedScreensToEdge`), on every scroll step and after every update | `test*FlingsMeetRowsWithoutHitches`: >90 rows read during flings |
 | `.up` opens at, and stays on, the newest row | Each layout pass of a following list re-pins to the bottom (keyboard, rotation, a sent row, a row that grew). A short list sits at the bottom (top inset). A reader in the middle keeps the bottom edge's distance when the height changes | `testUpStaysOnNewestThroughKeyboardAndSend`, `testUpLiveRowsKeepAReaderAboveInPlace` |
 | Every state | First page: loading, failed (read again on its own, `AutoRetry`; past the quiet bound it says why, with no button), empty. Edge: more/loading (spinner), failed + Try Again, end (optional label). The spinner and the end are one height (52 pt); the failed state is taller (its message, then Try Again). An edge that changes state on screen moves no row being read: in an `.up` list read at its oldest end the edge grows upward, its Try Again stays in view | `testLoadingFirstPage`, `testFirstPageFailureRetriesOnItsOwn`, `testEmpty`, `testEdgeFailureThenTryAgain`, `testEndOfList`, `PagedListEdgeStateTests` |
-| Bounded memory | Cells are reused (O(rows on screen) views). The height cache is pruned to live rows on every update. With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
+| Bounded memory | Cells are reused (O(rows on screen) views). Row heights are kept per text size (three sizes) in an LRU table bounded by `heightCap(rows:)` (four times the rows held, at least 1000); a row that leaves keeps its height (and the value it was measured for) up to `absentHeightCap(rows:)` (as many as the rows held, at least 250), so a cleared filter measures nothing again ("Heights per text size"). With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
 | No layout shift in any frame, under load | The per-frame shift measure ("Stress bench") fails a frame where the row being read moved for a reason other than the scroll | `PagedListStressUITests` (direction × speed × load), the `ios-pagedlist` bench |
 | New rows at the newest end slide in | A critically damped spring on the display link ("New rows at the newest end") | `testUpStaysOnNewestThroughKeyboardAndSend`, `testDownNewRowSlidesInAtTheTop` (slide frames > 5) |
 | The rows ride a composer and the keyboard | `pagedBottomAccessory` pins any view to `keyboardLayoutGuide`; the list's bottom edge is its top ("Bottom edge", "Bottom accessory") | `testUpComposerRidesTheKeyboardMidList` |
@@ -63,10 +63,9 @@ spinner at the side still reading. A screen that keeps a small section as its ow
 (a few rows at most, which it can bound, such as recovery panels) passes it as another section; it is not
 counted in the window and must stay bounded on its own.
 
-Not yet (owner: the PagedList library, next PR): an animated slide when a row moves between sections at
-rest at the top; holding reorders until a scroll ends; a per-row context menu (`pagedContextMenu`); row
-heights kept per text size (`textSizeChanged` empties them today); holding updates while the list is off
-screen; edit mode (EditButton's delete circles, `.onDelete`) for Settings Devices.
+Moves between sections at rest at the top, reorders held until a scroll ends, the row context menu,
+heights per text size, updates held off screen and edit mode are in "Holding updates", "Heights per
+text size" and "Context menu and edit mode" below.
 
 ## Bottom edge
 
@@ -173,6 +172,58 @@ the list's first layout pass draws the rows (or the empty state) and a sheet sli
 shown, as a refresh does. A windowed model keeps only its window of the page in memory, as with any
 page. A source that reads over the network leaves it nil (the default) and keeps the async first
 page. Tests: `PagedListFirstPageTests`.
+
+## Scrolling from the screen
+
+`PagedListControl<ID>` (one per list, `@State`, attached with `.pagedControl(_:)`) lets a screen move
+its list: `scrollTo(id, at: .top | .center | .visible, animated:, completion:)` and read
+`visibleBottom` and `frame(of:)` (both measured from the top of the list's bounds, which sits under
+the bars: the visible area starts at the list's top content inset, so a row under the bars can have a
+positive `minY`). The completion runs once with
+`.arrived`, `.interrupted` (a finger, the status bar's scroll to top, the newest-rows jump, another
+scroll; a scroll asked while a finger is on the list, the newest-rows slide runs, or from the completion
+of a scroll a finger or the jump interrupted is refused this way, as is a jump that rows sizing on the
+way kept from reaching the row) or `.notHeld` (the list doesn't show
+that row, or was released mid-scroll). `scrollTo` never
+loads a row and never retries: on `.notHeld` the screen brings the row in first (a windowed model's
+reader) and calls `scrollTo` again once the list shows it.
+An animated scroll rides a spring whose target is read each frame, so rows that land or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
+the shift measure counts it as explained, and the place it ends at is kept.
+
+## Holding updates
+
+- **Off screen.** A list with a screen pushed over it is never diffed (only a text size change or
+  edit mode turning on or off lays it out again, to size its rows): the latest update
+  waits and applies as it comes back, before the first frame it draws.
+- **Reorders while scrolling** (`.pagedHoldsReorders()`): an update that shows the same rows in another
+  order or other sections (a row into or out of Needs You, a pin) waits while a finger or a fling moves
+  the list; the rows' values and the headers update in place. It lands in one pass when the list rests
+  (the scroll's end callbacks, or a 0.1 s rest check for a scroll that ends with none). At rest at the
+  top the rows slide to their places (none with Reduce Motion); below it the row being read stays put.
+  Rows that arrive or leave apply at once.
+
+## Heights per text size
+
+Each row's measured height is kept per text size (the cell's own trait), for the value and width it was
+measured at: a text size change and back measures nothing again. The three sizes shown last are kept.
+A row the list stops showing keeps its height, so a search or filter that is cleared measures no row
+again. Such a row's entry keeps the value it was measured for, so rows the list no longer holds are
+capped separately at `absentHeightCap(rows:)` (as many as it holds, at least 250) per size: a windowed
+model's spilled values are not kept in memory here beyond that. Each size has a full-width table and an edit-mode one, each bounded
+by `heightCap(rows:)` (four times the rows held, at least 1000); the heights used longest ago go first.
+A row showing its delete control (edit mode) is narrower: its height is kept apart from the full-width
+one, and entering or leaving edit mode sizes rows again with the reader kept in place.
+
+## Context menu and edit mode
+
+`.pagedContextMenu { item in UIMenu? }` builds a row's long-press menu from its value as the menu
+opens (nil: no menu for that row). `.pagedEditable { item in Bool }` makes the screen's `EditButton`
+show the delete control on the rows it accepts, which reveals their trailing swipe actions. While a
+row's `.pagedContextMenu` menu is open (not a row's own SwiftUI `.contextMenu`), a reorder waits as it does under a finger (`.pagedHoldsReorders()`) and lands when
+the menu closes; a scroll asked from the screen, the status bar's scroll to top and the newest-rows slide hold them the
+same way until they end. A list with no
+`.pagedContextMenu` answers none of UIKit's menu methods, so rows with their own SwiftUI `.contextMenu`
+keep theirs.
 
 ## Stress bench
 
