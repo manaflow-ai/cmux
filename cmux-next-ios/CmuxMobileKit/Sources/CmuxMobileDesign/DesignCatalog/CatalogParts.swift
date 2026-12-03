@@ -168,6 +168,8 @@ struct CatStatusMark: View {
         if t.statusChips && speaks {
             Text(verbatim: state.word)
                 .font(.system(.caption, weight: .bold))
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(state == .needsInput ? Color.black : .white)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
@@ -182,6 +184,8 @@ struct CatStatusMark: View {
                 if showsWord && speaks {
                     Text(verbatim: state.word)
                         .font(.system(.footnote, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
                         .foregroundStyle(state == .error ? t.dangerText : t.needsYou)
                 }
             }
@@ -229,6 +233,8 @@ struct CatChip: View {
             }
         }
         .catalogType(.chip, t.direction)
+        .lineLimit(1)
+        .fixedSize()
         .foregroundStyle(state == .disabled ? t.label3 : (selected ? t.onAccent : t.label))
         .padding(.horizontal, 14)
         .frame(minHeight: 36)
@@ -248,19 +254,23 @@ struct CatRow<Gutter: View, Trailing: View>: View {
     @ViewBuilder var gutter: () -> Gutter
     @ViewBuilder var trailing: () -> Trailing
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        // DESIGN-SYSTEM.md §3.2: at accessibility sizes a row stacks (mark, then title, then the rest).
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        layout {
             gutter()
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(verbatim: title)
-                        .catalogType(.rowTitle, t.direction)
-                        .fontWeight(unread ? .semibold : nil)
-                        .foregroundStyle(t.label)
-                        .lineLimit(2)
-                    Spacer(minLength: 8)
-                    if let meta {
-                        Text(verbatim: meta).catalogType(.meta, t.direction).foregroundStyle(t.label2)
+                if stacked {
+                    titleText.lineLimit(4)
+                    if let meta { metaText(meta) }
+                } else {
+                    HStack(alignment: .firstTextBaseline) {
+                        titleText.lineLimit(2)
+                        Spacer(minLength: 8)
+                        if let meta { metaText(meta) }
                     }
                 }
                 if let subtitle {
@@ -268,15 +278,29 @@ struct CatRow<Gutter: View, Trailing: View>: View {
                         .catalogType(.rowSubtitle, t.direction)
                         .italic(subtitleItalic)
                         .foregroundStyle(t.label2)
-                        .lineLimit(2)
+                        .lineLimit(stacked ? 4 : 2)
                 }
             }
             trailing()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .frame(minHeight: subtitle == nil ? t.listRowCompact : t.listRow)
         .background(background ?? .clear)
+    }
+}
+
+extension CatRow {
+    fileprivate var titleText: some View {
+        Text(verbatim: title)
+            .catalogType(.rowTitle, t.direction)
+            .fontWeight(unread ? .semibold : nil)
+            .foregroundStyle(t.label)
+    }
+
+    fileprivate func metaText(_ meta: String) -> some View {
+        Text(verbatim: meta).catalogType(.meta, t.direction).foregroundStyle(t.label2)
     }
 }
 

@@ -40,6 +40,7 @@ struct CatalogOverview: View {
 
 struct CatalogColorPage: View {
     let t: CatalogTokens
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         ForEach(CatalogColors.groups(t.direction), id: \.id) { group in
@@ -100,7 +101,9 @@ struct CatalogColorPage: View {
     }
 
     private func swatchRow(_ entry: ColorTokenEntry) -> some View {
-        HStack(spacing: 12) {
+        // At accessibility sizes the swatch, the name and the value stack (§3.2).
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
             ZStack {
                 // A checkerboard shows translucency.
                 Canvas { context, size in
@@ -128,7 +131,7 @@ struct CatalogColorPage: View {
                     Text(verbatim: entry.note).font(.caption).foregroundStyle(t.label2).lineLimit(2)
                 }
             }
-            Spacer(minLength: 4)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
             Text(verbatim: catalogHex(t.rgba(entry.color))).font(.caption.monospaced()).foregroundStyle(t.label2)
         }
     }
