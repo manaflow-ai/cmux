@@ -7,10 +7,11 @@ import UIKit
 /// Leo, 2026-11-22: "claude code has such a nice animation on startup... it's so smooth and
 /// nice... I WANT US TO HAVE SHIT LIKE THAT TOO."
 ///
-/// A new chat's greeting (the agent's mark, "What should Claude do?", where it runs) and its
-/// composer settle in on a spring the first time the chat shows. It is motion only:
-/// - every part is laid out, hit-testable and focusable from frame 0 (the composer takes typing
-///   while it settles; nothing is delayed, mounted late or blocked on the animation);
+/// A new chat's greeting (the agent's mark, "What should Claude do?", where it runs) settles in on
+/// a spring the first time the chat shows. The composer is not part of it: it is drawn in place,
+/// as before. It is motion only:
+/// - every part is laid out, hit-testable and focusable from frame 0 (nothing is delayed, mounted
+///   late or blocked on the animation; the composer takes typing at once);
 /// - the motion lives in `visualEffect` (render only), so no measured frame moves: the
 ///   transcript's insets, the keyboard pin and the jump button read the resting geometry;
 /// - the start pose is held through the first rendered frame and released from the display
@@ -21,15 +22,15 @@ import UIKit
 ///
 /// The keyboard half of the feel is UIKit's: the composer is pinned to `keyboardLayoutGuide`
 /// (`ChatTranscriptController`) and the greeting centers in the room above it, so when a new
-/// chat opens focused the composer rides the keyboard up and the greeting re-centers in the same
-/// animation, while the entrance settles on top of it.
+/// chat opens focused the greeting re-centers as the keyboard comes up, while the entrance
+/// settles on top of it.
 public enum NewChatEntrance {
     /// The three looks built for the gallery (cmux-next-ios/design/gallery/new-chat-entrance).
     /// `rise` ships; the others stay selectable in DEBUG builds
     /// (`-cmux-mobile-entrance bloom|focus`) for side-by-side captures.
     public enum Style: String, CaseIterable, Sendable {
-        /// Each part rises 10-14 pt and fades in, 50 ms apart, on one soft spring; the composer
-        /// comes up from under the fold with them. Calm, quick, reads top to bottom.
+        /// Each part rises 10-14 pt and fades in, 50 ms apart, on one soft spring. Calm, quick,
+        /// reads top to bottom.
         case rise
         /// The mark grows from 55% on a lively spring, then the words follow it in.
         case bloom
@@ -49,13 +50,12 @@ public enum NewChatEntrance {
 
     /// The parts, in the order they arrive.
     public enum Part: Int, Sendable {
-        case mark, title, detail, composer
+        case mark, title, detail
     }
 
-    /// Which parts of one chat's entrance have played.
+    /// Whether one chat's entrance has played.
     struct Played {
         var greeting = false
-        var composer = false
     }
 
     /// Where a part starts (unsettled) or rests (settled).
@@ -77,7 +77,6 @@ public enum NewChatEntrance {
         case (.bloom, .mark): return Pose(opacity: 0, scale: 0.55)
         case (.bloom, .title), (.bloom, .detail): return Pose(opacity: 0, y: 6)
         case (.focus, .mark), (.focus, .title), (.focus, .detail): return Pose(opacity: 0, scale: 1.06, blur: 10)
-        case (_, .composer): return Pose(opacity: 0, y: 24)
         }
     }
 
@@ -85,15 +84,15 @@ public enum NewChatEntrance {
     static func animation(_ style: Style, _ part: Part) -> Animation {
         switch (style, part) {
         case (.rise, _):
-            let delay = [0.0, 0.05, 0.10, 0.04][part.rawValue]
+            let delay = [0.0, 0.05, 0.10][part.rawValue]
             return .spring(response: 0.5, dampingFraction: 0.84).delay(delay)
         case (.bloom, .mark):
             return .spring(response: 0.55, dampingFraction: 0.6)
         case (.bloom, _):
-            let delay = [0.0, 0.12, 0.17, 0.08][part.rawValue]
+            let delay = [0.0, 0.12, 0.17][part.rawValue]
             return .spring(response: 0.5, dampingFraction: 0.86).delay(delay)
         case (.focus, _):
-            let delay = [0.0, 0.03, 0.06, 0.05][part.rawValue]
+            let delay = [0.0, 0.03, 0.06][part.rawValue]
             return .spring(response: 0.6, dampingFraction: 0.9).delay(delay)
         }
     }

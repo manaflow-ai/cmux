@@ -7,7 +7,7 @@ import Testing
 /// screen as it was before the entrance), starts invisible, and the shipped look is `rise`.
 @MainActor
 @Suite struct NewChatEntranceTests {
-    let parts: [NewChatEntrance.Part] = [.mark, .title, .detail, .composer]
+    let parts: [NewChatEntrance.Part] = [.mark, .title, .detail]
 
     @Test func everyLookRestsAtIdentity() {
         for style in NewChatEntrance.Style.allCases {
@@ -27,12 +27,10 @@ import Testing
         }
     }
 
-    /// The composer only rises and fades (no scale or blur over the text field and its glass).
-    @Test func composerOnlyRises() {
-        for style in NewChatEntrance.Style.allCases {
-            let start = NewChatEntrance.pose(style, .composer, settled: false)
-            #expect(start.scale == 1 && start.blur == 0 && start.y > 0)
-        }
+    /// The composer is not part of the entrance: it is drawn in place, as before (Aziz, 2026-12-03:
+    /// no composer-bar motion from this replay).
+    @Test func theComposerIsNotAnEntrancePart() {
+        #expect(NewChatEntrance.Part(rawValue: 3) == nil)
     }
 
     @Test func riseShips() {

@@ -782,24 +782,16 @@ public struct AgentChatBottomStack: View {
     nonisolated private static let stackSpace = "AgentChatBottomStack"
     /// The composer field's focus (a UITextView that follows it both ways).
     @State private var composerFocused = false
-    /// The composer has settled into place (`NewChatEntrance`): false only while a new chat's
-    /// composer rises in. Typing works throughout; the motion is render only.
-    @State private var composerSettled: Bool
-    private let entranceStyle: NewChatEntrance.Style
 
     public init(store: AgentChatStore, surface: AgentChatSurface) {
-        self.init(store: store, surface: surface, bottomPadding: 8)
+        self.store = store
+        self.surface = surface
     }
 
     init(store: AgentChatStore, surface: AgentChatSurface, bottomPadding: CGFloat) {
         self.store = store
         self.surface = surface
         self.bottomPadding = bottomPadding
-        entranceStyle = NewChatEntrance.Style.current
-        // Only a new chat's first showing rises in; a chat with history, one still loading it,
-        // or a second visit draws the composer in place.
-        _composerSettled = State(initialValue: !store.isNewChat || store.awaitsFirstPrompt || store.newChatEntrance.composer
-            || UIAccessibility.isReduceMotionEnabled)
     }
 
     public var body: some View {
@@ -862,10 +854,6 @@ public struct AgentChatBottomStack: View {
                         .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(Self.stackSpace)).minY }) { offset in
                             if composerOffset != offset { composerOffset = offset }
                         }
-                        // After the geometry reader: the entrance is render only, so the stack's
-                        // measured place (the transcript's inset, the keyboard pin) is the resting one.
-                        .newChatEntrance(.composer, style: entranceStyle, settled: composerSettled)
-                        .releasesNewChatEntrance($composerSettled) { [store] in store.newChatEntrance.composer = true }
                         .transition(.opacity)
                 }
             }
