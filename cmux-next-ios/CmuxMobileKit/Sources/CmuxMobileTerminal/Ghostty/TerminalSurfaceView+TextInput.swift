@@ -34,9 +34,6 @@ extension TerminalSurfaceView: UITextInput {
             withTextChange { perform(input.insertText(text)) }
         }
         keyboardContextStale = false
-        #if DEBUG
-        NotificationCenter.default.post(name: TerminalModel.debugKeyAccepted, object: self)
-        #endif
     }
 
     public func deleteBackward() {
