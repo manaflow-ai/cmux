@@ -8,7 +8,7 @@ import Foundation
 /// same, `HomeChiefBanner`). Who may turn it on is the service's call: a
 /// refusal that says this account may not run the Chief's model shows as
 /// ``unavailable``, with no button, since a retry would be refused the same way.
-public enum ChiefOffCard: Equatable, Sendable {
+public enum ChiefOffCard: Hashable, Sendable {
     /// The brain is off: Turn On.
     case off
     /// Turn On was tapped and its answer has not come back.
