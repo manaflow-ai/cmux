@@ -177,6 +177,18 @@ public final class ConversationViewController: UIViewController {
     private var messageReuseClasses = ConversationReuseRegistry<ObjectIdentifier>()
     /// The catch-up arrow (see +CatchUp).
     let catchUpButton = UIButton(type: .custom)
+    /// Where the host draws the newest-rows indicator (PagedList's pill, see +Window): above the
+    /// composer at the trailing edge, touchable only while the reader is away from the newest.
+    public let newestIndicatorContainer = UIView()
+    /// The newest-rows state changed (rows that arrived below a reader away from the newest).
+    public var onNewestChange: (@MainActor (ConversationNewestState) -> Void)?
+    /// Message rows that arrived below the reader while away from the newest (attached window).
+    var newestUnseen = 0
+    var newestIsAway = false
+    /// `store.newestArrivals` at the last update, while the window left the newest messages.
+    var lastStoreArrivals = 0
+    var lastNewestState: ConversationNewestState?
+    var isWindowBoundScheduled = false
     /// Between viewDidAppear and viewWillDisappear.
     var isOnScreen = false
     /// Live back-button count set by the host; overrides `options.unreadCount`.
@@ -414,9 +426,12 @@ public final class ConversationViewController: UIViewController {
             MainActor.assumeIsolated { self?.dismissPhotoDrawer() }
         }
         installCatchUp()
+        installNewestIndicator()
         observeKeyboardFrames()
         installTranslation()
-        store.claimPrimary(self) { [weak self] change in self?.storeDidChange(change) }
+        store.claimPrimary(self, heldOpenRowIDs: { [weak self] in self?.heldOpenRowIDs() ?? [] }) { [weak self] change in
+            self?.storeDidChange(change)
+        }
         store.prepareLiveMessage = { [weak self] message in self?.bubbleTextPreparation(for: message) }
         store.start()
         rebuild(change: .reset)
@@ -829,8 +844,10 @@ public final class ConversationViewController: UIViewController {
         return CGPoint(x: 0, y: y)
     }
 
+    /// Whether the reader is at the newest message: never while the window left the newest
+    /// messages on the device (`ConversationStore.isDetached`), whose bottom is not the newest.
     func isNearBottom(tolerance: CGFloat = 44) -> Bool {
-        collectionView.contentOffset.y >= bottomOffset.y - tolerance
+        !store.isDetached && collectionView.contentOffset.y >= bottomOffset.y - tolerance
     }
 
     // MARK: Rows
@@ -1017,6 +1034,9 @@ public final class ConversationViewController: UIViewController {
             header.configure(info: info, meID: store.meID, unreadCount: headerUnreadCount)
         }
         maybeLoadOlder()
+        maybeLoadNewer()
+        updateNewest()
+        if change == .prepended || change == .reset { scheduleWindowBound() }
         focusComposerIfEmpty()
         if let released = releasedInsideUpdate {
             releasedInsideUpdate = nil
@@ -1413,15 +1433,16 @@ public final class ConversationViewController: UIViewController {
         }
         let wasAtBottom = isPinnedToBottom || isNearBottom()
         let anchor = captureAnchor()
+        if animateLiveChange(change), !wasAtBottom, !sentByMeChange(change) {
+            // Rows that land below a reader away from the newest count on the newest-rows pill.
+            newestUnseen += inserted.reduce(0) { count, indexPath in
+                if case .message = newRows[indexPath.item] { return count + 1 } else { return count }
+            }
+        }
         if sentByMeChange(change) { isPinnedToBottom = true }
         // Scroll-to-bottom applies only to a new row I just sent from here.
         let sentByMe = sentByMeChange(change)
-        let animateLive: Bool = {
-            switch change {
-            case .live, .typing: return true
-            default: return false
-            }
-        }()
+        let animateLive = animateLiveChange(change)
 
         for indexPath in inserted {
             let id = newIDs[indexPath.item]
@@ -1730,6 +1751,13 @@ public final class ConversationViewController: UIViewController {
         return nil
     }
 
+    private func animateLiveChange(_ change: ConversationStoreChange) -> Bool {
+        switch change {
+        case .live, .typing: return true
+        default: return false
+        }
+    }
+
     private func sentByMeChange(_ change: ConversationStoreChange) -> Bool {
         if case let .live(inserted, mine) = change { return mine && !inserted.isEmpty }
         return false
@@ -1954,6 +1982,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
 
     public func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         if velocity.y < 0 { maybeLoadOlder(targetOffsetY: targetContentOffset.pointee.y) }
+        if velocity.y > 0 { maybeLoadNewer(targetOffsetY: targetContentOffset.pointee.y) }
         if velocity.y != 0 { decelerationFill.flingBegan() }
         #if DEBUG
         transcriptDynamics?.dragEnded(targetOffsetY: targetContentOffset.pointee.y)
@@ -1977,6 +2006,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         if !decelerate {
             isPinnedToBottom = isNearBottom(tolerance: 44)
             trimHistoryIfResting()
+            boundWindowIfResting()
         }
         // What arrived while the finger dragged applies at the lift.
         if let held = liveGate.endDragging() { rebuild(change: held) }
@@ -1987,6 +2017,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
     public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         isPinnedToBottom = isNearBottom(tolerance: 44)
         trimHistoryIfResting()
+        boundWindowIfResting()
         landHeldPageIfFree()
     }
 
@@ -2043,6 +2074,8 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
             isScrollingToTop = false
         }
         maybeLoadOlder()
+        maybeLoadNewer()
+        updateNewest()
         // A finger that moved back below the top lets a waiting page land.
         scheduleHeldPageLanding()
         prefetchAroundVisibleRows()

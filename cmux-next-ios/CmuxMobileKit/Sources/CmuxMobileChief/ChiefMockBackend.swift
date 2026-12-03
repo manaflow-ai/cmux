@@ -132,6 +132,69 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
                 senderID: identity.meID, sentAt: now, text: "Please check the sample project.",
                 delivery: .read(nil)
             )] : quiet ? [] : ChiefMockScript.history(identity: identity, now: now)
+            // `-cmux-mobile-chief-history N`: N more messages above the script (the transcript's
+            // memory cap and paging, ChiefTranscriptWindowUITests).
+            if !quiet, !showsLiveDemo, let count = Self.argumentValue("-cmux-mobile-chief-history").flatMap(Int.init), count > 0 {
+                let script = messages.map { message -> ConversationMessage in
+                    var moved = message
+                    moved.seq = message.seq.map { $0 + count }
+                    return moved
+                }
+                messages = Self.longHistory(count, identity: identity, before: script, now: now) + script
+            }
+            arrivalsPerSecond = Self.argumentValue("-cmux-mobile-chief-arrivals").flatMap(Double.init) ?? 0
+        }
+
+        /// `-cmux-mobile-chief-arrivals R`: Chief posts R messages a second once connected.
+        let arrivalsPerSecond: Double
+        private var arrivalTask: Task<Void, Never>?
+
+        static func argumentValue(_ name: String) -> String? {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let index = arguments.firstIndex(of: name), index + 1 < arguments.count else { return nil }
+            return arguments[index + 1]
+        }
+
+        /// `count` alternating messages ending a minute before `before`'s first, renumbered so the
+        /// script's messages follow them.
+        static func longHistory(_ count: Int, identity: ChiefIdentity, before script: [ConversationMessage], now: Date) -> [ConversationMessage] {
+            let start = script.first?.sentAt ?? now
+            return (0..<count).map { index in
+                let mine = index % 3 == 2
+                return ConversationMessage(
+                    id: "hist_\(index + 1)", seq: index + 1, clientMessageID: mine ? "hist_\(index + 1)" : nil,
+                    senderID: mine ? identity.meID : identity.chiefID,
+                    sentAt: start.addingTimeInterval(TimeInterval(index - count) * 60),
+                    text: mine ? "Question \(index + 1)" : "Answer \(index + 1): " + String(repeating: "words ", count: 3 + index % 17),
+                    delivery: mine ? .read(nil) : nil
+                )
+            }
+        }
+
+        private func startArrivals() {
+            guard arrivalsPerSecond > 0, arrivalTask == nil else { return }
+            let interval = 1 / arrivalsPerSecond
+            let pace = sleep
+            arrivalTask = Task { [weak self] in
+                var index = 0
+                while !Task.isCancelled {
+                    // The mock's own pacing (`Sleep`, a no-op in tests), as its replies use.
+                    await pace(.seconds(interval))
+                    guard let self, !Task.isCancelled else { return }
+                    index += 1
+                    await self.postArrival(index)
+                }
+            }
+        }
+
+        private func postArrival(_ index: Int) {
+            let seq = headSeq + 1
+            let message = ConversationMessage(
+                id: "arrival_\(index)", seq: seq, clientMessageID: nil, senderID: identity.chiefID,
+                sentAt: MockClock.now(), text: "Arrival \(index)"
+            )
+            messages.append(message)
+            emit(message)
         }
 
         private var headSeq: Int { messages.compactMap(\.seq).max() ?? 0 }
@@ -140,9 +203,12 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
             self.continuation = continuation
             continuation.yield(.connected(info: identity.info(id: conversationID), meID: identity.meID, lagged: false))
             continuation.yield(.readState(ConversationReadState(lastReadSeq: headSeq, unreadCount: 0, headSeq: headSeq)))
+            startArrivals()
         }
 
         func close() {
+            arrivalTask?.cancel()
+            arrivalTask = nil
             continuation?.finish()
             continuation = nil
         }

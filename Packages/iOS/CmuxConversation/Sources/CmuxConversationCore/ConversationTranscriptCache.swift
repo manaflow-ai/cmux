@@ -60,6 +60,8 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
         var key: String
         var info: ConversationInfo?
         var meID: String?
+        /// A save set `info` and `meID`; a write of only kept messages (`keep`) leaves them.
+        var setsInfo = false
         var changed: [String: ConversationMessage] = [:]
         var deleted: Set<String> = []
         var window: ClosedRange<Int>?
@@ -158,6 +160,21 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
         return page
     }
 
+    /// Up to `limit` stored messages newer than `afterSeq`, oldest first, as a page: what a store
+    /// whose window left its newest messages here (`ConversationStore.trimNewer`) reads back as the
+    /// reader scrolls down. Writes still waiting for `key` land first. Nil after an account switch
+    /// or a failed read.
+    @MainActor public func newer(_ key: String, afterSeq: Int, limit: Int) async -> ConversationHistoryPage? {
+        let started = scope
+        writeNow(key)
+        let page: ConversationHistoryPage? = try? await run(started) { db in
+            let rows = try db.newer(key, afterSeq: afterSeq, limit: limit)
+            return ConversationHistoryPage(messages: rows, hasMore: rows.count == limit)
+        }
+        guard started == scope else { return nil }
+        return page
+    }
+
     /// How much of `key` is stored without gaps (tests, diagnostics).
     public func syncedRange(_ key: String) async -> ConversationHistoryRange? {
         try? await run(scope) { try $0.syncedRange(key) }
@@ -175,26 +192,45 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
     /// acknowledged, Send Later rows and image bytes are not kept (a send the store never confirmed
     /// lives only in that store). `deleted`: rows deleted for me, which leave the disk for good. `reachedStart`:
     /// the store holds the conversation's first message, so its history is stored whole.
+    ///
+    /// `asNewest`: `messages` ends with the conversation's newest message. A store whose window
+    /// left its newest messages here (`ConversationStore.trimNewer`) saves with false: its rows are
+    /// written, and the snapshot of the newest stays what ``keep(_:message:)`` made it.
+    ///
+    /// What the last save wrote is remembered only for the rows of this save, so memory holds the
+    /// store's window and no more (MEM-CAP): a row that leaves the window and comes back is
+    /// written once more.
     @MainActor public func save(_ key: String, info: ConversationInfo?, meID: String?, messages: [ConversationMessage],
-                                deleted: Set<String> = [], reachedStart: Bool = false) {
-        let snapshot = Self.snapshot(info: info, meID: meID, messages: messages, limit: limit)
-        var before = written[key] ?? [:]
+                                deleted: Set<String> = [], reachedStart: Bool = false, asNewest: Bool = true) {
+        let previous = written[key] ?? [:]
+        var before: [String: ConversationMessage] = [:]
         var changed: [String: ConversationMessage] = [:]
         var low = Int.max, high = Int.min
         for message in messages where message.seq != nil && !message.isScheduled {
             let stored = ConversationHistoryDatabase.stored(message)
             if let seq = stored.seq { low = min(low, seq); high = max(high, seq) }
-            if before[stored.id] != stored {
-                before[stored.id] = stored
-                changed[stored.id] = stored
-            }
+            before[stored.id] = stored
+            if previous[stored.id] != stored { changed[stored.id] = stored }
         }
         let newlyDeleted = deleted.subtracting(deletedWritten[key] ?? [])
         for id in newlyDeleted { before[id] = nil }
         deletedWritten[key, default: []].formUnion(newlyDeleted)
         let infoChanged = memory[key]?.info != info || memory[key]?.meID != meID
         written[key] = before
-        memory[key] = snapshot
+        if asNewest {
+            memory[key] = Self.snapshot(info: info, meID: meID, messages: messages, limit: limit)
+        } else if var held = memory[key] {
+            // The window left the newest messages: the snapshot keeps its rows, but a row it
+            // shares with the window takes the window's version (an edit, tapback or unsend made
+            // while detached), so `showNewest` never brings an old one back.
+            held.info = info
+            held.meID = meID
+            for index in held.messages.indices {
+                if let current = before[held.messages[index].id] { held.messages[index] = current }
+            }
+            held.messages.removeAll { newlyDeleted.contains($0.id) }
+            memory[key] = held
+        }
         guard !changed.isEmpty || !newlyDeleted.isEmpty || infoChanged || reachedStart else { return }
         let current = scope, account = current.account
         let slot = "\(account ?? "")\u{1F}\(key)"
@@ -205,6 +241,7 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
             var write = pending[slot] ?? PendingWrite(account: account, generation: current.generation, key: key)
             write.info = info
             write.meID = meID
+            write.setsInfo = true
             write.changed.merge(changedRows) { $1 }
             for id in newlyDeleted { write.changed[id] = nil }
             write.deleted.formUnion(newlyDeleted)
@@ -215,6 +252,40 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
         }
         guard !waiting else { return }
         queue.asyncAfter(deadline: .now() + writeDelay) { [self] in write(slot) }
+    }
+
+    /// Keeps one acknowledged message that is not in its store's window (it arrived, or changed,
+    /// while the window left the newest messages here): on disk now, and in the snapshot of the
+    /// newest when it belongs there, so the store shows it when the reader goes back down.
+    @MainActor public func keep(_ key: String, message: ConversationMessage) {
+        guard let seq = message.seq, !message.isScheduled else { return }
+        let stored = ConversationHistoryDatabase.stored(message)
+        if var held = memory[key] {
+            if let index = held.messages.firstIndex(where: { $0.id == stored.id }) {
+                held.messages[index] = stored
+            } else if seq > (held.messages.first?.seq ?? Int.min) {
+                // Only above the snapshot's oldest row: one below it would leave a gap in the
+                // newest messages (the rows between are not in the snapshot).
+                let place = held.messages.firstIndex { ($0.seq ?? Int.min) > seq } ?? held.messages.count
+                held.messages.insert(stored, at: place)
+                if held.messages.count > limit { held.messages.removeFirst(held.messages.count - limit) }
+            }
+            memory[key] = held
+        }
+        let current = scope, account = current.account
+        let slot = "\(account ?? "")\u{1F}\(key)"
+        pending.withLock { pending in
+            var write = pending[slot] ?? PendingWrite(account: account, generation: current.generation, key: key)
+            write.changed[stored.id] = stored
+            pending[slot] = write
+        }
+        writeNow(key)
+    }
+
+    /// Writes what waits for `key` on the queue now, ahead of any read asked for after this.
+    @MainActor public func writeNow(_ key: String) {
+        let slot = "\(scope.account ?? "")\u{1F}\(key)"
+        queue.async { [self] in write(slot) }
     }
 
     /// Writes what waits under `slot`, if anything (on the queue).
@@ -234,7 +305,8 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
                 range = .some(.init(oldestSeq: window.lowerBound, newestSeq: window.upperBound, complete: write.reachedStart))
             }
         }
-        try? db.write(write.key, messages: Array(write.changed.values), info: .some(write.info), meID: .some(write.meID),
+        try? db.write(write.key, messages: Array(write.changed.values), info: write.setsInfo ? .some(write.info) : nil,
+                      meID: write.setsInfo ? .some(write.meID) : nil,
                       range: range, deleting: write.deleted)
         try? db.trim(to: byteLimit, keepingNewest: limit)
     }
