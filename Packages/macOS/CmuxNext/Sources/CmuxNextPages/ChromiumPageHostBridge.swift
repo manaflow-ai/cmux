@@ -433,6 +433,9 @@ public final class ChromiumPageHostBridge: PageHostBridge {
             ]), epoch == senderEpoch, let painted = ChromiumPageHostWire.painted(evaluation: json) else { return }
             recoveredFromMainFrame += 1
             logger.notice("page host first paint read from the main frame after its report's sender check failed")
+            // The main frame answered: the page reached the host (it ends the Chromium session's no-message deadline,
+            // which would otherwise reopen a painted page in WebKit).
+            noteReached()
             onMessage?(name, painted)
         case PageInputReadiness.handlerName:
             recoveries.counts[name, default: 0] += 1

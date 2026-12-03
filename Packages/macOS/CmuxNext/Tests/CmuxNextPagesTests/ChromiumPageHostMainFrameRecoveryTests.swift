@@ -50,6 +50,8 @@ struct ChromiumPageHostMainFrameRecoveryTests {
     @Test func aFirstPaintReportWhoseSenderNeverAnswersIsReadFromTheMainFrame() async {
         let page = Self.page(painted: 1234)
         let bridge = Self.bridge(page)
+        var reached = 0
+        bridge.onFirstMessage = { reached += 1 }
         let arrived: String? = await PageTestWait.value("first paint") { done in
             bridge.onMessage = { name, body in done("\(name) \(body)") }
             bridge.receive(devToolsMessage: FakeChromiumPage.bindingCall(["name": PagePaintProbe.handlerName, "body": 7], context: 1))
@@ -57,12 +59,16 @@ struct ChromiumPageHostMainFrameRecoveryTests {
         #expect(arrived == "\(PagePaintProbe.handlerName) 1234")
         #expect(bridge.unknownSenders == 1)
         #expect(bridge.recoveredFromMainFrame == 1)
+        // The recovered paint counts as the page reaching the host: the Chromium session's no-message deadline ends.
+        #expect(reached == 1, "a recovered first paint left the no-message deadline running")
     }
 
     @Test func aMainFrameThatHasNotPaintedReportsNothing() async {
         let page = Self.page(painted: nil)
         let bridge = Self.bridge(page)
         var messages: [String] = []
+        var reached = 0
+        bridge.onFirstMessage = { reached += 1 }
         bridge.onMessage = { name, _ in messages.append(name) }
         let read: Bool? = await PageTestWait.value("paint read") { done in
             page.onCall = { if Self.paintReads(page) == 1 { done(true) } }
@@ -72,6 +78,7 @@ struct ChromiumPageHostMainFrameRecoveryTests {
         // The answer is handled on the next turns.
         await Self.settle()
         #expect(messages.isEmpty)
+        #expect(reached == 0)
         #expect(bridge.recoveredFromMainFrame == 0)
     }
 
