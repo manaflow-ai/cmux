@@ -26,7 +26,7 @@ test("the site-wide Organization JSON-LD carries the same legal entity", () => {
   expect(organization.email).toBe("founders@cmux.com");
   expect(organization.address.streetAddress).toBe("18428 Vantage Pointe Dr");
   expect(organization.address.postalCode).toBe("91748-5142");
-  expect(organization.sameAs).toContain("https://manaflow.com");
+  expect(organization.parentOrganization.url).toBe("https://manaflow.com");
 });
 
 test("keeps the direct page out of discovery indexes", () => {
