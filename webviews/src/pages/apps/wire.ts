@@ -67,6 +67,7 @@ export interface WireListing extends WireGitSource {
 /** `cmux.apps.catalog.get`: a listing plus what the detail and the native sheets need. */
 export interface WireDetail extends WireListing {
   scopes: ScopeRequest[];
+  scopes_digest?: string;
   versions?: AppVersion[];
   repository?: string;
   screenshots?: string[];
@@ -187,6 +188,8 @@ export function fromDetail(detail: WireDetail): AppDetail {
       : [],
     contributes: contributionsFrom(detail.contributes),
     deploy: deployFrom(detail.deploy),
+    scopes_digest:
+      typeof detail.scopes_digest === "string" && detail.scopes_digest !== "" ? detail.scopes_digest : undefined,
   };
 }
 

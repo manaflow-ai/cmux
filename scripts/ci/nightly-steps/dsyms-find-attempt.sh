@@ -14,7 +14,7 @@ set -euo pipefail
 # app compile that already succeeded is not re-run, so that is the published binary's).
 run="${BASH_REMATCH[1]}" attempt="$((10#${BASH_REMATCH[2]}))"
 started="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt" --jq '.run_started_at')"
-read -r -a names <<< "${DSYMS_NAMES:-nightly-next-dsyms}"
+read -r -a names < <(printf '%s\n' "${DSYMS_NAMES:-nightly-next-dsyms}")
 ids=()
 for name in "${names[@]}"; do
   id="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100&name=$name-$BUILD_SHA" \

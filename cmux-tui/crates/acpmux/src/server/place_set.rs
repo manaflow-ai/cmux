@@ -82,7 +82,9 @@ fn set_stand(id: &str, stand: Option<Stand>) {
 
 /// A move in flight and its Cancel (`_acpmux/place_cancel`): the cancel is honoured at the
 /// next boundary where nothing has left this machine (the fresh machine made, the turn waited
-/// for, the folder's bulk copy), and answered with why when the chat is frozen already.
+/// for), and at any point before the cut-over while the chat is frozen (its folder made and its
+/// changes carried on the target, its bundle paged across): the move aborts here
+/// (`Hub::cancel_unread_move`). Past the cut-over (every file of the bundle read) it says why.
 struct Cancel {
     asked: std::sync::atomic::AtomicBool,
     wake: tokio::sync::Notify,
@@ -100,6 +102,10 @@ impl Cancel {
 
 /// What a cancelled move's failed line and `place_get` say.
 const CANCELLED: &str = "you cancelled the move; the chat stays here";
+/// Why a Cancel past the cut-over is not honoured: the target may hold the chat already, so
+/// ending the move here could leave it running in two places.
+const PAST_CUT_OVER: &str = "past the point it can stop: the whole chat reached the target, so \
+                             the move lands there; Undo brings it back";
 
 fn cancels() -> &'static Mutex<BTreeMap<String, Arc<Cancel>>> {
     static CANCELS: std::sync::OnceLock<Mutex<BTreeMap<String, Arc<Cancel>>>> =
@@ -365,6 +371,11 @@ async fn run_move(
         if outcome.is_err() && session.read_meta(|m| m.status) == SessionStatus::Closed {
             return Ok(());
         }
+        // A Cancel ended the frozen move under its driver: that is why it stopped, whatever
+        // the driver said as its reads were refused.
+        if outcome.is_err() && cancel.asked() {
+            return Err(CANCELLED.to_owned());
+        }
         outcome
     };
     match p.to.clone() {
@@ -372,7 +383,7 @@ async fn run_move(
             cancel.stop()?;
             between_turns(&session, &id, wait, cancel).await?;
             begin(hub, &session, p, &machine, None)?;
-            moved(session_move(&id, &machine, p.cwd.clone(), Some((cancel, &session))).await)
+            moved(session_move(&id, &machine, p.cwd.clone(), Some((cancel, &session, hub))).await)
         }
         _ => {
             let machine = match p.machine.clone() {
@@ -393,7 +404,7 @@ async fn run_move(
             between_turns(&session, &id, wait, cancel).await?;
             begin(hub, &session, p, "Cloud", Some(&machine))?;
             let words = pm::cloud_move_words(&id, &machine);
-            moved(cmux_until(&words, MOVE_LIMIT, Some((cancel, &session))).await.map(|_| ()))
+            moved(cmux_until(&words, MOVE_LIMIT, Some((cancel, &session, hub))).await.map(|_| ()))
         }
     }
 }
@@ -401,8 +412,9 @@ async fn run_move(
 /// `_acpmux/place_cancel {sessionId}`: stops the chat's move in flight. Honoured while nothing
 /// has left this machine (the fresh machine starting, the wait for the turn, the folder's bulk
 /// copy): the chat stays and runs here, the move's fresh machine is paused, one line says the
-/// move was cancelled. Answered with why when there is no move, or when the chat is frozen for
-/// it already (the move runs out, as the app's Cancel past the copy does).
+/// move was cancelled. A chat frozen for the move is given back here too while any of its bundle
+/// is unread (the folder made, the changes carried, the copy under way). Answered with why when
+/// there is no move, or past the cut-over (the whole bundle read: the move runs out and lands).
 pub(super) async fn cancel(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     let (ids, single) = ids_of(params)?;
     let mut chats = Vec::new();
@@ -427,9 +439,11 @@ pub(super) async fn cancel(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
             ));
             continue;
         };
-        if session.moving().is_some() {
-            let why = "the chat is frozen for the move: it runs out, and lands there";
-            chats.push(chat(&id, State::Moving, &mode, &[], Some(why.into())));
+        // Frozen for the move: it ends here unless the target may hold the chat already.
+        if session.moving().is_some()
+            && hub.cancel_unread_move(&session) == crate::hub::MoveCancel::PastCutOver
+        {
+            chats.push(chat(&id, State::Moving, &mode, &[], Some(PAST_CUT_OVER.into())));
             continue;
         }
         running.asked.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -611,11 +625,11 @@ async fn cmux(words: &[String], limit: Duration) -> Result<Value, String> {
     cmux_until(words, limit, None).await
 }
 
-/// [`cmux`], ended by a Cancel while the chat is not frozen yet (`stoppable`).
+/// [`cmux`], ended by a Cancel before the move's cut-over (`stoppable`).
 async fn cmux_until(
     words: &[String],
     limit: Duration,
-    stoppable: Option<(&Cancel, &crate::hub::Session)>,
+    stoppable: Option<(&Cancel, &Arc<crate::hub::Session>, &Arc<Hub>)>,
 ) -> Result<Value, String> {
     let bin = crate::login_env::cmux_cli();
     let mut command = tokio::process::Command::new(bin);
@@ -640,12 +654,12 @@ enum Stop {
 }
 
 /// `command`'s output in a process group of its own, so a stop ends it and whatever it started
-/// (`cmux move` runs `acpmux session move`). `stoppable`: a Cancel asked while the chat is not
-/// frozen kills the group; one asked after is not honoured (the move runs out).
+/// (`cmux move` runs `acpmux session move`). `stoppable`: a Cancel asked before the cut-over kills
+/// the group (a frozen chat's move aborted here first); one asked after is not honoured.
 async fn output_until(
     mut command: tokio::process::Command,
     limit: Duration,
-    stoppable: Option<(&Cancel, &crate::hub::Session)>,
+    stoppable: Option<(&Cancel, &Arc<crate::hub::Session>, &Arc<Hub>)>,
 ) -> Result<std::io::Result<std::process::Output>, Stop> {
     command
         .stdin(std::process::Stdio::null())
@@ -671,7 +685,7 @@ async fn output_until(
     loop {
         let woken = async {
             match stoppable {
-                Some((cancel, _)) => cancel.wake.notified().await,
+                Some((cancel, _, _)) => cancel.wake.notified().await,
                 None => std::future::pending().await,
             }
         };
@@ -682,12 +696,15 @@ async fn output_until(
                 return Err(Stop::Past);
             }
             () = woken => {
-                let Some((cancel, session)) = stoppable else { continue };
+                let Some((cancel, session, hub)) = stoppable else { continue };
                 if !cancel.asked() {
                     continue;
                 }
-                if session.moving().is_some() {
-                    // Frozen meanwhile: the move runs out; the ask is not honoured.
+                // Frozen since the Cancel was asked: given back here before the cut-over; past
+                // it the move runs out and the ask is not honoured.
+                if session.moving().is_some()
+                    && hub.cancel_unread_move(session) == crate::hub::MoveCancel::PastCutOver
+                {
                     cancel.asked.store(false, std::sync::atomic::Ordering::SeqCst);
                     continue;
                 }
@@ -731,7 +748,7 @@ async fn session_move(
     id: &str,
     to: &str,
     cwd: Option<String>,
-    stoppable: Option<(&Cancel, &crate::hub::Session)>,
+    stoppable: Option<(&Cancel, &Arc<crate::hub::Session>, &Arc<Hub>)>,
 ) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut command = tokio::process::Command::new(exe);
