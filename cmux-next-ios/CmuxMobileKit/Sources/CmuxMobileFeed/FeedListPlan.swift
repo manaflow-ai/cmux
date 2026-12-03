@@ -1,8 +1,5 @@
 import CmuxAgentQuestion
 import Foundation
-#if os(iOS)
-import CmuxMobileLinkFFI
-#endif
 
 /// A Feed row's own UI state: what the person did to this row on this
 /// screen, which changes its layout (the event itself lives in the store).
@@ -24,78 +21,6 @@ struct FeedRowState: Hashable, Sendable {
     var question: AgentQuestionCardState?
     /// A body only the web renderer draws (math): its measured height at this width.
     var webHeight: Double?
-    /// The row is a stack's fold line ("3 earlier updates"), not an event (`FeedStacks`).
-    var fold: FeedFold?
-}
-
-/// A stack's fold line: how many older events of the chat it stands for, and whether they show under it.
-struct FeedFold: Hashable, Sendable {
-    var count: Int
-    var expanded: Bool
-
-    /// "3 earlier updates".
-    var title: String { count == 1 ? "1 earlier update" : "\(count) earlier updates" }
-}
-
-/// The Feed's rows with each chat's run folded. When one chat (one Mac's workspace and tab) posts several
-/// events in a row, with no other chat's event between them, the newest shows as the full row and
-/// the older ones fold into one line under it; a tap on the line shows them in place (the iOS
-/// Notification Center's stack per thread). One busy agent takes one row and a line, so the other
-/// agents stay on screen. A row that needs the person is never folded and never leads a stack, nor
-/// is one with an answer on its way or a refused answer; a row with an open reply is never folded.
-struct FeedStacks: Equatable {
-    /// The rows the list shows, in order: events, and after each stack's newest event its fold line
-    /// (an event that carries only the fold's id and its chat), then its older events when expanded.
-    var rows: [FeedItem] = []
-    /// Each fold line, by its row id.
-    var folds: [String: FeedFold] = [:]
-    /// The newest event of each stack (its row and its fold line read as one).
-    var heads: Set<String> = []
-    /// The events folded away, in order.
-    var hidden: [String] = []
-
-    static let foldPrefix = "feed.fold."
-    static func foldID(head: String) -> String { foldPrefix + head }
-    static func isFold(_ id: String) -> Bool { id.hasPrefix(foldPrefix) }
-    /// The newest event of the stack whose fold line is `id`.
-    static func head(ofFold id: String) -> String? { isFold(id) ? String(id.dropFirst(foldPrefix.count)) : nil }
-
-    /// Whether an event may be part of a stack.
-    static func stacks(_ item: FeedItem) -> Bool {
-        !item.needsYou && item.pending == nil && item.error == nil
-    }
-
-    /// `expanded`: the stacks shown open, by their newest event's id. A stack that gets a newer
-    /// event stays open (its key moves to the new newest event), and keys of stacks that are gone
-    /// are dropped. `open`: rows that never fold (a reply being written under them); one may still lead a stack.
-    #if os(iOS)
-    /// The rules are in Rust (`feed_stacking`, cmux-mobile-link-ffi); this maps the events in and the rows out.
-    init(_ items: [FeedItem], expanded: inout Set<String>, open: Set<String> = []) {
-        let plan = feedStacking(
-            items: items.map {
-                FeedStackItem(id: $0.id, macId: $0.macID, workspaceId: $0.workspaceID, tabId: $0.tabID, keepsOwnRow: !Self.stacks($0))
-            },
-            expanded: Array(expanded), open: Array(open)
-        )
-        rows.reserveCapacity(plan.rows.count)
-        for row in plan.rows {
-            switch row {
-            case .event(let index):
-                rows.append(items[Int(index)])
-            case .fold(let index, let count, let isExpanded):
-                let head = items[Int(index)]
-                let foldID = Self.foldID(head: head.id)
-                folds[foldID] = FeedFold(count: Int(count), expanded: isExpanded)
-                rows.append(FeedItem(id: foldID, kind: .response, workspaceID: head.workspaceID, tabID: head.tabID, agentName: head.agentName,
-                                     harness: "", workspaceTitle: "", markdown: "", quote: nil, createdAt: .distantPast))
-            }
-        }
-        heads = Set(plan.heads)
-        hidden = plan.hidden
-        let live = Set(plan.expanded)
-        if expanded != live { expanded = live }
-    }
-    #endif
 }
 
 /// What a row's layout depends on: the event, the row's state, the column
@@ -185,12 +110,12 @@ struct FeedListPlan: Equatable {
     }
 
     /// The "N new" pill's count for rows held while the person scrolls (FEED-15): the rows of `next`
-    /// above the reader's row (`anchor`) that the list never showed (`known` is false), not fold lines.
-    /// A row below the reader (a page read back from disk at the end, older history) is not new to
-    /// them; with no anchor in `next`, the apply at rest counts.
+    /// above the reader's row (`anchor`) that the list never showed (`known` is false). A row below the
+    /// reader (a page read back from disk at the end, older history) is not new to them; with no anchor
+    /// in `next`, the apply at rest counts.
     static func heldNewAbove(_ next: [String], anchor: String?, known: (String) -> Bool) -> Int {
         guard let anchor, let index = next.firstIndex(of: anchor) else { return 0 }
-        return next[..<index].count { !known($0) && !FeedStacks.isFold($0) }
+        return next[..<index].count { !known($0) }
     }
 
     /// New rows placed above `anchor` (the first row the person sees): the "N new" pill's count.
@@ -216,13 +141,19 @@ struct FeedSnapshotEdit: Equatable {
         var ids: [String]
     }
 
-    #if os(iOS)
-    /// The rules are in Rust (`feed_snapshot_edit`).
     init?(old: [String], new: [String]) {
-        guard let edit = feedSnapshotEdit(old: old, new: new) else { return nil }
-        removed = edit.removed
-        groups = edit.groups.map { Group(before: $0.before, ids: $0.ids) }
-        tail = edit.tail
+        let newSet = Set(new), oldSet = Set(old)
+        guard old.filter(newSet.contains) == new.filter(oldSet.contains) else { return nil }
+        removed = old.filter { !newSet.contains($0) }
+        groups = []
+        var buffer: [String] = []
+        for id in new {
+            if oldSet.contains(id) {
+                if !buffer.isEmpty { groups.append(Group(before: id, ids: buffer)); buffer = [] }
+            } else {
+                buffer.append(id)
+            }
+        }
+        tail = buffer
     }
-    #endif
 }

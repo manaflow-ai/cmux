@@ -29,6 +29,14 @@ from pathlib import Path
 
 import yaml
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 PIN_TOOL = ROOT / "scripts/cmux-next/mobile_ffi_pin.py"
 CHECK = ROOT / "scripts/cmux-next/check-mobile-ffi-pin.sh"
@@ -48,6 +56,8 @@ _GIT = shutil.which("git", path="/usr/local/bin:/usr/bin:/bin") or "git"
 _BIN = tempfile.mkdtemp(prefix="mobile-ffi-pin-bin-")
 os.symlink(_GIT, os.path.join(_BIN, "git"))
 CLEAN_ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+# without_auto_maintenance: the test points GIT_CONFIG_GLOBAL at os.devnull itself.
+git_fixture_env.without_auto_maintenance(CLEAN_ENV)
 CLEAN_ENV["PATH"] = _BIN + os.pathsep + CLEAN_ENV.get("PATH", "")
 
 
@@ -178,7 +188,7 @@ class Repin(unittest.TestCase):
         self.remote = self.tmp / "remote.git"
         self.work = self.tmp / "work"
         self.releases = self.tmp / "releases"
-        run(["git", "init", "--quiet", "--bare", "-b", "feat-cmux-next", str(self.remote)])
+        git_fixture_env.init_repo(self.remote, "--bare", "-b", "feat-cmux-next", env=CLEAN_ENV)
         run(["git", "init", "--quiet", "-b", "feat-cmux-next", str(self.work)])
         for rel in SCRIPTS:
             dest = self.work / rel
@@ -323,7 +333,7 @@ class PublishStepIsIdempotent(unittest.TestCase):
                 (bin_dir / name).chmod(0o755)
             state = tmp / "state"
             state.mkdir()
-            env = {
+            env = git_fixture_env.fixture_env({
                 "PATH": f"{bin_dir}:{os.environ['PATH']}",
                 "STATE": str(state),
                 "RUNNER_TEMP": str(tmp),
@@ -332,7 +342,7 @@ class PublishStepIsIdempotent(unittest.TestCase):
                 "CHECKSUM": checksum,
                 "HAND_PUBLISH": "by hand",
                 "GH_REPO": "o/r",
-            }
+            })
             result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(

@@ -92,20 +92,25 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// and for as long as a retry runs.
     private var showsHomeProblem: Bool { connectionStatus != nil }
 
-    /// The Home Mac's link is down: the shared ``MacPresence`` (``AppStore/macPresence(_:)``).
-    private var homeIsOffline: Bool { store.macPresence(homeMacID).isDown }
+    private var homeIsOffline: Bool {
+        guard store.tracksMacData, let homeMacID else { return false }
+        return store.macConnection[homeMacID] != .connected && store.macConnection[homeMacID] != .connecting
+    }
 
     /// What Home says while its list is not live (``HomeConnectionStatus``): Workspaces' subtitle
-    /// over the kept rows, or its empty state when none are kept. Whether the Mac is there is the
-    /// shared ``MacPresence``, never a copy of Home's own.
+    /// over the kept rows, or its empty state when none are kept.
     private var connectionStatus: HomeConnectionStatus? {
-        HomeConnectionStatus.make(presence: store.macPresence(homeMacID), failed: feed.problem != nil,
-                                  retrying: homeRetries > 0, macName: macTag)
+        let mac = homeMacID.flatMap { id in store.activeTeam?.macs.first { $0.id == id } }
+        return HomeConnectionStatus.make(linkDown: homeIsOffline, macOnline: mac?.isOnline, failed: feed.problem != nil,
+                                         retrying: homeRetries > 0, macName: macTag)
     }
+
+    /// Rows show in the list (the kept ones a Delete Conversation from List did not hide).
+    private var keptRowsShow: Bool { !hiddenRows.visible(feed.rows ?? []).isEmpty }
 
     /// The connection toast over kept rows, the states Workspaces' toast uses (``ConnectionBannerState``).
     private var homeBanner: ConnectionBannerState? {
-        guard let status = connectionStatus, feed.rows != nil else { return nil }
+        guard let status = connectionStatus, keptRowsShow else { return nil }
         let mac = macTag ?? String(localized: "your Mac")
         if status.isRetrying { return .reconnecting(to: mac, identity: homeMacID) }
         switch status.kind {
@@ -117,14 +122,16 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     }
 
     /// Workspaces' empty state stands in for the list (nothing kept to show, no search or filter).
-    /// A known empty list keeps its own empty state with the same connection banner as a populated list.
     private func showsProblemEmptyState(searching: Bool) -> Bool {
-        connectionStatus != nil && feed.rows == nil && !searching
+        connectionStatus != nil && !keptRowsShow && !searching
     }
 
     /// The status the arrival retry last ran for: returning to Home in the same state (from a
     /// kept conversation, say) does not dial again; the Mac's link reconnects on its own.
     @State private var autoRetriedFor: String?
+
+    /// A pull to refresh runs: its wheel shows the read, so the bottom "Updating…" note waits.
+    @State private var pulling = false
 
     /// Retry (the empty state's, or arriving at Home while it is not live). The status stays
     /// "Updating…" until the retry answers: reconnecting clears the offline state first.
@@ -140,6 +147,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// the Mac again when its link is down, then reads the list again; the wheel turns until the
     /// read answers.
     private func pullToRefresh() async {
+        pulling = true
+        defer { pulling = false }
         #if DEBUG
         // The list rig's mock refresh (`CMUX_MOBILE_LIST_REFRESH_SECONDS`), as Workspaces' rig has.
         if let seconds = ListStressSettings.shared.refreshSeconds {
@@ -295,13 +304,30 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         let rows = items(list, chiefs: chiefs, stamp: stamp)
         let model = rowsList.model(for: HomeRowsList.Key(macID: homeMacID, query: searching ? trimmedQuery : "", macListIn: feed.rows != nil), items: rows)
         let footer = footerContent(searching: searching, hasTiles: !tiles.isEmpty, hasRows: !rows.isEmpty)
-        homeList(model, tiles: tiles, searching: searching, footer: footer,
-                 macRowsShown: rows.contains { $0.kind == .row })
+        homeList(model, tiles: tiles, searching: searching, footer: footer)
         // Each change of the rows is told to the list (in place, a slide in at the top, or the pill).
         .onChange(of: rowItems.revision) { rowsList.publish(rows) }
         .background(theme.colors.bg.color.ignoresSafeArea())
-        // Kept rows show while the Mac's list loads, with no note over them (Leo, 2026-11-12:
-        // "just show the cache").
+        // Kept rows show while the Mac's list loads: say they are being updated, over the
+        // list (no row moves when it goes).
+        .overlay(alignment: .bottom) {
+            // The wheel at the top says it while a pull refreshes: no second note at the bottom.
+            if listNote(searching: searching) == .updating, !pulling {
+                HStack(spacing: 6) {
+                    CmuxSpinner().controlSize(.small)
+                    Text("Updating…")
+                        .font(.footnote)
+                        .foregroundStyle(theme.colors.label2.color)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.regularMaterial, in: .capsule)
+                .padding(.bottom, 8)
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("home.note.updating")
+            }
+        }
         // Arriving at Home while its list is not live dials the Mac again (Workspaces dials a
         // failed Mac again on a choice); the Mac's link also reconnects on its own.
         .task(id: homeMacID) {
@@ -322,7 +348,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
             // VoiceOver hears that Home is not live when it stops being live (also on arriving
             // with the Mac already away), not on each retry.
             // (The toast over kept rows announces itself.)
-            guard old == nil || old == kind, let status = connectionStatus, !status.isRetrying, feed.rows == nil,
+            guard old == nil || old == kind, let status = connectionStatus, !status.isRetrying, !keptRowsShow,
                   let title = status.empty?.title else { return }
             AccessibilityNotification.Announcement(title).post()
         }
@@ -418,7 +444,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// Hidden and the empty state below them (the list's footer). A row whose value changed is redrawn
     /// in place; nothing animates the whole list (HOME-8, HOME-10).
     private func homeList(_ model: PagedListModel<HomeListItem>, tiles: [HomeTile], searching: Bool,
-                          footer: [HomeFooterPart], macRowsShown: Bool) -> some View {
+                          footer: [HomeFooterPart]) -> some View {
         var list = PagedList(model) { item in
             homeRow(item)
         } empty: {
@@ -447,10 +473,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                 $0 == 1 ? String(localized: "1 new conversation") : String(localized: "\($0) new conversations")
             }
         }
-        // R1/R2: rows this phone kept, until the Mac's own rows replace them.
-        // The Mac's own rows or pins, as the List marked them: not the Mac Chief stand-in or the
-        // Cloud Chiefs, which show before the Mac answers.
-        return list.firstContentMark("home", hasContent: macRowsShown || !tiles.isEmpty, cached: feed.isShowingKeptRows)
+        return list
             // Under the navigation bar, as the SwiftUI List was: the search drawer then collapses
             // over the rows by the list's top inset. Below the bar, the drawer's collapse moved the
             // whole list up as well as the scroll did, so the first 60 pt from the top moved the
@@ -612,7 +635,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         /// Nothing kept while the list is not live: Workspaces' empty state for the same Mac.
         case problem(HomeConnectionStatus.Empty, isRetrying: Bool)
         /// The list is on its way: a spinner and a line.
-        case note(text: String, identifier: String, bound: Bool)
+        case note(text: String, identifier: String)
         /// Show Hidden Conversations, with the hidden count.
         case showHidden(Int)
         /// No Conversations, or No Results for a search.
@@ -626,17 +649,17 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
             if let empty = status.empty {
                 parts.append(.problem(empty, isRetrying: status.isRetrying))
             } else {
-                parts.append(.note(text: HomeConnectionStatus.connectingTitle(macName: macTag), identifier: "home.note.connecting", bound: false))
+                parts.append(.note(text: HomeConnectionStatus.connectingTitle(macName: macTag), identifier: "home.note.connecting"))
             }
         } else if !showsHomeProblem {
             // Rows that exist but are still loading never show as an empty list.
             switch listNote(searching: searching) {
             case .connecting:
                 parts.append(.note(text: String(localized: "Connecting to \(macTag ?? String(localized: "your Mac"))…"),
-                                   identifier: "home.note.connecting", bound: false))
+                                   identifier: "home.note.connecting"))
             case .loading:
                 // placeholder-ok: this account has no cached Home rows yet.
-                parts.append(.note(text: String(localized: "Loading conversations…"), identifier: "home.note.loading", bound: true))
+                parts.append(.note(text: String(localized: "Loading conversations…"), identifier: "home.note.loading"))
             case .updating, .none:
                 break
             }
@@ -663,12 +686,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                         .padding(.top, 80)
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("home.note.problem")
-                case let .note(text, identifier, bound):
-                    if bound {
-                        loadingNote(text, identifier: identifier).placeholderBound("home.conversations.loading", .milliseconds(2000))
-                    } else {
-                        loadingNote(text, identifier: identifier)
-                    }
+                case let .note(text, identifier):
+                    loadingNote(text, identifier: identifier)
                 case let .showHidden(count):
                     // The Mac's Show Hidden Conversations: what Delete Conversation from List hid lists again.
                     Button {
@@ -741,8 +760,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// What Home says while the Mac's list is not in (``HomeListNote``).
     private func listNote(searching: Bool) -> HomeListNote {
         HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: homeMacID,
-                          macsMayExist: HomeListNote.macsMayAnswer(live: store.tracksMacData, macsKnown: store.activeTeam != nil,
-                                                                   anyOnline: macs.contains(where: \.isOnline)),
+                          macsMayExist: store.activeTeam == nil || !macs.isEmpty,
                           searching: searching, failing: feed.problem != nil || homeIsOffline)
     }
 
@@ -1449,7 +1467,6 @@ final class TypingDotsView: UIView {
             dot.opacity = 0.35
             // motion: allow the typing indicator itself, as the Mac draws it; Reduce Motion shows still dots (above).
             let pulse = CAKeyframeAnimation(keyPath: "opacity")
-            pulse.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             pulse.values = values
             pulse.keyTimes = keyTimes
             pulse.duration = Self.period

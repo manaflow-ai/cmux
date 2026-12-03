@@ -282,7 +282,7 @@ pub enum Command {
     /// Send a local brief to another harness on a machine (or the least-loaded
     /// allowed machine with `--machine auto`) and record its identity.
     Dispatch(DispatchArgs),
-    /// Start and inspect background tasks owned by this agent session.
+    /// Start, list, read and stop the background tasks this agent session started.
     #[command(subcommand)]
     Bg(crate::cli::bg::BgCmd),
     /// Read the current session's inbox notices and message threads.

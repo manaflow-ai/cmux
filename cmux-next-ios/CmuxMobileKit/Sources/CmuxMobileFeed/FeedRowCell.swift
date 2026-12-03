@@ -214,7 +214,6 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
 
         avatar.backgroundColor = .cmuxMobileSurfaceRaised
         avatar.layer.cornerRadius = 20
-        avatar.layer.cornerCurve = .continuous
         avatar.isAccessibilityElement = false
         avatarGlyph.contentMode = .center
         avatarGlyph.tintColor = .label
@@ -293,7 +292,6 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         FeedRowCell.drawAsync(contentView)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: FeedRowCell, _: UITraitCollection) in
             cell.unread.layer.borderColor = UIColor.cmuxMobileBackground.resolvedColor(with: cell.traitCollection).cgColor
-            if let current = cell.current { cell.applyAvatar(current.harness, host: current.opensTerminal && AgentAvatarMark.terminalShapeEnabled ? .terminal : .chat) }
         }
     }
 
@@ -368,7 +366,8 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
 
         avatar.frame = layout.avatar
         avatarGlyph.frame = avatar.bounds
-        applyAvatar(item.harness, host: item.opensTerminal && AgentAvatarMark.terminalShapeEnabled ? .terminal : .chat)
+        avatarGlyph.image = UIImage(systemName: Self.avatarSymbol(item.harness),
+                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 40 * 0.42, weight: .medium))
         unread.isHidden = item.isRead
         unread.accessibilityElementsHidden = item.isRead
         unread.frame = CGRect(x: layout.avatar.maxX - 9 + 2, y: layout.avatar.minY - 2, width: 9, height: 9)
@@ -395,11 +394,6 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         applyErrorAndReplies(layout)
         applyComposer(layout)
         applyFooter(layout)
-    }
-
-    /// The row is its stack's newest event (`FeedStacks`): its fold line follows with no divider between them.
-    var leadsStack = false {
-        didSet { if leadsStack != oldValue { divider.isHidden = leadsStack } }
     }
 
     /// The minute changed: only the time label moves.
@@ -858,16 +852,15 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         return text
     }
 
-    /// The sender's avatar (`AgentAvatarMark`): the agent's own mark on a circle tinted with its
-    /// color, or a symbol on the raised gray circle. The images are drawn once per harness and
-    /// shared, so a row only reads the cache.
-    /// A terminal agent's event (`FeedItem.opensTerminal`) sits in a rounded square, a chat's in a circle.
-    private func applyAvatar(_ harness: String, host: AgentAvatarHost) {
-        let scale = traitCollection.displayScale
-        let rendered = AgentAvatarMark.rendered(harness: harness, side: 40, scale: scale)
-        avatar.layer.cornerRadius = AgentAvatarMark.cornerRadius(side: 40, host: host)
-        avatar.backgroundColor = rendered.fill
-        avatarGlyph.image = rendered.glyph(dark: traitCollection.userInterfaceStyle == .dark)
+    static func avatarSymbol(_ harness: String) -> String {
+        switch harness {
+        case "claude": "asterisk"
+        case "codex": "chevron.left.forwardslash.chevron.right"
+        case "cursor": "cursorarrow.rays"
+        case "gemini": "sparkles"
+        case "terminal": "terminal"
+        default: "sparkle"
+        }
     }
 
     private static let fullDate: DateFormatter = {
