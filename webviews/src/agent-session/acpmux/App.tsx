@@ -6829,6 +6829,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [cloudTypeWaking, setCloudTypeWaking] = useState(false);
   /// The chat whose machine typing woke in this sleep: one wake per sleep, not per key.
   const cloudTypeWoke = useRef<string | undefined>(undefined);
+  /// The chat itself answered for good: no machine coming back opens it, so a resume ends (cmux#55066).
+  const cloudChatSettled =
+    snapshot.unavailable !== undefined &&
+    (["deleted", "notFound", "gone", "unreached"] as const).some((reason) => reason === snapshot.unavailable?.reason);
   /// The app's link word for this pane's machine (machineLink.ts): `paused` for a paused Cloud machine.
   const paneMachineLink = useMachineLink();
   const cloudRecovery = useCloudChatRecovery({
@@ -6837,6 +6841,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     session: snapshot.missingSession ?? snapshot.sessionId,
     active: cloudRecoveryShows || cloudWaking || cloudTypeWaking,
     recheck: recheckCloudChat,
+    settled: cloudChatSettled,
   });
   /// The chat's Cloud machine is paused (cloudSleep.ts, cmux#57136): the handshake loop rests and the
   /// pane says nothing about its link, keeping the chat shown; a send or keystroke wakes the machine
@@ -7131,8 +7136,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (!wakeShownChat || !hold.wakingAny() || hold.rowsIn(wakeShownChat).some((row) => row.waking)) return;
     void giveBackTrustHeld.current(hold.takeWaking());
   }, [wakeShownChat]);
-  const cloudWakeFailed = cloudRecovery.error !== undefined || cloudRecovery.state === "deleted";
-  // A failed typing wake stops; the next key does not retry, but a send still wakes.
+  const cloudWakeFailed =
+    cloudRecovery.error !== undefined || cloudRecovery.state === "deleted" || cloudRecovery.chatGone;
+  // A typing wake that failed stops; it is not tried again on the next key, and a send still wakes.
   useEffect(() => {
     if (cloudWakeFailed) setCloudTypeWaking(false);
   }, [cloudWakeFailed]);
@@ -8901,7 +8907,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       asleep: cloudAsleep || cloudRecovery.state === "paused" || chatMachine?.stage === "paused",
       woke: cloudTypeWoke.current,
     });
-    if (!chat || cloudRecovery.state === "deleted" || snapshot.summary?.watching) return;
+    if (!chat || cloudRecovery.state === "deleted" || cloudRecovery.chatGone || snapshot.summary?.watching) return;
     cloudTypeWoke.current = chat;
     setCloudTypeWaking(true);
     cloudRecovery.resume();
