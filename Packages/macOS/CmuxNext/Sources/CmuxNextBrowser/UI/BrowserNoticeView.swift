@@ -64,10 +64,13 @@ final class BrowserNoticeView: NSView, CmuxToastStyleFollowing, PageOverlayPrese
 
     func toastStyleDidChange(_ style: CmuxToastStyle) { rebuild() }
 
+    /// It stays until it is closed or its condition ends (a tab that waits for Chromium): no time of its own.
+    var stays = false
+
     /// Starts the notice's full time over (shown, replaced, or the pointer left it); while the pointer is
     /// on it, the time waits instead.
     func restartTimer() {
-        guard !isHeld, !isParked else { return timer.cancel() }
+        guard !isHeld, !isParked, !stays else { return timer.cancel() }
         timer.schedule(after: shownDuration, reason: "browser notice timeout") { @MainActor [weak self] in
             self?.onTimeout?()
         }
