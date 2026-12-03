@@ -17,7 +17,7 @@ import Testing
 @MainActor
 @Suite(.serialized) struct RemoteTmuxReconnectAttemptTeardownTests {
     /// Stands in for a transport that signs in by itself: no ssh master, so no login to park behind.
-    private struct SelfAuthenticatingProfile: RemoteTmuxTransportProfile {
+    struct SelfAuthenticatingProfile: RemoteTmuxTransportProfile {
         let executable: String
         func executablePath() -> String { executable }
         func controlStreamArgv(host: RemoteTmuxHost, sessionName: String, mode: RemoteTmuxControlAttachMode) -> [String] { [] }
@@ -76,7 +76,7 @@ import Testing
     /// fifo open from before the prompt, so a tap written as soon as the connection sees the prompt
     /// is kept even if the reader has not started yet. A fifo drops what was written once nobody
     /// has it open.
-    private func securityKeyClient(in root: URL, connectingLaunches: Set<Int>) throws -> URL {
+    static func securityKeyClient(in root: URL, connectingLaunches: Set<Int>) throws -> URL {
         let countURL = root.appendingPathComponent("launches")
         let clientURL = root.appendingPathComponent("client")
         let connecting = connectingLaunches.sorted().map(String.init).joined(separator: " ")
@@ -103,12 +103,12 @@ import Testing
         return clientURL
     }
 
-    private func launchCount(in root: URL) -> Int {
+    static func launchCount(in root: URL) -> Int {
         let text = (try? String(contentsOf: root.appendingPathComponent("launches"), encoding: .utf8)) ?? ""
         return text.split(separator: "\n").count
     }
 
-    private func tap(_ launch: Int, in root: URL) throws {
+    static func tap(_ launch: Int, in root: URL) throws {
         let fifo = try FileHandle(forUpdating: root.appendingPathComponent("tap-\(launch)"))
         defer { try? fifo.close() }
         fifo.write(Data("tap\n".utf8))
@@ -124,7 +124,7 @@ import Testing
             .appendingPathComponent("remote-tmux-login-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let client = try securityKeyClient(in: root, connectingLaunches: [1])
+        let client = try Self.securityKeyClient(in: root, connectingLaunches: [1])
 
         let connection = RemoteTmuxControlConnection(
             host: RemoteTmuxHost(destination: "login-\(UUID().uuidString)@example.test"),
@@ -141,16 +141,16 @@ import Testing
         }
         try #require(prompted, "the second client's prompt never reached the connection")
 
-        try tap(2, in: root)
+        try Self.tap(2, in: root)
         let settled = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
-            connection.connectionState == .connected || launchCount(in: root) > 2
+            connection.connectionState == .connected || Self.launchCount(in: root) > 2
         }
         #expect(settled, "neither the tapped attempt nor a retry happened")
         #expect(
             connection.connectionState == .connected,
             "the attempt whose login was tapped must be the one that connects"
         )
-        #expect(launchCount(in: root) == 2, "a retry was started while the login could still finish")
+        #expect(Self.launchCount(in: root) == 2, "a retry was started while the login could still finish")
     }
 
     /// The same defect on a first attach: the attach ended at the prompt, so the tap it was asking
@@ -161,7 +161,7 @@ import Testing
             .appendingPathComponent("remote-tmux-first-login-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let client = try securityKeyClient(in: root, connectingLaunches: [])
+        let client = try Self.securityKeyClient(in: root, connectingLaunches: [])
 
         let connection = RemoteTmuxControlConnection(
             host: RemoteTmuxHost(destination: "first-login-\(UUID().uuidString)@example.test"),
@@ -175,7 +175,7 @@ import Testing
         }
         try #require(prompted, "the client's prompt never reached the connection")
 
-        try tap(1, in: root)
+        try Self.tap(1, in: root)
         let settled = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
             connection.connectionState == .connected || connection.connectionState == .ended
         }
@@ -184,7 +184,7 @@ import Testing
             connection.connectionState == .connected,
             "the attach whose login was tapped must connect instead of ending at the prompt"
         )
-        #expect(launchCount(in: root) == 1)
+        #expect(Self.launchCount(in: root) == 1)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -270,7 +270,7 @@ import Testing
             .appendingPathComponent("remote-tmux-login-window-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let client = try securityKeyClient(in: root, connectingLaunches: [1])
+        let client = try Self.securityKeyClient(in: root, connectingLaunches: [1])
 
         let connection = RemoteTmuxControlConnection(
             host: RemoteTmuxHost(destination: "login-window-\(UUID().uuidString)@example.test"),
@@ -287,7 +287,7 @@ import Testing
             connection.connectionState == .reconnecting && connection.isAwaitingCredentials
         }
         try #require(prompted, "the second client's prompt never reached the connection")
-        try tap(2, in: root)
+        try Self.tap(2, in: root)
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
             connection.connectionState == .connected
         })
@@ -295,6 +295,66 @@ import Testing
         try await Task.sleep(for: .seconds(3))
         await AppKitTestEventPump().drain()
         #expect(connection.connectionState == .connected, "the closing window tore down a working connection")
-        #expect(launchCount(in: root) == 2, "the closing window started a retry over a working connection")
+        #expect(Self.launchCount(in: root) == 2, "the closing window started a retry over a working connection")
+    }
+}
+
+/// The per-session attach waits a fixed time for each new mirror to publish a topology and drops the
+/// ones that have not. A mirror whose transport is still logging in by itself is not dead, and
+/// dropping it there kills the process the security-key tap is meant for.
+@MainActor
+@Suite(.serialized, .exclusiveAppContext) struct RemoteTmuxFirstAttachLoginBarrierTests {
+    private typealias Fixture = RemoteTmuxReconnectAttemptTeardownTests
+
+    @Test(.timeLimit(.minutes(1)))
+    func aTapAfterTheTopologyBarrierStillConnectsTheMirror() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-barrier-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let client = try Fixture.securityKeyClient(in: root, connectingLaunches: [])
+
+        let appDelegate = try #require(AppDelegate.shared)
+        let windowId = appDelegate.createMainWindow(shouldActivate: false)
+        defer { appDelegate.discardMainWindowWithoutClosedHistory(windowId: windowId) }
+        let manager = try #require(appDelegate.tabManagerFor(windowId: windowId))
+        let controller = RemoteTmuxController()
+        let host = RemoteTmuxHost(destination: "barrier-\(UUID().uuidString)@example.test")
+        let connection = RemoteTmuxControlConnection(
+            host: host, sessionName: "work",
+            transportProfile: Fixture.SelfAuthenticatingProfile(executable: client.path))
+        try connection.start()
+        defer { connection.stop() }
+        let mirror = try #require(controller.createMirrorWorkspace(
+            host: host, sessionName: "work", sessionId: nil, connection: connection,
+            into: manager, select: false))
+        defer { controller.detach(host: host, sessionName: "work") }
+        let workspaceId = try #require(mirror.mirroredWorkspaceId)
+
+        let prompted = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.isAwaitingCredentials
+        }
+        try #require(prompted, "the client's prompt never reached the connection")
+
+        let readiness = Task {
+            await controller.mirrorsWithPublishedTopology(
+                host: host, workspaceIds: [workspaceId], in: manager, timeoutSeconds: 0.2)
+        }
+        // Past the barrier, then the tap.
+        try await Task.sleep(for: .milliseconds(600))
+        try Fixture.tap(1, in: root)
+        let connected = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.connectionState == .connected || connection.connectionState == .ended
+        }
+        #expect(connected)
+        // The fake transport sends no windows; stand in for the topology it would publish.
+        if connection.connectionState == .connected { connection.resolveInitialTopology(ready: true) }
+
+        let result = await readiness.value
+        #expect(
+            result.readyWorkspaceIds == [workspaceId],
+            "the mirror whose login was tapped after the barrier must be kept"
+        )
+        #expect(Fixture.launchCount(in: root) == 1)
     }
 }
