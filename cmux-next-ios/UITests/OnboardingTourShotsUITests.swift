@@ -19,10 +19,11 @@ final class OnboardingTourShotsUITests: UIStateCaptureCase {
             Scene(group: g, id: "chief", args: ["-cmux-mobile-demo", "chief-open"], ready: .clock(6)),
             Scene(group: g, id: "browser", args: ["-cmux-mobile-demo", "ws-browser-idle"],
                   env: ["CMUX_MOBILE_DEMO_BROWSER_URL": "https://cmux.com"], ready: .clock(6)) { app in
-                // The live page has loaded once its headline shows.
-                let headline = app.webViews.staticTexts
-                    .matching(NSPredicate(format: "label CONTAINS[c] %@", "built for multitasking")).firstMatch
-                guard headline.waitForExistence(timeout: 40) else { return "cmux.com did not load" }
+                // The live page has loaded once its line under the headline shows (the headline itself
+                // rotates: "built for Codex", "for Claude Code", "for multitasking").
+                let line = app.webViews.staticTexts
+                    .matching(NSPredicate(format: "label CONTAINS[c] %@", "native macOS terminal")).firstMatch
+                guard line.waitForExistence(timeout: 40) else { return "cmux.com did not load" }
                 // keep: the page's images arrive after its text, and nothing on screen marks them done.
                 Self.pause(4)
                 return nil
