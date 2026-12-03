@@ -1047,10 +1047,6 @@ final class ConversationPhotoView: UIImageView {
         glyph.tintColor = ConversationTheme.secondaryText
         glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 28, weight: .regular)
         addSubview(glyph)
-        isAccessibilityElement = true
-        accessibilityTraits = .image
-        accessibilityIdentifier = "conversation.message.photo"
-        accessibilityLabel = String(localized: "conversation.photo", defaultValue: "Photo", bundle: .module)
         updateGlyph()
     }
 
@@ -1068,7 +1064,6 @@ final class ConversationPhotoView: UIImageView {
 
     private func updateGlyph() {
         glyph.isHidden = image != nil
-        accessibilityValue = image == nil ? "placeholder" : "loaded"
     }
 }
 #endif

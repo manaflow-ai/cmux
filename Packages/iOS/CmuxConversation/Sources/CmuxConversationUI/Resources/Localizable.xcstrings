@@ -1634,23 +1634,6 @@
         }
       }
     },
-    "conversation.photo": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Photo"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "写真"
-          }
-        }
-      }
-    },
     "conversation.link.tapToLoad": {
       "extractionState": "manual",
       "localizations": {
