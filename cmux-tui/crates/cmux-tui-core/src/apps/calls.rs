@@ -23,7 +23,7 @@ use super::view_state;
 
 /// Calls one host may have in flight (the VM caps itself at 64 too, but the
 /// VM is untrusted).
-const MAX_INFLIGHT: usize = 64;
+pub(super) const MAX_INFLIGHT: usize = 64;
 
 fn error(code: &str, message: impl Into<String>) -> Value {
     json!({ "code": code, "message": message.into(), "retryable": false })
@@ -75,6 +75,15 @@ impl Supervisor {
                 return reject(
                     json!({ "code": "scope.missing", "message": reason, "details": { "op": op }, "retryable": false }),
                 );
+            }
+            // A stream op reads its items through a callback (`streams.rs`), never as a call.
+            Decision::Allow(OpClass::Stream) => {
+                return reject(error(
+                    "validation.invalid",
+                    format!(
+                        "{op} opens a stream: pass an item callback (cmux.{op}(params, onItem))"
+                    ),
+                ));
             }
             Decision::Allow(class) => class,
         };
@@ -279,7 +288,13 @@ impl Supervisor {
     }
 
     /// Writes the answer if the host that asked is still the current process.
-    fn answer(&self, key: &HostKey, generation: u64, process: &Arc<HostProcess>, message: ToHost) {
+    pub(super) fn answer(
+        &self,
+        key: &HostKey,
+        generation: u64,
+        process: &Arc<HostProcess>,
+        message: ToHost,
+    ) {
         let outs = {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(host) = inner.hosts.get_mut(key).filter(|h| h.generation == generation) else {
