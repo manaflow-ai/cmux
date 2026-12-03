@@ -1,3 +1,4 @@
+import CmuxNextSettings
 import Foundation
 
 /// A bounded Add account form, forwarded unchanged to the daemon's existing local route writer.
@@ -72,8 +73,9 @@ public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
         guard family == "claude" else {
             return AgentPaneReply.failure(code: "account.failed", message: "A Claude setup token signs in Claude only.")
         }
-        let token = ClaudeSetupToken.withoutWhitespace(fields["secret"] ?? "")
-        guard ClaudeSetupToken.isValid(token) else {
+        // cmux-config's `models.secret`: the token without the spaces a paste added, read as a setup token.
+        let facts = SettingsRust.answer("models.secret", ["secret": .string(fields["secret"] ?? "")])
+        guard let token = facts["clean"]?.stringValue, facts["claudeToken"]?.boolValue == true else {
             return AgentPaneReply.failure(code: "account.failed", message: Self.notAToken)
         }
         let reference: String
