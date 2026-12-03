@@ -64,7 +64,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// re-evaluate this screen and every card; only the views that read it
     /// (the zoom while it runs, the live page following its card) update.
     @State private var gridScroll = GridScrollTracker()
-    private var gridContentOrigin: CGPoint? { gridScroll.contentOrigin }
+    private var gridContentOrigin: CGPoint? { gridScroll.screenOrigin }
     private var overviewScroll: CGFloat { gridScroll.offset }
     /// The active tab shown on the settled grid by its static card
     /// (`TabsDataSource.showStaticCard(for:)`).
@@ -181,14 +181,40 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     .transition(.opacity.animation(theme.motion.resolve(.easeInOut(duration: 0.1).delay(0.03))))
             }
 
-            if let tab = activeTab, zoomState.phase == .page, !chrome.swiping, !chrome.editing {
-                // Above the toolbar, riding the keyboard while it is up.
+            if let tab = activeTab, !chrome.swiping, !chrome.editing {
+                // Above the toolbar, riding the keyboard while it is up. Part
+                // of the zoom: it stays laid out in every phase and is drawn
+                // through the page's own rect, fading over the first half
+                // (`AccessoryZoom`), so the tabs button no longer removes it
+                // in one frame and shifts the page before the zoom starts.
+                // The path reads the grid's scroll: only while the zoom moves,
+                // so a settled grid's scroll frame does not re-run this screen.
+                let moving = zoomState.phase == .animating || zoomState.phase == .interactive
+                let z = AccessoryZoom.presentation(zoomState, path: moving ? zoomPath() : ZoomRectPath(full: fullRect, card: fullRect))
+                #if DEBUG
+                let _ = AccessoryProbe.note(z, moving: moving,
+                                            bottom: size.height - (keyboard > 0 ? keyboard : size.height - layout.capsule.minY + 8))
+                #endif
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    source.accessory(for: tab, context: contentContext)
+                    // Held still while the zoom moves and on the grid: the
+                    // zoom re-runs this screen every frame, and a fresh
+                    // context re-ran the composer's body on each of them.
+                    DormantGate(dormant: zoomState.phase != .page) {
+                        source.accessory(for: tab, context: contentContext)
+                    }
+                    .equatable()
+                    // Another tab (a card tapped on the grid) is another row,
+                    // never the held one.
+                    .id(tab.id)
                 }
                 .padding(.bottom, keyboard > 0 ? keyboard : size.height - layout.capsule.minY + 8)
                 .frame(width: size.width, height: size.height)
+                .scaleEffect(z.scale, anchor: .topLeading)
+                .offset(x: z.origin.x, y: z.origin.y)
+                .opacity(z.opacity)
+                .allowsHitTesting(z.interactive)
+                .accessibilityHidden(!z.accessible)
             }
 
             // Out of the hierarchy on the settled grid (invisible there, and
@@ -253,7 +279,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .coordinateSpace(.named(TabsScreenSpace.name))
         .gesture(ZoomPinchGesture { handlePinch($0) })
-        .onChange(of: size.width, initial: true) { _, w in zoomDriver.span = Double(w - overviewLayout.cardWidth) }
         .onChange(of: overviewVisible) { _, visible in source.overviewVisibilityChanged(visible) }
         // Leaving the foreground cancels the touches without ending their
         // gestures: a swipe up left part-way would keep the bar untouchable.
@@ -268,7 +293,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         }
         .onChange(of: zoomState.phase == .overview) { _, onGrid in
             if onGrid {
-                if let id = activeID, source.showStaticCard(for: id) { staticCardID = id }
+                showStaticCardIfOffered()
             } else if let id = staticCardID {
                 staticCardID = nil
                 source.resumeLiveContent(id)
@@ -288,13 +313,25 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 if phase == .page {
                     zoomTabId = nil
                     queuedOpen = nil
+                    // Already expanded when the zoom turned to the page
+                    // (`onHeadingToPage`); this covers a pinch from the page
+                    // that springs back.
                     chrome.expand(tap: true, theme)
                 }
                 if phase == .overview, let id = queuedOpen {
                     queuedOpen = nil
                     if source.tabs.contains(where: { $0.id == id }) { closeOverview(selecting: id) }
+                } else if phase == .overview {
+                    // The static card takes over in the frame the zoom
+                    // settles in, not one update later (the page layer hid
+                    // and the grid's card appeared a frame after landing).
+                    showStaticCardIfOffered()
                 }
             }
+            // The page's toolbar comes back as the zoom turns toward the page,
+            // so the page lands with the insets it keeps: expanding it after
+            // landing moved the page's content under the finished zoom.
+            zoomDriver.onHeadingToPage = { chrome.expand(tap: true, theme) }
         }
         #if DEBUG
         // Screenshot harness: use the same action and menu as a toolbar tap.
@@ -359,7 +396,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     onQueueSelect: { queuedOpen = $0 },
                     onPressChanged: { pressedCard = $0 },
                     isVisible: overviewVisible,
-                    isSettled: zoomState.phase == .overview)
+                    isSettled: zoomState.phase == .overview,
+                    transition: zoomState.motion)
         }
             .equatable()
             .opacity(overviewVisible ? 1 : 0)
@@ -395,9 +433,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let settled = phase == .page
         // On the settled grid the rect is in the grid's content coordinates
         // and `GridFollowOffset` moves it with the scroll.
-        let g = settled ? (rect: fullRect, radius: chrome.swiping ? theme.metrics.screenRadius : 0)
-            : phase == .overview ? (rect: activeCardContentRect.offsetBy(dx: activeID.map { cardSwipes.offset($0) } ?? 0, dy: 0),
-                                    radius: overviewLayout.cardRadius) : zoomGeometry()
+        // One value for every phase (`ZoomPresentation`), so the zoom's last
+        // frame and the settled card (or page) are the same rect, radius and
+        // shadow.
+        let g = phase == .animating || phase == .interactive ? zoomGeometry()
+            : ZoomPresentation.make(phase: phase, progress: zoomState.progress, offset: .zero, full: fullRect,
+                                    card: activeCardContentRect.offsetBy(dx: activeID.map { cardSwipes.offset($0) } ?? 0, dy: 0),
+                                    gridOrigin: .zero, screenRadius: theme.metrics.screenRadius, cardRadius: overviewLayout.cardRadius,
+                                    settledPageRadius: chrome.swiping ? theme.metrics.screenRadius : 0, variant: zoomState.motion)
         let asCard = phase == .overview && staticCardID != nil && staticCardID == activeID
         let scale = size.width > 0 ? max(0.01, g.rect.width / size.width) : 1
         // The card's content anchor, moving with the zoom's scale.
@@ -408,7 +451,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
         ZStack(alignment: .topLeading) {
             theme.colors.pageBackground
             if let tab = activeTab {
-                source.content(for: tab, context: contentContext)
+                // Held still while the zoom moves (`DormantGate`): it gets
+                // the zoom's first context (not interactive) once, instead
+                // of re-running its body on every frame of the zoom.
+                DormantGate(dormant: phase == .animating || phase == .interactive) {
+                    source.content(for: tab, context: contentContext)
+                }
+                .equatable()
                     .offset(y: -contentOffset)
                     .id(tab.id)
                 // Until the content is ready, and while a new tab grows from
@@ -427,6 +476,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .scaleEffect(scale, anchor: .topLeading)
         .frame(width: max(1, g.rect.width), height: max(1, g.rect.height), alignment: .topLeading)
         .clipShape(.rect(cornerRadius: g.radius, style: .continuous))
+        // The grid cards' shadow, growing with the zoom: the card the page
+        // lands on has it, so it no longer appears in one frame at the
+        // hand-off (and vanishes in one when the page leaves the card).
+        // One image at the card's radius: an image per frame's radius
+        // would be drawn anew every frame.
+        .background {
+            if g.shadow > 0 { CardShadow(radius: overviewLayout.cardRadius).opacity(g.shadow) }
+        }
         .allowsHitTesting(settled && !chrome.swiping && !chrome.editing && !asCard)
         // The card's close button: it rides the zooming card's corner at full
         // size (fading in with progress) and is the active card's close
@@ -468,7 +525,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The active tab's card in the grid's content coordinates.
     private var activeCardContentRect: CGRect {
         let index = activeIndex ?? 0
-        return OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: max(tabs.count, index + 1), pinned: pinnedCount).card(index)
+        return overviewLayout.holding(index).card(index)
+    }
+
+    private func showStaticCardIfOffered() {
+        guard zoomState.phase == .overview, let id = activeID, staticCardID != id, source.showStaticCard(for: id) else { return }
+        staticCardID = id
     }
 
     /// The tab beside the page during a toolbar swipe (its card content at
@@ -518,11 +580,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The zooming tab's rect: full screen at progress 0, its card at 1,
     /// plus the pinch's free offset. The card end is read every frame, so it
     /// follows the grid's scroll offset and layout changes mid-flight.
-    private func zoomGeometry() -> (rect: CGRect, radius: CGFloat) {
-        let rect = zoomPath().rect(progress: zoomState.progress, offset: zoomState.offset)
-        let q = min(1, max(0, CGFloat(zoomState.progress)))
-        let m = theme.metrics
-        return (rect, m.screenRadius + (overviewLayout.cardRadius - m.screenRadius) * q)
+    private func zoomGeometry() -> ZoomPresentation {
+        ZoomPresentation.make(phase: .animating, progress: zoomState.progress, offset: zoomState.offset, full: fullRect,
+                              card: zoomEndpoint(), gridOrigin: .zero, screenRadius: theme.metrics.screenRadius,
+                              cardRadius: overviewLayout.cardRadius, settledPageRadius: 0, variant: zoomState.motion)
     }
 
     private func zoomPath() -> ZoomRectPath { ZoomRectPath(full: fullRect, card: zoomEndpoint()) }
@@ -534,7 +595,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if let id = newTabZoomID, id == zoomTabId {
             guard newTabZoom.fromLoneSlot else { return newTabZoom.rect(in: fullRect) }
             let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1)
-            return lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll)
+            return lone.zoomScaled(lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: overviewShown, variant: zoomState.motion)
         }
         let index: Int
         if zoomTabId == TabsScreenSpace.newTabMarker {
@@ -542,8 +603,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         } else {
             index = zoomTabId.flatMap { id in tabs.firstIndex { $0.id == id } } ?? (activeIndex ?? 0)
         }
-        let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: max(tabs.count, index + 1), pinned: pinnedCount)
-        return grid.zoomEndpoint(index, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll)
+        return overviewLayout.zoomScaled(overviewLayout.holding(index).zoomEndpoint(index, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll),
+                                         shown: overviewShown, variant: zoomState.motion)
     }
 
     // MARK: Address editing
@@ -598,6 +659,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// Prepares the grid when it is about to appear from the page.
     private func prepareOverview(revealing index: Int, count: Int) {
         source.overviewWillAppear()
+        // The accessory row stays mounted through the zoom (it used to be
+        // removed here, which also ended its text field's editing): the
+        // keyboard goes down with the page, never stays up over the grid.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         // Safari: before the page shrinks into its card, the grid jumps (no
         // animation) so the card is fully on screen.
         let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount)
@@ -606,7 +671,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             var t = Transaction()
             t.disablesAnimations = true
             withTransaction(t) { overviewPosition = ScrollPosition(y: offset) }
-            // Until the scroll view reports it, the fallback endpoint uses it too.
+            // The zoom aims at the new slot from its first frame.
             gridScroll.offset = offset
         }
     }
