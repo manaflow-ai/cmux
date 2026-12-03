@@ -15,7 +15,7 @@ const { defaultMachineSizeOptions } = await import("./editors/defaultMachineSize
 
 const row = { key: DEFAULT_MACHINE_SIZE_KEY, kind: "choice", default: "auto" } as unknown as SchemaRow;
 
-test("Plus locks Large, XL, and 2XL; Pro unlocks Large; NEXT Max unlocks XL; no NEXT plan makes 2XL", () => {
+test("Plus locks Large, XL, and 2XL; Pro unlocks Large and locks XL/2XL; Max unlocks all", () => {
   const plus = defaultMachineSizeOptions("auto", {
     plan_id: "next_plus",
     max_cpu: 4,
@@ -25,7 +25,7 @@ test("Plus locks Large, XL, and 2XL; Pro unlocks Large; NEXT Max unlocks XL; no 
   expect(plus.options.filter((o) => o.locked).map((o) => [o.value, o.requiresPlan])).toEqual([
     ["lg", "Pro"],
     ["xl", "Max"],
-    ["2xl", undefined],
+    ["2xl", "Max"],
   ]);
 
   const pro = defaultMachineSizeOptions("lg", {
@@ -36,21 +36,14 @@ test("Plus locks Large, XL, and 2XL; Pro unlocks Large; NEXT Max unlocks XL; no 
   expect(pro.options.filter((o) => !o.locked).map((o) => o.value)).toEqual(["auto", "sm", "md", "lg"]);
   expect(pro.selectedLockedPlan).toBeUndefined();
 
-  // cmux-platform PAID_PLAN_LIMITS: NEXT Max is 16 vCPU / 64 GiB, so XL is its largest and 2XL stays locked with no plan
-  // to name; classic Max (32 vCPU) still makes 2XL.
   const max = defaultMachineSizeOptions("2xl", {
     plan_id: "next_max",
-    max_cpu: 16,
+    max_cpu: 32,
     memory_options_mb: [4096, 8192, 16384, 32768, 65536],
   });
-  expect(max.options.filter((o) => o.locked).map((o) => o.value)).toEqual(["2xl"]);
-  expect(max.options.find((o) => o.value === "2xl")?.label).toBe("2XL (32 vCPU · 64 GB) — Unavailable");
+  expect(max.options.every((o) => !o.locked)).toBe(true);
   expect(max.selectedLockedPlan).toBeUndefined();
-  expect(max.selectedUnavailable).toBe(true);
-  // A host that sends no max_cpu: the plan id alone still caps NEXT Max at 16 vCPU.
-  expect(
-    defaultMachineSizeOptions("auto", { plan_id: "next_max" }).options.find((o) => o.value === "2xl")?.locked,
-  ).toBe(true);
+  expect(defaultMachineSizeOptions("auto", { plan_id: "next_max" }).options.every((o) => !o.locked)).toBe(true);
   expect(defaultMachineSizeOptions("auto", { plan_id: "max", max_cpu: 32 }).options.every((o) => !o.locked)).toBe(true);
 
   const downgraded = defaultMachineSizeOptions("xl", { plan_id: "next_pro", max_cpu: 8 });

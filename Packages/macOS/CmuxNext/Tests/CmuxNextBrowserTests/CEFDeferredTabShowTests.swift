@@ -46,6 +46,35 @@ import Testing
         _ = first
     }
 
+    /// A page a pane shows in this turn, which an agent's command reaches in the same turn (a page `rebuildStale` put in
+    /// place of a stale one, driven again at once): the command makes the browser there (`AppBrowserPage.ensureBrowser`,
+    /// `CEFAgentRelay.createBrowser`), before the creation after the frame. The page is shown as one made after the
+    /// frame is: Chromium's active tab in the one `tab_add`, layer hosting showing it, its page window placed over the
+    /// pane's view. The creation after the frame found the browser made and skipped the show, so the rebuilt page kept
+    /// no keyboard (in-tree-pages first-load-focus, ofe-before3-side page 3 and the cmux17 run's page 3).
+    @Test func aPageAnAgentMakesInTheTurnItShowsIsShownAndPlacedAsOneMadeAfterTheFrame() throws {
+        let (runtime, root) = try Self.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (host, first, container) = try Self.liveHost(runtime)
+        let tracker = PageTracker(host.hostView)
+
+        let page = CEFTab(id: .random(), profile: .default, host: host, runtime: runtime)
+        host.add(page)
+        host.present(page, in: container)
+        TabSpyShim.activated = []
+        tracker.reads = []
+        page.agentRelay.createBrowser()
+        host.createDeferred()
+
+        #expect(TabSpyShim.added.map(\.anchor) == [10], "the agent's command joined the pane's window")
+        #expect(TabSpyShim.added.map(\.activate) == [1], "Chromium shows the new tab")
+        #expect(page.browserID == TabSpyShim.addedBrowser)
+        #expect(TabSpyShim.activated.isEmpty, "one activation source: tab_add's")
+        #expect(host.hostView.layerHosting.browser == TabSpyShim.addedBrowser, "layer hosting still shows the pane's old page")
+        #expect(tracker.reads.last == CEFHostGeometry(of: host.hostView), "the page window was never placed over the pane's view")
+        _ = first
+    }
+
     /// A tab the pane switched away from before its frame committed joins in the background:
     /// nothing activates it over the tab now shown.
     @Test func aTabNoLongerShownWhenItJoinsIsNotActivated() throws {
@@ -256,14 +285,15 @@ import Testing
         #expect(surfaces.count == 1 && surfaces.first === first.container, "the shown page takes no part in its pane's commit: \(surfaces)")
     }
 
-    /// A zoom of the page's pane on today's engine (fork API 33: no resize fence). The pane's commit tells the page its
-    /// zoomed size ahead: the page takes it now, while the pane still shows the old layout (the pane clips it and its
-    /// old frame stays at its top-left corner), and the page is ready for the commit only once it laid out at that size.
-    /// So the frame that shows the zoom shows the page laid out at the zoomed size. Before, the page took the size only
-    /// in the frame that showed the zoom and was ready at once: the zoom showed the page's old, narrower frame beside
-    /// its white backdrop for two to four frames, then the page laid out again (Lawrence 2026-11-20, the AWS console).
+    /// A zoom of the page's pane with no resize fence (the default). The pane's commit tells the page its zoomed size
+    /// ahead: the page takes it now, while the pane still shows the old layout (the pane clips it and its old frame
+    /// stays at its top-left corner), and the page is ready for the commit at once. So the zoom shows in the next frame
+    /// and the page trails it until it laid out (the user's rule, 2026-11-28; `CEFDeferredTabShowTests+NeverWaits`),
+    /// and when it laid out is noted. Before the page took any size ahead, the zoom showed the page's old, narrower
+    /// frame beside its white backdrop for two to four frames, then the page laid out (Lawrence 2026-11-20, the AWS
+    /// console).
     @Test(.timeLimit(.minutes(1)))
-    func aGrowingCommitWithoutAFenceSizesThePageAheadAndIsReadyOnceItLaidOut() async throws {
+    func aGrowingCommitWithoutAFenceSizesThePageAheadAndNotesWhenItLaidOut() async throws {
         let (runtime, root) = try Self.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let (host, first, window, answers, frames) = try Self.zoomablePage(runtime)
@@ -273,32 +303,17 @@ import Testing
 
         let before = CEFHostView.trackerStats
         var ready = 0
-        var readyCame: CheckedContinuation<Void, Never>?
-        page.commitWillResize(by: CGSize(width: 480, height: 0)) {
-            ready += 1
-            readyCame?.resume()
-            readyCame = nil
-        }
+        page.commitWillResize(by: CGSize(width: 480, height: 0)) { ready += 1 }
         #expect(host.hostView.frame.size == CGSize(width: 880, height: 300), "the page did not take the zoomed size ahead: \(host.hostView.frame)")
         #expect(page.bounds.size == CGSize(width: 400, height: 300), "the page's container took the zoomed size before the commit")
         #expect(page.layer?.masksToBounds == true, "the page drawn ahead is not clipped to its pane's old size")
-        #expect(ready == 0, "the page is ready for the zoom before it laid out at the zoomed size")
-        frames.tick()
-        #expect(ready == 0, "the page is ready for the zoom one frame after the change with no layout")
+        #expect(ready == 1, "the zoom waits for the page to lay out at the zoomed size")
 
-        // The page's ask runs once this test yields; the answer waits for it.
-        if ready == 0 {
-            await withCheckedContinuation { done in
-                readyCame = done
-                answers.answer(true)
-            }
-        }
-        #expect(ready == 1)
+        answers.answer(true) // the page's ask runs once this test yields; the answer given now stays for it
+        await page.commitWait?.answerTask?.value // the wait's own answer, noted (review of 3b4cdacd: no spin)
         #expect(answers.asked == [CGSize(width: 880 * scale, height: 300 * scale)], "the page was not asked for its layout at the zoomed size")
-        // An answer ends the wait at once: no longer bound is asked for, and the wait counts as answered.
-        #expect(page.commitWaitTicks == nil, "a page that answered still asks its commit to wait")
-        #expect(CEFHostView.trackerStats.commitWaitsAnswered == before.commitWaitsAnswered + 1, "an answered wait is not counted")
-        #expect(CEFHostView.trackerStats.commitWaitsAtBound == before.commitWaitsAtBound, "an answered wait is counted at its bound")
+        #expect(CEFHostView.trackerStats.commitWaitsAnswered == before.commitWaitsAnswered + 1, "an answered layout is not counted (review of e1dc35ce)")
+        #expect(CEFHostView.trackerStats.commitWaitsAtBound == before.commitWaitsAtBound, "an answered layout is counted at its bound")
 
         // The frame tick shows the zoom: the container takes the size the page already has.
         page.setFrameSize(CGSize(width: 880, height: 300))
@@ -310,33 +325,29 @@ import Testing
         #expect(ready == 1, "the page reported twice for one commit")
     }
 
-    /// A page that does not lay out at the zoomed size in time asks its commit to wait for it longer than the commit's
-    /// own bound (``CEFCommitPageWait/commitTicks``), and is ready at its own bound, one frame under that: it is never
-    /// late, so its pane never shows its ground instead of the page. Once it reported it asks for no more.
-    @Test func aGrowingCommitWithoutAFenceIsReadyAtItsBoundWhenThePageIsSlow() throws {
+    /// A page that has not laid out at the zoomed size by ``CEFCommitPageWait/readyFrames`` frames is counted late at
+    /// that bound. Its commit waited for none of it: the page was ready in the change's turn and asks for no wait.
+    @Test func aGrowingCommitWithoutAFenceCountsASlowPageAtItsBound() throws {
         let (runtime, root) = try Self.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let (_, first, window, answers, frames) = try Self.zoomablePage(runtime)
         defer { window.closeAfterTest() }
         defer { answers.answer(false) }
         let page = first.container
-        #expect(page.commitWaitTicks == nil, "a page with no commit asks one to wait")
 
         let before = CEFHostView.trackerStats
         var ready = 0
         page.commitWillResize(by: CGSize(width: 480, height: 120)) { ready += 1 }
-        #expect(page.commitWaitTicks == CEFCommitPageWait.commitTicks, "a page laying out ahead does not ask its commit to wait for it")
-        #expect(CEFCommitPageWait.readyFrames == CEFCommitPageWait.commitTicks - 1, "the page's bound is not one frame under the ticks it asks for")
+        #expect(ready == 1, "the commit waits for a slow page")
         for frame in 1..<CEFCommitPageWait.readyFrames {
             frames.tick()
-            #expect(ready == 0, "frame \(frame): a slow page is ready before its bound")
+            #expect(CEFHostView.trackerStats.commitWaitsAtBound == before.commitWaitsAtBound, "frame \(frame): a slow page is counted late before its bound")
         }
         frames.tick()
-        #expect(ready == 1, "a slow page is not ready at its bound: its pane would show its ground")
-        #expect(page.commitWaitTicks == nil, "a page that reported still asks its commit to wait")
         let after = CEFHostView.trackerStats
-        #expect(after.commitWaitsAtBound == before.commitWaitsAtBound + 1, "a wait that reached its bound is not counted at its bound")
-        #expect(after.commitWaitsAnswered == before.commitWaitsAnswered, "a wait that reached its bound is counted as answered")
+        #expect(after.commitWaitsAtBound == before.commitWaitsAtBound + 1, "a page that had not laid out by its bound is not counted at its bound")
+        #expect(after.commitWaitsAnswered == before.commitWaitsAnswered, "a page that had not laid out is counted as answered")
+        #expect(ready == 1, "the page reported twice for one commit")
     }
 
     /// A change taken back before it showed (`commitWillResize(by: .zero)`) gives the page its pane's size again at
@@ -377,7 +388,6 @@ import Testing
         #expect(ready == 1)
         #expect(host.hostView.frame.size == CGSize(width: 400, height: 300))
         #expect(answers.asked.isEmpty)
-        #expect(first.container.commitWaitTicks == nil, "a shrinking page asks its commit to wait for it")
     }
 
     /// A swap of the halves of an odd width (683 and 684 points) makes one page one point wider. Its old picture covers
@@ -396,7 +406,6 @@ import Testing
             #expect(ready == 1, "a page one point short of its pane is not ready at once (\(change))")
             #expect(host.hostView.frame.size == CGSize(width: 400, height: 300), "a one-point grow drew the page ahead (\(change))")
             #expect(first.container.heldPageSize == nil, "a one-point grow holds the page at a size (\(change))")
-            #expect(first.container.commitWaitTicks == nil, "a one-point grow asks its commit to wait (\(change))")
         }
         #expect(answers.asked.isEmpty, "a one-point grow asked the page for its layout")
     }
@@ -478,7 +487,7 @@ import Testing
 
     /// A runtime that outlives the test: a shown tab schedules work (its side panel refresh) that
     /// reads its runtime through an unowned reference after the test returned.
-    private static func runtime() throws -> (CEFRuntime, URL) {
+    static func runtime() throws -> (CEFRuntime, URL) {
         TabSpyShim.reset()
         let root = FileManager.default.temporaryDirectory.appending(path: "cef-deferred-\(UUID().uuidString)", directoryHint: .isDirectory)
         let runtime = CEFRuntime(shim: try TabSpyShim.library(), storage: CEFProfileStorage(root: root))
@@ -493,7 +502,7 @@ import Testing
 
     /// A pane's shown page (400 x 300 points) in a window, with the page's layout answers and display frames in the
     /// test's hands (``CEFCommitLayoutWait``).
-    private static func zoomablePage(_ runtime: CEFRuntime) throws
+    static func zoomablePage(_ runtime: CEFRuntime) throws
         -> (CEFPaneHost, CEFTab, NSWindow, LayoutAnswers, ManualFrames) {
         let (host, first, _) = try liveHost(runtime)
         let answers = LayoutAnswers(), frames = ManualFrames()
@@ -610,7 +619,7 @@ private nonisolated enum TabSpyShim {
 /// The page's layout answers of ``CEFCommitLayoutWait``: each ask is kept, and waits until the test answers. An ask
 /// runs in a task that starts only when the test yields, so an answer given before it stays for it, and for every
 /// later ask.
-@MainActor private final class LayoutAnswers {
+@MainActor final class LayoutAnswers {
     private(set) var asked: [CGSize] = []
     private var waiting: [CheckedContinuation<Bool, Never>] = []
     private var given: Bool?
@@ -633,7 +642,7 @@ private nonisolated enum TabSpyShim {
 }
 
 /// The display frames of ``CEFCommitLayoutWait``, one per ``tick(last:)``.
-@MainActor private final class ManualFrames {
+@MainActor final class ManualFrames {
     private var clients: [(id: Int, tick: @MainActor (Bool) -> Bool)] = []
     private var next = 0
 

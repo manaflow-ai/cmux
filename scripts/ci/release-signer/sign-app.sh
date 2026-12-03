@@ -36,6 +36,7 @@
 # The output matches codesign's except inside each CMS blob (the signing time,
 # time stamp and signature, which differ between any two runs), and so in the
 # hashes of signed files sealed as plain files (Contents/Resources/bin).
+# bash32-parse: skip (the rcodesign release signer, Linux (openssl where a Mac uses security); mapfile, declare -A)
 set -euo pipefail
 # No trace prints a secret (an inherited SHELLOPTS can turn on allexport or xtrace).
 set +a +x

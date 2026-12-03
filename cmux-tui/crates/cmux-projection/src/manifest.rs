@@ -27,7 +27,7 @@ pub const MAX_ENTRIES: usize = 20_000_000;
 /// This is deliberately far below the 512 MiB wire limit: deserializing the bincode value also
 /// allocates its vectors and strings, so allowing multi-gigabyte expansion would let a compressed
 /// manifest exhaust the daemon before the entry limit is checked.
-const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
+pub const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
 /// The longest name the manifest takes (Linux's own limit).
 const MAX_NAME_BYTES: usize = 255;
 /// The longest reason a file kept on the Mac carries.
@@ -313,6 +313,12 @@ impl Manifest {
             .iter()
             .filter(|entry| entry.kind == Kind::File)
             .fold((0, 0), |(files, bytes), entry| (files + 1, bytes + entry.size))
+    }
+
+    /// Bytes of the manifest before compression: what a machine's decode holds to
+    /// [`MAX_DECODED_BYTES`].
+    pub fn raw_len(&self) -> anyhow::Result<u64> {
+        Ok(bincode::serialized_size(self)?)
     }
 
     /// The manifest as the wire carries it (bincode, then zstd).

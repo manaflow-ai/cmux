@@ -645,7 +645,7 @@ for run_id in sorted(os.listdir(os.path.join(jobs_dir, "jobs"))):
             if kind == "compile-error":
                 compile_red = f"{j['name']} ({why}; no re-run changes a compile error) (the last attempt): {url}"
                 break
-    # The warm compile check beside the legs (cmux-tui-artifacts.yml compile-check) found a compile error and
+    # The warm compile check beside the legs (cmux-tui-artifacts.yml compile-check-fleet) found a compile error and
     # cancelled the Linux legs: final on any attempt, as above.
     if not compile_red and any(j.get("name") == STOPPED and j.get("conclusion") == "failure" for j in jobs):
         compile_red = f"{STOPPED} (its warm compile check names the error; no re-run changes a compile error) (the last attempt): {url}"

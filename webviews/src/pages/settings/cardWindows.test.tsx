@@ -18,9 +18,9 @@ import {
 import { rowPropsRenders } from "../../../test/support/rowPropsRenders";
 
 const restore = installDom();
-afterAll(() => {
+afterAll(async () => {
   setSystemTime();
-  restore();
+  await restore();
 });
 installVirtualSizes({ HTMLElement: globalThis.window.HTMLElement }, settingsCardSizes);
 installCardRects({ HTMLElement: globalThis.window.HTMLElement });

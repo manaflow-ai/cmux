@@ -6,12 +6,14 @@
 # before is HEAD with FILE reversed.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+# Read loops, not mapfile: macOS /bin/bash 3.2 has none.
+FILES=()
 if [ -n "${AB_PATCH:-}" ]; then
   BASE="HEAD minus $AB_PATCH"
-  mapfile -t FILES < <(git apply --numstat "$AB_PATCH" | cut -f3 | sed 's|^webviews/||')
+  while IFS= read -r f; do FILES+=("$f"); done < <(git apply --numstat "$AB_PATCH" | cut -f3 | sed 's|^webviews/||')
 else
   BASE=$(git merge-base "${1:-origin/feat-cmux-next}" HEAD)
-  mapfile -t FILES < <(git diff --relative --name-only "$BASE" HEAD -- src)
+  while IFS= read -r f; do FILES+=("$f"); done < <(git diff --relative --name-only "$BASE" HEAD -- src)
 fi
 [ ${#FILES[@]} -gt 0 ] || { echo "no webviews/src changes against $BASE"; exit 1; }
 trap 'git checkout -q HEAD -- "${FILES[@]}"' EXIT

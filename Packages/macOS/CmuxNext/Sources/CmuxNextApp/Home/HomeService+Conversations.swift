@@ -111,7 +111,7 @@ extension HomeService {
     }
 
     /// The one path every "Send Message…" entry point resolves its chat through (right-click
-    /// rows, Send to Chief, Forward…, `cmux chat send`, MCP): AppActions+HomeMessaging.
+    /// rows, Send To…, Forward…, `cmux chat send`, MCP): AppActions+HomeMessaging.
     var messageRouting: HomeMessageRouting {
         HomeMessageRouting(store: homeStore, actions: groupActions,
                            chief: { [weak self] in
