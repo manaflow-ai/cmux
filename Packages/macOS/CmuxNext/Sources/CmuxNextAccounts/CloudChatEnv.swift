@@ -123,21 +123,27 @@ public struct CloudChatEnv {
         // The machine's declared secrets this Mac holds, read as its own delivery does; none when the machine has not
         // applied its config yet or the index is unreadable, so the chat's variables still arrive.
         let declared = await declaredValues(machineID, api: api)
-        // A delivery that got no answer is sent again, twice, after the shared backoff: it replaces the machine's whole
-        // set, so a second send lands the same, and the start's Retry would run the whole start again.
-        let values = Ledger.merged(declared: declared, chat: chat)
+        // A delivery the machine marks retryable (a dial step, a timeout, busy, no answer) is sent again after the shared
+        // backoff while the first send is under 30 s old: it replaces the machine's whole set, so a second send lands the
+        // same, and the start's Retry would run the whole start again. A thrown error (no bundled cmux, signed out) is final.
+        let values = Ledger.merged(declared: declared, chat: chat), started = ContinuousClock.now
         var spacing = Backoff(initial: .seconds(1), maximum: .seconds(4))
-        var sealed: CloudDaemon.SealedDelivery?
-        for attempt in 1...3 where sealed == nil {
+        func send() async throws -> CloudDaemon.SealedDelivery {
             do {
-                sealed = try await api.deliverSealedSecrets(machineID, values: values)
+                return try await api.deliverSealedSecrets(machineID, values: values)
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
-                chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): transport failed (\(attempt))")
-                guard attempt < 3 else { throw failure(Strings.failed, code: "cloud.chat_env.delivery") }
-                try await spacing.wait(owner: "cloud.chatEnv.delivery")
+                chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): transport failed")
+                throw failure(Strings.failed, code: "cloud.chat_env.delivery")
             }
         }
-        guard case .wrote? = sealed else {
+        var sealed = try await send()
+        while case .failed(_, _, true) = sealed, ContinuousClock.now - started < .seconds(30) {
+            try await spacing.wait(owner: "cloud.chatEnv.delivery")
+            sealed = try await send()
+        }
+        guard case .wrote = sealed else {
             chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): the machine refused")
             throw failure(Strings.failed, code: "cloud.chat_env.delivery")
         }
@@ -199,8 +205,8 @@ public struct CloudChatEnv {
         }
 
         static var failed: String {
-            // retry-prompt-ok: deliver already sent a delivery with no answer again; Retry runs the whole start again (a
-            // new billed machine when this start made its own, which the failure deleted), so it is the person's call
+            // retry-prompt-ok: Retry runs the whole start again, a new billed machine when this start made its own (the
+            // failure deleted it), so it is the person's call; a retryable delivery was already sent again for up to 30 s
             String(localized: "cloudStart.envDeliveryFailed", defaultValue: "Cloud couldn't deliver your environment variables to the machine. Retry, or start without them.", bundle: .localizedModule)
         }
     }
