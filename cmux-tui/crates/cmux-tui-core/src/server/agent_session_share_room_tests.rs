@@ -356,13 +356,17 @@ fn serve_host(stream: TcpStream, shared: &Shared, seen: &Sender<Seen>) {
     }
 }
 
+/// Short retries, and the product's heartbeat: a host socket is dropped only when its room
+/// stops answering, which only `a_host_socket_lost_without_a_close_is_opened_again` makes
+/// happen. A 200 ms heartbeat here dropped live sockets whenever the fake room's thread was
+/// not scheduled for 400 ms (a loaded test run), and the test then waited on the old socket.
 fn fast() -> Timing {
     Timing {
         request: Duration::from_secs(2),
         window: Duration::from_millis(400),
         backoff_min: Duration::from_millis(20),
         backoff_max: Duration::from_millis(100),
-        heartbeat: Duration::from_millis(200),
+        heartbeat: Timing::default().heartbeat,
     }
 }
 
@@ -1535,7 +1539,9 @@ fn a_whole_chat_list_closes_the_shares_of_chats_it_left_out() {
 #[test]
 fn a_host_socket_lost_without_a_close_is_opened_again() {
     let room = FakeRoom::start(&[]);
-    let (_fake, _mux, surface, mut owner) = bridged("room-silent", &room);
+    let (_fake, mux, surface, mut owner) = bridged("room-silent", &room);
+    let heartbeat = Timing { heartbeat: Duration::from_millis(200), ..fast() };
+    assert!(shares(&mux).bridge.configure(Some(&room.url), heartbeat));
     create(&mut owner, surface);
     let (conn, _) = room.host();
     assert_eq!(room.frame(conn)["t"], "guests");

@@ -90,17 +90,18 @@ class GateDecisionsTest(unittest.TestCase):
     def test_majors_are_the_cached_pins_the_host_can_run(self) -> None:
         images = json.loads(IMAGES.read_text())["images"]
         by_major = {i["major"]: i for i in images}
-        self.assertTrue({"14", "15", "26", "27"} <= set(by_major), "every supported major has a pinned image")
+        self.assertTrue({"14", "14.0", "15", "26", "27"} <= set(by_major), "every supported major and the 14.0 floor have a pinned image")
+        self.assertEqual(by_major["14.0"]["guest_os"], "14.0", "the floor is the 14.0 release itself (its AppKit differs from 14.8's)")
         cached = self.dir / "cached.txt"
         cached.write_text("\n".join(f"{by_major[m]['ref']}@{by_major[m]['digest']}" for m in ("14", "27")) + "\n")
         self.assertEqual(tool("majors", "--images", str(IMAGES), "--host-os", "27.0.1", "--cached-file", str(cached)),
-                         "14,27 15,26")
+                         "14,27 14.0,15,26")
         # A macOS 27 guest needs a macOS 27 host.
         self.assertEqual(tool("majors", "--images", str(IMAGES), "--host-os", "26.6", "--cached-file", str(cached)),
-                         "14 15,26,27")
+                         "14 14.0,15,26,27")
         cached.write_text("")
         self.assertEqual(tool("majors", "--images", str(IMAGES), "--host-os", "27.0.1", "--cached-file", str(cached)),
-                         "- 14,15,26,27")
+                         "- 14,14.0,15,26,27")
 
 
 class GateWiringTest(unittest.TestCase):
@@ -162,6 +163,14 @@ class GateWiringTest(unittest.TestCase):
 
     def test_the_gate_is_a_shell_script_that_parses(self) -> None:
         subprocess.run(["bash", "-n", str(GATE)], check=True)
+
+    def test_the_gate_reaps_the_clone_of_every_pinned_image(self) -> None:
+        """vm.sh names a clone fuzz-<major>-<pid>; the 14.0 floor's name has a dot, and a clone left behind holds
+        about 50 GB of the nightly Mac's disk."""
+        pattern = re.search(r"grep -E '(\^fuzz-[^']+)'", GATE.read_text(encoding="utf-8")).group(1)
+        for image in json.loads(IMAGES.read_text())["images"]:
+            self.assertRegex(f"fuzz-{image['major']}-48213", pattern)
+        self.assertNotRegex("fuzz-14-48213-copy", pattern)
 
 
 if __name__ == "__main__":

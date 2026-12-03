@@ -97,6 +97,12 @@ instead:
   steered to `bg_start` for long-running commands: by the server's instructions, and in code mode
   (where those reach the agent only through `cmux.docs`) by the `cmux_exec` description, which
   every turn shows, Codex's too.
+- From the agent's shell the same four are `acpmux bg start|list|output|stop` (`cli/bg.rs`), on
+  the agent's caller token: a list or a stop reaches only the tasks its caller started (a Claude
+  Code subagent's Bash carries its mark), and the CLI never widens a stop. Every agent's shell
+  has it, whatever tools its chat lists. Claude Code's TaskStop does not know a `bg-` id, so the
+  hook turns such a call away with `acpmux bg stop ID` (`bg_hook::task_stop_answer`), and
+  `process start` names that call beside the one that reads the task.
 - In Claude Code a PreToolUse hook in the session's `cmux` plugin (`acpmux __bg-hook`,
   `src/bg_hook.rs`) rewrites a `run_in_background` Bash call (and a known-slow foreground one)
   into `acpmux process start -- COMMAND` in the foreground (`updatedInput`, no permission

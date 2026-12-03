@@ -233,7 +233,8 @@ const TAKEN_ON_PURPOSE: &[(&[&str], &str)] = &[
     ),
     (
         &["cmd+[", "cmd+]"],
-        "focus history Back / Forward (ghostty-reserved-keys.json approvedDeviations, cx-442)",
+        "a web page's and the Markdown viewer's own Back / Forward; elsewhere cmux consumes them \
+         (ghostty-reserved-keys.json approvedDeviations; Go Back / Forward are Opt-Cmd-, / .)",
     ),
     (
         &["ctrl+cmd+[", "ctrl+cmd+]", "shift+cmd+f", "shift+cmd+g", "shift+cmd+t"],
