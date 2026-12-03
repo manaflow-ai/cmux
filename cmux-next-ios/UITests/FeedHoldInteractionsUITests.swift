@@ -37,7 +37,7 @@ final class FeedHoldInteractionsUITests: XCTestCase {
             XCTAssertFalse(app.buttons["Mark as Read"].exists || app.buttons["Mark as Unread"].exists, "no row menu on a hold")
             XCTAssertFalse(app.buttons["Open Tab"].exists, "no row menu on a hold")
             attach(app, "\(mode)-hold-agent-text")
-            dismiss(selection, in: app)
+            dismiss(selection, in: app, row: pricing)
 
             // The person's message (the quote): selects in place too.
             let quote = pricing.staticTexts.matching(NSPredicate(format: "label CONTAINS 'pricing page breaks'")).firstMatch
@@ -45,7 +45,7 @@ final class FeedHoldInteractionsUITests: XCTestCase {
                 quote.press(forDuration: 1.0)
                 XCTAssertTrue(selected(selection, in: app), "a hold on the person's message selects\n\(app.debugDescription)")
                 attach(app, "\(mode)-hold-user-message")
-                dismiss(selection, in: app)
+                dismiss(selection, in: app, row: pricing)
             }
 
             // A code block.
@@ -54,7 +54,7 @@ final class FeedHoldInteractionsUITests: XCTestCase {
                 code.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).press(forDuration: 1.0)
                 XCTAssertTrue(selected(selection, in: app), "a hold on code selects\n\(app.debugDescription)")
                 attach(app, "\(mode)-hold-code-block")
-                dismiss(selection, in: app)
+                dismiss(selection, in: app, row: pricing)
             }
 
             // The ••• button is the row's menu.
@@ -72,7 +72,7 @@ final class FeedHoldInteractionsUITests: XCTestCase {
             failedText.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.25)).press(forDuration: 1.0)
             XCTAssertTrue(selected(selection, in: app), "a hold on a failed card selects\n\(app.debugDescription)")
             attach(app, "\(mode)-hold-failed-card")
-            dismiss(selection, in: app)
+            dismiss(selection, in: app, row: failed)
 
             // A link: Open Link and Copy Link, no selection.
             let linked = list.cells["feed.row.f-agent-quote"]
@@ -89,7 +89,7 @@ final class FeedHoldInteractionsUITests: XCTestCase {
                 // The press missed the link's glyphs: it selected the text instead (still no row menu).
                 XCTAssertFalse(app.buttons["Open Tab"].exists, "no row menu on a hold")
                 attach(app, "\(mode)-hold-link-missed")
-                dismiss(selection, in: app)
+                dismiss(selection, in: app, row: linked)
             }
             app.terminate()
         }
@@ -107,11 +107,12 @@ final class FeedHoldInteractionsUITests: XCTestCase {
         return false
     }
 
-    @MainActor private func dismiss(_ selection: XCUIElement, in app: XCUIApplication) {
-        // A tap elsewhere clears the selection (and opens nothing): the navigation bar under its title.
-        // Not the bar's top edge (y 0.08): on the iOS 27 simulator a tap there scrolls the list to
-        // the top, and the selection, carried off screen with its row, stayed live.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.115)).tap()
+    @MainActor private func dismiss(_ selection: XCUIElement, in app: XCUIApplication, row: XCUIElement) {
+        // A tap elsewhere clears the selection (and opens nothing): the row's own left gutter, under its
+        // avatar (a tap in another row's body opens that row). Not the navigation bar: on this Feed a
+        // tap on the bar scrolls the list to the top, and the selection, carried off screen with its
+        // row, stays live (iOS 27 simulator).
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.7)).tap()
         XCTAssertTrue(waitGone(selection), "a tap outside clears the selection\n\(app.debugDescription)")
         let menu = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Look Up'")).firstMatch
         XCTAssertTrue(waitGone(menu), "the edit menu closes with it\n\(app.debugDescription)")
