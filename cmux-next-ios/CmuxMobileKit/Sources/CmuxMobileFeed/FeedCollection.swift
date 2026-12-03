@@ -2340,6 +2340,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     /// Rows kept between the reader's visible rows and where a slide may drop events.
     static let edgeMargin = 5
+    /// How far above the screen the window's first row may begin with the reader still at the window's top.
+    static let windowTopSlack: CGFloat = 44
 
     /// Near the end, the next older page of spilled events; near the top while newer events wait on
     /// disk (the reader went deep, MEM-CAP), the next newer page, which lands above the reader while
@@ -2423,13 +2425,14 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// does. The rows the reader is on are the window's top, so no place is lost. True if it asked.
     @discardableResult
     private func returnToNewestAtTop(_ view: UITableView) -> Bool {
-        // At the window's top: its first event row shows whole (the chips above it may be scrolled
-        // away: a row kept in place while the window is deep can put the first row at the top edge,
-        // 28 pt below the offset's top on the fleet).
+        // At the window's top: its first event row on screen from its top edge, within
+        // `windowTopSlack` (the chips above it may be scrolled away, and while the window is deep the
+        // reader's row is kept in place as the rows above are measured: on the fleet a list moved to
+        // its top came to rest with the first row's top 13 pt above the screen).
         let visibleTop = view.contentOffset.y + view.adjustedContentInset.top
         let firstRowTop = view.numberOfSections > 1 && view.numberOfRows(inSection: 1) > 0
             ? view.rectForRow(at: IndexPath(row: 0, section: 1)).minY : 0
-        guard store.newerOnDisk > 0, visibleTop <= firstRowTop + 0.5 else { return false }
+        guard store.newerOnDisk > 0, visibleTop <= firstRowTop + Self.windowTopSlack else { return false }
         guard !committing, !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
               latest.last?.id == store.visibleItems.last?.id else {
             // Behind the store: the next commit asks again.
@@ -2448,6 +2451,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // The newest land at the Feed's top, the chips above them shown (nothing on screen moves but
         // the chips coming back).
         if visibleTop > 0.5 {
+            // A place kept for the deep window is not put back over the return (review 16).
+            keptAnchor = nil
             restoringOffset = true
             view.contentOffset.y = -view.adjustedContentInset.top
             restoringOffset = false

@@ -89,8 +89,9 @@ import UIKit
         #expect(!rig.control.atTop, "the window's first row counts as the Feed's top with \(rig.store.newerOnDisk) newer events on disk")
         await rig.quiet()
         #expect(!rig.list.scrollViewShouldScrollToTop(table), "UIKit's own scroll to the top ran")
-        // The jump's animation, ended at the top (a test's list does not run it).
-        table.contentOffset.y = -table.adjustedContentInset.top
+        // The jump's animation, ended at the top: a non-animated set stops UIKit's animation (a plain
+        // assignment left it running, and its next frame moved the list off the top after the landing).
+        table.setContentOffset(CGPoint(x: 0, y: -table.adjustedContentInset.top), animated: false)
         rig.list.scrollViewDidEndScrollingAnimation(table)
         try await rig.newest()
     }
