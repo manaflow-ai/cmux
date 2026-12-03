@@ -569,6 +569,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     isolated deinit {
         // A controller gone with a reorder still held: its rest check stops with it.
         restTimer?.invalidate()
+        // A list gone mid-scroll: the screen's completion still runs once (the row is no longer held).
+        let ended = seek
+        seek = nil
+        ended?.completion?(.notHeld)
     }
     /// A scroll's end callbacks run (UIKit still reads as scrolling in them): the list is at rest.
     private var endingScroll = false
@@ -580,6 +584,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private(set) var slidReorders = 0
     /// A scroll the screen asked for (``PagedListControl``), while it runs.
     private var seek: Seek?
+    /// Counts the scrolls asked for (``scroll(to:at:animated:completion:)``): a completion that asks
+    /// for another one, even one that ends at once, supersedes the scroll it ended.
+    private var seekRequests = 0
     private struct Seek {
         enum Align { case top, center, bottom }
         var id: CellID
@@ -2129,9 +2136,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// target is read each frame, so rows that land or size themselves on the way retarget it.
     func scroll(to id: Item.ID, at position: PagedListScrollPosition, animated: Bool,
                 completion: ((PagedListScrollResult) -> Void)?) {
+        seekRequests += 1
+        let request = seekRequests
         endSeek(.interrupted)
-        // The ended scroll's completion asked for another one: that one wins, this one ends here.
-        if seek != nil {
+        // The ended scroll's completion asked for another one (running, or already ended): that one
+        // wins, this one ends here.
+        if seekRequests != request {
             completion?(.interrupted)
             return
         }

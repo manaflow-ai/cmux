@@ -16,7 +16,7 @@ is `-cmux-mobile-paged-lab DIRECTION:SCENARIO` (`CmuxMobileShell/PagedListLabRoo
 | No blank edge on a fling | The next page is asked for 2 screens before the edge (`UIScrollView.pagedScreensToEdge`), on every scroll step and after every update | `test*FlingsMeetRowsWithoutHitches`: >90 rows read during flings |
 | `.up` opens at, and stays on, the newest row | Each layout pass of a following list re-pins to the bottom (keyboard, rotation, a sent row, a row that grew). A short list sits at the bottom (top inset). A reader in the middle keeps the bottom edge's distance when the height changes | `testUpStaysOnNewestThroughKeyboardAndSend`, `testUpLiveRowsKeepAReaderAboveInPlace` |
 | Every state | First page: loading, failed (read again on its own, `AutoRetry`; past the quiet bound it says why, with no button), empty. Edge: more/loading (spinner), failed + Try Again, end (optional label). The spinner and the end are one height (52 pt); the failed state is taller (its message, then Try Again). An edge that changes state on screen moves no row being read: in an `.up` list read at its oldest end the edge grows upward, its Try Again stays in view | `testLoadingFirstPage`, `testFirstPageFailureRetriesOnItsOwn`, `testEmpty`, `testEdgeFailureThenTryAgain`, `testEndOfList`, `PagedListEdgeStateTests` |
-| Bounded memory | Cells are reused (O(rows on screen) views). The height cache is pruned to live rows on every update. With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
+| Bounded memory | Cells are reused (O(rows on screen) views). Row heights are kept per text size (three sizes) in an LRU table bounded by `heightCap(rows:)` (four times the rows held, at least 1000); a row that leaves keeps its height, so a cleared filter measures nothing again ("Heights per text size"). With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
 | No layout shift in any frame, under load | The per-frame shift measure ("Stress bench") fails a frame where the row being read moved for a reason other than the scroll | `PagedListStressUITests` (direction × speed × load), the `ios-pagedlist` bench |
 | New rows at the newest end slide in | A critically damped spring on the display link ("New rows at the newest end") | `testUpStaysOnNewestThroughKeyboardAndSend`, `testDownNewRowSlidesInAtTheTop` (slide frames > 5) |
 | The rows ride a composer and the keyboard | `pagedBottomAccessory` pins any view to `keyboardLayoutGuide`; the list's bottom edge is its top ("Bottom edge", "Bottom accessory") | `testUpComposerRidesTheKeyboardMidList` |
@@ -63,10 +63,9 @@ spinner at the side still reading. A screen that keeps a small section as its ow
 (a few rows at most, which it can bound, such as recovery panels) passes it as another section; it is not
 counted in the window and must stay bounded on its own.
 
-Not yet (owner: the PagedList library, next PR): an animated slide when a row moves between sections at
-rest at the top; holding reorders until a scroll ends; a per-row context menu (`pagedContextMenu`); row
-heights kept per text size (`textSizeChanged` empties them today); holding updates while the list is off
-screen; edit mode (EditButton's delete circles, `.onDelete`) for Settings Devices.
+Moves between sections at rest at the top, reorders held until a scroll ends, the row context menu,
+heights per text size, updates held off screen and edit mode are in "Holding updates", "Heights per
+text size" and "Context menu and edit mode" below.
 
 ## Bottom edge
 
@@ -178,11 +177,14 @@ page. Tests: `PagedListFirstPageTests`.
 
 `PagedListControl<ID>` (one per list, `@State`, attached with `.pagedControl(_:)`) lets a screen move
 its list: `scrollTo(id, at: .top | .center | .visible, animated:, completion:)` and read
-`visibleBottom` and `frame(of:)` (both from the list's top edge). The completion runs once with
+`visibleBottom` and `frame(of:)` (both measured from the top of the list's bounds, which sits under
+the bars: the visible area starts at the list's top content inset, so a row under the bars can have a
+positive `minY`). The completion runs once with
 `.arrived`, `.interrupted` (a finger, the status bar's scroll to top, the newest-rows jump, another
-scroll) or `.notHeld` (the list doesn't show that row: a windowed model brings it into its window first,
-then asks again). An animated scroll rides a spring whose target is read each frame, so rows that land
-or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
+scroll) or `.notHeld` (the list doesn't show that row, or was released mid-scroll). `scrollTo` never
+loads a row and never retries: on `.notHeld` the screen brings the row in first (a windowed model's
+reader) and calls `scrollTo` again once the list shows it.
+An animated scroll rides a spring whose target is read each frame, so rows that land or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
 the shift measure counts it as explained, and the place it ends at is kept.
 
 ## Holding updates

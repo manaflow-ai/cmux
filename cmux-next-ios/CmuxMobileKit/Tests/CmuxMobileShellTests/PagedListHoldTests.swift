@@ -46,6 +46,11 @@ import UIKit
             window.makeKeyAndVisible()
         }
 
+        isolated deinit {
+            // A finished case leaves no visible window behind for the next one.
+            window.isHidden = true
+        }
+
         func settle() {
             for _ in 0 ..< 6 {
                 list.layoutIfNeeded()
@@ -322,7 +327,7 @@ import UIKit
         host.settle()
         host.controller.setEditing(true)
         host.settle()
-        let cell = try #require(host.list.cellForItem(at: try #require(host.indexPath(of: 1))) as? UICollectionViewListCell)
+        let cell = try #require(host.indexPath(of: 1).flatMap { host.list.cellForItem(at: $0) } as? UICollectionViewListCell)
         #expect(cell.accessories.count == 1)
         allowed = [0]
         host.controller.setEditing(true)
@@ -356,8 +361,8 @@ import UIKit
         host.controller.setEditing(true)
         host.settle()
         #expect(host.list.isEditing)
-        let editable = try #require(host.list.cellForItem(at: try #require(host.indexPath(of: 0))) as? UICollectionViewListCell)
-        let fixed = try #require(host.list.cellForItem(at: try #require(host.indexPath(of: 1))) as? UICollectionViewListCell)
+        let editable = try #require(host.indexPath(of: 0).flatMap { host.list.cellForItem(at: $0) } as? UICollectionViewListCell)
+        let fixed = try #require(host.indexPath(of: 1).flatMap { host.list.cellForItem(at: $0) } as? UICollectionViewListCell)
         #expect(editable.accessories.count == 1)
         #expect(fixed.accessories.isEmpty)
         host.controller.setEditing(false)

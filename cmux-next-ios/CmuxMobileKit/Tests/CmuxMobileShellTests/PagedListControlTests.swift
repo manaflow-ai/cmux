@@ -71,6 +71,11 @@ import UIKit
         }
 
         var topEdge: CGFloat { list.adjustedContentInset.top }
+
+        isolated deinit {
+            // A finished case leaves no visible window behind for the next one.
+            window.isHidden = true
+        }
     }
 
     @Test func aRowScrollsToTheTopWithoutAnimation() throws {
@@ -164,6 +169,39 @@ import UIKit
         host.run { !c.isEmpty }
         #expect(c == [.arrived])
         #expect(!host.controller.isSeeking)
+    }
+
+    /// A completion that asks for a scroll that ends at once (a jump) still supersedes the scroll it
+    /// ended: the list stays on the jump's row, the asked-for scroll is interrupted.
+    @Test func aJumpAskedFromACompletionWinsOverTheScrollItEnded() throws {
+        let host = Host()
+        var a: [PagedListScrollResult] = [], b: [PagedListScrollResult] = [], c: [PagedListScrollResult] = []
+        host.control.scrollTo(150, at: .top, animated: true) { result in
+            a.append(result)
+            host.control.scrollTo(40, at: .top, animated: false) { c.append($0) }
+        }
+        host.control.scrollTo(100, at: .top, animated: true) { b.append($0) }
+        #expect(a == [.interrupted])
+        #expect(c == [.arrived])
+        #expect(b == [.interrupted])
+        #expect(!host.controller.isSeeking)
+        host.settle()
+        let frame = try #require(host.control.frame(of: 40))
+        #expect(abs(frame.minY - host.topEdge) <= 0.5, "row 40's top is at \(frame.minY)")
+    }
+
+    /// A list released mid-scroll still runs the completion, once.
+    @Test func aListReleasedMidScrollEndsItsScroll() {
+        var results: [PagedListScrollResult] = []
+        do {
+            let host = Host()
+            host.control.scrollTo(150, at: .top, animated: true) { results.append($0) }
+            #expect(results.isEmpty)
+        }
+        // The controller may outlive the host for a run-loop turn (the display link's last frame).
+        let deadline = Date().addingTimeInterval(1)
+        while results.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        #expect(results == [.notHeld], "the completion ran once, the row no longer held")
     }
 
     /// A control the screen replaced no longer moves or reads the list; the new one does.

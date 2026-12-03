@@ -13,7 +13,8 @@ public enum PagedListScrollPosition: Sendable, Hashable {
     case visible
 }
 
-/// How a scroll asked of ``PagedListControl`` ended. Its completion runs once.
+/// How a scroll asked of ``PagedListControl`` ended. Its completion runs once (a list released
+/// mid-scroll ends it ``notHeld``).
 public enum PagedListScrollResult: Sendable, Hashable {
     /// The row is where it was asked to be.
     case arrived
@@ -55,12 +56,13 @@ public final class PagedListControl<ID: Hashable & Sendable> {
         scroll(id, position, animated, completion)
     }
 
-    /// Where the visible area ends (above the tab bar, the keyboard, an accessory), from the list's
-    /// top edge, in the same space as ``frame(of:)``. Infinity before the list is attached.
+    /// Where the visible area ends (above the tab bar, the keyboard, an accessory), from the top of
+    /// the list's bounds, in the same space as ``frame(of:)``. Infinity before the list is attached.
     public var visibleBottom: CGFloat { bottom?() ?? .infinity }
 
-    /// Row `id`'s frame as laid out now, from the list's top edge (a row scrolled above it has a
-    /// negative minimum); nil when the list doesn't hold the row.
+    /// Row `id`'s frame as laid out now, from the top of the list's bounds. That top sits under the
+    /// bars: the visible area starts at the list's top content inset, so a row hidden under the bars
+    /// can have a positive `minY`. Nil when the list doesn't hold the row.
     public func frame(of id: ID) -> CGRect? { frame?(id) }
 }
 #endif
