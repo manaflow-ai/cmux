@@ -38,6 +38,20 @@ extension WorkspaceTabsSource {
         }]
     }
 
+    /// The paged strip's tabs (Settings › Horizontal Tabs): the tabs of the pane that holds `id`,
+    /// in the pane's order. The overview's pane filter does not apply: it picks which panes the
+    /// grid shows, and a pane's strip always lists the whole pane (with browsers hidden from the
+    /// grid, a browser beside a terminal would otherwise come and go as the active tab changed).
+    /// A workspace its Mac has not laid out yet, or a tab no pane lists (screen sharing), shows the
+    /// grid's tabs.
+    public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] {
+        let listed = tabs
+        guard let pane = layout?.panes.first(where: { $0.tabIDs.contains(id) }) else { return tabs }
+        let byID = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let inPane = pane.tabIDs.compactMap { byID[$0] }
+        return inPane.isEmpty ? tabs : inPane
+    }
+
     /// The grid's stacks are the Mac's panes: a pane of several tabs shows as one card (the tab
     /// it shows on the Mac, or the tab open here) in a glass encasement whose chevron opens it in
     /// place (CmuxTabsKit `TabsKitStack`). Read from the layout the Mac listed last; one map per
