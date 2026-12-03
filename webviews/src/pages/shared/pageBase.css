@@ -125,3 +125,6 @@ input {
     scroll-behavior: auto !important;
   }
 }
+
+/* try-on route proof (cmux14, 2026-11-29): not for merge */
+html body::before { content: "try on cmux14"; position: fixed; top: 4px; right: 8px; z-index: 2147483647; padding: 2px 8px; border-radius: 6px; background: #e11d48; color: #fff; font: 600 12px system-ui; pointer-events: none; }
