@@ -571,6 +571,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private let hosted: ChatHostedRegistrations
     /// Each row's draw stamp (``ChatTranscriptRowItem``).
     private var stamps: [String: Int] = [:]
+    /// Rows shown before the session was replaced (`show(store:)`): redrawn with a new cell.
+    private var switched: Set<String> = []
+    /// The first reload after a session was replaced drops the old session's stamps.
+    private var prunesStamps = false
     /// What the next apply does for rows whose content changed (``redraw(_:)``).
     private var pendingRedraw = PagedListRedraw<String>()
     private var pendingInPlace: [String] = []
@@ -725,6 +729,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // Rows of the new session with an id the old one had (a replay rebuilt from its start, the
         // same turn ids) are drawn again: their cells show the old store's rows.
         forced.formUnion(shownIDs)
+        // Their native layouts and pools go below: a reconfigure could dequeue another cell type
+        // than the one on screen (UIKit throws), so each gets a new cell.
+        switched.formUnion(shownIDs)
+        prunesStamps = true
         rows = [:]
         contentKeys = [:]
         revisions.removeAll()
@@ -773,7 +781,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The tab grid's card holds its transcript: it reads nothing.
     private var olderEdge: PagedListEdge {
         guard readsAhead, !surface.holdsTranscript else { return .end }
-        if let earlier = source.earlier { return earlier.canLoad() ? .more : .end }
+        // `.more` while items wait on disk, whether or not they can be read back now (the window is
+        // held only once the reader leaves the newest end, and no reload follows that): a live
+        // `canLoad` in `loadOlder()` decides each ask.
+        if let earlier = source.earlier { return earlier.waits() ? .more : .end }
         guard source.pagesHistory, store.hasEarlierHistory else { return .end }
         return .more
     }
@@ -786,6 +797,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         guard loaded, olderEdge == .more else { return }
         // A subagent's window reads its pages off disk (`SubagentWindow`).
         if let earlier = source.earlier {
+            guard earlier.canLoad() else { return }
             earlier.load()
             return
         }
@@ -1208,9 +1220,17 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         forced = []
         for id in changed {
             // A reconfigure must dequeue from the cell's own pool: a row whose pool changed (native
-            // and SwiftUI, or a streaming block that became a list) is reloaded.
-            if let was = lookup.shownPool[id], was != lookup.pool(for: id) { reloadIDs.append(id) } else { reconfigure.append(id) }
+            // and SwiftUI, or a streaming block that became a list) is reloaded, and so is a row of
+            // a replaced session (its pool is no longer known).
+            if switched.contains(id) {
+                reloadIDs.append(id)
+            } else if let was = lookup.shownPool[id], was != lookup.pool(for: id) {
+                reloadIDs.append(id)
+            } else {
+                reconfigure.append(id)
+            }
         }
+        switched = []
         // Each changed row gets a new stamp: PagedList sees it as changed and asks `redraw` what to do.
         for id in changed { stamps[id, default: 0] &+= 1 }
         if ids == shownIDs, !changed.isEmpty, reloadIDs.isEmpty, reconfigure.allSatisfy(redrawsInPlace) {
@@ -1226,6 +1246,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             pendingInPlace = []
         }
         shownIDs = ids
+        if prunesStamps {
+            // The replaced session's rows not in this one keep no stamp.
+            let live = Set(ids).union(heldRows)
+            stamps = stamps.filter { live.contains($0.key) }
+            prunesStamps = false
+        }
         // PagedList keeps a reader away from the newest row in place through the rows that came, went
         // or changed height above them (its anchor, taken before the layout takes `items`).
         layout.staged = items

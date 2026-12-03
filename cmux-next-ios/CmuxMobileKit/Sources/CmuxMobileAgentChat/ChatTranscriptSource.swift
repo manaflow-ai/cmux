@@ -24,6 +24,8 @@ struct ChatTranscriptSource {
     var earlier: Earlier?
 
     struct Earlier {
+        /// Older items wait on disk, read back or not (the older edge PagedList is given).
+        var waits: () -> Bool
         /// Older items wait on disk and none is on its way back.
         var canLoad: () -> Bool
         /// Reads the newest page on disk back in front of the rows.
@@ -58,7 +60,8 @@ struct ChatTranscriptSource {
                              turnRows: { [unowned store] turn in
                                  store.subagent(id).map { memo.rows(for: $0).rows } ?? turn.rows
                              },
-                             earlier: Earlier(canLoad: { [unowned store] in store.subagentCanLoadEarlier(id) },
+                             earlier: Earlier(waits: { [unowned store] in store.subagentHasEarlier(id) },
+                                              canLoad: { [unowned store] in store.subagentCanLoadEarlier(id) },
                                               load: { [unowned store] in store.loadEarlierSubagentItems(id) }))
     }
 

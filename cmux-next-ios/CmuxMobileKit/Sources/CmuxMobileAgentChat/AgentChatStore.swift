@@ -1388,6 +1388,11 @@ public final class AgentChatStore {
     /// away from its end holds the window. A reader on the end reads nothing older: a page brought
     /// back under them would go to disk again at once (a transcript shorter than the read-ahead
     /// would bring a page back and trim it on every pass).
+    /// Older items of subagent `id` wait on disk (one on its way back or not, its window held or not).
+    func subagentHasEarlier(_ id: String) -> Bool {
+        (subagentSpills[id]?.items ?? 0) > 0
+    }
+
     func subagentCanLoadEarlier(_ id: String) -> Bool {
         guard let window = subagentSpills[id], window.items > 0, !window.loading else { return false }
         return subagentWindowHeld(id)
