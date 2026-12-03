@@ -22,11 +22,14 @@ nonisolated public enum RingReturn: Equatable, Sendable {
     ///   - kept: kept versions, newest first.
     public static func decide(installedBuild: String, offered: [AppcastItem], promoted: Set<String>,
                               pulled: Set<String> = [], kept: [KeptVersion]) -> RingReturn {
-        let onRing = Set(offered.map(\.version)).union(promoted).subtracting(pulled)
-        if onRing.contains(installedBuild) { return .none }
-        if offered.contains(where: { AppcastSelector.isOlder(installedBuild, than: $0.version) }) { return .none }
-        guard let target = kept.first(where: { onRing.contains($0.build) && AppcastSelector.isOlder($0.build, than: installedBuild) })
-        else { return .waits }
-        return .goBack(target)
+        let reply = UpdaterRust.call("channels.ring_return", [
+            "installedBuild": installedBuild, "offered": offered.map(\.version), "promoted": Array(promoted),
+            "pulled": Array(pulled), "kept": kept.map(\.build),
+        ]) as? [String: Any]
+        switch reply?["way"] as? String {
+        case "goBack": return (reply?["index"] as? Int).flatMap { kept.indices.contains($0) ? .goBack(kept[$0]) : nil } ?? .waits
+        case "waits": return .waits
+        default: return .none
+        }
     }
 }
