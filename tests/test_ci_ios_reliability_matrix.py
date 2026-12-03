@@ -330,6 +330,25 @@ class MatrixReportTest(unittest.TestCase):
         self.assertEqual({row["id"]: row["status"] for row in rows}, {"udp": "pass", "memory": "fail"})
         self.assertEqual(code, 1)
 
+    def test_a_matrix_line_cut_before_the_swift_test_name_keeps_the_verdict(self) -> None:
+        # 2026-12-03 nightly: the cut came right after `Test `, so the name had no first part.
+        cells = [
+            cell("revoked", "ios", "cellPairingRevokedToken", True),
+            cell("at_dial", "ios", "cellPairingRevokedTokenRefusedAtDial", True),
+        ]
+        log = (
+            "◇ Test run started.\n"
+            "◇ Test cellPairingRevokedTokenRefusedAtDial() started.\n"
+            "◇ Test cellPairingRevokedToken() started.\n"
+            "✔ Test cellPairingRevokedTokenRefusedAtDial() passed after 0.067 seconds.\n"
+            '✔ Test MATRIX {"cell":"pairing_expired_token","dials":2,"variant":"small"}\n'
+            "cellPairingRevokedToken() passed after 0.067 seconds.\n"
+            "✔ Test run with 2 tests in 1 suite passed after 0.100 seconds.\n"
+        )
+        code, rows = self.run_main(None, log, cells)
+        self.assertEqual({row["id"]: row["status"] for row in rows}, {"revoked": "pass", "at_dial": "pass"})
+        self.assertEqual(code, 0)
+
     def test_a_name_fragment_cannot_borrow_another_tests_verdict(self) -> None:
         for continuation in (
             "✔ Test unrelated() passed after 0.009 seconds.",
