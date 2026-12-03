@@ -241,12 +241,9 @@ import UIKit
         #expect(list.visibleRowIDs.contains("a-t62"), "Jump to latest shows the newest turn: \(list.visibleRowIDs.suffix(3))")
     }
 
-    /// Review r2 of #73143, finding 6: an older page lands above a reader scrolled up while a turn
-    /// streams below them. The layout's own correction and PagedList's anchor both run then.
-    /// A row above the reader gets its native layout after it shows at its estimate (an older
-    /// page's rows land in pieces, the slower the host the later): nothing PagedList holds changes,
-    /// so the layout takes the row's real height outside PagedList's update and must keep the row
-    /// being read itself. It moved by the row's height difference on slow hosts (165 pt, review r5).
+    /// An older page's rows land at their estimates and take their native layouts later (in
+    /// pieces, the slower the host the later): the rows above the reader grow then, and the row
+    /// being read stays where it is.
     @Test func aRowAboveTheReaderLaidOutLateMovesNothingTheyRead() async throws {
         let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
         defer { transcript.window.isHidden = true }
@@ -275,7 +272,7 @@ import UIKit
         try #require(abs(grew) > 1, "the rows laid out kept their estimated heights: the test changes nothing")
         let top = try #require(list.layout.top(of: before.id), "the row being read left the list")
         let moved = abs((top - transcript.scroll.contentOffset.y) - before.y)
-        #expect(moved <= 0.5, "rows above the reader taking their real height (\(grew) pt, PagedList applies \(list.applies - applies), keeps \(list.layout.readerKeeps)) moved the row being read \(moved) pt")
+        #expect(moved <= 0.5, "rows above the reader taking their real height (\(grew) pt, PagedList applies \(list.applies - applies)) moved the row being read \(moved) pt")
     }
 
     /// A slow host's order, on demand: each older page lands with its native layouts still out,
@@ -295,7 +292,7 @@ import UIKit
         var log: [String] = []
         func moved(_ step: String) -> CGFloat {
             let y = list.layout.top(of: before.id).map { $0 - transcript.scroll.contentOffset.y } ?? .infinity
-            log.append("\(step): readerY=\(String(format: "%.2f", y)) applies=\(list.applies) keeps=\(list.layout.readerKeeps) "
+            log.append("\(step): readerY=\(String(format: "%.2f", y)) applies=\(list.applies) "
                 + "held=\(layouts.heldCount) pending=\(layouts.pending) exact=\(list.layout.items.filter(\.exact).count)/\(list.layout.items.count)")
             return abs(y - before.y)
         }
@@ -329,6 +326,8 @@ import UIKit
         #expect(worst <= 0.5, "older pages laid out late moved the row being read \(worst) pt\n\(log.joined(separator: "\n"))")
     }
 
+    /// Review r2 of #73143, finding 6: an older page lands above a reader scrolled up while a turn
+    /// streams below them. The layout's own correction and PagedList's anchor both run then.
     @Test func anOlderPageWhileATurnStreamsBelowMovesNothingTheReaderReads() async throws {
         let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
         defer { transcript.window.isHidden = true }
@@ -347,7 +346,7 @@ import UIKit
                 + "readerY=\(y.map { String(format: "%.2f", $0) } ?? "-") applies=\(list.applies) shown=\(list.shownIDs.count) "
                 + "layout=\(list.layout.items.count) cv=\(list.collectionView.numberOfItems(inSection: 0)) exact=\(list.layout.items.filter(\.exact).count) "
                 + "turns=\(transcript.store.turns.first?.id ?? "-")..\(transcript.store.turns.last?.id ?? "-") loadingEarlier=\(transcript.store.isLoadingEarlier) "
-                + "following=\(transcript.surface.following) keeps=\(list.layout.readerKeeps) tracking=\(transcript.scroll.isTracking) decel=\(transcript.scroll.isDecelerating)")
+                + "following=\(transcript.surface.following) tracking=\(transcript.scroll.isTracking) decel=\(transcript.scroll.isDecelerating)")
         }
         transcript.store.apply(.batch(SmoothChatTests.turn(90, finished: false)))
         await transcript.settle()
