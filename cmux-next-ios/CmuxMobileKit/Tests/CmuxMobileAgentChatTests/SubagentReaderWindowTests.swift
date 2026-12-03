@@ -1,0 +1,145 @@
+#if os(iOS)
+@testable import CmuxMobileAgentChat
+import CmuxMobileModel
+import Foundation
+import Testing
+import UIKit
+
+/// MEM-CAP for the subagent transcript (infinite lists I10, L7): a reader who scrolls up through a
+/// 10,000-item subagent holds a window of rows around the one they read. Rows far below go to a
+/// newer disk and come back as they scroll down; Jump to the end shows the newest rows at once and
+/// moves the rest under the older disk in order; a live item and a replay of items on disk change
+/// nothing.
+@MainActor
+@Suite(.serialized) struct SubagentReaderWindowTests {
+    /// A finished (or running) subagent of `count` items whose older and newer rows spill to their
+    /// own folder.
+    static func windowed(_ count: Int, running: Bool = false) -> (AgentChatStore, URL) {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "subagent-reader-\(UUID().uuidString)")
+        let store = AgentChatStore(source: SmoothChatTests.Silent())
+        store.nextFrame = nil
+        store.makeSubagentSpill = { _ in RowSpill(directory: folder.appending(path: "older"), pageSize: SubagentWindow.pageRows, maxRows: 100_000) }
+        store.makeSubagentNewerSpill = { _ in RowSpill(directory: folder.appending(path: "newer"), pageSize: SubagentWindow.pageRows, maxRows: 100_000) }
+        store.apply(.subagent(AgentSubagentChange(id: "s", name: "Probe", task: "Check the transport", state: .running,
+                                                  at: ChatTranscriptSourceTests.at)))
+        for n in 0..<count { store.apply(.subagentUpdate(subagentID: "s", SubagentWindowTests.item(n))) }
+        if !running { store.apply(.subagent(AgentSubagentChange(id: "s", state: .completed, at: ChatTranscriptSourceTests.at))) }
+        return (store, folder)
+    }
+
+    static func rows(_ items: [TurnItem]) -> [String] {
+        TurnRowBuilder.rows(items, hidden: [], permissionTools: TurnRowBuilder.permissionTools(items)).rows.map(\.id)
+    }
+
+    /// Rows held in memory (shown and the newest kept behind a window).
+    static func held(_ store: AgentChatStore) -> Int { rows(store.subagent("s")?.items ?? []).count }
+
+    static func shownRows(_ store: AgentChatStore) -> [String] { rows(store.subagentShown("s")?.items ?? []) }
+
+    /// Every item, newest last: memory, older disk and newer disk add up to `count`.
+    static func total(_ store: AgentChatStore) -> Int {
+        (store.subagent("s")?.items.count ?? 0) + store.subagentItemsOnDisk("s") + store.subagentNewerItemsOnDisk("s")
+    }
+
+    /// The reader scrolls up from the end to the start, reading the row `ahead` rows below the top of
+    /// what shows each time a page lands. Returns the most rows held.
+    static func scrollToStart(_ store: AgentChatStore, ahead: Int = 10) async -> Int {
+        var most = held(store)
+        while store.subagentItemsOnDisk("s") > 0 {
+            await store.loadEarlierSubagentItemsNow("s")
+            let shown = shownRows(store)
+            store.keepSubagentWindow("s", reading: shown[min(ahead, shown.count - 1)])
+            most = max(most, held(store))
+        }
+        return most
+    }
+
+    @Test func scrollingUpTenThousandItemsHoldsTheCapAndReadsEveryRowInOrder() async throws {
+        let (store, folder) = Self.windowed(10_000)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let expected = SubagentWindowTests.shape(ListWorkCountersTests.longStore(10_000, running: false).subagent("s")?.items ?? [])
+        try #require(expected.count == 10_000)
+        #expect(store.subagentItemsOnDisk("s") > 9000, "the start went to disk")
+
+        let up = await Self.scrollToStart(store)
+        #expect(up <= AgentChatStore.subagentRowsCap, "scrolling up held \(up) rows (cap \(AgentChatStore.subagentRowsCap))")
+        #expect(Self.total(store) == 10_000)
+        let start = try #require(store.subagentShown("s")).items
+        #expect(SubagentWindowTests.shape(start) == Array(expected.prefix(start.count)), "the start shows whole and in order")
+
+        // Back down: every item comes back once, in order, and the window stays within the cap.
+        var read = start
+        var most = Self.held(store)
+        var steps = 0
+        while !store.subagentShowsNewest("s"), steps < 2000 {
+            steps += 1
+            await store.loadNewerSubagentItemsNow("s")
+            let shown = try #require(store.subagentShown("s")).items
+            let known = Set(read.map(\.id))
+            read += shown.filter { !known.contains($0.id) }
+            let rows = Self.shownRows(store)
+            store.keepSubagentWindow("s", reading: rows[max(0, rows.count - 10)])
+            most = max(most, Self.held(store))
+        }
+        let rest = try #require(store.subagent("s")).items
+        let known = Set(read.map(\.id))
+        read += rest.filter { !known.contains($0.id) }
+        #expect(store.subagentShowsNewest("s"), "the newest rows show again")
+        #expect(most <= AgentChatStore.subagentRowsCap, "scrolling down held \(most) rows")
+        #expect(SubagentWindowTests.shape(read) == expected, "scrolling down read \(read.count) items, not every item once in order")
+    }
+
+    @Test func jumpToTheEndShowsTheNewestRowsAndTheOlderDiskKeepsTheOrder() async throws {
+        let (store, folder) = Self.windowed(3000)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let expected = SubagentWindowTests.shape(ListWorkCountersTests.longStore(3000, running: false).subagent("s")?.items ?? [])
+        // Halfway up, the reader's window hides the end.
+        while store.subagentItemsOnDisk("s") > 1500 {
+            await store.loadEarlierSubagentItemsNow("s")
+            let shown = Self.shownRows(store)
+            store.keepSubagentWindow("s", reading: shown[min(10, shown.count - 1)])
+        }
+        try #require(!store.subagentShowsNewest("s"))
+        try #require(store.subagentNewerItemsOnDisk("s") > 0)
+        await store.showNewestSubagentItemsNow("s")
+        #expect(store.subagentShowsNewest("s"))
+        #expect(store.subagentNewerItemsOnDisk("s") == 0, "the newer disk moved under the older one")
+        let newest = SubagentWindowTests.shape(try #require(store.subagent("s")).items)
+        #expect(newest == Array(expected.suffix(newest.count)), "the newest items show")
+        #expect(newest.count <= SubagentWindow.limit)
+        #expect(Self.total(store) == 3000)
+        // Scrolling up from the end reads the items before the newest in order.
+        for _ in 0..<5 { await store.loadEarlierSubagentItemsNow("s") }
+        let back = SubagentWindowTests.shape(try #require(store.subagent("s")).items)
+        #expect(back == Array(expected.suffix(back.count)), "older pages after the jump come back in order")
+    }
+
+    @Test func aLiveItemBelowTheReaderStaysInMemoryAndTakesItsUpdate() async throws {
+        let (store, folder) = Self.windowed(1500, running: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let live = ACPToolCall(id: "live", title: "Run tests", kind: .execute, status: .inProgress)
+        store.apply(.subagentUpdate(subagentID: "s", .toolCall(live)))
+        for n in 1500..<1700 { store.apply(.subagentUpdate(subagentID: "s", SubagentWindowTests.item(n))) }
+        _ = await Self.scrollToStart(store)
+        let items = try #require(store.subagent("s")).items
+        #expect(items.contains { $0.id == "live" }, "the running call went to disk")
+        store.apply(.subagentUpdate(subagentID: "s", .toolCallUpdate(ACPToolCallUpdate(toolCallId: "live", status: .completed))))
+        let after = try #require(store.subagent("s")).items
+        #expect(after.filter { $0.id == "live" }.count == 1, "the update found the call in memory")
+        #expect(Self.total(store) == 1701)
+    }
+
+    @Test func aReplayOfItemsOnTheNewerDiskAddsNothing() async throws {
+        let (store, folder) = Self.windowed(2000)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        _ = await Self.scrollToStart(store)
+        try #require(store.subagentNewerItemsOnDisk("s") > 0)
+        let before = Self.total(store)
+        let memory = try #require(store.subagent("s")).items.count
+        // Items 600..<1200 are on the newer disk now; the chat's log replays them.
+        for n in 600..<1200 where n % 5 >= 2 { store.apply(.subagentUpdate(subagentID: "s", SubagentWindowTests.item(n))) }
+        #expect(Self.total(store) == before, "a replayed item was added again")
+        #expect(try #require(store.subagent("s")).items.count == memory)
+    }
+}
+#endif

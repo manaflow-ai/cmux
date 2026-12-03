@@ -52,6 +52,9 @@ enum SubagentWindow {
     }
 
     /// An item whose later updates must find it in memory.
+    static func isLiveItem(_ item: TurnItem) -> Bool { isLive(item) }
+
+    /// An item whose later updates must find it in memory.
     private static func isLive(_ item: TurnItem) -> Bool {
         switch item {
         case .tool(let call): call.isRunning
@@ -59,6 +62,29 @@ enum SubagentWindow {
         case .question(let question): question.isPending
         default: false
         }
+    }
+}
+
+/// One subagent's newer rows on disk while its reader is far above them, the row nearest the
+/// reader's window on top (`AgentChatStore.keepSubagentWindow`).
+@MainActor
+final class SubagentNewer {
+    let rows: RowSpill<[TurnItem]>
+    /// Items on disk.
+    var items = 0
+    /// Their ids: a record that replays one is not added again at the end.
+    var ids: Set<String> = []
+    /// The last item shown; the items after it are the newest, held and not shown. Nil once a
+    /// jump moved the window (its rows then move under the older spill).
+    var gapAfter: String?
+    /// A page is on its way back.
+    var loading = false
+    /// Jump to the end is moving these rows under the older spill.
+    var draining = false
+    var task: Task<Void, Never>?
+
+    init(rows: RowSpill<[TurnItem]>) {
+        self.rows = rows
     }
 }
 
@@ -72,6 +98,8 @@ final class SubagentSpill {
     var ids: Set<String> = []
     /// A page is on its way back.
     var loading = false
+    /// Its read (a jump waits for it).
+    var task: Task<Void, Never>?
 
     init(rows: RowSpill<[TurnItem]>) {
         self.rows = rows
