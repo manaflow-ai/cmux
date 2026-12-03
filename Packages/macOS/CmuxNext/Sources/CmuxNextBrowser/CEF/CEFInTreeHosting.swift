@@ -108,6 +108,11 @@ final class CEFInTreeHosting {
     /// Whether the page is in the tree now.
     var isInTree: Bool { page != nil }
 
+    /// Whether in-tree hosting owns the page window: from ``pageWindowCreated(browser:calls:)`` (before its request
+    /// runs, and through a refusal's retry) until a fallback or ``stop()``. The fork never orders an owned page window
+    /// in over the host view (``CEFHostView/cmuxHoldsPageWindow()``).
+    var holdsPageWindow: Bool { calls != nil }
+
     /// A new page window over the view; `calls` nil: the engine has no in-tree calls.
     /// - Returns: Whether in-tree hosting owns this page window (the caller then gives layer hosting no fork).
     @discardableResult
@@ -378,6 +383,8 @@ extension CEFHostView {
         inTree.fallBack = { [weak self] in
             guard let self else { return }
             self.layerHosting.pageWindowCreated(browser: self.inTree.browser ?? browser, fork: fork)
+            // The fork kept the page window out while in-tree hosting held it (`cmuxHoldsPageWindow`): it shows now.
+            self.postGeometryChange()
         }
     }
 }
