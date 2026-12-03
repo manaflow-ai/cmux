@@ -1058,19 +1058,21 @@ impl Overlay {
         last: bool,
     ) {
         inner.inos.remove(path);
-        if last {
+        // A number that answers to another name now (a stale entry of this one) lives on.
+        let elsewhere = inner.paths.get(&ino).is_some_and(|at| at != path);
+        if last && !elsewhere {
             inner.paths.remove(&ino);
             // Counter numbers never repeat; only manifest ones could, so keep just those.
             if ino <= self.manifest.head_len() as u64 {
                 inner.dead.insert(ino);
             }
-            // Only this file's own entry: the disk may already have given its number to a new
-            // file that another thread numbered since.
-            if let Some(key) = upper.filter(|key| inner.by_upper.get(key) == Some(&ino)) {
-                inner.by_upper.remove(&key);
-            }
         } else {
             self.repoint(inner, ino, path);
+        }
+        // Only this file's own entry: the disk may already have given its number to a new
+        // file that another thread numbered since.
+        if last && let Some(key) = upper.filter(|key| inner.by_upper.get(key) == Some(&ino)) {
+            inner.by_upper.remove(&key);
         }
     }
 
