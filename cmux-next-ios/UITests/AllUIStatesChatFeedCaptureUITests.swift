@@ -138,32 +138,32 @@ final class AllUIStatesChatFeedCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "chip-errors", args: Self.feed) { app in C.tap(app.buttons["Errors"].firstMatch, "Errors chip") },
             Scene(group: g, id: "filter-menu", args: Self.feed) { app in C.tap(app.buttons["Filter"].firstMatch, "Filter menu") },
             Scene(group: g, id: "show-more-expanded", args: Self.feed) { app in
-                let row = app.tables["feed.list"].cells["feed.row.f-long"]
+                let row = app.collectionViews["feed.list"].cells["feed.row.f-long"]
                 for _ in 0..<6 where !row.isHittable { _ = C.scrollDown(app) }
                 return C.tap(row.buttons.matching(NSPredicate(format: "identifier == 'feed.row.showMore' OR label == 'Show more'")).firstMatch, "Show more")
             },
             Scene(group: g, id: "swipe-permission", args: Self.feed) { app in
-                C.swipeLeft(app.tables["feed.list"].cells["feed.row.f-permission"], "permission row")
+                C.swipeLeft(app.collectionViews["feed.list"].cells["feed.row.f-permission"], "permission row")
             },
             Scene(group: g, id: "swipe-read-done", args: Self.feed) { app in
-                C.swipeLeft(app.tables["feed.list"].cells["feed.row.f-pricing"], "pricing row")
+                C.swipeLeft(app.collectionViews["feed.list"].cells["feed.row.f-pricing"], "pricing row")
             },
             Scene(group: g, id: "marked-done-undo", args: Self.feed) { app in
-                C.steps([{ C.swipeLeft(app.tables["feed.list"].cells["feed.row.f-pricing"], "pricing row") }, { C.tap(app.tables["feed.list"].buttons["Done"], "Done action") }])
+                C.steps([{ C.swipeLeft(app.collectionViews["feed.list"].cells["feed.row.f-pricing"], "pricing row") }, { C.tap(app.collectionViews["feed.list"].buttons["Done"], "Done action") }])
             },
             Scene(group: g, id: "permission-sending", args: Self.feed + ["-cmuxMobile.dev.slowApproval", "YES"]) { app in
-                C.steps([{ C.swipeLeft(app.tables["feed.list"].cells["feed.row.f-permission"], "permission row") }, { C.tap(app.tables["feed.list"].buttons["Allow"], "Allow action") }])
+                C.steps([{ C.swipeLeft(app.collectionViews["feed.list"].cells["feed.row.f-permission"], "permission row") }, { C.tap(app.collectionViews["feed.list"].buttons["Allow"], "Allow action") }])
             },
             // The row's menu opens from its ••• button only.
             Scene(group: g, id: "row-ellipsis-menu", args: Self.feed) { app in
-                C.tap(app.tables["feed.list"].cells["feed.row.f-pricing"].buttons["Event actions"], "pricing row •••")
+                C.tap(app.collectionViews["feed.list"].cells["feed.row.f-pricing"].buttons["Event actions"], "pricing row •••")
             },
             // A hold on a row's text selects the held word in place (no lifted row, no menu).
             Scene(group: g, id: "row-hold-selects-text", args: Self.feed) { app in
-                C.longPress(app.tables["feed.list"].cells["feed.row.f-pricing"], "pricing row")
+                C.longPress(app.collectionViews["feed.list"].cells["feed.row.f-pricing"], "pricing row")
             },
             Scene(group: g, id: "open-finished-chat", args: Self.feed) { app in
-                let row = app.tables["feed.list"].cells["feed.row.f-finished"]
+                let row = app.collectionViews["feed.list"].cells["feed.row.f-finished"]
                 for _ in 0..<6 where !row.isHittable { _ = C.scrollDown(app) }
                 return C.tap(row, "finished row")
             },
