@@ -194,8 +194,11 @@ the shift measure counts it as explained, and the place it ends at is kept.
 
 An offset set at rest by no one in the list (a screen's `scrollToItem`, VoiceOver's three-finger page, a
 rig's display link, a UI test's scroll) is the reader's move, as a finger's is: whether the list follows
-its newest row is taken again from where it now is, and the place kept is retaken, so rows that arrive
-next leave the reader where they moved to and no layout pass puts the old place back (I8-3). Tests:
+its newest row is taken again from where it now is, and the next layout pass takes the place again
+instead of putting the old one back, so rows that arrive next leave the reader where they moved to (I8-3).
+Not counted: a move while the newest-rows slide, a screen scroll or the list's own reads run, and UIKit's
+moves for a geometry change (the list's size or insets differ from its last pass), which keep the reader
+as before. Tests:
 `PagedListOutsideMoveTests`.
 
 ## Holding updates

@@ -1386,9 +1386,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let reading = collectionView.isTracking || collectionView.isDecelerating || scrollingToTop || seek != nil
         guard loaded, !reading, !followsNewest, !spring.isRunning, collectionView.window != nil else {
             kept = nil
+            placeStale = false
             return
         }
-        if let kept { restore(kept) }
+        if let kept, !placeStale { restore(kept) }
+        placeStale = false
         takePlace()
     }
 
@@ -1569,7 +1571,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             return
         }
         laying = true
-        defer { laying = false }
+        defer {
+            laying = false
+            geometryAtPass = (collectionView.bounds.size, collectionView.adjustedContentInset)
+        }
         // Inside an update that keeps the reader with its own anchor, the update places them once its
         // layout is done; this pass only sizes (the bottom gap below). The bottom edge's move waits for
         // the next pass, which answers it.
@@ -1608,7 +1613,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if direction == .up, followsNewest {
             if !collectionView.isDecelerating, !spring.isRunning, !arriving { stayOnNewest(edgeMove: edgeMove) }
             kept = nil
-        } else if let edgeMove, pinning == .ridesBottomEdge, !followsNewest, let kept, !keeping {
+        } else if let edgeMove, pinning == .ridesBottomEdge, !followsNewest, !placeStale, let kept, !keeping {
             // The bottom edge moved (the keyboard, a composer that grew): what the reader sees goes
             // with it, as in Messages.
             keeping = true
@@ -1892,18 +1897,22 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 ledger.explain(delta)
                 note(kind, delta)
             }
+        } else if isReadersMoveAtRest(delta) {
+            // At rest, by no one in the list, with its geometry as its last pass left it: a screen's
+            // or VoiceOver's scroll, a rig's display link (I8-3). It is the reader's move: whether the
+            // list follows its newest row is taken again now, and the place it keeps at its next pass.
+            ledger.explain(delta)
+            explainedMoves += 1
+            readerMovedAtRest = true
+            note("r", delta)
         } else {
-            // At rest, by no one in the list: a screen's or VoiceOver's scroll, a rig's display link
-            // (I8-3). It is the reader's move: whether the list follows its newest row, and the place
-            // it keeps, are taken again from where it is now, as at the end of a scroll.
             note("n", delta)
-            outsideMove = abs(delta) > 0.01
         }
+        let moved = readerMovedAtRest
+        readerMovedAtRest = false
         pullToRefresh?.scrolled()
         // Only the person's moves decide whether the list follows its newest row: the list's own
         // slide or a correction under a resting finger is not them leaving it.
-        let moved = outsideMove
-        outsideMove = false
         if personMoves || moved {
             let wasFollowing = followsNewest
             // At the end of the rows shown is the newest row only when the list holds it: a windowed
@@ -1915,11 +1924,23 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         updateAway()
         readAheadIfNear()
-        // The place kept is where the reader moved the list (a layout pass would put back the old one).
-        if moved { takePlace() }
+        // The place kept is where the reader moved the list: the next pass takes it, not puts back the old one.
+        if moved { placeStale = true }
     }
-    /// The scroll step being handled moved the offset at rest by no one in the list (``scrollViewDidScroll(_:)``).
-    private var outsideMove = false
+
+    /// A move of the offset at rest that the list didn't make and UIKit didn't make for a geometry
+    /// change (the list's size or insets differ from its last pass: that pass keeps the reader).
+    private func isReadersMoveAtRest(_ delta: CGFloat) -> Bool {
+        abs(delta) > 0.01 && loaded && collectionView.window != nil && !spring.isRunning && seek == nil
+            && querying == 0 && !scrollingToTop
+            && collectionView.bounds.size == geometryAtPass.size && collectionView.adjustedContentInset == geometryAtPass.insets
+    }
+    /// The step being handled is the reader's move at rest (read and cleared within the same call).
+    private var readerMovedAtRest = false
+    /// The place kept is from before the reader's move at rest: the next pass takes it again.
+    private var placeStale = false
+    /// The list's size and insets as its last layout pass left them.
+    private var geometryAtPass: (size: CGSize, insets: UIEdgeInsets) = (.zero, .zero)
 
     /// The row being read, by a hit test at the reader's top edge (cheap enough for every scroll step):
     /// the row there, or the row after it when the top edge cuts it and that row's top shows, as

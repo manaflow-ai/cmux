@@ -88,6 +88,36 @@ import UIKit
         #expect(abs(later - reader) <= 0.5, "a layout pass moved the row being read \(later - reader) pt")
     }
 
+    /// UIKit's own offset moves for a geometry change (an inset above the list, a size change) are not
+    /// the reader's: the list keeps the row being read where it was, as before.
+    @Test func aGeometryChangeAtRestStillKeepsTheReader() throws {
+        let host = Host()
+        host.list.contentOffset.y = host.topEdge + 600
+        host.settle()
+        let reader = try #require(host.top(10))
+        // An inset above the list (a banner) and a smaller list (the keyboard).
+        host.list.contentInset.top += 44
+        host.settle()
+        var after = try #require(host.top(10))
+        #expect(abs(after - reader) <= 0.5, "an inset above the list moved the row being read \(after - reader) pt")
+        host.list.frame.size.height -= 120
+        host.settle()
+        after = try #require(host.top(10))
+        #expect(abs(after - reader) <= 0.5, "a smaller list moved the row being read \(after - reader) pt")
+        #expect(!host.controller.followsNewest)
+    }
+
+    /// The newest-rows slide running: an offset step during it is the slide's, not the reader leaving.
+    @Test func aMoveDuringTheNewestSlideIsNotTheReaders() {
+        let host = Host()
+        host.controller.animatesNewest = true
+        host.controller.update(items: (-3 ..< 200).map { Row(id: $0) }, edge: .end)
+        // Mid-slide (the spring runs over the next frames): the list still follows its newest row.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        #expect(host.controller.followsNewest, "a step of the list's own slide counted as the reader leaving")
+        host.settle()
+    }
+
     @Test func aMoveAtRestBackToTheNewestRowFollowsItAgain() {
         let host = Host()
         host.list.contentOffset.y = host.topEdge + 600
