@@ -357,7 +357,7 @@ public final class WorkspaceSync {
         // Publish the new owner before closing the old one; close can suspend
         // while another bind arrives. Stale cleanup must never replace that owner.
         if let oldClient, oldClient !== client { await oldClient.close() }
-        var replies = await withTaskCancellationHandler {
+        let head = await withTaskCancellationHandler {
             await prepared.replies.value
         } onCancel: {
             prepared.replies.cancel()
@@ -374,11 +374,9 @@ public final class WorkspaceSync {
         // settled one. On a slow one the list binds and draws now (in the order the phone held,
         // or the Mac's), and the refresh after it takes the arrangement when it lands
         // (`setupArrangement`), never asking for it again.
-        if let arrangement = await Self.value(of: prepared.arrangement, within: Self.arrangementGrace) {
-            replies += arrangement
-        } else {
-            setupArrangement = prepared.arrangement
-        }
+        let promptArrangement = await Self.value(of: prepared.arrangement, within: Self.arrangementGrace)
+        if promptArrangement == nil { setupArrangement = prepared.arrangement }
+        let replies = head + (promptArrangement ?? [])
         guard self.client === client, !Task.isCancelled else {
             prepared.arrangement.cancel()
             await closeFailedClient(client)
