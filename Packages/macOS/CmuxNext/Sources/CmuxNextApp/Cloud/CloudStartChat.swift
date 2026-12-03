@@ -53,12 +53,8 @@ struct CloudStartChat {
     /// `report` tells the page's card each step as it begins (``AgentPaneCloudStart/progress(_:folder:machine:size:to:)``).
     func reply(_ start: AgentPaneCloudStart, tab: TabModel, report: @MainActor (AgentPaneCloudStart.Step) -> Void = { _ in }) async -> [String: Any] { await CloudStartCore().paneRecovering { failed in await replyOnce(start, tab: tab, report: report, failed: &failed) } } // a failure the one recovery table reruns first does what Retry does
     func replyOnce(_ start: AgentPaneCloudStart, tab: TabModel, report: @MainActor (AgentPaneCloudStart.Step) -> Void, failed: inout CloudStartCore.PaneFailure?, connectionRerun: Bool = false) async -> [String: Any] { // connectionRerun: the one rerun of AgentPaneCloudStart.runsAgainOnConnection (cmux#66059)
-        if let refusal = Self.refusal(services) {
-            return AgentPaneReply.failure(code: refusal, message: CloudStrings.startRefusal(refusal))
-        }
-        if CloudMoveCore().staysLocal(harness: start.harness) {
-            return AgentPaneReply.failure(code: "stays_local", message: CloudMoveStrings.staysOnMac)
-        }
+        if let refusal = Self.refusal(services) { return AgentPaneReply.failure(code: refusal, message: CloudStrings.startRefusal(refusal)) }
+        if CloudMoveCore().staysLocal(harness: start.harness) { return AgentPaneReply.failure(code: "stays_local", message: CloudMoveStrings.staysOnMac) } // Antigravity chats run on your own Mac only
         do {
             if let team = start.team { try await services.cloud.auth.activeTeam.select(team) } // the plan card's Switch to <team>, then only in it:
             if let refused = CloudStartCore().refusal(cloudDisabled: false, signedIn: true, requestedTeam: start.team, activeTeam: services.cloud.auth.teamID) { return AgentPaneReply.failure(code: refused, message: refused, details: nil, retryable: true, origin: "native") }; if let locked = start.requestedSizeRefusal { throw locked } // the Cloud options' size past the plan: its upgrade card, before any machine

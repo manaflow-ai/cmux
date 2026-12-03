@@ -199,8 +199,7 @@ extension CloudPlaceFlows.Cargo {
         if let ref = tab.agentSession { cargo.turnRunning = AgentTurnStateStore.shared.state(for: ref) == .working }
         // Both moves run the agent move with a FrozenSync, which carries a running turn to where it lands; no turn, no carry.
         cargo.continuesTurn = cargo.turnRunning
-        cargo.branch = tab.gitBranch
-        cargo.harness = tab.agentSession?.harness
+        cargo.branch = tab.gitBranch; cargo.harness = tab.agentSession?.harness // Rust's reducer ends a move to Cloud of a chat that stays local
         let tabs = services.agentTabs
         cargo.hasDraft = tabs.unsentDrafts.hasDraft(tabs.resolve(tab.id), machine: tabs.daemonListing(tab)?.machineID)
         if let ref = tab.agentSession, let queued = AgentTurnStateStore.shared.detail(for: ref)?.queued, queued > 0 { cargo.queued = queued }
