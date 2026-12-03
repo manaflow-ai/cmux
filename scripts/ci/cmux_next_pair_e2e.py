@@ -1353,8 +1353,11 @@ def newtab_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, not
         subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
         time.sleep(2)
         since = time.monotonic()
+        # Setup marked done for the signed-in account too (its preferences are per account once live; the
+        # install-time plist only covers the first launch): the phone opens on the Mac's tab, not setup.
         subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-strip-probe", "-cmuxMobile.settings.horizontalTabs",
-                                 "<true/>"], env=env, check=True, capture_output=True, timeout=60)
+                                 "<true/>", "-cmuxMobile.setupComplete", "YES"],
+                       env=env, check=True, capture_output=True, timeout=60)
         # Screens for the whole probe (about 30 s): each timed on this host's clock, as the log lines are.
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline and not phone_log.wait_at(NEWTAB_END, 0.01, since=since):
