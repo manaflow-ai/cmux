@@ -3,8 +3,10 @@
 Status: plan, 2026-12-02. Nothing here is built yet. Owner: Aziz (`azooz2003-bit`).
 Companion files: [tokens.json](tokens.json) (draft token source, DTCG 2025.10 format),
 [SPEC.md](SPEC.md) (the screen-by-screen contract this system serves).
-A rendered catalog of every token and component in both directions, light and dark, small and
-large text, is kept outside the repo with this plan's review.
+Every token and component below, in both directions, is drawn in Swift by the DEV-only Design
+Catalog (`CmuxMobileDesign/DesignCatalog`, integration lane `ios-next/design-catalog`): Settings ›
+Developer › Design Catalog, or `cmux-dev://design-catalog?section=NAME&group=NAME`. The review's
+pictures are simulator and iPhone screenshots of that catalog, not mockups.
 
 This plan answers one question: what is the one place the iPhone app's look comes from, what
 is in it, and how does every screen get there. It does not restyle the app. Direction A
@@ -419,7 +421,9 @@ already forbids features from importing the old kit.
 ### 6.3 Catalog and snapshot tests
 
 - **Living catalog**: `DesignCatalog` (exists on `ios-v2`), reached from Settings › Developer ›
-  Design Catalog in DEV builds and `-cmux-open catalog`. Sections: colours, type, metrics,
+  Design Catalog in DEV builds and `cmux-dev://design-catalog?section=&group=` (a first version,
+  drawn from these tokens, is on the lane `ios-next/design-catalog`). The toolbar and tab bar page opens
+  a real `TabView` root of its own, at rest or scrolled, since a `NavigationStack` cannot nest in a pushed page. Sections: colours, type, metrics,
   motion (tap to play), haptics (tap to feel), symbols, and one page per component showing
   every state. Each page has toolbar toggles for appearance, text size (xSmall, Large, AX3,
   AX5), Increase Contrast, Reduce Transparency, Reduce Motion and direction A/B, so a reviewer
@@ -459,7 +463,7 @@ The catalog in `CmuxMobileModel/DevSwitches.swift` (PR #73310) gets design entri
 
 | Switch | Options (default first) | What it flips |
 |---|---|---|
-| `design.direction` | `quietGlass`, `boldInk` | The whole token set: `Palette`, `Radius`, `Typeface`, `Sizing` resolve through `Direction.current` |
+| `design.direction` | `a` (Quiet Glass), `b` (Bold Ink) | The whole token set: `Palette`, `Radius`, `Typeface`, `Sizing` resolve through `Direction.current` |
 | `design.motion` | `mac` (80-240 ms), `today` (250-500 ms) | Spring durations only |
 | `design.rowDensity` | `standard` (48/60), `compact` (44/56) | List row minimums |
 | `design.composerShape` | `card` (24), `tight` (12) | Composer radius and collapsed shape |
@@ -470,7 +474,7 @@ value). The resolver reads `devswitch.design.*` from `UserDefaults` once per cha
 publishes an `@Observable` `DesignVariant`, so a flip redraws live with no relaunch. Release
 builds compile the resolver down to direction A constants (`#if DEBUG || DEMO`), so B costs
 nothing in shipped code. Aziz flips with Settings › Developer › Switches,
-`cmux-dev://switch?name=design.direction&value=boldInk`, or `cmux-next-ios/scripts/switch.sh`.
+`cmux-dev://switch?name=design.direction&value=b`, or `cmux-next-ios/scripts/switch.sh`.
 
 ---
 
@@ -530,7 +534,7 @@ Judged with the design-propose method (a challenge, then five lenses scoring P1 
 | Mean total | 5.8 | 1.8 |
 | Votes | 4 | 1 (the principles lens: B's one corner and motion system with the Mac) |
 | Would people care which ships | yes, 5 of 5 | |
-| Outcome | **A stays the default** | rejected as default; ships as `design.direction=boldInk` |
+| Outcome | **A stays the default** | rejected as default; ships as `design.direction=b` |
 
 Why A: it is the subtle form, it works with the system's glass instead of covering it, and every
 correction is a token change rather than a restyle. Why not B: solid chips, heavy hairlines and
