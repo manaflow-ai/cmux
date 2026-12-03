@@ -210,8 +210,9 @@ fn read_kind(etc: &CloudEtc) -> Option<String> {
 }
 
 /// The Cloud session host's recorded daemon socket (`/etc/cmux/daemon-socket`),
-/// when the record is trusted and names an absolute path, or `/tmp/cmux-tui-<uid>/cloud.sock`
-/// when this machine has a Cloud marker and that socket exists. Opened without
+/// when the record is trusted and names an absolute path, or the session host's socket
+/// (`cmux_host::daemon_spec::session_socket`) when this machine has a Cloud marker and that
+/// socket exists. Opened without
 /// following a symlink and checked again on the open file, as [`read_kind`]
 /// does, so a user cannot plant or swap it.
 #[cfg(any(target_os = "linux", test))]
@@ -223,9 +224,9 @@ pub(crate) fn read_daemon_socket(etc: &CloudEtc) -> Option<PathBuf> {
 fn default_cloud_socket_path() -> PathBuf {
     // SAFETY: geteuid has no preconditions and cannot fail.
     let uid = unsafe { libc::geteuid() };
-    // Matches `cmux-host` `daemon_spec::session_socket` (`/tmp/cmux-tui-<uid>/cloud.sock`),
-    // independent of any per-session `TMPDIR` or `XDG_RUNTIME_DIR` acpmux sets for agents.
-    PathBuf::from(format!("/tmp/cmux-tui-{uid}/cloud.sock"))
+    // The session host's socket as `cmux-host` names it, independent of any per-session
+    // `TMPDIR` or `XDG_RUNTIME_DIR` acpmux sets for agents.
+    cmux_host::daemon_spec::session_socket(uid)
 }
 
 #[cfg(any(target_os = "linux", test))]

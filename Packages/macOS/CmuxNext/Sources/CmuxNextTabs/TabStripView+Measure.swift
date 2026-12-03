@@ -31,14 +31,14 @@ extension TabStripView {
     }
 
     /// The narrowest strip at which no tab shrinks: its end gaps, the window controls it keeps clear of, the pinned tabs,
-    /// chips and every other tab at its full width, and the + controls. A row gives its accessories only what is past
+    /// chips and every other tab at its full width, the + controls, and the titlebar's trailing drag room. A row gives its accessories only what is past
     /// this (``TabRowAccessoryFit``, #53314); infinite for a tab that fills the strip (Full Width Tab).
     public var naturalWidth: CGFloat {
         if case .fullWidth = result.share { return .infinity }
         let padding = metrics.endGap(scale: window?.backingScaleFactor ?? 2)
         let share = TabLayoutEngine.rowShare(count: result.flexibleCount, available: .greatestFiniteMagnitude, style: model.style, metrics: metrics)
         let tabs = (0..<result.flexibleCount).reduce(result.reservedWidth) { $0 + share.width(at: $1) }
-        return 2 * padding + windowControlsInset + tabs + (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0)
+        return 2 * padding + titlebarTrailingRoom + windowControlsInset + tabs + (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0)
     }
 
     /// Lays the superview (the pane) out again when the layout just made changed ``naturalWidth`` (a tab opened or

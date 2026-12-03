@@ -1,5 +1,4 @@
 #if os(iOS)
-import CmuxDeviceHub
 import CmuxMobileBilling
 import CmuxMobileAgentChat
 import CmuxMobileAuth
@@ -73,7 +72,6 @@ public struct RootView: View {
     @State private var sidebar = SidebarModel()
     /// The app's keyboard notifications, for every keyboard-pinned composer.
     @State private var keyboard = MobileKeyboardFrameTracker()
-    @Environment(\.scenePhase) private var scenePhase
     @State private var launchFinished = false
     @State private var previewSweepStarted = false
     /// Live data from sign-in on (setup included); nil in mock mode.
@@ -106,8 +104,6 @@ public struct RootView: View {
     private let options: ShellLaunchOptions
 
     public init(auth: CmuxMobileAuthModel, store: AppStore, options: ShellLaunchOptions = ShellLaunchOptions()) {
-        // Settings → Transport's Tailscale row asks the link core whether this iPhone is on a tailnet.
-        TailscaleStatus.probe = { TailscaleOnly.isConnected() }
         _auth = State(initialValue: auth)
         // Live auth: teams, Macs and workspaces come only from Stack and the
         // Mac (the sample data stays only for mock mode).
@@ -162,7 +158,6 @@ public struct RootView: View {
                         ShellView(store: store, auth: auth, settings: settings, sidebar: sidebar, live: live, options: options, kept: shellModel)
                             // The demo flag changing rebuilds the shell for the new content.
                             .id(auth.isReviewDemo)
-                            .id(accountUserID)
                     }
                 }
                 // The launch-to-Welcome swap is a cut on both sides (an
@@ -187,15 +182,6 @@ public struct RootView: View {
         }
         .animation(theme.motion.gentle.animation.unlessReduceMotion, value: destination)
         .environment(\.mobileKeyboardFrameTracker, keyboard)
-        // Back in the app: a keyboard the tracker holds as up while nothing
-        // takes keys went away unannounced; every composer docked to it rests
-        // at the bottom again (MobileKeyboardFrameTracker.dropKeyboardWithoutOwner).
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                keyboard.dropKeyboardWithoutOwner()
-                HomeNewMessage.appActiveChanged()
-            }
-        }
         // A fold or unfold resizes the window with no rotation: the app's orientations follow it.
         .onGeometryChange(for: Bool.self) { proxy in
             let insets = proxy.safeAreaInsets
@@ -271,7 +257,6 @@ public struct RootView: View {
             // A reply a cold background launch is sending holds the device's one
             // signaling socket: let it finish before this coordinator dials.
             await PushReplies.shared.headlessFinished()
-            guard !Task.isCancelled else { return }
             accountChanged()
             await auth.loadTeams()
         }
@@ -280,11 +265,12 @@ public struct RootView: View {
         // account signing in again skips setup (verify/persistence.md).
         .onChange(of: auth.isResolved ? (auth.isSignedIn ? auth.user?.id : "") : nil, initial: true) { _, id in
             guard auth.isResolved, !auth.isMock else { return }
-            if let id, !id.isEmpty {
-                activateAccount(id)
-            } else {
-                PushActiveAccountMirror.shared.update(userID: nil)
-            }
+            // A restored session publishes the active push account too. A
+            // signed-out launch removes the old marker while retaining keys.
+            PushActiveAccountMirror.shared.update(userID: id?.isEmpty == true ? nil : id)
+            guard let id, !id.isEmpty else { return }
+            AccountPreferences.standard.activate(userID: id)
+            accountUserID = id
         }
         // Connectivity telemetry follows the account: the cmux team's own accounts
         // (@manaflow.ai, @cmux.com) record verbosely, everyone else sampled and text-free.
@@ -296,16 +282,10 @@ public struct RootView: View {
         // A Mac's invite for a new machine (`https://cmux.com/pair?i=…`) opens Pair Another Machine.
         // Any other cmux link (`cmux://tab/…`, Safari, Messages, Notes) opens what it names.
         .onOpenURL { url in
-            #if DEBUG
-            OpenMarks.shared?.begin("deep_link")
-            #endif
             if let opened = OpenedURL(url: url) { open(opened) }
         }
         // A universal link (`https://cmux.com/link/…`, `/deeplink/agent`, `/pair?i=`, a cloud group's page).
         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
-            #if DEBUG
-            OpenMarks.shared?.begin("deep_link")
-            #endif
             guard let url = activity.webpageURL, let opened = OpenedURL(url: url) else { return }
             open(opened)
         }
@@ -361,17 +341,15 @@ public struct RootView: View {
     }
 
     private func syncTeams() {
-        // The review demo keeps its own space. An unvisited account waits for its first answer.
-        guard !auth.isReviewDemo, let teams = auth.teamsForDisplay() else { return }
+        let teams = auth.teams
         log.info("Stack teams: \(teams.count, privacy: .public)")
-        if let live, auth.teamList.isLoaded {
+        // The review demo account keeps its demo space (accountChanged).
+        guard !auth.isReviewDemo else { return }
+        if let live {
+            // Live: Macs come from the cmux-next-ios service, never the samples. An
+            // account with no team uses its personal space, once that is known.
+            guard auth.teamList.isLoaded else { return }
             live.applyAccountTeams(teams, selectedID: auth.selectedTeamID)
-            return
-        }
-        if auth.apiBaseURL != nil, let userID = auth.user?.id {
-            // Even before the coordinator attaches, a cached empty Stack roster shows Personal.
-            LiveCoordinator.showAccountTeams(teams, selectedID: auth.selectedTeamID, userID: userID, in: store)
-            live?.restoreFeedForActiveTeam()
             return
         }
         guard !teams.isEmpty else { return }
@@ -449,16 +427,6 @@ public struct RootView: View {
         log.info("signed out: account state reset, device identity kept")
     }
 
-    /// Auth may switch directly between signed-in users. Both callbacks activate the same
-    /// identity before restoring preferences or creating its links, whichever callback runs first.
-    private func activateAccount(_ id: String) {
-        guard accountUserID != id else { return }
-        if accountUserID != nil { signedOut() }
-        PushActiveAccountMirror.shared.update(userID: id)
-        AccountPreferences.standard.activate(userID: id)
-        accountUserID = id
-    }
-
     /// Starts live data for a signed-in account (before setup, so setup sees
     /// real Macs) and stops it on sign-out.
     private func accountChanged() {
@@ -468,7 +436,6 @@ public struct RootView: View {
             setupPlan = nil
             return
         }
-        if !auth.isMock { activateAccount(user.id) }
         // The App Review demo account: its demo Mac and workspaces, and no live
         // data (nothing dials a Mac, nothing registers this phone for pushes).
         if auth.isReviewDemo {
@@ -480,7 +447,7 @@ public struct RootView: View {
             // Its Cloud Chief, as LiveCoordinator starts it for every other account.
             if !reviewDemoChief {
                 ChiefSources.shared.start(userID: user.id, config: .current(buildSpace: auth.buildSpace)) { [auth] force in
-                    try await auth.serviceAccessToken(forceRefresh: force, forAccount: user.id)
+                    try await auth.serviceAccessToken(forceRefresh: force)
                 }
                 reviewDemoChief = true
             }
@@ -688,26 +655,6 @@ struct ShellView: View {
         .sheet(item: $shell.editingTeam) { team in
             TeamAppearanceEditor(team: team) { shell.saveAppearance($0, for: team) }
         }
-        // A Mac screen link: Screen Sharing, that Mac's share asked for (View Only unless the link asks for control).
-        .sheet(item: $shell.macScreenLink) { item in
-            if let service = shell.screenSharing {
-                NavigationStack {
-                    ScreenSharingPage(service: service)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Done") { shell.macScreenLink = nil }
-                                    .accessibilityIdentifier("screenSharing.done")
-                            }
-                        }
-                        .onAppear {
-                            guard shell.macScreenLinkOpened != item.id else { return }
-                            shell.macScreenLinkOpened = item.id
-                            service.open(deviceID: item.link.device, name: item.link.name,
-                                         scope: item.link.control ? .full : .view, display: item.link.display)
-                        }
-                }
-            }
-        }
         .sheet(item: $shell.connectedDevices) { item in
             TerminalConnectedDevicesSheet(live: item.live, macID: item.macID, surface: item.surface, service: shell.sizingService)
                 .presentationDetents([.medium, .large])
@@ -772,10 +719,6 @@ struct ShellView: View {
         }
         .onAppear {
             LaunchMarks.shared.markNextFrame("shell_frame")
-            #if DEBUG
-            // For the capture suites (the board is on only for UI tests): the first state, once still.
-            if LaunchMarksBoard.shared != nil { LaunchMarks.shared.markWhenStill("shell_still") }
-            #endif
             // The terminal engine starts when the main thread first idles, not in the first terminal tap.
             TerminalEngineWarmup.shared.schedule()
             NotificationRouter.shared.isShowing = { [weak shell] route in shell?.isShowing(route) ?? false }
@@ -794,13 +737,8 @@ struct ShellView: View {
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
-            if let demo = options.demo {
-                await DemoDriver(shell: shell).run(demo)
-                // The demo's last step is on screen and still: capture suites wait on this, not a fixed pause.
-                LaunchMarks.shared.markWhenStill("demo_done")
-            }
+            if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
-            Task { await HostLoadDriver.runIfConfigured(store: shell.store) }
             await DebugLaunch.run(selectTab: { shell.tab = $0 })
             #endif
         }
@@ -832,11 +770,8 @@ private struct WorkspaceDataObserver: ViewModifier {
     let shell: ShellModel
 
     func body(content: Content) -> some View {
-        // Keyed on the store's revision and the active space's Macs, never on the workspaces
-        // themselves: comparing every workspace (twice, filtered once more for the active
-        // space) ran on each Mac update while the person scrolled any tab.
         content
-            .onChange(of: ActiveWorkspacesKey(store: shell.store)) { _, _ in
+            .onChange(of: shell.store.activeWorkspaces) { _, _ in
                 shell.continueRestore()
             }
             .onChange(of: shell.store.macData) { _, _ in
@@ -847,27 +782,13 @@ private struct WorkspaceDataObserver: ViewModifier {
             .onChange(of: shell.live?.workspaces.tree?.surfaces ?? [:]) { _, _ in
                 shell.terminalTabs.liveDataChanged()
             }
-            .onChange(of: shell.store.workspacesRevision) { _, _ in
+            .onChange(of: shell.store.workspaces) { _, _ in
                 // A terminal page shown before the tree arrived (a launch
                 // restore) attaches now (design/terminal R1-0).
                 shell.terminalTabs.liveDataChanged()
                 // A tapped notification waits for its Mac's tree (a cold launch), then opens.
                 if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
             }
-    }
-}
-
-/// What the active space's workspaces depend on, in a few integers and ids: the store's
-/// revision (any workspace changed), the active space and its Macs.
-private struct ActiveWorkspacesKey: Equatable {
-    var revision: Int
-    var teamID: String
-    var macIDs: [String]
-
-    @MainActor init(store: AppStore) {
-        revision = store.workspacesRevision
-        teamID = store.activeTeamID
-        macIDs = store.activeTeam?.macs.map(\.id) ?? []
     }
 }
 
@@ -894,15 +815,8 @@ private struct LinkSettingsObserver: ViewModifier {
             .onChange(of: blockUDPPreference) { _, _ in
                 shell.live?.setBlockUDP(DeveloperOptions.blockUDP)
             }
-            .onChange(of: scenePhase) { old, phase in
+            .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
-                    // R1: a warm return from the background is a tap whose content marks start again
-                    // (not the cold launch's first activation: process start is that tap).
-                    if old == .background {
-                        LaunchMarks.shared.rearm(tap: "foreground")
-                        // The page kept on screen (memory) is the first content a warm return draws.
-                        LaunchMarks.shared.firstContent("shown", cached: true)
-                    }
                     shell.live?.foreground()
                     // The content extension's replies, and those waiting for the app.
                     PushReplies.shared.drainOutbox()
@@ -932,13 +846,7 @@ extension ShellView {
 
 extension CmuxMobileModel.TransportKind {
     /// The link layer's transport for the Settings choice.
-    var link: CmuxMobileTransport.TransportKind {
-        switch self {
-        case .webrtc: .webRTC
-        case .wireguard: .wireGuard
-        case .tailscale: .tailnet
-        }
-    }
+    var link: CmuxMobileTransport.TransportKind { self == .webrtc ? .webRTC : .wireGuard }
 }
 
 /// The live Chief call over the signed-in shell: the full-screen call, the
@@ -986,18 +894,6 @@ private struct LiveCallHost: ViewModifier {
                 ChiefMessenger.shared.compose = { [weak shell] subject in shell?.messagingChief = subject }
                 ChiefMessenger.shared.composeText = { [weak shell] text in shell?.messagingChiefText = ChiefTextDraft(text: text) }
             }
-            .task(id: shell.live.map(ObjectIdentifier.init)) {
-                // The call's Mac link never parks, in front or not: the Chief
-                // call runs on the focused Mac's link, voice mode on its chat's.
-                guard let live = shell.live else { return }
-                for await mac in Observations({ [call, voice] in
-                    if let session = call.session, !session.hasEnded { return live.focusedMacID }
-                    return voice.macID
-                }) {
-                    live.setCallMac(mac)
-                }
-                live.setCallMac(nil)
-            }
             .onDisappear {
                 ChiefCallLauncher.shared.handler = nil
                 voice.install(accountID: nil)
@@ -1026,7 +922,7 @@ struct ShellTabs: View {
             }
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
                 WorkspacesScreen(shell: shell)
-                    .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.atRoot(.workspaces),
+                    .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.workspacesPath.isEmpty,
                                    started: { shell.startedTask($0) })
                     .modifier(TabBarVisibility(shell: shell, tab: .workspaces))
                     .modifier(TabBarProbeHost())
@@ -1034,7 +930,7 @@ struct ShellTabs: View {
             .badge(shell.store.attentionCount)
             Tab("Feed", systemImage: "bubble.left.and.text.bubble.right", value: RootTab.feed) {
                 FeedTabContent(shell: shell)
-                    .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.atRoot(.feed),
+                    .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.feedPath.isEmpty,
                                    started: { shell.startedTask($0) })
                     .modifier(TabBarVisibility(shell: shell, tab: .feed))
                     .modifier(TabBarProbeHost())
@@ -1049,13 +945,11 @@ struct ShellTabs: View {
                     scrollRequest: shell.settingsScrollTarget,
                     directory: shell.deviceDirectory,
                     sizing: shell.sizingService,
-                    tryPullRequests: shell.tryPullRequestService,
                     callChief: { shell.callChief() },
                     screenSharing: shell.screenSharing,
                     cloudPages: shell.live == nil || ChiefCloudConfig.current(buildSpace: .nightly) == nil ? nil : SettingsCloudPages(
-                        machines: { AnyView(CloudMachinesScreen(openChats: { shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil) })
-                            .id(ChiefSources.shared.personalListIdentity)) },
-                        automations: { AnyView(CloudAutomationsScreen().id(ChiefSources.shared.personalListIdentity)) },
+                        machines: { AnyView(CloudMachinesScreen(openChats: { shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil) })) },
+                        automations: { AnyView(CloudAutomationsScreen()) },
                         connectGitHub: { AnyView(GitHubConnectRow()) }
                     ),
                     inviteToTeam: { shell.invite(to: $0) },
@@ -1063,7 +957,6 @@ struct ShellTabs: View {
                 ) {
                     SidebarToolbarItem(sidebar: shell.sidebar)
                 }
-                .id(shell.auth.user?.id)
                 .modifier(TabBarVisibility(shell: shell, tab: .settings))
                 .modifier(TabBarProbeHost())
             }

@@ -39,6 +39,10 @@ path = "tests/test_shell_no_git_watch.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_shell_no_here_strings.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_shell_pr_watch_private_state.py"
 lane = "linux-guard"
 

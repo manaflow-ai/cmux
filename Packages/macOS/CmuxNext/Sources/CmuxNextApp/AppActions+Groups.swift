@@ -20,8 +20,7 @@ extension AppActions {
             registry.bind(ActionID(rawValue: id), isEnabled: { chrome() != nil }, invoke: { invocation in
                 guard let browser = chrome(invocation) else { return }
                 browser.perform(command)
-                // Chrome's zoom bubble under the omnibox; the toast only where the pane shows no omnibox.
-                if command == .zoomIn || command == .zoomOut || command == .resetZoom, !browser.showZoomBubble() {
+                if command == .zoomIn || command == .zoomOut || command == .resetZoom {
                     SurfaceZoomIndicator.show(percent: Int((browser.tab.state.zoom * 100).rounded()),
                                               in: services.windows.active?.window)
                 }

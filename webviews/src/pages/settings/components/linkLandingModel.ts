@@ -20,7 +20,8 @@ export function useLinkLanding(target: string | null, required: boolean, scroll 
   useEffect(() => {
     setAbsent(false);
     if (!target || typeof document === "undefined") return;
-    const root = document.querySelector(".content") ?? document;
+    // The category page, not the search results that stay mounted, hidden, beside it (SettingsApp).
+    const root = document.querySelector(".content [data-category-page]") ?? document.querySelector(".content") ?? document;
     let cleared: ReturnType<typeof setTimeout> | undefined;
     let landed: HTMLElement | null = null;
     const land = (): boolean => {

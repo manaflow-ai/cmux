@@ -6,13 +6,11 @@ import CmuxNextDesign
 /// pane's first frame shows neither: building both was about a third of Shift-Cmd-L's key turn
 /// (25-40 ms on an efficiency core, #32909).
 ///
-/// Each bar sits by the toolbar (`ToolbarEdgeConstraints`): the find bar hangs from the omnibox's trailing end as
-/// Chrome's does (over the toolbar's bottom edge), the prompt bar is centered at the page's edge. The find bar
-/// draws above the prompt bar.
+/// Each bar sits at the page's edge by the toolbar (`ToolbarEdgeConstraints`): the find pill at the
+/// trailing corner, the prompt bar centered. The find pill draws above the prompt bar.
 @MainActor
 final class BrowserPageBars {
     private(set) var findBarIfMade: FindBarView?
-    private(set) var zoomBubbleIfMade: ZoomBubbleView?
     private(set) var promptBarIfMade: PromptBarView?
     /// The find pill's close button and Escape.
     var onCloseFind: (() -> Void)?
@@ -37,72 +35,32 @@ final class BrowserPageBars {
         self.position = position
     }
 
-    /// The bars made so far that show now, with their rounded shape (the page's occlusion holes): the prompt bar's
-    /// glass, the find bar's whole frame at Chrome's corner.
-    var shown: [(bar: NSView, hole: (view: NSView, radius: CGFloat)?)] {
-        let find = findBarIfMade.map { (bar: $0 as NSView, hole: Optional((view: $0 as NSView, radius: FindBarView.Chrome.cornerRadius))) }
-        let zoom = zoomBubbleIfMade.map { (bar: $0 as NSView, hole: Optional((view: $0 as NSView, radius: ZoomBubbleView.Chrome.cornerRadius))) }
-        let prompt = promptBarIfMade.map { bar in (bar: bar as NSView, hole: bar.glass.map { (view: $0 as NSView, radius: $0.cornerRadius) }) }
-        return [find, zoom, prompt].compactMap { $0 }.filter { !$0.bar.isHidden && $0.bar.superview != nil }
+    /// The bars made so far that show now, with their glass (the page's occlusion holes).
+    var shown: [(bar: NSView, glass: OverlaySurfaceView?)] {
+        let find = findBarIfMade.map { (bar: $0 as NSView, glass: $0.glass) }
+        let prompt = promptBarIfMade.map { (bar: $0 as NSView, glass: $0.glass) }
+        return [find, prompt].compactMap { $0 }.filter { !$0.bar.isHidden && $0.bar.superview != nil }
     }
 
-    /// The find bar, made hidden on first use. Chrome's place (measured on Chrome 156): its top on the omnibox's
-    /// bottom edge, its right edge ``FindBarView/Chrome/trailingOutset`` past the omnibox's right end; with the
-    /// toolbar at the bottom, mirrored (its bottom on the omnibox's top edge). Never past the page's sides.
+    /// The find pill, made hidden at the page's trailing corner on first use.
     var findBar: FindBarView {
         if let findBarIfMade { return findBarIfMade }
         let bar = FindBarView()
         bar.isHidden = true
         bar.onClose = { [weak self] in self?.onCloseFind?() }
         findBarIfMade = bar
-        hangFromOmnibox(bar)
+        guard let parent, let page else { return bar }
+        parent.addSubview(bar)
+        install(top: bar.topAnchor.constraint(equalTo: page.topAnchor, constant: FindPillMetrics.inset),
+                bottom: bar.bottomAnchor.constraint(equalTo: page.bottomAnchor, constant: -FindPillMetrics.inset))
+        NSLayoutConstraint.activate([
+            bar.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -FindPillMetrics.inset),
+            bar.leadingAnchor.constraint(greaterThanOrEqualTo: page.leadingAnchor, constant: FindPillMetrics.inset),
+        ])
         return bar
     }
 
-    /// The zoom bubble, made hidden on first use, in Chrome's place: as the find bar's, under the omnibox's
-    /// trailing end (measured on Chrome 156: the same right edge, the same top).
-    var zoomBubble: ZoomBubbleView {
-        if let zoomBubbleIfMade { return zoomBubbleIfMade }
-        let bubble = ZoomBubbleView()
-        bubble.isHidden = true
-        zoomBubbleIfMade = bubble
-        hangFromOmnibox(bubble)
-        return bubble
-    }
-
-    /// Adds `bar` to the chrome hanging from the omnibox: its top on the omnibox's bottom edge, its right edge
-    /// ``FindBarView/Chrome/trailingOutset`` past the omnibox's right end; with the toolbar at the bottom, mirrored
-    /// (its bottom on the omnibox's top edge). Never past the page's sides.
-    private func hangFromOmnibox(_ bar: NSView) {
-        guard let parent, let page else { return }
-        parent.addSubview(bar)
-        // The omnibox's visible bar; a chrome without one (never in the app) falls back to the page's edge.
-        let omnibox: NSView = (parent as? BrowserChromeView)?.addressBar.pill ?? page
-        let besideOmnibox = bar.trailingAnchor.constraint(equalTo: omnibox.trailingAnchor, constant: FindBarView.Chrome.trailingOutset)
-        besideOmnibox.priority = .defaultHigh
-        if omnibox === page {
-            install(top: bar.topAnchor.constraint(equalTo: page.topAnchor), bottom: bar.bottomAnchor.constraint(equalTo: page.bottomAnchor))
-        } else {
-            // On the omnibox, but never inside the page past its edge nor outside the chrome: with the toolbar hidden
-            // (content fullscreen, Toggle Omnibar) the bar sits at the page's edge, as Chrome's does.
-            let onTop = bar.topAnchor.constraint(equalTo: omnibox.bottomAnchor)
-            let onBottom = bar.bottomAnchor.constraint(equalTo: omnibox.topAnchor)
-            onTop.priority = .defaultHigh
-            onBottom.priority = .defaultHigh
-            install(top: onTop, bottom: onBottom)
-            install(top: bar.topAnchor.constraint(lessThanOrEqualTo: page.topAnchor),
-                    bottom: bar.bottomAnchor.constraint(greaterThanOrEqualTo: page.bottomAnchor))
-            install(top: bar.topAnchor.constraint(greaterThanOrEqualTo: parent.topAnchor),
-                    bottom: bar.bottomAnchor.constraint(lessThanOrEqualTo: parent.bottomAnchor))
-        }
-        NSLayoutConstraint.activate([
-            besideOmnibox,
-            bar.trailingAnchor.constraint(lessThanOrEqualTo: page.trailingAnchor),
-            bar.leadingAnchor.constraint(greaterThanOrEqualTo: page.leadingAnchor, constant: FindBarView.Chrome.fieldLeading),
-        ])
-    }
-
-    /// The find bar, made on first use, finding in `tab`.
+    /// The find pill, made on first use, finding in `tab`.
     func findBar(on tab: any BrowserTab) -> FindBarView {
         let bar = findBar
         bar.tab = tab
@@ -116,7 +74,7 @@ final class BrowserPageBars {
         bar.isHidden = true
         promptBarIfMade = bar
         guard let parent, let page else { return bar }
-        // Under the find bar when it exists (a nil relative view would put it under the page).
+        // Under the find pill when it exists (a nil relative view would put it under the page).
         if let find = findBarIfMade { parent.addSubview(bar, positioned: .below, relativeTo: find) } else { parent.addSubview(bar) }
         install(top: density.bind(bar.topAnchor.constraint(equalTo: page.topAnchor)) { BrowserMetrics.overlayInset },
                 bottom: density.bind(bar.bottomAnchor.constraint(equalTo: page.bottomAnchor)) { -BrowserMetrics.overlayInset })

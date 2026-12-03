@@ -6,6 +6,10 @@ path = "tests/test_check_bridge_on_main.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_check_concurrency_app_opens.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_check_concurrency_caller_isolated.py"
 lane = "linux-guard"
 
