@@ -32,7 +32,7 @@ import argparse, json, os, re, signal, socket, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
 from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
-from crash_gate_no_socket import no_socket_message  # noqa: E402  (infra vs code when the socket never answers)
+from crash_gate_no_socket import no_socket_message, run_with_display_retry  # noqa: E402  (infra vs code when the socket never answers)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRIMARY = "SentryCrash Exception Handler (Primary)"
@@ -234,9 +234,20 @@ def run(kind):
         teardown.end()
 
 
+def wake_display():
+    """Assert user activity for a few seconds (`caffeinate -u`): a runner display that slept wakes before a launch
+    whose first frame needs it. Best effort: a missing caffeinate leaves the launch as it was."""
+    try:
+        subprocess.Popen(["/usr/bin/caffeinate", "-u", "-t", "10"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1)  # let the wake land before the launch
+    except OSError:
+        pass
+
+
 consent(True)
 try:
-    failures = [failure for failure in (run(kind.strip()) for kind in opts.runs.split(",") if kind.strip()) if failure]
+    failures = [failure for failure in (run_with_display_retry(run, kind.strip(), wake_display, safe_print)
+                                        for kind in opts.runs.split(",") if kind.strip()) if failure]
 finally:
     consent(False)
 for failure in failures:

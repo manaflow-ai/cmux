@@ -47,5 +47,46 @@ class NoSocketMessageTests(unittest.TestCase):
         self.assertIn("/tmp/s.sock is absent", message())
 
 
+class DisplayRetryTests(unittest.TestCase):
+    def drive(self, results):
+        calls, wakes = [], []
+        outcomes = iter(results)
+
+        def run(kind):
+            calls.append(kind)
+            return next(outcomes)
+        failure = gate.run_with_display_retry(run, "frozen", lambda: wakes.append(1), log=lambda *a, **k: None)
+        return failure, calls, wakes
+
+    def test_infra_display_then_pass_is_green(self):
+        failure, calls, wakes = self.drive([message(), None])
+        self.assertIsNone(failure)
+        self.assertEqual(calls, ["frozen", "frozen"])
+        self.assertEqual(len(wakes), 2)
+
+    def test_infra_display_twice_stays_red_with_both_lines(self):
+        failure, calls, _ = self.drive([message(runner="first-runner"), message(runner="first-runner")])
+        self.assertTrue(gate.is_infra_display(failure))
+        self.assertIn("first launch, before the relaunch", failure)
+        self.assertEqual(len(calls), 2)
+
+    def test_code_failures_are_never_retried(self):
+        for line in (message(stack=BUSY), message(alive=False, stack=""),
+                     "frozen: the crash froze the app instead of ending it within 30 s"):
+            failure, calls, _ = self.drive([line])
+            self.assertEqual(failure, line)
+            self.assertEqual(calls, ["frozen"])
+
+    def test_a_pass_runs_once(self):
+        failure, calls, wakes = self.drive([None])
+        self.assertIsNone(failure)
+        self.assertEqual(calls, ["frozen"])
+        self.assertEqual(len(wakes), 1)
+
+    def test_is_infra_display_reads_only_the_head_line(self):
+        self.assertFalse(gate.is_infra_display(None))
+        self.assertFalse(gate.is_infra_display("frozen: busy\n  stack mentions : infra/display: here"))
+
+
 if __name__ == "__main__":
     unittest.main()
