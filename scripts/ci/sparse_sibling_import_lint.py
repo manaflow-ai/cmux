@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Fail a workflow whose sparse checkout lists a scripts/ci script but not a sibling it imports.
+
+A workflow that checks out one script by hand (`sparse-checkout: scripts/ci/x.py`) breaks the day
+x.py imports a sibling module (`from y import z`, y = scripts/ci/y.py) the list does not name. When
+that import sits on a rare path (a refused or rate-limited GitHub call), the job is green until the
+first refusal and then fails every run: from 2026-12-01 the "cmux NEXT post-merge batch tick"
+(cmux-next-post-merge-dispatch.yml) ended "ModuleNotFoundError: No module named 'github_refusal'"
+on every tick a GitHub read was refused, because the checkout held post_merge_batch.py alone.
+
+This reads every non-cone sparse-checkout list in .github/workflows, follows each listed top-level
+scripts/ci script's sibling imports transitively, and names each sibling the list neither names nor
+covers with a pattern (`/scripts/ci/*.py`, `scripts/ci/`). An import inside `try:` that catches
+ImportError (or a parent of it) has a fallback and is not counted. A listed script missing from this
+checkout (one taken from another branch) is skipped: list its directory (`/scripts/ci/*.py`) instead.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import fnmatch
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github/workflows"
+SCRIPTS = "scripts/ci"
+# A `sparse-checkout: |` block: its indented lines up to the next key or a dedent.
+BLOCK = re.compile(r"^(?P<indent>[ \t]*)sparse-checkout: *\|[^\n]*\n(?P<body>(?:(?P=indent)[ \t]+[^\n]*\n|[ \t]*\n)+)",
+                   re.MULTILINE)
+CATCHES_IMPORT_ERROR = {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}
+
+
+def sparse_lists(text: str) -> list[tuple[int, list[str]]]:
+    """Each sparse-checkout block's line number and its patterns (comments and blanks dropped)."""
+    found = []
+    for match in BLOCK.finditer(text):
+        patterns = [line.split(" #")[0].strip() for line in match.group("body").splitlines()]
+        found.append((text.count("\n", 0, match.start()) + 1, [p for p in patterns if p and not p.startswith("#")]))
+    return found
+
+
+def covered(path: str, patterns: list[str]) -> bool:
+    """Whether a non-cone (gitignore-style) pattern list checks out repo path `path`."""
+    for raw in patterns:
+        if raw.startswith("!"):
+            continue
+        pattern = raw.lstrip("/")
+        if pattern.endswith("/"):
+            if path.startswith(pattern):
+                return True
+            continue
+        if "/" in pattern.rstrip("/"):
+            # Anchored: `*` does not cross a slash.
+            if fnmatch.fnmatchcase(path, pattern) and path.count("/") == pattern.count("/"):
+                return True
+            if path.startswith(pattern.rstrip("/") + "/"):  # a directory named without its slash
+                return True
+        elif fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern):
+            return True
+    return False
+
+
+def _handler_catches(handler: ast.ExceptHandler) -> bool:
+    kinds = handler.type
+    if kinds is None:
+        return True
+    names = kinds.elts if isinstance(kinds, ast.Tuple) else [kinds]
+    return any(isinstance(n, ast.Name) and n.id in CATCHES_IMPORT_ERROR for n in names)
+
+
+def sibling_imports(source: Path, siblings: set[str]) -> dict[str, int]:
+    """Sibling module names the file imports with no ImportError fallback, each with its first line."""
+    try:
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError):
+        return {}
+    guarded: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Try) and any(_handler_catches(h) for h in node.handlers):
+            for stmt in node.body:
+                guarded.update(id(n) for n in ast.walk(stmt) if isinstance(n, (ast.Import, ast.ImportFrom)))
+    found: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if id(node) in guarded:
+            continue
+        if isinstance(node, ast.Import):
+            names = [alias.name.split(".")[0] for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names = [node.module.split(".")[0]]
+        else:
+            continue
+        for name in names:
+            if name in siblings and name != source.stem:
+                found.setdefault(name, node.lineno)
+    return found
+
+
+def offenders(workflows: Path, root: Path) -> list[str]:
+    scripts = root / SCRIPTS
+    siblings = {p.stem for p in scripts.glob("*.py")}
+    found = []
+    for workflow in sorted(workflows.glob("*.y*ml")):
+        text = workflow.read_text(encoding="utf-8")
+        for line, patterns in sparse_lists(text):
+            todo = [p.lstrip("/").rsplit("/", 1)[-1][:-3] for p in patterns
+                    if re.fullmatch(rf"/?{SCRIPTS}/[^/*?\[]+\.py", p)]
+            seen: set[str] = set()
+            while todo:
+                name = todo.pop()
+                if name in seen or not (scripts / f"{name}.py").is_file():
+                    continue
+                seen.add(name)
+                for sibling, at in sorted(sibling_imports(scripts / f"{name}.py", siblings).items()):
+                    if not covered(f"{SCRIPTS}/{sibling}.py", patterns):
+                        found.append(f"{workflow.name}:{line}: sparse checkout lists {SCRIPTS}/{name}.py, which imports "
+                                     f"{sibling} ({SCRIPTS}/{name}.py:{at}), but not {SCRIPTS}/{sibling}.py")
+                    todo.append(sibling)
+    return sorted(set(found))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--workflows", type=Path, default=WORKFLOWS)
+    parser.add_argument("--root", type=Path, default=ROOT)
+    args = parser.parse_args(argv)
+    found = offenders(args.workflows, args.root)
+    for line in found:
+        print(f"::error::{line}; add it to the list, or list /{SCRIPTS}/*.py "
+              "(docs: scripts/ci/sparse_sibling_import_lint.py)")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

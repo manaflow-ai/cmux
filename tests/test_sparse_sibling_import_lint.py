@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""scripts/ci/sparse_sibling_import_lint.py fails a sparse checkout that omits a sibling its script imports."""
+from contextlib import redirect_stdout
+import io
+from pathlib import Path
+import sys
+import tempfile
+import textwrap
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import sparse_sibling_import_lint as lint  # noqa: E402
+
+
+def workflow(patterns: str) -> str:
+    return ("name: t\non: workflow_dispatch\njobs:\n  tick:\n    runs-on: ubuntu-24.04\n    steps:\n"
+            "      - uses: actions/checkout@v6\n        with:\n          ref: refs/heads/feat-cmux-next\n"
+            "          sparse-checkout: |\n" + textwrap.indent(patterns.strip() + "\n", "            ")
+            + "          sparse-checkout-cone-mode: false\n      - run: python3 scripts/ci/tick.py\n")
+
+
+# The shape of post_merge_batch.py on 2026-12-03: a guarded sibling, then one imported only on a failure.
+TICK = """
+import os, sys
+try:
+    import job_deadline
+except ImportError:
+    job_deadline = None
+
+
+def call():
+    from github_refusal import gh_reason
+    return gh_reason("")
+"""
+
+
+class LintTests(unittest.TestCase):
+    def check(self, patterns: str, scripts: dict[str, str]) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / ".github/workflows/tick.yml").write_text(workflow(patterns), encoding="utf-8")
+            (root / "scripts/ci").mkdir(parents=True)
+            for name, text in scripts.items():
+                (root / "scripts/ci" / name).write_text(textwrap.dedent(text), encoding="utf-8")
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = lint.main(["--workflows", str(root / ".github/workflows"), "--root", str(root)])
+            return code, out.getvalue()
+
+    SCRIPTS = {"tick.py": TICK, "github_refusal.py": "def gh_reason(t):\n    return t\n", "job_deadline.py": ""}
+
+    def test_one_file_checkout_of_a_script_with_a_failure_path_sibling_fails(self):
+        # The 2026-12-01..03 red: ModuleNotFoundError: No module named 'github_refusal'.
+        code, out = self.check("scripts/ci/tick.py\n.github/post-merge-batch.json", self.SCRIPTS)
+        self.assertEqual(code, 1)
+        self.assertIn("tick.yml:10: sparse checkout lists scripts/ci/tick.py, which imports github_refusal", out)
+        self.assertNotIn("job_deadline", out)  # its ImportError fallback covers a missing file
+
+    def test_listing_the_sibling_passes(self):
+        code, out = self.check("scripts/ci/tick.py\nscripts/ci/github_refusal.py", self.SCRIPTS)
+        self.assertEqual((code, out), (0, ""))
+
+    def test_a_directory_glob_or_directory_covers_every_sibling(self):
+        for patterns in ("/scripts/ci/*.py", "scripts/ci/", "/scripts/ci/tick.py\n/scripts/ci/*.py"):
+            with self.subTest(patterns=patterns):
+                self.assertEqual(self.check(patterns, self.SCRIPTS), (0, ""))
+
+    def test_a_sibling_of_a_sibling_counts(self):
+        scripts = {"tick.py": "import a\n", "a.py": "import b\n", "b.py": ""}
+        code, out = self.check("scripts/ci/tick.py\nscripts/ci/a.py", scripts)
+        self.assertEqual(code, 1)
+        self.assertIn("lists scripts/ci/a.py, which imports b", out)
+
+    def test_a_script_absent_from_this_checkout_is_skipped(self):
+        self.assertEqual(self.check("scripts/ci/elsewhere.py", self.SCRIPTS), (0, ""))
+
+    def test_the_repository_workflows_pass(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = lint.main([])
+        self.assertEqual(code, 0, out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
