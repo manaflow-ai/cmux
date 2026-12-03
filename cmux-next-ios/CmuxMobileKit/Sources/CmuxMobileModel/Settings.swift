@@ -209,7 +209,7 @@ public final class SettingsStore {
     public var keyClicks: Bool { didSet { save(keyClicks, "keyClicks") } }
     /// Read by the terminal composer (`CmuxMobilePreferences.terminalJumpToBottom`).
     public var terminalJumpToBottom: Bool { didSet { save(terminalJumpToBottom, "terminalJumpToBottom") } }
-    /// Read by the terminal composer, which also toggles it from its + menu
+    /// Read by the terminal composer, which also toggles it from its paperclip menu
     /// (`CmuxMobilePreferences.terminalComposerAutocorrect`).
     public var terminalComposerAutocorrect: Bool {
         didSet { save(terminalComposerAutocorrect, "terminalComposerAutocorrect") }

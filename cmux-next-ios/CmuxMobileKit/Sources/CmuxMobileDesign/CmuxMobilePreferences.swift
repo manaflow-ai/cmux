@@ -13,7 +13,7 @@ public enum CmuxMobilePreferences {
         /// Settings → Terminal → Jump to Bottom Button (CMUX-10): off removes the
         /// terminal's Jump to bottom row above the composer.
         public static let terminalJumpToBottom = "cmuxMobile.settings.terminalJumpToBottom"
-        /// The terminal composer's Autocorrect toggle (its + menu, Settings → Terminal).
+        /// The terminal composer's Autocorrect toggle (its paperclip menu, Settings → Terminal).
         public static let terminalComposerAutocorrect = "cmuxMobile.settings.terminalComposerAutocorrect"
         /// The Terminal and Chat toggle (on by default, no Settings row): on, a Claude Code or Codex
         /// tab's page menu offers Show Chat / Show Terminal where both faces work. A launch argument

@@ -345,7 +345,7 @@ struct TerminalPage: View {
                 }
                 .accessibilityIdentifier("settings.terminalComposerAutocorrect")
             } footer: {
-                Text("Corrects and predicts words in the terminal composer, for talking to an agent in prose. Also in the composer's + menu.")
+                Text("Corrects and predicts words in the terminal composer, for talking to an agent in prose. Also in the composer's paperclip menu.")
             }
             Section {
                 Toggle(isOn: $settings.wrapCode) { SettingsLabel("Wrap code and diff lines", symbol: "text.word.spacing") }

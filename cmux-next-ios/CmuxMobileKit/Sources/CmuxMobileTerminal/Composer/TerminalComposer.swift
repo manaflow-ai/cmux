@@ -21,7 +21,7 @@ struct TerminalComposer: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showCamera = false
     private let voice = AgentVoiceLauncher.shared
-    /// The + menu's Autocorrect toggle, remembered across launches (off by
+    /// The paperclip menu's Autocorrect toggle, remembered across launches (off by
     /// default; Settings → Terminal shows the same key).
     @AppStorage(CmuxMobilePreferences.Key.terminalComposerAutocorrect)
     private var autocorrect = CmuxMobilePreferences.defaultTerminalComposerAutocorrect
