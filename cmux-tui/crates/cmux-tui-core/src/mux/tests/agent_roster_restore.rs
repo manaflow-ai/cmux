@@ -106,9 +106,19 @@ fn corrupt_seal_and_drop_roster_snapshot(
     }
 }
 
+/// Waits, one owner pass at a time, until the start's roster replay is done. A start replays
+/// for at most `STARTUP_BUDGET` and leaves the rest to the owner, one `BACKGROUND_SLICE` per
+/// pass; on a loaded machine one settle (one pass) left records of the journal unread.
+fn replay_done(mux: &Mux) {
+    while mux.agent_roster_replaying() {
+        assert!(mux.settle_agent_roster_for_test(), "the agent roster's owner settles");
+    }
+}
+
 fn reopen_and_check_roster(store: &SealedRosterStore, corrupt_seal: usize, inflate_end: bool) {
     corrupt_seal_and_drop_roster_snapshot(store, corrupt_seal, inflate_end);
     let reopened = open_persistent_test_mux(store.session, &store.root);
+    replay_done(&reopened);
     for (step, terminal_id) in store.terminals.iter().enumerate() {
         let expected = if step == corrupt_seal { None } else { Some("idle") };
         assert_eq!(
@@ -133,6 +143,7 @@ fn reopen_and_check_roster(store: &SealedRosterStore, corrupt_seal: usize, infla
     // The cursor moved past the bad range, so the next start does not
     // read it again and keeps the same roster.
     let again = open_persistent_test_mux(store.session, &store.root);
+    replay_done(&again);
     for (step, terminal_id) in store.terminals.iter().enumerate() {
         let expected = if step == corrupt_seal { None } else { Some("idle") };
         assert_eq!(roster_agent_state(&again, terminal_id).as_deref(), expected);

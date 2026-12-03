@@ -31,6 +31,8 @@ const ACTIVITY_ROW_INTERVAL_MS: u64 = 5 * 60 * 1000;
 const ACTIVITY_NATIVE_EVENT: &str = "AgentActivityObserved";
 const CWD: &str = "/work/project";
 const SESSION: &str = "agent-activity";
+/// A list's fold budget no fold of this guard reaches: the fold ends at the journal head.
+const FOLD_TO_THE_HEAD: Duration = Duration::from_secs(10 * 60);
 
 struct Agent {
     terminal: TerminalPublicId,
@@ -96,6 +98,9 @@ fn session_in_a_turn(workspaces: usize, root: &Path, start_ms: u64) -> (Arc<Mux>
 /// The last-activity time of each agent session as `history.entries.list`
 /// answers it.
 fn listed_times(mux: &Arc<Mux>) -> BTreeMap<String, u64> {
+    // The list folds until its fold reaches the journal head: the guard counts rows, and the
+    // daemon's 2 s list budget is a wall time a loaded test run went past (pending_kinds).
+    crate::history_ops::set_list_fold_budget_for_test(mux, Some(FOLD_TO_THE_HEAD));
     let mut fields = Map::new();
     fields.insert("kinds".into(), json!(["agent"]));
     fields.insert("limit".into(), json!(crate::history_ops::MAX_LIST));

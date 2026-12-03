@@ -13,6 +13,10 @@ use super::*;
 /// snapshot save runs there (plans/cmux-next/perf-lead.md D1).
 const ROSTER_OWNER_THREAD: &str = "cmux-agent-roster";
 
+/// How long a test keeps the roster's fold paused while requests run: the event a request must
+/// not wait for. A request that waits for the paused fold never answers within it.
+const PAUSED_FOR: Duration = Duration::from_secs(30);
+
 fn saved_roster_cursor(mux: &Mux) -> u64 {
     assert!(mux.settle_agent_roster_for_test(), "the roster owner settles");
     mux.workspace_registry
@@ -102,7 +106,7 @@ fn a_roster_fold_reads_the_journal_tail_with_the_registry_and_roster_locks_free(
 /// on one connection run in order on one dispatch thread, so one of them waiting there held every
 /// later request of the app (#34628's 5-8 s step timed out `workspace.place`,
 /// `new-conversation-tab` and others together; #35075 raised the app's deadline to 30 s for it).
-/// While a catch-up is mid-tail, those requests must finish within the typing budget, and the
+/// While a catch-up is mid-tail, those requests must answer without waiting for it, and the
 /// roster still does what they asked: it folds the hook and retires the closed terminal.
 #[test]
 fn requests_do_not_wait_for_a_roster_catch_up_reading_the_journal_tail() {
@@ -122,7 +126,10 @@ fn requests_do_not_wait_for_a_roster_catch_up_reading_the_journal_tail() {
         mux.create_empty_workspace(Some(format!("tail-{index}")), None, None).unwrap();
     }
 
-    let budget = Duration::from_millis(500);
+    // The catch-up stays paused until both requests answered or this wait ends: a request that
+    // waits for it never answers, however fast the machine. A 500 ms budget here failed requests
+    // that did not wait but ran slow on a loaded machine.
+    let paused_for = PAUSED_FOR;
     let (hooked, closed) = std::thread::scope(|scope| {
         let (entered_sender, entered) = std::sync::mpsc::sync_channel(0);
         let (release, release_receiver) = std::sync::mpsc::sync_channel(0);
@@ -147,7 +154,7 @@ fn requests_do_not_wait_for_a_roster_catch_up_reading_the_journal_tail() {
             let _ = done_sender.send(("close", started.elapsed()));
         });
         let mut results = HashMap::new();
-        let deadline = Instant::now() + budget;
+        let deadline = Instant::now() + paused_for;
         while results.len() < 2 {
             let left = deadline.saturating_duration_since(Instant::now());
             match done.recv_timeout(left) {
@@ -164,11 +171,11 @@ fn requests_do_not_wait_for_a_roster_catch_up_reading_the_journal_tail() {
     });
     assert!(
         hooked.is_some(),
-        "an agent hook waited for the roster catch-up's tail read (budget {budget:?})"
+        "an agent hook waited for the roster catch-up's tail read (paused {paused_for:?})"
     );
     assert!(
         closed.is_some(),
-        "a terminal close waited for the roster catch-up's tail read (budget {budget:?})"
+        "a terminal close waited for the roster catch-up's tail read (paused {paused_for:?})"
     );
     // What they asked for is done once the roster's work settles.
     assert_eq!(
@@ -256,7 +263,7 @@ fn a_hook_recorded_while_the_roster_runs_a_pass_that_makes_no_progress_is_folded
 /// purge the journal head is past the roster cursor. A close that found the fold free read the
 /// whole tail since the last fold on its request thread, page by page, then saved the snapshot,
 /// before it answered; a hook that found it free read its own record's page the same way. Both must
-/// answer within the typing budget while the roster's fold of that tail waits at the page seam
+/// answer while the roster's fold of that tail waits at the page seam
 /// (whichever thread reads the first page waits there).
 #[test]
 fn a_terminal_close_and_an_agent_hook_answer_before_the_roster_reads_the_journal_tail() {
@@ -276,7 +283,10 @@ fn a_terminal_close_and_an_agent_hook_answer_before_the_roster_reads_the_journal
         mux.create_empty_workspace(Some(format!("tail-{index}")), None, None).unwrap();
     }
 
-    let budget = Duration::from_millis(500);
+    // The fold stays at the page seam until both requests answered or this wait ends: a request
+    // that reads the tail on its own thread waits there and never answers in it. A 500 ms budget
+    // here failed requests that did not wait but ran slow on a loaded machine.
+    let paused_for = PAUSED_FOR;
     let (closed, hooked, hook_sequence) = std::thread::scope(|scope| {
         let (entered_sender, entered) = std::sync::mpsc::sync_channel(0);
         let (release, release_receiver) = std::sync::mpsc::sync_channel(0);
@@ -294,7 +304,7 @@ fn a_terminal_close_and_an_agent_hook_answer_before_the_roster_reads_the_journal
             sequence
         });
         let mut results = HashMap::new();
-        let deadline = Instant::now() + budget;
+        let deadline = Instant::now() + paused_for;
         while results.len() < 2 {
             let left = deadline.saturating_duration_since(Instant::now());
             match done.recv_timeout(left) {
@@ -313,12 +323,12 @@ fn a_terminal_close_and_an_agent_hook_answer_before_the_roster_reads_the_journal
     assert!(
         closed.is_some(),
         "a terminal close read the roster's journal tail on its own thread before it answered \
-         (budget {budget:?})"
+         (paused {paused_for:?})"
     );
     assert!(
         hooked.is_some(),
         "an agent hook read the roster's journal tail on its own thread before it answered \
-         (budget {budget:?})"
+         (paused {paused_for:?})"
     );
     let cursor = saved_roster_cursor(&mux);
     assert_eq!(cursor, roster_cursor(&mux), "the saved snapshot is at the roster's cursor");
