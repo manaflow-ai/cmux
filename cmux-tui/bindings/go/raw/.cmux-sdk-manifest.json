@@ -2,8 +2,8 @@
   "files": [
     {
       "path": "generated_commands.go",
-      "sha256": "5a40d00ae913ec3918faff483d9d4912480c1e827bed6fde0954b2ba30a5f249",
-      "size": 1390003
+      "sha256": "a86d1f806202ebdd0fcfb6f0966caa243671d2a43de44b2581e1c68f294640f7",
+      "size": 1391269
     },
     {
       "path": "generated_events.go",
@@ -12,13 +12,13 @@
     },
     {
       "path": "generated_metadata.go",
-      "sha256": "376618084b7d25a0425f04b4838e98dbe3005079168a665f3242fe2f6e8e5fdd",
+      "sha256": "1f11ca8c68a8fec1c7fa3978044a75847d526504e2c7390acae6fa2f4d99c149",
       "size": 141328
     },
     {
       "path": "generated_presence_test.go",
-      "sha256": "0fdc0b838167231e613a80506b5a29f900f25842b950527aa9b71bd7715ce2dc",
-      "size": 3211006
+      "sha256": "e643648fcbe3f13beb8af6eee787921d2cb32e5f89d5dcb2435840ab5a1e3779",
+      "size": 3212999
     },
     {
       "path": "generated_types.go",
@@ -27,7 +27,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "fa9387365fde79be3c9b25175c93da9dce35cade2e16a46d424a717d6e6ca994",
+  "ir_sha256": "92b7293ac6a562399452fd3771491bc6d14bdf1533034662bcc0b9cd9267c580",
   "language": "go",
   "mux_protocol": 12,
   "schema_version": 2
