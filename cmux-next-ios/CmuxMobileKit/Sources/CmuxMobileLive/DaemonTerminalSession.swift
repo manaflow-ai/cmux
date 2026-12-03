@@ -68,7 +68,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private var hostGridChanged = false
     /// The Mac terminal's columns (`vt-state`, `resized`); nil before the
     /// first attach. The screen renders this grid when it is not the phone's.
-    public var remoteColumns: Int? { reportedColumns }
+    /// Nil while a page that adopted an attach ahead holds the Mac's grid for
+    /// its claim (``adoptAhead``): the page lays out at its own width meanwhile.
+    public var remoteColumns: Int? { adoptedGridHeld && reclaimHold.isHolding ? nil : reportedColumns }
     /// The owner the screen was last told (``TerminalSessionEvent/hostGridOwner(_:)``).
     private var toldHostGridOwner: String??
 
@@ -377,6 +379,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// for none before it starts); applied when the page adopts it. A session starts claiming,
     /// as its page's `TerminalSizeClaimer` expects.
     private var aheadWantsClaim = true
+    /// The page adopted an attach ahead whose grid (the Mac's) the reclaim hold keeps while
+    /// the page's claim is answered; cleared when that hold ends.
+    private var adoptedGridHeld = false
     /// Waiting for a page (tests).
     var isAhead: Bool { ahead != nil }
 
@@ -443,6 +448,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             default: handler(event)
             }
         }
+        adoptedGridHeld = !final && reclaimHold.isHolding
         handler(.connection(connectionState))
     }
 
@@ -611,6 +617,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     public func stop() {
         ahead = nil
         aheadSpoiled = nil
+        adoptedGridHeld = false
         eventTask?.cancel()
         eventTask = nil
         inbox?.close()
@@ -1247,6 +1254,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         if wasHolding != reclaimHold.isHolding {
             log.notice("surface \(self.surface, privacy: .public): \(wasHolding ? "reclaim hold ended" : unwanted ? "shown: holding a grid the phone did not ask for" : "hidden: holding the Mac's grid", privacy: .public)")
             if wasHolding {
+                adoptedGridHeld = false
                 reclaimDeadline?.cancel()
                 reclaimDeadline = nil
             } else if unwanted, attached {
@@ -1306,6 +1314,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// Shows what the reclaim hold has, in order (`from`: the Mac's grid
     /// now, see `TerminalReclaimHold.release(from:)`).
     private func releaseReclaimHold(from grid: TerminalReclaimHold.Grid? = nil) {
+        adoptedGridHeld = false
         reclaimDeadline?.cancel()
         reclaimDeadline = nil
         let events = reclaimHold.release(from: grid)
