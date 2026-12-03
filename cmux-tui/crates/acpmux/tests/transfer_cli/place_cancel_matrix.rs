@@ -754,3 +754,7 @@ macro_rules! folder_test {
         }
     };
 }
+
+folder_test!(a_worktree_chat_cancels_the_copy_and_resumes, Folder::Worktree, 13);
+folder_test!(a_submodule_chat_cancels_the_copy_and_resumes, Folder::Submodule, 14);
+folder_test!(a_plain_folder_chat_cancels_the_copy_and_resumes, Folder::Plain, 15);
