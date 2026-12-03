@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextPages
 import CmuxNextSettings
@@ -97,6 +98,6 @@ enum TerminalLinkOpenControl {
         configuration.arguments = launch.arguments
         configuration.createsNewApplicationInstance = launch.newInstance
         configuration.activates = true
-        NSWorkspace.shared.openApplication(at: app, configuration: configuration)
+        NSWorkspace.shared.openApplicationInBackground(at: app, configuration: configuration)
     }
 }

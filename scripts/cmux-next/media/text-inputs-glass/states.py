@@ -133,7 +133,7 @@ def g_browser_find(tag):
               "front": True, "wait": 1.5, "display": True, "shot": False}]
     # The dark pass keeps the light pass's tab and its open bar (the appearance changes under it).
     if "dark" in tag: setup = [KEY()]
-    return setup + native_states("Browser find bar (native)", rpc("debug.text_field", {"focus": "cmux.browser.find.field"}), tag)
+    return setup + native_states("Browser find bar (native)", rpc("debug.text_field", {"focus": "Find in page"}), tag)
 
 def g_term_find(tag):
     return [step("A terminal workspace", cmux("workspace", "new", "--name", f"Term {tag}"), shot=False, wait=1.5),
