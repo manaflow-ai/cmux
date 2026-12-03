@@ -81,15 +81,14 @@ struct AcpmuxAttachTests {
         return (root, own.attached(to: home))
     }
 
-    /// An attached daemon is another app's to start: its stop reads as restarting (quiet, no Retry; #48720), never stopped.
     @Test func anAttachedHostNeverStartsADaemon() async throws {
         let (root, environment) = try Self.fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let host = AcpmuxHost(daemons: AcpmuxLocalDaemons(), resolve: { environment })
 
-        await #expect(throws: AgentPaneHostError.daemonRestarting) { _ = try await host.handshake(sessionId: nil) }
-        await #expect(throws: AgentPaneHostError.daemonRestarting) { _ = try await host.reconnectHandshake(sessionId: "s") }
-        await #expect(throws: AgentPaneHostError.daemonRestarting) { try await host.prewarm() }
+        await #expect(throws: AgentPaneHostError.daemonStopped) { _ = try await host.handshake(sessionId: nil) }
+        await #expect(throws: AgentPaneHostError.daemonStopped) { _ = try await host.reconnectHandshake(sessionId: "s") }
+        await #expect(throws: AgentPaneHostError.daemonStopped) { try await host.prewarm() }
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("launched").path),
                 "an attached DEV build started a daemon in another app's home")
     }

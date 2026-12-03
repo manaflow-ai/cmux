@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A send's `sender_claim` (`sender_harness.rs`): written only once its prompt is kept, and read
 //! by a chat client through the daemon's transcript filter (attach and history pages).
 

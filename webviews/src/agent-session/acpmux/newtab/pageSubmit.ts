@@ -13,9 +13,6 @@ export function newTabPageSubmit(deps: {
   whenHandshaken(run: () => void): void;
   /// The page becomes a chat asking `text` (in `cwd`).
   startChat(text: string, cwd?: string, attachments?: ComposerAttachment[], chat?: NewTabChat): void;
-  /// True: a chat may not start with `text` now (`@computer-use` while Computer Use is not ready,
-  /// CMUX-682): asked on the submit's own key press, before the handshake wait, so it still opens setup.
-  holdsSend?(text: string): boolean;
 }): (
   kind: TabKind,
   text: string,
@@ -25,14 +22,10 @@ export function newTabPageSubmit(deps: {
 ) => Promise<void> | undefined {
   return (kind, text, cwd, attachments, chat) => {
     if (kind === "agent") {
-      if (text && deps.holdsSend?.(text)) return undefined;
       deps.whenHandshaken(() => deps.startChat(text, cwd, attachments, chat));
       return undefined;
     }
-    // The page shows a refusal under the field (NewTabPage). `pick`: typed in the page's own field, so a page opened
-    // from a Cloud chat opens it on the chat's machine (cmux#57249); the page's setup actions send none.
-    return deps
-      .callNative("tab.open", cwd ? { kind, text, cwd, pick: true } : { kind, text, pick: true })
-      .then(() => undefined);
+    // The page shows a refusal under the field (NewTabPage).
+    return deps.callNative("tab.open", cwd ? { kind, text, cwd } : { kind, text }).then(() => undefined);
   };
 }

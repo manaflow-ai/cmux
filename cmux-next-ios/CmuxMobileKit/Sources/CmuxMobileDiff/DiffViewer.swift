@@ -212,9 +212,9 @@ struct ViewedToggle: View {
                 .frame(width: 44, height: 44)
                 .contentShape(.rect)
         }
-        .buttonStyle(.cmuxPressFillTinted)
+        .buttonStyle(.borderless)
         .accessibilityLabel(isViewed ? "Viewed" : "Mark as viewed")
-        .cmuxMobileSensoryFeedback(.selection, trigger: isViewed)
+        .sensoryFeedback(.selection, trigger: isViewed)
     }
 }
 

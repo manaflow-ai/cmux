@@ -1,23 +1,14 @@
 // l10n-allow-file: synthetic capture fixtures.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { tool } from "../src/gallery/fixtures/acpmux";
+import { ToolRow } from "../src/agent-session/acpmux/conversation/ToolRow";
+import { McpCallRows } from "../src/agent-session/acpmux/conversation/McpCallRows";
+import gallery from "../src/agent-session/acpmux/conversation/ToolRow.gallery";
+import { toolImages } from "../src/agent-session/acpmux/toolImages";
+import { ToolVisualRow } from "../src/agent-session/acpmux/conversation/ToolVisualPreview";
+import { ImageViewerContext } from "../src/agent-session/acpmux/conversation/imageViewerContext";
 import { JSDOM } from "jsdom";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { tool } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { ToolRow } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ToolRow"));
-const { McpCallRows } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/McpCallRows"));
-const { default: gallery } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/ToolRow.gallery"),
-);
-const { toolImages } = await importWithDom(() => import("../src/agent-session/acpmux/toolImages"));
-const { ToolVisualRow } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/ToolVisualPreview"),
-);
-const { ImageViewerContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/imageViewerContext"),
-);
 
 const image = "data:image/png;base64,iVBORw0KGgo=";
 const envelope = JSON.stringify([{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }]);
@@ -40,16 +31,15 @@ export const captureCases = () => [
   ),
 ];
 
-test("completed, running and MCP captures have a trailing thumbnail; closed, no image strip under them", () => {
+test("completed, running and MCP captures have a trailing thumbnail without removing the image strip", () => {
   const cases = captureCases();
   console.info(
     `PERF capture_thumbnail_cases=${cases.filter((html) => html.includes('class="cv-tool-visual"')).length}/3`,
   );
   for (const html of cases) {
     expect(html).toContain('class="cv-tool-visual"');
-    // The strip draws once the row opens (Lucas, 2026-11-11: a run of screenshots was one tall scroll).
-    expect(html).not.toContain('class="cv-tool-images"');
-    expect(html.match(/<img /g)).toHaveLength(1);
+    expect(html).toContain('class="cv-tool-images"');
+    expect(html.match(/<img /g)).toHaveLength(2);
     expect(html).not.toContain('class="cv-tool-visual-card__body"');
   }
 });
@@ -138,7 +128,6 @@ test.each(["inline", "file"])("a new %s capture keeps its preview open and updat
     await act(async () => root.unmount());
     setChipHost(undefined);
     resetLinkStore();
-    await settleReact();
     dom.window.close();
     for (const [key, had, value] of saved) {
       if (had) scope[key] = value;

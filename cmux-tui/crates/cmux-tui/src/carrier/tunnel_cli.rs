@@ -11,7 +11,7 @@
 //!   the join record's WireGuard key and the device's ES256 install key. The
 //!   caller (the app, which keeps both in the Keychain, or the probe runner)
 //!   owns them; this process only holds them while it runs.
-//! - `--platform` (else `CMUX_PLATFORM_ORIGIN`, or its alias `CMUX_PLATFORM_URL`) is cmux-platform's origin, where
+//! - `--platform` (else `CMUX_PLATFORM_URL`) is cmux-platform's origin, where
 //!   attach lives; the person's credential is `--cloud-token-file` or
 //!   `CMUX_CLOUD_ACCESS_TOKEN`, the team `--team` or `CMUX_CLOUD_TEAM`.
 //!   `--vm-api` (else `CMUX_VM_API_URL`, else the VM API of the deployment
@@ -41,6 +41,7 @@ use super::answer::{Credential, HttpSource};
 use super::tunnel::{self, TunnelIdentity, TunnelPlan, TunnelStatus};
 use tokio::signal::unix::{SignalKind, signal};
 
+const PLATFORM_ENV: &str = "CMUX_PLATFORM_URL";
 const VM_API_ENV: &str = "CMUX_VM_API_URL";
 const USAGE: &str = "usage: cmux carrier tunnel --machine-id machine_… --name NAME --socket PATH [--platform URL] [--vm-api URL] [--cloud-token-file PATH] [--team team_…] (keys on stdin)";
 
@@ -65,7 +66,7 @@ fn valid_machine_id(id: &str) -> bool {
 }
 
 /// The device name the VM API accepts (`MeshDeviceEnrollment.name`).
-pub(crate) fn valid_name(name: &str) -> bool {
+fn valid_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     !bytes.is_empty()
         && bytes.len() <= 63
@@ -132,22 +133,8 @@ pub(crate) fn parse_keys(line: &[u8]) -> Result<(Zeroizing<[u8; 32]>, InstallKey
     Ok((wg, install))
 }
 
-/// The origin the person named (`--vm-api` else `CMUX_VM_API_URL`, or `--platform`), an empty
-/// one unset; [`secure_named`] checks it.
-pub(crate) fn named_origin(flag: Option<String>, env: Option<String>) -> Option<String> {
-    flag.or(env).filter(|v| !v.trim().is_empty())
-}
-
-/// `origin` as a secure cmux origin, then let past the egress gate: only an origin the check
-/// accepts is allowed, and a redirect off it is still checked.
-pub(crate) fn secure_named(origin: &str) -> Result<String, String> {
-    let origin = crate::cli::secure_cloud_origin(origin.trim())?;
-    cmux_egress::allow_named(&origin);
-    Ok(origin)
-}
-
 /// The VM API of the deployment whose platform origin is `platform`.
-pub(crate) fn vm_api_of(platform: &str) -> Option<&'static str> {
+fn vm_api_of(platform: &str) -> Option<&'static str> {
     use cmux_cloud_environment as env;
     let platform = platform.trim_end_matches('/');
     [env::PRODUCTION_DEPLOYMENT, env::STAGING_DEPLOYMENT, env::DEVELOPMENT_DEPLOYMENT]
@@ -231,24 +218,28 @@ pub(crate) fn run(args: &[String]) -> i32 {
             Ok(keys) => keys,
             Err(why) => return usage(why),
         };
-    let platform = named_origin(args.platform.clone(), None)
-        .or_else(cmux_cloud_client::backend::platform_origin_env);
+    let platform = args
+        .platform
+        .clone()
+        .or_else(|| std::env::var(PLATFORM_ENV).ok())
+        .filter(|p| !p.trim().is_empty());
     let Some(platform) = platform else {
-        return usage(&format!(
-            "name cmux-platform with --platform URL or {}",
-            cmux_cloud_client::backend::PLATFORM_ORIGIN_ENV
-        ));
+        return usage(&format!("name cmux-platform with --platform URL or {PLATFORM_ENV}"));
     };
-    let platform = match secure_named(&platform) {
+    let platform = match crate::cli::secure_cloud_origin(platform.trim()) {
         Ok(origin) => origin,
         Err(why) => return usage(&why),
     };
-    let vm_api = named_origin(args.vm_api.clone(), std::env::var(VM_API_ENV).ok())
+    let vm_api = args
+        .vm_api
+        .clone()
+        .or_else(|| std::env::var(VM_API_ENV).ok())
+        .filter(|v| !v.trim().is_empty())
         .or_else(|| vm_api_of(&platform).map(str::to_owned));
     let Some(vm_api) = vm_api else {
         return usage(&format!("name the VM API with --vm-api URL or {VM_API_ENV}"));
     };
-    let vm_api = match secure_named(&vm_api) {
+    let vm_api = match crate::cli::secure_cloud_origin(vm_api.trim()) {
         Ok(origin) => origin,
         Err(why) => return usage(&why),
     };

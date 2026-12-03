@@ -11,15 +11,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { WorkingCounts } from "../src/agent-session/acpmux/conversation/workingForModel";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { THINKING, turnView } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/turns"));
-const { Thinking } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/Thinking"));
-const { WorkingCountsContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/workingForModel"),
-);
+import { THINKING, turnView } from "../src/agent-session/acpmux/conversation/turns";
+import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
+import { WorkingCountsContext, type WorkingCounts } from "../src/agent-session/acpmux/conversation/workingForModel";
 
 const START = Date.UTC(2026, 10, 7, 8, 0, 0);
 const row = (id: string, kind: string, second: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
@@ -77,8 +71,6 @@ const saved = new Map<string, unknown>();
 
 beforeEach(() => {
   dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", { url: "http://localhost/" });
-  // Each change shown at once: the line's dwell (LINE_DWELL_MS) has its own tests in Thinking.test.tsx.
-  dom.window.document.documentElement.dataset.liveDwell = "off";
   for (const key of ["window", "document", "navigator", "Node", "HTMLElement", "Element", "IS_REACT_ACT_ENVIRONMENT"])
     saved.set(key, scope[key]);
   Object.assign(scope, {
@@ -94,10 +86,9 @@ beforeEach(() => {
   root = createRoot(container);
 });
 
-afterEach(async () => {
+afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
-  await settleReact();
   for (const [key, value] of saved) {
     if (value === undefined) delete scope[key];
     else scope[key] = value;
@@ -108,6 +99,12 @@ afterEach(async () => {
 });
 
 const counts: WorkingCounts = {
+  agents: 0,
+  commands: 0,
+  sessions: 0,
+  openAgents: () => {},
+  openCommands: () => {},
+  openSessions: () => {},
   tokens: 1_800,
 };
 
@@ -119,11 +116,9 @@ const line = (props: Parameters<typeof Thinking>[0]) => (
 
 test("the compacting line says Compacting with the compaction's time, never Thinking or tokens", () => {
   act(() => root!.render(line({})));
-  // Thinking and compacting both keep time without token amounts.
+  // Base: "Thinking 1m 35s · 1.8K tokens", as in Leo's capture.
   expect(container.textContent).toContain("Thinking");
-  expect(container.textContent).toContain("1m 35s");
-  expect(container.textContent).not.toContain("tokens");
-  expect(container.querySelector(".cv-worked__sep")).toBeNull();
+  expect(container.textContent).toContain("tokens");
 
   act(() =>
     root!.render(line({ liveState: "compacting", liveCompaction: { state: "running" }, doingAt: START + 83_000 })),

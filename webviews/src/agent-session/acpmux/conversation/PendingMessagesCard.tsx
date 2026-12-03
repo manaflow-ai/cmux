@@ -7,21 +7,37 @@
 // while the page does (incomingOpened.ts), so it survives the virtualized list and new arrivals,
 // and the row estimator reads it; Find opens it for a match in one of its messages. It opens at
 // once, never fading in.
-import { useContext, useId, useLayoutEffect, useMemo, type ReactNode } from "react";
-import { usePaneLanguage, useT } from "../i18n";
-import { intl } from "../../../ui/intl";
+import { useContext, useId, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { useT } from "../i18n";
 import type { AcpmuxRow } from "../model";
 import { PromptMarksSession } from "../threadMinimap/promptMarks";
 import { FindReveal } from "./chatFind";
-import { setDigestOpened } from "./incomingOpened";
-import { useDisclosure, useDisclosureRun } from "./useDisclosure";
+import { messageOpened, setDigestOpened, setMessageOpened } from "./incomingOpened";
 import { bySender } from "./pendingMessages";
+import { inboxThreadKey } from "./inboxNotice";
 import { SenderName } from "./IncomingMessageCard";
 import { MessageGroupHead } from "./MessageGroupHead";
 import { groupSender } from "./messageGroupHeadModel";
-import { hoverMessages } from "./messageGroupHoverModel";
-import { digestMembers } from "./digestMembers";
+import { hoverMessages } from "./MessageGroupHover";
 import "./PendingMessagesCard.css";
+
+/// The ids a digest's lines open by: each message's row, and an inbox thread's line by its own key
+/// (InboxNoticeCard.tsx `inboxThreadKey`), so a preview-only thread opens and reads its messages. A
+/// batch inside it ("Received N messages", reports) keeps its own fold: it reveals its lines, then
+/// each opens (Leo, 2026-11-02).
+export function digestMembers(rows: readonly AcpmuxRow[]): string[] {
+  return rows
+    .filter((member) => !member.laneNoticeBatch)
+    .flatMap((member) => {
+      if (member.inboxThread) return [inboxThreadKey(member.id, member.inboxThread.threadId)];
+      if (member.incoming?.kind === "inbox")
+        return [
+          member.id,
+          ...member.incoming.notice.threads.map((thread) => inboxThreadKey(member.id, thread.threadId)),
+        ];
+      return [member.id];
+    });
+}
 
 export function PendingMessagesCard({
   row,
@@ -35,11 +51,12 @@ export function PendingMessagesCard({
   renderMessage(message: AcpmuxRow): ReactNode;
 }) {
   const t = useT();
-  const language = usePaneLanguage();
   const session = useContext(PromptMarksSession);
-  // One open-state store (useDisclosure.ts): a click is one transition of the transcript's owner.
-  const { open, set: show } = useDisclosure({ message: row.id, sessionId: session });
-  const runDisclosure = useDisclosureRun();
+  const [open, setOpen] = useState(() => messageOpened(session, row.id));
+  const show = (next: boolean) => {
+    setMessageOpened(session, row.id, next);
+    setOpen(next);
+  };
   const bodyId = useId();
   const rows = row.pendingMessages?.rows;
   const displayRows = row.pendingMessages?.displayRows ?? rows;
@@ -101,12 +118,13 @@ export function PendingMessagesCard({
             }),
           )}
           count={count}
-          senders={intl.ListFormat(language, { type: "conjunction" }).format(names)}
+          senders={names.join(", ")}
           open={open}
           bodyId={bodyId}
           onToggle={() => {
             // The head opens the group with every message in it open (incomingOpened.ts).
-            runDisclosure(() => setDigestOpened(session, row.id, digestMembers(displayRows ?? rows), !open));
+            setDigestOpened(session, row.id, digestMembers(displayRows ?? rows), !open);
+            setOpen(!open);
           }}
           className="cv-pending__toggle"
           iconClassName="cv-pending__icon"

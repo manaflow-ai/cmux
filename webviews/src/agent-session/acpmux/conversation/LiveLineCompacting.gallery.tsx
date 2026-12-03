@@ -21,22 +21,21 @@ import { Thinking } from "./Thinking";
 import { WorkingCountsContext, type WorkingCounts } from "./workingForModel";
 
 type Phase = "before" | "thinking" | "compacting" | "compacted";
-type Props = {
-  phase: Phase;
-  arm?: "own" | "turn" | "calm";
-  accountSwitch?: boolean;
-  /// A compaction with no turn live (turns.ts `idleCompactingLine`): after the turn ended, the cache
-  /// timer's, a chat's first record. Base drew it as the spinner note; it is the same line now.
-  outOfTurn?: "ended" | "cacheExpiry";
-};
+type Props = { phase: Phase; arm?: "own" | "turn" | "calm"; accountSwitch?: boolean };
 
 const counts: WorkingCounts = {
+  agents: 0,
+  commands: 0,
+  sessions: 0,
+  openAgents: () => {},
+  openCommands: () => {},
+  openSessions: () => {},
   tokens: 1_800,
 };
 
 const scope = globalThis as { cmuxExperiments?: Record<string, string> };
 
-function Fixture({ phase: start, arm, accountSwitch = false, outOfTurn }: Props) {
+function Fixture({ phase: start, arm, accountSwitch = false }: Props) {
   // The arm is the host's override for this stage, set before the line first renders.
   useState(() => {
     if (arm) scope.cmuxExperiments = { ...scope.cmuxExperiments, [compactingLine.id]: arm };
@@ -46,11 +45,7 @@ function Fixture({ phase: start, arm, accountSwitch = false, outOfTurn }: Props)
   // A minute and a half into the turn, as in Leo's capture; the compaction started 12 seconds ago.
   const [since] = useState(() => Date.now() - 95_000);
   const [compactedAt, setCompactedAt] = useState(() => Date.now() - 12_000);
-  const reason = accountSwitch
-    ? { reason: "account_switch" }
-    : outOfTurn === "cacheExpiry"
-      ? { reason: "cache_expiry" }
-      : {};
+  const reason = accountSwitch ? { reason: "account_switch" } : {};
   const running: AcpmuxCompaction = { state: "running", ...reason };
   const completed: AcpmuxCompaction = { state: "completed", preTokens: 412_000, postTokens: 18_400, ...reason };
   // Base drew the running note as its own row; a finished compaction is a row again.
@@ -60,28 +55,6 @@ function Fixture({ phase: start, arm, accountSwitch = false, outOfTurn }: Props)
     if (next === "compacting") setCompactedAt(Date.now());
     setPhase(next);
   };
-  // No turn runs: the reply ended, then the compaction ran on its own. Base: its note, spinner icon
-  // and all; now the live line, its own clock and no turn's.
-  if (outOfTurn)
-    return (
-      <div style={{ padding: 24, maxWidth: 640 }}>
-        <p style={{ margin: "0 0 8px", color: "var(--cv-text)" }}>Done: the migration is applied and the tests pass.</p>
-        {phase === "before" ? (
-          <CompactionNote compaction={running} />
-        ) : phase === "compacted" ? (
-          <CompactionNote compaction={completed} />
-        ) : (
-          <Thinking
-            since={compactedAt}
-            below
-            verbKey="gallery-idle"
-            liveState="compacting"
-            liveCompaction={running}
-            doingAt={compactedAt}
-          />
-        )}
-      </div>
-    );
   return (
     <div style={{ padding: 24, maxWidth: 640 }}>
       <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
@@ -170,7 +143,7 @@ export default componentEntry<Props>({
     },
     left: {
       props: { phase: "compacting" },
-      note: 'Ended: "Conversation compacted · context 412k → 18k" in the transcript, the line on Thinking with the turn\'s clock and no token count.',
+      note: 'Ended: "Conversation compacted · context 412k → 18k" in the transcript, the line on Thinking with the turn\'s clock and tokens.',
       play: async (ctx) => {
         await finish(ctx);
         await settled(ctx);
@@ -179,22 +152,6 @@ export default componentEntry<Props>({
     "account-switch": {
       props: { phase: "compacting", accountSwitch: true },
       note: "subrouter compacting to move the chat to another account: the line keeps that string's meaning.",
-    },
-    "out-of-turn-before": {
-      props: { phase: "before", outOfTurn: "ended" },
-      note: "Base, as Leo flagged it: a compaction after the turn ended drew as the spinner-icon note, not the live line's shimmer.",
-    },
-    "out-of-turn": {
-      props: { phase: "compacting", outOfTurn: "ended" },
-      note: "A compaction after the turn ended: the same icon-less shimmer line as a turn's, timed from its own start.",
-    },
-    "out-of-turn-cache": {
-      props: { phase: "compacting", outOfTurn: "cacheExpiry" },
-      note: "The cache timer's compaction, run with no turn: the same line, in the timer's words.",
-    },
-    "out-of-turn-done": {
-      props: { phase: "compacted", outOfTurn: "ended" },
-      note: "Once it ends, its note takes the line's place, as in a turn.",
     },
     "arm-turn": {
       props: { phase: "compacting", arm: "turn" },

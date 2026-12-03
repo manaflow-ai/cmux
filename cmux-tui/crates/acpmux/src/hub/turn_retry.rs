@@ -20,29 +20,6 @@
 //! end does (`stalled_turn.rs`): the agent gets the cancel, the turn ends
 //! failed with the 401 (`sign_in_refused_error`), and `finish_turn` gives it
 //! the sign-in's kind and recovery text (`claude_auth.rs`, `recovery.rs`).
-//!
-//! A Claude chat whose model route never answers gets the same early end. Claude Code retries a
-//! request that got no answer up to 14 times, about 290 s of backoff, and the chat sat silent
-//! for 300 s before it said anything (Cloud start runs 46185996168 and 46208856682, the second
-//! with its gateway reported online and 13 retries of `"error": "unknown"`; Leo: "WE CANNOT
-//! AFFORD TO BE UNRELIABLE WHEN STARTING FUCKING WORK"). When the agent's model has not said a
-//! word since it started and Claude retries a request for the
-//! [`ROUTE_UNANSWERED_END_ATTEMPT`]th time (about 8 s of its backoff after five tries, so four
-//! retries still ride out a transient blip), acpmux ends the turn failed with
-//! "The model route isn't answering" and the route it tried (`route_unanswered_error`): the
-//! base URL host it was launched with, or the host Claude's error named. A busy provider (429,
-//! 529) or a refused sign-in is not a dead route and keeps its own handling.
-//!
-//! A refused sign-in's early end is not on a joined machine's route (the team's model plane through the hub,
-//! `joined_model_plane.rs`): there the agent holds no sign-in of its own, only the machine
-//! credential's placeholder the egress proxy fills, re-read on every request. A 401 there is the
-//! route's (a credential read that failed for a moment, the hub's own check), and Claude Code's
-//! whole backoff runs: each retry goes out with the credential read again. A turn that still
-//! fails is the route's refusal (`turn_errors::route_refused_text`, kind `route.refused`), which
-//! auto-resume waits out and continues (the `route_refused` detector), never `auth.signed_out`
-//! (lane VMs 2026-11-29 02:08Z: four lanes stranded on two 401s while 25 kept working).
-//! A route there that does not answer at all (no status, a timeout, a 5xx) still gets the
-//! route-unanswered end: its retries carry no fresh credential that could make it answer.
 
 use super::*;
 use cmux_json::JsonSet as _;
@@ -51,19 +28,13 @@ use cmux_json::JsonSet as _;
 pub(super) fn claude_retry(line: &Value) -> Value {
     let mut out = serde_json::Map::new();
     out.insert("source".into(), json!("claude"));
-    if let Some(n) =
-        line.get("attempt").or_else(|| line.get("retryAttempt")).and_then(Value::as_u64)
-    {
+    if let Some(n) = line.get("attempt").and_then(Value::as_u64) {
         out.insert("attempt".into(), json!(n));
     }
-    if let Some(n) =
-        line.get("max_retries").or_else(|| line.get("maxRetries")).and_then(Value::as_u64)
-    {
+    if let Some(n) = line.get("max_retries").and_then(Value::as_u64) {
         out.insert("maxRetries".into(), json!(n));
     }
-    if let Some(n) =
-        line.get("retry_delay_ms").or_else(|| line.get("retryInMs")).and_then(Value::as_u64)
-    {
+    if let Some(n) = line.get("retry_delay_ms").and_then(Value::as_u64) {
         out.insert("retryDelayMs".into(), json!(n));
     }
     if let Some(n) = line.get("error_status").and_then(Value::as_u64) {
@@ -74,18 +45,7 @@ pub(super) fn claude_retry(line: &Value) -> Value {
     {
         out.insert("error".into(), json!(e));
     }
-    add_outage(&mut out, &super::outage::strings_of(line));
     Value::Object(out)
-}
-
-/// What the retry's words say is wrong (`outage.rs`): `cause` and, when named, `host`.
-fn add_outage(out: &mut serde_json::Map<String, Value>, text: &str) {
-    if let Some(o) = super::outage::classify(text) {
-        out.insert("cause".into(), json!(o.cause));
-        if let Some(host) = o.host {
-            out.insert("host".into(), json!(host));
-        }
-    }
 }
 
 /// The fields of a Codex stream error that will be retried: its message
@@ -116,10 +76,7 @@ pub(super) fn codex_retry(err: &Value) -> Value {
         .or_else(|| Some(message).filter(|m| !m.is_empty() && !m.starts_with("Reconnecting")));
     if let Some(d) = detail {
         out.insert("error".into(), json!(d));
-    } else if err.pointer("/codexErrorInfo/serverOverloaded").is_some() {
-        out.insert("error".into(), json!("Selected model is at capacity"));
     }
-    add_outage(&mut out, &super::outage::strings_of(err));
     Value::Object(out)
 }
 
@@ -145,29 +102,6 @@ fn http_status(info: &Value) -> Option<u64> {
     }
 }
 
-/// How long a model the harness cannot reach retries before the chat says so (`showAfterMs` on
-/// `turn_retrying`): the shared connection bound (schemas/notice-timing `connectionQuietMs`), so a
-/// retry that goes through within a few seconds draws nothing at all (Leo, 2026-11-26, flagged the
-/// line "Can't reach ... · retrying (1 of 14) · retrying now · 502 ser..." as very bad).
-pub(super) const UNAVAILABLE_QUIET_MS: u64 = 10_000;
-
-/// What the chat's live line says of a retry (`line` on `turn_retrying`): `busy`, a rate limit or a
-/// full model (429, 529, "overloaded"), which is a wait and says so at once; `unavailable`, every
-/// other failure, which says "Model API unavailable, retrying…" once it has lasted
-/// [`UNAVAILABLE_QUIET_MS`]. A failure of the connection itself (`cause`, `outage.rs`) is never busy.
-/// Rust decides; the webview only words it (`conversation/thinkingModel.ts`).
-pub(super) fn retry_line(retry: &Value) -> &'static str {
-    if retry.get("cause").is_some() {
-        return "unavailable";
-    }
-    let words = retry["error"].as_str().unwrap_or("").replace(['_', '-'], " ").to_lowercase();
-    let busy = matches!(retry["errorStatus"].as_u64(), Some(429 | 529))
-        || ["rate limit", "ratelimit", "overloaded", "too many requests", "capacity"]
-            .iter()
-            .any(|w| words.contains(w));
-    if busy { "busy" } else { "unavailable" }
-}
-
 /// The retry at which a model request refused for its sign-in ends the turn (module docs).
 const SIGN_IN_REFUSED_END_ATTEMPT: u64 = 2;
 
@@ -178,73 +112,6 @@ fn sign_in_refused(retry: &Value) -> bool {
         && (retry["errorStatus"] == 401 || retry["error"] == "authentication_failed")
 }
 
-/// The retry at which a Claude request to a model route that never answered ends the turn
-/// (module docs): Claude Code's backoff before it is about 0.5 + 1 + 2 + 4 s, so four retries
-/// ride out a transient blip and the person hears in seconds, not 300.
-const ROUTE_UNANSWERED_END_ATTEMPT: u64 = 5;
-
-/// Whether `retry` ([`claude_retry`]'s fields) is Claude Code retrying a request its route did not
-/// answer: no status, a timeout or a server-side failure. A busy provider (429, 529) answered,
-/// and a refused sign-in ([`sign_in_refused`]) has its own end.
-fn route_unanswered(retry: &Value) -> bool {
-    retry["source"] == "claude"
-        && !sign_in_refused(retry)
-        && match retry["errorStatus"].as_u64() {
-            None => true,
-            Some(status) => status == 408 || (status >= 500 && status != 529),
-        }
-}
-
-/// The route `session`'s agent sends its model requests to, by host only (never a key or a path):
-/// the host Claude's error named, else the `ANTHROPIC_BASE_URL` it was launched with (its env, or
-/// the team plane's `--settings`, `claude_cloud_auth::apply_team`), else the team plane or the
-/// model API by name.
-fn route_of(session: &Session, retry: &Value) -> String {
-    if let Some(host) = retry["host"].as_str().filter(|h| !h.is_empty()) {
-        return host.to_owned();
-    }
-    let env = session.launch_env.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(host) =
-        env.as_ref().and_then(|env| env.get("ANTHROPIC_BASE_URL")).and_then(|u| url_host(u))
-    {
-        return host;
-    }
-    let argv = session.read_meta(|m| m.spawn_argv.clone()).unwrap_or_default();
-    if let Some(host) = settings_base_url(&argv).and_then(|u| url_host(&u)) {
-        return host;
-    }
-    if env.is_some_and(|env| env.contains_key(crate::claude_cloud_auth::TEAM_MARKER)) {
-        "the team's model gateway".to_owned()
-    } else {
-        "the model API".to_owned()
-    }
-}
-
-/// The `env.ANTHROPIC_BASE_URL` of the last inline `--settings` JSON in `argv`.
-fn settings_base_url(argv: &[String]) -> Option<String> {
-    argv.windows(2).rev().find_map(|pair| {
-        let [flag, value] = pair else { return None };
-        let json = value.trim_start();
-        if flag != "--settings" || !json.starts_with('{') {
-            return None;
-        }
-        let settings: Value = serde_json::from_str(json).ok()?;
-        settings
-            .pointer("/env/ANTHROPIC_BASE_URL")
-            .and_then(Value::as_str)
-            .filter(|u| !u.is_empty())
-            .map(str::to_owned)
-    })
-}
-
-/// The host (and port) of `url`, without its scheme, sign-in, path or query.
-fn url_host(url: &str) -> Option<String> {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
-    (!host.is_empty()).then(|| host.to_owned())
-}
-
 impl Hub {
     /// Claude Code retries a model request the API refused for its sign-in (module docs): at the
     /// [`SIGN_IN_REFUSED_END_ATTEMPT`]th retry, `session`'s turn ends failed with that refusal.
@@ -253,46 +120,6 @@ impl Hub {
         if !sign_in_refused(retry) || attempt < SIGN_IN_REFUSED_END_ATTEMPT {
             return;
         }
-        // The route's refusal, not the person's: the agent's retries run (module docs).
-        if crate::claude_auth::joined_route(&session.id) {
-            tracing::warn!(session = %session.id, attempt, "route_refused: the hub refused this machine's credential; the agent retries with it read again");
-            return;
-        }
-        let answer = json!({"stopReason": "cancelled", "_meta": {"acpmux": {"signInRefused": {
-            "attempt": attempt, "errorStatus": retry.get("errorStatus"), "error": retry.get("error")}}}});
-        self.force_retry_end(session, answer, "the model API refused the agent's sign-in");
-    }
-
-    /// Claude Code retries a model request of an agent whose model never answered (module docs):
-    /// at the [`ROUTE_UNANSWERED_END_ATTEMPT`]th retry, `session`'s turn ends failed, naming the
-    /// route that did not answer.
-    pub(super) fn end_route_unanswered(&self, session: &Arc<Session>, retry: &Value) {
-        let attempt = retry["attempt"].as_u64().unwrap_or(0);
-        if !route_unanswered(retry) || attempt < ROUTE_UNANSWERED_END_ATTEMPT {
-            return;
-        }
-        // Only an agent whose model has said nothing yet: one that answered before rides out a
-        // later outage on its own retries, as it did. An agent adopted across a daemon restart
-        // counts as one that answered: the new daemon's counters start at 0 while its turn's
-        // retries are the restart's gap (a lane VM, 2026-11-29: 11 turns ended this way 1-7 s
-        // after the two restarts whose stop took 92 s, none after any other).
-        if session.last_model_at.load(Ordering::SeqCst) != 0
-            || session.floor.adopted_host.load(Ordering::SeqCst)
-            || session.heard.load(Ordering::SeqCst) != session.prompt_heard.load(Ordering::SeqCst)
-        {
-            return;
-        }
-        let route = route_of(session, retry);
-        let answer = json!({"stopReason": "cancelled", "_meta": {"acpmux": {"routeUnanswered": {
-            "attempt": attempt, "maxRetries": retry.get("maxRetries"),
-            "errorStatus": retry.get("errorStatus"), "error": retry.get("error"),
-            "cause": retry.get("cause"), "route": route}}}});
-        self.force_retry_end(session, answer, "the agent's model route isn't answering");
-    }
-
-    /// Ends `session`'s running turn with `answer` as the stalled end does (module docs), once
-    /// per turn: the agent gets the cancel, then the turn ends with that forced answer.
-    fn force_retry_end(&self, session: &Arc<Session>, answer: Value, why: &'static str) {
         // Read first, after the tap counted this retry's line (`heard_now`) and before the turn
         // and its marker: a new agent for the turn (a failover keeps its id), or the model
         // answering, at any point after it moves it, and the end is not carried out
@@ -312,7 +139,9 @@ impl Hub {
             }
             *scheduled = Some(turn.turn_id.clone());
         }
-        tracing::warn!(session = %session.id, turn = %turn.turn_id, why, "ending the turn instead of waiting out the agent's retries");
+        tracing::warn!(session = %session.id, turn = %turn.turn_id, attempt, "the model API refused the agent's sign-in: ending its turn");
+        let answer = json!({"stopReason": "cancelled", "_meta": {"acpmux": {"signInRefused": {
+            "attempt": attempt, "errorStatus": retry.get("errorStatus"), "error": retry.get("error")}}}});
         let session = session.clone();
         let turn_id = turn.turn_id;
         // Off the tap, as the stalled end: the agent of this very turn gets the cancel (bounded),
@@ -325,8 +154,7 @@ impl Hub {
             let _ = tokio::time::timeout(super::stalled_turn::CANCEL_SEND, async {
                 let child = session.child.lock().await.clone();
                 if ours(&session)
-                    && let (Some(child), Some(sid)) =
-                        (child, session.read_meta(|m| m.agent_session_id.clone()))
+                    && let (Some(child), Some(sid)) = (child, session.meta().agent_session_id)
                 {
                     let _ = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
                 }
@@ -337,7 +165,7 @@ impl Hub {
                 return;
             }
             // Not carried out (a failover keeps the turn's id): the turn's next agent gets its own
-            // end, should its retries call for one too.
+            // end, should its sign-in be refused too.
             let mut scheduled =
                 session.sign_in_refused_turn.lock().unwrap_or_else(|e| e.into_inner());
             if scheduled.as_deref() == Some(turn_id.as_str()) {
@@ -363,88 +191,162 @@ impl Hub {
         )
     }
 
-    /// The error a turn ended for an unanswering model route fails with (`finish_turn`), from its
-    /// forced answer: the named reason and the route. Its words say no connection phrase
-    /// (`turn_errors::transient_cause`), so the daemon does not resend it into the same silence;
-    /// the person's Retry does.
-    pub(super) fn route_unanswered_error(answer: &Value) -> Option<RpcError> {
-        let ended = answer.pointer("/_meta/acpmux/routeUnanswered")?;
-        let attempt = ended["attempt"].as_u64().unwrap_or(0);
-        let route = ended["route"].as_str().unwrap_or("the model API");
-        let why = match ended["cause"].as_str() {
-            Some("dns") => "its host does not resolve; ",
-            Some("refused") => "its host turns the agent away; ",
-            Some("timeout") => "its requests time out; ",
-            Some("unreachable") => "its host cannot be reached; ",
-            _ => "",
-        };
-        let text = format!(
-            "The model route isn't answering ({route}): {why}the agent tried {attempt} times and \
-             its model has not answered since the chat started, so acpmux ended the turn instead \
-             of waiting out the agent's retries. Retry when the route is back."
-        );
-        let mut data = json!({"detail": "route_unanswered", "attempt": attempt, "route": route});
-        for key in ["errorStatus", "error", "cause"] {
-            if let Some(v) = ended.get(key).filter(|v| !v.is_null()) {
-                data.set(key, v.clone());
-            }
-        }
-        Some(RpcError::new(-32000, text).with_data(data))
-    }
-
     /// `session`'s harness retries its turn's model request (module docs): logs `turn_retrying`
     /// and marks the turn silent, so its model's next sign logs `turn_heard`.
     pub(super) fn turn_retrying(&self, session: &Session, mut retry: Value) {
-        // Counted on a traced prompt's first_token span (`send_trace.rs`), turn or not.
-        crate::send_trace::retried(&session.id, &retry);
         let Some(turn) = session.turn() else { return };
         // Held while it logs, as `watch_silent_turn` does, so a sign the tap counts meanwhile
         // finds the retry to end.
         let mut silent = session.silent_turn.lock().unwrap_or_else(|e| e.into_inner());
         retry.set("turnId", json!(turn.turn_id));
-        // The deadline of the next try, for the chat's live countdown (`outage.rs`).
-        if let Some(at) = super::outage::retry_at(
-            crate::store::now_ms(),
-            retry.get("retryDelayMs").and_then(Value::as_u64),
-        ) {
-            retry.set("retryAt", json!(at));
-        }
-        // What the live line says and when (`retry_line`): one calm line, never per-retry words.
-        let line = retry_line(&retry);
-        retry.set("line", json!(line));
-        retry.set("showAfterMs", json!(if line == "busy" { 0 } else { UNAVAILABLE_QUIET_MS }));
-        // A retry the model API answered (a status: 429 capacity, 529 overloaded, a 5xx) is the
-        // agent at work waiting out a refusal, not a model gone quiet: the stalled count
-        // (`stalled_turn.rs`) starts again, and the turn is not due before the next try.
-        // cherry-chi-1, 2026-11-30/12-01: 30-55 turns an hour ended "no sign of work for 14m"
-        // seconds after Claude logged its 429 retries; each sat `stranded: error` until
-        // `acpmux retry`. A retry with no status (a route that never answered) moves nothing:
-        // `end_route_unanswered` bounds that one.
-        let answered = retry.get("errorStatus").and_then(Value::as_u64).is_some();
-        let delay_ms = retry.get("retryDelayMs").and_then(Value::as_u64).unwrap_or(0);
         self.append(session, "mux", "turn_retrying", retry);
         *silent = Some(turn.turn_id);
-        drop(silent);
-        if answered {
-            // Alive and on its model request (`stalled_turn.rs` `harness_beat`): the count starts
-            // again, and the turn waits on an open request, not a harness that never began.
-            self.harness_beat(session);
-            let next_try = self.clock_now().saturating_add(delay_ms.saturating_mul(1_000_000));
-            session.stalled_recheck.fetch_max(next_try, Ordering::Relaxed);
-            self.idle_wake.notify_one();
-        }
     }
 }
 
-/// Whether `message`, a turn's failure of `session_id`, is a joined machine's route refusing its
-/// credential: a sign-in failure in the agent's words from an agent whose only sign-in is the
-/// machine credential's placeholder (`claude_auth::joined_route`), and not an outage.
-pub(super) fn route_refusal(session_id: &str, message: &str) -> bool {
-    crate::claude_auth::joined_route(session_id)
-        && crate::claude_auth::is_sign_in_failure(message)
-        && !crate::turn_errors::says_unreachable(message)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hub::{Control, NewRequest, TurnInfo};
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "turn_retry_tests.rs"]
-mod tests;
+    #[test]
+    fn only_a_claude_retry_of_a_refused_sign_in_ends_its_turn() {
+        let claude = |status: u64, error: &str| {
+            claude_retry(&json!({"attempt": 3, "max_retries": 10,
+            "error_status": status, "error": error}))
+        };
+        assert!(sign_in_refused(&claude(401, "authentication_failed")));
+        assert!(sign_in_refused(&claude(403, "authentication_failed")));
+        assert!(!sign_in_refused(&claude(503, "server_error")));
+        assert!(!sign_in_refused(&claude(429, "rate_limit")));
+        let codex = codex_retry(&json!({"message": "Reconnecting... 3/5",
+            "codexErrorInfo": {"responseStreamDisconnected": {"httpStatusCode": 401}}}));
+        assert!(!sign_in_refused(&codex), "Codex's own retries are its to end");
+    }
+
+    /// A session of a test hub whose turn `turn-1` runs, and a refused retry at `attempt`.
+    async fn running_turn() -> (Arc<Hub>, Arc<Session>) {
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+        let mut cfg: crate::config::Config = serde_json::from_value(json!({
+            "harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"}))
+        .unwrap();
+        cfg.store.mode = crate::config::StoreMode::Memory;
+        let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+        let hub = Hub::new(cfg, store);
+        let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+        let session = hub.new_session(req).await.unwrap();
+        *session.turn.lock().unwrap() =
+            Some(TurnInfo::prompted("person", "hi", "turn-1", "p-1", Control::Local));
+        (hub, session)
+    }
+
+    fn refused(attempt: u64) -> Value {
+        claude_retry(&json!({"attempt": attempt, "max_retries": 10, "error_status": 401,
+            "error": "authentication_failed"}))
+    }
+
+    /// The first refused retry may be a sign-in being refreshed: it ends nothing. The second
+    /// ends the turn.
+    #[tokio::test]
+    async fn a_refused_sign_in_ends_its_turn_at_the_second_retry() {
+        let (hub, session) = running_turn().await;
+        hub.end_sign_in_refused(&session, &refused(1));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(session.steer_end.borrow().is_none(), "the first refused retry ends nothing");
+        hub.end_sign_in_refused(&session, &refused(2));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let ended = session.steer_end.borrow().clone();
+        let (_, answer) = ended.expect("the second refused retry ends the turn");
+        assert_eq!(answer.pointer("/_meta/acpmux/signInRefused/attempt"), Some(&json!(2)));
+    }
+
+    /// The end at the third retry, then the fourth: one end, the third's (review F2).
+    #[tokio::test]
+    async fn a_refused_sign_in_schedules_one_end_per_turn() {
+        let (hub, session) = running_turn().await;
+        hub.end_sign_in_refused(&session, &refused(3));
+        hub.end_sign_in_refused(&session, &refused(4));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let ended = session.steer_end.borrow().clone();
+        let (turn, answer) = ended.expect("the turn ends");
+        assert_eq!(turn, "turn-1");
+        assert_eq!(answer.pointer("/_meta/acpmux/signInRefused/attempt"), Some(&json!(3)));
+    }
+
+    /// A new agent for the turn (a failover keeps the turn id) before the end runs: the end is
+    /// not carried out on it (review F1).
+    #[tokio::test]
+    async fn a_refused_sign_in_end_spares_the_turns_next_agent() {
+        let (hub, session) = running_turn().await;
+        hub.end_sign_in_refused(&session, &refused(3));
+        hub.hold_stalled_count(&session);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(session.steer_end.borrow().is_none(), "the next agent's turn is not ended");
+        // That agent's own refused retries still end the turn.
+        hub.end_sign_in_refused(&session, &refused(3));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let end = session.steer_end.borrow().clone();
+        assert_eq!(
+            end.map(|(turn, _)| turn).as_deref(),
+            Some("turn-1"),
+            "the next agent's refusal ends it"
+        );
+    }
+
+    #[test]
+    fn a_refused_sign_in_fails_typed_as_signed_out() {
+        let answer = json!({"stopReason": "cancelled", "_meta": {"acpmux": {"signInRefused":
+            {"attempt": 3, "errorStatus": 401, "error": "authentication_failed"}}}});
+        let mut e = Hub::sign_in_refused_error(&answer).unwrap();
+        crate::recovery::annotate(&mut e, None);
+        assert_eq!(
+            e.data.as_ref().unwrap()["errorKind"],
+            crate::recovery::kind::AUTH_SIGNED_OUT,
+            "{e:?}"
+        );
+        assert!(Hub::sign_in_refused_error(&json!({"stopReason": "cancelled"})).is_none());
+    }
+
+    #[test]
+    fn claude_line_keeps_what_a_client_shows() {
+        let line = json!({"type": "system", "subtype": "api_retry", "attempt": 7, "max_retries": 10,
+            "retry_delay_ms": 75000, "error_status": 503, "error": "server_error"});
+        assert_eq!(
+            claude_retry(&line),
+            json!({"source": "claude", "attempt": 7, "maxRetries": 10, "retryDelayMs": 75000,
+                "errorStatus": 503, "error": "server_error"})
+        );
+        let bare = json!({"attempt": 1, "max_retries": 10, "error": "unknown"});
+        assert_eq!(
+            claude_retry(&bare),
+            json!({"source": "claude", "attempt": 1, "maxRetries": 10})
+        );
+    }
+
+    #[test]
+    fn codex_error_reads_its_count_and_status() {
+        let err = json!({"message": "Reconnecting... 2/5", "willRetry": true,
+            "codexErrorInfo": {"responseStreamDisconnected": {"httpStatusCode": 502}},
+            "additionalDetails": "stream disconnected before completion"});
+        assert_eq!(
+            codex_retry(&err),
+            json!({"source": "codex", "attempt": 2, "maxRetries": 5, "errorStatus": 502,
+                "error": "stream disconnected before completion"})
+        );
+        let plain = json!({"message": "stream error: connection reset", "willRetry": true});
+        assert_eq!(
+            codex_retry(&plain),
+            json!({"source": "codex", "error": "stream error: connection reset"})
+        );
+        let bare = json!({"message": "Reconnecting... 1", "willRetry": true});
+        assert_eq!(codex_retry(&bare), json!({"source": "codex", "attempt": 1}));
+    }
+
+    #[test]
+    fn attempt_is_the_last_count() {
+        assert_eq!(attempt_of("Reconnecting... 2/5"), Some((2, 5)));
+        assert_eq!(attempt_of("retrying (3/10)…"), Some((3, 10)));
+        assert_eq!(attempt_of("see /v1/responses"), None);
+        assert_eq!(attempt_of("6/5"), None);
+    }
+}

@@ -17,15 +17,19 @@ wire_literal! {
 }
 
 wire_literal! {
+    LitAllow = "allow"
+}
+
+wire_literal! {
     LitAttachment = "attachment"
 }
 
 wire_literal! {
-    LitCeiling = "ceiling"
+    LitChief = "chief"
 }
 
 wire_literal! {
-    LitChief = "chief"
+    LitCloud = "cloud"
 }
 
 wire_literal! {
@@ -49,11 +53,15 @@ wire_literal! {
 }
 
 wire_literal! {
+    LitEc = "EC"
+}
+
+wire_literal! {
     LitEvent = "event"
 }
 
 wire_literal! {
-    LitFits = "fits"
+    LitGroup = "group"
 }
 
 wire_literal! {
@@ -62,6 +70,10 @@ wire_literal! {
 
 wire_literal! {
     LitLinkPreview = "link_preview"
+}
+
+wire_literal! {
+    LitMac = "mac"
 }
 
 wire_literal! {
@@ -85,11 +97,15 @@ wire_literal! {
 }
 
 wire_literal! {
+    LitOidc = "oidc"
+}
+
+wire_literal! {
     LitOp = "op"
 }
 
 wire_literal! {
-    LitOver = "over"
+    LitP256 = "P-256"
 }
 
 wire_literal! {
@@ -101,7 +117,7 @@ wire_literal! {
 }
 
 wire_literal! {
-    LitRunaway = "runaway"
+    LitSlack = "slack"
 }
 
 wire_literal! {
@@ -109,7 +125,7 @@ wire_literal! {
 }
 
 wire_literal! {
-    LitSpare = "spare"
+    LitSpendCap = "spend_cap"
 }
 
 wire_literal! {
@@ -118,14 +134,6 @@ wire_literal! {
 
 wire_literal! {
     LitText = "text"
-}
-
-wire_literal! {
-    LitTier = "tier"
-}
-
-wire_literal! {
-    LitUnused = "unused"
 }
 
 wire_literal! {

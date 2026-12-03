@@ -22,7 +22,6 @@ import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
-import { COMPOSER_MD, PLUS_PICKER } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("composer-claude-split.test.ts", async () => {
   setDefaultTimeout(240_000);
@@ -76,8 +75,6 @@ await requireBrowserLane("composer-claude-split.test.ts", async () => {
     plus: boolean;
     /** Whether Send draws with an empty draft (the chat's waits for a draft; the New Tab page's always draws). */
     sendAtRest: boolean;
-    /** New Tab's card (2026-11-25): the quiet row is the bar inside the card, under the field. */
-    chipsInCard?: boolean;
   };
   const COMPOSERS: Stage[] = [
     {
@@ -92,14 +89,13 @@ await requireBrowserLane("composer-claude-split.test.ts", async () => {
     {
       name: "New Tab composer",
       entry: "agent-pane.new-tab",
-      // Minimal, the page cmux ships, draws the split.
+      // Cards (composer-mic pins it), the first dot, draws the split; Default keeps its chips in the box.
       variant: "composer-mic",
       composer: ".nt-composer",
       box: ".nt-box",
       // The New Tab page has no + button (it takes pastes and drops): its box has no +.
       plus: false,
       sendAtRest: true,
-      chipsInCard: true,
     },
   ];
 
@@ -140,7 +136,7 @@ await requireBrowserLane("composer-claude-split.test.ts", async () => {
   /** Where the composer's parts draw. */
   const layout = (page: Page, stage: Stage) =>
     page.evaluate(
-      ({ composer, box, PLUS_PICKER }) => {
+      ({ composer, box }) => {
         const root = document.querySelector<HTMLElement>(composer)!;
         const card = root.querySelector<HTMLElement>(box)!;
         const rect = (element: Element | null): Rect | null => {
@@ -189,29 +185,22 @@ await requireBrowserLane("composer-claude-split.test.ts", async () => {
           ),
           mic: rect(card.querySelector(".acpmux-mic")),
           send: rect(card.querySelector(".acpmux-send")),
-          plus: rect(card.querySelector(PLUS_PICKER)),
+          plus: rect(card.querySelector(".acpmux-composer-plus .acpmux-picker-button")),
         };
       },
-      { composer: stage.composer, box: stage.box, PLUS_PICKER },
+      { composer: stage.composer, box: stage.box },
     );
 
   for (const [engine] of engines) {
     for (const stage of COMPOSERS)
-      test(`${engine}: ${stage.name}: the box keeps the prompt, mic and Send; the mode and the model button sit in the quiet row (under the box, or the bar of New Tab's card)`, async () => {
+      test(`${engine}: ${stage.name}: the box keeps the prompt, mic and Send; the mode and the model button sit in the quiet row under it`, async () => {
         const page = await open(engine, stage);
         const at = await layout(page, stage);
         await page.close();
+        expect(at.inBox, "no chip in the box").toEqual({ model: false, effort: false, mode: false });
         expect(at.foot, "the quiet row draws").not.toBeNull();
-        if (stage.chipsInCard) {
-          // New Tab's card: the mode and the model are the bar inside the card, under the field.
-          expect(at.inBox, "the chips are in the card").toMatchObject({ model: true, mode: true });
-          expect(at.foot!.top, "the bar is inside the card").toBeGreaterThanOrEqual(at.box.top - 0.5);
-          expect(at.foot!.bottom, "the bar is inside the card").toBeLessThanOrEqual(at.box.bottom + 0.5);
-        } else {
-          expect(at.inBox, "no chip in the box").toEqual({ model: false, effort: false, mode: false });
-          expect(at.foot!.top, "the row is under the box").toBeGreaterThanOrEqual(at.box.bottom - 0.5);
-          expect(at.foot!.top - at.box.bottom, "a few px under it").toBeLessThanOrEqual(8);
-        }
+        expect(at.foot!.top, "the row is under the box").toBeGreaterThanOrEqual(at.box.bottom - 0.5);
+        expect(at.foot!.top - at.box.bottom, "a few px under it").toBeLessThanOrEqual(8);
         expect(at.mic, "the mic is in the box").not.toBeNull();
         if (stage.sendAtRest) expect(at.send, "Send is in the box").not.toBeNull();
         else expect(at.send, "no Send with an empty draft").toBeNull();
@@ -234,19 +223,12 @@ await requireBrowserLane("composer-claude-split.test.ts", async () => {
         expect(at.effort!.right, "the effort is inside the model button").toBeLessThanOrEqual(
           at.modelButton!.right + 0.5,
         );
-        if (stage.chipsInCard) {
-          // New Tab's card bar is +, the chips, then the mic and Send at the right (#57406): the chips end
-          // one bar gap before the mic.
-          expect(at.end, "the row ends before the mic").toBeLessThanOrEqual(at.mic!.left + 0.5);
-          expect(at.mic!.left - at.end, "the row ends near the mic").toBeLessThanOrEqual(14);
-        } else expect(at.box.right - at.end, "the row ends near the box's right side").toBeLessThanOrEqual(14);
-        // The context ring stands just left of the model button (Lawrence and Lucas 2026-11-11), so the row
-        // ends on the effort. The chat has its ring; the New Tab page has no chat yet, so no ring.
-        expect(Boolean(at.ring), "the chat's quiet row draws the context ring").toBe(stage.plus);
+        expect(at.box.right - at.end, "the row ends near the box's right side").toBeLessThanOrEqual(14);
+        // Claude Code ends the row on the context ring, right of the model button, once there is usage.
+        // The chat's ring keeps its place from the start; the New Tab page has no chat yet, so no ring.
+        expect(Boolean(at.ring), "the chat's quiet row ends on the context ring").toBe(stage.plus);
         if (at.ring)
-          expect(at.ring.right, "the ring comes before the model button").toBeLessThanOrEqual(
-            at.modelButton!.left + 0.5,
-          );
+          expect(at.ring.left, "the ring follows the model button").toBeGreaterThanOrEqual(at.modelButton!.right - 0.5);
       });
 
     for (const stage of COMPOSERS)
@@ -274,7 +256,7 @@ await requireBrowserLane("composer-claude-split.test.ts", async () => {
     test(`${engine}: + is its glyph, named Add, its tooltip "Add files and more"`, async () => {
       const page = await open(engine, COMPOSERS[0]!);
       const plus = await page
-        .locator(PLUS_PICKER)
+        .locator(".acpmux-composer-plus .acpmux-picker-button")
         .first()
         .evaluate((element) => ({
           text: element.textContent?.trim() ?? "",
@@ -299,8 +281,7 @@ await requireBrowserLane("composer-claude-split.test.ts", async () => {
               const r = element.getBoundingClientRect();
               return r.width ? { left: r.left, right: r.right } : null;
             };
-            // The check is drawn (MenuCheckGlyph, an SVG), not a text glyph.
-            const check = row.querySelector(".ui-menu-check .ui-menu-check-glyph");
+            const check = row.querySelector(".ui-menu-check")?.textContent?.trim() ?? "";
             return {
               checked: row.hasAttribute("data-checked"),
               check: check ? box(".ui-menu-check") : null,
@@ -339,7 +320,7 @@ await requireBrowserLane("composer-claude-split.test.ts", async () => {
             }),
           selector,
         );
-      await page.locator(PLUS_PICKER).first().click();
+      await page.locator(".acpmux-composer-plus .acpmux-picker-button").first().click();
       const rows = page.locator(".acpmux-menu .acpmux-menu-item");
       await rows.first().waitFor();
       const count = await rows.count();
@@ -352,7 +333,7 @@ await requireBrowserLane("composer-claude-split.test.ts", async () => {
       expect(plusRows[count - 1], "the row under the pointer").toBe(true);
       await page.keyboard.press("Escape");
 
-      await page.locator(COMPOSER_MD).first().click();
+      await page.locator(".acpmux-composer-box .acpmux-md").first().click();
       await page.keyboard.type("@");
       const files = page.locator(".acpmux-mention-row");
       const listed = await files

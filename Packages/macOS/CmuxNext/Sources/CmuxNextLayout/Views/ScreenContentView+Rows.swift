@@ -29,16 +29,14 @@ extension ScreenContentView {
 
     /// Feeds every row column the current rows and focus (called with each
     /// `syncScroll`). A column that stops overflowing drops its offset.
-    /// `glides`: its rows glide from where they show to their places (a row height changed so that they fit). False for
-    /// a structural change: a close that leaves the rest fitting the column is one commit, and its rows are at their
-    /// places in the frame that shows it, never on their way beside the ground of the row that left.
     /// Returns true if a spring needs frames.
     @discardableResult
-    func syncRows(focused: PaneID?, source: ColumnFocusSource, animated: Bool, glides: Bool, reveals: Bool) -> Bool {
+    func syncRows(focused: PaneID?, source: ColumnFocusSource, animated: Bool, reveals: Bool) -> Bool {
         var needsFrames = false
         let scrolling = baseGeometry.rowStacks.filter { $0.value.scrolls }
         for id in rowScrolls.keys where scrolling[id] == nil {
-            if animated, glides { carryRowOffset(of: id) }
+            // A close that leaves the rest fitting the column: its frames glide from where they show.
+            if animated { carryRowOffset(of: id) }
             rowScrolls[id] = nil
         }
         for (id, stack) in scrolling {
@@ -54,12 +52,13 @@ extension ScreenContentView {
     }
 
     /// A row column that stops scrolling drops its offset: its pane and divider springs start where
-    /// they show at that offset, so a change of row heights glides instead of jumping by it.
+    /// they show at that offset, so the change glides instead of jumping by it.
     private func carryRowOffset(of id: ColumnID) {
         guard let offset = rowScrolls[id]?.state.spring.value, abs(offset) > 0.25,
               let column = layout.columns.first(where: { $0.id == id }) else { return }
         let splits = Set(column.trees.flatMap(\.splits))
         for pane in column.trees.flatMap(\.panes) { paneFrames[pane]?.y.value -= offset }
+        closingPanes.shiftY(inRowColumn: id, by: -offset) // FRAME OWNER S3c: closing panes there keep where they show
         for kind in Array(dividerFrames.keys) {
             let inColumn: Bool = switch kind {
             case let .split(split): splits.contains(split)
@@ -70,7 +69,8 @@ extension ScreenContentView {
         }
     }
 
-    /// Steps the row springs on `spring` (the scroll spring); true while one moves.
+    /// Steps the row springs on `spring` (the scroll spring, or a close's while the close moves);
+    /// true while one moves.
     func stepRows(_ dt: Double, spring: SpringParameters) -> Bool {
         var moving = false
         for id in Array(rowScrolls.keys) where rowScrolls[id]?.state.isGestureActive == false {
@@ -109,6 +109,7 @@ extension ScreenContentView {
     }
 
     func beginRowScroll(_ column: ColumnID) {
+        scrollRidesFrames = false
         rowScrolls[column]?.state.reduce(.gestureBegan)
     }
 
@@ -122,16 +123,19 @@ extension ScreenContentView {
 
     @discardableResult
     func endRowScroll(_ column: ColumnID, timestamp: TimeInterval) -> Bool {
-        guard let scroll = rowScrolls[column] else { return false }
+        guard var scroll = rowScrolls[column] else { return false }
         let effects = scroll.state.reduce(.gestureEnded(time: timestamp, animated: !context.reduceMotion))
+        rowScrolls[column] = scroll
         return applyRow(effects)
     }
 
     /// One mouse wheel notch on the vertical axis.
     @discardableResult
     func discreteRowScroll(_ column: ColumnID, direction: Int) -> Bool {
-        guard let scroll = rowScrolls[column] else { return false }
+        scrollRidesFrames = false
+        guard var scroll = rowScrolls[column] else { return false }
         let effects = scroll.state.reduce(.wheel(direction: direction, animated: !context.reduceMotion))
+        rowScrolls[column] = scroll
         return applyRow(effects)
     }
 

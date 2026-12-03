@@ -5,7 +5,6 @@
 // where the chat can move to a Claude route that works.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -51,9 +50,13 @@ const { signedOutHarnesses } = await import("../src/agent-session/acpmux/signIn"
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root.unmount());
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const failed = {

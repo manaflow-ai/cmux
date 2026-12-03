@@ -32,14 +32,17 @@ test("a group title that is its page's title is not drawn; one that starts with 
   expect(shownGroupTitle("Updates", undefined)).toBe("Updates");
 });
 
-test("Settings > Updates draws its title once, and its curated Application card holds Update channel", async () => {
+test("Settings > Updates draws its title once and its advanced group as Advanced", async () => {
   page = await renderPage({ path: "/settings/updates" });
   await settle();
   const section = page.container.querySelector('[data-section="updates"]');
   expect(section?.querySelector(".section-title")?.textContent).toBe("Updates");
-  expect(groupTitles(section)).toEqual(["Application"]);
-  expect(section?.querySelector('[data-group="updates.app-update"] [data-row-key="updates.channel"]')).not.toBeNull();
-  expect(section?.querySelector('[data-row-key="updates.idleInstallQuietSeconds"]')).toBeNull();
+  expect(groupTitles(section)).toEqual(["Advanced"]);
+  // The rows stay, in their groups.
+  expect(
+    section?.querySelector('[data-group="settings.group.updates"] [data-row-key="updates.channel"]'),
+  ).not.toBeNull();
+  expect(section?.querySelector('[data-row-key="updates.idleInstallQuietSeconds"]')).not.toBeNull();
 });
 
 test("no category page draws a group title that is its own title", async () => {

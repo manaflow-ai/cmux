@@ -183,9 +183,9 @@ import Testing
         }
     }
 
-    /// An archived workspace draws dimmed at the end of its list (`sinksArchived`), selected or not, so it is a stop
-    /// there: Previous is the last live row above it and Next wraps to the first.
-    @Test func aSelectedArchivedRowStepsFromTheEndOfItsList() {
+    /// An archived workspace sits in the closed Archive section at the bottom, but selected it draws in its place:
+    /// Next and Previous are the rows around that place, not the ends of the list.
+    @Test func aSelectedArchivedRowStepsFromItsPlace() {
         Self.withFolds {
             var archived = Self.row("old")
             archived.isArchived = true
@@ -193,10 +193,10 @@ import Testing
             let model = SidebarModel(sections: [SidebarSection(kind: .machine(machine), nodes: [
                 .workspace(Self.row("first")), .workspace(archived), .workspace(Self.row("second")), .workspace(Self.row("third")),
             ])])
-            #expect(model.itemOrder.rows == Self.ids(["first", "second", "third", "old"]))
+            #expect(model.itemOrder.rows == Self.ids(["first", "second", "third"]))
             let selected = SidebarItem.workspace(WorkspaceID("old"))
-            #expect(model.step(from: selected, by: -1, Self.numbers) == .workspace(WorkspaceID("third")))
-            #expect(model.step(from: selected, by: 1, Self.numbers) == .workspace(WorkspaceID("first")))
+            #expect(model.step(from: selected, by: 1, Self.numbers) == .workspace(WorkspaceID("second")))
+            #expect(model.step(from: selected, by: -1, Self.numbers) == .workspace(WorkspaceID("first")))
         }
     }
 
@@ -229,9 +229,9 @@ import Testing
         }
     }
 
-    /// An archived link draws dimmed in its place (`sinksArchived` moves only workspaces), so with every item a stop
-    /// Previous from the selected Done row below it is the link, and Next is the row drawn after the Done row.
-    @Test func anArchivedLinkDrawnInPlaceIsAStopAboveADoneRow() {
+    /// An archived link the opened Archive lists at the bottom is no stop before a Done row above it: from the
+    /// selected Done row, Previous and Next are the rows drawn around it.
+    @Test func anArchivedItemIsNoAnchorForADoneRowAboveIt() {
         Self.withFolds {
             var link = SidebarListItem(id: "old-link", ref: .url("https://example.com"), title: "Example")
             link.isArchived = true
@@ -239,9 +239,10 @@ import Testing
             let model = SidebarModel(sections: [SidebarSection(kind: .machine(machine), nodes: [
                 .workspace(Self.row("first")), .item(link), .workspace(Self.done("finished")), .workspace(Self.row("second")),
             ])])
+            model.openDoneFolds = [.archive]
             let all = SidebarNavigationSettings(numbering: .allItems, stepping: .allItems)
             let selected = SidebarItem.workspace(WorkspaceID("finished"))
-            #expect(model.step(from: selected, by: -1, all) == .topItem(LayoutItemID("old-link")))
+            #expect(model.step(from: selected, by: -1, all) == .workspace(WorkspaceID("first")))
             #expect(model.step(from: selected, by: 1, all) == .workspace(WorkspaceID("second")))
         }
     }

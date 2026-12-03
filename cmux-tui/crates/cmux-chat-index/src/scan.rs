@@ -114,25 +114,14 @@ pub(crate) fn is_person_chat(entry: &ChatEntry) -> bool {
 }
 
 /// acpmux's model probes run in `<acpmux home>/unattended` (`protected_folders::unattended_cwd`:
-/// `~/.acpmux/unattended`, `~/.acpmux/builds/<key>/unattended`, or `<temp>/acpmux-unattended-<uid>`
-/// when that folder is guarded or in the home folder's git repository), a folder no person works in.
+/// `~/.acpmux/unattended`, `~/.acpmux/builds/<key>/unattended`, or `<temp>/acpmux-unattended`), a
+/// folder no person works in.
 fn is_probe_session(entry: &ChatEntry) -> bool {
-    entry.cwd.as_deref().is_some_and(is_probe_folder)
-}
-
-fn is_probe_folder(cwd: &str) -> bool {
+    let Some(cwd) = entry.cwd.as_deref() else { return false };
     let parts: Vec<&str> =
         cwd.trim_end_matches('/').split('/').filter(|part| !part.is_empty()).collect();
-    // The temp fallback: `acpmux-unattended-<uid>` (older builds: `acpmux-unattended`).
-    let temp = |part: &&str| {
-        part.strip_prefix("acpmux-unattended").is_some_and(|rest| {
-            rest.is_empty()
-                || rest
-                    .strip_prefix('-')
-                    .is_some_and(|uid| !uid.is_empty() && uid.chars().all(|c| c.is_ascii_digit()))
-        })
-    };
-    parts.last().is_some_and(temp)
+    // The fallback when the acpmux home is guarded: `<temp dir>/acpmux-unattended`.
+    parts.last() == Some(&"acpmux-unattended")
         || (parts.last() == Some(&"unattended")
             && parts.iter().any(|part| part.starts_with(".acpmux")))
 }
@@ -174,7 +163,3 @@ fn is_chief_markup(title: &str) -> bool {
         && b.chars().all(|c| c.is_ascii_digit())
         && (rest.starts_with("user:") || rest.starts_with("assistant:"))
 }
-
-#[cfg(test)]
-#[path = "scan_probe_folder_tests.rs"]
-mod probe_folder_tests;

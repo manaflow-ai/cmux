@@ -14,6 +14,10 @@ struct TerminalKeyBar: View {
     /// Scroller keys clipped at its edges (`KeyBarClipping`): hidden from
     /// accessibility, offered as row actions.
     @State private var clipped = KeyBarClippedKeys()
+    /// The pinned keys' width: nothing is drawn under them.
+    @State private var pinnedWidth: CGFloat = 0
+    /// How far the row is scrolled past its start (points).
+    @State private var scrolled: CGFloat = 0
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -24,12 +28,32 @@ struct TerminalKeyBar: View {
             KeyBarScrollerKeys(model: model, clipped: clipped)
         }
         .scrollIndicators(.hidden)
-        // Apple's scroll edge effect, not a hand-made mask: keys soften as
-        // they slide under the pinned keys (the scroller's leading bar, so
-        // the system draws the effect behind them) and off the trailing
-        // edge. Soft, the style iOS gives a toolbar over scrolling content
-        // (HIG, Scroll views: "scroll edge effect").
-        .scrollEdgeEffectStyle(.soft, for: .horizontal)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            geometry.contentOffset.x + geometry.contentInsets.leading
+        } action: { _, new in
+            // The fade only depends on the first `KeyRowFade.width` points:
+            // past them the value stops changing, so the bar stops updating.
+            let clamped = min(KeyRowFade.width, max(0, new.rounded()))
+            if clamped != scrolled { scrolled = clamped }
+        }
+        // Keys dissolve over 24 pt as they reach the pinned keys, more the
+        // farther the row is scrolled, as under an iOS toolbar (classic's
+        // `AccessoryEdgeFadeScrollView`); nothing is drawn under the pinned
+        // glass keys themselves. iOS's own soft edge effect is hidden on this
+        // edge: over these glass keys it drew a uniform dim band with a hard
+        // seam where it ended.
+        .mask(alignment: .leading) {
+            let edge = KeyRowFade().leadingEdgeAlpha(scrolled: scrolled)
+            HStack(spacing: 0) {
+                Color.clear.frame(width: pinnedWidth)
+                LinearGradient(colors: [.black.opacity(edge), .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: KeyRowFade.width)
+                Rectangle()
+            }
+            // Measured from the scroller's own edge, not its safe area (the bar's inset).
+            .ignoresSafeArea()
+        }
+        .scrollEdgeEffectHidden(true, for: .leading)
         // The pinned keys are the scroller's leading bar, as a toolbar is a
         // scroll view's: the keys scroll under them.
         .safeAreaBar(edge: .leading, spacing: TerminalDockMetrics.keySpacing) {
@@ -45,6 +69,7 @@ struct TerminalKeyBar: View {
             // The gaps between the pinned keys take their taps too, so none
             // falls through to a hidden key scrolled under them.
             .contentShape(.rect)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pinnedWidth = $0 }
         }
         // Room above and below the 28 pt row for the glass's touch lift,
         // which the scroller would otherwise clip; the row's layout height
@@ -104,10 +129,9 @@ struct KeyBarScrollerKey: View {
         Group {
             if key == .paste {
                 // The system paste control: no "Allow Paste" prompt (Codex QA F14).
-                // It draws its own cap: no glass over it (`PasteKeyCap`).
                 PasteKeyCap(model: model)
                     .frame(width: TerminalDockMetrics.minKeyWidth, height: TerminalDockMetrics.keyRowHeight)
-                    .clipShape(RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
+                    .keyGlass(armed: false)
             } else {
                 KeyCap(key: key, model: model)
             }
@@ -226,8 +250,7 @@ struct KeyCapStyle: ButtonStyle {
                     Capsule().fill(Color.cmuxMobileOnAccent).frame(height: 2).padding(.horizontal, 7).padding(.bottom, 2)
                 }
             }
-            .cmuxMobilePressFill(configuration.isPressed,
-                                 in: RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
+            .opacity(configuration.isPressed ? 0.7 : 1)
             .contentShape(.rect(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
     }
 }
@@ -239,9 +262,6 @@ enum KeyRowGlass {
     static let cornerRadius: CGFloat = 8
     /// Space the scroller leaves above and below its keys for the glass's lift on touch.
     static let liftRoom: CGFloat = 8
-    /// Paste's own cap (`PasteKeyCap`): opaque, the tone of a glass key over
-    /// the terminal's black.
-    static let pasteBackground = UIColor(white: 0.2, alpha: 1)
 }
 
 extension View {
@@ -254,13 +274,6 @@ extension View {
 /// The key row's Paste: a `UIPasteControl` that pastes into the terminal
 /// surface. A tap on it is the explicit paste gesture iOS trusts, so it never
 /// raises the "Allow Paste" prompt (Codex QA F14).
-///
-/// iOS draws the control's glyph itself and draws nothing when it cannot
-/// show that glyph plainly: covered by another layer, or with no contrast
-/// to its background. The key drew blank (Leo's screenshot, 2026-11-21)
-/// with a clear background under SwiftUI's glass, which wraps the view in
-/// its own layers. So the control draws its own opaque cap in the glass
-/// keys' tone, with no glass over it.
 struct PasteKeyCap: UIViewRepresentable {
     let model: TerminalModel
 
@@ -268,9 +281,9 @@ struct PasteKeyCap: UIViewRepresentable {
         let configuration = UIPasteControl.Configuration()
         configuration.displayMode = .iconOnly
         configuration.cornerStyle = .medium
-        // Opaque, near the dark glass keys over the terminal's black.
-        configuration.baseBackgroundColor = KeyRowGlass.pasteBackground
-        configuration.baseForegroundColor = .white
+        // The glass behind it is drawn by SwiftUI (`keyGlass`), like every other key.
+        configuration.baseBackgroundColor = .clear
+        configuration.baseForegroundColor = .label
         let control = UIPasteControl(configuration: configuration)
         control.target = model.controller?.surface
         control.accessibilityIdentifier = "terminal.key.paste"

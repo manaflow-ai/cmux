@@ -8,17 +8,10 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { DiffSource } from "../src/diff/generated/protocol";
 import type { DiffTransport } from "../src/diff/transport";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { diffSessionRequest, HIDE_WHITESPACE_CAPABILITY, hideWhitespaceAvailable } = await importWithDom(
-  () => import("../src/diff-viewer/session"),
-);
-const { NO_HOST_CAPABILITIES, overflowMenuItems } = await importWithDom(() => import("../src/toolbar-model"));
-const { blobFingerprint, patchFingerprint, toggleViewedItem, viewedStateOfItem } = await importWithDom(
-  () => import("../src/viewed-files"),
-);
-const { sanitizeViewerPrefs } = await importWithDom(() => import("../src/viewer-prefs"));
+import { diffSessionRequest, HIDE_WHITESPACE_CAPABILITY, hideWhitespaceAvailable } from "../src/diff-viewer/session";
+import { NO_HOST_CAPABILITIES, overflowMenuItems } from "../src/toolbar-model";
+import { blobFingerprint, patchFingerprint, toggleViewedItem, viewedStateOfItem } from "../src/viewed-files";
+import { sanitizeViewerPrefs } from "../src/viewer-prefs";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -58,9 +51,12 @@ beforeAll(() => {
   host = window.document.getElementById("root")!;
 });
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root?.unmount());
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const transport = {} as DiffTransport;
@@ -105,15 +101,7 @@ test("the next session asks for ignoreWhitespace only when it is on and can appl
 test("the menu row is checked only where it applies", () => {
   const row = (hideWhitespace: boolean, available: boolean) =>
     overflowMenuItems(
-      {
-        collapsed: false,
-        hideImports: false,
-        hideWhitespace,
-        loadFullFiles: false,
-        richPreview: false,
-        wordDiffs: true,
-        wordWrap: false,
-      },
+      { hideImports: false, hideWhitespace, loadFullFiles: false, richPreview: false, wordDiffs: true },
       { ...NO_HOST_CAPABILITIES, hideWhitespace: available },
     ).find((item) => item.id === "hide-whitespace");
   expect(row(true, true)).toMatchObject({ available: true, checked: true });
@@ -188,15 +176,7 @@ test("an unavailable row does nothing and says why", async () => {
 test("the check mark follows what the shown session did, once it answered", () => {
   const row = (hideWhitespace: boolean, whitespaceHidden: boolean | null) =>
     overflowMenuItems(
-      {
-        collapsed: false,
-        hideImports: false,
-        hideWhitespace,
-        loadFullFiles: false,
-        richPreview: false,
-        wordDiffs: true,
-        wordWrap: false,
-      },
+      { hideImports: false, hideWhitespace, loadFullFiles: false, richPreview: false, wordDiffs: true },
       { ...NO_HOST_CAPABILITIES, hideWhitespace: true },
       whitespaceHidden,
     ).find((item) => item.id === "hide-whitespace");
@@ -210,15 +190,7 @@ test("the check mark follows what the shown session did, once it answered", () =
 test("a patch with white space hidden is never copied as a git apply command", () => {
   const copyRow = (whitespaceHidden: boolean | null) =>
     overflowMenuItems(
-      {
-        collapsed: false,
-        hideImports: false,
-        hideWhitespace: true,
-        loadFullFiles: false,
-        richPreview: false,
-        wordDiffs: true,
-        wordWrap: false,
-      },
+      { hideImports: false, hideWhitespace: true, loadFullFiles: false, richPreview: false, wordDiffs: true },
       { ...NO_HOST_CAPABILITIES, hideWhitespace: true },
       whitespaceHidden,
     ).find((item) => item.id === "copy-git-apply");

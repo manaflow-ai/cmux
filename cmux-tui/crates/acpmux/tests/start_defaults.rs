@@ -1,5 +1,5 @@
 //! A new chat starts on the catalog's default model and effort (Codex:
-//! GPT-6.2 Sol at high, Claude Code: Opus 5.5 at medium), never on the harness
+//! GPT-6.1 Sol, Claude Code: Opus 5.5, both medium), never on the harness
 //! CLI's own default; the person's pick in a chat is saved in config.json
 //! `defaults` and a new chat after a daemon restart starts on it (cx-qtmy2,
 //! cx-fusxy). With nothing picked, the harness's own config (Codex's
@@ -170,17 +170,17 @@ async fn a_new_chat_starts_on_the_catalog_default_then_on_the_persons_pick_after
 
     // Nothing picked yet: the catalog's defaults, set by acpmux on the new chat.
     let codex = app.new_chat("codex").await;
-    assert_eq!(take_calls(&calls), set("gpt-6.2-sol", "high"));
+    assert_eq!(take_calls(&calls), set("gpt-6.1-sol", "medium"));
     app.new_chat("claude").await;
     assert_eq!(take_calls(&calls), set("claude-opus-5-5", "medium"));
     let harnesses = app.call("_acpmux/harnesses", json!({})).await;
     assert_eq!(
         harnesses["harnesses"]["codex"]["start"],
-        json!({"model": "gpt-6.2-sol", "modelSource": "catalog", "effort": "high", "effortSource": "catalog"})
+        json!({"model": "gpt-6.1-sol", "modelSource": "catalog", "effort": "medium", "effortSource": "catalog"})
     );
 
     // The chip naming the model the chat already runs is no pick and is not sent again.
-    app.call("session/set_model", json!({"sessionId": codex, "modelId": "gpt-6.2-sol"})).await;
+    app.call("session/set_model", json!({"sessionId": codex, "modelId": "gpt-6.1-sol"})).await;
     assert_eq!(take_calls(&calls), vec![]);
     assert_eq!(saved(&dir, "codex"), Value::Null);
 
@@ -204,34 +204,6 @@ async fn a_new_chat_starts_on_the_catalog_default_then_on_the_persons_pick_after
     assert_eq!(take_calls(&calls), set("gpt-6-astra", "high"));
     app.new_chat("claude").await;
     assert_eq!(take_calls(&calls), set("claude-opus-5-5", "medium"));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// Leo 2026-11-27: "it should purely just be new tab". A pick in a chat is the next new chat's
-/// start, but never New Tab's: `start.newTab` names the model below that saved pick.
-#[tokio::test]
-async fn a_pick_in_a_chat_is_not_new_tabs_start_model() {
-    let (dir, calls) = home("newtab-own");
-    let daemon = hub(&dir);
-    let mut app = client(&daemon);
-    let codex = app.new_chat("codex").await;
-    take_calls(&calls);
-    let start_of = |h: &Value| h["harnesses"]["codex"]["start"].clone();
-    // Nothing picked: no New Tab start of its own.
-    assert_eq!(start_of(&app.call("_acpmux/harnesses", json!({})).await)["newTab"], Value::Null);
-
-    app.call("session/set_model", json!({"sessionId": codex, "modelId": "gpt-6-astra"})).await;
-    let start = start_of(&app.call("_acpmux/harnesses", json!({})).await);
-    assert_eq!((&start["model"], &start["modelSource"]), (&json!("gpt-6-astra"), &json!("saved")));
-    assert_eq!(start["newTab"], json!({"model": "gpt-6.2-sol", "modelSource": "catalog"}));
-
-    // A pick of the catalog's own model is saved too: New Tab still hears its start is the
-    // catalog's, no Settings choice, so the page may start on the chat the person is on
-    // (webviews selectedChatPick.ts; Austin 2026-12-01: Cmd+N from a Fable chat opened on Opus).
-    app.call("session/set_model", json!({"sessionId": codex, "modelId": "gpt-6.2-sol"})).await;
-    let start = start_of(&app.call("_acpmux/harnesses", json!({})).await);
-    assert_eq!((&start["model"], &start["modelSource"]), (&json!("gpt-6.2-sol"), &json!("saved")));
-    assert_eq!(start["newTab"], json!({"model": "gpt-6.2-sol", "modelSource": "catalog"}));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -297,35 +269,8 @@ async fn a_refused_start_model_is_skipped_and_a_saved_effort_the_model_lacks_giv
     // The chat still starts (on the harness's own model), with the effort set.
     app.new_chat("claude").await;
     assert_eq!(take_calls(&calls), set("claude-opus-5-5", "medium"));
-    let codex = app.new_chat("codex").await;
+    app.new_chat("codex").await;
     assert_eq!(take_calls(&calls), set("gpt-5.5", "medium"));
-    // Never silent (Leo 2026-11-28: "show the incompatibility and keep the human's choice"):
-    // the model stays as picked, the pick stays saved, the start view names the level the model
-    // lacks, and the chat logs it where it starts.
-    assert_eq!(saved(&dir, "codex"), json!({"model": "gpt-5.5", "effort": "max"}));
-    let harnesses = app.call("_acpmux/harnesses", json!({})).await;
-    assert_eq!(
-        harnesses["harnesses"]["codex"]["start"],
-        json!({"model": "gpt-5.5", "modelSource": "saved", "effort": "medium", "effortSource": "catalog",
-               "effortUnfit": {"effort": "max", "model": "gpt-5.5"},
-               // #63966: a saved chat pick is not New Tab's; New Tab starts on the catalog model.
-               "newTab": {"model": "gpt-6.2-sol", "modelSource": "catalog"}})
-    );
-    assert_eq!(harnesses["harnesses"]["claude"]["start"].get("effortUnfit"), None);
-    let events = app
-        .call("_acpmux/events", json!({"sessionId": codex, "kinds": ["start_default_skipped"]}))
-        .await;
-    let skipped: Vec<&Value> = events["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| &e["msg"])
-        .filter(|m| m.get("effort").is_some())
-        .collect();
-    assert_eq!(
-        skipped,
-        vec![&json!({"effort": "max", "modelId": "gpt-5.5", "reason": "unsupported_by_model"})]
-    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -408,7 +353,7 @@ async fn a_broken_or_unknown_harness_config_falls_back_to_the_catalog() {
     let daemon = hub(&dir);
     let mut app = client(&daemon);
     app.new_chat("codex").await;
-    assert_eq!(take_calls(&calls), set("gpt-6.2-sol", "high"));
+    assert_eq!(take_calls(&calls), set("gpt-6.1-sol", "medium"));
     app.new_chat("claude").await;
     assert_eq!(take_calls(&calls), set("claude-opus-5-5", "medium"));
     let harnesses = app.call("_acpmux/harnesses", json!({})).await;
@@ -470,7 +415,7 @@ async fn codex_runs_the_model_its_config_names_even_one_the_catalog_does_not_lis
     )
     .unwrap();
     app.new_chat("codex").await;
-    assert_eq!(take_calls(&calls), set("gpt-6.2-sol", "high"));
+    assert_eq!(take_calls(&calls), set("gpt-6.1-sol", "high"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -492,7 +437,7 @@ async fn a_catalog_default_the_harness_does_not_offer_is_not_used() {
 
     // The first chat learns the list; it never sets the model the account lacks.
     app.new_chat("codex").await;
-    assert!(!take_calls(&calls).iter().any(|(k, v)| k == "model" && v == "gpt-6.2-sol"));
+    assert!(!take_calls(&calls).iter().any(|(k, v)| k == "model" && v == "gpt-6.1-sol"));
     // Now the list is known: New Agent Chat says no start model, and none is set.
     let harnesses = app.call("_acpmux/harnesses", json!({})).await;
     assert!(

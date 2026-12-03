@@ -31,16 +31,6 @@ public struct BlockingControl: Sendable {
                     "count": .number(Double(site.count)),
                 ])
             }),
-            // Bridge ops over 1 ms on the main thread (RFD 0226's runtime meter), most main-thread time first.
-            "bridge": .array(detector.bridgeCalls.map { call in
-                .object([
-                    "op": .string(call.op),
-                    "slowCalls": .number(Double(call.slowCalls)),
-                    "totalMs": .number(Double(call.totalNanos) / 1e6),
-                    "maxMs": .number(Double(call.maxNanos) / 1e6),
-                ])
-            }),
-            "bridgeOverflow": .number(Double(detector.bridgeOverflow)),
         ])
         if params["reset"]?.boolValue == true { detector.resetCounts() }
         return report

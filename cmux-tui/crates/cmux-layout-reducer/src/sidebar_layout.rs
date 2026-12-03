@@ -557,55 +557,6 @@ pub fn respond(request: &Request) -> Reply {
     }
 }
 
-/// The app's batch request (`cmux_layout_reducer_json` op
-/// `sidebar_layout_reduce_all`, RFD 0226 row 2): fold every op onto the
-/// document in one call, so the app's visible layout (the owner's mirror
-/// plus its pending intents) costs one bridge call and one document encode
-/// per change, not one per pending intent. A rejected op is skipped and the
-/// fold goes on, as the app's overlay always did.
-#[derive(Debug, Deserialize)]
-pub struct BatchRequest {
-    pub document: Document,
-    pub ops: Vec<Op>,
-}
-
-/// One op the batch skipped: its index in `ops` and the reject.
-#[derive(Debug, PartialEq, Eq, Serialize)]
-pub struct BatchReject {
-    pub index: usize,
-    pub reject: &'static str,
-}
-
-/// `{"document": ...}` only when the fold changed the document (absent: the
-/// app keeps the one it sent and decodes nothing), and the skipped ops.
-#[derive(Debug, PartialEq, Serialize)]
-pub struct BatchReply {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub document: Option<Document>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub rejects: Vec<BatchReject>,
-}
-
-/// Folds `ops` onto `document` in order, skipping rejects. O(ops x document)
-/// in Rust with one decode and at most one encode, against the app's old
-/// one bridge call, encode and decode of the whole document per op.
-pub fn reduce_all(document: &Document, ops: &[Op]) -> BatchReply {
-    let mut current: Option<Document> = None;
-    let mut rejects = Vec::new();
-    for (index, op) in ops.iter().enumerate() {
-        match reduce(current.as_ref().unwrap_or(document), op) {
-            Ok(next) => current = Some(next),
-            Err(reject) => rejects.push(BatchReject { index, reject: reject.as_str() }),
-        }
-    }
-    let document = current.filter(|next| next != document);
-    BatchReply { document, rejects }
-}
-
-pub fn respond_all(request: &BatchRequest) -> BatchReply {
-    reduce_all(&request.document, &request.ops)
-}
-
 fn find_section(id: &str, sections: &[Section]) -> Result<usize, Reject> {
     sections.iter().position(|section| section.id == id).ok_or(Reject::UnknownSection)
 }

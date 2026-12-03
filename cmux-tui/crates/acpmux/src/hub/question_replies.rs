@@ -80,7 +80,7 @@ pub(super) struct PendingReply {
 
 impl Drop for PendingReply {
     fn drop(&mut self) {
-        let mut inbox = self.session.inbox();
+        let mut inbox = self.session.inbox.lock().unwrap_or_else(|e| e.into_inner());
         inbox.replies_due.retain(|d| d.turn.is_some() || d.prompt_id != self.prompt_id);
     }
 }
@@ -112,7 +112,7 @@ impl Hub {
         if reads_reply || !matches!(class, Some(PromptClass::Question | PromptClass::Block)) {
             return None;
         }
-        let mut inbox = session.inbox();
+        let mut inbox = session.inbox.lock().unwrap_or_else(|e| e.into_inner());
         keep_due(&mut inbox, ReplyDue::pending(prompt_id, asker, subagent));
         Some(PendingReply { session: session.clone(), prompt_id: prompt_id.to_owned() })
     }
@@ -120,32 +120,10 @@ impl Hub {
     /// Prompt `prompt_id` reached turn `turn_id`: its turn started (`turns.rs`), or its steer was
     /// written into that running turn (`steer_end.rs`). The replies due under it are that turn's.
     pub(super) fn question_reply_in_turn(&self, session: &Session, prompt_id: &str, turn_id: &str) {
-        let mut inbox = session.inbox();
+        let mut inbox = session.inbox.lock().unwrap_or_else(|e| e.into_inner());
         for d in inbox.replies_due.iter_mut().filter(|d| d.turn.is_none()) {
             if d.prompt_id == prompt_id {
                 d.turn = Some(turn_id.to_owned());
-            }
-        }
-    }
-
-    /// Turn `turn_id` ended with steers its agent had not read, `carried` (their prompt ids):
-    /// Claude Code reads them in turn `next_turn` (`carried_turn.rs`), so the replies due under
-    /// them are that turn's. Before, they stayed this turn's, and its end sent the asker this
-    /// turn's words, often "(no reply)" (a turn that only compacted), while the answer, in the
-    /// next turn, reached nobody (2026-11-28: one chat sent five such "(no reply)" answers to
-    /// the sessions that asked it, and nine of the eleven "(no reply)" rows it saw that day came
-    /// from such turns).
-    pub(super) fn question_replies_carried(
-        &self,
-        session: &Session,
-        turn_id: &str,
-        carried: &[String],
-        next_turn: &str,
-    ) {
-        let mut inbox = session.inbox();
-        for d in inbox.replies_due.iter_mut() {
-            if d.turn.as_deref() == Some(turn_id) && carried.contains(&d.prompt_id) {
-                d.turn = Some(next_turn.to_owned());
             }
         }
     }
@@ -160,7 +138,7 @@ impl Hub {
         prompt_id: &str,
         went_in: bool,
     ) {
-        let mut inbox = session.inbox();
+        let mut inbox = session.inbox.lock().unwrap_or_else(|e| e.into_inner());
         inbox.replies_due.retain(|d| d.prompt_id != prompt_id || (went_in && d.turn.is_some()));
     }
 
@@ -174,7 +152,7 @@ impl Hub {
         started: bool,
     ) {
         let due: Vec<ReplyDue> = {
-            let mut inbox = session.inbox();
+            let mut inbox = session.inbox.lock().unwrap_or_else(|e| e.into_inner());
             let (due, keep) = std::mem::take(&mut inbox.replies_due)
                 .into_iter()
                 .partition(|d| d.turn.as_deref() == Some(turn_id));
@@ -217,7 +195,7 @@ impl Hub {
         from: &str,
         report: &Report,
     ) -> Result<(), RpcError> {
-        let local = self.session_get(asker);
+        let local = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(asker).cloned();
         let Some(p) = local else {
             tracing::debug!(asker, from, "question reply dropped: the asker is no session here");
             return Ok(());
@@ -240,6 +218,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "question_replies_tests.rs"]
 mod question_replies_tests;

@@ -20,12 +20,6 @@ async function open() {
   return page;
 }
 
-async function openAdvanced() {
-  const page = await open();
-  await click(card(page.container).querySelector<HTMLElement>("[data-devices-advanced-toggle]")!);
-  return page;
-}
-
 test("the card shows this Mac with its badge and fingerprint and reads again when it opens", async () => {
   const page = await open();
   const element = card(page.container);
@@ -40,22 +34,6 @@ test("the card shows this Mac with its badge and fingerprint and reads again whe
   expect(self.querySelector("[data-device-access]")).toBeNull();
   // No sign-in button while signed in.
   expect(element.querySelector('[data-devices-action="signIn"]')).toBeNull();
-  page.unmount();
-});
-
-test("Mac rows expose Share or View screen without widening the name controls", async () => {
-  const page = await open();
-  const self = card(page.container).querySelector<HTMLElement>('[data-device="dev-mac-studio"]')!;
-  const share = self.querySelector<HTMLButtonElement>('[data-device-action="shareScreen"]')!;
-  expect(share.getAttribute("aria-label")).toBe("Share");
-  expect(share.textContent).toContain("Share");
-  await click(share);
-  const remote = card(page.container).querySelector<HTMLElement>('[data-device="dev-macbook"]')!;
-  const view = remote.querySelector<HTMLButtonElement>('[data-device-action="viewScreen"]')!;
-  expect(view.textContent).toContain("View screen");
-  expect(view.disabled).toBe(true);
-  expect(remote.querySelector('[data-device-action="shareScreen"]')).toBeNull();
-  expect(remote.querySelector("[data-device-name]")!.textContent).toBe("MacBook Pro");
   page.unmount();
 });
 
@@ -138,21 +116,8 @@ test("the sharing switch sends setSharing; a permission's button sends openPermi
   page.unmount();
 });
 
-test("the agents switch is off by default and sends setAgentsMayShare", async () => {
-  const page = await open();
-  const row = () =>
-    card(page.container).querySelector<HTMLElement>('[data-devices-group="sharing"] [data-devices-agents]')!;
-  expect(row().textContent).toContain("My agents can turn screen sharing and control on my machines");
-  const toggle = () => row().querySelector<HTMLButtonElement>('[role="switch"]')!;
-  expect(toggle().getAttribute("aria-checked")).toBe("false");
-  await click(toggle());
-  expect(nonRefresh(page.provider.deviceRuns).at(-1)).toEqual({ action: "setAgentsMayShare", on: true });
-  expect(toggle().getAttribute("aria-checked")).toBe("true");
-  page.unmount();
-});
-
 test("Add Relay… switches its secret fields by mode, sends saveRelay once and clears the secret", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const group = () => card(page.container).querySelector<HTMLElement>('[data-devices-group="relays"]')!;
   const form = () => group().querySelector<HTMLElement>('[data-relay-editor="new"]');
   const field = (name: string) => form()!.querySelector<HTMLInputElement>(`[data-relay-field="${name}"]`);
@@ -197,7 +162,7 @@ test("Add Relay… switches its secret fields by mode, sends saveRelay once and 
 });
 
 test("a refused save keeps the form, shows the host's error and clears the secret", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const group = () => card(page.container).querySelector<HTMLElement>('[data-devices-group="relays"]')!;
   await click(group().querySelector('[data-devices-action="addRelay"]')!);
   const form = () => group().querySelector<HTMLElement>('[data-relay-editor="new"]')!;
@@ -213,7 +178,7 @@ test("a refused save keeps the form, shows the host's error and clears the secre
 });
 
 test("Edit… with an empty secret keeps the saved one (the draft leaves it out)", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const row = () => card(page.container).querySelector<HTMLElement>('[data-relay="relay-1"]')!;
   await click(row().querySelector('[data-relay-action="edit"]')!);
   const form = () => row().querySelector<HTMLElement>('[data-relay-editor="relay-1"]')!;
@@ -238,7 +203,7 @@ test("Edit… with an empty secret keeps the saved one (the draft leaves it out)
 });
 
 test("Check Relay sends checkRelay and shows the returned text; a relay without a secret cannot be checked", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const row = (id: string) => card(page.container).querySelector<HTMLElement>(`[data-relay="${id}"]`)!;
   expect(row("relay-2").querySelector("[data-relay-off]")!.textContent).toBe("Off");
   expect(row("relay-2").querySelector<HTMLButtonElement>('[data-relay-action="check"]')!.disabled).toBe(true);
@@ -253,7 +218,7 @@ test("Check Relay sends checkRelay and shows the returned text; a relay without 
 });
 
 test("Delete asks for confirmation before it sends deleteRelay", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const row = () => card(page.container).querySelector<HTMLElement>('[data-relay="relay-2"]');
   await click(row()!.querySelector('[data-relay-action="delete"]')!);
   expect(row()!.querySelector("[data-devices-confirm]")!.textContent).toContain("Delete this relay?");
@@ -265,7 +230,7 @@ test("Delete asks for confirmation before it sends deleteRelay", async () => {
 });
 
 test("the history table has the seven columns and a pill per event, colored by tone", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const table = card(page.container).querySelector<HTMLTableElement>('[data-devices-group="history"] table')!;
   expect([...table.querySelectorAll("th")].map((th) => th.textContent)).toEqual([
     "Time",
@@ -293,7 +258,7 @@ test("the history table has the seven columns and a pill per event, colored by t
 });
 
 test("a change from the host shows without a reload; Sign In shows when the host offers it", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const state = mockDevicesState();
   await act(async () =>
     page.provider.setDevices({
@@ -352,33 +317,25 @@ test("a fingerprint shows the whole key on hover and Copy writes it", async () =
     '[data-devices-group="this"] [data-device="dev-mac-studio"]',
   )!;
   const full = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809";
-  // The whole key is the short one's hover card and its description (WithFacts, a1e7752d4c3d), not a
-  // title (c0ecbb88f123).
-  const code = self.querySelector<HTMLElement>("[data-device-fingerprint] code")!;
-  expect(code.getAttribute("title")).toBeNull();
-  const described = code.getAttribute("aria-describedby");
-  expect(described).toBeTruthy();
-  expect(self.ownerDocument.getElementById(described!)?.textContent).toBe(full);
+  expect(self.querySelector("[data-device-fingerprint] code")!.getAttribute("title")).toBe(full);
   await click(self.querySelector("[data-device-copy-fingerprint]")!);
   expect(page.provider.clipboard).toBe(full);
   page.unmount();
 });
 
-test("history fits its card: fixed columns, names wrap at word boundaries, their whole text shown", async () => {
-  const page = await openAdvanced();
+test("history fits its card: fixed columns, names wrap at word boundaries, full text on hover", async () => {
+  const page = await open();
   const table = card(page.container).querySelector<HTMLElement>(".devices-history")!;
   expect(table.classList.contains("devices-history-fixed")).toBe(true);
   expect(table.querySelectorAll("colgroup col").length).toBe(7);
   const first = table.querySelector("tbody tr")!;
-  // A wrapped cell shows its whole text, so it has no tooltip repeating it (c0ecbb88f123).
-  const cells = [...first.querySelectorAll("td.devices-wrap")];
-  expect(cells.length).toBeGreaterThan(0);
-  for (const cell of cells) expect(cell.getAttribute("title")).toBeNull();
+  for (const cell of first.querySelectorAll("td.devices-wrap"))
+    expect(cell.getAttribute("title")).toBe(cell.textContent);
   page.unmount();
 });
 
 test("history cells wrap instead of widening the table", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const table = card(page.container).querySelector<HTMLElement>(".devices-history")!;
   const first = table.querySelector("tbody tr")!;
   expect(first.querySelectorAll("td.devices-wrap").length).toBe(3);
@@ -388,42 +345,8 @@ test("history cells wrap instead of widening the table", async () => {
 
 test("device rows keep their status and Copy at a narrow width: their lines wrap", async () => {
   const page = await open();
-  // A row is an element whose data-device is its id; a device glyph inside it names its kind the same way.
-  const rows = [...card(page.container).querySelectorAll<HTMLElement>("[data-device]")].filter(
-    (e) => !e.closest("svg"),
-  );
+  const rows = card(page.container).querySelectorAll<HTMLElement>("[data-device]");
   expect(rows.length).toBeGreaterThan(1);
   for (const row of rows) expect(row.classList.contains("devices-device")).toBe(true);
-  page.unmount();
-});
-
-// Leo, 2026-11-14: "nicer icons ... across all the remote related areas". Each device draws the
-// glyph of the kind its device-hub record says; one that never said draws the generic glyph.
-test("each device draws the glyph of its kind, and one with no kind draws the generic glyph", async () => {
-  const page = await open();
-  const state = mockDevicesState();
-  await act(async () =>
-    page.provider.setDevices({
-      ...state,
-      others: [
-        ...state.others,
-        { ...state.others[1]!, id: "dev-mini", name: "Mac mini", kind: "mac-mini" },
-        { ...state.others[1]!, id: "dev-old", name: "Old Mac", kind: null },
-        { ...state.others[1]!, id: "dev-new", name: "New Mac", kind: "vision-pro" },
-      ],
-    }),
-  );
-  await settle();
-  const element = card(page.container);
-  const glyph = (id: string) => element.querySelector<SVGElement>(`[data-device="${id}"] svg.ui-device-glyph`);
-  expect(glyph("dev-mac-studio")!.getAttribute("data-symbol")).toBe("macstudio");
-  expect(glyph("dev-iphone")!.getAttribute("data-symbol")).toBe("iphone");
-  expect(glyph("dev-macbook")!.getAttribute("data-symbol")).toBe("macbook.gen2");
-  expect(glyph("dev-mini")!.getAttribute("data-symbol")).toBe("macmini");
-  expect(glyph("dev-old")!.getAttribute("data-device")).toBe("generic");
-  expect(glyph("dev-new")!.getAttribute("data-device")).toBe("generic");
-  // An offline device's glyph dims with its label.
-  expect(glyph("dev-macbook")!.hasAttribute("data-offline")).toBe(true);
-  expect(glyph("dev-iphone")!.hasAttribute("data-offline")).toBe(false);
   page.unmount();
 });

@@ -1,9 +1,10 @@
 import type { SqlStore } from "@cmux/ownership"
 import type { Env } from "./env.ts"
 import { asState, type ProviderState } from "./domains/team-vm.ts"
-import { DriverError, providerCall } from "./machine-providers.ts"
+import { DriverError } from "./providers/contract.ts"
 import { FakeGuest } from "./team-vm-fake-guest.ts"
 import { FakeFiles } from "./team-vm-driver-files.ts"
+import { directTeamVmProvider } from "./providers/index.ts"
 
 /**
  * The provider behind TeamVmDO (plans/cmux-next/team-vm-plan.md S2). Two calls, both idempotent:
@@ -66,7 +67,7 @@ export interface TeamVmFiles {
   read(id: string, path: string, offset: number, signal: AbortSignal): Promise<ReadableStream<Uint8Array>>
 }
 
-export { DriverError } from "./machine-providers.ts"
+export { DriverError } from "./providers/contract.ts"
 
 /**
  * Test driver (ENVIRONMENT=test only): VMs live in the DO's own SQLite, so tests see exactly what
@@ -188,56 +189,13 @@ export const providerRefusal = (env: Pick<Env, "ENVIRONMENT">, gateLanded = PROD
  */
 export const requiredSlugPrefix = (environment: string | undefined) => (environment === "staging" ? "cmuxnp-stg-" : "cmuxnp-dev-")
 
-/**
- * The platform's team VM provider (machine-providers.ts) as a TeamVmDriver: each call is one provider call with
- * this Worker's key; a provider DriverError comes back as one.
- */
-export class RemoteTeamVmDriver implements TeamVmDriver {
-  readonly files: TeamVmFiles
-  constructor(
-    private readonly env: Env,
-    private readonly snapshot: string
-  ) {
-    const call = this.call.bind(this)
-    this.files = {
-      list: (id, path) => call("files.list", [id, path]) as Promise<ReadonlyArray<{ readonly name: string; readonly kind: FsKind }> | null>,
-      stat: (id, path) => call("files.stat", [id, path]) as Promise<FsStat | null>,
-      read: (id, path, offset) => call("files.read", [id, path, offset]) as Promise<ReadableStream<Uint8Array>>
-    }
-  }
-  private call(method: string, args: ReadonlyArray<unknown>): Promise<unknown> {
-    return providerCall(this.env, { kind: "teamVm", snapshot: this.snapshot, method, args })
-  }
-  ensureVm(slug: string, team: string, epoch: number) {
-    return this.call("ensureVm", [slug, team, epoch]) as Promise<{ readonly id: string; readonly state: ProviderState }>
-  }
-  ensureRunning(id: string) {
-    return this.call("ensureRunning", [id]) as Promise<{ readonly state: ProviderState }>
-  }
-  lookup(name: string) {
-    return this.call("lookup", [name]) as Promise<{ readonly id: string; readonly team: string | null } | null>
-  }
-  async deleteVm(id: string) {
-    await this.call("deleteVm", [id])
-  }
-  async retireVm(id: string) {
-    await this.call("retireVm", [id])
-  }
-  exec(id: string, command: string, timeoutMs: number) {
-    return this.call("exec", [id, command, timeoutMs]) as Promise<{ readonly code: number; readonly stdout: string }>
-  }
-  listPage(limit: number, offset: number) {
-    return this.call("listPage", [limit, offset]) as Promise<{ readonly vms: ReadonlyArray<{ readonly id: string; readonly slug: string | null }>; readonly size: number; readonly total: number | null }>
-  }
-}
-
 /** The configured driver, or null: without a key, a snapshot and a slug prefix (requiredSlugPrefix outside production) nothing is created. */
 export const teamVmDriver = (env: Env, sql: SqlStore): TeamVmDriver | null => {
   if (env.ENVIRONMENT === "test" && env.TEAM_VM_DRIVER === "fake") return new FakeDriver(sql)
-  // The provider's own key is checked where the adapter runs: a call without it is refused, final (team_vm.provider_refused).
-  if (!env.PLATFORM || !env.TEAM_VM_SNAPSHOT || !env.TEAM_VM_SLUG_PREFIX) return null
+  const provider = directTeamVmProvider(env)
+  if (!provider.keySet(env) || !env.TEAM_VM_SNAPSHOT || !env.TEAM_VM_SLUG_PREFIX) return null
   // Development and staging share the production provider account: their VMs must carry the
   // prefix that marks agent-created resources of that environment, so nothing can mistake them for customer VMs.
   if (env.ENVIRONMENT !== "production" && !env.TEAM_VM_SLUG_PREFIX.startsWith(requiredSlugPrefix(env.ENVIRONMENT))) return null
-  return new RemoteTeamVmDriver(env, env.TEAM_VM_SNAPSHOT)
+  return provider.make(env, env.TEAM_VM_SNAPSHOT)
 }

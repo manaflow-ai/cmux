@@ -1,5 +1,5 @@
 import AppKit
-@testable import CmuxNextAgentPane
+import CmuxNextAgentPane
 import CmuxNextWakeups
 import Foundation
 import Testing
@@ -30,20 +30,6 @@ struct AgentPaneLaunchImageReadTests {
             try #require(FileManager.default.fileExists(atPath: directory.appending(path: "\(key)@2x.jpg").path), "the quit saved no page")
         }
         return directory
-    }
-
-    /// An idle chat saved again with the same page writes nothing (goal idle-gpu-disk): its file keeps its
-    /// inode, so no new bytes reach the disk; a changed page is still written.
-    @Test func savingTheSamePageAgainWritesNothing() async throws {
-        let directory = try await Self.saved(["idle"])
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appending(path: "idle@2x.jpg")
-        let inode = { (try FileManager.default.attributesOfItem(atPath: file.path))[.systemFileNumber] as? Int }
-        let before = try inode()
-        await AgentPaneLaunchImages(directory: directory).save(["idle": try Self.page()])
-        #expect(try inode() == before, "an unchanged page was rewritten")
-        #expect(AgentPaneLaunchImages.unchanged(file, try Data(contentsOf: file)))
-        #expect(!AgentPaneLaunchImages.unchanged(file, Data([1, 2, 3])))
     }
 
     /// Two machines' tabs of one id each get their own page back (#36767 review at dde50546): this Mac's
@@ -101,32 +87,5 @@ struct AgentPaneLaunchImageReadTests {
         #expect(marks.names == ["agent_pane.launch_image_missed", "agent_pane.launch_images_read"])
         #expect(images.take("tab_b") != nil, "a pane shown after the read did not get its saved page")
         #expect(probe.reads == [false, false], "a saved page was read on the main thread")
-    }
-
-    /// A restored chat's pane built before the read ended used to keep its loading state until the live page
-    /// painted (~2.2 s on a relaunch), though its saved page landed moments later. It now hears when the read
-    /// ends, once per key, and gets its page then; once the read has ended nothing waits.
-    @Test func aPaneThatAskedTooEarlyGetsItsPageWhenTheReadEnds() async throws {
-        let directory = try await Self.saved(["tab_a", "tab_b"])
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let probe = LaunchReadProbe(held: true)
-        let images = AgentPaneLaunchImages(directory: directory, reader: probe.reader)
-        let read = try #require(images.prefetch(on: Self.work), "the launch read did not start")
-        let started = await probe.waitForStart()
-        #expect(started, "the read never started")
-        #expect(images.take("tab_a") == nil, "a pane got a page before the read ended")
-        var redrawn: [NSSize?] = []
-        let (ended, signal) = AsyncStream.makeStream(of: Void.self)
-        #expect(images.whenReadEnds("tab_a") { redrawn.append(images.take("tab_a")?.size); signal.yield() },
-                "a pane that missed its page was not told when the read ends")
-        #expect(images.whenReadEnds("tab_a") { redrawn.append(nil) }, "a second ask for a waiting key was refused")
-        #expect(redrawn.isEmpty, "the pane was told before the read ended")
-        probe.release()
-        probe.release()
-        await read.value
-        var waits = ended.makeAsyncIterator()
-        _ = await waits.next()
-        #expect(redrawn == [NSSize(width: 4, height: 4)], "the pane did not get its page once, when the read ended")
-        #expect(!images.whenReadEnds("tab_b") {}, "a key asked for after the read ended still waits")
     }
 }

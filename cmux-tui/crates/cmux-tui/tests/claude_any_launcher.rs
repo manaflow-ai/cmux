@@ -25,7 +25,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::private_state;
+#[path = "support/private_state.rs"]
+mod private_state;
 
 /// Claude Code's hook loading, reduced to what the test needs.
 const FAKE_CLAUDE: &str = r#"#!/usr/bin/env python3
@@ -408,9 +409,7 @@ fn any_launcher_claude_reports_to_the_pane_session() {
     fs::create_dir_all(&build).unwrap();
     let daemon_exe = build.join("cmux-tui");
     if fs::hard_link(exe, &daemon_exe).is_err() {
-        // The daemon is copied by `cp`, not `fs::copy`: a write descriptor held here would pass to the child of any test thread that starts a process meanwhile, and exec of the copy then fails with ETXTBSY.
-        let copied = Command::new("cp").arg(exe).arg(&daemon_exe).status().unwrap();
-        assert!(copied.success(), "cp {exe} {}", daemon_exe.display());
+        fs::copy(exe, &daemon_exe).unwrap();
     }
     let install = Command::new(&daemon_exe)
         .args(["agent", "hook", "install", "claude"])
@@ -588,13 +587,7 @@ fn any_launcher_nested_claude_leaves_the_pane_session_and_its_messages_to_the_ou
     write_executable(&claude, FAKE_CLAUDE);
     let daemon_exe = build.join("cmux-tui");
     if fs::hard_link(env!("CARGO_BIN_EXE_cmux-tui"), &daemon_exe).is_err() {
-        // The daemon is copied by `cp`, not `fs::copy`: a write descriptor held here would pass to the child of any test thread that starts a process meanwhile, and exec of the copy then fails with ETXTBSY.
-        let copied = Command::new("cp")
-            .arg(env!("CARGO_BIN_EXE_cmux-tui"))
-            .arg(&daemon_exe)
-            .status()
-            .unwrap();
-        assert!(copied.success(), "cp cmux-tui {}", daemon_exe.display());
+        fs::copy(env!("CARGO_BIN_EXE_cmux-tui"), &daemon_exe).unwrap();
     }
     // `agent hook install claude` in one config directory: its copy of the
     // hooks, not the plugin's, then reports for the Claude and the nested one.

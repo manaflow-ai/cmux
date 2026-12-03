@@ -33,17 +33,9 @@ export type VmIdlePauseSummary = {
   readonly unknown: number;
   readonly off: number;
   readonly errors: number;
-  /**
-   * Machines per decision reason (`active:cpu`, `unknown:probe`, `off:kill_switch`, `idle_timeout`, ...), so the
-   * cron's log line says which rule keeps machines awake, not only how many. Leo, on the 77-93% paused share:
-   * "you need to be doing the 77-93% pausing though. so like, ensuring best behaviour and optimizing that".
-   */
-  readonly reasons: Readonly<Record<string, number>>;
 };
 
 type Outcome = "paused" | "idle" | "active" | "unknown" | "off" | "error";
-type Checked = { readonly outcome: Outcome; readonly reason: string };
-const checked = (outcome: Outcome, reason: string): Checked => ({ outcome, reason });
 
 /**
  * The `vm-idle-pause` cron body (services/vms/idlePause.ts): probe each running
@@ -67,17 +59,15 @@ export function enforceVmIdlePause(input: { readonly now?: () => number; readonl
     const outcomes = yield* Effect.forEach(
       rows,
       (vm) => checkMachine(vm, input.now ?? Date.now, autoPause).pipe(
-        Effect.catchAll((error) => Effect.sync((): Checked => {
+        Effect.catchAll((error) => Effect.sync((): Outcome => {
           console.error("[VM] idle pause failed", { vmId: vm.id, error });
-          return checked("error", "error");
+          return "error";
         })),
       ),
       { concurrency: PROBE_CONCURRENCY },
     );
     warnIfSaturated(rows.length, limit, Date.now() - startedAt);
-    const tally = (outcome: Outcome) => outcomes.filter((o) => o.outcome === outcome).length;
-    const reasons: Record<string, number> = {};
-    for (const { reason } of outcomes) reasons[reason] = (reasons[reason] ?? 0) + 1;
+    const tally = (outcome: Outcome) => outcomes.filter((o) => o === outcome).length;
     return {
       checked: rows.length,
       paused: tally("paused"),
@@ -86,7 +76,6 @@ export function enforceVmIdlePause(input: { readonly now?: () => number; readonl
       unknown: tally("unknown"),
       off: tally("off"),
       errors: tally("error"),
-      reasons,
     } satisfies VmIdlePauseSummary;
   });
 }
@@ -105,9 +94,7 @@ function warnIfSaturated(checked: number, limit: number, elapsedMs: number) {
 function checkMachine(vm: CloudVmRow, now: () => number, autoPause: boolean) {
   return Effect.gen(function* () {
     const providerVmId = vm.providerVmId;
-    if (!providerVmId) return checked("off", "off:no_provider_vm");
-    if (vm.status !== "running") return checked("off", "off:not_running");
-    if (!autoPause) return checked("off", "off:kill_switch");
+    if (!providerVmId || vm.status !== "running" || !autoPause) return "off" as const;
     const minutes = vmIdlePauseMinutesFromRow(vm);
     const addresses = vmIdlePrivateAddressesFromRow(vm);
     const probe = minutes > 0 && addresses.length > 0 ? yield* probeMachine(vm, providerVmId, addresses) : null;
@@ -125,7 +112,7 @@ function checkMachine(vm: CloudVmRow, now: () => number, autoPause: boolean) {
     if (current) {
       yield* pauseVmRow(current, providerVmId, "idle");
       console.info("[VM] idle pause", JSON.stringify({ vmId: vm.id, minutes, idleSince: decision.observation?.idleSince }));
-      return checked("paused", decision.reason);
+      return "paused" as const;
     }
     // A pause candidate that lost its row fence must keep the prior idle
     // stretch. Writing a null observation here would restart the timeout on
@@ -133,11 +120,11 @@ function checkMachine(vm: CloudVmRow, now: () => number, autoPause: boolean) {
     if (decision.pause) {
       const repo = yield* VmRepository;
       yield* repo.recordIdleCheck!({ id: vm.id, providerVmId, probedAt: checkedAt });
-      return checked("active", "active:row_changed");
+      return "active" as const;
     }
     // Every checked machine records when it was checked, so the next run starts with the others.
     yield* recordObservation(vm.id, providerVmId, decision.observation, checkedAt);
-    return checked(outcomeOf(decision), decision.reason);
+    return outcomeOf(decision);
   });
 }
 

@@ -1,48 +1,59 @@
-import { describe, expect, test } from "bun:test";
-import { appStartCell, CELLS, exitCode, judge, type Row, STAGING_TURNED_AWAY } from "./cloud-chat-matrix.ts";
-import { CAPACITY_RED } from "./cloud-journey.ts";
+import { expect, test } from "bun:test";
+import { CELLS, judge, table } from "./cloud-chat-matrix";
 
-const ok = (step: string, ms = 1000) => ({ step, status: "pass" as const, ms });
-const red = (step: string, detail: string) => ({ step, status: "fail" as const, ms: 1000, detail });
-const codeword = CELLS.find((c) => c.id === "claude-memory-codeword")!;
+const cell = (id: string) => CELLS.find((c) => c.id === id)!;
+const pass = (step: string, ms = 1000, detail = "") => ({ step, status: "pass" as const, ms, detail });
+const fail = (step: string, ms: number, detail: string) => ({ step, status: "fail" as const, ms, detail });
 
-// Details verbatim from the Cloud harness start matrix runs on feat-cmux-next that failed on staging, not the product.
-const STAGING_503 = "machine failed: cloud.provider.unavailable VM API: HTTP 503 ServiceUnavailable (vm-provider.createPastDeadline)"; // 46562810105
-const OVERDUE = "machine failed: cloud.machine.create_overdue: did not settle within 300 s (8 failed tries, the last cloud.provider.unavailable)"; // 46513476084
-const STUCK = "timed out after 300000 ms; last status provisioning host null; platform verdict none within 15 s"; // 46207723849
+test("a cell passes only when every step did, and reports its timings", () => {
+  const steps = [pass("create machine", 3000), pass("reply", 1034, "Stub reply abc."), pass("turn 2 (same session)", 5060), pass("pause", 1965), pass("resume", 3174), pass("turn after resume", 6984)];
+  const row = judge(cell("codex-chatgpt-stub"), steps, 0);
+  expect(row.verdict).toBe("pass");
+  expect(row.ms).toEqual({ "create machine": 3000, reply: 1034, "turn 2 (same session)": 5060, pause: 1965, resume: 3174, "turn after resume": 6984 });
+  expect(judge(cell("codex-chatgpt-stub"), [...steps, fail("delete", 10, "gone?")], 1).verdict).toBe("fail");
+  // The journey's own summary line is not a step failure.
+  expect(judge(cell("codex-chatgpt-stub"), [...steps, fail("prod: 6 passed, 0 failed", 0, "")], 0).verdict).toBe("pass");
+});
 
-describe("cloud-chat-matrix: staging turning a cell away is not a product red", () => {
-  test("a create the VM provider refused or never settled is staging", () => {
-    expect(judge(appStartCell("gemini"), [ok("create machine"), red("cold create (asked size)", STAGING_503)], 1).verdict).toBe("staging");
-    expect(judge(appStartCell("claude"), [ok("create machine"), red("running (status)", OVERDUE)], 1).verdict).toBe("staging");
-    expect(judge(codeword, [ok("create machine"), red("running (status)", STUCK)], 1).verdict).toBe("staging");
-    expect(judge(appStartCell("codex"), [red("cold create (asked size)", OVERDUE)], 1).why).toMatch(/^staging turned the cell away/);
-  });
+test("a hung Codex reply is a failure that names the step", () => {
+  const row = judge(cell("codex-model-plane"), [pass("start agent (codex)"), fail("reply", 305357, "no reply within 300 s; last: ")], 1);
+  expect(row.verdict).toBe("fail");
+  expect(row.why).toStartWith("reply: no reply within 300 s");
+});
 
-  test("a red after the machine, or a create red that is not staging's, stays a failure", () => {
-    // 46505215251 and 46207642038: real reds after a machine ran.
-    expect(judge(codeword, [ok("create machine"), ok("running (status)"), red("reply", "API Error: 400 No cmux inference gateway is online for this team")], 1).verdict).toBe("fail");
-    expect(judge(appStartCell("claude"), [ok("running (status)"), red("start agent (claude)", "acp wait exit 1: Not logged in · Please run /login")], 1).verdict).toBe("fail");
-    // Staging at create plus a product red: the product red decides.
-    expect(judge(codeword, [red("running (status)", STUCK), red("reply", "no reply")], 1).verdict).toBe("fail");
-    // A capacity word outside the create steps is not staging's.
-    expect(judge(codeword, [red("reply", "HTTP 503 from the gateway")], 1).verdict).toBe("fail");
-    // The asked size path itself failing is the product's.
-    expect(judge(appStartCell("gemini"), [red("cold create (asked size)", "booted at another size than asked: cpu 2 (asked 4)")], 1).verdict).toBe("fail");
-  });
+test("a signed-out agent passes only by failing fast with its sign-in error", () => {
+  const c = cell("gemini-signed-out");
+  expect(judge(c, [pass("start agent (gemini)"), fail("reply", 2100, "acp wait exit 1: Authentication required")], 1).verdict).toBe("pass");
+  // Not installed is not signed out.
+  const missing = judge(c, [fail("start agent (gemini)", 1193, 'unknown harness "gemini"')], 1);
+  expect(missing.verdict).toBe("fail");
+  expect(missing.why).toContain("unknown harness");
+  // A hang is not a refusal, nor is a refusal that took too long.
+  expect(judge(c, [pass("start agent (gemini)"), fail("reply", 120_000, "no reply within 120 s; last: ")], 1).verdict).toBe("fail");
+  expect(judge(c, [pass("start agent (gemini)"), fail("reply", 90_000, "Authentication required")], 1).verdict).toBe("fail");
+  // A reply where a refusal belongs is a failure too.
+  expect(judge(c, [pass("start agent (gemini)"), pass("reply", 900, "Earth")], 0).verdict).toBe("fail");
+});
 
-  test("the staging words cover every capacity word the journey knows", () => {
-    for (const d of ["HTTP 429", "out of capacity", "cloud.quota.headroom", "createQueueFull", "cloud.provider.unavailable"]) {
-      expect(CAPACITY_RED.test(d)).toBe(true);
-      expect(STAGING_TURNED_AWAY.test(d)).toBe(true);
-    }
-  });
+test("no cell needs an account Leo does not have", () => {
+  expect(CELLS.some((c) => c.agent === "cursor" || c.agent === "grok")).toBe(false);
+});
 
-  test("exit: 1 on a red, 4 when staging stopped every cell that ran, else 0", () => {
-    const row = (verdict: Row["verdict"]): Row => ({ cell: codeword, verdict, why: "", ms: {} });
-    expect(exitCode([row("staging"), row("fail")])).toBe(1);
-    expect(exitCode([row("staging"), row("skip")])).toBe(4);
-    expect(exitCode([row("staging"), row("pass")])).toBe(0);
-    expect(exitCode([row("pass"), row("skip")])).toBe(0);
-  });
+test("the table has one row per cell and escapes pipes", () => {
+  const rows = [judge(cell("codex-model-plane"), [fail("reply", 1, "a | b")], 1)];
+  const md = table(rows);
+  expect(md.split("\n")).toHaveLength(3);
+  expect(md).toContain("a \\| b");
+});
+
+test("OpenCode on Zen runs every turn; signed-out Gemini passes only by refusing fast", () => {
+  const steps = [pass("create machine", 5507), pass("reply", 2849, "pong"), pass("turn 2 (same session)", 2862), pass("pause", 1687), pass("resume", 1267), pass("turn after resume", 4118)];
+  expect(judge(cell("opencode-zen"), steps, 0).verdict).toBe("pass");
+  expect(cell("opencode-zen").args).toContain("--lifecycle");
+  for (const id of ["gemini-signed-out"]) {
+    const c = cell(id);
+    expect(judge(c, [pass(`start agent (${c.agent})`), fail("reply", 900, "acp wait exit 1: Authentication required")], 1).verdict).toBe("pass");
+    expect(judge(c, [fail(`start agent (${c.agent})`, 1193, `unknown harness "${c.agent}"`)], 1).verdict).toBe("fail");
+    expect(judge(c, [pass(`start agent (${c.agent})`), fail("reply", 120_000, "no reply within 120 s; last: ")], 1).verdict).toBe("fail");
+  }
 });

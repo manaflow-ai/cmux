@@ -12,7 +12,7 @@
 // test/focus-modality-browser.test.ts drives the same rule in real Chromium and WebKit.
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Window } from "happy-dom";
@@ -259,38 +259,6 @@ describe("the build gate", () => {
     expect(gateFocusVisible(".b:focus-within")).toBe(".b:focus-within");
   });
 
-  test("left of a sibling combinator, the gate goes on the subject (Chromium restyled later siblings on every insert)", () => {
-    const g = FOCUS_RING_GATE;
-    expect(gateFocusVisible(".a:focus-visible + .b::before")).toBe(`.a:focus-visible + .b${g}::before`);
-    expect(gateFocusVisible(".x:has(:focus-visible) ~ .y")).toBe(`.x:has(:focus-visible) ~ .y${g}`);
-    expect(gateFocusVisible(".a:focus-visible ~ .b:has(:focus-visible)")).toBe(
-      `.a:focus-visible ~ .b:has(:focus-visible)${g}`,
-    );
-    // Inside an :is() on the left it stays: that :is() costs the same, and the detector refuses it.
-    expect(gateFocusVisible(".tag:is(:hover, :focus-visible) ~ svg[data-icon]")).toBe(
-      `.tag:is(:hover, :focus-visible${g}) ~ svg[data-icon]`,
-    );
-    // Each selector of a list on its own.
-    expect(gateFocusVisible(".a:focus-visible ~ .b, .c:focus-visible")).toBe(
-      `.a:focus-visible ~ .b${g}, .c:focus-visible${g}`,
-    );
-    // Inside :not() the gate negates with it, so it cannot move.
-    expect(gateFocusVisible(".a:not(:focus-visible) ~ .b")).toBe(`.a:not(:focus-visible${g}) ~ .b`);
-    // A subject pseudo-element other than one plain one at the end keeps the gate in place (valid CSS).
-    expect(gateFocusVisible(".a:focus-visible + .b:before")).toBe(`.a:focus-visible${g} + .b:before`);
-    expect(gateFocusVisible(".a:focus-visible ~ .b::after:hover")).toBe(`.a:focus-visible${g} ~ .b::after:hover`);
-    // Off an ancestor that can be the root it stays: there it would change what matches.
-    expect(gateFocusVisible(":root:has(:focus-visible) > head + body")).toBe(
-      `:root:has(:focus-visible)${g} > head + body`,
-    );
-    expect(gateFocusVisible(".a:focus-visible .b + .c")).toBe(`.a:focus-visible${g} .b + .c`);
-    // An escaped trailing space stays part of the subject.
-    expect(gateFocusVisible(".a:focus-visible + .b\\ ")).toBe(`.a:focus-visible + .b\\ ${g}`);
-    // A `+` or `~` inside parentheses, brackets or a string is no combinator.
-    expect(gateFocusVisible(".r:nth-child(2n+1):focus-visible")).toBe(`.r:nth-child(2n+1):focus-visible${g}`);
-    expect(gateFocusVisible('[data-x~="y"]:focus-visible')).toBe(`[data-x~="y"]:focus-visible${g}`);
-  });
-
   test("a rule that only shows a control stays on real focus; a mixed rule gates only its ring", async () => {
     const run = async (css: string) =>
       (await postcss([focusRingGate()]).process(css, { from: undefined })).css.replace(/\}\s+/g, "}");
@@ -383,13 +351,7 @@ describe("detectors", () => {
       const text = readFileSync(path.join(repo, file), "utf8");
       const shipsStyles = /app\.css|styles\.css/.test(text) && /<style>/.test(text);
       const ownsDesktopPage = !/optchat-inspector/.test(file); // the inspector installs no owner
-      // A script that hands its CSS to a builder gates it there: the builder it runs
-      // (`bun scripts/<builder>.mjs`) must run focusRingGate.mjs itself.
-      const builderGates = [...text.matchAll(/\bbun\s+(scripts\/\S+\.mjs)/g)].some(([, builder]) => {
-        const source = path.join(webviews, builder);
-        return existsSync(source) && /postcss\/focusRingGate\.mjs/.test(readFileSync(source, "utf8"));
-      });
-      return shipsStyles && ownsDesktopPage && !text.includes("scripts/postcss/gate-css.mjs") && !builderGates;
+      return shipsStyles && ownsDesktopPage && !text.includes("scripts/postcss/gate-css.mjs");
     });
     expect(scripts.length).toBeGreaterThan(0);
     expect(offenders).toEqual([]);
@@ -412,10 +374,7 @@ describe("detectors", () => {
     // A command the app's key router took never reached the page as a key: it drops the ring first.
     for (const [file, call] of [
       ["src/pages/shared/pageStreams.ts", /\(data\) => \{(?:\s*\/\/.*)*\s*dismissFocusRing\(\);\s*onCommand\(data\);/],
-      [
-        "src/agent-session/acpmux/pane/paneSnapshot.ts",
-        /command\(name, sessionId\) \{(?:\s*\/\/.*)*\s*dismissFocusRing\(\);/,
-      ],
+      ["src/agent-session/acpmux/App.tsx", /command\(name, sessionId\) \{(?:\s*\/\/.*)*\s*dismissFocusRing\(\);/],
     ] as const)
       expect([file, call.test(readFileSync(path.join(webviews, file), "utf8"))]).toEqual([file, true]);
     // The pages served to a browser outside the app boot without the desktop layer.

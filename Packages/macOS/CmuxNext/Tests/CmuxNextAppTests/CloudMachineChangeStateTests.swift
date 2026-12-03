@@ -532,8 +532,8 @@ struct CloudMachineChangeStateTests {
         let read = cloud.beginRecordRead(machineID: session.machineID)
         try await cloud.changes.run(change, machineID: session.machineID, of: { session }) {
             cloud.apply(stale, to: session, read: read)
-            for id: ActionID in ["cloudPauseMachine", "cloudResumeMachine", "cloudKillMachine"] { // Kill is never held
-                #expect((services.registry.action(for: id)?.targetUnavailableReason?(invocation) == CloudStrings.machineChanging(change)) == (id != "cloudKillMachine"))
+            for id: ActionID in ["cloudPauseMachine", "cloudResumeMachine", "cloudKillMachine"] {
+                #expect(services.registry.action(for: id)?.targetUnavailableReason?(invocation) == CloudStrings.machineChanging(change))
             }
             #expect(session.machine.pendingChange == change)
             #expect(session.machine.shownStatus == change)
@@ -597,21 +597,6 @@ struct CloudMachineChangeStateTests {
     }
 
     // MARK: The stage
-
-    /// Leo, 2026-11-29: "man what the fuck is happening with cmux everything is lagging to absolute fucking bits". The
-    /// failed-machine words are read only for a machine whose record says failed: every sidebar pass asks every Cloud
-    /// machine its stage, and a localized lookup each was a tenth of his 729-machine NIGHTLY's main thread.
-    @Test func theFailureWordsAreReadOnlyForAFailedMachine() {
-        var reads = 0
-        func words() -> String { reads += 1; return "failed words" }
-        let live = [CloudMachineStageInput(machineStatus: .running, link: .up, daemonConnected: true, daemonLoaded: true),
-                    CloudMachineStageInput(machineStatus: .paused, link: .idle), CloudMachineStageInput(machineStatus: .running, link: .up)]
-        for input in live { _ = input.stage(machineFailed: words()) }
-        #expect(reads == 0, "a machine that has not failed read the failure words \(reads) times")
-        #expect(CloudMachineStageInput(machineStatus: .failed).stage(machineFailed: words()) == .failed("failed words"))
-        #expect(reads == 1)
-        #expect(CloudMachineStageInput(machineStatus: .failed, changeFailure: "x").stage(machineFailed: words()) == .failed("x"))
-    }
 
     @Test func aChangeOnItsWayReadsAsItselfNotAsWhereItGoes() {
         // Still connected and loaded: a pausing machine reads Pausing…, not Ready or Paused.
@@ -753,13 +738,15 @@ struct CloudMachineChangeStateTests {
 
     // MARK: Power actions wait
 
-    @Test func pauseAndResumeWaitForAChangeOnItsWayButKillNeverWaits() {
+    @Test func pauseResumeAndKillWaitForAChangeOnItsWay() {
         for status: CloudMachine.Status in [.pausing, .starting, .deleting] {
             #expect(status.blocks(.pause), "\(status)")
             #expect(status.blocks(.resume), "\(status)")
             #expect(CloudStrings.machineChanging(status) != nil, "\(status)")
-            #expect(!status.blocks(.kill), "\(status)") // 2026-12-01: Kill refused 30 min on a machine stuck `starting`
         }
+        #expect(CloudMachine.Status.pausing.blocks(.kill))
+        #expect(CloudMachine.Status.starting.blocks(.kill))
+        #expect(CloudMachine.Status.deleting.blocks(.kill))
         for status: CloudMachine.Status in [.running, .paused, .failed, .provisioning, .unknown] {
             for action: CloudMachine.PowerAction in [.pause, .resume, .kill] { #expect(!status.blocks(action), "\(action) \(status)") }
             #expect(CloudStrings.machineChanging(status) == nil)
@@ -775,11 +762,9 @@ struct CloudMachineChangeStateTests {
         session.machine.status = .pausing
         #expect(reason("cloudPauseMachine") == CloudStrings.machineChanging(.pausing))
         #expect(reason("cloudResumeMachine") == CloudStrings.machineChanging(.pausing))
-        #expect(reason("cloudKillMachine") != CloudStrings.machineChanging(.pausing))
-        session.machine.status = .starting
-        #expect(reason("cloudKillMachine") != CloudStrings.machineChanging(.starting), "a machine stuck resuming can always be deleted")
+        #expect(reason("cloudKillMachine") == CloudStrings.machineChanging(.pausing))
         session.machine.status = .deleting
-        #expect(reason("cloudKillMachine") != CloudStrings.machineChanging(.deleting), "a stalled delete can be asked again")
+        #expect(reason("cloudKillMachine") == CloudStrings.machineChanging(.deleting))
         session.disconnect()
     }
 }

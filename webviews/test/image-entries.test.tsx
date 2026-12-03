@@ -3,7 +3,6 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -28,9 +27,7 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { localImagePreview } = await import("../src/agent-session/acpmux/composer/imagePool");
 const images = await import("../src/agent-session/acpmux/conversation/imageEntries");
-const { attachmentRetry } = await import("../src/pages/shared/attachmentRetry");
 const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
 const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
 
@@ -65,35 +62,7 @@ try {
     expect(first!.size).toEqual({ width: 300, height: 200 });
   });
 
-  test("a freshly sent file uses the existing worker thumbnail even if the bubble mounts before it finishes", async () => {
-    const path = "/tmp/screenshot.png";
-    const thumb = { width: 400, height: 200, url: png(320, 160) };
-    const worker = Promise.withResolvers<typeof thumb>();
-    const primed = images.primeSentImages([
-      {
-        id: "composer-path",
-        kind: "link",
-        path,
-        mimeType: "image/png",
-        size: 100_000_000,
-        name: "screenshot.png",
-        [localImagePreview]: () => worker.promise,
-      },
-    ]);
-    let reads = 0;
-    const drawing = images.loadSentImage(`file:${path}`, async () => {
-      reads++;
-      return undefined;
-    });
-    worker.resolve(thumb);
-    await primed;
-    expect(await drawing).toMatchObject({ src: thumb.url, size: { width: 400, height: 200 }, thumbnail: true });
-    expect(reads).toBe(0);
-  });
-
   test("an image acpmux does not have, or a failed read, is not kept", async () => {
-    // A failed read is tried again on its own first (pages/shared/attachmentRetry.ts): no waits here.
-    attachmentRetry.delaysMs = [0, 0, 0];
     expect(await images.loadSentImage("none", async () => undefined)).toBeUndefined();
     expect(images.sentImageEntry("none")).toBeUndefined();
     await expect(
@@ -206,8 +175,8 @@ try {
     const image = host.querySelector<HTMLImageElement>(".cv-user__images img")!;
     expect(image).not.toBeNull();
     expect(host.querySelector(".cv-user__image-placeholder")).toBeNull();
-    // 400×200 is 2:1: the whole image, 160px tall (userBubbleModel.ts sentImageSize, #48558).
-    expect(image.style.width).toBe("320px");
+    // 400×200 is 2:1: the whole image, 120px tall (UserBubble.tsx sentImageSize).
+    expect(image.style.width).toBe("240px");
     expect(image.getAttribute("decoding")).toBe("async");
     expect(reads).toBe(0);
     act(() => root.unmount());
@@ -247,12 +216,11 @@ try {
     expect(host.querySelector(".cv-user__image-placeholder")).toBeNull();
     expect(host.querySelector<HTMLImageElement>(".cv-user__images img")).toBe(first);
     expect(first.getAttribute("src")).toBe(src);
-    // An image that then fails to draw keeps its shape: 300×150 is under 160px tall, so it keeps
-    // its own size, never magnified (sentImageSize, #48558).
+    // An image that then fails to draw keeps its shape: 2:1 at 120px tall.
     await act(async () => {
       first.dispatchEvent(new dom.window.Event("error"));
     });
-    expect(host.querySelector<HTMLElement>(".cv-user__image-failed")!.style.width).toBe("300px");
+    expect(host.querySelector<HTMLElement>(".cv-user__image-failed")!.style.width).toBe("240px");
     act(() => root.unmount());
   });
 
@@ -284,7 +252,11 @@ try {
     act(() => root.unmount());
   });
 } finally {
-  afterAll(async () => {
-    await teardownDom(saved, { window: dom.window, scope });
+  afterAll(() => {
+    dom.window.close();
+    for (const [key, had, value] of saved) {
+      if (had) scope[key] = value;
+      else delete scope[key];
+    }
   });
 }

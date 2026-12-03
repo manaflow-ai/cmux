@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { settleReact } from "../../../test/support/domTeardown";
 import { translate } from "./i18n";
 import { finishedPromptUpload, receivePromptUploadState, type PromptUploadState } from "./promptUploadState";
 
@@ -90,7 +89,6 @@ test("the shared page host delegates terminal upload events", async () => {
     expect((await result).uploadId).toBe("daemon-id");
     begin.resolve();
   } finally {
-    await settleReact();
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete scope[key];
       else scope[key] = value;

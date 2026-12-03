@@ -2,25 +2,16 @@
 // queued, steered or held behind the running turn, while a normal prompt mid-turn still queues (Leo,
 // 2026-11-10: "typing /mcp or /status on its own should NOT queue/steer and wait behind... at least
 // for these types of nonsending type messages, they should just... go there. and run. instead of
-// being treated like normal messages"). cmux's own /status runs at once the same way, and so does a
-// bare /mcp: it became cmux's own command (#40200, Session Info's Connectors), which wins over this
-// list (localCommands.ts), so the harness-local examples here are Claude Code's /cost and Codex's
-// /usage.
+// being treated like normal messages"). cmux's own /status runs at once the same way.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { noChat, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import type { CmuxCommand } from "../src/agent-session/acpmux/cmuxCommands";
-import type { LocalCommand } from "../src/agent-session/acpmux/localCommands";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { noChat, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { localCommand, localCommandNames } = await importWithDom(
-  () => import("../src/agent-session/acpmux/localCommands"),
-);
+import { localCommand, localCommandNames, type LocalCommand } from "../src/agent-session/acpmux/localCommands";
 
 const PNG = new Uint8Array(8);
 const scope = globalThis as Record<string, unknown>;
@@ -100,8 +91,12 @@ afterEach(() => {
   host.replaceChildren();
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 function Chips() {
@@ -193,26 +188,13 @@ test("/status mid-turn runs at once: nothing is sent, so nothing queues or steer
   });
 });
 
-test("/cost mid-turn runs at once in the GUI: nothing is sent, so nothing queues or steers", async () => {
-  for (const steering of [true, false]) {
-    const run = await composer(working("claude", steering), "/cost");
-    await enter(run.field);
-    expect({ sent: run.sent, local: run.local, left: run.field.textContent }).toEqual({
-      sent: [],
-      local: ["cost"],
-      left: "",
-    });
-  }
-});
-
-test("a bare /mcp mid-turn is cmux's own and runs at once: nothing is sent, so nothing queues or steers", async () => {
+test("/mcp mid-turn runs at once in the GUI: nothing is sent, so nothing queues or steers", async () => {
   for (const steering of [true, false]) {
     const run = await composer(working("claude", steering), "/mcp");
     await enter(run.field);
-    expect({ sent: run.sent, owned: run.owned, local: run.local, left: run.field.textContent }).toEqual({
+    expect({ sent: run.sent, local: run.local, left: run.field.textContent }).toEqual({
       sent: [],
-      owned: ["mcp"],
-      local: [],
+      local: ["mcp"],
       left: "",
     });
   }
@@ -234,16 +216,16 @@ test("a command that sends to the model keeps the normal path: it waits for the 
 });
 
 test("a local command with arguments is the harness's, sent as typed", async () => {
-  const run = await composer(working(), "/cost --all");
+  const run = await composer(working(), "/mcp reconnect github");
   await enter(run.field);
   expect(run.local).toEqual([]);
-  expect(run.sent.map((sent) => sent.text)).toEqual(["/cost --all"]);
+  expect(run.sent.map((sent) => sent.text)).toEqual(["/mcp reconnect github"]);
 });
 
 test("with nothing to show it in, a local command goes to the harness as typed", async () => {
-  const run = await composer(working(), "/cost", false);
+  const run = await composer(working(), "/mcp", false);
   await enter(run.field);
-  expect(run.sent.map((sent) => sent.text)).toEqual(["/cost"]);
+  expect(run.sent.map((sent) => sent.text)).toEqual(["/mcp"]);
 });
 
 test("the set is per harness, and never holds a command that sends to the model", () => {
@@ -259,13 +241,11 @@ test("the set is per harness, and never holds a command that sends to the model"
       expect(localCommandNames(harness)).not.toContain(sends);
 });
 
-// `/help` is cmux's own sheet now (HelpSheet.tsx, #50541), ahead of the harness's local commands.
-test("/help mid-turn opens the help sheet at once: nothing is sent", async () => {
+test("/help mid-turn opens the / menu at once: nothing is sent", async () => {
   const run = await composer(working(), "/help");
   await enter(run.field);
   expect(run.sent).toEqual([]);
-  expect(run.field.textContent).toBe("");
-  expect(document.querySelector(".acpmux-help-sheet")).not.toBeNull();
+  expect(run.field.textContent).toBe("/");
 });
 
 test("Codex's /diff mid-turn runs at once: the chat's changes open, nothing is sent", async () => {
@@ -274,14 +254,14 @@ test("Codex's /diff mid-turn runs at once: the chat's changes open, nothing is s
   expect({ sent: run.sent, local: run.local }).toEqual({ sent: [], local: ["diff"] });
 });
 
-test("Cmd-Return on /cost mid-turn runs it at once too: nothing queues", async () => {
-  const run = await composer(working("claude", true), "/cost");
+test("Cmd-Return on /mcp mid-turn runs it at once too: nothing queues", async () => {
+  const run = await composer(working("claude", true), "/mcp");
   await enter(run.field, true);
-  expect({ sent: run.sent, local: run.local }).toEqual({ sent: [], local: ["cost"] });
+  expect({ sent: run.sent, local: run.local }).toEqual({ sent: [], local: ["mcp"] });
 });
 
 test("with nowhere to show it, a local command keeps the normal send: it steers if the agent steers", async () => {
-  const run = await composer(working("codex", true), "/usage", false);
+  const run = await composer(working("codex", true), "/mcp", false);
   await enter(run.field);
-  expect(run.sent).toEqual([{ text: "/usage", steer: true }]);
+  expect(run.sent).toEqual([{ text: "/mcp", steer: true }]);
 });

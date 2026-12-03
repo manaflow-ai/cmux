@@ -68,21 +68,6 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
         public struct Listed: Hashable, Sendable {
             public var item: SidebarListItem
             public var after: String?
-            /// The space it stores (`SidebarDocItem.room`, a link, tab or app moved into Pinned); nil: none, it lists
-            /// wherever its group lists.
-            public var room: String?
-
-            /// Whether a window on space `room` draws it in its group, whose own space is `groupRoom` (its top-level
-            /// group's stored space, `Group.room`): one that stores the group's own space draws only there, so a group
-            /// that also lists in another space (rule 1's fallback, an open workspace of it there) does not take it
-            /// along (#31378). One that stores no space, or another space than the group's (a link moved in from a
-            /// window the group lists in by that fallback), lists wherever its group lists: the group draws in its own
-            /// space, so no member is ever left out of every window. `room` nil: no space filter.
-            public func lists(inRoom room: String?, groupRoom: String?, spaces: Set<String>? = nil) -> Bool {
-                guard let room, let own = self.room else { return true }
-                let owner = SidebarDocItem.owningRoom(own, spaces: spaces)
-                return owner == room || owner != SidebarDocItem.owningRoom(groupRoom, spaces: spaces)
-            }
         }
     }
 
@@ -91,11 +76,7 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     /// Each machine's nodes in order, by session id.
     public var machines: [String: [Node]]
     /// The item that places each workspace (any section).
-    public var items: [SidebarDocWorkspaceRef: String] { didSet { placedBySession = Self.placedBySession(items) } }
-    /// The workspace ids `items` places, by session id: made with the projection (off the main thread where the
-    /// projection is), so a machine's sections read their own set instead of filtering every machine's items
-    /// (`SidebarDocSections.sections` ran once per machine, each over all items: 63-70 ms on Leo's NIGHTLY with 176 machines).
-    public private(set) var placedBySession: [String: Set<String>] = [:]
+    public var items: [SidebarDocWorkspaceRef: String]
     /// The machine section of each session.
     public var machineSections: [String: String]
     /// The machine sections in the document's order (the workspace list's sections).
@@ -112,12 +93,6 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     public var groupSorts: [String: SidebarGroupSort] = [:]
     /// The group members pinned inside their group: a sorted group keeps them first.
     public var pinnedInGroup: Set<String> = []
-
-    static func placedBySession(_ items: [SidebarDocWorkspaceRef: String]) -> [String: Set<String>] {
-        var placed: [String: Set<String>] = [:]
-        for ref in items.keys { placed[ref.sessionID, default: []].insert(ref.workspaceID) }
-        return placed
-    }
 
     /// The layout item kind of a group placed in Pinned or a custom section.
     public static let groupKind = "group"
@@ -149,7 +124,6 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
         layout = SidebarLayoutDocument(revision: revision, sections: sections)
         machines = wire.machines.mapValues { $0.map(Self.node) }
         items = Dictionary(wire.items.map { ($0.ref, $0.item) }, uniquingKeysWith: { _, last in last })
-        placedBySession = Self.placedBySession(items)
         machineSections = wire.machineSections
         machineOrder = wire.machineOrder
         unplaced = wire.unplaced
@@ -172,7 +146,7 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
         var group = Group(id: wire.id, name: wire.name, color: wire.color, icon: wire.icon, collapsed: wire.collapsed,
                           members: wire.members.map(\.ref), section: wire.section, pinned: wire.pinned ?? false)
         group.memberItems = wire.members.map(\.item)
-        group.listed = wire.listed.map { Group.Listed(item: listItem($0.item.record), after: $0.after, room: $0.item.record.room) }
+        group.listed = wire.listed.map { Group.Listed(item: listItem($0.item.record), after: $0.after) }
         group.parent = wire.parent
         group.depth = wire.depth
         group.openMembers = wire.openMembers
@@ -199,8 +173,7 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
             let shownHost = host.contains(":") ? "[\(host)]" : host // an IPv6 host takes brackets
             iconAddress = "\(scheme)://\(shownHost)\(url.port.map { ":\($0)" } ?? "")/favicon.ico" // the site's own until the item stores one
         }
-        let room = item.body.belongsToASpace ? item.room : nil
-        return SidebarListItem(id: item.id, ref: ref, title: title, iconAddress: iconAddress, room: room)
+        return SidebarListItem(id: item.id, ref: ref, title: title, iconAddress: iconAddress)
     }
 
     static func layoutItem(_ item: SidebarDocItem) -> LayoutItem {
@@ -291,13 +264,11 @@ extension SidebarDocStore {
 
     /// The target that puts moved items where `index` (counted without
     /// them) falls among `siblings` (item ids in shown order): before the
-    /// sibling there, after the last one, or first (`sidebar_doc_target` op `target`). With `nested` (a top-level
-    /// position), its anchor moves off a nested group. When the op does not answer, `index` itself.
-    public static func target(section: String, parent: String? = nil, index: Int, siblings: [String], moving: Set<String>,
-                              nested: Set<String>? = nil) -> SidebarDocTarget {
-        let request = RustSidebarDocTarget.TargetRequest(section: section, parent: parent, index: index, siblings: siblings,
-                                                         moving: moving.sorted(), nested: nested?.sorted())
-        return RustSidebarClient.call(RustSidebarDocTarget.op, request, as: RustSidebarDocTarget.TargetReply.self)?.target
-            ?? SidebarDocTarget(section: section, parent: parent, index: max(0, index))
+    /// sibling there, after the last one, or first.
+    public static func target(section: String, parent: String? = nil, index: Int, siblings: [String], moving: Set<String>) -> SidebarDocTarget {
+        let staying = siblings.filter { !moving.contains($0) }
+        if index < staying.count, index >= 0 { return SidebarDocTarget(section: section, parent: parent, before: staying[index]) }
+        if let last = staying.last { return SidebarDocTarget(section: section, parent: parent, after: last) }
+        return SidebarDocTarget(section: section, parent: parent, index: 0)
     }
 }

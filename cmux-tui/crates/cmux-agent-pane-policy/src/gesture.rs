@@ -1,6 +1,5 @@
 //! The frames that grant something and so need a fresh user gesture
-//! (CmuxNextAgentPane AcpmuxPaneMethods.swift `gestureRules`, `needsGesture`),
-//! the answer frames that need a click (`answerAllowed`)
+//! (CmuxNextAgentPane AcpmuxPaneMethods.swift `gestureRules`, `needsGesture`)
 //! and the permission options that tell a deny from an allow
 //! (AgentPaneUserGestures.swift `AcpmuxPermissionOptions`).
 
@@ -34,69 +33,6 @@ pub fn needs_gesture(object: &Map<String, Value>, is_deny: impl Fn(&str, &str) -
     }
 }
 
-/// The person's gesture the host holds when it checks a page frame: what
-/// the host itself recorded from the person's input, never what the page
-/// says.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Gesture {
-    /// No gesture, or the host did not say: nothing click-only passes.
-    #[default]
-    None,
-    /// Every gesture that is not a [`Gesture::Click`]: a key press, and a
-    /// click older than `policy.json` `click_window_ms`.
-    Key,
-    /// A host may say `Click` for two inputs only, each the person's own and
-    /// not older than `click_window_ms`: a pointer click on the answer
-    /// control in the pane, or the host's own answer shortcut on the focused
-    /// answer card (a native shortcut the page does not get as a key).
-    ///
-    /// A host that can not see which control of the page got the click says
-    /// `Click` for the person's pointer click inside the pane's page or the
-    /// person's own answer shortcut, and for no other input. The Swift host
-    /// does so (`AgentPaneView` records each mouse press of the person in
-    /// the web view, and its permission shortcut without a look at the
-    /// card's focus).
-    ///
-    /// A host must never say `Click` for: a key that the web page gets (the
-    /// person types while another process posts a click on Allow; this is
-    /// also the Return key that answers a question), an event that a process
-    /// made (posted input), or a gesture ticket. A ticket is no click: see
-    /// [`crate::check::check_frame`].
-    Click,
-}
-
-impl Gesture {
-    /// The gesture for its number in the C ABI (0 none, 1 key, 2 click);
-    /// None for any other number, which the host's frame is refused for.
-    pub fn from_abi(value: u8) -> Option<Gesture> {
-        match value {
-            0 => Some(Gesture::None),
-            1 => Some(Gesture::Key),
-            2 => Some(Gesture::Click),
-            _ => None,
-        }
-    }
-}
-
-/// Whether `method` is one of `policy.json` `click_only` (an answer to a
-/// permission prompt, a plan build, a preset approval): when a frame of it
-/// needs a gesture ([`needs_gesture`]), only a click gives it. A deny needs
-/// no gesture, so no click.
-pub fn is_click_only(method: &str) -> bool {
-    contains(&policy().click_only, method)
-}
-
-/// Whether a frame goes on the person's click only. `click_only`: its method
-/// is one of `policy.json` `click_only`; `ruled`: the method has a gesture
-/// rule; `needs_gesture`: what that rule says for this frame.
-///
-/// A click-only method with no gesture rule is a fault in `policy.json`
-/// (tests/click_only.rs refuses the file). It fails closed here: each frame
-/// of such a method needs a click, also the one that would be a deny.
-pub fn needs_click(click_only: bool, ruled: bool, needs_gesture: bool) -> bool {
-    click_only && (needs_gesture || !ruled)
-}
-
 /// The permission options the daemon sent, read only from their fixed places
 /// (never by walking the frame): `_acpmux/permission_pending` params, a
 /// `permission_request` event the daemon recorded (`dir` "mux") in an
@@ -107,62 +43,17 @@ pub fn needs_click(click_only: bool, ruled: bool, needs_gesture: bool) -> bool {
 /// normalized question) is an object is a question; its items' ids and
 /// prompts are the keys its `answers` may use ([`Self::question_keys`]). A
 /// permission seen once without a question is no question.
-#[derive(Clone, Default)]
-struct State {
-    denies: HashMap<String, HashMap<String, bool>>,
-    /// permissionId -> the item ids and prompts of its question; None once a
-    /// request without a question was seen for it.
-    questions: HashMap<String, Option<BTreeSet<String>>>,
-}
-
 #[derive(Default)]
 pub struct PermissionOptions {
-    /// Questions and deny/allow observations share one generation. Keeping
-    /// them behind one lock prevents a checker from combining a question from
-    /// one daemon frame with options from another.
-    state: Mutex<State>,
+    denies: Mutex<HashMap<String, HashMap<String, bool>>>,
+    /// permissionId -> the item ids and prompts of its question; None once a
+    /// request without a question was seen for it.
+    questions: Mutex<HashMap<String, Option<BTreeSet<String>>>>,
 }
 
 impl PermissionOptions {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Options a host kept itself (Swift `AcpmuxPermissionOptions`): per
-    /// permission, each option's deny, and its question's keys (None: seen
-    /// without a question).
-    pub fn from_parts(
-        denies: HashMap<String, HashMap<String, bool>>,
-        questions: HashMap<String, Option<BTreeSet<String>>>,
-    ) -> Self {
-        Self { state: Mutex::new(State { denies, questions }) }
-    }
-
-    /// An independent view of the observations at one point in time. Future
-    /// daemon frames update only the source, never this snapshot.
-    pub fn snapshot(&self) -> Self {
-        Self {
-            state: Mutex::new(
-                self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
-            ),
-        }
-    }
-
-    /// An independent view containing only `permission`'s state. `None`
-    /// produces an empty view, keeping checks without a permission id fail
-    /// closed without cloning the pane's growing permission history.
-    pub fn snapshot_for(&self, permission: Option<&str>) -> Self {
-        let source = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut state = State::default();
-        if let Some(permission) = permission {
-            if let Some(questions) = source.questions.get(permission) {
-                state.questions.insert(permission.to_owned(), questions.clone());
-            }
-            if let Some(denies) = source.denies.get(permission) {
-                state.denies.insert(permission.to_owned(), denies.clone());
-            }
-        }
-        Self { state: Mutex::new(state) }
     }
 
     /// Records the options in a parsed daemon frame; `reply_to` is the
@@ -233,20 +124,21 @@ impl PermissionOptions {
             }
             Some(_) => return,
         }
-        if asked.is_empty() && found.is_empty() {
-            return;
-        }
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !asked.is_empty() {
+            let mut questions =
+                self.questions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             for (permission, keys) in asked {
-                let before =
-                    state.questions.get(&permission).cloned().unwrap_or(Some(BTreeSet::new()));
+                let before = questions.get(&permission).cloned().unwrap_or(Some(BTreeSet::new()));
                 let merged = before.and_then(|old| keys.map(|new| &old | &new));
-                state.questions.insert(permission, merged);
+                questions.insert(permission, merged);
             }
         }
+        if found.is_empty() {
+            return;
+        }
+        let mut denies = self.denies.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (permission, option, deny) in found {
-            let options = state.denies.entry(permission).or_default();
+            let options = denies.entry(permission).or_default();
             let before = options.get(&option).copied().unwrap_or(true);
             options.insert(option, before && deny);
         }
@@ -256,8 +148,8 @@ impl PermissionOptions {
     /// and prompts; None when the pane never saw it as a question (a tool
     /// permission, or an unknown one).
     pub fn question_keys(&self, permission: &str) -> Option<BTreeSet<String>> {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.questions.get(permission).cloned().flatten()
+        let questions = self.questions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        questions.get(permission).cloned().flatten()
     }
 
     /// True only when the pane saw `permission` offer `option` and not every
@@ -265,14 +157,14 @@ impl PermissionOptions {
     /// permission answer's ticket only for such an option. An option the pane
     /// never saw is no known allow (and no known deny).
     pub fn is_known_allow(&self, permission: &str, option: &str) -> bool {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.denies.get(permission).and_then(|o| o.get(option)).copied() == Some(false)
+        let denies = self.denies.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        denies.get(permission).and_then(|o| o.get(option)).copied() == Some(false)
     }
 
     /// True only when `option` is a known deny of `permission`.
     pub fn is_deny(&self, permission: &str, option: &str) -> bool {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.denies.get(permission).and_then(|o| o.get(option)).copied() == Some(true)
+        let denies = self.denies.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        denies.get(permission).and_then(|o| o.get(option)).copied() == Some(true)
     }
 }
 

@@ -2,7 +2,6 @@
 // transcript's layout. A draw is bounded by the canvas's height, not by the number of rows: rows that
 // land on the same device pixel line merge, and each kind is one path and one fill.
 import { expect, test } from "bun:test";
-import { fileURLToPath } from "node:url";
 import type { AcpmuxRow, ConversationLayout } from "../src/agent-session/acpmux/model";
 import {
   firstChangedRow,
@@ -24,7 +23,7 @@ import {
   MIN_VIEW,
   type MinimapContext,
 } from "../src/agent-session/acpmux/chatMinimap/paint";
-import { COMPUTER_USE_PREVIEW_WIDTH } from "../src/agent-session/acpmux/computerUse/computerUsePreview";
+import { COMPUTER_USE_PREVIEW_RESERVE } from "../src/agent-session/acpmux/computerUse/computerUsePreview";
 
 const row = (index: number, kind: string, text?: string): AcpmuxRow => ({
   id: `r${index}`,
@@ -232,13 +231,7 @@ test("with its room kept at the column's end, the strip is its full width in eve
   expect(css).toContain(
     `--cv-inset-end: max(var(--cv-inset), clamp(0px, (100% - ${MINIMAP_MIN_PANE - 0.5}px) * 1000, ${MINIMAP_RESERVE}px));`,
   );
-  expect(css).toContain("--cv-inset-end: max(var(--cv-inset), calc(var(--cu-preview-small) + 24px));");
-  // The card's small width there is the one computerUsePreviewReserve counts with.
-  const previewCss = await Bun.file(
-    new URL("../src/agent-session/acpmux/computerUse/computerUsePreview.css", import.meta.url),
-  ).text();
-  const { min, share, max } = COMPUTER_USE_PREVIEW_WIDTH;
-  expect(previewCss).toContain(`--cu-preview-small: clamp(${min}px, ${Math.round(share * 100)}vw, ${max}px);`);
+  expect(css).toContain(`--cv-inset-end: max(var(--cv-inset), ${COMPUTER_USE_PREVIEW_RESERVE}px);`);
   // The strip steps aside for the computer use preview card at the same corner.
   expect(css).toMatch(/\.acpmux-main\[data-cu-preview\] \.acpmux-chat-minimap \{\s*visibility: hidden;/);
   // Every band in the column ends where the column does (--cv-inset-end), so neither the strip nor the
@@ -260,8 +253,7 @@ test("with its room kept at the column's end, the strip is its full width in eve
     return parts;
   };
   const startOnly: string[] = [];
-  // A file path, not the URL's: a checkout under a folder with a space reads "%20" in `pathname`.
-  const root = fileURLToPath(new URL("../src/agent-session/acpmux/", import.meta.url));
+  const root = new URL("../src/agent-session/acpmux/", import.meta.url).pathname;
   for (const file of new Bun.Glob("**/*.css").scanSync(root)) {
     if (file.endsWith(".gallery.css")) continue;
     const text = await Bun.file(root + file).text();

@@ -11,9 +11,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { promptIndexOf } from "./support/promptIndex";
-import { teardownDom } from "./support/domTeardown";
-import { railFrame, withRail } from "./support/railFrame";
+import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 
 const dom = new JSDOM("<!doctype html><div id=root></div><div id=dock></div>", {
@@ -57,7 +55,6 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 700 px view, a pane 1040 px wide, and a bottom stack `stack` px tall laid over
 // the view's foot.
@@ -90,16 +87,14 @@ dom.window.HTMLElement.prototype.scrollTo = function (this: HTMLElement, options
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-/// The rail places its list in the next frame's callback, never in the commit (#54847): a frame a person
-/// sees has run it. This runs that frame after a render's ticks are drawn (railFrame).
-const placed = () =>
-  act(async () => {
-    await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
-  });
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
   delete (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments;
 });
 
@@ -146,19 +141,16 @@ test("held ticks sit centered in the view, never stacked at the box's foot, whil
   const root = createRoot(document.getElementById("root")!);
   const dock = document.getElementById("dock")!;
   const render = (props: { earlier?: AcpmuxRow[]; promptCount?: number }) =>
-    withRail(
-      act(async () =>
-        root.render(
-          <VirtualTranscript
-            rows={turnView(held, new Set())}
-            {...props}
-            earlier={promptIndexOf(props.earlier)}
-            sessionId="rail-full"
-            dock={dock}
-            onToggleActivity={() => {}}
-            expanded={new Set()}
-          />,
-        ),
+    act(async () =>
+      root.render(
+        <VirtualTranscript
+          rows={turnView(held, new Set())}
+          {...props}
+          sessionId="rail-full"
+          dock={dock}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
       ),
     );
   try {
@@ -176,10 +168,9 @@ test("held ticks sit centered in the view, never stacked at the box's foot, whil
       0,
     );
     expect(rows).toBe(45);
-    // Centered on the view (model.ts railFitTop; Lucas, 2026-11-17: "on the vertical center of the
-    // screen"): the ticks' run is the view's middle, nowhere near its foot.
-    expect(open.top).toBe(centered(450));
-    expect(Math.abs(middle(open) - VIEWPORT / 2)).toBeLessThanOrEqual(1);
+    expect(open.top).toBeLessThanOrEqual(centered(480));
+    // The ticks' run is about the view's middle, nowhere near its foot.
+    expect(Math.abs(middle(open) - VIEWPORT / 2)).toBeLessThanOrEqual(100);
     // The latest tick ends the box, clear of the bottom stack.
     expect(open.latest + 10).toBe(open.top + open.height);
     expect(open.latest + 10).toBeLessThanOrEqual(VIEWPORT - stack);
@@ -189,8 +180,8 @@ test("held ticks sit centered in the view, never stacked at the box's foot, whil
     expect(full).toEqual(open);
     expect(full.lead).toBe(0);
     expect(full.height).toBe(450);
-    expect(full.top).toBe(centered(450));
-    expect(Math.abs(middle(full) - VIEWPORT / 2)).toBeLessThanOrEqual(1);
+    expect(full.top).toBeLessThanOrEqual(centered(480));
+    expect(Math.abs(middle(full) - VIEWPORT / 2)).toBeLessThanOrEqual(100);
   } finally {
     await act(async () => root.unmount());
   }
@@ -212,10 +203,9 @@ test("without a count the rail grows as prompts arrive, as before", async () => 
         />,
       ),
     );
-    await railFrame();
-    // Twelve prompts: a rail as tall as their ticks, centered on the view like a full one.
+    // Twelve prompts: a rail as tall as their ticks, at the top of the 480 px slot (where a full one sits).
     expect(rail().height).toBe(120);
-    expect(rail().top).toBe(centered(120));
+    expect(rail().top).toBeLessThanOrEqual(centered(480));
   } finally {
     await act(async () => root.unmount());
   }
@@ -228,24 +218,19 @@ test("a chat with more prompts than the rail holds keeps its latest tick at the 
   const earlier = prompts.slice(0, 68).map((entry) => ({ ...entry }));
   const root = createRoot(document.getElementById("root")!);
   const dock = document.getElementById("dock")!;
-  const render = async (props: { earlier?: AcpmuxRow[]; promptCount?: number }) => {
-    await withRail(
-      act(async () =>
-        root.render(
-          <VirtualTranscript
-            rows={turnView(held, new Set())}
-            {...props}
-            earlier={promptIndexOf(props.earlier)}
-            sessionId="rail-over"
-            dock={dock}
-            onToggleActivity={() => {}}
-            expanded={new Set()}
-          />,
-        ),
+  const render = (props: { earlier?: AcpmuxRow[]; promptCount?: number }) =>
+    act(async () =>
+      root.render(
+        <VirtualTranscript
+          rows={turnView(held, new Set())}
+          {...props}
+          sessionId="rail-over"
+          dock={dock}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
       ),
     );
-    await placed();
-  };
   try {
     await render({ promptCount: 80 });
     // Twelve held and sixty-eight pending: already the rail's final box, with no empty rows.
@@ -296,7 +281,6 @@ for (const count of [45, 80])
           <VirtualTranscript
             rows={turnView(rows, new Set())}
             {...props}
-            earlier={promptIndexOf(props.earlier)}
             sessionId={`rail-pages-${count}`}
             dock={dock}
             onToggleActivity={() => {}}
@@ -304,8 +288,6 @@ for (const count of [45, 80])
           />,
         ),
       );
-      await railFrame();
-      await placed();
       frames.push(frame());
     };
     try {

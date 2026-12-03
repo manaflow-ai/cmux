@@ -107,7 +107,6 @@ describe("session bookkeeping", () => {
 
   it("ends a session whose approval fails instead of leaving it approved", async () => {
     const { host, viewer } = await setup();
-    await host.call("PUT", `/v1/permissions/${host.id}/${viewer.id}`, { scope: "ask" });
     const res = await viewer.call("POST", "/v1/sessions", { hostId: host.id, scope: "view" });
     const sid = res.json.session.id;
     // A Session DO that already exists makes init fail.
@@ -118,17 +117,13 @@ describe("session bookkeeping", () => {
     });
     const decided = await host.call("POST", `/v1/sessions/${sid}/decision`, { decision: "once" });
     expect(decided.status).toBe(500);
-    const revoked = await viewer.user!.next((f) => f.type === "session.revoked" && f.sessionId === sid);
-    expect(revoked.reason).toBe("approve_failed");
-    // The Session DO's init refused, and the push names that step (never the error's text).
-    expect(revoked.step).toBe("init");
+    expect((await viewer.user!.next((f) => f.type === "session.revoked" && f.sessionId === sid)).reason).toBe("approve_failed");
     const again = await host.call("POST", `/v1/sessions/${sid}/decision`, { decision: "once" });
     expect(again.json.error.code).toBe("session_not_pending");
   });
 
   it("expires a pending request on the server after 5 minutes", async () => {
     const { account, host, viewer } = await setup();
-    await host.call("PUT", `/v1/permissions/${host.id}/${viewer.id}`, { scope: "ask" });
     const res = await viewer.call("POST", "/v1/sessions", { hostId: host.id, scope: "view" });
     const sid = res.json.session.id;
     const stub = userStub(account.userId);

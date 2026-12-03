@@ -17,11 +17,9 @@ Quits through the quit action (the daemon keeps the tabs), relaunches, then
 quits the app through the socket (by PID if it hangs) and stops the tag's daemons.
 """
 import argparse, glob, http.server, json, os, plistlib, subprocess, sys, tempfile, threading, time
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
-from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -148,8 +146,7 @@ def to_workspace():
     """Leaves a top page (Home shows at first launch; a page has no tabs) for a workspace with a pane."""
     rpc("action.run", {"action": "workspace.selectFirst"})
     rpc("action.run", {"action": "newTab", "origin": "script", "focus": True})
-    # The workspace's pane is up once the topology has a focused pane.
-    wait_for(lambda: ((rpc("snapshot.get").get("topology") or {}).get("focus") or {}).get("pane"), "the workspace's pane", 20)
+    time.sleep(1)  # the workspace's pane comes up
 
 
 def at(engine, path, scrolled=None):
@@ -202,7 +199,7 @@ try:
     reports.clear()
     launch()
     tabs = rpc("browser.page.tabs", {"all": True}).get("tabs") or []
-    safe_print("note: tabs after relaunch", [(t.get("id"), t.get("url")) for t in tabs], flush=True)
+    print("note: tabs after relaunch", [(t.get("id"), t.get("url")) for t in tabs], flush=True)
     for engine in ENGINES:
         tab = next((t for t in tabs if f"/b-{engine}-{RUN}" in (t.get("url") or "")), None)
         check(tab is not None, f"{engine}: the tab comes back at B ({tabs})")

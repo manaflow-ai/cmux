@@ -22,7 +22,7 @@ public protocol PageChromiumHosting: AnyObject {
     func serves(_ page: PageDescriptor) -> Bool
     /// Makes an empty Chromium page for `page` and returns once its browser exists, before any
     /// document loads, so the host can set the page up
-    /// (``ChromiumPageHostBridge/setUp(documentScripts:)``) and then call
+    /// (``ChromiumPageHostBridge/setupCalls(handlers:documentScripts:)``) and then call
     /// ``PageChromiumPage/load(_:)``. Async because Chromium starts on its first page.
     ///
     /// - Parameter page: The page's descriptor (its origin and policy).
@@ -53,10 +53,6 @@ public protocol PageChromiumHosting: AnyObject {
 extension PageChromiumPage {
     /// No clip: the page shows as a plain rectangle.
     public var windowClip: CGPath? { nil }
-    /// Not hosted: the page draws in Chromium's child window.
-    public var drawsInHostLayer: Bool { false }
-    /// No detached state: the page's frames show where its view is.
-    public var drawsInWindow: Bool { true }
     /// No docked DevTools: the page has its whole view.
     public var dockedDevTools: (page: CGRect, devTools: CGRect)? { nil }
     /// No DevTools image.
@@ -104,14 +100,6 @@ public protocol PageChromiumPage: AnyObject {
     /// a docked column shows only its uncovered part); nil when the page shows as a plain
     /// rectangle. A window image paints the page's image only inside it.
     var windowClip: CGPath? { get }
-    /// Whether Chromium's pixels for the page show in the host window's own layer tree now (layer hosting: a
-    /// `CALayerHost` under ``contentView``), so a layer clip over the page cuts them; false while they show in
-    /// Chromium's child window, which no layer clip cuts (``PageWebView/drawsInOwnWindow``).
-    var drawsInHostLayer: Bool { get }
-    /// Whether Chromium's frames for the page reach the host window where the page's view is now: the page is the
-    /// shown tab of a host view in a window, and that view is attached and inside the window (not detached or parked
-    /// outside it). A frame the page reports while this is false is not on screen. Default: true (no such state).
-    var drawsInWindow: Bool { get }
     /// The page's own area and its docked DevTools' area, in ``contentView``'s coordinates, while
     /// DevTools are docked beside the page (Inspect Element); nil otherwise. A window image paints
     /// the page's image only in the page's area, and the DevTools' own image in theirs.
@@ -127,17 +115,8 @@ public protocol PageChromiumPage: AnyObject {
     /// - Returns: The method's JSON result.
     /// - Throws: When the page is gone or the method fails.
     func devTools(_ method: String, params: [String: any Sendable]) async throws -> String
-    /// Sends a DevTools protocol method now, after every call sent before it, and returns what awaits its JSON
-    /// result (throwing as ``devTools(_:params:)`` does). Calls started one after another in one turn reach the
-    /// page in that order, and their answers come in about one round trip instead of one each
-    /// (``ChromiumPageHostBridge/startSetUp(documentScripts:)``).
-    func startDevTools(_ method: String, params: [String: any Sendable]) -> @MainActor () async throws -> String
     /// Runs a bounded long-lived evaluation (a DEBUG DOM waiter) beyond the ordinary short-call deadline.
     func devTools(_ method: String, params: [String: any Sendable], timeout: Duration) async throws -> String
-    /// Calls the function text `declaration` with `texts` as its one array argument in the page's main world, without
-    /// a DevTools envelope for the main thread to parse (RFD 0226). False when this host cannot (the caller uses
-    /// `Runtime.callFunctionOn`); throws when the page did not answer or the function did not run.
-    func pageCall(_ declaration: String, texts: [String]) async throws -> Bool
     #if DEBUG || CMUX_BENCH_HOOKS
     /// Posts native AppKit input to this page, in view points from its top-left. False when no page window is shown.
     func debugPress(at point: NSPoint) -> Bool
@@ -185,11 +164,6 @@ public nonisolated enum PageChromiumEvent: Sendable, Equatable {
     /// The Chromium browser itself went away (not closed by the host): the page cannot come back
     /// in Chromium.
     case ended
-    /// The Chromium engine stopped for the app's quit (`CEFRuntime.shutdown` closed every browser): the page is
-    /// not reopened in WebKit, and no crash is reported. Each quit was logged as every Chromium page's crash and
-    /// started a WebKit load of each while the app quit (Leo's Mac, 2026-11-21: four quits read as four
-    /// "chromium-failed" New Tab pages).
-    case engineStopped
     /// The page asked to open `url` in a new tab or window (`window.open`, a `target=_blank` link).
     case openRequested(URL)
     /// A drag of these files from outside the app entered the page (their paths, which the page
@@ -200,12 +174,8 @@ public nonisolated enum PageChromiumEvent: Sendable, Equatable {
     /// was cancelled). Page script cannot make one; only a drop backs the page's drop message.
     case dragEnded(dropped: Bool)
     /// A real key or mouse event reached the page (its `systemUptime`): what backs a page call as the
-    /// person's gesture (``PageWebView/lastUserEventUptime``). Page script cannot make one. `press`:
-    /// a mouse down or a key down the page itself receives, the only input its health listener
-    /// answers (`pageHealth.ts` counts keydown and pointerdown), so the only one App health may time:
-    /// a release, drag, menu pick, drop or a key the host kept, timed, left a resting page silent,
-    /// and health reloaded it 10 s later, blank for a moment (#66860).
-    case userInput(TimeInterval, press: Bool)
+    /// person's gesture (``PageWebView/lastUserEventUptime``). Page script cannot make one.
+    case userInput(TimeInterval)
     /// The person right-clicked in the page: the host shows its own menu (``PageChromiumContextMenu``).
     case contextMenu(PageChromiumContextMenu)
     /// The person pressed Cmd-V in the page, before Chromium pastes (an AppKit key event is in
@@ -221,9 +191,6 @@ extension PageChromiumPage {
     public func devTools(_ method: String, params: [String: any Sendable], timeout: Duration) async throws -> String {
         try await devTools(method, params: params)
     }
-
-    /// Hosts without page calls push over DevTools.
-    public func pageCall(_ declaration: String, texts: [String]) async throws -> Bool { false }
 
     #if DEBUG || CMUX_BENCH_HOOKS
     /// A host must explicitly provide native input; a placement view is not necessarily the renderer's input view.

@@ -25,7 +25,7 @@ enum WindowMembershipHandlers {
     static func workspaces(_ invocation: ActionInvocation, _ context: AppActionContext) throws -> [String] {
         let id = try context.workspace(invocation).model.id
         let windows = context.services.windows
-        guard let owner = windows.actingWindow(for: id), let controller = windows.controller(for: owner) else { return [id] }
+        guard let owner = windows.registry.value.owner(of: id), let controller = windows.controller(for: owner) else { return [id] }
         let selection = controller.sidebar.model.orderedSelection.map(\.rawValue)
         return selection.count > 1 && selection.contains(id) ? selection : [id]
     }
@@ -55,7 +55,7 @@ enum WindowMembershipHandlers {
     /// Into the window named by the `window` argument (or target).
     static func move(_ ids: [String], toWindow invocation: ActionInvocation, _ context: AppActionContext) throws {
         let target = try context.window(invocation)
-        guard !context.services.windows.crossesKinds(ids, to: target.state.id) else {
+        guard !context.services.windows.registry.value.crossesIncognito(ids, to: target.state.id) else {
             throw ActionFailure.invalidTarget(RefusalStrings.incognitoMismatch)
         }
         target.sidebar.accept(ids.map(SidebarWorkspaceID.init), at: nil)

@@ -19,10 +19,7 @@ The other specs, and what each one owns:
 - `design/overlay-surfaces.md`: the roles and the never-opaque rule.
 - `design/menus.md`: menu rows and how menus open.
 
-This page decides only which kind a surface is. The glass levels, their numbers and the audit of
-every glass surface are in [glass-system.md](glass-system.md). The shared non-chat material,
-chat adoption and before/after galleries are specified in
-[transient-material.md](transient-material.md).
+This page decides only which kind a surface is.
 
 ## Materials
 
@@ -47,7 +44,7 @@ chat adoption and before/after galleries are specified in
 | sidebar-card | native | card veil | Update Ready, notices, Now Playing |
 | native-overlay | native | real glass | the floating native surfaces that exist today: palette, toasts, find bars, HUDs (which-key, zoom), drag ghosts, browser bubbles and cards, Chief pet, permission request, notifications panel, Home sheets. **A closed set.** |
 | material-source | native | real glass | the shared glass itself and the hosts built on it: `Glass`, `GlassPanelView`, `OverlaySurface`, tooltip, hover card, find pill, shortcut chip |
-| scene-renderer | native | real glass or card veil | the Apps scene renderer, which draws the material each scene node names, and the glass card an app overlay (`presentation.overlay`) draws its scene on |
+| scene-renderer | native | real glass or card veil | the Apps scene renderer, which draws the material each scene node names |
 | debug | native | real glass | Debug fixtures and playgrounds, never shipped |
 
 What the rule means in practice:
@@ -67,70 +64,6 @@ What the rule means in practice:
   under it. That is the empty glass box before menus, fixed in cmux#39931.
 - **Window chrome and system menus stay native.** They are the frame that web content sits in.
 - Reduce Transparency is the one opaque path, for every kind (`overlay-surfaces.md`).
-
-## One floating material (2026-11-11)
-
-Leo, 2026-11-11, on the context card over the composer beside the model picker and the native menus:
-
-> Like, man, it's really f***ing ugly when it mixes like this, you know?
-
-> The whole point is to have things show through to show off the f***ing art. The point is, the
-> styles mix and they don't look good. So they need to look good.
-
-His reference is the account menu of a desktop chat app: one translucent surface, one radius, one row rhythm.
-
-- **Every floating web surface is one material**: menus, context menus, selects, popovers, pickers
-  (the model picker included), the combobox, the slash and @ lists, hover cards and the context
-  ring's card are all the menu glass level (`--ds-glass-menu-tint` 80% light, 72% dark, `--ds-glass-menu-blur`; [glass-system.md](glass-system.md)),
-  one radius (`--ui-popup-radius`, the native popovers' 8 pt), one hairline and one drop. On the
-  App's glass each lays the same 40% veil of the theme surface (`--host-glass-fill`). No surface
-  sets a tint, blur, veil or radius of its own (`webviews/test/glass-levels.test.ts`).
-- **Translucent, never opaque.** The art shows through every surface the same way; the frost and
-  the veil keep text legible. A solid fill is never the fix (`design/menus.md`).
-- Removed private looks: the model menu's 92% tint and 10 px corner, the + menu's and New Tab
-  suggestions' 86%, the context card's popover level (70%, 24 px), and the model menus' private
-  veil (now everyone's). Gallery `ui.menu-material`: before, one, host-clear, host-veil (ships),
-  host-veil-light, dense.
-- The popover level stays for glass in the page that is not a popup: the composer, Session Info,
-  the running tray, side tabs.
-- **Native: one primitive on the same numbers.** `Glass.makeMenuPanel` (CmuxNextDesign
-  `GlassMenu/GlassMenuMaterial.swift`) is the App's glass at the menu level, the popup radius and the
-  same 40% veil (`GlassMenuVeilView`). Every custom native popover is on it: the account menu, the
-  page menus past the window edge (`WebPopupHost`), declarative popups, Downloads, Host Pressure,
-  the icon picker, the bookmark bubble, the Home agent pill card, Chief Settings, both group
-  editors, the palette's actions menu and the Extensions menu. `GlassMenu` draws an `NSMenu` (its
-  actions, validation, shortcuts, checks, subtitles and submenus) as rows on that surface on the
-  AppKit menu grid (`MenuMetrics`, 28 pt rows).
-- **The key state never changes a floating surface's look.** A menu, submenu or popover keeps the
-  themed glass whichever window is key: its glass takes the app window's active look up the
-  parent chain (`NSWindow.inheritedActiveLook`, `ActiveLookGlassEffectView`), so a submenu has its
-  parent's material and tint, and the parent keeps them while the submenu has the keys (Leo,
-  2026-11-14: the account menu went from themed to grey when its submenu opened). The fallback
-  blur is `.active` already. `MenuActiveLookTests` checks it.
-- **The sidebar's account menu is a `GlassMenu`** (Leo, 2026-11-11: "Well, that's the whole point,
-  right? Like that's what we wanted to do anyways. have better design (systems too)"). Gallery
-  `ui.native-menu-material`: system (before), clear, veil (ships), veil-light, veil-submenu,
-  veil-submenu-light, dense.
-- **Right-click context menus stay `NSMenu`**, system-drawn (Lawrence 2026-10-23: "we don't want
-  ANYTHING custom besides the icons").
-- **One source.** `schemas/design-scale/design-scale.json`'s menu level holds `tint`, `veil` and
-  `blur`; `namedRadii.popup` is the radius and `controls.row` the row. gen-design-scale writes the
-  page's `--ds-glass-menu-*`; `GlassMenuMaterial` carries the same numbers and
-  `webviews/test/floating-material-sync.test.ts` fails when the two drift.
-- Host glass puts the web menus on the same App material, so the two meet; the web side matches
-  the native one, never the reverse.
-
-## One material per surface (2026-11-21)
-
-Each floating web surface draws one material: the App's host glass or the page's `.ui-glass`, never
-both and never neither (`glass-system.md`, "One material per surface", has the rules and the state
-table). In the agent pane's code (`webviews/src/ui`, `webviews/src/agent-session`) every element with
-a floating surface class (`ui-popup`, `ui-tooltip`, `ui-notice`, `ui-dialog`, `acpmux-composer-box`,
-`nt-composer-surface`, `acpmux-minimap__card`) carries `data-host-glass="menu|popover|chip"` and
-`.ui-glass`, or `data-page-glass="<reason>"` saying why it keeps the page's glass. A
-`hostGlass={false}` opt-out needs the same reason. `bun scripts/check-one-material.ts` fails the rest
-(rule `surface`); its backlog is `PENDING` in that script plus `web_floating_pending` here, and only
-shrinks.
 
 ## Inventory (2026-11-09, feat-cmux-next efdf71a9)
 
@@ -180,7 +113,7 @@ shrinks.
 | New Tab page | web-content | clear; its suggestions at 86% page glass | `W/agent-session/acpmux/newtab/*` |
 | Settings | web-content | clear; its menus page glass (no host glass in that page) | `W/pages/settings`, `W/pages/shared/pageBase.css` |
 | Markdown, diff, files | web-content | clear; headers and toolbar menus page glass | `W/pages/markdown`, `W/pages/diff`, `W/styles.css` |
-| Home messages and channels | web-content | page glass headers | `W/pages/home-channels` |
+| Home messages and channels | web-content | page glass headers | `W/pages/home-messages`, `W/pages/home-channels` |
 | Onboarding | web-content | page glass cards | `W/pages/onboarding/styles.css` |
 | In-page dialogs | web-floating | page glass | `W/ui/Dialog.tsx` |
 

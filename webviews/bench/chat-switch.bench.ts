@@ -7,12 +7,10 @@
 //   settled    nothing moved for 400 ms after that: no long task or layout shift, and the scroller's
 //              position and height unchanged;
 //   long ms    long-task time from the call to settled, and the layout-shift sum over the same window.
-// Three arms. `unread`: B is selected 150 ms after A paints, before the pane's idle read-ahead of the
+// Two arms. `unread`: B is selected 150 ms after A paints, before the pane's idle read-ahead of the
 // list's recent chats (direct.ts READ_AHEAD_DELAY_MS, 600 ms) has read it, so the switch waits on the
 // daemon. `read ahead`: B is selected after 1.2 s of idle, once the read-ahead has kept B's newest
-// page, so the switch draws it from memory. `return`: B is opened and left at rest, then the switch timed is
-// back to A, a chat the same page drew and laid out before (Leo, 2026-11-18: "switching between workspaces").
-// The stand-in lists the methods the pane sent for the
+// page, so the switch draws it from memory. The stand-in lists the methods the pane sent for the
 // switch, so a slow arm shows what it asked for. It pages as acpmux does, by count and by the ask's
 // `maxBytes` (daemonPage.ts), and prints the size of B's attach page.
 // PROFILE=1 builds the pane unminified and prints, for each arm's last switch, a CPU profile (self and
@@ -33,7 +31,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { chromium } from "./browsers";
+import { chromium } from "playwright";
 import { PAPERCUT_CHAT, papercutEvents } from "../test/support/papercutChat";
 import { newestPage } from "./daemonPage";
 import { benchFixture, godChat, LATEST_TEXT, scaledPerfRow } from "./godFixture";
@@ -41,8 +39,6 @@ import { growthPerOp, growthRows, RESOLUTION, sampleGrowth, type GrowthSample } 
 import { diff as heapDiff, takeSnapshot, type Snapshot } from "./heapProbe";
 import { perfRow as printRow, TARGET_MS } from "./perfRow";
 import { addStabilityProbe, cpuSession, measureIdle, settledAt, type Idle } from "./stability";
-import { addRenderCountProbe, formatRenderCounts, renderCountsReset, renderCountsTake } from "./renderCounts";
-import { sharedPaneDir } from "./support/sharedBuilds";
 
 const ROUNDS = Number(process.argv[2] ?? 7);
 const TURNS = Number(process.argv[3] ?? 300);
@@ -63,11 +59,6 @@ if (!Number.isInteger(CHURN) || CHURN <= 5 * SAMPLE_EVERY || CHURN % SAMPLE_EVER
   throw new Error(`CHURN must be a multiple of ${SAMPLE_EVERY} over ${5 * SAMPLE_EVERY}`);
 const LATENCY = Number(process.env.LATENCY ?? 0);
 const PROFILE = process.env.PROFILE === "1";
-/// RENDERS=1 builds the pane unminified and prints each switch's renders by component (bench/renderCounts.ts).
-const RENDERS = process.env.RENDERS === "1";
-/// The steady idle window: STEADY_MS of rest, starting STEADY_AFTER_MS after the 5 s one ends.
-const STEADY_AFTER_MS = 8_000;
-const STEADY_MS = 10_000;
 const REMOTE_TAIL = process.env.REMOTE_TAIL;
 if (REMOTE_TAIL !== undefined && !["both", "present", "absent"].includes(REMOTE_TAIL))
   throw new Error("REMOTE_TAIL must be both, present, or absent");
@@ -314,22 +305,14 @@ try {
     },
   ]);
 
-  // Under bench/web-ui-suite.ts, the suite's one pane build of the run (bench/support/sharedBuilds.ts).
-  const variant = Boolean(PROFILE || RENDERS || process.env.HEAP_PROBE);
-  const shared = sharedPaneDir({ variant });
-  const out = shared ?? fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "chat-switch-bench-"));
-  if (!shared) releases.push(["pane build", () => fs.rmSync(out, { recursive: true, force: true })]);
+  const out = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "chat-switch-bench-"));
+  releases.push(["pane build", () => fs.rmSync(out, { recursive: true, force: true })]);
   const { build } = await import("vite");
-  if (!shared)
-    await build({
-      configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
-      build: {
-        outDir: out,
-        emptyOutDir: true,
-        ...(variant ? { minify: false } : {}),
-      },
-      logLevel: "error",
-    });
+  await build({
+    configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
+    build: { outDir: out, emptyOutDir: true, ...(PROFILE || process.env.HEAP_PROBE ? { minify: false } : {}) },
+    logLevel: "error",
+  });
   const statics = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -340,9 +323,12 @@ try {
     },
   });
   releases.push(["static server", () => statics.stop(true)]);
-  const url = `http://127.0.0.1:${statics.port}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&scheme=cmux&session=${A}`;
+  const url = `http://127.0.0.1:${statics.port}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&session=${A}`;
   const launch = (args: string[] = []) =>
     chromium.launch({
+      ...(process.env.CMUX_CHROME_HEADLESS_SHELL
+        ? { executablePath: process.env.CMUX_CHROME_HEADLESS_SHELL }
+        : { channel: "chrome" }),
       headless: true,
       args,
     });
@@ -355,11 +341,8 @@ try {
     longTasks: number;
     longMs: number;
     shift: number;
-    /// The largest layout shifts after the call: when, how much, and what moved (row ids or classes).
-    shifts: { at: number; value: number; moved: string[] }[];
     sent: string[];
     quiet?: Idle;
-    steady?: Idle;
     attach: number;
     reconciled: number;
     nativeReads: number;
@@ -371,11 +354,10 @@ try {
     maxTopDrift: number;
     maxHeightDrift: number;
   };
-  const open = async (idle: number, mode?: RemoteTail, still = false, back = false): Promise<Round> => {
+  const open = async (idle: number, mode?: RemoteTail, still = false): Promise<Round> => {
     remoteTail = mode;
     const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
     await addStabilityProbe(context, { boxes: false });
-    if (RENDERS) await addRenderCountProbe(context);
     const page = await context.newPage();
     const cdp = await cpuSession(page, true);
     if (mode)
@@ -421,36 +403,6 @@ try {
         timeout: 120_000,
         polling: 100,
       });
-      // DUMP_DOM=path: write A's painted page (its sheets inlined) for bench/chat-hide-storm.bench.ts, then stop.
-      if (process.env.DUMP_DOM) {
-        // fixed-wait: let the pane's late rows and heights settle before the markup is taken.
-        await page.waitForTimeout(2_000);
-        const html = await page.evaluate(() => {
-          const css = [...document.styleSheets]
-            .map((sheet) => {
-              try {
-                return [...sheet.cssRules].map((rule) => rule.cssText).join("\n");
-              } catch {
-                return "";
-              }
-            })
-            .join("\n");
-          const doc = document.documentElement.cloneNode(true) as HTMLElement;
-          for (const node of doc.querySelectorAll("script, link[rel=stylesheet], style")) node.remove();
-          const style = document.createElement("style");
-          // The pane's main sheet's id (chatSnapshot/shared.ts PAGE_STYLE_ID): a capture carries no copy of it.
-          style.id = "cmux-pane-styles";
-          style.textContent = css;
-          doc.querySelector("head")!.append(style);
-          return `<!doctype html>${doc.outerHTML}`;
-        });
-        fs.writeFileSync(process.env.DUMP_DOM, html);
-        console.log(
-          `chat-switch: wrote the ${TURNS}-turn painted page (${html.length} bytes) to ${process.env.DUMP_DOM}`,
-        );
-        await release();
-        process.exit(0);
-      }
       // fixed-wait: the arm deliberately switches before or after the known idle read-ahead delay.
       await page.evaluate((idle) => new Promise<void>((resolve) => setTimeout(resolve, idle)), idle);
       if (
@@ -458,25 +410,6 @@ try {
         calls.some((call) => call.sessionId === B && ["_acpmux/attach", "_acpmux/events"].includes(call.method))
       )
         throw new Error("remote B was read before the click; this round is not cold");
-      // The `return` arm: B is opened and left to settle first, so the switch timed is the one back to A,
-      // a chat this page already drew (and laid out) before.
-      if (back) {
-        await page.evaluate(
-          (id) =>
-            (
-              window as unknown as {
-                cmuxAcpmuxActions: Record<string, (params: Record<string, unknown>) => Promise<unknown>>;
-              }
-            ).cmuxAcpmuxActions["chat.select"]!({ sessionId: id }),
-          B,
-        );
-        await page.waitForFunction((text) => document.body.textContent?.includes(text), SECOND_TEXT, {
-          timeout: 120_000,
-          polling: 100,
-        });
-        // fixed-wait: B is left at rest past the read-ahead delay before the switch back is timed.
-        await page.evaluate((idle) => new Promise<void>((resolve) => setTimeout(resolve, idle)), idle);
-      }
       calls = [];
       const profiling = PROFILE && still && cdp;
       if (profiling) {
@@ -492,7 +425,6 @@ try {
           transferMode: "ReportEvents",
         });
       }
-      if (RENDERS) await renderCountsReset(page);
       const got = await page.evaluate(
         ({ id, text, mode, snapshot }) =>
           new Promise<Omit<Round, "sent">>((resolve, reject) => {
@@ -502,7 +434,6 @@ try {
               longTasks: 0,
               longMs: 0,
               shift: 0,
-              shifts: [] as { at: number; value: number; moved: string[] }[],
               top: -1,
               height: -1,
               reconciled: 0,
@@ -572,18 +503,9 @@ try {
                 value: number;
                 hadRecentInput: boolean;
                 startTime: number;
-                sources?: { node?: Node | null }[];
               }[]) {
                 if (entry.hadRecentInput || entry.startTime < t0) continue;
                 state.shift += entry.value;
-                const moved = (entry.sources ?? []).map(({ node }) => {
-                  const element = node instanceof Element ? node : node?.parentElement;
-                  const row = element?.closest<HTMLElement>("[data-row-id]")?.dataset.rowId;
-                  return row
-                    ? `row ${row}`
-                    : (element?.className?.toString().split(" ")[0] ?? element?.nodeName ?? "?");
-                });
-                state.shifts.push({ at: entry.startTime - t0, value: entry.value, moved });
                 state.activity = Math.max(state.activity, entry.startTime);
               }
             });
@@ -637,7 +559,6 @@ try {
                   longTasks: state.longTasks,
                   longMs: state.longMs,
                   shift: state.shift,
-                  shifts: state.shifts.sort((a, b) => b.value - a.value).slice(0, 4),
                   attach: attached() ? attached() - t0 : 0,
                   reconciled: state.reconciled ? state.reconciled - t0 : 0,
                   nativeReads: state.nativeReads,
@@ -664,7 +585,7 @@ try {
             });
             frame = requestAnimationFrame(tick);
           }),
-        { id: back ? A : B, text: back ? FIRST_TEXT : SECOND_TEXT, mode, snapshot: peerSnapshot() },
+        { id: B, text: SECOND_TEXT, mode, snapshot: peerSnapshot() },
       );
       if (profiling) {
         const done = new Promise<void>((resolve) => profiling.once("Tracing.tracingComplete", () => resolve()));
@@ -692,26 +613,13 @@ try {
           ),
         );
       }
-      // RENDERS=1: which components the switch rendered, from the call until it settled (bench/renderCounts.ts).
-      if (RENDERS)
-        console.log(
-          formatRenderCounts(
-            `chat_switch${FIXTURE === "god" ? ".god" : ""}.${back ? "return" : idle < 600 ? "unread" : "read_ahead"}`,
-            await renderCountsTake(page),
-          ),
-        );
       const sent = calls.map((call) => `${call.method}${call.sessionId === B ? " (B)" : ""}`);
       let quiet: Idle | undefined;
-      let steady: Idle | undefined;
       if (still) {
         await settledAt(page);
         [quiet] = await measureIdle([{ page, cdp }]);
-        // Then the chat left alone, past the beat before a page rests (pageHealth.ts) and its slack
-        // jobs' windows (slackTimers.ts): with nothing changing, nothing should wake.
-        await new Promise((resolve) => setTimeout(resolve, STEADY_AFTER_MS));
-        [steady] = await measureIdle([{ page, cdp }], STEADY_MS);
       }
-      return { ...got, sent, ...(quiet ? { quiet } : {}), ...(steady ? { steady } : {}) };
+      return { ...got, sent, ...(quiet ? { quiet } : {}) };
     } finally {
       await context.close();
     }
@@ -722,7 +630,7 @@ try {
     `chat-switch: ${FIXTURE === "god" ? "god sessions" : `${TURNS} turns per chat`}, answers delayed ${LATENCY} ms, median of ${ROUNDS}`,
   );
   console.log("arm | latest ms | settled ms | long tasks | long ms | layout shift");
-  const arms: { name: string; idle: number; mode?: RemoteTail; back?: boolean }[] = REMOTE_TAIL
+  const arms: { name: string; idle: number; mode?: RemoteTail }[] = REMOTE_TAIL
     ? (REMOTE_TAIL === "both" ? (["absent", "present"] as const) : [REMOTE_TAIL as RemoteTail]).map((mode) => ({
         name: `remote ${mode}`,
         idle: 150,
@@ -731,16 +639,15 @@ try {
     : [
         { name: "unread", idle: 150 },
         { name: "read ahead", idle: 1200 },
-        { name: "return", idle: 1200, back: true },
       ];
   if (REMOTE_TAIL)
     console.log(
       `synthetic click-origin remote arms; B attach delayed ${PEER_ATTACH_MS} ms; no native Mac latency claim`,
     );
-  for (const { name: arm, idle, mode, back } of arms) {
-    await open(idle, mode, false, back); // warm the server and the browser process
+  for (const { name: arm, idle, mode } of arms) {
+    await open(idle, mode); // warm the server and the browser process
     const rounds: Round[] = [];
-    for (let round = 0; round < ROUNDS; round++) rounds.push(await open(idle, mode, round === ROUNDS - 1, back));
+    for (let round = 0; round < ROUNDS; round++) rounds.push(await open(idle, mode, round === ROUNDS - 1));
     const of = (pick: (r: Round) => number) => median(rounds.map(pick));
     console.log(
       [
@@ -753,11 +660,6 @@ try {
       ].join(" | "),
     );
     console.log(`  the pane sent for the switch: ${rounds.at(-1)!.sent.join(", ") || "nothing"}`);
-    const shifts = rounds.at(-1)!.shifts;
-    if (shifts.length)
-      console.log(
-        `  its largest layout shifts: ${shifts.map((s) => `${s.value.toFixed(4)} at ${s.at.toFixed(0)} ms (${s.moved.join(", ")})`).join("; ")}`,
-      );
     console.log(`  B's attach page: ${attachPage.events} records, ${(attachPage.bytes / 1024).toFixed(0)} KiB`);
     if (mode) {
       console.log(
@@ -815,10 +717,8 @@ try {
     perfRow({ name: `chat_switch.${key}.cls`, p50: cls, p95: cls, unit: "score", target: 0, floor: 0.001 });
     const quiet = rounds.at(-1)!.quiet!;
     console.log(
-      `  at rest for 5 s: ${quiet.wakeups} wakeups (${quiet.timeouts} timeouts, ${quiet.intervals} intervals, ` +
-        `${quiet.frames} frames, ${quiet.idleCallbacks} idle callbacks, ${quiet.animations} animations), ` +
-        `${quiet.cpuMs?.toFixed(1) ?? "-"} ms of renderer tasks` +
-        (quiet.sources.length ? `; ${quiet.sources.slice(0, 24).join("; ")}` : ""),
+      `  at rest for 5 s: ${quiet.wakeups} wakeups, ${quiet.cpuMs?.toFixed(1) ?? "-"} ms of renderer tasks` +
+        (quiet.sources.length ? `; ${quiet.sources.slice(0, 12).join("; ")}` : ""),
     );
     perfRow({
       name: `chat_switch.${key}.idle_wakeups`,
@@ -827,7 +727,6 @@ try {
       unit: "count",
       target: 0,
       floor: 0.5,
-      ...(quiet.sources.length ? { sources: quiet.sources } : {}),
     });
     if (quiet.cpuMs !== null)
       perfRow({
@@ -839,25 +738,6 @@ try {
         clock: "cpu",
         version: 3,
       });
-    const steady = rounds.at(-1)!.steady;
-    if (steady) {
-      console.log(
-        `  left alone for ${STEADY_MS / 1000} s: ${steady.wakeups} wakeups (${steady.timeouts} timeouts, ` +
-          `${steady.intervals} intervals, ${steady.frames} frames, ${steady.idleCallbacks} idle callbacks, ` +
-          `${steady.animations} animations), ${steady.cpuMs?.toFixed(1) ?? "-"} ms of renderer tasks` +
-          (steady.sources.length ? `; ${steady.sources.slice(0, 24).join("; ")}` : ""),
-      );
-      // Goal idle-wakeups' row (NOW `idle_chat_rest_wakeups_per_s`, count / 10): a chat left alone wakes nothing.
-      perfRow({
-        name: `chat_switch.${key}.rest_wakeups`,
-        p50: steady.wakeups,
-        p95: steady.wakeups,
-        unit: "count",
-        target: 0,
-        floor: 0.5,
-        ...(steady.sources.length ? { sources: steady.sources } : {}),
-      });
-    }
   }
   // Growth per switch (bench/growth.ts): one page switches A, B, A, B... and, once warm, samples the GC'd heap, DOM
   // nodes and listeners every SAMPLE_EVERY of CHURN switches. Back where it started, a switch must leave nothing

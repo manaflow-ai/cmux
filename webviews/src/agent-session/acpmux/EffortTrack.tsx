@@ -3,7 +3,6 @@ import type { Choice } from "./composerPickerModel";
 import type { ReasoningSliderStyle } from "./composerSettings";
 import { useT } from "./i18n";
 import { effortStopShare } from "./effortTrackModel";
-import { rangeDrag } from "../../ui/rangeRelease";
 /// The effort's stepped slider: a native range input (arrow keys, Home and End step it), drawn
 /// as a track with one stop per level the agent offers (a click on the track jumps to the
 /// nearest stop), over its ends (Faster, Smarter) and the level the model recommends. The model
@@ -73,8 +72,6 @@ export function EffortTrack({
           ref={range}
           className="acpmux-effort-range"
           type="range"
-          // Ends a drag whose release the page never hears (rangeRelease.ts).
-          {...rangeDrag()}
           min={0}
           max={Math.max(efforts.length - 1, 0)}
           step={1}

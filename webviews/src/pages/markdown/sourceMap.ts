@@ -1,13 +1,16 @@
-// Minimal-change save path. A WYSIWYG editor that serializes its whole document rewrites the user's
-// file (Milkdown's serializer left only 33 of 35 real repo markdown files unchanged with no edit:
-// escaping, list spacing, table padding, front matter, reference definitions). So the editor keeps
-// each top-level block's exact source text, and a save writes it back for every unchanged block.
-// Only edited or new blocks are serialized; gaps between kept blocks stay as they were.
+// The save path of the markdown editor: a minimal-change write. A WYSIWYG editor that serializes
+// its whole document rewrites the user's file (Milkdown's serializer left 2 of 35 real repo markdown
+// files byte-identical with no edit; escaping, list spacing, table
+// padding, front matter and reference definitions all change). So the editor keeps, for every
+// top-level block, the exact source text it was parsed from, and a save writes that text back for
+// every block the user did not change. Only edited or new blocks go through the serializer, and the
+// gaps between kept blocks (blank lines, trailing newline) stay as they were.
 //
-// Parsing: remark positions (the same remark Milkdown uses, before its transforms) split the source
-// into top-level blocks, each transformed and parsed alone so the block -> node map is exact. Text no
-// block covers (front matter, reference definitions, anything without a node) becomes a `cmux_raw`
-// block holding it verbatim, so nothing is invisible or lost on save.
+// Parsing: the source is split into top-level blocks with remark's positions (the same remark
+// Milkdown uses, before its transforms). Each block is transformed and parsed on its own, so the
+// block -> ProseMirror nodes map is exact. Text no block covers (front matter, a reference
+// definition, anything the parser has no node for) becomes a `cmux_raw` block holding it verbatim,
+// so nothing in the file is invisible in the editor or lost on save.
 import type { Node as ProseNode, Schema } from "@milkdown/kit/prose/model";
 
 /** A remark processor as Milkdown's `remarkCtx` holds it. */
@@ -32,21 +35,22 @@ export interface MdastRoot extends MdastNode {
 /** Builds ProseMirror nodes from a transformed mdast root (Milkdown's ParserState). */
 export type BuildNodes = (root: MdastRoot) => readonly ProseNode[];
 
-/** Serializes top-level nodes to markdown (Milkdown's serializer). */
+/** Serializes top-level nodes to markdown (Milkdown's serializer, on a doc of these nodes). */
 export type SerializeNodes = (nodes: readonly ProseNode[]) => string;
 
+/** The `cmux_raw` block kinds: front matter, a reference definition, an HTML block, other source. */
 export type RawKind = "frontmatter" | "definition" | "html" | "source";
 
 export const RAW_NODE = "cmux_raw";
 
-/** One top-level source block: its text range and parsed nodes. */
+/** One top-level block of the source: its text range and the nodes it parsed to. */
 export interface SourceBlock {
   start: number;
   end: number;
   nodes: readonly ProseNode[];
 }
 
-/** A parsed source: blocks in order plus the text around them. */
+/** A parsed source: the blocks in order and the text around them. */
 export interface SourceMap {
   text: string;
   blocks: readonly SourceBlock[];
@@ -54,14 +58,14 @@ export interface SourceMap {
 
 const FRONT_MATTER = /^(---|\+\+\+)[ \t]*\r?\n([\s\S]*?\r?\n)?\1[ \t]*(?:\r?\n|$)/;
 
-/** Full source length of the front matter (YAML `---` or TOML `+++`) at the start of `text`. */
+/** The front matter at the start of `text` (YAML `---` or TOML `+++`), as its full source length. */
 export function frontMatterLength(text: string): number {
   const match = FRONT_MATTER.exec(text.startsWith("﻿") ? text.slice(1) : text);
   if (!match) return 0;
   return match[0].length + (text.startsWith("﻿") ? 1 : 0);
 }
 
-/** Splits a front matter block into its fence and editable body. */
+/** The editable text of a front matter block (between the fences) and its fence. */
 export function splitFrontMatter(source: string): { fence: string; body: string } {
   const text = source.replace(/^﻿/, "");
   const fence = text.startsWith("+++") ? "+++" : "---";
@@ -83,110 +87,23 @@ function rawKindOf(source: string): RawKind {
 }
 
 /**
- * List items indented this far. List parsing grows about cubically with nesting
- * (bench/markdown-viewer-stress.bench.ts: 300 levels 1.1 s, 1,000 levels 45 s, then a stack
- * overflow drawing it), so such a list shows as source.
- */
-const DEEP_LIST_LINE = /^[ \t]{128,}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/m;
-
-/**
- * The run around the first too-deep list item, bounded by top-level block starts (column 0 after a
- * blank line, or the text's ends). A later deep item is the next run (parseSourceMap handles the
- * rest). Null when none is that deep.
- */
-function deepListRegion(text: string): { start: number; end: number } | null {
-  const first = DEEP_LIST_LINE.exec(text);
-  if (!first) return null;
-  const TOP = /\n[ \t]*\r?\n(?=[^ \t\r\n])/g;
-  let start = 0;
-  let end = text.length;
-  for (let match = TOP.exec(text); match; match = TOP.exec(text)) {
-    const at = match.index + match[0].length;
-    if (at <= first.index) start = at;
-    else {
-      end = at;
-      break;
-    }
-  }
-  return { start, end };
-}
-
-/** `blocks` of a slice starting at `by`, moved to offsets in the full text. */
-function shiftBlocks(blocks: readonly SourceBlock[], by: number): SourceBlock[] {
-  return by === 0 ? [...blocks] : blocks.map((block) => ({ ...block, start: block.start + by, end: block.end + by }));
-}
-
-/**
- * A reference or footnote definition line. Such a text is parsed whole: a definition resolves
- * links in earlier blocks, which `reparseTail` would keep.
- */
-export const DEFINITION_LINE = /^ {0,3}\[[^\]\n]+\]:/m;
-
-/**
- * Re-parses `text` from the first block a change can reach. `previous` holds blocks of an earlier
- * text sharing its first `same` characters (an appended file, or the next slice of a long one).
- * Blocks ending before `same` are final except the last, re-parsed because the change may continue
- * it (setext underline, indented paragraph joining a list item, unclosed fence). Returns how many
- * of `previous` stay and the new blocks at offsets in `text`. Texts with definitions
- * (DEFINITION_LINE) must be parsed whole instead.
- */
-export function reparseTail(
-  previous: readonly SourceBlock[],
-  text: string,
-  same: number,
-  remark: RemarkLike,
-  build: BuildNodes,
-  raw: (kind: RawKind, value: string) => ProseNode,
-): { kept: number; tail: SourceBlock[] } {
-  // Blocks are ordered, so those ending before `same` are a prefix: binary search its length.
-  let lo = 0;
-  let hi = previous.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (previous[mid]!.end < same) lo = mid + 1;
-    else hi = mid;
-  }
-  const kept = Math.max(0, lo - 1);
-  // Front matter is only the first block, so with nothing kept, parse everything again.
-  if (kept === 0) return { kept: 0, tail: [...parseSourceMap(text, remark, build, raw).blocks] };
-  const from = previous[kept - 1]!.end;
-  const tail = parseSourceMap(text.slice(from), remark, build, raw, { frontMatter: false });
-  return { kept, tail: shiftBlocks(tail.blocks, from) };
-}
-
-/**
- * Splits `text` into blocks: front matter, remark's top-level nodes, and uncovered non-whitespace
- * text as raw blocks. HTML blocks and definitions are raw too (Milkdown has no block node for
- * either).
+ * Splits `text` into blocks: front matter, then remark's top-level nodes, with any uncovered
+ * non-whitespace text as raw blocks. HTML blocks and definitions are raw blocks too (Milkdown has
+ * no block node for either: it wraps HTML in a paragraph and inlines reference links).
  */
 export function parseSourceMap(
   text: string,
   remark: RemarkLike,
   build: BuildNodes,
   raw: (kind: RawKind, value: string) => ProseNode,
-  { frontMatter = true }: { frontMatter?: boolean } = {},
 ): SourceMap {
-  const deep = deepListRegion(text);
-  if (deep) {
-    // Source for the deep list; the rest (which may hold another) is parsed after it.
-    const before = parseSourceMap(text.slice(0, deep.start), remark, build, raw, { frontMatter });
-    const source = text.slice(deep.start, deep.end).trimEnd();
-    const after = parseSourceMap(text.slice(deep.end), remark, build, raw, { frontMatter: false });
-    const blocks: SourceBlock[] = [...before.blocks];
-    if (source.trim()) {
-      const start = deep.start + (source.length - source.trimStart().length);
-      blocks.push({ start, end: deep.start + source.length, nodes: [raw("source", source.trim())] });
-    }
-    blocks.push(...shiftBlocks(after.blocks, deep.end));
-    return { text, blocks };
-  }
   const blocks: SourceBlock[] = [];
-  const fmLength = frontMatter ? frontMatterLength(text) : 0;
+  const fmLength = frontMatterLength(text);
   if (fmLength > 0) {
     const source = text.slice(0, fmLength).replace(/\r?\n$/, "");
     blocks.push({ start: 0, end: source.length, nodes: [raw("frontmatter", splitFrontMatter(source).body)] });
   }
-  // Blank the front matter (same length and line breaks) so positions stay absolute.
+  // The front matter becomes blank (same length, same line breaks) so positions stay absolute.
   const body = fmLength > 0 ? text.slice(0, fmLength).replace(/[^\r\n]/g, " ") + text.slice(fmLength) : text;
   const tree = remark.parse(body);
   const definitions = tree.children.filter((child) => child.type === "definition");
@@ -214,8 +131,8 @@ export function parseSourceMap(
     } else if (child.type === "html") {
       nodes = [raw("html", source)];
     } else {
-      // Transformed alone. Reference links keep their reference, so an edited paragraph writes
-      // `[text][ref]` again.
+      // Transformed alone. Reference links resolve here, keeping their reference (an edited
+      // paragraph writes `[text][ref]` again, not the inline form).
       const root: MdastRoot = { type: "root", children: [resolveReferences(child, definitions, body)] };
       let built: readonly ProseNode[] = [];
       try {
@@ -232,7 +149,7 @@ export function parseSourceMap(
   return { text, blocks };
 }
 
-/** What a resolved reference link or image keeps, on `data.cmuxReference`. */
+/** What a resolved reference link or image keeps of its reference, on `data.cmuxReference`. */
 export interface ReferenceInfo {
   identifier: string;
   label: string;
@@ -240,10 +157,10 @@ export interface ReferenceInfo {
 }
 
 /**
- * Turns every `linkReference`/`imageReference` with a definition into a link or image, keeping the
- * reference on `data.cmuxReference` so the serializer can write it back. With `source` (the text the
- * positions point into), an autolink keeps its spelling on `data.cmuxAutolink`: "literal" for a
- * bare URL, "angle" for `<url>`.
+ * `node` with every `linkReference` and `imageReference` that has a definition turned into a link
+ * or image, the reference kept on `data.cmuxReference`, so the editor shows the target and the
+ * serializer can write the reference back. With `source` (the text the positions point into), an
+ * autolink keeps its spelling on `data.cmuxAutolink`: "literal" for a bare URL, "angle" for `<url>`.
  */
 export function resolveReferences(node: MdastNode, definitions: readonly MdastNode[], source?: string): MdastNode {
   const byId = new Map<string, MdastNode>();
@@ -285,15 +202,15 @@ export function resolveReferences(node: MdastNode, definitions: readonly MdastNo
   return visit(node);
 }
 
-/** All nodes of a source map, in order. */
+/** All nodes of a source map, in order: the document's top-level content. */
 export function sourceMapNodes(map: SourceMap): ProseNode[] {
   return map.blocks.flatMap((block) => block.nodes);
 }
 
-/** Attributes recomputed from content (heading anchors); never a user edit. */
+/** Attributes the editor recomputes from content (heading anchors); never a user edit. */
 const DERIVED_ATTRS = new Set(["id"]);
 
-/** Same block: equal type, marks, attrs (ignoring derived ones) and content. */
+/** Two nodes are the same block when type, marks, attrs (but derived ones) and content match. */
 export function sameBlock(a: ProseNode, b: ProseNode): boolean {
   if (a === b) return true;
   if (a.type !== b.type || a.isText !== b.isText) return false;
@@ -315,13 +232,10 @@ function sameMarks(a: ProseNode, b: ProseNode): boolean {
   return a.marks.every((mark, index) => mark.eq(b.marks[index]));
 }
 
-/** Largest LCS table alignNodes builds (4 MB of cells). */
-const LCS_MAX_CELLS = 1 << 20;
-
 /**
- * Matches baseline nodes to current nodes in order (LCS by `sameBlock` after the common prefix and
- * suffix; by node identity when the table would pass LCS_MAX_CELLS). Returns, per current node, its
- * baseline index or -1.
+ * Matches baseline nodes to current nodes in order (longest common subsequence by `sameBlock`,
+ * after the common prefix and suffix). Returns, for each current node, the baseline index it
+ * matches, or -1.
  */
 export function alignNodes(baseline: readonly ProseNode[], current: readonly ProseNode[]): number[] {
   const match = Array.from({ length: current.length }, () => -1);
@@ -342,37 +256,7 @@ export function alignNodes(baseline: readonly ProseNode[], current: readonly Pro
   const b = baseline.slice(prefix, baseline.length - suffix);
   const c = current.slice(prefix, current.length - suffix);
   if (b.length === 0 || c.length === 0) return match;
-  // Edits at both ends of a long file make the middle the whole file: the table is blocks x blocks,
-  // 10 GB for 50,000 blocks. Past LCS_MAX_CELLS, match the middle by node identity in one pass (the
-  // editor keeps the node object of every untouched block), then keep the longest increasing run
-  // (n log n), which drops only moved blocks.
-  if (b.length * c.length > LCS_MAX_CELLS) {
-    const baseAt = new Map<ProseNode, number>();
-    b.forEach((node, i) => baseAt.set(node, i));
-    const pairs: { i: number; j: number }[] = [];
-    c.forEach((node, j) => {
-      const i = baseAt.get(node);
-      if (i !== undefined) pairs.push({ i, j });
-    });
-    // Patience: tails[k] ends the best run of length k + 1; back links rebuild it.
-    const tails: number[] = [];
-    const back = new Int32Array(pairs.length).fill(-1);
-    pairs.forEach(({ i }, p) => {
-      let lo = 0;
-      let hi = tails.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (pairs[tails[mid]].i < i) lo = mid + 1;
-        else hi = mid;
-      }
-      if (lo > 0) back[p] = tails[lo - 1];
-      tails[lo] = p;
-    });
-    for (let p = tails.length ? tails[tails.length - 1] : -1; p >= 0; p = back[p])
-      match[prefix + pairs[p].j] = prefix + pairs[p].i;
-    return match;
-  }
-  // LCS table over the middle, which is small (edits since the last save).
+  // LCS table over the middle. Middles are small (the edits since the last save).
   const rows = b.length + 1;
   const cols = c.length + 1;
   const table = new Uint32Array(rows * cols);
@@ -400,13 +284,13 @@ export function alignNodes(baseline: readonly ProseNode[], current: readonly Pro
 }
 
 const hasBlankLine = (gap: string) => /\n[ \t]*\r?\n/.test(gap);
-/** Separator beside a re-serialized block: the original gap if it has a blank line, else one. */
+/** A separator next to a re-serialized block: the original gap when it is a blank line, else one. */
 const blockGap = (gap: string | undefined) => (gap !== undefined && hasBlankLine(gap) ? gap : "\n\n");
 
 /**
- * Markdown for `current`: original source for unchanged blocks, `serialize` for the rest. With no
- * edit the text is `map.text` exactly. The result is also the source map of that text, the
- * baseline for the next save.
+ * The markdown for `current` (the editor's top-level nodes): the original source of every block
+ * that is unchanged, `serialize` for the rest. With no edit its text is `map.text` exactly. The
+ * result is also the source map of that text, the baseline for the next save.
  */
 export function serializeWithSourceMap(
   map: SourceMap,
@@ -429,17 +313,10 @@ export function serializeWithSourceMap(
     firstNode.push(offset);
     offset += block.nodes.length;
   }
-  // Position of each baseline node in one pass; `indexOf` per block was quadratic (seconds per save
-  // of a 1 MB file).
-  const currentAt = new Int32Array(baseline.length).fill(-1);
-  match.forEach((base, at) => {
-    if (base >= 0) currentAt[base] = at;
-  });
   const intactAt = new Map<number, number>();
   map.blocks.forEach((block, index) => {
     const first = firstNode[index];
-    if (block.nodes.length === 0) return;
-    const at = currentAt[first];
+    const at = match.indexOf(first);
     if (at < 0) return;
     for (let k = 1; k < block.nodes.length; k++) if (match[at + k] !== first + k) return;
     intactAt.set(at, index);
@@ -467,10 +344,10 @@ export function serializeWithSourceMap(
   }
 
   if (pieces.length === 0) return { text: map.blocks.length === 0 ? map.text : "", blocks: [] };
-  // The next baseline: kept blocks keep their nodes; a serialized run is one block.
+  // The result is the next baseline: kept blocks keep their nodes, a serialized run is one block.
   const blocks: SourceBlock[] = [];
-  // Text before the first block (whitespace or BOM) and after the last (whitespace; other text is a
-  // raw block) is kept as it was.
+  // Leading text before the first block is whitespace or a byte order mark, and the tail after the
+  // last block is whitespace (any other text is a raw block), so both are kept as they were.
   let out = map.blocks.length ? map.text.slice(0, map.blocks[0].start) : "";
   pieces.forEach((piece, position) => {
     const previous = pieces[position - 1];
@@ -492,7 +369,7 @@ export function serializeWithSourceMap(
   return { text: out + tail, blocks };
 }
 
-/** The `cmux_raw` node for `schema`, holding `value` verbatim. */
+/** The raw node a schema defines for `cmux_raw`, holding `value` verbatim. */
 export function rawNode(schema: Schema, kind: RawKind, value: string): ProseNode {
   const type = schema.nodes[RAW_NODE];
   return type.create({ kind }, value ? schema.text(value) : null);

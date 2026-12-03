@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import functools
 import json
 import re
 import sys
@@ -304,8 +303,6 @@ def command_profiles() -> dict[str, set[str]]:
 
 
 def rust_raw_string_end(source: str, start: int) -> int | None:
-    if source[start] not in "rbc":
-        return None
     if source.startswith(("br", "cr"), start):
         marker = start + 2
     elif source.startswith("r", start):
@@ -323,17 +320,6 @@ def rust_raw_string_end(source: str, start: int) -> int | None:
     return len(source) if closing < 0 else closing + len(terminator)
 
 
-RUST_CHARACTER_LITERAL_RE = re.compile(r"'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)|[^'\\\n])'")
-
-
-# The only characters that can open a raw string, character literal, string or comment; strip_rust_comments
-# jumps from one to the next. It stepped through every character, testing four prefixes at each, and
-# the spec inventory read the same server sources about 5,000 times, so its checker tests took about
-# 2 minutes of every spec checks job (job 141534511100, 2026-11-29: 34 tests in 122.9 s).
-RUST_COMMENT_SCAN_RE = re.compile(r"""[rbc'"/]""")
-
-
-@functools.lru_cache(maxsize=None)
 def strip_rust_comments(source: str) -> str:
     output = list(source)
     index = 0
@@ -341,10 +327,6 @@ def strip_rust_comments(source: str) -> str:
         raw_end = rust_raw_string_end(source, index)
         if raw_end is not None:
             index = raw_end
-            continue
-        character = RUST_CHARACTER_LITERAL_RE.match(source, index) if source[index] == "'" else None
-        if character:
-            index = character.end()
             continue
         if source[index] == '"':
             index += 1
@@ -381,19 +363,13 @@ def strip_rust_comments(source: str) -> str:
                     output[offset] = " "
             index = end
             continue
-        following = RUST_COMMENT_SCAN_RE.search(source, index + 1)
-        index = following.start() if following else len(source)
+        index += 1
     return "".join(output)
 
 
-def rust_token_spans(source: str) -> list[tuple[str, int, int]]:
-    """Tokenize Rust with offsets so source exclusions preserve surrounding code."""
-    return list(_rust_token_spans(source))
-
-
-@functools.lru_cache(maxsize=None)
-def _rust_token_spans(source: str) -> tuple[tuple[str, int, int], ...]:
-    tokens: list[tuple[str, int, int]] = []
+def rust_tokens(source: str) -> list[str]:
+    """Tokenize the Rust subset needed to inspect JSON event construction."""
+    tokens: list[str] = []
     identifier_re = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
     index = 0
     while index < len(source):
@@ -402,7 +378,7 @@ def _rust_token_spans(source: str) -> tuple[tuple[str, int, int], ...]:
             continue
         raw_end = rust_raw_string_end(source, index)
         if raw_end is not None:
-            tokens.append((source[index:raw_end], index, raw_end))
+            tokens.append(source[index:raw_end])
             index = raw_end
             continue
         if source[index] == '"':
@@ -415,13 +391,8 @@ def _rust_token_spans(source: str) -> tuple[tuple[str, int, int], ...]:
                     break
                 else:
                     end += 1
-            tokens.append((source[index:end], index, end))
+            tokens.append(source[index:end])
             index = end
-            continue
-        character = RUST_CHARACTER_LITERAL_RE.match(source, index) if source[index] == "'" else None
-        if character:
-            tokens.append((character.group(0), index, character.end()))
-            index = character.end()
             continue
         # Use the regex position argument. Slicing ``source[index:]`` copies
         # the remaining source on every byte and makes tokenization quadratic
@@ -429,63 +400,13 @@ def _rust_token_spans(source: str) -> tuple[tuple[str, int, int], ...]:
         identifier = identifier_re.match(source, index)
         if identifier:
             token = identifier.group(0)
-            tokens.append((token, index, index + len(token)))
+            tokens.append(token)
             index += len(token)
             continue
-        if source[index] in "{}()[],:;!.=#":
-            tokens.append((source[index], index, index + 1))
+        if source[index] in "{}()[],:;!.=":
+            tokens.append(source[index])
         index += 1
-    return tuple(tokens)
-
-
-def rust_tokens(source: str) -> list[str]:
-    """Tokenize the Rust subset needed to inspect JSON event construction."""
-    return [token for token, _, _ in rust_token_spans(source)]
-
-
-@functools.lru_cache(maxsize=None)
-def strip_rust_test_modules(source: str) -> str:
-    """Blank cfg(test) modules, retaining production code on either side."""
-    spans = rust_token_spans(strip_rust_comments(source))
-    tokens = [token for token, _, _ in spans]
-    output = list(source)
-    marker = ["#", "[", "cfg", "(", "test", ")", "]"]
-    index = 0
-    while index < len(tokens):
-        if tokens[index:index + len(marker)] != marker:
-            index += 1
-            continue
-        item = index + len(marker)
-        # More attributes and visibility may occur between cfg(test) and mod.
-        while tokens[item:item + 2] == ["#", "["]:
-            end = matching_token(tokens, item + 1)
-            if end is None:
-                break
-            item = end + 1
-        if tokens[item:item + 1] == ["pub"]:
-            item += 1
-            if tokens[item:item + 1] == ["("]:
-                end = matching_token(tokens, item)
-                if end is not None:
-                    item = end + 1
-        if tokens[item:item + 1] != ["mod"] or item + 2 >= len(tokens):
-            index += len(marker)
-            continue
-        opening = item + 2
-        if tokens[opening] == ";":
-            closing = opening
-        elif tokens[opening] == "{":
-            closing = matching_token(tokens, opening)
-        else:
-            closing = None
-        if closing is None:
-            index += len(marker)
-            continue
-        for offset in range(spans[index][1], spans[closing][2]):
-            if output[offset] != "\n":
-                output[offset] = " "
-        index = closing + 1
-    return "".join(output)
+    return tokens
 
 
 def rust_string_value(token: str) -> str | None:
@@ -651,14 +572,7 @@ def serialized_literal_event_names(source: str) -> set[str]:
     return names
 
 
-# machine_state_push.rs left server/ in #64801 (RFD 0174 step 3b); its apps-cloud-machine
-# event still goes to the app on its control connection.
-CONTROL_EVENT_MODULES = (
-    "server/url_open.rs",
-    "server/clipboard_read.rs",
-    "server/activity.rs",
-    "machine_state_push.rs",
-)
+CONTROL_EVENT_MODULES = ("server/url_open.rs", "server/clipboard_read.rs", "server/activity.rs")
 
 
 # server/ modules (and their child directories) whose events are not in the
@@ -669,9 +583,6 @@ SERVER_MODULES_OUTSIDE_RAW_SDK = frozenset(
     {
         "agent_session_attach",
         "agent_session_stream",  # Existing attach events moved here; same wire family.
-        # cmux#66086: rides the owner's agent session attachment stream, dispatched
-        # beside agent-session-attach; same wire family.
-        "agent_session_host_call",
         "loopback_forward",
         "scripts",
         "terminal_snapshot",
@@ -679,31 +590,15 @@ SERVER_MODULES_OUTSIDE_RAW_SDK = frozenset(
 )
 
 
-# Modules of cmux-tui-core that hold control-protocol serializers outside
-# src/server/ (the tree JSON, `tree_wire`: RFD 0174 server cycle step 2).
-WIRE_MODULES_BELOW_SERVER = ("tree_wire",)
-
-
 def server_module_sources() -> list[str]:
     """Production source of every Rust file under src/server/ (server.rs's
     child modules), sorted by path. server.rs moves code into these files, so
     they are read the same way as server.rs; test files, inline test modules
     and SERVER_MODULES_OUTSIDE_RAW_SDK are left out."""
-    sources = []
-    # Wire modules below `server` (RFD 0174: breaking cmux-tui-core's cycle at
-    # `server` moves serializers mux needs out of it) are read the same way.
-    for name in WIRE_MODULES_BELOW_SERVER:
-        module = TUI / "crates/cmux-tui-core/src" / f"{name}.rs"
-        if module.is_file():
-            sources.append(strip_rust_test_modules(module.read_text()))
-        directory = module.with_suffix("")
-        if directory.is_dir():
-            for path in sorted(directory.rglob("*.rs")):
-                if not path.name.endswith("_tests.rs") and "tests" not in path.parts:
-                    sources.append(strip_rust_test_modules(path.read_text()))
     root = TUI / "crates/cmux-tui-core/src/server"
     if not root.is_dir():
-        return sources
+        return []
+    sources = []
     for path in sorted(root.rglob("*.rs")):
         parts = path.relative_to(root).parts
         if (
@@ -712,13 +607,13 @@ def server_module_sources() -> list[str]:
             or parts[0].removesuffix(".rs") in SERVER_MODULES_OUTSIDE_RAW_SDK
         ):
             continue
-        sources.append(strip_rust_test_modules(path.read_text()))
+        sources.append(path.read_text().split("\n#[cfg(test)]\nmod tests", 1)[0])
     return sources
 
 
 def event_names() -> set[str]:
     server = (TUI / "crates/cmux-tui-core/src/server.rs").read_text()
-    production = strip_rust_comments(strip_rust_test_modules(server))
+    production = strip_rust_comments(server.split("\n#[cfg(test)]\nmod tests", 1)[0])
     tokens = rust_tokens(production)
     constants = rust_string_constants(tokens)
     names = json_macro_event_names(tokens, constants)
@@ -744,30 +639,24 @@ def event_names() -> set[str]:
         if not path.exists():
             continue
         source = path.read_text()
-        source = strip_rust_comments(strip_rust_test_modules(source))
+        source = strip_rust_comments(source.split("\n#[cfg(test)]\nmod tests", 1)[0])
         module_tokens = rust_tokens(source)
         module_constants = rust_string_constants(module_tokens)
         names.update(json_macro_event_names(module_tokens, module_constants))
 
-    # The VM activity stream's worker sends `activity-changed` itself, below server since #67161.
-    activity = TUI / "crates/cmux-tui-core/src/activity_stream.rs"
-    if activity.exists():
-        source = strip_rust_comments(strip_rust_test_modules(activity.read_text()))
-        names.update(json_macro_event_names(rust_tokens(source), {}))
-
     # The local conversation owner builds its subscribe-stream events itself.
     conversations = TUI / "crates/cmux-tui-core/src/conversation_store.rs"
     if conversations.exists():
-        names.update(function_event_names(strip_rust_test_modules(conversations.read_text()), "wire_json"))
+        names.update(function_event_names(conversations.read_text(), "wire_json"))
     # So does the cloud conversations proxy (cloud-conversations-v1).
     cloud = TUI / "crates/cmux-tui-cloud-conversations/src/stream.rs"
     if cloud.exists():
-        names.update(function_event_names(strip_rust_test_modules(cloud.read_text()), "wire_json"))
+        names.update(function_event_names(cloud.read_text(), "wire_json"))
 
     # TreeDeltaKind may live in mux.rs or in any module under src/mux/.
     mux_root = TUI / "crates/cmux-tui-core/src"
     mux_sources = [mux_root / "mux.rs", *sorted((mux_root / "mux").rglob("*.rs"))]
-    mux = strip_rust_comments("\n".join(strip_rust_test_modules(path.read_text()) for path in mux_sources if path.exists()))
+    mux = strip_rust_comments("\n".join(path.read_text() for path in mux_sources if path.exists()))
     delta_impl = mux.split("impl TreeDeltaKind", 1)
     if len(delta_impl) != 2:
         fail("cannot find TreeDeltaKind implementation")
@@ -796,7 +685,7 @@ def first_function_event_names(source: str, *names: str) -> set[str]:
 
 
 def runtime_event_stream_hints() -> dict[str, set[str]]:
-    server = strip_rust_test_modules((TUI / "crates/cmux-tui-core/src/server.rs").read_text())
+    server = (TUI / "crates/cmux-tui-core/src/server.rs").read_text()
     for module_source in server_module_sources():
         server += "\n" + module_source
     hints: dict[str, set[str]] = {}
@@ -808,7 +697,7 @@ def runtime_event_stream_hints() -> dict[str, set[str]]:
     add(function_event_names(server, "subscribed_event_json"), "subscribe")
     add(function_event_names(server, "tree_delta_json"), "subscribe-deltas")
     # tree-selection-deltas-v1 (#32408): a delta subscriber that also says it reads them gets the
-    # workspace's whole selection and its presentation in their own serializers (tree_wire/tree_json.rs).
+    # workspace's whole selection and its presentation in their own serializers (tree_json.rs).
     for serializer in ("selection_changed_json", "workspace_presentation_changed_json"):
         if re.search(rf"\bfn\s+{serializer}(?:\s*<[^>]*>)?\s*\(", server):
             add(function_event_names(server, serializer), "subscribe-deltas")
@@ -820,10 +709,6 @@ def runtime_event_stream_hints() -> dict[str, set[str]]:
             function_event_names(server, "complete_daemon_shutdown_after_ack"),
             "control",
         )
-    # kick_client's connection-wide notice reaches the kicked client on whatever
-    # stream it holds, so it is a control-connection event like the shutdown one.
-    if re.search(r"\bfn\s+kick_client(?:\s*<[^>]*>)?\s*\(", server):
-        add(function_event_names(server, "kick_client"), "control")
     add(
         first_function_event_names(server, "render_state_message", "render_state_json"),
         "attach-render",
@@ -836,7 +721,7 @@ def runtime_event_stream_hints() -> dict[str, set[str]]:
     # native control connection, independently of the tree subscribe stream.
     inventory_watch = TUI / "crates/cmux-tui-core/src/server/agent_inventory_watch/state.rs"
     if inventory_watch.is_file():
-        source = strip_rust_test_modules(inventory_watch.read_text())
+        source = inventory_watch.read_text()
         add(function_event_names(source, "observe"), "control")
         add(function_event_names(source, "stop"), "control")
     return hints
@@ -1217,7 +1102,7 @@ def mux_protocol_version() -> int:
 
 def secondary_protocols() -> dict[str, object]:
     host_source = strip_rust_comments(
-        (TUI / "crates/cmux-terminal-host-protocol/src/terminal_host_protocol.rs").read_text()
+        (TUI / "crates/cmux-tui-core/src/terminal_host_protocol.rs").read_text()
     )
     host_body = rust_enum_body(host_source, "MessageKind")
     host_messages = {
@@ -1236,12 +1121,9 @@ def secondary_protocols() -> dict[str, object]:
         camel_to_snake(name)
         for name in rust_enum_variants(provider_source, "ProviderRequest")
     }
-    # `Unknown` is how a reader takes an event a newer provider sends (#67458), not an event on
-    # the wire.
     provider_events = {
         camel_to_snake(name)
         for name in rust_enum_variants(provider_source, "ProviderEvent")
-        if name != "Unknown"
     }
 
     agent_source = strip_rust_comments(
@@ -1554,7 +1436,7 @@ def validate_secondary_protocols(
         fail("terminal-host v1 message inventory drift")
     terminal_host_doc = (SPEC / "terminal-host.md").read_text()
     terminal_host_source = (
-        TUI / "crates/cmux-terminal-host-protocol/src/terminal_host_protocol.rs"
+        TUI / "crates/cmux-tui-core/src/terminal_host_protocol.rs"
     ).read_text()
     source_documented_host = set(
         re.findall(

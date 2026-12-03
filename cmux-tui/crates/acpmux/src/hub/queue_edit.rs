@@ -41,7 +41,7 @@ fn queued_agent_command(session: &Session, prompt_id: &str) -> bool {
             None => return false,
         }
     };
-    lists_command(session.read_meta(|m| m.available_commands.clone()).as_deref(), &name)
+    lists_command(session.meta().available_commands.as_ref(), &name)
 }
 
 /// Whether an `available_commands_update` lists the command `name` (case aside).
@@ -271,9 +271,7 @@ fn edited_provenance(
 impl Hub {
     /// `_acpmux/queue_edit {sessionId, promptId, op, prompt?|text?, images?, index?}`, where
     /// `resume` needs no `promptId`. Answers `{sessionId, promptId, op, ok}`, and `send_now` and `interrupt` also how it was sent
-    /// (`sent`: `steer`, `interrupt` or `next`). `steer` is `send_now`, except that it stops a turn
-    /// its agent cannot steer instead of putting the prompt next. `ok` is false when the prompt no
-    /// longer waits.
+    /// (`sent`: `steer`, `interrupt` or `next`). `ok` is false when the prompt no longer waits.
     pub async fn queue_edit(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -319,24 +317,12 @@ impl Hub {
                     .ok_or_else(|| RpcError::invalid_params("move needs index"))?;
                 json!(self.move_queued(session, prompt_id, index as usize, editor)?)
             }
-            "send_now" | "steer" => {
+            "send_now" => {
                 // One of the agent's own commands (`/compact`) runs only as a turn of its own:
                 // steered in, Claude Code reads it as words and thinks about them instead (Leo,
                 // 2026-11-03: "this should have just started compacting"). Send now on one stops
                 // the running turn and runs it next, as `interrupt` does.
-                // `steer` (the person's Steer on a queue row) is `send_now`, except that an agent
-                // that cannot take a steer (Antigravity) stops its turn and runs the prompt next,
-                // so the Steer reaches the model now, not after the turn (Lucas, 2026-11-28).
-                // Decided here, on the agent's negotiated `steering`: the pane's copy can lag its
-                // start. An op, not a flag: the app's pane relay passes only the keys it knows
-                // (cmux-agent-pane-policy `known_params`). Not while it compacts: that stop
-                // withdraws the other waiting prompts (`cancel.rs`).
-                let stops = op == "steer"
-                    && !session.steering.load(Ordering::SeqCst)
-                    && !session.compacting.load(Ordering::SeqCst);
-                let sent = if session.turn().is_some()
-                    && (stops || queued_agent_command(session, prompt_id))
-                {
+                let sent = if session.turn().is_some() && queued_agent_command(session, prompt_id) {
                     self.interrupt_for_queued(session, prompt_id, editor).await?
                 } else {
                     match self.send_queued_now(session, prompt_id, control, device, editor)? {
@@ -358,11 +344,9 @@ impl Hub {
                 self.inbox_review(session);
                 json!(resumed)
             }
-            "withdraw" => {
-                json!(self.withdraw_steer(session, prompt_id, control, device, editor).await?)
-            }
+            "withdraw" => json!(self.withdraw_steer(session, prompt_id, control, editor).await?),
             _ => {
-                let e = "op must be update, move, send_now, steer, interrupt, resume or withdraw";
+                let e = "op must be update, move, send_now, interrupt, resume or withdraw";
                 return Err(RpcError::invalid_params(e));
             }
         };
@@ -398,23 +382,19 @@ impl Hub {
         // reach the log in the order their revisions were given, so a restart restores the last
         // words and never pairs an approval with older ones (`restore_queue`).
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (turn_id, run, text, revision, was) = {
+        let (turn_id, run, text, revision) = {
             let Some(q) = queue.iter_mut().find(|q| q.prompt_id == prompt_id) else {
                 return Ok(false);
             };
             crate::author::may_change(editor, q.sender())?;
-            // As it was, for an edit a restore's hold could not keep (`append_answered`).
-            let was = (q.run.clone(), q.preview.clone(), q.revision);
             // Approved, it runs the words the owner approved (`queue_approve.rs`).
             let again = crate::author::awaits_owner(q.run.provenance.as_ref());
             if again && !q.awaiting_owner {
                 return Err(super::queue::approved_error());
             }
             let (mut blocks, origin) = edit.blocks(&q.run.blocks);
-            // Only `session/prompt` adds a client's hidden context (prompt_context.rs); the tools
-            // note follows the edited words (`tool_mentions.rs`), so it comes or goes with them.
+            // Only `session/prompt` adds a hidden context (prompt_context.rs).
             crate::prompt_context::strip_marks(&mut blocks);
-            crate::tool_mentions::add_note(&mut blocks);
             let text = prompt_text(&blocks);
             // Its images keep their names and their original files (`moved_display_parts`),
             // checked again against the blocks they name now.
@@ -452,7 +432,7 @@ impl Hub {
             if again {
                 q.revision = q.revision.saturating_add(1);
             }
-            (q.turn_id.clone(), q.run.clone(), text, again.then_some(q.revision), was)
+            (q.turn_id.clone(), q.run.clone(), text, again.then_some(q.revision))
         };
         let mut msg = json!({"promptId": prompt_id, "turnId": turn_id, "text": text, "prompt": run.blocks, "control": run.control.as_str(), "trustGate": run.trust_gate});
         if let Some(revision) = revision {
@@ -477,14 +457,7 @@ impl Hub {
         }
         let mut msg = crate::prompt_provenance::marked(msg, run.provenance.as_ref());
         super::session::mark_pasted(&mut msg, &run.blocks);
-        // An edit a restore's hold could not keep on disk is undone and refused (review of
-        // #37284 at b7496c3f, F1): b7496c3f answered it made, and a crash lost it.
-        if let Err(e) = self.append_answered(session, "mux", "queue_updated", msg) {
-            if let Some(q) = queue.iter_mut().find(|q| q.prompt_id == prompt_id) {
-                (q.run, q.preview, q.revision) = was;
-            }
-            return Err(e);
-        }
+        self.append(session, "mux", "queue_updated", msg);
         drop(queue);
         Ok(true)
     }
@@ -498,7 +471,7 @@ impl Hub {
         index: usize,
         editor: crate::author::Editor<'_>,
     ) -> Result<bool, RpcError> {
-        {
+        let order: Vec<String> = {
             let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(from) = queue.iter().position(|q| q.prompt_id == prompt_id) else {
                 return Ok(false);
@@ -511,17 +484,10 @@ impl Hub {
             let q = queue.remove(from);
             let to = index.min(queue.len());
             queue.insert(to, q);
-            let order: Vec<String> = queue.iter().map(|q| q.prompt_id.clone()).collect();
-            // Logged under the lock that moved it, as `update_queued` logs an edit; one a
-            // restore's hold could not keep on disk is moved back and refused.
-            let msg = json!({"promptId": prompt_id, "order": order});
-            if let Err(e) = self.append_answered(session, "mux", "queue_order", msg) {
-                let q = queue.remove(to);
-                queue.insert(from, q);
-                return Err(e);
-            }
-        }
+            queue.iter().map(|q| q.prompt_id.clone()).collect()
+        };
         session.queue_moved.notify_waiters();
+        self.append(session, "mux", "queue_order", json!({"promptId": prompt_id, "order": order}));
         Ok(true)
     }
 
@@ -628,8 +594,7 @@ impl Hub {
         mine?;
         self.check_steer(session, control, device)?;
         let child = session.child.lock().await.clone();
-        let (Some(child), Some(sid)) = (child, session.read_meta(|m| m.agent_session_id.clone()))
-        else {
+        let (Some(child), Some(sid)) = (child, session.meta().agent_session_id) else {
             return Ok(Some("steer"));
         };
         let ask = child.request(method::MUX_STEP_NOW, json!({"sessionId": sid}));
@@ -648,7 +613,6 @@ impl Hub {
         session: &Arc<Session>,
         prompt_id: &str,
         control: Control,
-        device: Option<&str>,
         editor: crate::author::Editor<'_>,
     ) -> Result<bool, RpcError> {
         let waiting = session
@@ -663,10 +627,9 @@ impl Hub {
         };
         mine?;
         // Who may steer may take one back; taking it back raises no turn's control.
-        self.web_control_check(session, control, device)?;
+        self.web_control_check(session, control)?;
         let child = session.child.lock().await.clone();
-        let (Some(child), Some(sid)) = (child, session.read_meta(|m| m.agent_session_id.clone()))
-        else {
+        let (Some(child), Some(sid)) = (child, session.meta().agent_session_id) else {
             return Ok(false);
         };
         // No timeout: the drop is already on its way, so only the agent's answer (or its end)
@@ -677,6 +640,135 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "queue_edit_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::{Edit, checked_display_parts, moved_display_parts};
+    use serde_json::{Value, json};
+
+    /// Image bytes `bytes` as an ACP image block, and its attachment id.
+    fn image(bytes: &[u8], name: &str) -> (Value, String) {
+        use base64::Engine;
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let block = json!({"type": "image", "mimeType": "image/png", "data": data, "name": name});
+        let id = super::super::prompt_images::id_of(&block).expect("an image id");
+        (block, id)
+    }
+
+    fn link(name: &str) -> Value {
+        json!({"type": "resource_link", "uri": format!("file:///originals/{name}"), "name": name})
+    }
+
+    /// A text edit moves every block after the new text: each image keeps its display part and
+    /// its original file (`companionOf`) still names it, at its new place.
+    #[test]
+    fn a_text_edit_moves_display_parts_with_their_blocks() {
+        let (a, _) = image(b"first", "a.png");
+        let (b, _) = image(b"second", "b.png");
+        let before = vec![
+            a,
+            link("a.png"),
+            json!({"type": "text", "text": "look at these"}),
+            b,
+            link("b.png"),
+        ];
+        let parts = json!([
+            {"kind": "image", "blockIndex": 0, "name": "Screenshot A.png"},
+            {"kind": "file", "blockIndex": 1, "name": "a.png", "companionOf": 0},
+            {"kind": "pasted", "blockIndex": 2, "start": 0, "end": 4},
+            {"kind": "image", "blockIndex": 3, "name": "Screenshot B.png"},
+            {"kind": "file", "blockIndex": 4, "name": "b.png", "companionOf": 3}
+        ]);
+        let edit = Edit::Text { text: "look again".into(), images: None };
+        let (blocks, origin) = edit.blocks(&before);
+        assert_eq!(origin, [None, Some(0), Some(1), Some(3), Some(4)]);
+        let (moved, dropped) = moved_display_parts(Some(&parts), &origin);
+        // The pasted range named the old words, which the edit replaced.
+        assert_eq!(dropped, 1);
+        assert_eq!(
+            moved,
+            Some(json!([
+                {"kind": "image", "blockIndex": 1, "name": "Screenshot A.png"},
+                {"kind": "file", "blockIndex": 2, "name": "a.png", "companionOf": 1},
+                {"kind": "image", "blockIndex": 3, "name": "Screenshot B.png"},
+                {"kind": "file", "blockIndex": 4, "name": "b.png", "companionOf": 3}
+            ]))
+        );
+        let moved = moved.unwrap();
+        for part in moved.as_array().unwrap() {
+            let at = part["blockIndex"].as_u64().unwrap() as usize;
+            let was = origin[at].unwrap();
+            assert_eq!(blocks[at], before[was], "{part} is on another block");
+        }
+    }
+
+    /// An edit that keeps one image only: the other's part and its original file's relation are
+    /// dropped, never moved onto the image that stays (both are named like it).
+    #[test]
+    fn a_dropped_image_takes_its_display_parts_with_it() {
+        let (a, _) = image(b"first", "shot.png");
+        let (b, b_id) = image(b"second", "shot.png");
+        let before = vec![a, link("shot.png"), b, link("shot.png")];
+        let parts = json!([
+            {"kind": "image", "blockIndex": 0, "name": "shot.png"},
+            {"kind": "file", "blockIndex": 1, "name": "shot.png", "companionOf": 0},
+            {"kind": "image", "blockIndex": 2, "name": "shot.png"},
+            {"kind": "file", "blockIndex": 3, "name": "shot.png", "companionOf": 2}
+        ]);
+        let edit = Edit::Text { text: "the second".into(), images: Some(vec![b_id]) };
+        let (blocks, origin) = edit.blocks(&before);
+        assert_eq!(origin, [None, Some(1), Some(2), Some(3)]);
+        assert_eq!(blocks.len(), 4);
+        let (moved, dropped) = moved_display_parts(Some(&parts), &origin);
+        assert_eq!(dropped, 2);
+        assert_eq!(
+            moved,
+            Some(json!([
+                {"kind": "image", "blockIndex": 2, "name": "shot.png"},
+                {"kind": "file", "blockIndex": 3, "name": "shot.png", "companionOf": 2}
+            ]))
+        );
+    }
+
+    /// A whole new prompt names none of the old blocks, and a part that is not one is dropped.
+    #[test]
+    fn a_prompt_edit_and_a_malformed_part_keep_nothing() {
+        let (a, _) = image(b"first", "a.png");
+        let parts = json!([{"kind": "image", "blockIndex": 0, "name": "a.png"}]);
+        let edit = Edit::Prompt(vec![a.clone()]);
+        let (_, origin) = edit.blocks(std::slice::from_ref(&a));
+        assert_eq!(moved_display_parts(Some(&parts), &origin), (None, 1));
+        let origin = [None, Some(0)];
+        let bad = json!([
+            "image",
+            {"kind": "image"},
+            {"kind": "image", "blockIndex": "0"},
+            {"kind": "file", "blockIndex": 0, "companionOf": 7}
+        ]);
+        assert_eq!(moved_display_parts(Some(&bad), &origin), (None, 4));
+        assert_eq!(moved_display_parts(None, &origin), (None, 0));
+    }
+
+    /// What an edit keeps is checked against the blocks it names now: a part from the log that
+    /// does not fit its block is refused, and no `companionOf` is kept that does not name the
+    /// image just before its file.
+    #[test]
+    fn kept_parts_are_checked_against_their_blocks() {
+        let (a, _) = image(b"first", "a.png");
+        let blocks = vec![json!({"type": "text", "text": "hi"}), a, link("a.png")];
+        let parts = json!([
+            {"kind": "image", "blockIndex": 0, "name": "on the text"},
+            {"kind": "image", "blockIndex": 1, "name": "a.png"},
+            {"kind": "file", "blockIndex": 2, "name": "a.png", "companionOf": 0},
+            {"kind": "file", "blockIndex": 2, "name": "again"}
+        ]);
+        let (kept, refused) = checked_display_parts(Some(&parts), &blocks);
+        let kept = kept.expect("the image's part");
+        let kept = kept.as_array().unwrap();
+        assert!(kept.iter().all(|p| p.get("companionOf").is_none()), "{kept:?}");
+        assert_eq!(kept[0], json!({"kind": "image", "blockIndex": 1, "name": "a.png"}));
+        // The text's image part and the second part of block 2 always; the file whose
+        // `companionOf` names the text too, where the relation is checked (cmux#25717).
+        assert!(refused >= 2, "{refused}");
+        assert_eq!(checked_display_parts(None, &blocks), (None, 0));
+    }
+}

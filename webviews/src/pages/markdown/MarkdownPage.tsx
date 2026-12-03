@@ -2,24 +2,11 @@
 // file renders it: a toolbar (file, save status, rich text or source), the conflict banner, and the
 // editor or the source text. The editor mounts through a callback ref. Cmd/Ctrl chords (Cmd-S)
 // come from the app's key dispatcher as page commands, never from page key handlers.
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ChangeEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { lazy, Suspense, useRef, useState, useSyncExternalStore, type ChangeEvent, type ReactNode } from "react";
 import type { Strings } from "../shared/i18n";
-import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarToggleGroup } from "../../ui/Toolbar";
 import type { EditorFind } from "../editor/editorFind";
 import { MarkdownFindBar } from "./MarkdownFindBar";
-import type { Outline } from "./outline";
-import { OutlineRail } from "./OutlineRail";
 import type { LinkOverlays } from "./overlays";
 import { L } from "./strings";
 import type { MarkdownReadOnlyReason } from "./host";
@@ -41,22 +28,6 @@ const LinkOverlayHost = lazy(() => import("./linkOverlays").then((module) => ({ 
 // The Reading Settings popover loads on its first open.
 const ReadingSettings = lazy(() => import("./ReadingSettings").then((module) => ({ default: module.ReadingSettings })));
 
-/**
- * Keeps `--md-pane-width` on the pane (`.md-scroll`) at its width without its scrollbar: the wide
- * table breakout (styles.css) reaches to it. It replaced a size container (`container-type`, 100cqw),
- * which laid out the whole document on every keystroke (90 ms at 10,000 lines). Written when the
- * pane mounts, before its first paint, and in the observer's callback, which runs before the paint
- * of the frame that resized it. The pane is not the viewport in a split, so not 100vw.
- */
-function paneWidth(element: HTMLElement | null): (() => void) | void {
-  if (!element) return;
-  const write = (width: number) => element.style.setProperty("--md-pane-width", `${width}px`);
-  write(element.clientWidth);
-  const observer = new ResizeObserver(([entry]) => entry && write(entry.contentRect.width));
-  observer.observe(element);
-  return () => observer.disconnect();
-}
-
 export interface MarkdownPageProps {
   store: MarkdownStore;
   strings: Strings;
@@ -75,10 +46,6 @@ export interface MarkdownPageProps {
   onRunAll?(): void;
   /** Find in the document (Cmd-F, the `find` page commands): its pill shows over the document. */
   find?: EditorFind;
-  /** The heading outline rail (rich mode, two headings or more). */
-  outline?: Outline;
-  /** Print or Save as PDF: the rendered document through the system print panel (no button without it). */
-  onPrint?(): void;
 }
 
 export function MarkdownPage({
@@ -92,46 +59,28 @@ export function MarkdownPage({
   reading,
   onRunAll,
   find,
-  outline,
-  onPrint,
 }: MarkdownPageProps) {
   const state = useSyncExternalStore(store.subscribe, store.getState);
   const [readingOpen, setReadingOpen] = useState(false);
   const readingAnchor = useRef<HTMLSpanElement | null>(null);
   const { t } = strings;
-  // A lost link or a read that failed is read again on its own (Leo, 2026-11-22: a "try again" is a
-  // vacuous decision), and at once when the link is back (`linkChanged`). A launch or a daemon restart
-  // drops the link for a few seconds, so the page stays blank, and only a failure that lasts the
-  // deadline says so, in one quiet line with no button. A file that cannot open at all (not found, too
-  // large) says so at once; reading again in the background still opens it once it can.
-  const [asking, setAsking] = useState(false);
-  const down = state.phase === "disconnected" || state.phase === "failed";
-  const { stillTrying } = useAutoRetry(
-    down ? state.phase : false,
-    () => {
-      setAsking(true);
-      void store.start().finally(() => setAsking(false));
-    },
-    { busy: asking },
-  );
 
   if (state.phase === "empty" && emptyState) return emptyState();
 
-  if (state.phase === "failed" && !state.transient)
+  if (state.phase === "disconnected" || state.phase === "failed") {
     return (
       <div className="md-page md-page-message" role="alert">
-        <p>{state.failure ?? t(L.failed)}</p>
+        <p>
+          {state.phase === "failed" && state.failure
+            ? state.failure
+            : t(state.phase === "disconnected" ? L.disconnected : L.failed)}
+        </p>
+        <button type="button" className="md-button" onClick={() => void store.start()}>
+          {t(L.retry)}
+        </button>
       </div>
     );
-
-  if (down)
-    return (
-      <output className="md-page md-page-message" aria-busy={!stillTrying}>
-        {stillTrying ? (
-          <p>{state.phase === "disconnected" ? t(L.disconnected) : (state.failure ?? t(L.stillOpening))}</p>
-        ) : null}
-      </output>
-    );
+  }
 
   // A followed link names its file at once and says it is loading (zero-latency rule a); a file
   // that did not open says so in the same place.
@@ -149,14 +98,6 @@ export function MarkdownPage({
     { loading: state.phase === "loading", navigating: state.navigating },
     t(L.loading),
   );
-
-  const showStatus =
-    state.phase === "ready" &&
-    (state.navigating != null || state.navigationFailed != null || state.readOnly || state.status !== "saved");
-  const canRename =
-    state.phase === "ready" && !state.readOnly && !state.conflict && state.navigating == null && state.config != null;
-  const currentFileName = state.config?.path.split("/").filter(Boolean).pop() ?? "";
-  const shownFileLabel = fileLabel ?? (canRename ? currentFileName : "");
 
   return (
     <div
@@ -191,32 +132,26 @@ export function MarkdownPage({
               </ToolbarButton>
             </ToolbarGroup>
           ) : null}
-          <div className="md-file-slot">
-            {canRename && shownFileLabel ? (
-              <InlineFileRename
-                name={shownFileLabel}
-                label={t(L.renameFile)}
-                onRename={(nextName) => store.rename(nextName)}
-              />
-            ) : (
-              <span className="md-file">{shownFileLabel}</span>
-            )}
-          </div>
-          {showStatus ? (
-            <span
-              className={`md-status md-status-${state.readOnly ? "read-only" : state.status}`}
-              // tooltip-allow: why the file is read-only or failed to save
-              title={state.readOnly ? readOnlyNote : state.status === "failed" ? t(L.saveFailed) : undefined}
-              aria-live="polite"
-            >
-              {status}
-            </span>
-          ) : null}
+          {/* The span stays as the flexible gap that keeps status, mode and Aa on the right. */}
+          <span className="md-file">{fileLabel ?? ""}</span>
+          <span
+            className={`md-status md-status-${state.readOnly ? "read-only" : state.status}`}
+            // tooltip-allow: why the file is read-only or failed to save
+            title={state.readOnly ? readOnlyNote : state.status === "failed" ? t(L.saveFailed) : undefined}
+            aria-live="polite"
+          >
+            {state.phase === "ready" ? status : ""}
+          </span>
           {/* The editor says after each load whether its document has a runnable block, never per
               keystroke: a block typed into the open document counts from the next load. */}
           {onRunAll && state.runnable && state.phase === "ready" && state.mode === "rich" ? (
             <ToolbarButton className="md-run-all-button" label={t(L.runAllTitle)} onPress={onRunAll}>
               {t(L.runAll)}
+            </ToolbarButton>
+          ) : null}
+          {!state.readOnly && state.mode !== "source" ? (
+            <ToolbarButton className="md-edit-button" label={t(L.edit)} onPress={() => store.setMode("source")}>
+              {t(L.edit)}
             </ToolbarButton>
           ) : null}
           <ToolbarToggleGroup
@@ -249,7 +184,6 @@ export function MarkdownPage({
             settings={state.look.settings}
             strings={strings}
             actions={reading}
-            onPrint={onPrint && state.phase === "ready" && state.mode === "rich" ? onPrint : undefined}
           />
         </Suspense>
       ) : null}
@@ -257,7 +191,6 @@ export function MarkdownPage({
         <div className="md-banner" role="alert">
           <span>{t(state.conflict.deleted ? L.conflictDeleted : L.conflictChanged)}</span>
           {state.conflict.deleted ? null : (
-            // retry-prompt-ok: reading the file from disk again discards the person's unsaved edits; Keep Mine is the other answer.
             <button type="button" className="md-button" onClick={() => store.reloadFromDisk()}>
               {t(L.reload)}
             </button>
@@ -274,134 +207,24 @@ export function MarkdownPage({
           <MarkdownFindBar find={find} strings={strings} />
         </div>
       ) : null}
-      <div className="md-body">
-        {outline && state.mode === "rich" && state.phase === "ready" ? (
-          <OutlineRail outline={outline} strings={strings} />
+      <main className="md-scroll">
+        <div className="md-doc selectable" ref={editorRef} hidden={state.mode !== "rich"} />
+        {state.mode === "source" ? (
+          <SourceEditor
+            key={state.revision}
+            value={state.source}
+            readOnly={state.readOnly}
+            label={t(L.source)}
+            onChange={(text) => store.setSource(text)}
+          />
         ) : null}
-        <main className="md-scroll" ref={paneWidth}>
-          <div className="md-doc selectable" ref={editorRef} hidden={state.mode !== "rich"} />
-          {state.mode === "source" ? (
-            <SourceEditor
-              key={state.revision}
-              value={state.source}
-              readOnly={state.readOnly}
-              label={t(L.source)}
-              onChange={(text) => store.setSource(text)}
-            />
-          ) : null}
-        </main>
-      </div>
+      </main>
       {overlays ? (
         <Suspense fallback={null}>
           <LinkOverlayHost overlays={overlays} />
         </Suspense>
       ) : null}
     </div>
-  );
-}
-
-function InlineFileRename({
-  name,
-  label,
-  onRename,
-}: {
-  name: string;
-  label: string;
-  onRename(nextName: string): Promise<{ ok: true; path: string } | { ok: false; error: string }>;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(name);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    if (!editing) {
-      setDraft(name);
-      setError(null);
-    }
-  }, [name, editing]);
-
-  useEffect(() => {
-    if (!editing || !inputRef.current) return;
-    const input = inputRef.current;
-    input.focus();
-    const dot = name.lastIndexOf(".");
-    input.setSelectionRange(0, dot > 0 ? dot : name.length);
-  }, [editing, name]);
-
-  const commit = async () => {
-    if (busy) return;
-    const trimmed = draft.trim();
-    if (!trimmed || trimmed === name) {
-      setEditing(false);
-      setError(null);
-      return;
-    }
-    setBusy(true);
-    const result = await onRename(trimmed);
-    setBusy(false);
-    if (result.ok) {
-      setEditing(false);
-      setError(null);
-    } else {
-      setError(result.error);
-      inputRef.current?.focus();
-    }
-  };
-
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      void commit();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      setEditing(false);
-      setDraft(name);
-      setError(null);
-    }
-  };
-
-  if (editing) {
-    return (
-      <span className="md-file-rename">
-        <input
-          ref={inputRef}
-          type="text"
-          className="md-file-input"
-          aria-label={label}
-          aria-invalid={error ? true : undefined}
-          disabled={busy}
-          value={draft}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            if (error) setError(null);
-          }}
-          onKeyDown={onKeyDown}
-          onBlur={() => void commit()}
-        />
-        {error ? (
-          <span className="md-file-error" role="alert">
-            {error}
-          </span>
-        ) : null}
-      </span>
-    );
-  }
-
-  return (
-    <ToolbarButton
-      className="md-file-button"
-      label={label}
-      tooltip={false}
-      onPress={() => {
-        setDraft(name);
-        setError(null);
-        setEditing(true);
-      }}
-    >
-      <span className="md-file-name">{name}</span>
-    </ToolbarButton>
   );
 }
 

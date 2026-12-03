@@ -23,7 +23,6 @@ use crate::feed_client::{
 };
 use crate::request_origin::RequestOrigin;
 use crate::resource::ResourceError;
-use crate::server::feed_places::MuxFeedPlacesExt;
 
 /// A routed op's answer: now, or from a thread of its own.
 pub(super) enum Answer {
@@ -38,12 +37,6 @@ const MAX_REPLY_BYTES: usize = 64 * 1024;
 
 fn invalid(field: &str, reason: &str) -> ResourceError {
     ResourceError::validation_invalid(Some(field), reason)
-}
-
-/// `{items}` with the built item values moved in: `json!` would serialize
-/// each one into a new tree (a deep copy of every item).
-fn items_answer(items: Vec<Value>) -> Value {
-    Value::Object(serde_json::Map::from_iter([("items".to_owned(), Value::Array(items))]))
 }
 
 /// `origin.forbidden` with the connection's derived origin (the catalog's required `derived`).
@@ -126,7 +119,7 @@ pub(super) fn routed(mux: &Arc<Mux>, client: u64, operation: &str, params: Value
                 return Err(invalid("ids", "takes at most 500 ids"));
             }
             let confirmed = params.get("confirmed").and_then(Value::as_bool).unwrap_or(false);
-            Ok(items_answer(feed.items(&ids, confirmed)))
+            Ok(json!({"items": feed.items(&ids, confirmed)}))
         })()),
         "feed.items.list" => now((|| {
             let state = params.get("state").and_then(Value::as_str);
@@ -138,7 +131,7 @@ pub(super) fn routed(mux: &Arc<Mux>, client: u64, operation: &str, params: Value
                 return Err(invalid("home", "must be cloud or local"));
             }
             let confirmed = params.get("confirmed").and_then(Value::as_bool).unwrap_or(false);
-            Ok(items_answer(feed.list(state, home, confirmed)))
+            Ok(json!({"items": feed.list(state, home, confirmed)}))
         })()),
         "feed.intent" => {
             let key = match text(&params, "idempotency_key") {
@@ -233,9 +226,7 @@ struct AcpmuxMailbox {
 impl Mailbox for AcpmuxMailbox {
     #[cfg(unix)]
     fn available(&self) -> bool {
-        self.mux
-            .upgrade()
-            .is_some_and(|mux| mux.control_clients().agent_sessions.socket().is_some())
+        self.mux.upgrade().is_some_and(|mux| mux.control_clients.agent_sessions.socket().is_some())
     }
 
     #[cfg(not(unix))]
@@ -259,7 +250,7 @@ impl Mailbox for AcpmuxMailbox {
                 None => {
                     let mux = self.mux.upgrade().ok_or("the daemon is gone")?;
                     let socket = mux
-                        .control_clients()
+                        .control_clients
                         .agent_sessions
                         .socket()
                         .ok_or("acpmux is not running")?;
@@ -289,26 +280,10 @@ impl Mailbox for AcpmuxMailbox {
     }
 }
 
-/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
-pub trait MuxFeedClientOpsExt {
+impl Mux {
     /// The daemon's feed client, made on first use with the installed cloud
     /// link (none: local items only).
-    fn feed_client(self: &Arc<Self>) -> &FeedClient;
-    /// Installs how `feed.reports.reply` reaches acpmux (the binary that
-    /// embeds acpmux does this at startup).
-    fn set_feed_reply_sender(&self, sender: crate::feed_client::ReplySender);
-    /// The app set or cleared the cloud lease: the feed client forgets
-    /// another person's account at once and its socket stops waiting.
-    fn feed_lease_changed(&self);
-    /// A control connection closed: the feed presence it held ends (a
-    /// crashed app no longer counts as active for the person's pushes).
-    fn feed_connection_closed(&self, client: u64);
-    /// Stops the feed client's threads (daemon shutdown).
-    fn shutdown_feed_client(&self);
-}
-
-impl MuxFeedClientOpsExt for Mux {
-    fn feed_client(self: &Arc<Self>) -> &FeedClient {
+    pub(crate) fn feed_client(self: &Arc<Self>) -> &FeedClient {
         self.cloud_services().feed.get_or_init(|| {
             let sink_mux = Arc::downgrade(self);
             let place_mux = Arc::downgrade(self);
@@ -332,9 +307,6 @@ impl MuxFeedClientOpsExt for Mux {
                             FeedEvent::Reports { revision } => {
                                 crate::mux::MuxEvent::FeedReportsChanged { revision }
                             }
-                            FeedEvent::GitHubChanged { live } => {
-                                crate::mux::MuxEvent::GitHubChanged { live }
-                            }
                         });
                     }
                 }),
@@ -353,26 +325,33 @@ impl MuxFeedClientOpsExt for Mux {
         })
     }
 
-    fn set_feed_reply_sender(&self, sender: crate::feed_client::ReplySender) {
+    /// Installs how `feed.reports.reply` reaches acpmux (the binary that
+    /// embeds acpmux does this at startup).
+    pub fn set_feed_reply_sender(&self, sender: crate::feed_client::ReplySender) {
         let _ = self.cloud_services().feed_reply.set(Arc::clone(&sender));
         if let Some(feed) = self.cloud_services().feed.get() {
             feed.set_reply_sender(Some(sender));
         }
     }
 
-    fn feed_lease_changed(&self) {
+    /// The app set or cleared the cloud lease: the feed client forgets
+    /// another person's account at once and its socket stops waiting.
+    pub(crate) fn feed_lease_changed(&self) {
         if let Some(feed) = self.cloud_services().feed.get() {
             feed.lease_changed();
         }
     }
 
-    fn feed_connection_closed(&self, client: u64) {
+    /// A control connection closed: the feed presence it held ends (a
+    /// crashed app no longer counts as active for the person's pushes).
+    pub(crate) fn feed_connection_closed(&self, client: u64) {
         if let Some(feed) = self.cloud_services().feed.get() {
             feed.connection_closed(client);
         }
     }
 
-    fn shutdown_feed_client(&self) {
+    /// Stops the feed client's threads (daemon shutdown).
+    pub(crate) fn shutdown_feed_client(&self) {
         if let Some(feed) = self.cloud_services().feed.get() {
             feed.shutdown();
         }
@@ -380,5 +359,136 @@ impl MuxFeedClientOpsExt for Mux {
 }
 
 #[cfg(test)]
-#[path = "feed_client_ops_tests.rs"]
-mod tests;
+mod tests {
+    use std::sync::Arc;
+
+    use crate::SurfaceOptions;
+    use crate::server::origin_gate::{
+        app_process, set_page_for_test, set_peer_key_for_test, set_role_for_test,
+        set_verified_app_for_test,
+    };
+    use crate::server::{BoundedOutbound, ClientTransport, MessageWriter, QueuedSink};
+
+    use super::Mux;
+
+    fn connection(mux: &Arc<Mux>, transport: ClientTransport, peer: &str) -> u64 {
+        let outbound = Arc::new(BoundedOutbound::default());
+        let writer = MessageWriter::new(QueuedSink { outbound, control: None });
+        let client = mux.control_clients.register(transport, writer);
+        set_peer_key_for_test(mux, client, peer);
+        client
+    }
+
+    /// Review F1 on #37377: an agent or script on the socket reads no feed; the app's verified
+    /// main connection and a page relay of the same process do.
+    #[test]
+    fn only_the_apps_own_process_reads_the_feed() {
+        let mux = Mux::new_for_test("feed-app-process", SurfaceOptions::default());
+        let script = connection(&mux, ClientTransport::Unix, "pid:2");
+        assert!(!app_process(&mux, script), "a plain local connection");
+        let relay = connection(&mux, ClientTransport::Unix, "pid:1");
+        set_role_for_test(&mux, relay, "page_relay");
+        assert!(!app_process(&mux, relay), "a page relay with no verified app in its process");
+        let app = connection(&mux, ClientTransport::Unix, "pid:1");
+        set_role_for_test(&mux, app, "main");
+        assert!(!app_process(&mux, app), "a main connection that did not prove itself");
+        set_verified_app_for_test(&mux, app, true);
+        assert!(app_process(&mux, app), "the verified app");
+        assert!(app_process(&mux, relay), "the app's own page relay");
+        let other_relay = connection(&mux, ClientTransport::Unix, "pid:2");
+        set_role_for_test(&mux, other_relay, "page_relay");
+        assert!(!app_process(&mux, other_relay), "a page relay of another process");
+        let agent = connection(&mux, ClientTransport::Unix, "pid:1");
+        set_role_for_test(&mux, agent, "main");
+        set_verified_app_for_test(&mux, agent, true);
+        mux.bind_conversation_principal(agent, "agent:test".to_string()).unwrap();
+        assert!(!app_process(&mux, agent), "a connection bound to an agent");
+        let socket = connection(&mux, ClientTransport::WebSocket, "pid:1");
+        set_role_for_test(&mux, socket, "main");
+        set_verified_app_for_test(&mux, socket, true);
+        assert!(!app_process(&mux, socket), "not the local socket");
+    }
+
+    /// A reply names its sending session in `to`, which the page router passes through (it takes
+    /// `session` as the host's selector), next to the page's own `session: "current"`.
+    #[test]
+    fn a_report_reply_reaches_the_feed_through_the_page_router() {
+        let mux = Mux::new_for_test("feed-reply-route", SurfaceOptions::default());
+        let app = connection(&mux, ClientTransport::Unix, "pid:1");
+        set_role_for_test(&mux, app, "main");
+        set_verified_app_for_test(&mux, app, true);
+        let outbound = Arc::new(BoundedOutbound::default());
+        let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
+        let request = serde_json::json!({"protocol": "cmux.protocol/2", "type": "request",
+            "id": "r1", "operation": "feed.reports.reply", "idempotency_key": "p1",
+            "params": {"session": "current", "to": "mbp:claude-api-server", "text": "Go ahead"}});
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let handled =
+                crate::server::page_router::try_handle(&mux, app, &request.to_string(), &writer);
+            let _ = done.send(handled);
+        });
+        assert_eq!(
+            wait.recv_timeout(std::time::Duration::from_secs(10)).expect("answered in time"),
+            Some(true)
+        );
+        let reply = || outbound.try_pop();
+        let mut text = reply();
+        for _ in 0..200 {
+            if text.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            text = reply();
+        }
+        let reply: serde_json::Value = serde_json::from_str(&text.expect("a reply")).unwrap();
+        // No reply sender is installed in a test daemon: routed, validated, not sent.
+        assert!(reply["error"].is_null(), "{reply}");
+        assert_eq!(reply["result"]["sent"], false, "{reply}");
+    }
+
+    /// The relay path end to end (page_router::try_handle): the app's own Feed page relay reads
+    /// the view, a relay of another process gets the refusal, and neither waits.
+    #[test]
+    fn the_apps_feed_relay_reads_and_another_relay_is_refused() {
+        let mux = Mux::new_for_test("feed-relay-gate", SurfaceOptions::default());
+        let app = connection(&mux, ClientTransport::Unix, "pid:1");
+        set_role_for_test(&mux, app, "main");
+        set_verified_app_for_test(&mux, app, true);
+        let read = |client: u64| {
+            let outbound = Arc::new(BoundedOutbound::default());
+            let writer =
+                MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
+            let request = serde_json::json!({"protocol": "cmux.protocol/2", "type": "request",
+                "id": "r1", "operation": "feed.view.read", "params": {"layout": "list"}});
+            let (done, wait) = std::sync::mpsc::channel();
+            let mux = mux.clone();
+            std::thread::spawn(move || {
+                let handled = crate::server::page_router::try_handle(
+                    &mux,
+                    client,
+                    &request.to_string(),
+                    &writer,
+                );
+                let _ = done.send(handled);
+            });
+            assert_eq!(
+                wait.recv_timeout(std::time::Duration::from_secs(10)).expect("answered in time"),
+                Some(true)
+            );
+            let reply: serde_json::Value =
+                serde_json::from_str(&outbound.try_pop().expect("a reply")).unwrap();
+            reply
+        };
+        let own = connection(&mux, ClientTransport::Unix, "pid:1");
+        set_role_for_test(&mux, own, "page_relay");
+        set_page_for_test(&mux, own, "feed");
+        let reply = read(own);
+        assert!(reply["error"].is_null(), "{reply}");
+        let other = connection(&mux, ClientTransport::Unix, "pid:2");
+        set_role_for_test(&mux, other, "page_relay");
+        set_page_for_test(&mux, other, "feed");
+        let reply = read(other);
+        assert_eq!(reply["error"]["details"]["reason"], "app_process_only", "{reply}");
+    }
+}

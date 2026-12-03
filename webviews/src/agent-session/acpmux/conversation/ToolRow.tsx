@@ -1,5 +1,4 @@
 import { ToolVisualRow } from "./ToolVisualPreview";
-import { useToolRowCount } from "./toolRowCount";
 import { WrittenArtifactButtons } from "./writtenArtifacts";
 // One tool call drawn on its own row: its glyph, its title, and, when it has any, its
 // output (under its input's labeled fields, ToolDetail.tsx), Shell block, diff, or the card of what a
@@ -16,14 +15,12 @@ import { pathName } from "../chips/paths";
 import { stripsEnvelopeImages, toolImages } from "../toolImages";
 import { toolKind } from "../toolNames";
 import { toolLabel } from "../toolPaths";
-import { ReadLabel } from "./ReadLabel";
-import { readFullPath, readPath } from "./readPath";
+import { ROW_WIDTH, shortCommand } from "./shortCommand";
+import { commandSaid } from "./commandActions";
 import { SessionCwdContext } from "../turnChanges/sessionRows";
 import { EditDiff } from "./EditDiff";
 import { ShellBlock } from "./ShellBlock";
-import { RunningTime } from "./RunningTime";
 import { BackgroundMark } from "./BackgroundMark";
-import { tagWord } from "./tagWord";
 import { PreviewChip } from "./PreviewChip";
 import { RunElsewhereBelow, RunElsewhereChip } from "./RunElsewhere";
 import { inBackground } from "./runElsewhereModel";
@@ -37,7 +34,6 @@ import { useRowDisclosure } from "./transcriptDisclosureModel";
 import { toolResult } from "./toolResult";
 import { ToolOutput } from "./ToolOutputBody";
 import { ToolDetail } from "./ToolDetail";
-import { ToolWidget } from "./ToolWidget";
 import { FileResultCard } from "./FileResultCard";
 import { fileCard } from "./fileResults";
 import { inputFields, opensToFields } from "./toolInputFields";
@@ -50,9 +46,9 @@ import { callOutput, rowFailed, toolFailure } from "./toolFailure";
 import { RepoRecoveryCard } from "./RepoRecoveryCard";
 import { InlineFailureCause, ToolFailureCause } from "./ToolFailureCause";
 import { failureWord, useInStep } from "./toolFailureCauseModel";
+import { Check, ChevronRight } from "./icons";
 import { toolIcon } from "./toolRowModel";
 import { repoRecoveryFor } from "./repoRecoveryCardModel";
-import { DisclosureChevron } from "./DisclosureChevron";
 
 /// One tool call. A call with output opens it below; a
 /// shell call opens to its Shell block, with the command line even before any output, and an
@@ -69,7 +65,6 @@ export const ToolRow = memo(function ToolRow({
   asRun?: boolean;
 }) {
   const t = useT();
-  useToolRowCount(item.tool?.id, item.tool?.kind);
   const step = useInStep();
   // Closed, or open in the Verbose transcript view.
   const [open, setOpen] = useRowDisclosure(item.tool?.id);
@@ -83,8 +78,6 @@ export const ToolRow = memo(function ToolRow({
     },
   );
   const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
-  // Read off the hook's result once: `ref={fold.headerRef}` makes the compiler treat `fold` as a ref.
-  const { headerRef } = fold;
   const detailsId = useId();
   const tool = item.tool!;
   const hasDiff = Boolean(tool.diffs?.length);
@@ -93,20 +86,13 @@ export const ToolRow = memo(function ToolRow({
   const cwd = useContext(SessionCwdContext);
   const foreground = tool.status === "pending" || tool.status === "in_progress";
   const running = foreground || tool.background?.state === "running";
-  // The command line the label drew, kept by the label's callback (a `let` it reassigned kept the
-  // React Compiler off the whole row).
-  const shown: { command?: string } = {};
   const label = toolLabel(
     tool,
     item.text,
-    // A live command is its own shimmered line, so it needs no "Running" word (Leo, 2026-11-23:
-    // "running" doesn't need text). Finished commands keep the reader's localized "Ran" lead.
-    (command) => {
-      shown.command = command;
-      return running ? command : t("tools.ranCommand", { command });
-    },
+    // "Running …" until it is done, "Ran …" after; its ⌃B hint is the live line's (Thinking.tsx).
+    (command) => t(foreground ? "tools.runningCommand" : "tools.ranCommand", { command }),
     cwd,
-    running || asRun ? undefined : t("tools.ranUnnamed"),
+    t(foreground ? "tools.runningUnnamed" : "tools.ranUnnamed"),
     !asRun,
   );
   // Failed by its status or a nonzero exit; in the background, by its status (toolFailure.ts rowFailed).
@@ -115,22 +101,22 @@ export const ToolRow = memo(function ToolRow({
   // Why it failed, in a word on the row and one line under it (toolFailure.ts); read only once it failed.
   const failure = useMemo(() => (failed ? toolFailure(tool) : undefined), [failed, tool]);
   // A Write reads as an edit does: "Writing notes.md", then "Wrote notes.md +18" (WriteLabel.tsx).
-  const description = !asRun && tool.description?.trim();
-  const write = description ? undefined : writeCall(tool);
+  const write = writeCall(tool);
   // A shell that went on in the background says how it stands there, and its time once it ended.
   const background = !failed && !foreground && tool.background;
-  // How long a finished call took, said in its opened Shell card (a running one's edge counts it,
-  // RunningTime.tsx); its row draws no time once it ends (2026-11-11 standup).
-  const took = running ? undefined : toolDuration(t, tool);
-  // How long a running call has run, at the row's edge, counting each second (RunningTime.tsx).
-  const runningTime = running && <RunningTime startedAt={tool.startedAt} background={!foreground} />;
+  // A finished call's check and run time, at the row's right edge and only on hover
+  // (conversation.css), as on a command row; its failure already says so in the label.
+  const duration = foreground ? undefined : toolDuration(t, tool);
   // Only a call with a command line is a shell; an MCP call can also say "execute".
-  const shell = Boolean(tool.command) && (tool.kind === "execute" || tool.kind === "read");
+  const shell = tool.kind === "execute" && Boolean(tool.command);
   // Find counts a shell's whole line: a shortened line is skipped.
   // A label that names what the command did draws no command at all (commandActions.ts), even when
   // its words hold it ("Checked git status"), as on a command row (CommandRow.tsx).
-  const shownCommand = shown.command;
-  const drawsCommand = shell && shownCommand === tool.command?.trim();
+  const drawsCommand =
+    shell &&
+    (asRun || !commandSaid(t, tool)) &&
+    shortCommand(tool.command ?? "", ROW_WIDTH) === tool.command?.trim() &&
+    label.includes(tool.command?.trim() ?? "");
   // A shell prints what it printed. Any other call's result is shown without the JSON envelope a
   // harness wrapped it in and the context a host injects into it (toolResult.ts). Memoize the
   // rendered result so the disclosure and its body agree, including image-only envelopes.
@@ -166,11 +152,7 @@ export const ToolRow = memo(function ToolRow({
   const hasDetails = shell || hasDiff || Boolean(result?.text.trim()) || hasInput;
   const labelRef = useRef<HTMLSpanElement>(null);
   const [clipped, setClipped] = useState(false);
-  // A call that returned or wrote images opens to them (`ToolImages`), as the Codex app's does.
-  const images = useMemo(() => toolImages(tool), [tool]);
-  // Native reads show a file and its path on hover. A shell read also opens to its command and output.
-  const read = description || write || asRun ? undefined : readPath(tool);
-  const expandable = shell || (!read && (hasDetails || clipped || images.length > 0));
+  const expandable = hasDetails || clipped;
   // Label-only rows disclose only actual overflow, not a guessed character count. While open,
   // retain the closed measurement so wrapping does not remove the reader's collapse control.
   useLayoutEffect(() => {
@@ -184,47 +166,29 @@ export const ToolRow = memo(function ToolRow({
     observer.observe(node);
     return () => observer.disconnect();
   }, [hasDetails, open, label, expandable]);
+  const images = useMemo(() => toolImages(tool), [tool]);
   // Any other call opens to its input, one labeled field per argument, over its output
   // (ToolDetail.tsx); read only while drawn, as the diff is.
   const fields = useMemo(
     () => (fold.present && opensToFields(tool, failure) ? inputFields(tool.inputSummary) : undefined),
     [fold.present, tool, failure],
   );
-  const code = shownCommand && <code className="cv-command__line">{shownCommand}</code>;
-  const [before, after] = code && !running ? t("tools.ranCommand", { command: "\u0000" }).split("\u0000") : [];
-  const words = write ? (
-    <WriteLabel tool={tool} write={write} t={t} />
-  ) : read ? (
-    <ReadLabel path={read} full={readFullPath(read, tool, cwd)} t={t} />
-  ) : code ? (
-    <ToolLabel verb={after ? undefined : before?.trim()} subject={code}>
-      {before}
-      {code}
-      {after}
-    </ToolLabel>
-  ) : (
-    <ToolLabel text={label} whole={Boolean(description)} />
-  );
+  const words = write ? <WriteLabel tool={tool} write={write} t={t} /> : <ToolLabel text={label} />;
   const content = (
     <>
-      <span className="cv-tool__icon">{toolIcon(read ? "read" : toolKind(tool))}</span>
+      <span className="cv-tool__icon">{toolIcon(toolKind(tool))}</span>
       <span ref={labelRef} className="cv-tool__text" data-find-skip={(shell && (open || !drawsCommand)) || undefined}>
         {words}
-        {tool.background && tool.background.state !== "running" && (
-          <span className="cv-command__lead" data-find-skip>
-            {" · "}
-            {t(`bgTask.state.${tool.background.state}`)}
-          </span>
-        )}
         {/* While it runs, a light band crosses these words (ShimmerText.tsx RowShimmer). */}
         {running && <RowShimmer>{words}</RowShimmer>}
         <InlineFailureCause failure={failure} />
       </span>
-      {/* The failure word, for screen readers only (conversation.css clips it away; Codex draws none). */}
+      {/* The failure word is a tag after the words, outside their ellipsis, so a long label never
+          hides it (as CommandRow's "Failed"; conversation.css `.cv-tool > .cv-tool__failed`). */}
       {failure && (
         <span className="cv-tool__failed" data-find-skip>
           {" "}
-          {tagWord(failureWord(t, failure, step))}
+          {failureWord(t, failure, step)}
         </span>
       )}
       {background ? (
@@ -243,7 +207,7 @@ export const ToolRow = memo(function ToolRow({
           <ReactionMark reaction={tool.reaction} />
           {tool.approved && <ApprovedMark />}
           <BackgroundMark background={background} />
-          {runningTime}
+          {duration && <span className="cv-command__time">{duration}</span>}
         </span>
       ) : foreground && shell && !tool.approved ? (
         // A running shell's edge holds only the offer of another machine, from 20 s on (RunElsewhere.tsx).
@@ -256,28 +220,26 @@ export const ToolRow = memo(function ToolRow({
             running={running}
             background={inBackground(tool)}
           />
-          {runningTime}
         </span>
-      ) : foreground && !tool.approved ? (
-        // Any other running call's edge holds only its time, from a few seconds on (RunningTime.tsx).
-        <RunningTime startedAt={tool.startedAt} meta />
       ) : (
-        <span className="cv-command__meta">
-          {shell && running && (
-            <RunElsewhereChip
-              toolCallId={tool.id}
-              kind={tool.kind}
-              command={tool.command}
-              startedAt={tool.startedAt}
-              running={running}
-              background={inBackground(tool)}
-            />
-          )}
-          <ReactionMark reaction={tool.reaction} />
-          {tool.approved && <ApprovedMark />}
-          {/* Codex marks no call as passed or failed, and shows no time once it ends (2026-11-11). */}
-          {runningTime}
-        </span>
+        (!foreground || tool.approved) && (
+          <span className="cv-command__meta">
+            {shell && running && (
+              <RunElsewhereChip
+                toolCallId={tool.id}
+                kind={tool.kind}
+                command={tool.command}
+                startedAt={tool.startedAt}
+                running={running}
+                background={inBackground(tool)}
+              />
+            )}
+            <ReactionMark reaction={tool.reaction} />
+            {tool.approved && <ApprovedMark />}
+            {!foreground && !failed && <Check size={14} className="cv-command__ok" />}
+            {duration && <span className="cv-command__time">{duration}</span>}
+          </span>
+        )
       )}
     </>
   );
@@ -285,22 +247,19 @@ export const ToolRow = memo(function ToolRow({
   // status such as "Wait 60000 ms" with no body is a plain row.
   return (
     <>
-      {/* The small image at the row's edge stands for the images until the row opens to them. */}
-      <ToolVisualRow sources={images} label={label} opened={open}>
+      <ToolVisualRow sources={images} label={label}>
         {expandable ? (
           <button
             type="button"
             className={`cv-tool is-toggle${shell ? "" : " is-whole-open"}${running ? " is-live" : " is-strong"}`}
             data-tool-id={tool.id}
             aria-expanded={open}
-            aria-controls={
-              open && (shell || files.length > 0 || body || fields || images.length > 0) ? detailsId : undefined
-            }
-            ref={headerRef}
+            aria-controls={open && (shell || files.length > 0 || body || fields) ? detailsId : undefined}
+            ref={fold.headerRef}
             onClick={fold.toggle}
           >
             {content}
-            <DisclosureChevron open={open} />
+            <ChevronRight size={14} className={`cv-tool__chevron cv-rotor${open ? " is-open" : " is-hover"}`} />
           </button>
         ) : (
           <div className={`cv-tool${running ? " is-live" : " is-strong"}`} data-tool-id={tool.id}>
@@ -313,24 +272,17 @@ export const ToolRow = memo(function ToolRow({
       {recovery && <RepoRecoveryCard recovery={recovery} />}
       <ToolFailureCause failure={failure} />
       {shell && <RunElsewhereBelow toolCallId={tool.id} command={tool.command} />}
-      {/* An installed extension's card for this call (cmux.chat.widget/1), when the daemon routes one. */}
-      {!asRun && <ToolWidget tool={tool} />}
-      {/* Its images show once the row opens, a small one at its edge until then (ToolVisualRow): a run
-          of screenshots stays a list of lines (Lucas, 2026-11-11: "this really really big scroll
-          because it has so many images"), as the Codex app's does. */}
-      {expandable && fold.present && (shell || files.length > 0 || body || fields || images.length > 0) && (
+      {images.length > 0 && <ToolImages sources={images} />}
+      {fold.present && (shell || files.length > 0 || body || fields) && (
         <div {...fold.bodyProps}>
-          {images.length > 0 && <ToolImages sources={images} />}
           {shell ? (
             <ShellBlock
               id={detailsId}
               command={tool.command}
               output={failure?.output?.replace(/\n$/, "") ?? body}
-              cut={tool.earlierOutput}
               exitCode={failure?.exitCode ?? tool.exitCode}
               reveal={reveal}
               live={running}
-              took={took}
             />
           ) : files.length > 0 ? (
             <div id={detailsId}>
@@ -351,8 +303,7 @@ export const ToolRow = memo(function ToolRow({
   );
 });
 
-/// The images a call returned or wrote, shown in its opened row (a small one at the row's edge until
-/// then, ToolVisualPreview.tsx): a returned
+/// The images a call returned or wrote, shown under its row whether or not it is open: a returned
 /// image draws at once, a file loads through the host (ReplyImage, ReplyMedia for video and audio),
 /// and a click opens the viewer. Images draw in the fixed-shape thumbnail (at most 320px wide), so
 /// one that loads never moves the transcript; a file that is not there draws nothing.

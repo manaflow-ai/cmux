@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextSidebar
+import CmuxNextWorkspaceRepair
 
 // The last tab of the last pane takes its workspace along (coordinator
 // decision 2026-09-30, REWRITE.md round 3), the same way dragging a window's
@@ -18,6 +19,26 @@ extension TabDragSession {
         return services.workspace(id: drag.source.context.sourceWorkspaceID)
     }
 
+    func claimClosing(_ workspace: WorkspaceModel) {
+        guard let key = workspace.key else { return }
+        repair(for: workspace).beginClosing(key)
+    }
+
+    /// After the move settled: closes the source workspace when it really
+    /// ended up empty (a same-workspace move, such as a new column, keeps
+    /// the tab in it), else lets repairs apply again.
+    func finishClosing(_ workspace: WorkspaceModel, moved: Bool) {
+        guard let key = workspace.key else { return }
+        let repair = repair(for: workspace)
+        guard moved, let current = services.workspace(id: workspace.id), current.screens.allSatisfy({ $0.panes.allSatisfy(\.tabs.isEmpty) }),
+              let daemon = services.machines.daemon(forWorkspace: workspace.id) else {
+            repair.endClosing(key)
+            return
+        }
+        // No terminal to end: every tab moved out; a tab opened there since keeps it, and repairs apply again (cx-nsiyx).
+        daemon.send("close-workspace", onFailure: { _ in repair.endClosing(key) }) { try await WorkspaceClose.close(key, terminals: [], on: $0, ifEmpty: true) }
+    }
+
     /// `moveWorkspaceToNewWindow` / `moveWorkspace`: no tab moves; the
     /// source workspace changes window (and sidebar slot).
     func moveSourceWorkspace(_ outcome: TabDragOutcome, drag: Drag) {
@@ -26,7 +47,7 @@ extension TabDragSession {
         case .moveWorkspaceToNewWindow(let point):
             let size = drag.source.window?.window?.frame.size ?? drag.source.windowSize
             if let controller = services.windows.openWindow(workspaces: [id], frame: tearOffFrame(drag, at: point, size: size)) {
-                services.windows.bringToFront(controller); WindowOwnSpace.give(controller.state.id, in: services.windows)
+                services.windows.bringToFront(controller)
             }
         case .moveWorkspace:
             // The row-drag path: window membership, then one reorder per the
@@ -48,5 +69,10 @@ extension TabDragSession {
         default:
             break
         }
+    }
+
+    private func repair(for workspace: WorkspaceModel) -> EmptyWorkspaceRepair {
+        let machine = services.machines.daemon(forWorkspace: workspace.id)?.machineID
+        return services.machines.emptyWorkspaceRepair(machine, local: services.emptyWorkspaces)
     }
 }

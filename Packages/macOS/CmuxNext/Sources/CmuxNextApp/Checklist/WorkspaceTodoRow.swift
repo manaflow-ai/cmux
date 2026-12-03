@@ -17,7 +17,7 @@ struct WorkspaceTodoRow: View {
                 Image(systemName: Self.symbol(item.state))
                     .foregroundStyle(item.state == .done ? Color(nsColor: Palette.litGlyph) : Color.secondary)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.plain)
             .accessibilityLabel(WorkspaceChecklistStrings.toggle)
             if isEditing {
                 TextField(WorkspaceChecklistStrings.addPlaceholder, text: $text)
@@ -32,13 +32,13 @@ struct WorkspaceTodoRow: View {
                     .foregroundStyle(item.state == .done ? Color.secondary : Color.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-                    .onTapGesture(count: 2) { actions.startEditing(item.id) }
+                    .onTapGesture(count: 2) { actions.beginEdit(item.id) }
             }
             if !item.attachments.isEmpty {
                 Label { Text(verbatim: "\(item.attachments.count)") } icon: { Image(systemName: "photo") }
                     .labelStyle(.titleAndIcon)
                     .foregroundStyle(.secondary)
-                    .themedHelp(item.attachments.map(\.name).joined(separator: ", "))
+                    .themedHelp(item.attachments.map(\.name).joined(separator: "\n"))
             }
         }
         .padding(.vertical, 4)
@@ -51,7 +51,7 @@ struct WorkspaceTodoRow: View {
             } else {
                 Button(WorkspaceChecklistStrings.complete) { actions.setState(item.id, .done) }
             }
-            Button(WorkspaceChecklistStrings.edit) { actions.startEditing(item.id) }
+            Button(WorkspaceChecklistStrings.edit) { actions.beginEdit(item.id) }
             Button(WorkspaceChecklistStrings.attachImages) { actions.attachImages(item.id) }
             Divider()
             Button(WorkspaceChecklistStrings.remove, role: .destructive) { actions.remove(item.id) }

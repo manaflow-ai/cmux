@@ -2,16 +2,15 @@
    hat and the composer, on the composer card's two edges, in the running tray's glass. Its height is
    the measured content's (--acpmux-hat-questions-height), eased on --agent-motion-move, so it arrives,
    steps and leaves as one transition with the stack under it; the gap to the hat is inside that
-   height (the room's padding), so a band that left keeps no gap. Its mark is the question card's own
-   icon in the muted ink (needsYou/NeedsYouMark.tsx), never the accent, never a coloured or
-   breathing dot. */
+   height (the room's padding), so a band that left keeps no gap. The only colour is the yellow mark:
+   the theme's attention colour (--acpmux-needs-you-mark), never the accent, never a breathing dot
+   (design/ask-question.md §5). */
 .acpmux-hat-questions {
   --acpmux-hat-questions-outset: var(--acpmux-stack-outset, 0px);
-  /* The needs-you mark's size (needsYou/NeedsYouMark.tsx, the question card's 14px icon). */
-  --acpmux-hat-questions-mark: 14px;
-  /* Where the lines under the head start: the mark's own edge, so the mark, a wrapped question, the
-     answers and the reply field share one left edge (Lucas, 2026-11-28). */
-  --acpmux-hat-questions-indent: 0px;
+  /* The yellow mark's size, the pull tab's dot (subagents.css --acpmux-tray-pull-dot). */
+  --acpmux-hat-questions-mark: 6px;
+  /* What lines the answers up under the question's text: the mark and its gap. */
+  --acpmux-hat-questions-indent: calc(var(--acpmux-hat-questions-mark) + var(--ds-space-2, 8px));
   flex: none;
   box-sizing: border-box;
   height: var(--acpmux-hat-questions-height, 0px);
@@ -43,12 +42,22 @@
   border: 0;
   padding: var(--ds-space-2, 8px) var(--ds-space-3, 12px);
   border-radius: 12px;
-  background: var(--acpmux-stack-tint);
-  box-shadow: var(--acpmux-stack-shadow);
+  background:
+    linear-gradient(color-mix(in srgb, var(--agent-text) 6%, transparent), color-mix(in srgb, var(--agent-text) 6%, transparent)),
+    color-mix(in srgb, var(--acpmux-composer-solid) var(--ds-glass-popover-tint), transparent);
+  -webkit-backdrop-filter: var(--ds-glass-popover-blur);
+  backdrop-filter: var(--ds-glass-popover-blur);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--acpmux-composer-edge, var(--acpmux-question-edge));
   color: var(--agent-text);
   font-size: var(--text-body);
   letter-spacing: var(--text-body--letter-spacing);
   line-height: var(--text-body--line-height);
+}
+:root[data-reduce-transparency] .acpmux-hat-questions__body {
+  /* glass-opaque-allow: the Reduce Transparency fill only, as the composer card's */
+  background: var(--acpmux-composer-solid);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 /* The shown question; a step brings the next in with a short slide the way it went. */
 .acpmux-hat-questions__question {
@@ -82,10 +91,10 @@
 }
 .acpmux-hat-questions__mark {
   flex: none;
-}
-.acpmux-hat-questions__head > .acpmux-hat-questions__mark {
   width: var(--acpmux-hat-questions-mark);
   height: var(--acpmux-hat-questions-mark);
+  border-radius: 50%;
+  background: var(--acpmux-needs-you-mark);
 }
 .acpmux-hat-questions__tag,
 .acpmux-hat-questions__who {
@@ -94,7 +103,7 @@
   overflow: hidden;
   padding: 0 var(--ds-space-1, 4px);
   border-radius: var(--ds-radius-md, 6px);
-  background: var(--ds-surface-inset);
+  background: color-mix(in srgb, var(--agent-text) 10%, transparent);
   color: var(--agent-muted);
   font-size: var(--text-caption);
   line-height: var(--text-caption--line-height);
@@ -105,98 +114,15 @@
   background: none;
   padding: 0;
 }
-/* The shared × (ui/DismissButton.tsx) at the head's end, at the size every card's × has: it keeps its
-   room while hidden, so the head's text is laid out beside it and a hover moves nothing. Muted, as the
-   pager, and the text colour on hover or focus. With the button's own classes: `.ui-button.ui-btn`
-   (ui/controls.css) sets the foreground colour, and a rule of one class lost to it, so the × showed
-   at full contrast. */
-.acpmux-hat-questions__dismiss.ui-button.ui-btn {
-  color: var(--agent-muted);
-}
-.acpmux-hat-questions__dismiss.ui-button.ui-btn:is(:hover, :focus-visible) {
-  color: var(--agent-text);
-}
-/* The gallery's comparison arm: the × over the band's corner, in no room of its own. */
-.acpmux-hat-questions[data-dismiss="corner"] .acpmux-hat-questions__body {
-  position: relative;
-}
-.acpmux-hat-questions[data-dismiss="corner"] .acpmux-hat-questions__dismiss {
-  position: absolute;
-  top: var(--ds-space-1, 4px);
-  right: var(--ds-space-1, 4px);
-}
-/* What a started chat's question is about (its header), after who asks, quieter than the question. */
-.acpmux-hat-questions__about {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--agent-muted);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption--line-height);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.acpmux-hat-questions__who + .acpmux-hat-questions__about::before {
-  content: "·";
-  margin-right: var(--ds-space-1);
-}
-/* A started chat's question: who and what about on the first line, the question under it, lined up
-   with the answers. */
-.acpmux-hat-questions__question[data-asker] .acpmux-hat-questions__who {
-  max-width: none;
-  flex: 0 1 auto;
-  color: var(--agent-text);
-}
-.acpmux-hat-questions__question[data-asker] > .acpmux-hat-questions__words {
-  padding-left: var(--acpmux-hat-questions-indent);
-}
-.acpmux-hat-questions__words {
+/* Two lines of the question at most; its whole text is the tooltip. */
+.acpmux-hat-questions__prompt {
   flex: 1 1 auto;
   min-width: 0;
-}
-/* Two lines of the question until More; then the whole of it (the band's height eases to it). */
-.acpmux-hat-questions__prompt {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
-}
-.acpmux-hat-questions__prompt[data-whole] {
-  display: block;
-  -webkit-line-clamp: unset;
-}
-/* A short pane: the floating dock caps the stack, so the opened band gives up height instead of
-   cutting its answers and Show less off. It shrinks to what the dock keeps and scrolls inside it. */
-.acpmux-hat-questions[data-whole] {
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-/* More opens the whole ask, not only the question: who asks and what about wrap in the head, and the
-   line under the question wraps under it, at word breaks. The answers stay under the text in their
-   order. */
-.acpmux-hat-questions__question[data-whole] :is(.acpmux-hat-questions__who, .acpmux-hat-questions__about),
-.acpmux-hat-questions__question[data-whole] > .acpmux-hat-questions__detail {
-  overflow: visible;
-  overflow-wrap: break-word;
-  text-overflow: clip;
-  white-space: normal;
-}
-.acpmux-hat-questions__more {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--agent-muted);
-  font: inherit;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption--line-height);
-  cursor: default;
-}
-.acpmux-hat-questions__more:hover {
-  color: var(--agent-text);
 }
 .acpmux-hat-questions[data-look="line"] .acpmux-hat-questions__prompt {
   -webkit-line-clamp: 1;
@@ -209,44 +135,21 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The < 1 of 3 > pager follows docs/cmux-next/ui-guidelines.md (Leo, 2026-11-27: "these chevrons are too close dont we
-   have any guidelines for these yet?"): each step is a 24 px target (--ds-control-compact) with a
-   --ds-space-1 gap to the count, so a chevron's 12 px box stands 10 px from the words; before, 20 px
-   steps touching the count left 4. The steps' negative block margin keeps the head row's height.
-   test/chevron-spacing.test.ts measures it; gallery agent-pane.hat-questions `pager-*` compares the
-   looks (`<html data-pager-look>`). */
 .acpmux-hat-questions__pager {
-  --acpmux-hat-step: var(--ds-control-compact, 24px);
-  --acpmux-hat-step-gap: var(--ds-space-1, 4px);
-  /* How far a step overhangs the 20 px head row on each side; a negative margin hands it back. */
-  --acpmux-hat-step-bleed: calc((var(--ds-control-icon, 20px) - var(--acpmux-hat-step)) / 2);
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: var(--acpmux-hat-step-gap);
   margin-left: auto;
   color: var(--agent-muted);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   line-height: var(--text-caption--line-height);
 }
-:root[data-pager-look="before"] .acpmux-hat-questions__pager {
-  --acpmux-hat-step: var(--ds-control-icon, 20px);
-  --acpmux-hat-step-gap: 0px;
-}
-:root[data-pager-look="gap"] .acpmux-hat-questions__pager {
-  --acpmux-hat-step: var(--ds-control-icon, 20px);
-  --acpmux-hat-step-gap: var(--ds-space-1, 4px);
-}
-:root[data-pager-look="roomy"] .acpmux-hat-questions__pager {
-  --acpmux-hat-step-gap: var(--ds-space-2, 8px);
-}
 .acpmux-hat-questions__step {
   display: inline-grid;
   place-items: center;
-  width: var(--acpmux-hat-step);
-  height: var(--acpmux-hat-step);
-  margin-block: var(--acpmux-hat-step-bleed);
+  width: var(--ds-control-icon, 20px);
+  height: var(--ds-control-icon, 20px);
   padding: 0;
   border: 0;
   border-radius: var(--ds-radius-md, 6px);
@@ -303,70 +206,10 @@
   background: none;
   color: var(--agent-muted);
 }
-/* The agent's recommended choice: the stronger fill and a quiet word, never a colour of its own. */
-.acpmux-hat-questions__answer[data-recommended] {
-  gap: var(--ds-space-2);
-  background: var(--acpmux-question-highlight);
-}
-.acpmux-hat-questions__recommended {
-  color: var(--agent-muted);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption--line-height);
-}
-/* A started chat's reply field: a compact field and Send, lined up with the answers. Below the
-   answers (shipped) it takes the band's width; inline it takes what the answers leave. */
-.acpmux-hat-questions__reply {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-1);
-  min-width: 0;
-  margin: 0;
-}
-.acpmux-hat-questions__reply:not([data-reply="inline"]) {
-  padding-left: var(--acpmux-hat-questions-indent);
-}
-.acpmux-hat-questions__reply[data-reply="inline"] {
-  flex: 1 1 calc(var(--ds-space-6) * 5);
-}
-.acpmux-hat-questions__field {
-  flex: 1 1 auto;
-  min-width: 0;
-  box-sizing: border-box;
-  height: var(--ds-control-compact);
-  padding: 0 var(--ds-space-2);
-  border: 0;
-  border-radius: var(--ds-radius-md);
-  background: var(--acpmux-question-hover);
-  box-shadow: inset 0 0 0 var(--cmux-hairline) var(--acpmux-question-edge);
-  color: var(--agent-text);
-  font: inherit;
-  outline: none;
-}
-.acpmux-hat-questions__field::placeholder {
-  color: var(--agent-muted);
-}
-.acpmux-hat-questions__field:focus-visible {
-  box-shadow: inset 0 0 0 var(--cmux-hairline) color-mix(in srgb, var(--agent-text) 45%, transparent);
-}
-.acpmux-hat-questions__send {
-  flex: none;
-  min-height: var(--ds-control-compact);
-  padding: 0 var(--ds-space-2);
-  border: 0;
-  border-radius: var(--ds-radius-md);
-  background: var(--acpmux-question-highlight);
-  color: var(--agent-text);
-  font: inherit;
-  cursor: default;
-}
-.acpmux-hat-questions__send:disabled:not([data-sending]) {
-  background: none;
-  color: var(--agent-muted);
-}
 .acpmux-hat-questions__quiet:hover {
   color: var(--agent-text);
 }
-:is(.acpmux-hat-questions__answer, .acpmux-hat-questions__quiet, .acpmux-hat-questions__step, .acpmux-hat-questions__chip, .acpmux-hat-questions__more, .acpmux-hat-questions__send):focus-visible {
+:is(.acpmux-hat-questions__answer, .acpmux-hat-questions__quiet, .acpmux-hat-questions__step, .acpmux-hat-questions__chip):focus-visible {
   outline: 2px solid color-mix(in srgb, var(--agent-text) 45%, transparent);
   outline-offset: 1px;
 }

@@ -6,8 +6,9 @@ import CmuxMobileModel
 import Foundation
 import UIKit
 
-/// A conversation Home opens on its own stack: a Chief, an agent's chat, a
-/// conversation of the Mac's list, or a Cloud conversation New Message made.
+/// A conversation Home opens on its own stack: Chief (from select mode's
+/// Forward), Chief with the composer focused (Home's compose button), or an
+/// agent's chat.
 public enum HomeConversationRoute: Hashable, Sendable {
     /// A Chief conversation: the Cloud Chief or the Mac Chief.
     case chief(ChiefRoute.Place)
@@ -15,15 +16,13 @@ public enum HomeConversationRoute: Hashable, Sendable {
     case agent(AgentChatDestination)
     /// A conversation of the Mac's Home list other than the Mac Chief's.
     case mac(MacConversationRoute)
-    /// A Cloud conversation: a teammate DM or group New Message made, or another Cloud Chief's.
-    case cloud(CloudConversationRoute)
 
     /// The navigation value to push for Chief, nil for an agent.
     public var chiefRoute: ChiefRoute? {
         switch self {
         case let .chief(place): ChiefRoute(place: place)
         case let .chiefComposing(place): ChiefRoute(focusesComposer: true, place: place)
-        case .agent, .mac, .cloud: nil
+        case .agent, .mac: nil
         }
     }
 }
@@ -131,9 +130,6 @@ public final class ChiefComposer {
     let store: AppStore
     let session: ChiefSession
     let open: (HomeConversationRoute) -> Void
-    /// Home's New Message (the Mac's, ``HomeNewMessage``); without it Forward
-    /// opens the sheet over Chief and the agent chats alone.
-    var newMessage: (() -> HomeNewMessage)?
 
     public init(store: AppStore, session: ChiefSession = .shared, open: @escaping (HomeConversationRoute) -> Void) {
         self.store = store
@@ -166,10 +162,6 @@ public final class ChiefComposer {
 
     /// Forward from select mode: New Message prefilled with the draft.
     public func present(forwarding draft: ConversationForwardDraft) {
-        if let newMessage {
-            newMessage().present(forwarding: draft)
-            return
-        }
         guard present() else { return }
         pending?.setDraft(forwarding: draft)
     }
@@ -180,8 +172,14 @@ public final class ChiefComposer {
         if creation.info.id != ChiefDirectory.chiefContactID,
            let recipient = directory.recipient(id: creation.info.id),
            case let .agent(destination) = recipient.route,
-           store.workspace(id: destination.workspaceID) != nil {
-            Self.send(message, to: destination, store: store, open: open)
+           let workspace = store.workspace(id: destination.workspaceID),
+           let tab = workspace.tabs.first(where: { $0.id == destination.tabID }) {
+            let mac = store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? "Mac"
+            let chat = AgentSessionDirectory.shared.store(workspace: workspace, tab: tab, macName: mac)
+            open(.agent(destination))
+            // The whole message is the prompt: its text and every image, in order
+            // (`send` drops a message with neither).
+            chat.send(prompt: message.text, attachments: Self.attachments(message.images))
             return
         }
         var routed = message
@@ -195,25 +193,6 @@ public final class ChiefComposer {
             open(.chief(place))
         }
         session.send(routed)
-    }
-
-    /// Opens an agent tab's chat and sends `message` there as its prompt.
-    static func send(_ message: ConversationComposeMessage, to destination: AgentChatDestination, store: AppStore,
-                     open: (HomeConversationRoute) -> Void) {
-        guard let workspace = store.workspace(id: destination.workspaceID),
-              let tab = workspace.tabs.first(where: { $0.id == destination.tabID }) else { return }
-        let mac = store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? "Mac"
-        let chat = AgentSessionDirectory.shared.store(workspace: workspace, tab: tab, macName: mac)
-        open(.agent(destination))
-        // The whole message is the prompt: its text and every image, in order, then a recording
-        // as a file (agents take no voice messages; `send` drops a message with none of these).
-        var files = attachments(message.images)
-        files += message.files.map { AgentAttachment(kind: .file, name: $0.info.name, data: $0.data) }
-        if let audio = message.audio {
-            // The recorder writes WAV (`ConversationAudioRecorder`).
-            files.append(AgentAttachment(kind: .file, name: "Audio.wav", data: audio.data))
-        }
-        chat.send(prompt: message.text, attachments: files)
     }
 
     /// New Message's images as agent prompt attachments, normalized to formats agents accept.

@@ -1,5 +1,5 @@
 // l10n-allow-file: test fixture subagent names and tasks, not shipped UI.
-import { describe, expect, test, jest } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { translate } from "../i18n";
 import { sessionEntry } from "../sessionList";
 import { SubagentFold } from "./subagentFold";
@@ -9,6 +9,7 @@ import {
   SUBAGENT_RETRY,
   sessionRetry,
   subagentRetry,
+  askPrompt,
   isRetryContinuation,
   readRetry,
   retryActionOf,
@@ -17,8 +18,6 @@ import {
   RETRY_METHOD,
   runRetry,
   type RetryTarget,
-  untilNotBusy,
-  type RetryNote,
 } from "./retryState";
 
 // The daemon's shapes (hb-acpmux, 2026-10-26): a subagent of `_meta.acpmux.subagents` carries
@@ -167,12 +166,10 @@ describe("the fold keeps a subagent's retry", () => {
   test("the summary card's started-chat rows and counts read it", () => {
     const chat = { sessionId: "s", title: "Push relay", state: "failed" as const, retry: FIXTURE.subagentRetry };
     expect(sessionStatus(chat)).toBe("running");
-    expect(sessionStateText(translate, chat, () => true)).toMatchObject({
+    expect(sessionStateText(translate, chat)).toEqual({
       text: "Retrying (2/4) after a capacity error",
       working: true,
     });
-    // Before the retry has waited the shared bound, the row reads running: the turning ring, no word.
-    expect(sessionStateText(translate, chat, () => false)).toMatchObject({ text: "", working: true });
     expect(sessionStatus({ ...chat, state: "idle" })).toBe("done");
   });
 
@@ -196,27 +193,29 @@ describe("the fold keeps a subagent's retry", () => {
 test("acpmux's continuations are recognized; a person's prompt is not", () => {
   expect(isRetryContinuation({ _meta: { provenance: { kind: "auto_resume", attempt: 1, manual: true } } })).toBe(true);
   expect(isRetryContinuation({ _meta: { provenance: { kind: "subagent_retry", subagentId: "a" } } })).toBe(true);
-  expect(isRetryContinuation({ _meta: { provenance: { kind: "subagent_resume", subagentId: "a" } } })).toBe(true);
   expect(isRetryContinuation({ _meta: { provenance: { kind: "subsession_message" } } })).toBe(false);
   expect(isRetryContinuation({})).toBe(false);
 });
 
 describe("which rows get which Retry", () => {
-  const failed: RetryTarget = { id: "a", parent: null, state: "failed" };
+  const failed: RetryTarget = {
+    id: "a",
+    parent: null,
+    name: "Push relay",
+    task: "Push relay for GCP lane bundles",
+    state: "failed",
+  };
 
-  // Leo, 2026-11-14: "we maybe want to remove the "ask parent to retry" if we haven't already".
-  test("a Task subagent acpmux can retry goes to acpmux; one it cannot offers no Retry", () => {
+  test("a Task subagent acpmux can retry goes to acpmux; one it cannot is asked of the parent", () => {
     expect(retryActionOf({ ...failed, retryable: true })).toBe("daemon");
-    expect(retryActionOf(failed)).toBeUndefined();
-    expect(retryActionOf({ ...failed, retryable: false })).toBeUndefined();
+    expect(retryActionOf(failed)).toBe("ask");
+    expect(retryActionOf({ ...failed, retryable: false })).toBe("ask");
     expect(retryActionOf({ ...failed, state: "disconnected", retryable: true })).toBe("daemon");
-    expect(subagentRetry(failed)).toEqual({ kind: "failed" });
   });
 
-  test("a sub-session goes to acpmux; another family's shell run offers no Retry", () => {
+  test("a sub-session goes to acpmux; another family's shell run is asked of the parent", () => {
     expect(retryActionOf({ ...failed, child: "s2" })).toBe("daemon");
-    expect(retryActionOf({ ...failed, harness: "codex" })).toBeUndefined();
-    expect(retryActionOf({ ...failed, harness: "codex", retryable: true })).toBeUndefined();
+    expect(retryActionOf({ ...failed, harness: "codex" })).toBe("ask");
   });
 
   test("no Retry for a finished, running, stopped, nested or already-retrying row", () => {
@@ -227,13 +226,21 @@ describe("which rows get which Retry", () => {
     expect(retryActionOf({ ...failed, retryable: true, retry: { attempt: 1, of: 4 } })).toBeUndefined();
   });
 
-  test('the catalog has no "Ask parent to retry" and none of its prompts', () => {
-    for (const key of ["retry.askParent", "retry.ask", "retry.askTask"]) expect(translate(key as never)).toBe(key);
+  test("the ask names the failed task and its description in one line", () => {
+    expect(askPrompt(failed, translate)).toBe(
+      'The subagent "Push relay" (Push relay for GCP lane bundles) failed on a transient error. Run it again.',
+    );
+    expect(askPrompt({ ...failed, task: "Push relay" }, translate)).toBe(
+      'The subagent "Push relay" failed on a transient error. Run it again.',
+    );
+    expect(askPrompt({ ...failed, task: "Push relay\nfor GCP\n\nlane bundles" }, translate)).toBe(
+      'The subagent "Push relay" (Push relay for GCP lane bundles) failed on a transient error. Run it again.',
+    );
   });
 });
 
-describe("Retry reaches acpmux, and only acpmux", () => {
-  const failed: RetryTarget = { id: "a", parent: null, state: "failed", retryable: true };
+describe("Retry reaches acpmux, else the parent", () => {
+  const failed: RetryTarget = { id: "a", parent: null, name: "Overview", state: "failed", retryable: true };
   const deps = (reject?: unknown) => {
     const calls: unknown[] = [];
     return {
@@ -242,146 +249,122 @@ describe("Retry reaches acpmux, and only acpmux", () => {
         calls.push([method, params]);
         return reject ? Promise.reject(reject) : Promise.resolve({ promptId: "p", kind: "subagent" });
       },
+      send: (text: string) => {
+        calls.push(["send", text]);
+        return Promise.resolve();
+      },
     };
   };
 
   test("a subagent's Retry names it to acpmux; a sub-session's names its own session", async () => {
     const CHAT = "c1";
     const d = deps();
-    expect(await runRetry(failed, CHAT, d)).toBeUndefined();
-    expect(await runRetry({ ...failed, child: "s2" }, CHAT, d)).toBeUndefined();
+    expect(await runRetry(failed, CHAT, d, translate)).toBeUndefined();
+    expect(await runRetry({ ...failed, child: "s2" }, CHAT, d, translate)).toBeUndefined();
     expect(d.calls).toEqual([
       [RETRY_METHOD, { sessionId: "c1", subagentId: "a" }],
       [RETRY_METHOD, { sessionId: "s2" }],
     ]);
   });
 
-  test("a daemon without the method, or one that cannot retry a subagent, says Retry failed", async () => {
+  test("a daemon without the method falls back to the ask", async () => {
     const CHAT = "c2";
     const d = deps({ code: -32601 });
-    expect(await runRetry(failed, CHAT, d)).toBe("retry.failed");
-    expect(d.calls).toHaveLength(1);
+    expect(await runRetry(failed, CHAT, d, translate)).toBeUndefined();
+    expect(d.calls[1]).toEqual(["send", 'The subagent "Overview" failed on a transient error. Run it again.']); // A sub-session is never asked of the parent: only acpmux retries a chat's turn.
     const sub = deps({ code: -32601 });
-    expect(await runRetry({ ...failed, child: "s2" }, CHAT, sub)).toBe("retry.failed");
+    expect(await runRetry({ ...failed, child: "s2" }, CHAT, sub, translate)).toBe("retry.failed");
     expect(sub.calls).toHaveLength(1);
-    const old = deps({ code: "retry.subagent_unsupported" });
-    expect(await runRetry(failed, CHAT, old)).toBe("retry.failed");
-    expect(old.calls).toHaveLength(1);
   });
 
-  test("acpmux's refusals are short notes", async () => {
+  test("acpmux's refusals are short notes, never an ask", async () => {
     const CHAT = "c3";
-    expect(await runRetry(failed, CHAT, deps({ code: "retry.busy" }))).toBe("retry.busy");
+    expect(await runRetry(failed, CHAT, deps({ code: "retry.busy" }), translate)).toBe("retry.busy");
     const d = deps({ code: -32000, reason: "retry.nothing_failed" });
-    expect(await runRetry(failed, CHAT, d)).toBe("retry.nothingFailed");
+    expect(await runRetry(failed, CHAT, d, translate)).toBe("retry.nothingFailed");
     expect(d.calls).toHaveLength(1);
-    expect(await runRetry(failed, CHAT, deps({ code: "native.timed_out" }))).toBe("retry.failed");
+    expect(await runRetry(failed, CHAT, deps({ code: "native.timed_out" }), translate)).toBe("retry.failed");
   });
 
   test("runRetry keeps no state: acpmux's busy refusal is the second Retry's answer", async () => {
     const CHAT = "c4";
     const busy = deps({ code: "retry.busy" });
     const other = { ...failed, id: "refused" };
-    expect(await runRetry(other, CHAT, busy)).toBe("retry.busy");
-    expect(await runRetry(other, CHAT, busy)).toBe("retry.busy");
+    expect(await runRetry(other, CHAT, busy, translate)).toBe("retry.busy");
+    expect(await runRetry(other, CHAT, busy, translate)).toBe("retry.busy");
     expect(busy.calls).toHaveLength(2);
   });
 
-  test("acpmux's capabilities gate the call: named and missing offers no Retry, never probes", async () => {
+  test("acpmux's capabilities gate the call: named and missing asks the parent, never probes", async () => {
     const d = { ...deps(), capabilities: new Set(["turn-retry-v1"]) };
     const CHAT = "caps";
-    expect(await runRetry(failed, CHAT, d)).toBeUndefined();
-    await runRetry({ ...failed, id: "child", child: "s3" }, CHAT, d);
-    expect(d.calls).toEqual([[RETRY_METHOD, { sessionId: "s3" }]]);
+    await runRetry(failed, CHAT, d, translate);
+    await runRetry({ ...failed, id: "child", child: "s3" }, CHAT, d, translate);
+    expect(d.calls.map((call) => (call as unknown[])[0])).toEqual(["send", RETRY_METHOD]);
     const both = { ...deps(), capabilities: new Set(["turn-retry-v1", "subagent-retry-v1"]) };
-    await runRetry({ ...failed, id: "sub" }, CHAT, both);
+    await runRetry({ ...failed, id: "sub" }, CHAT, both, translate);
     expect(both.calls).toEqual([[RETRY_METHOD, { sessionId: CHAT, subagentId: "sub" }]]);
   });
 
-  test("a row offers acpmux's Retry only where acpmux names it", () => {
+  test("a row offers acpmux's Retry only where acpmux names it, and Retry runs only that one action", async () => {
     const turnOnly = new Set(["turn-retry-v1"]);
-    expect(retryActionOf({ ...failed, retryable: true }, turnOnly)).toBeUndefined();
+    expect(retryActionOf({ ...failed, retryable: true }, turnOnly)).toBe("ask");
     expect(retryActionOf({ ...failed, child: "s" }, turnOnly)).toBe("daemon");
     // Only acpmux retries a chat's turn: without TURN_RETRY a sub-session offers no Retry.
     expect(retryActionOf({ ...failed, child: "s" }, new Set())).toBeUndefined();
     expect(retryActionOf({ ...failed, retryable: true }, undefined)).toBe("daemon");
+    const d = { ...deps(), capabilities: turnOnly };
+    await runRetry({ ...failed, id: "forced" }, "forced", d, translate);
+    expect(d.calls.map((call) => (call as unknown[])[0])).toEqual(["send"]);
   });
 
-  test("a refusal's why reads in words", async () => {
+  test("a refusal's why reads in words; subagent_unsupported asks the parent", async () => {
     const why = (w: string) => ({ code: -32000, reason: "retry.nothing_failed", data: { why: w } });
-    expect(await runRetry({ ...failed, id: "w1" }, "why", deps(why("running")))).toBe("retry.running");
-    expect(await runRetry({ ...failed, id: "w2" }, "why", deps(why("closed")))).toBe("retry.gone");
-    expect(await runRetry({ ...failed, id: "w3" }, "why", deps(why("not_retryable")))).toBe("retry.nothingFailed");
-    expect(await runRetry({ ...failed, id: "w4" }, "why", deps({ code: "retry.stopped" }))).toBe("retry.gone");
+    expect(await runRetry({ ...failed, id: "w1" }, "why", deps(why("running")), translate)).toBe("retry.running");
+    expect(await runRetry({ ...failed, id: "w2" }, "why", deps(why("closed")), translate)).toBe("retry.gone");
+    expect(await runRetry({ ...failed, id: "w3" }, "why", deps(why("not_retryable")), translate)).toBe(
+      "retry.nothingFailed",
+    );
+    expect(await runRetry({ ...failed, id: "w4" }, "why", deps({ code: "retry.stopped" }), translate)).toBe(
+      "retry.gone",
+    );
+    const old = deps({ code: "retry.subagent_unsupported" });
+    expect(await runRetry({ ...failed, id: "w5" }, "why", old, translate)).toBeUndefined();
+    expect((old.calls[1] as unknown[])[0]).toBe("send");
   });
 
   test("a Retry the pane can no longer reach is refused with a note, never taken as sent", async () => {
     const CHAT = "c6";
     // The pane moved to another chat, or reconnects: nothing is sent, and the row says so.
     const away = { ...deps(), reaches: () => false };
-    expect(await runRetry(failed, CHAT, away)).toBe("retry.failed");
+    expect(await runRetry(failed, CHAT, away, translate)).toBe("retry.failed");
     expect(away.calls).toEqual([]);
+    // It moved while acpmux answered: the ask is never sent to the next chat.
+    let here = true;
+    const old = deps({ code: -32601 });
+    const moved = {
+      ...old,
+      request: (method: string, params: Record<string, unknown>) => {
+        here = false;
+        return old.request(method, params);
+      },
+      reaches: () => here,
+    };
+    expect(await runRetry(failed, CHAT, moved, translate)).toBe("retry.failed");
+    expect(old.calls.map((call) => (call as unknown[])[0])).toEqual([RETRY_METHOD]);
   });
 
-  test("a row acpmux can't retry, or with no Retry, does nothing", async () => {
+  test("a row acpmux can't retry asks the parent; a row with no Retry does nothing", async () => {
     const CHAT = "c5";
     const d = deps();
-    expect(await runRetry({ ...failed, retryable: false }, CHAT, d)).toBeUndefined();
-    expect(await runRetry({ ...failed, state: "completed" }, CHAT, d)).toBeUndefined();
-    expect(d.calls).toEqual([]);
+    await runRetry({ ...failed, retryable: false }, CHAT, d, translate);
+    expect(d.calls.map((call) => (call as unknown[])[0])).toEqual(["send"]);
+    expect(await runRetry({ ...failed, state: "completed" }, CHAT, d, translate)).toBeUndefined();
+    expect(d.calls).toHaveLength(1);
   });
 
   test("the strings are in the catalog", () => {
     for (const key of ["retry.busy", "retry.nothingFailed", "retry.failed", "retry.running", "retry.gone"] as const)
       expect(translate(key)).not.toBe(key);
-  });
-});
-
-describe("a Retry acpmux refuses as busy is asked again on its own", () => {
-  const fast = { firstMs: 1, maxMs: 2, random: () => 0, visible: () => true };
-
-  test("it asks until acpmux takes it, and answers what acpmux said then", async () => {
-    const answers: (RetryNote | undefined)[] = ["retry.busy", "retry.busy", undefined];
-    let asked = 0;
-    const { answer } = untilNotBusy(async () => answers[asked++], fast);
-    expect(await answer).toBeUndefined();
-    expect(asked).toBe(3);
-  });
-
-  test("any other refusal ends the wait with its note", async () => {
-    let asked = 0;
-    const { answer } = untilNotBusy(async () => (asked++ === 0 ? "retry.busy" : "retry.gone"), fast);
-    expect(await answer).toBe("retry.gone");
-    expect(asked).toBe(2);
-  });
-
-  test("stop ends the wait: nothing more is asked", async () => {
-    // The backoff spacing is the behavior: fake timers step it instead of the wall clock.
-    jest.useFakeTimers();
-    try {
-      let asked = 0;
-      const { stop } = untilNotBusy(async () => {
-        asked++;
-        return "retry.busy";
-      }, fast);
-      const settle = async () => {
-        for (let turn = 0; turn < 10; turn++) await Promise.resolve();
-      };
-      for (let step = 0; step < 5; step++) {
-        await settle();
-        jest.advanceTimersByTime(fast.maxMs);
-      }
-      await settle();
-      expect(asked).toBeGreaterThan(1);
-      stop();
-      const seen = asked;
-      for (let step = 0; step < 10; step++) {
-        jest.advanceTimersByTime(fast.maxMs * 10);
-        await settle();
-      }
-      expect(asked).toBe(seen);
-    } finally {
-      jest.useRealTimers();
-    }
   });
 });

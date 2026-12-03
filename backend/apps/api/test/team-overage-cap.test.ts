@@ -18,18 +18,10 @@ const V2_BP = 11_000
 const stub = (team: string) => testEnv.USAGE_METER_DO.get(testEnv.USAGE_METER_DO.idFromName(team)) as any
 const modelFact = (usd: number) => ({ key: `model:${crypto.randomUUID()}`, meter: "model.spend_usd", quantity: usd, source: "coderouter", observed_at: Date.now() })
 const machineFact = (usd: number) => ({ key: `cloud:machine_${crypto.randomUUID()}:1:2026-11:${Math.round(usd * M)}`, meter: "cloud.machine_usd", quantity: usd, source: "cloud", observed_at: Date.now(), user: userIdFor(testEnv.STACK_PROJECT_ID, "cap-machine-creator") })
+/** A fresh billable mark, as the usage sync writes it under v2 (markup pinned): the period started an hour ago, ends in 30 days. */
+const markBillable = (team: string, mode: "per_seat" | "per_team", seats: number, includedUsd: number, markupBp: number | null = V2_BP) =>
+  stub(team).markBillable(team, `sub_${crypto.randomUUID()}`, nowS() + 30 * 86_400, { period_start: nowS() - 3600, mode, seats, included_usd: includedUsd, ...(markupBp === null ? {} : { markup_bp: markupBp }) })
 const nowS = () => Math.floor(Date.now() / 1000)
-/**
- * A fresh billable mark, as the usage sync writes it under v2 (markup pinned): the period started an hour ago, ends in
- * 30 days. Returns the period end it wrote (ms): a test compares against that, never a second read of the clock, which
- * can cross a second boundary in between (base run 351621ce, 2026-11-11: period_end 1797007231000 vs 1797007232000).
- */
-const markBillable = async (team: string, mode: "per_seat" | "per_team", seats: number, includedUsd: number, markupBp: number | null = V2_BP): Promise<number> => {
-  const now = nowS()
-  const end = now + 30 * 86_400
-  await stub(team).markBillable(team, `sub_${crypto.randomUUID()}`, end, { period_start: now - 3600, mode, seats, included_usd: includedUsd, ...(markupBp === null ? {} : { markup_bp: markupBp }) })
-  return end * 1000
-}
 const setCap = async (t: string, usd: number) => expect((await post("/v1/ops", t, { op: "usage.cap.set", params: { cap_usd: usd }, idempotency_key: crypto.randomUUID(), origin: "cli" })).ok).toBe(true)
 
 describe("model overage markup (billing-catalog.ts billedLevelMicros)", () => {
@@ -108,10 +100,10 @@ describe("the team spending cap (UsageMeterDO.teamCap)", () => {
     // No mark yet: seats unknown, no default.
     await meter.record(team, [machineFact(1)])
     expect(await meter.teamCap(team, true, "v2")).toMatchObject({ state: "under", cap_usd: null })
-    const periodEnd = await markBillable(team, "per_seat", 2, 25)
+    await markBillable(team, "per_seat", 2, 25)
     const under = await meter.teamCap(team, true, "v2")
     expect(under).toMatchObject({ state: "under", spent_usd: 1, cap_usd: 100 })
-    expect(under.period_end).toBe(periodEnd)
+    expect(under.period_end).toBe((nowS() + 30 * 86_400) * 1000)
     // 49 models + 1 machine = 50 = the pool, at cost.
     await meter.record(team, [modelFact(49)])
     expect(await meter.teamCap(team, true, "v2")).toMatchObject({ state: "under", spent_usd: 50 })
@@ -159,37 +151,6 @@ describe("the team spending cap (UsageMeterDO.teamCap)", () => {
     expect(await meter.reserveUser(team, "user_a", "lock-2", 1 * M, 500 * M, undefined, "per_team", false, "v2")).toEqual({ ok: true })
   })
 
-  it("an overage cap (RFD 0080 piece 8): the pool plus the overage, null = the pool; exactly one of cap_usd and overage_usd", async () => {
-    const { t, team } = await paidPerson("team-cap-overage")
-    const meter = stub(team)
-    const op = (params: unknown) => post("/v1/ops", t, { op: "usage.cap.set", params, idempotency_key: crypto.randomUUID(), origin: "cli" })
-    // No billing period yet: an overage cap is the overage alone; null is no cap.
-    expect((await op({ overage_usd: 15 })).value).toMatchObject({ team_cap_usd: null, overage_usd: 15 })
-    expect(await meter.teamCap(team, false, "v1")).toMatchObject({ cap_usd: 15, overage_usd: 15 })
-    expect((await meter.teamCap(team, false, "v1")).included_usd).toBeUndefined()
-    await markBillable(team, "per_seat", 2, 10, 10_000)
-    // Pool 2 x 10 = 20; overage 15 -> cap 35, and the read shows the pool the card subtracts.
-    expect(await meter.teamCap(team, false, "v1")).toMatchObject({ cap_usd: 35, included_usd: 20, overage_usd: 15 })
-    // Overage off: the cap is the pool.
-    expect((await op({ overage_usd: null })).ok).toBe(true)
-    expect(await meter.teamCap(team, false, "v1")).toMatchObject({ cap_usd: 20, included_usd: 20, overage_usd: null })
-    // The model router stops at the pool too.
-    await meter.record(team, [modelFact(19.5)])
-    expect(await meter.reserveUser(team, "user_a", "over-1", 1 * M, 500 * M, undefined, "per_team", false, "v1")).toMatchObject({ ok: false, team_cap: true, cap_usd: 20 })
-    // v2's raise lock holds an overage cap like any other: 4 pools = 80.
-    expect((await op({ overage_usd: 1_000 })).ok).toBe(true)
-    expect(await meter.teamCap(team, false, "v2")).toMatchObject({ cap_usd: 80, raise_locked: true, overage_usd: 1_000 })
-    // Both keys, or neither: refused, the state kept.
-    expect((await op({ cap_usd: 50, overage_usd: 5 })).ok).toBe(false)
-    expect((await op({})).ok).toBe(false)
-    expect(await meter.teamCap(team, false, "v1")).toMatchObject({ cap_usd: 1_020, overage_usd: 1_000 })
-    // A total cap clears overage mode.
-    await setCap(t, 50)
-    const total = await meter.teamCap(team, false, "v1")
-    expect(total).toMatchObject({ cap_usd: 50, included_usd: 20 })
-    expect(total.overage_usd).toBeUndefined()
-  })
-
   it("the lock's size is env config: an integer of 2 to 1000 pools, else 4", () => {
     expect(teamCapUnpaidMaxPools(undefined)).toBe(4)
     expect(teamCapUnpaidMaxPools("10")).toBe(10)
@@ -225,7 +186,7 @@ describe("the team spending cap (UsageMeterDO.teamCap)", () => {
     await setCap(t, 20)
     // 19.5 at cost is under the cap (and the test ceiling, 25); billed with a 10 USD pool it is 10 + 9.5 x 1.1 = 20.45.
     await stub(team).record(team, [modelFact(19.5)])
-    const periodEnd = await markBillable(team, "per_seat", 1, 10)
+    await markBillable(team, "per_seat", 1, 10)
     expect(teamCapApplies("v2")).toBe(true)
     // Without the cap (v1: route.ts passes no set) the call is reserved as today; the hard cap (A18) still allows it.
     expect((await stub(team).check(team)).allowed).toBe(true)
@@ -233,7 +194,7 @@ describe("the team spending cap (UsageMeterDO.teamCap)", () => {
     await stub(team).settleCall(team, "cap-v1", null)
     // Under v2: refused in the reservation's transaction, with the period's billed spend and end.
     const refused = await stub(team).reserveUser(team, "user_b", "cap-v2", 1_000, 200 * M, undefined, "per_team", true, "v2")
-    expect(refused).toMatchObject({ ok: false, team_cap: true, cap_usd: 20, period_end: periodEnd })
+    expect(refused).toMatchObject({ ok: false, team_cap: true, cap_usd: 20, period_end: (nowS() + 30 * 86_400) * 1000 })
     expect(refused.spent_usd).toBeCloseTo(20.45, 6)
   })
 

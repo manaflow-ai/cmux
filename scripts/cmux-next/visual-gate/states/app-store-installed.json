@@ -2,8 +2,7 @@
   "title": "Installed after confirming Standup and Quick Links (Quick Links section in the sidebar)",
   "settings": {
     "labs": {
-      "previewFeatures": true,
-      "appStore": true
+      "previewFeatures": true
     }
   },
   "launch_args": [],

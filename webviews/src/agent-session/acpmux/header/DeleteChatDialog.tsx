@@ -1,11 +1,11 @@
-import { memo, useRef } from "react";
+import { useRef } from "react";
 import { Dialog } from "../../../ui/Dialog";
 import { DialogButton } from "../../../ui/DialogButton";
 
 /// The title menu's Delete confirmation, on the sheet role's glass (ui/popupSurface.css) with the
 /// shared buttons (ui/controls.css): Close subtle, Delete the one solid danger button. It opens on its Delete button, so Return deletes as the
 /// button's key hint says; Escape, an outside click and Close dismiss it (`onDismiss`).
-function DeleteChatDialogView({
+export function DeleteChatDialog({
   open,
   onOpenChange,
   onDismiss,
@@ -63,7 +63,3 @@ function DeleteChatDialogView({
     </Dialog>
   );
 }
-
-/// Drawn again only when its props change: the pane renders on every streamed token and hands it
-/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
-export const DeleteChatDialog = memo(DeleteChatDialogView);

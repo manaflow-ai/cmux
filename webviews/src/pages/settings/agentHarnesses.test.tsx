@@ -2,29 +2,13 @@
 // stuff, via UI, cli, mcp, cmd shift p"): Settings > Agents lists every harness, adds one from the
 // ACP Registry or a custom command, checks it (the doctor's steps inline) and removes it with Undo.
 // Every gesture is one `cmux.settings.agents.run`; an older acpmux shows the CLI instead.
-import { act, type ReactNode } from "react";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import { installDom } from "./testDom";
-import { userMessage } from "../shared/userMessage";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, settle, changeValue, ops } = await import("./testing");
-const { useStore } = await import("./context");
-const { AgentHarnesses } = await import("./components/AgentHarnesses");
-
-function WithQuery({ children }: { children: ReactNode }) {
-  const store = useStore();
-  return <QueryClientProvider client={store.queryClient}>{children}</QueryClientProvider>;
-}
-
-const renderAgentHarnesses = (focus: string | null) =>
-  renderCard(
-    <WithQuery>
-      <AgentHarnesses focus={focus} />
-    </WithQuery>,
-  );
+const { renderPage, settle, changeValue, ops } = await import("./testing");
 
 const harness = (container: ParentNode, id: string) =>
   container.querySelector<HTMLElement>(`[data-agent-harness="${id}"]`);
@@ -33,7 +17,7 @@ const button = (scope: ParentNode, label: string) =>
   [...scope.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent === label)!;
 
 test("Your Agents shows the profiles you added, beside the full Harnesses list, and refreshes on open", async () => {
-  const page = await renderAgentHarnesses(null);
+  const page = await renderPage({ path: "/settings/agents" });
   // Built-in and registry harnesses are the Harnesses card's (cx-mg91); this card has yours.
   expect(harness(page.container, "claude")).toBeNull();
   expect(harness(page.container, "gemini")).toBeNull();
@@ -44,7 +28,7 @@ test("Your Agents shows the profiles you added, beside the full Harnesses list, 
 });
 
 test("an ACP Registry agent is added with one click and the list follows", async () => {
-  const page = await renderAgentHarnesses("agents.registry");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.registry" });
   const row = () => page.container.querySelector<HTMLElement>('[data-registry-agent="goose"]')!;
   expect(row().textContent).toContain("Installed");
   await act(async () => row().querySelector<HTMLButtonElement>("button")!.click());
@@ -58,7 +42,7 @@ test("an ACP Registry agent is added with one click and the list follows", async
 });
 
 test("Add ACP Agent… opens the custom form; it sends the command, args and secret key names", async () => {
-  const page = await renderAgentHarnesses("agents.add");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.add" });
   const form = page.container.querySelector<HTMLFormElement>("[data-agents-custom]")!;
   await changeValue(form.querySelector<HTMLInputElement>('[aria-label="Command"]')!, "/opt/acme/bin/acme");
   await changeValue(form.querySelector<HTMLInputElement>('[aria-label="Arguments"]')!, 'acp --mode "fast lane"');
@@ -78,20 +62,18 @@ test("Add ACP Agent… opens the custom form; it sends the command, args and sec
 });
 
 test("a daemon refusal shows its reason and keeps the form open", async () => {
-  const page = await renderAgentHarnesses("agents.add");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.add" });
   const form = () => page.container.querySelector<HTMLFormElement>("[data-agents-custom]")!;
   await changeValue(form().querySelector<HTMLInputElement>('[aria-label="Command"]')!, "claude");
   await act(async () => button(form(), "Add").click());
   await settle();
-  expect(page.container.querySelector('[role="alert"]')?.textContent).toContain(
-    userMessage({ code: "cmux.agents.exists" }),
-  );
+  expect(page.container.querySelector('[role="alert"]')?.textContent).toContain("claude already has a profile");
   expect(form()).not.toBeNull();
   page.unmount();
 });
 
 test("Check runs the doctor and shows each step with its fix", async () => {
-  const page = await renderAgentHarnesses(null);
+  const page = await renderPage({ path: "/settings/agents" });
   await act(async () => button(harness(page.container, "acme-agent")!, "Check").click());
   await settle();
   expect(ops(page.provider, "cmux.settings.agents.run")).toContainEqual({ action: "doctor", id: "acme-agent" });
@@ -103,7 +85,7 @@ test("Check runs the doctor and shows each step with its fix", async () => {
 });
 
 test("Remove moves a user profile aside and Undo restores it", async () => {
-  const page = await renderAgentHarnesses(null);
+  const page = await renderPage({ path: "/settings/agents" });
   await act(async () => button(harness(page.container, "acme-agent")!, "Remove").click());
   await settle();
   expect(harness(page.container, "acme-agent")).toBeNull();
@@ -119,7 +101,7 @@ test("Remove moves a user profile aside and Undo restores it", async () => {
 });
 
 test("an acpmux without the operations shows the CLI and no Add, Check or Remove", async () => {
-  const page = await renderAgentHarnesses(null);
+  const page = await renderPage({ path: "/settings/agents" });
   page.provider.agents.state = { ...page.provider.agents.state, manages: false };
   await act(async () => button(card(page.container), "Refresh").click());
   await settle();
@@ -132,7 +114,7 @@ test("an acpmux without the operations shows the CLI and no Add, Check or Remove
 // User 12922: a custom harness's icon is set from Settings (one emoji, an SF Symbol name, an agent,
 // or a PNG/SVG) and Automatic gives it back to acpmux; the row draws the icon acpmux resolved.
 test("a profile's icon is set from its row and the row draws it", async () => {
-  const page = await renderAgentHarnesses(null);
+  const page = await renderPage({ path: "/settings/agents" });
   const row = () => harness(page.container, "acme-agent")!;
   // Unset: the monogram acpmux picked, never an empty box.
   expect(row().querySelector(".agent-mark-monogram")?.textContent).toBe("AA");
@@ -184,7 +166,7 @@ const endpointInput = (container: ParentNode, name: string) =>
   container.querySelector<HTMLInputElement>(`[data-endpoint-field="${name}"] input`);
 
 test("Endpoint: a model server on this Mac needs no key; Fetch Models fills the list; Check and Add saves after the check", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   expect(endpointInput(form(), "baseUrl")!.value).toBe("http://127.0.0.1:11434/v1");
   expect(endpointInput(form(), "apiKey")).toBeNull();
@@ -219,7 +201,7 @@ test("Endpoint: a model server on this Mac needs no key; Fetch Models fills the 
 });
 
 test("Endpoint: a gateway's key goes only in the add call, and a failed check shows the step and keeps the form", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   page.provider.agents.endpoint.doctor = {
     ok: false,
     steps: [
@@ -268,7 +250,7 @@ test("Endpoint: a gateway's key goes only in the add call, and a failed check sh
 });
 
 test("Endpoint: a second endpoint gets its own id, even from a name with no ASCII letters, and never overwrites the first", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   const add = async () => {
     await act(async () => form().querySelector<HTMLButtonElement>("[data-endpoint-add]")!.click());
@@ -305,7 +287,7 @@ test("Endpoint: a second endpoint gets its own id, even from a name with no ASCI
 });
 
 test("Endpoint: a name that is another harness's id is refused before its key is stored", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   // acme-agent is a profile acpmux has (not an endpoint the backend list shows).
   await changeValue(form().querySelector<HTMLInputElement>('[aria-label="Name"]')!, "Acme Agent");
@@ -314,7 +296,7 @@ test("Endpoint: a name that is another harness's id is refused before its key is
   await settle();
   const failed = form().querySelector('[data-endpoint-status="failed"]')!;
   expect(failed.textContent).toContain("add failed");
-  expect(failed.textContent).toContain(userMessage({ code: "cmux.agents.exists" }));
+  expect(failed.textContent).toContain("acme-agent already has a profile");
   expect(page.provider.agents.keys.has("acme-agent")).toBe(false);
   expect(ops(page.provider, "cmux.chief.backend.doctor")).toEqual([]);
   // The refusal was over another harness: the form never owns it, so Cancel removes nothing.
@@ -325,7 +307,7 @@ test("Endpoint: a name that is another harness's id is refused before its key is
 });
 
 test("Endpoint: closing the form after Fetch Models without a passing check removes what the fetch added", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   await act(async () => form().querySelector<HTMLButtonElement>('[data-endpoint-field="models"] button')!.click());
   await settle();
@@ -339,7 +321,7 @@ test("Endpoint: closing the form after Fetch Models without a passing check remo
 });
 
 test("Endpoint: Cancel while the check is held removes the endpoint the add just wrote", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   let release = () => {};
   page.provider.agents.endpoint.holdDoctor = new Promise<void>((resolve) => (release = resolve));
@@ -362,7 +344,7 @@ test("Endpoint: Cancel while the check is held removes the endpoint the add just
 });
 
 test("Endpoint: an add that answers after the form closed is removed when it answers", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   let release = () => {};
   page.provider.agents.endpoint.holdAdd = new Promise<void>((resolve) => (release = resolve));
@@ -382,7 +364,7 @@ test("Endpoint: an add that answers after the form closed is removed when it ans
 });
 
 test("Endpoint: another preset or URL after Fetch Models starts over: the fetched endpoint goes, the new one asks for its key", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   const fetchButton = () => form().querySelector<HTMLButtonElement>('[data-endpoint-field="models"] button')!;
   await act(async () => fetchButton().click());
@@ -408,7 +390,7 @@ test("Endpoint: another preset or URL after Fetch Models starts over: the fetche
 });
 
 test("Endpoint: a key typed for one URL is dropped when the URL changes, so it never goes to another", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   await changeValue(form().querySelector("select")!, "hosted");
   await settle();
@@ -429,7 +411,7 @@ test("Endpoint: a key typed for one URL is dropped when the URL changes, so it n
 });
 
 test("Endpoint: a URL change after a failed check removes that add before the next one", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   page.provider.agents.endpoint.doctor = { ok: false, steps: [{ name: "prompt", ok: false, detail: "no" }] };
   await changeValue(endpointInput(form(), "models")!, "m");
@@ -444,7 +426,7 @@ test("Endpoint: a URL change after a failed check removes that add before the ne
 });
 
 test("Endpoint: after a start-over the next add takes a new id at once, so it never races the held remove", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   await act(async () => form().querySelector<HTMLButtonElement>('[data-endpoint-field="models"] button')!.click());
   await settle();
@@ -468,7 +450,7 @@ test("Endpoint: after a start-over the next add takes a new id at once, so it ne
 });
 
 test("Endpoint: Add sends the add with no harness list read between the click and the add", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   await changeValue(endpointInput(form(), "models")!, "m");
   await settle();
@@ -483,7 +465,7 @@ test("Endpoint: Add sends the add with no harness list read between the click an
 });
 
 test("Endpoint: a timed-out add that wrote is never taken over: Cancel removes nothing, the next add is a new id", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   page.provider.agents.endpoint.addThenFail = "cmux.agents.timeout";
   await changeValue(endpointInput(form(), "models")!, "m");
@@ -511,7 +493,7 @@ test("Endpoint: a timed-out add that wrote is never taken over: Cancel removes n
 });
 
 test("Endpoint: a failed add of an id another endpoint took meanwhile never removes or replaces it", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   await changeValue(endpointInput(form(), "models")!, "m");
   await settle();
@@ -547,7 +529,7 @@ test("Endpoint: a failed add of an id another endpoint took meanwhile never remo
 });
 
 test("Endpoint: a Fetch Models whose list read fails after the add still owns the add", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   await settle();
   const refused = Promise.reject(new Error("list failed"));
@@ -574,7 +556,7 @@ test("Endpoint: a Fetch Models whose list read fails after the add still owns th
 });
 
 test("Endpoint: a new id goes past terminal harness ids too (any source, any kind)", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   // A terminal harness has the id the hosted preset would take; the preset change reads the ids again.
   page.provider.agents.endpoint.terminals = ["hosted-models"];
@@ -591,7 +573,7 @@ test("Endpoint: a new id goes past terminal harness ids too (any source, any kin
 });
 
 test("Endpoint: until the ids are read, Add and Fetch Models wait; a failed read says why", async () => {
-  const page = await renderAgentHarnesses("agents.endpoint");
+  const page = await renderPage({ path: "/settings/agents?focus=agents.endpoint" });
   const form = () => endpointForm(page.container);
   await changeValue(endpointInput(form(), "models")!, "m");
   let release = () => {};
@@ -616,6 +598,6 @@ test("Endpoint: until the ids are read, Add and Fetch Models wait; a failed read
   await changeValue(endpointInput(form(), "baseUrl")!, "http://127.0.0.1:8081/v1");
   await settle();
   expect(add().disabled).toBe(true);
-  expect(form().querySelector("[data-endpoint-ids-failed]")?.textContent).toContain(userMessage(undefined));
+  expect(form().querySelector("[data-endpoint-ids-failed]")?.textContent).toContain("could not be read");
   page.unmount();
 });

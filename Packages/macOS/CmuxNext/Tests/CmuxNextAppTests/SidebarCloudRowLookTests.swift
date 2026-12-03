@@ -9,8 +9,8 @@ import Testing
 /// second line: "when the fuck did i say i wanted a second fucking line and a green dot and a fuckign ICON ON THE
 /// LEFT!??!!?!?!? JUST DEPICT IT SIMILARLY TO EVERYTHING ELSE". A Cloud section's header is a name, a chevron and a +;
 /// its rows are one line, their title; an idle shell at the machine's home reads "Terminal". The machine mark stays as
-/// base draws it, in the trailing status column (#29833, Leo 2026-11-01: "I HATE THAT THEY'RE ON THE LEFT"). An SSH
-/// computer's rows are as they were; an idle shell at this Mac's home reads "Terminal" too (first-run findings row 19).
+/// base draws it, in the trailing status column (#29833, Leo 2026-11-01: "I HATE THAT THEY'RE ON THE LEFT"). This
+/// Mac's and an SSH computer's rows are as they were.
 @MainActor struct SidebarCloudRowLookTests {
     private let mac = SidebarMachine(id: .local, name: "This Mac", kind: .local)
     private let cloud = SidebarMachine(id: MachineID("vm-1"), name: "build-vm", kind: .cloud)
@@ -34,16 +34,17 @@ import Testing
         let rows = rows([mac, cloud])
         let vm = try #require(rows[WorkspaceID("build-vm-ws")]), local = try #require(rows[WorkspaceID("This Mac-ws")])
         let content = try #require(vm.content)
-        // Never the machine's name, and no cloud (cmux#55668: only a Cloud chat's tab wears it).
-        #expect(content.machine == nil)
+        // The machine mark is base's trailing one (#29833), not a leading icon.
+        #expect(content.machine?.name == "build-vm")
         #expect(content.icon == nil, "no icon before the title")
         #expect(content.detail == nil, "no second line")
         #expect(vm.height == local.height, "as tall as this Mac's one-line row")
-        #expect(content.machineLabel == nil)
+        // VoiceOver still says the computer.
+        #expect(content.machineLabel == "build-vm")
     }
 
-    /// In Pinned or a custom section too, the row names no machine and says no Cloud (cmux#55668).
-    @Test func aPinnedCloudRowHasNoCloudMarkEither() throws {
+    /// Outside its machine's header (Pinned, a custom section) the mark still names the machine, and VoiceOver says it.
+    @Test func aPinnedCloudRowKeepsItsMark() throws {
         let pinned = SidebarRowSection(kind: .custom(SidebarCustomSection(id: "pinned", title: "Pinned", showsTitle: true)),
                                        nodes: [.workspace(SidebarWorkspace(id: WorkspaceID("pinned-vm-ws"), machineID: cloud.id,
                                                                            title: "deploy", directory: "~"))])
@@ -51,10 +52,10 @@ import Testing
         let layout = SidebarLayout.make(sections: model.sections, metrics: .standard, options: model.listOptions())
         let row = try #require(layout.rows.first { $0.key == .workspace(WorkspaceID("pinned-vm-ws")) })
         let content = try #require(row.content)
-        #expect(content.machine == nil)
+        #expect(content.machine?.name == "build-vm")
         let label = WorkspaceRowView.accessibilityText(SidebarWorkspace(id: WorkspaceID("pinned-vm-ws"), machineID: cloud.id, title: "deploy"),
                                                        content: content, tabCount: nil, presence: [])
-        #expect(!label.contains(Strings.hoverCloud) && !label.contains("build-vm"))
+        #expect(label.contains("build-vm"))
     }
 
     @Test func anSSHRowKeepsItsMark() throws {
@@ -134,14 +135,8 @@ import Testing
         }
     }
 
-    @Test func anSSHShellAtHomeIsUnchanged() throws {
+    @Test func anSSHOrLocalShellAtHomeIsUnchanged() throws {
         #expect(try Self.title(cwd: "/home/dev", machine: ssh) == "dev")
-    }
-
-    /// First-run findings row 19: a new Mac's first terminal read "admin", the login name (`HomeShellLoginNameTests`).
-    @Test func aShellAtThisMacsHomeReadsTerminal() throws {
-        #expect(try Self.title(cwd: NSHomeDirectory(), machine: mac) == "Terminal", "never the login name")
-        #expect(try Self.title(cwd: NSHomeDirectory() + "/site", machine: mac) == "site")
-        #expect(try Self.title(cwd: "/Users/cmux-someone-else", machine: mac) == "cmux-someone-else", "another account's home")
+        #expect(try Self.title(cwd: "/Users/leo", machine: mac) == "leo")
     }
 }

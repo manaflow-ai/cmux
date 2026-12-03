@@ -37,12 +37,6 @@ export type CmuxLinkInfo = {
   workspace?: string;
   /// The chat it opens: a chat link the list has, or one acpmux resolved.
   sessionId?: string;
-  /// A built-in tool's badge in the draft (`@computer-use`, toolMentions.ts): its icon's name.
-  tool?: string;
-  /// A chat's harness (the link's `harness=`, else the listed chat's or acpmux's answer): its chip
-  /// draws that agent's mark (Claude, ChatGPT), not the generic chat glyph. Leo, 2026-11-29: "i
-  /// wonder why these dont simply have the claude icon".
-  harness?: string;
 };
 
 /// The chat a chat link names in `store`, without asking anyone.
@@ -67,8 +61,6 @@ export type CmuxLinkReads = {
   listed?: string;
   card?: SessionHoverInfo;
   host?: string;
-  /// The listed chat's harness.
-  harness?: string;
 };
 
 /// The listed chat `target` names in `store`: its own, else the one acpmux resolved it to.
@@ -86,7 +78,7 @@ function shownChat(
 export function cmuxLinkInfoFrom(
   target: CmuxLinkTarget,
   reads: CmuxLinkReads,
-  resolved?: { sessionId: string; name?: string; host?: string; harness?: string } | null,
+  resolved?: { sessionId: string; name?: string; host?: string } | null,
 ): CmuxLinkInfo | undefined {
   if (target.kind === "workspace" || target.kind === "pane" || target.kind === "tab") {
     const place = reads.place;
@@ -99,15 +91,8 @@ export function cmuxLinkInfoFrom(
     };
   }
   if (!namesChat(target)) return undefined;
-  const harness = (target.kind === "agent" ? target.harness : undefined) ?? reads.harness ?? resolved?.harness;
   if (reads.listed && reads.card)
-    return {
-      kind: "chat",
-      title: reads.card.title,
-      sessionId: reads.listed,
-      ...(reads.host && { host: reads.host }),
-      ...(harness && { harness }),
-    };
+    return { kind: "chat", title: reads.card.title, sessionId: reads.listed, ...(reads.host && { host: reads.host }) };
   // A chat acpmux found but this page does not list (a peer's): its name for the title, never its
   // id; the id is kept for the click, which opens it as the agent link did (CmuxLinkChip.tsx).
   if (resolved?.name)
@@ -116,7 +101,6 @@ export function cmuxLinkInfoFrom(
       title: resolved.name,
       sessionId: resolved.sessionId,
       ...(resolved.host && { host: resolved.host }),
-      ...(harness && { harness }),
     };
   return undefined;
 }
@@ -126,7 +110,7 @@ export function cmuxLinkInfoFrom(
 export function cmuxLinkInfo(
   target: CmuxLinkTarget,
   store: SessionHoverStore | undefined,
-  resolved?: { sessionId: string; name?: string; host?: string; harness?: string } | null,
+  resolved?: { sessionId: string; name?: string; host?: string } | null,
 ): CmuxLinkInfo | undefined {
   if (target.kind === "workspace" || target.kind === "pane" || target.kind === "tab")
     return cmuxLinkInfoFrom(target, { place: linkPlace(target.id) }, resolved);
@@ -134,10 +118,9 @@ export function cmuxLinkInfo(
   const listed = shownChat(target, store, resolved);
   const card = listed ? store?.get(listed) : undefined;
   const host = listed ? store?.host(listed) : undefined;
-  const harness = listed ? store?.harness(listed) : undefined;
   return cmuxLinkInfoFrom(
     target,
-    { ...(listed && { listed }), ...(card && { card }), ...(host && { host }), ...(harness && { harness }) },
+    { ...(listed && { listed }), ...(card && { card }), ...(host && { host }) },
     resolved,
   );
 }
@@ -201,11 +184,6 @@ export function useCmuxLink(href: string): { target?: CmuxLinkTarget; info?: Cmu
     () => (shown && store ? store.host(shown) : undefined),
     () => (shown && store ? store.host(shown) : undefined),
   );
-  const harness = useSyncExternalStore(
-    shown && store ? store.subscribe : noStore,
-    () => (shown && store ? store.harness(shown) : undefined),
-    () => (shown && store ? store.harness(shown) : undefined),
-  );
   const info = target
     ? cmuxLinkInfoFrom(
         target,
@@ -214,7 +192,6 @@ export function useCmuxLink(href: string): { target?: CmuxLinkTarget; info?: Cmu
           ...(shown && { listed: shown }),
           ...(card && { card }),
           ...(machine && { host: machine }),
-          ...(harness && { harness }),
         },
         resolved,
       )

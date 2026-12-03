@@ -121,8 +121,7 @@ public nonisolated struct AcpmuxChiefHandoff: Sendable {
         }
         Self.logger.info("Chief acpmux \(pid) runs from a replaced bundle; handing it off now")
         do {
-            try await AcpmuxStatusClient.shutdown(socketPath: environment.socketPath, home: environment.home,
-                                                  reason: "chief handoff: replaced bundle (build \(status.build ?? "?"))")
+            try await AcpmuxStatusClient.shutdown(socketPath: environment.socketPath, home: environment.home)
         } catch {
             Self.logger.error("Chief acpmux handoff request failed: \(String(describing: error), privacy: .public)")
             return .keep
@@ -158,9 +157,7 @@ public nonisolated struct AcpmuxChiefHandoff: Sendable {
         }
         Self.logger.info("Chief acpmux \(pid) \(reason == .replacedBundle ? "runs from a replaced bundle" : "lacks the Chief home", privacy: .public); handing it off")
         do {
-            let why = reason == .replacedBundle ? "replaced bundle" : "lacks the Chief home"
-            try await AcpmuxStatusClient.shutdown(socketPath: environment.socketPath, home: environment.home,
-                                                  reason: "chief handoff: \(why) (build \(status.build ?? "?") -> \(bundled ?? "?"))")
+            try await AcpmuxStatusClient.shutdown(socketPath: environment.socketPath, home: environment.home)
         } catch {
             Self.logger.error("Chief acpmux handoff request failed: \(String(describing: error), privacy: .public)")
             return false

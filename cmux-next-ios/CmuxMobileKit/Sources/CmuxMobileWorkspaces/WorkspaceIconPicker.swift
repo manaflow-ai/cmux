@@ -106,7 +106,7 @@ struct WorkspaceIconPicker: View {
                     }
                 }
         }
-        .buttonStyle(.cmuxPressFill)
+        .buttonStyle(.plain)
         .accessibilityLabel(name)
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityIdentifier("iconPicker.symbol.\(name)")

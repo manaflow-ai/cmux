@@ -35,7 +35,7 @@ function acct(now: number, provider: string, n: number, label: string, state: st
     weekly_left_pct: weekly ? weekly[0] : null,
     weekly_reset_at: weekly ? iso(now + weekly[1]) : null,
     extra_usage_usd: extra,
-    source: "gateway"
+    source: "subrouter"
   }
 }
 
@@ -87,7 +87,7 @@ export function usageValue(now: number, options: UsageOptions = {}) {
     stale: options.stale ?? false,
     error: options.error ?? null,
     sources: options.sources ?? [
-      { id: "gateway", ok: true, error: null },
+      { id: "subrouter", ok: true, error: null },
       { id: "coderouter", ok: true, error: null }
     ],
     providers

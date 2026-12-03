@@ -98,9 +98,9 @@ struct Stream {
 /// `asks`: the connection sends `session-live-cursor-v1` first.
 fn open(mux: &Arc<Mux>, asks: bool, number: u64, cursor: Option<&Value>) -> Stream {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     if asks {
-        mux.control_clients()
+        mux.control_clients
             .set_info(client, None, None, Some(vec![LIVE_CURSOR.to_owned()]))
             .unwrap();
     }
@@ -386,7 +386,7 @@ fn a_connection_that_does_not_ask_keeps_the_two_field_cursor_and_gets_every_live
 }
 
 /// Measurement: ONE resume at rest on a session of 826 workspaces
-/// (a large session) where 798 terminals have a live fact, for a connection
+/// (Lawrence's size) where 798 terminals have a live fact, for a connection
 /// that does not ask (`plain`) and one that does (`live_cursor`).
 ///
 /// Run it by name:

@@ -1,7 +1,5 @@
 public import CmuxNextCloud
-import CmuxNextCompat
 public import Foundation
-import os
 
 // The Cloud side of a start the App runs (CloudStartChat): what it may copy, and the steps and
 // size its card shows. Pure values; the App keeps the machine, the copy and the chat.
@@ -25,17 +23,14 @@ extension AgentPaneCloudStart {
         public var setupHasScript: Bool?
         /// The seed's or copy's live progress (`cmux link seed push`'s stderr lines, ``SeedProgress``).
         public var cloneProgress: SeedProgress?
-        /// A copy past the copy's limits sent a first pass: the files it left on this Mac (the chat asks for them). The
-        /// card says the folder is partial, never complete. Nil for a copy sent whole.
-        public var leftOnMac: Int64?
 
         public init(name: String, folder: String? = nil, machine: String? = nil, size: String? = nil,
                     cloneState: String? = nil, clonePhase: String? = nil,
                     cloneStartedAt: Double? = nil, cloneFinishedAt: Double? = nil,
                     environmentId: String? = nil, setupState: String? = nil, setupStatus: String? = nil,
                     setupStartedAt: Double? = nil, setupFinishedAt: Double? = nil,
-                    setupError: String? = nil, setupHasScript: Bool? = nil, start: CloudStartInfo? = nil, leftOnMac: Int64? = nil) {
-            (self.name, self.folder, self.machine, self.size, self.leftOnMac) = (name, folder, machine, size, leftOnMac)
+                    setupError: String? = nil, setupHasScript: Bool? = nil, start: CloudStartInfo? = nil) {
+            (self.name, self.folder, self.machine, self.size) = (name, folder, machine, size)
             (self.cloneStartedAt, self.cloneFinishedAt) = (cloneStartedAt, cloneFinishedAt)
             (self.cloneState, self.clonePhase) = (cloneState, clonePhase)
             let setup = start?.setup
@@ -60,7 +55,7 @@ extension AgentPaneCloudStart {
                  environmentId: step.environmentId, setupState: step.setupState, setupStatus: step.setupStatus,
                  setupStartedAt: step.setupStartedAt, setupFinishedAt: step.setupFinishedAt,
                  setupError: step.setupError, setupHasScript: step.setupHasScript,
-                 cloneProgress: step.cloneProgress, leftOnMac: step.leftOnMac, to: view)
+                 cloneProgress: step.cloneProgress, to: view)
     }
 
     /// A machine's size in the card's words: "4 CPU · 16 GB".
@@ -93,112 +88,5 @@ extension AgentPaneCloudStart {
         case .no: return false
         case .ifGitFoldersInside: return Self.gitFoldersAreInside(folder.root) // its git folders are copied too
         }
-    }
-}
-
-extension AgentPaneCloudStart {
-    package static var localOnlyMessage: String {
-        String(localized: "cloud.start.localOnlyModel", defaultValue: "This model runs locally. Choose a Cloud model or run the chat on this computer.", bundle: .module.inAppLanguage)
-    }
-
-    /// Refuse local-only profiles or offer setup for a Cloud connection that can be added.
-    @MainActor public func connectionRefusalReply(for choice: CloudSetup.Choice) -> [String: Any]? {
-        if choice == .localOnly {
-            return AgentPaneReply.failure(code: "cloud_model_local_only", message: Self.localOnlyMessage,
-                                          details: nil, retryable: false, origin: "native")
-        }
-        guard case .setup(let family, let model) = choice else { return nil }
-        // A project needs the planner's sized destination before Settings can sign in on it.
-        if family == "claude", !home { return nil }
-        return Self.cloudSetupReply(family: family, model: model)
-    }
-
-    private static func cloudSetupReply(family: String, model: String?, machine: String? = nil) -> [String: Any] {
-        var details = ["family": family, "model": model ?? ""]
-        details["machine"] = machine
-        return AgentPaneReply.failure(code: "cloud_setup_required", message: "cloud_setup_required",
-                                     details: details, retryable: false, origin: "native")
-    }
-
-    /// Whether one of this Mac's connections serves this start's agent now (``CloudSetup/Choice/connection(id:family:credentialInstance:)``):
-    /// a start that reached a machine with no model route carrying no connection then ran on a read of this Mac's
-    /// connections that came back unread (``CloudSetup/Choice/fallback``), and runs again on that connection instead
-    /// of ending with "aren't routed through the Cloud service" (cmux#66059). Never for a start held on a machine's own login.
-    @MainActor public func servedNow(setup: CloudSetup) async -> Bool {
-        guard !usesMachineLogin else { return false }
-        return await setup.choose(harness: harness, model: model, account: account).connectionID != nil
-    }
-
-    /// Whether a start the route check ended because its agent reaches no model on its machine (`refusal`:
-    /// `CloudMachineRoute.NeedsConnection` or `NeedsClaudeLogin`) runs once more, as Retry would: it carried no
-    /// connection while one of this Mac's serves its agent now (``servedNow(setup:)``), and it is not that rerun
-    /// already (`rerun`). The reason is logged either way: the card's "aren't routed through the Cloud service" was
-    /// the start's only trace (cmux#66059).
-    @MainActor public func runsAgainOnConnection(after refusal: any Error, rerun: Bool, setup: CloudSetup) async -> Bool {
-        let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud"), why = String(describing: type(of: refusal))
-        guard !rerun, await servedNow(setup: setup) else {
-            logger.error("cloud start chat: \(why, privacy: .public): its agent reaches no model on its machine and the chat carries no connection")
-            return false
-        }
-        logger.error("cloud start chat: \(why, privacy: .public) on a start that carried no connection while one serves its agent now; running it again on that connection")
-        return true
-    }
-
-    /// Offer setup only after the machine reports no usable sign-in and the local connection
-    /// list confirms an addable connection is missing.
-    @MainActor public func needsConnectionReply(_ message: String, machine: String? = nil, setup: CloudSetup) async -> [String: Any] {
-        if usesMachineLogin {
-            return Self.cloudSetupReply(family: "claude", model: model, machine: self.machine)
-        }
-        let unrouted = await setup.unrouted(harness: harness, model: model, account: account)
-        let choice = if let unrouted {
-            CloudSetup.Choice.setup(family: unrouted.family, model: unrouted.model)
-        } else {
-            await setup.choose(harness: harness, model: model, account: account)
-        }
-        guard case .setup(let family, let model) = choice else {
-            return AgentPaneReply.failure(code: "cloud_start_failed", message: message, details: nil, retryable: true, origin: "native")
-        }
-        if !CloudSetup.setupFamilies.contains(family) {
-            return AgentPaneReply.failure(code: "cloud_start_failed", message: message, details: nil, retryable: true, origin: "native")
-        }
-        return Self.cloudSetupReply(family: family, model: model, machine: machine)
-    }
-}
-
-extension CloudSetup {
-    /// The credential for this send on the resolved machine.
-    public func launchReadiness(for start: AgentPaneCloudStart, checkMachineLogin: Bool = true) async -> (choice: Choice, refusal: Refusal?) {
-        if start.usesMachineLogin {
-            let ready = checkMachineLogin ? await readyClaudeMachines(for: start) : []
-            return (ready.isEmpty ? .setup(family: "claude", model: start.model) : .claudeMachineLogin, nil)
-        }
-        let initial = await launchReadiness(harness: start.harness, model: start.model, account: start.account, readyClaude: false)
-        guard checkMachineLogin, initial.refusal != nil, start.machine != nil else { return initial }
-        let ready = await readyClaudeMachines(for: start)
-        return ready.isEmpty ? initial : (.claudeMachineLogin, nil)
-    }
-
-    public func readyClaudeMachines(for start: AgentPaneCloudStart) async -> [String] {
-        guard Self.family(of: start.harness) == "claude", let machine = start.machine else { return [] }
-        return await readyClaudeMachines(machine: machine, environment: start.environment)
-    }
-
-    /// The readiness choice and candidate machines used by the first-send planner.
-    /// When `start.machine == nil`, a new Cloud chat always creates a fresh VM (cmux#68875),
-    /// so existing running VMs are never probed; when a machine is pinned, it is only probed
-    /// if no personal/organization/gateway route serves the agent (or machine login is explicit).
-    package func plannerReadiness(for start: AgentPaneCloudStart) async -> (choice: Choice, machines: Set<String>) {
-        if start.usesMachineLogin {
-            let ready = await readyClaudeMachines(for: start)
-            return (.claudeMachineLogin, Set(ready))
-        }
-        // The read waits out a loaded Mac's acpmux (`AcpmuxHost.readyCloudCredentialConnections`, cmux#66059).
-        let initial = await launchReadiness(harness: start.harness, model: start.model, account: start.account, readyClaude: false)
-        if initial.refusal != nil, start.machine != nil {
-            let ready = await readyClaudeMachines(for: start)
-            if !ready.isEmpty { return (.claudeMachineLogin, Set(ready)) }
-        }
-        return (initial.choice, [])
     }
 }

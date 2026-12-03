@@ -15,13 +15,10 @@ tab:
 Quits the app through the socket (by PID if it hangs) and stops the tag's daemons at the end.
 """
 import argparse, base64, glob, http.server, json, os, plistlib, shutil, subprocess, sys, tempfile, threading, time
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
 import kit_downloads  # noqa: E402
-from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
-from state_wait import wait_stable  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -134,12 +131,7 @@ def to_workspace():
     """Leaves a top page (Home shows at first launch; a page has no tabs) for a workspace with a pane."""
     rpc("action.run", {"action": "workspace.selectFirst"})
     rpc("action.run", {"action": "newTab", "origin": "script", "focus": True})
-    # The workspace's pane comes up: a focused pane is listed, and the panes stop changing.
-    def panes():
-        return [[(p.get("id"), bool(p.get("focused"))) for p in w.get("panes") or []]
-                for w in rpc("debug.surfaces").get("windows") or []]
-    wait_for(lambda: any(focused for w in panes() for _, focused in w), "the new workspace's focused pane", 20)
-    wait_stable(panes, "the new workspace's panes", timeout=10, interval=0.1, raise_on_timeout=False)
+    time.sleep(1)  # the workspace's pane comes up
 
 
 def tab_title():
@@ -160,7 +152,7 @@ app = subprocess.Popen([BINARY], env={**BASE_ENV, "CMUX_NEXT_SOCKET_MODE": "auto
                                       "CMUX_NEXT_CONFIG_FILE": CONFIG, "CMUX_NEXT_GHOSTTY_CONFIG": EMPTY_GHOSTTY,
                                       "CMUX_NEXT_DOWNLOADS_DIR": DOWNLOADS},
                        stdout=open(os.path.join(opts.out, "app.log"), "w"), stderr=subprocess.STDOUT)
-safe_print(f"app pid {app.pid}, scratch {SCRATCH}, origin {ORIGIN}, out {opts.out}", flush=True)
+print(f"app pid {app.pid}, scratch {SCRATCH}, origin {ORIGIN}, out {opts.out}", flush=True)
 try:
     wait_for(lambda: os.path.exists(SOCKET) and "error" not in rpc("debug.focus"), "app socket", 120)
     # The "not downloaded" checks look only in DOWNLOADS: refuse to run them unless the app saves there.
@@ -185,7 +177,7 @@ try:
             with open(os.path.join(opts.out, f"{engine}-pdf.png"), "wb") as f:
                 f.write(base64.b64decode(shot["png_base64"]))
         else:
-            safe_print(f"note: {engine}: no screenshot ({shot.get('error') if isinstance(shot, dict) else shot})", flush=True)
+            print(f"note: {engine}: no screenshot ({shot.get('error') if isinstance(shot, dict) else shot})", flush=True)
         time.sleep(3)  # a download would have landed by now
         landed = [f for f in os.listdir(DOWNLOADS) if RUN in f]
         check(not landed, f"{engine}: the PDF is not downloaded ({landed})")

@@ -23,7 +23,7 @@ struct Conn {
 fn page_websocket(mux: &Arc<Mux>, page: &str) -> Conn {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients().register(ClientTransport::WebSocket, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::WebSocket, writer.clone());
     set_scoped_page(mux, client, page.to_owned());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));

@@ -1,13 +1,13 @@
+// The New Tab page offers the three create actions (cx-ag5.7, dogfood call K2): New terminal,
+// New browser tab and New chat under the field, each one click. Before, the screen had only the
+// field: a blank terminal or browser tab took a shortcut, and a chat took a prompt.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
+import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -70,30 +70,17 @@ beforeAll(() => {
   host = window.document.getElementById("root")!;
 });
 
-afterAll(async () => {
+afterAll(() => {
   for (const key of added) delete scope[key];
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const noop = () => {};
 
-const createLabel = (kind: string) => (kind === "browser" ? "New browser tab" : `New ${kind}`);
-const choose = (row: HTMLElement) =>
-  act(async () => {
-    row.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-  });
-async function type(text: string) {
-  const field = host.querySelector<MarkdownFieldElement>(".nt-field")!;
-  for (let turn = 0; turn < 200 && !(field.acpmuxMarkdownField && field.querySelector("[contenteditable]")); turn++)
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  await act(async () => {
-    field.acpmuxMarkdownField!.focus();
-    field.acpmuxMarkdownField!.writeText(text, text.length, text.length);
-  });
-  expect(field.acpmuxMarkdownField!.value()).toBe(text);
-}
-
-test("Minimal's searchable create rows open a terminal, a browser tab and a chat", async () => {
+test("New Tab's create actions open a terminal, a browser tab and a chat", async () => {
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
@@ -125,7 +112,7 @@ test("Minimal's searchable create rows open a terminal, a browser tab and a chat
         root.render(
           <QueryClientProvider client={new QueryClient()}>
             <NewTabScreen
-              template="minimal"
+              template="default"
               snapshot={noChat()}
               lastAgent="claude"
               cwd="/Users/you/src/app"
@@ -134,14 +121,10 @@ test("Minimal's searchable create rows open a terminal, a browser tab and a chat
           </QueryClientProvider>,
         ),
       );
-      expect(host.querySelector(".nt-screen[data-minimal]")).not.toBeNull();
-      expect(host.querySelector(".nt-create")).toBeNull();
-      await type("new");
-      const rows = [...window.document.querySelectorAll<HTMLElement>('.nt-row[data-type="create"]')];
-      labels = rows.map((row) => row.querySelector(".nt-row-title")?.textContent?.trim());
-      const row = rows.find((row) => row.querySelector(".nt-row-title")?.textContent === createLabel(kind));
-      expect(row, `no ${kind} create action`).toBeTruthy();
-      await choose(row!);
+      labels = [...host.querySelectorAll(".nt-create [data-create]")].map((button) => button.textContent?.trim());
+      const button = host.querySelector<HTMLButtonElement>(`.nt-create [data-create="${kind}"]`);
+      expect(button, `no ${kind} create action`).toBeTruthy();
+      await act(async () => button!.click());
     } finally {
       act(() => root.unmount());
     }
@@ -153,10 +136,10 @@ test("Minimal's searchable create rows open a terminal, a browser tab and a chat
       // A terminal in the tab's folder, with nothing typed.
       {
         method: "tab.open",
-        params: { kind: "terminal", text: "", run: false, inPlace: true, pick: true, cwd: "/Users/you/src/app" },
+        params: { kind: "terminal", text: "", run: false, inPlace: true, cwd: "/Users/you/src/app" },
       },
       // A browser tab on the new tab page (`browser.newTabPage`), with nothing to load.
-      { method: "tab.open", params: { kind: "browser", text: "", inPlace: true, pick: true } },
+      { method: "tab.open", params: { kind: "browser", text: "", inPlace: true } },
       // The page becomes a chat with the agent Return would ask, sending nothing.
       { method: "chat.new", params: expect.objectContaining({ harness: "claude" }) },
     ]);
@@ -165,7 +148,7 @@ test("Minimal's searchable create rows open a terminal, a browser tab and a chat
   }
 });
 
-test("New chat starts empty, and a second creation opens nothing more", async () => {
+test("New chat sends what the field holds, and a second click opens nothing more", async () => {
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
@@ -188,7 +171,7 @@ test("New chat starts empty, and a second creation opens nothing more", async ()
       root.render(
         <QueryClientProvider client={new QueryClient()}>
           <NewTabScreen
-            template="minimal"
+            template="default"
             snapshot={noChat()}
             lastAgent="claude"
             cwd="/Users/you/src/app"
@@ -197,17 +180,24 @@ test("New chat starts empty, and a second creation opens nothing more", async ()
         </QueryClientProvider>,
       ),
     );
-  const row = (kind: string) =>
-    [...window.document.querySelectorAll<HTMLElement>('.nt-row[data-type="create"]')].find(
-      (row) => row.querySelector(".nt-row-title")?.textContent === createLabel(kind),
-    )!;
+  const button = (kind: string) => host.querySelector<HTMLButtonElement>(`.nt-create [data-create="${kind}"]`)!;
   let root: Root = createRoot(host);
   try {
     await render(root);
-    await type("new chat");
-    await choose(row("chat"));
-    expect(calls.filter((call) => call.method === "chat.new")).toHaveLength(1);
-    expect(calls.filter((call) => call.method === "chat.send")).toEqual([]);
+    // A prompt typed before the click goes with the chat, as Return would send it.
+    const field = host.querySelector<MarkdownFieldElement>(".nt-field")!;
+    for (let turn = 0; turn < 200 && !(field.acpmuxMarkdownField && field.querySelector("[contenteditable]")); turn++)
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    const handle = field.acpmuxMarkdownField!;
+    await act(async () => {
+      handle.focus();
+      handle.type("fix the flaky upload test");
+    });
+    expect(handle.value()).toBe("fix the flaky upload test");
+    await act(async () => button("chat").click());
+    expect(calls.filter((call) => call.method === "chat.send")).toEqual([
+      { method: "chat.send", params: { text: "fix the flaky upload test" } },
+    ]);
   } finally {
     act(() => root.unmount());
   }
@@ -215,11 +205,11 @@ test("New chat starts empty, and a second creation opens nothing more", async ()
   root = createRoot(host);
   try {
     await render(root);
-    await type("new");
     // A double click (or a click during the terminal's spawn) opens one tab.
     await act(async () => {
-      for (const kind of ["terminal", "terminal", "browser"])
-        row(kind).dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      button("terminal").click();
+      button("terminal").click();
+      button("browser").click();
     });
     expect(calls.filter((call) => call.method === "tab.open").length).toBe(1);
   } finally {

@@ -6,12 +6,11 @@
 //! subscribed to that terminal with a `terminal-clipboard-read` event that
 //! carries an unguessable request id, and that connection alone answers it
 //! once with `terminal-clipboard-reply`. Every other case is refused at once:
-//! no subscriber or several, a terminal that already has an open read, or a
-//! surface with no public terminal id. Open reads are at most one per
-//! terminal and subscribers at most one per connection, each one map entry
-//! with no thread, so neither count is capped. Only the frontend user path
-//! (the verified cmux app, client kind `frontend`) may subscribe or reply;
-//! agents, page relays and the socket get `origin.forbidden`. Clipboard text is never logged or
+//! no subscriber or several, a terminal that already has an open read, a
+//! frontend that already holds [`MAX_OPEN_PER_FRONTEND`] reads, or a surface
+//! with no public terminal id. Only the frontend user path (the verified cmux
+//! app, client kind `frontend`) may subscribe or reply; agents, page relays
+//! and the socket get `origin.forbidden`. Clipboard text is never logged or
 //! kept: it goes straight to the host connection.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -22,13 +21,39 @@ use serde_json::{Value, json};
 
 use super::{Command, MessageWriter, Mux};
 use crate::SurfaceId;
-use crate::clipboard_read_signal::{CompleteRead, HostRead, HostSignal};
 use crate::request_origin::{ORIGIN_FORBIDDEN, RequestOrigin};
 use crate::resource::TerminalPublicId;
 
 pub(super) const CAPABILITY: &str = "terminal-clipboard-read-v1";
-/// The longest terminal list one subscribe carries (input validation of one request).
 const MAX_SUBSCRIBED_TERMINALS: usize = 256;
+const MAX_SUBSCRIBERS: usize = 16;
+const MAX_OPEN_PER_FRONTEND: usize = 16;
+
+/// Answers one host read: `Some(text)` grants it, `None` refuses it. True
+/// when the answer reached the host.
+pub(crate) type CompleteRead = Box<dyn FnOnce(Option<Vec<u8>>) -> bool + Send>;
+
+/// One read a host asks about.
+pub(crate) struct HostRead {
+    pub(crate) surface: SurfaceId,
+    /// The terminal's public id; a read without one is refused.
+    pub(crate) terminal: Option<String>,
+    pub(crate) token: u64,
+    pub(crate) location: ClipboardLocation,
+    pub(crate) complete: CompleteRead,
+}
+
+/// What a host connection tells the broker. It runs on that connection's
+/// frame reader thread and never blocks on a frontend.
+pub(crate) enum HostSignal {
+    Request(HostRead),
+    /// The host refused the read itself (timeout, terminal end) or its
+    /// connection ended: withdraw the question, do not answer it.
+    Cancel {
+        surface: SurfaceId,
+        token: u64,
+    },
+}
 
 struct Subscriber {
     terminals: HashSet<String>,
@@ -116,6 +141,10 @@ impl ClipboardReads {
         let Some((client, writer)) = state.single_subscriber(&terminal) else {
             return Some(read);
         };
+        if state.open.values().filter(|open| open.client == client).count() >= MAX_OPEN_PER_FRONTEND
+        {
+            return Some(read);
+        }
         let request_id = crate::workspace_registry::new_uuid_v4();
         let event = json!({
             "event": "terminal-clipboard-read",
@@ -150,6 +179,10 @@ impl ClipboardReads {
             TerminalPublicId::parse(terminal.clone())?;
         }
         let mut state = lock(&self.0);
+        anyhow::ensure!(
+            state.subscribers.len() < MAX_SUBSCRIBERS || state.subscribers.contains_key(&client),
+            "too many clipboard-read frontends"
+        );
         state
             .subscribers
             .insert(client, Subscriber { terminals: terminals.into_iter().collect(), writer });
@@ -222,7 +255,7 @@ pub(super) fn error_code(error: &anyhow::Error) -> Option<String> {
 /// The frontend user path: client kind `frontend` on a connection that
 /// derives origin `user` (the verified cmux app; never a page relay).
 fn require_frontend_user(mux: &Mux, client: u64) -> anyhow::Result<()> {
-    let state = mux.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
+    let state = mux.control_clients.state.lock().unwrap_or_else(PoisonError::into_inner);
     let allowed = state.clients.get(&client).is_some_and(|record| {
         record.kind.as_deref() == Some("frontend") && record.origin.derive() == RequestOrigin::User
     });
@@ -238,7 +271,7 @@ pub(super) fn handle(
     writer: &MessageWriter,
 ) -> anyhow::Result<Value> {
     require_frontend_user(mux, client)?;
-    let reads = &mux.control_clients().clipboard_reads;
+    let reads = &mux.control_clients.clipboard_reads;
     match cmd {
         Command::TerminalClipboardSubscribe { terminal_ids } => {
             reads.subscribe(client, terminal_ids, writer.clone())?;

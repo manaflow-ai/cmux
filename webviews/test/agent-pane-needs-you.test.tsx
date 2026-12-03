@@ -11,33 +11,19 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
+import { translate } from "../src/agent-session/acpmux/i18n";
 import type { AcpmuxPermission, AcpmuxRow } from "../src/agent-session/acpmux/model";
 import type { AgentQuestion } from "../src/agent-session/acpmux/question/model";
 import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
-import type { NeedsYouItem, WatchedAsk } from "../src/agent-session/acpmux/needsYou/model";
-import type { TranscriptNeedsYou } from "../src/agent-session/acpmux/needsYou/JumpPill";
-import type { NeedsYouActions } from "../src/agent-session/acpmux/needsYou/NeedsYou";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
-const { needsYouItems } = await importWithDom(() => import("../src/agent-session/acpmux/needsYou/model"));
-const { needsYouLink, needsYouTarget, onOpenNeedsYou, openNeedsYou } = await importWithDom(
-  () => import("../src/agent-session/acpmux/needsYou/links"),
-);
-const { NeedsYouPill } = await importWithDom(() => import("../src/agent-session/acpmux/needsYou/JumpPill"));
-const { nextAsk, pillAsks } = await importWithDom(() => import("../src/agent-session/acpmux/needsYou/jumpPillModel"));
-const { answerParams, useNeedsYou } = await importWithDom(
-  () => import("../src/agent-session/acpmux/needsYou/useNeedsYou"),
-);
-const { NeedsYouPanel } = await importWithDom(() => import("../src/agent-session/acpmux/needsYou/NeedsYou"));
-const { needsYouMode, sideQuestionPrompt } = await importWithDom(
-  () => import("../src/agent-session/acpmux/needsYou/needsYouModel"),
-);
-const { askContext, CONTEXT_TURNS, turnsBefore } = await importWithDom(
-  () => import("../src/agent-session/acpmux/needsYou/context"),
-);
-const { NativeError } = await importWithDom(() => import("../src/agent-session/acpmux/nativeError"));
+import { needsYouItems, type NeedsYouItem, type WatchedAsk } from "../src/agent-session/acpmux/needsYou/model";
+import { needsYouLink, needsYouTarget, onOpenNeedsYou, openNeedsYou } from "../src/agent-session/acpmux/needsYou/links";
+import { NeedsYouPill, type TranscriptNeedsYou } from "../src/agent-session/acpmux/needsYou/JumpPill";
+import { nextAsk, pillAsks } from "../src/agent-session/acpmux/needsYou/jumpPillModel";
+import { answerParams, useNeedsYou } from "../src/agent-session/acpmux/needsYou/useNeedsYou";
+import { NeedsYouPanel, type NeedsYouActions } from "../src/agent-session/acpmux/needsYou/NeedsYou";
+import { needsYouMode, sideQuestionPrompt } from "../src/agent-session/acpmux/needsYou/needsYouModel";
+import { askContext, CONTEXT_TURNS, turnsBefore } from "../src/agent-session/acpmux/needsYou/context";
+import { NativeError } from "../src/agent-session/acpmux/nativeError";
 
 const options: AcpmuxPermission["options"] = [
   { id: "allow", name: "Allow", kind: "allow_once", allow: true },
@@ -484,8 +470,7 @@ test("the pill's count and its press see only this chat's asks", async () => {
 test("the pill reads Needs your input, and how many when several are open", () => {
   const one = renderToStaticMarkup(<NeedsYouPill count={1} shown lift={0} onJump={() => undefined} />);
   expect(one).toContain(translate("needsYou.pill"));
-  expect(one).toContain("acpmux-needs-you-mark");
-  expect(one).not.toContain("acpmux-needs-you-dot");
+  expect(one).toContain("acpmux-needs-you-dot");
   expect(one).toContain("acpmux-jump-latest");
   const three = renderToStaticMarkup(<NeedsYouPill count={3} shown lift={0} onJump={() => undefined} />);
   expect(three).toContain(translate("needsYou.pillCount", { n: 3 }));
@@ -537,7 +522,6 @@ function installDom(): HTMLElement {
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
-  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -742,58 +726,6 @@ test("another chat's ask opens that chat on the right; the chat on screen is nev
   expect(sourceReveals).toBe(0);
 });
 
-test("another chat's Go to source lands on its asking turn, and Ask about this starts the side chat there", async () => {
-  // Leo 2026-10-20: "being able to link to the actual context potentially of like where the
-  // original ask was would be useful ... or like have an option to maybe even make a side chat to
-  // just ask like, okay, but what is going on here?" The relay scopes `_acpmux/btw` to the chat a
-  // pane shows, so this pane never asks about another chat itself: `chat.asks.open` names the
-  // asking turn and the question, and the pane that shows that chat reveals the turn and asks.
-  const host = installDom();
-  const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
-  let hostAsks = true;
-  const callNative = (async (method: string, params?: Record<string, unknown>) => {
-    calls.push({ method, ...(params ? { params } : {}) });
-    return method === "chat.asks.open" && hostAsks ? { asked: true } : undefined;
-  }) as <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
-  let actions: NeedsYouActions | undefined;
-  let items: NeedsYouItem[] = [];
-  function Probe() {
-    const needsYou = useNeedsYou({
-      snapshot: {
-        sessionId: "here",
-        rows: [],
-        sessions: [session("here"), session("other")],
-        asks: [ask("other", permission({ permissionId: "p-other", turnId: "target-turn" }), 1)],
-      },
-      callNative,
-      sideSession: async () => void calls.push({ method: "btw-here" }),
-    });
-    actions = needsYou.actions;
-    items = needsYou.items;
-    return null;
-  }
-  root = createRoot(host);
-  await act(async () => root!.render(<Probe />));
-  const other = items.find((item) => item.sessionId === "other")!;
-  actions!.goTo(other);
-  await Promise.resolve();
-  expect(calls).toEqual([{ method: "chat.asks.open", params: { sessionId: "other", turnId: "target-turn" } }]);
-  calls.length = 0;
-  // The host handed the question to the pane that shows that chat: the row's ask is done.
-  await actions!.ask(other, "What is going on here?");
-  expect(calls).toEqual([
-    {
-      method: "chat.asks.open",
-      params: { sessionId: "other", turnId: "target-turn", ask: "What is going on here?" },
-    },
-  ]);
-  // An older host opens the chat and asks nothing: the row says so, as before.
-  calls.length = 0;
-  hostAsks = false;
-  await expect(actions!.ask(other, "Why?")).rejects.toThrow();
-  expect(calls.map((call) => call.method)).toEqual(["chat.asks.open"]);
-});
-
 test("the opt-in pill excludes peer and unknown target sessions", async () => {
   const host = installDom();
   let pillCount: number | undefined;
@@ -983,14 +915,11 @@ test("an expanded question shows every option and takes a typed answer, sent in 
   expect(host.querySelectorAll(".acpmux-needs-you-item")).toHaveLength(0);
 });
 
-// Leo, 2026-11-10: "this is unusable to respond to i necessarily have to open... this is bad ui".
-test("an expanded answer for another chat's question goes to the host, else opens that chat; this chat's goes out as its card's", async () => {
+test("an expanded answer for another chat's question opens that chat; this chat's goes out as its card's", async () => {
   const host = installDom();
   const calls: string[] = [];
-  let unsupportedAnswer = false;
   const callNative = (async (method: string, params?: Record<string, unknown>) => {
     calls.push(`${method}:${String(params?.sessionId ?? "")}:${String(params?.where ?? "")}`);
-    if (method === "chat.asks.answer" && unsupportedAnswer) throw new NativeError({ code: "unsupported" });
     return undefined;
   }) as <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
   let actions: NeedsYouActions | undefined;
@@ -1028,14 +957,8 @@ test("an expanded answer for another chat's question goes to the host, else open
   await actions!.reply!(here!, reply);
   expect(calls).toEqual(["chat.permission:here:"]);
   calls.length = 0;
-  // Another chat's on this Mac: the host answers it in place, with the card's reply.
-  await actions!.reply!(other!, { ...reply, session: "other" });
-  expect(calls).toEqual(["chat.asks.answer:other:"]);
-  // A host that can't opens that chat on the right, and the row stays.
-  calls.length = 0;
-  unsupportedAnswer = true;
   await expect(actions!.reply!(other!, { ...reply, session: "other" })).rejects.toThrow();
-  expect(calls).toEqual(["chat.asks.answer:other:", "chat.asks.open:other:"]);
+  expect(calls).toEqual(["chat.asks.open:other:"]);
   // The places: the right is sent with no `where`, so an older host reads it the same.
   calls.length = 0;
   actions!.open!(other!, "right");

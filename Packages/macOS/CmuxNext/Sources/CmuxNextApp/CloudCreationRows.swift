@@ -49,15 +49,15 @@ enum CloudCreationRows {
         var header = SidebarBridge.machine(for: session.daemon, name: session.machine.title, kind: .cloud, live: session.machine.status.isLive,
                              compatibility: compatibility)
         header.cost = cost(session.machine, limits: limits)
-        let input = session.stageInput, stage = input.stage // its inputs read once per header (each pass makes one per machine)
+        let stage = session.stage
         if let changing = changeStatus(stage) {
             // A pause, resume or delete on its way reads as itself, whatever the link says.
             header.status = changing
-        } else if case .paused(let idle) = stage {
-            // Paused never reads failed or connected (a frozen machine's link may still read up, cmux#57136); an attach resumes it.
+        } else if case .paused(let idle) = stage, header.status == .connecting || header.status == .offline {
+            // Paused never reads failed: "Paused (idle)" or "Paused"; an attach resumes it.
             header.status = idle ? .pausedIdle : .paused
         } else if let failure = stage.failure, header.status == .connecting || header.status == .offline {
-            header.status = input.isDisconnect ? .disconnected : .failed
+            header.status = session.stageInput.isDisconnect ? .disconnected : .failed
             header.detail = failure
         }
         // The server answered a pause, resume or resize at once and its provider call failed
@@ -92,7 +92,7 @@ enum CloudCreationRows {
         case .updating, .retrying, .offline, .cannotUpdate: return line
         case .failed where event.build.map { build in DaemonBuildCommit(compatibility?.buildCommit)?.sameCommit(build) == true } == true:
             return detail
-        case .updated, .kept, .failed: return [detail, line].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+        case .updated, .failed: return [detail, line].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         case .cleared: return detail
         }
     }

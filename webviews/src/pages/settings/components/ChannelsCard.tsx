@@ -1,7 +1,7 @@
 // Settings > Updates' Channels card: every release channel's recent builds from the host's
 // `cmux.settings.channels.state` (the feed's notes index, canary verdicts and pulls), read once
 // when the card shows. Following tracks the Channel row above it at once. Each build says how it fared, whether this Mac runs or kept it, and links
-// to its commit, every PR in it (a count that opens the list of #N and title) and the changes since the installed build; every text is the host's.
+// to its commit, its PRs and the changes since the installed build; every text is the host's.
 // Picking a slower channel the running build is not on shows the way back: Go Back restarts
 // once into the build this Mac kept from it (the host's rollback path), or a line says the
 // running build stays until that channel passes it. Every other build (older or newer, kept or
@@ -12,11 +12,9 @@
 // runs under its row, and every other Switch and Go Back waits (Leo 2026-11-11: "reverting the app
 // to previous nightly is really slow/doesn't work very well sometimes?/needs less shitty ui").
 import { Button } from "../../../ui/Button";
-import { memo, useEffect, useRef, useState, type ReactNode, useLayoutEffect } from "react";
-import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
+import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useSettingsSelector, useStore } from "../context";
-import type { SettingsState } from "../store";
+import { useSettingsState, useStore } from "../context";
 import { channelsQuery } from "../sectionQueries";
 import type {
   ChannelBuild,
@@ -28,7 +26,6 @@ import type {
 } from "../ops";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
-import { WithFacts } from "../../../agent-session/acpmux/chips/FactsHoverCard";
 
 /** One of the card's restart controls: a track's Switch or the way back's Go Back. */
 type Target = { kind: "switch" | "go_back"; ring: string; build: string };
@@ -72,32 +69,20 @@ function RunBar({ progress }: { progress: ChannelsProgress | null }) {
   );
 }
 
-/** One build, a memo row: its build (a read that did not change it keeps the object), whether its
- * Switch runs (with the host's stage only then), its refusal and one stable `onStart`, so a stage of
- * a running switch draws that row alone and a new read only the rows it changed. Whether another
- * switch runs is not a prop: its Switch sits in a fieldset Track disables in the DOM, so a switch
- * starting or ending draws no row but the one that runs it. */
-const BuildRow = memo(function BuildRow({
+function BuildRow({
   build,
   ring,
   labels,
-  running,
-  progress,
-  failure,
-  onStart,
+  run,
 }: {
   build: ChannelBuild;
   ring: string;
   labels: ChannelsState["labels"];
-  running: boolean;
-  progress: ChannelsProgress | null;
-  failure: string | null;
-  onStart: (target: Target) => void;
+  run: Run;
 }) {
   const target: Target = { kind: "switch", ring, build: build.build };
-  // Which PRs went into this build (Leo: "hm do we display which prs go into which nightly maybe
-  // that'd be useful per thing?"): the host's count toggles the whole list, each "#N title".
-  const [prsOpen, setPrsOpen] = useState(false);
+  const running = same(run.active, target);
+  const failure = same(run.failure?.target, target) ? run.failure!.message : null;
   return (
     <div
       className="row channel-build"
@@ -113,36 +98,17 @@ const BuildRow = memo(function BuildRow({
             {build.commit && build.commit_url && (
               <>
                 {" · "}
-                <WithFacts facts={[{ value: labels.commit ?? "" }]}>
-                  {(facts) => (
-                    <a {...facts} href={build.commit_url ?? undefined} className="channel-link font-mono">
-                      {build.commit}
-                    </a>
-                  )}
-                </WithFacts>
+                <a href={build.commit_url} title={labels.commit} className="channel-link font-mono">
+                  {build.commit}
+                </a>
               </>
             )}
-            {build.prs_label === undefined ? (
-              build.prs.map((pr) => (
-                <span key={pr.number}>
-                  {" · "}
-                  <a href={pr.url} className="channel-link" data-channel-pr={pr.number}>{`#${pr.number}`}</a>
-                </span>
-              ))
-            ) : build.prs_label && build.prs.length > 0 ? (
-              <>
+            {build.prs.map((pr) => (
+              <span key={pr.number}>
                 {" · "}
-                <button
-                  type="button"
-                  className="channel-link channel-prs-toggle"
-                  data-channel-prs-toggle=""
-                  aria-expanded={prsOpen}
-                  onClick={() => setPrsOpen((open) => !open)}
-                >
-                  {build.prs_label}
-                </button>
-              </>
-            ) : null}
+                <a href={pr.url} className="channel-link" data-channel-pr={pr.number}>{`#${pr.number}`}</a>
+              </span>
+            ))}
             {build.compare_url && (
               <>
                 {" · "}
@@ -152,39 +118,25 @@ const BuildRow = memo(function BuildRow({
               </>
             )}
           </div>
-          {prsOpen && build.prs_label && (
-            <ul className="row-help channel-prs" data-channel-prs="">
-              {build.prs.map((pr) => (
-                <li key={pr.number}>
-                  <a href={pr.url} className="channel-link" data-channel-pr={pr.number}>
-                    <span className="font-mono">{`#${pr.number}`}</span>
-                  </a>
-                  {pr.title && <span className="selectable">{` ${pr.title}`}</span>}
-                </li>
-              ))}
-            </ul>
-          )}
           {build.pulled_reason && <div className="row-error">{build.pulled_reason}</div>}
           {failure && <div className="row-error">{failure}</div>}
         </div>
         <div className="row-control">
           {/* First, so the badges keep the card's control edge while it is hidden (it keeps its
               place, transparent) and nothing moves when it shows. While it runs it stays shown
-              (data-busy) with the host's stage, and every other one waits: Track disables its
-              fieldset while any switch runs. */}
+              (data-busy) with the host's stage, and every other one waits. */}
           {build.switch && labels.switch && (
-            <SwitchWaits>
-              <Button
-                type="button"
-                className="button channel-switch"
-                data-channel-switch-build={build.build}
-                data-busy={running ? "" : undefined}
-                aria-busy={running || undefined}
-                onClick={() => onStart(target)}
-              >
-                {running ? <RunLabel progress={progress} idle={labels.switch} /> : labels.switch}
-              </Button>
-            </SwitchWaits>
+            <Button
+              type="button"
+              className="button channel-switch"
+              data-channel-switch-build={build.build}
+              data-busy={running ? "" : undefined}
+              aria-busy={running || undefined}
+              disabled={run.active !== null}
+              onClick={() => run.start(target)}
+            >
+              {running ? <RunLabel progress={run.progress} idle={labels.switch} /> : labels.switch}
+            </Button>
           )}
           {build.installed && (
             <span className="badge" data-channel-here="">
@@ -199,59 +151,24 @@ const BuildRow = memo(function BuildRow({
           )}
         </div>
       </div>
-      {running && <RunBar progress={progress} />}
+      {running && <RunBar progress={run.progress} />}
     </div>
-  );
-});
-
-/** A build row's Switch waits in this fieldset while any switch runs: Track sets its `disabled` in
- * the DOM, so the browser disables the Switch with no row render. It holds the Switch alone (a
- * row's links never wait), has no box (`.card-busy`, display: contents) and no role. */
-function SwitchWaits({ children }: { children: ReactNode }) {
-  return (
-    <fieldset className="card-busy" role="none" data-channel-waits="">
-      {children}
-    </fieldset>
   );
 }
 
-/** A channel and its builds; each build gets only its own part of the card's one running switch. */
-const Track = memo(function Track({
+function Track({
   track,
   followed,
   labels,
-  active,
-  progress,
-  failure,
-  onStart,
+  run,
 }: {
   track: ChannelTrack;
   followed: boolean;
   labels: ChannelsState["labels"];
-  active: Target | null;
-  progress: ChannelsProgress | null;
-  failure: Run["failure"];
-  onStart: (target: Target) => void;
+  run: Run;
 }) {
-  // A switch starting or ending disables or enables every build's Switch at once, straight in the
-  // DOM, so only the row that runs it draws. A Switch mounts only with new builds or labels.
-  const waiting = active !== null;
-  const rows = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    for (const waits of rows.current?.querySelectorAll<HTMLFieldSetElement>("fieldset[data-channel-waits]") ?? []) {
-      waits.disabled = waiting;
-      // Chromium's accessibility tree does not refresh a control's `focusable` when only its fieldset
-      // changes, so a screen reader already running would hear a waiting Switch as focusable (and an
-      // enabled one as not). Marking the control itself refreshes it. Base UI sets no aria-disabled
-      // on an enabled native button, so React never writes this attribute.
-      for (const control of waits.querySelectorAll("button")) {
-        if (waiting) control.setAttribute("aria-disabled", "true");
-        else control.removeAttribute("aria-disabled");
-      }
-    }
-  }, [waiting, track.builds, labels]);
   return (
-    <div className="rows" data-channel={track.ring} ref={rows}>
+    <div className="rows" data-channel={track.ring}>
       <div className="row">
         <div className="row-main">
           <div className="row-label">
@@ -272,25 +189,12 @@ const Track = memo(function Track({
           </div>
         </div>
       </div>
-      {track.builds.map((build) => {
-        const target: Target = { kind: "switch", ring: track.ring, build: build.build };
-        const running = same(active, target);
-        return (
-          <BuildRow
-            key={build.build}
-            build={build}
-            ring={track.ring}
-            labels={labels}
-            running={running}
-            progress={running ? progress : null}
-            failure={same(failure?.target, target) ? failure!.message : null}
-            onStart={onStart}
-          />
-        );
-      })}
+      {track.builds.map((build) => (
+        <BuildRow key={build.build} build={build} ring={track.ring} labels={labels} run={run} />
+      ))}
     </div>
   );
-});
+}
 
 function SwitchRow({ way, run }: { way: ChannelSwitch; run: Run }) {
   const target: Target | null = way.build ? { kind: "go_back", ring: way.ring, build: way.build } : null;
@@ -396,22 +300,17 @@ function runningTarget(
   return { kind: "switch", ring: track?.ring ?? "", build };
 }
 
-const channelValue = (state: SettingsState) => state.rows.get("updates.channel")?.value;
-
 /** The `?focus=` value that scrolls to this card: the palette's Install an Earlier Nightly… opens
  * `#/settings/updates?focus=channels:N`, a new N each time, so a second open scrolls back to it. */
 export const CHANNELS_FOCUS = "channels";
 
-// A bare `channels` link resolves to the card's own focus, `card.channels` (settingsLinks.ts, #56227);
-// `channels:N` reaches the card as written.
 const revealsCard = (focus: string | null) =>
-  focus === CHANNELS_FOCUS || focus === `card.${CHANNELS_FOCUS}` || (focus?.startsWith(`${CHANNELS_FOCUS}:`) ?? false);
+  focus === CHANNELS_FOCUS || (focus?.startsWith(`${CHANNELS_FOCUS}:`) ?? false);
 
 export function ChannelsCard({ focus = null }: { focus?: string | null }) {
   const store = useStore();
-  // The row's value moves before the host has the write, so the card marks it, not a re-read. Only
-  // that value: another setting's write, or the host's lists, does not draw the card.
-  const ring = useSettingsSelector(channelValue);
+  // The row's value moves before the host has the write, so the card marks it, not a re-read.
+  const ring = useSettingsState().rows.get("updates.channel")?.value;
   const shown = typeof ring === "string" ? ring : undefined;
   // One read per picked channel (the way back depends on it); the route's loader read the current
   // one, and the last answer stays while a new pick's read is out.
@@ -430,21 +329,6 @@ export function ChannelsCard({ focus = null }: { focus?: string | null }) {
   const [clicked, setClicked] = useState<Target | null>(null);
   const [waiting, setWaiting] = useState(false);
   const [failure, setFailure] = useState<Run["failure"]>(null);
-  const { onStart } = useStableHandlers({
-    onStart: (target: Target) => {
-      setClicked(target);
-      setWaiting(true);
-      setFailure(null);
-      const reply =
-        target.kind === "go_back"
-          ? store.channelsGoBack(target.ring, target.build)
-          : store.channelsSwitchBuild(target.build);
-      void reply.then((why) => {
-        setWaiting(false);
-        setFailure(why ? { target, message: why } : null);
-      });
-    },
-  });
   if (!state) return null;
   const progress = state.progress ?? null;
   const followedRing = typeof ring === "string" ? ring : state.tracks.find((track) => track.followed)?.ring;
@@ -461,7 +345,19 @@ export function ChannelsCard({ focus = null }: { focus?: string | null }) {
     active,
     progress: progress && active?.build === progress.build ? progress : null,
     failure,
-    start: onStart,
+    start: (target) => {
+      setClicked(target);
+      setWaiting(true);
+      setFailure(null);
+      const reply =
+        target.kind === "go_back"
+          ? store.channelsGoBack(target.ring, target.build)
+          : store.channelsSwitchBuild(target.build);
+      void reply.then((why) => {
+        setWaiting(false);
+        setFailure(why ? { target, message: why } : null);
+      });
+    },
   };
   return (
     <section className={fade ? `group ${LOAD_FADE_CLASS}` : "group"} data-card="channels" ref={card}>
@@ -491,10 +387,7 @@ export function ChannelsCard({ focus = null }: { focus?: string | null }) {
           track={track}
           followed={typeof ring === "string" ? track.ring === ring : track.followed}
           labels={state.labels}
-          active={run.active}
-          progress={run.progress}
-          failure={run.failure}
-          onStart={onStart}
+          run={run}
         />
       ))}
     </section>

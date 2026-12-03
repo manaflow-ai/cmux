@@ -70,31 +70,14 @@ public nonisolated struct WindowFrame: Sendable {
 
     /// The pane rects a frame strip judges for blank frames: `before` (at the key) then `final` (at the report), as
     /// whole pixels, empty and repeated rects dropped, at most `cap` (the panes on screen; a cap bounds the work).
-    ///
-    /// `grid` above 1 judges each pane as `grid` x `grid` cells instead: a browser pane whose page goes blank keeps its
-    /// toolbar (not flat), and a zoom's covered pane goes blank while the pane that zooms already covers part of it
-    /// (cmux#58266), so the whole rect is never flat while a cell of its page area is.
-    public static func paneRects(before: [CGRect], final: [CGRect], cap: Int = 16, grid: Int = 1) -> [CGRect] {
+    public static func paneRects(before: [CGRect], final: [CGRect], cap: Int = 16) -> [CGRect] {
         var rects: [CGRect] = []
         for rect in before + final {
             let whole = rect.integral
             guard rects.count < cap, !whole.isNull, whole.width >= 1, whole.height >= 1, !rects.contains(whole) else { continue }
             rects.append(whole)
         }
-        let cells = max(1, min(grid, 8))
-        guard cells > 1 else { return rects }
-        var split: [CGRect] = []
-        for rect in rects {
-            for row in 0..<cells {
-                for column in 0..<cells {
-                    let cell = CGRect(x: rect.minX + rect.width * Double(column) / Double(cells),
-                                      y: rect.minY + rect.height * Double(row) / Double(cells),
-                                      width: rect.width / Double(cells), height: rect.height / Double(cells)).integral
-                    if cell.width >= 2, cell.height >= 2, !split.contains(cell) { split.append(cell) }
-                }
-            }
-        }
-        return split
+        return rects
     }
 
     @concurrent public static func measure(_ frames: [WindowFrame], before: WindowFrame, last: WindowFrame,

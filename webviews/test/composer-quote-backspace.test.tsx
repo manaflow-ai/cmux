@@ -5,12 +5,7 @@ import { JSDOM } from "jsdom";
 import { act, createRef } from "react";
 import type { Root } from "react-dom/client";
 import type { MarkdownFieldHandle } from "../src/agent-session/acpmux/MarkdownField";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { promptField, proseMirrorGlobals } = await importWithDom(
-  () => import("../src/agent-session/acpmux/promptFieldTesting"),
-);
+import { promptField, proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -74,8 +69,12 @@ afterEach(() => {
   host.replaceChildren();
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const handle = createRef<MarkdownFieldHandle>();

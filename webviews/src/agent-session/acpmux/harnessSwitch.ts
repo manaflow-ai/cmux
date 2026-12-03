@@ -1,46 +1,41 @@
-import { errorMessage, isHostRefusal, startCancelled, switchFailedText, startErrorMessage } from "./transportErrors";
-import { logStartFailure, startFailureCause, startFailureCode, isConnectionLoss } from "./startFailure";
+import { errorMessage, isHostRefusal, startCancelled } from "./transportErrors";
 import type { ComposerAttachment } from "./attachments";
 import { agentName } from "./agents";
 import { harnessProfiles, type HarnessProfiles } from "./harnessProfiles";
 import { lastModel } from "./lastPick";
-import { harnessFamilyMenu } from "./harnessModes";
-import { heldOptionPick, isEffortOption, isFastModeOption } from "./heldOptions";
-import { isTrustRefusal } from "./trustRefusal";
-// Outside render: the store reads the pane language when building a string.
+import { heldOptionPick } from "./heldOptions";
+import { isTrustRefusal } from "./direct";
+// Outside render: the store reads the pane language when it builds a string.
 import { translate as t } from "./i18n";
 import { askStartMode, exactStartMode, onStartModeAskAgain, onStartModeKept } from "./startMode";
-import {
-  HARNESS_MISSING,
-  NOT_INSTALLED_REASON,
-  ROUTE_REASONS,
-  ROUTE_UNAVAILABLE,
-  SIGN_IN_REASON,
-  SIGN_IN_REQUIRED,
-} from "./startRefusal";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
-import { sentRowContent } from "./direct/queue";
 
-// A harness or model switch as an intent. The pick changes picker, composer and session header in
-// the same frame: the store records it, the pane draws the snapshot via `applySwitch`, and acpmux
-// (adapter start/reuse, session/new, attach, then model, mode, options) runs behind it. Prompts sent
-// before the session is ready queue on the intent, drawn as the user's message with the Thinking
-// line already running (no start status, Leo 2026-11-01), and go out in order once ready; Stop hands
-// them back to the composer. A newer pick replaces an older one (discarding any session acpmux
-// started); a failure hands prompts back, marks the harness in the picker, and offers Retry. While a
-// turn streams, a harness pick applies to the next turn: the next prompt opens the new chat. The
-// store outlives a connection, so a reconnect resumes the switch on the new client.
+// A harness or model switch as an intent. The pick changes the
+// picker, the composer and the session header in the frame it happens: the store records it and
+// the pane draws the snapshot through `applySwitch`. acpmux's work (start or reuse an adapter,
+// session/new, attach, then the picked model, mode and options) runs behind it. Prompts sent
+// before the new session is ready queue on the intent, drawn as the user's message under which
+// the turn's Thinking line already runs (no start status, Leo 2026-11-01), and go out in order
+// once it is; the composer's Stop hands them back. A newer pick replaces an older one
+// (its session, if acpmux already started one, is discarded); a failure hands the queued prompts
+// back to the composer, marks the harness in the picker, and offers Retry. While a turn streams,
+// a harness pick applies to the next turn: the stream keeps drawing and the next prompt opens the
+// new chat. The store outlives a connection, so a reconnect resumes the switch on the new client.
 //
 // TODO(intents): port onto the IntentStore (webviews/src/protocol/intents, hq48-zero-latency,
-// plans/cmux-next/zero-latency.md) once it lands on feat-cmux-next. One resource, "session", so its
-// FIFO orders the switch before prompts and picks made during it. Kinds: `harness.switch` (op: leave,
-// session/new, attach; supersede with abortSuperseded discarding the started session), `prompt.send`
-// (op resolves once session/prompt is written, not at turn end; onPriorRefused "cancel" hands text
-// and attachments back), `model.set`, `mode.set`, `config.set` (base from the session summary via
-// resync on each client snapshot; confirm "event" retired by `receive` when the summary reports the
-// value, since acpmux echoes no opid). The client is the IntentSender; link loss maps to
-// ProtocolErrorCode.closed so setSender resends on reconnect. Stays outside the store: the deferred
-// phase during a streaming turn, reuse of the empty chat just left, and the prewarm hint.
+// plans/cmux-next/zero-latency.md) once it lands on feat-cmux-next. The plan: one resource,
+// "session", so its per-resource FIFO orders the switch before the prompts and picks made during
+// it. Kinds: `harness.switch` (apply: the target harness on a new chat; op: leave, session/new,
+// attach; supersede and abortSuperseded, an aborted op discarding the session it started),
+// `prompt.send` (apply: the queued row; the op resolves once session/prompt is written, not at
+// turn end, so later prompts and picks are not held for a turn; onPriorRefused "cancel", whose
+// cancellation hands text and attachments back to the composer), `model.set`, `mode.set`,
+// `config.set` (apply: the chip; base from the session summary through resync on every client
+// snapshot; confirm "event" retired by `receive` when the summary reports the picked value,
+// because acpmux echoes no opid). The client is the IntentSender, with link loss mapped to
+// ProtocolErrorCode.closed so setSender on reconnect resends. What stays outside the store:
+// the deferred phase while a turn streams (the switch op holds the attach until the next
+// prompt), the reuse of the empty chat just left, and the prewarm hint.
 
 type Catalog = AcpmuxSnapshot["catalog"];
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
@@ -49,8 +44,8 @@ type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 export type SwitchPort = {
   /// A turn is running in the session the pane shows.
   turnRunning(): boolean;
-  /// The shown session: id, harness, whether empty, its folder if a new chat can start there, its mode
-  /// and config options (once attached).
+  /// The shown session: its id, its harness, whether it has nothing in it yet, its folder when a
+  /// new chat can start there, its mode and the config options it names (once attached).
   shown():
     | {
         sessionId: string;
@@ -72,33 +67,28 @@ export type SwitchPort = {
   create(harness: string, cwd?: string, model?: string): Promise<string | undefined>;
   /// Stops showing the current session (the pane draws the new chat meanwhile).
   leave(): void;
+  /// Shows and attaches `sessionId`; undefined when a newer selection won.
   open(sessionId: string): Promise<string | undefined>;
-  /// Whether `sessionId` is on screen and attached (direct.ts `shownAndAttached`): an open that
-  /// answered undefined although a newer open attached it is opened.
-  attached?(sessionId: string): Promise<boolean>;
   /// Sends a prompt to the shown session, its optimistic row keyed by `promptId`. `ticket`: the
-  /// gesture ticket taken while the switch held the send (`transport.gesture`).
+  /// gesture ticket its send took while the switch held it (`transport.gesture`), sent with it.
   send(text: string, attachments: ComposerAttachment[], promptId: string, ticket?: string): Promise<unknown>;
   setModel(modelId: string): Promise<void>;
-  /// `ticket`: the single-use gesture ticket the pick took (transport.gesture).
+  /// `ticket`: the single-use gesture ticket the pick took (transport.gesture), sent with its frame.
   setMode(modeId: string, ticket?: string): Promise<void>;
   setConfig(configId: string, value: string, ticket?: string): Promise<void>;
   /// Ends a session a superseded switch started and nobody used.
   discard(sessionId: string): void;
-  /// Hints acpmux that a harness is likely next in `cwd`, so its pool can ready a session. No-op
-  /// without support or on a remote-origin connection; never awaited.
+  /// Tells acpmux a harness is likely next in `cwd`, so its pool can ready a session. A no-op
+  /// without support or over a remote-origin connection; never awaited.
   prewarm(harness: string, cwd?: string): void;
   /// The connection can take a prewarm hint (acpmux lists the method and calls it local).
   prewarmSupported(): boolean;
-  /// The folder a new chat starts in now (startFolderModel.ts), undefined for none: where a start
-  /// the pane refused the folder of starts again.
-  startFolder?(): string | undefined;
-  /// A chat on another machine starts only with its first send (cx-k21v): an earlier pick is
-  /// remembered, and the send starts the session.
+  /// A new chat starts only with its first send (a chat on another machine, cx-k21v): a pick
+  /// before it is remembered, and the send starts the session.
   startsOnSend?(): boolean;
 };
 
-/// Injected time: the debounce is testable and the store keeps no timer while idle.
+/// Injected time, so the debounce is testable and the store never keeps a timer while idle.
 export type SwitchClock = { now(): number; schedule(run: () => void, ms: number): () => void };
 export const browserSwitchClock: SwitchClock = {
   now: () => (typeof performance === "undefined" ? Date.now() : performance.now()),
@@ -108,31 +98,23 @@ export const browserSwitchClock: SwitchClock = {
   },
 };
 
-/// How long `session/new` may take before the start fails with Retry. acpmux bounds a start by its
-/// budget (90 s default); past this the person sees why nothing happens (cmux#55755).
-export const START_DEADLINE_MS = 120_000;
-
 /// How long the pointer or keyboard rests on a harness before the prewarm hint goes out.
 export const PREWARM_DEBOUNCE_MS = 150;
-/// Re-hinting the same harness within this window is skipped (acpmux keeps only the newest hint,
-/// so a different harness always goes out).
+/// The same harness hinted again this soon after its last hint is not sent again (acpmux keeps
+/// only the newest hint, so a harness hinted after another one always goes out).
 export const PREWARM_REPEAT_MS = 30_000;
-/// How often `pickSession` rechecks a start that drew no change.
-export const PICK_SESSION_POLL_MS = 50;
 
 export type SwitchConfig = { model?: string; mode?: string; options: Readonly<Record<string, string>> };
-/// A prompt the switch holds until its session takes it: text and attachments (paste chip, image),
-/// drawn in its row from the send on.
-export type QueuedSwitchPrompt = { id: string; text: string; attachments: readonly ComposerAttachment[]; at: number };
+export type QueuedSwitchPrompt = { id: string; text: string; at: number };
 
 /// The switch as the pane draws it. A new object on every change (useSyncExternalStore).
 export type SwitchView = {
   intent?: {
     id: number;
     harness: string;
-    /// Starting: acpmux has not started the session. Waiting: it has; the pane waits for the next prompt
-    /// (a turn was streaming at the pick). Failed: could not start. Trust: acpmux awaits the folder's
-    /// trust answer; prompts are kept until then.
+    /// Starting: acpmux has not started the session yet. Waiting: it has, and the pane waits for
+    /// the next prompt (a turn was streaming at the pick). Failed: it could not start. Trust:
+    /// acpmux waits for the folder's trust answer; the switch keeps its prompts until then.
     phase: "starting" | "waiting" | "failed" | "trust";
     /// The pane draws the new chat (false while the old session's turn still streams).
     shown: boolean;
@@ -140,50 +122,26 @@ export type SwitchView = {
     error?: string;
     /// The refusal's code (`agent_session.team_vm_blocked`, ...): the failed card's way out.
     code?: string;
-    /// A sign-in refusal (`agent_session.sign_in_required`) for an expired sign-in, not one never made.
-    signInExpired?: true;
-    /// What failed, in one line (startFailure.ts `startFailureCause`): the card's Details.
-    cause?: string;
     queued: readonly QueuedSwitchPrompt[];
     config: SwitchConfig;
     cwd?: string;
   };
-  /// A model picked in a live session, drawn until the session reports a change. `answered`: the
-  /// agent answered. Until then the pick draws over any reported model, an earlier pick's included.
-  /// After, it draws only while the session still reports `from`, so a model reported under another
-  /// id never stays masked.
+  /// A model picked in a live session, drawn until the session reports a model change.
+  /// `answered`: the agent answered the pick. Until then the pick draws over any model the session
+  /// reports, an earlier pick's included (two picks in a row: the first one's report must not draw
+  /// as if the second were dropped). Once answered it draws only while the session still reports
+  /// `from`, so a model the agent reports under another id never stays masked.
   model?: { sessionId: string; from?: string; model: string; answered?: boolean };
-  /// A config option picked in a live session, drawn until the session reports the value. `answered`
-  /// as for `model`: afterwards it draws only while the session reports `from`, so a value set
-  /// elsewhere shows as is.
-  config?: { sessionId: string; configId: string; from?: string; value: string; answered?: boolean };
-  /// Held picks a new chat's switch set as it ended (`run`), each drawn while the session still
-  /// reports its prior value.
-  settling?: Settling;
-};
-
-/// What a switch's held picks set on the session it opened, each answered by the agent: model, mode
-/// and config options, with the value reported before (`from`). The switch ends as soon as the agent
-/// answers, often before the session reports the new values; meanwhile each draws over the value it
-/// replaced, so a chip goes from the held pick straight to the report, never back to the start value
-/// (Leo 2026-11-17: picks "don't randomly change to other things"). Each draws only while the
-/// session reports `from`.
-export type Settling = {
-  sessionId: string;
-  model?: { from?: string; value: string };
-  mode?: { from?: string; value: string };
-  options: readonly { configId: string; from?: string; value: string }[];
-  /// Prompts handed off to `port.send` at switch end, kept in `rows` under their `local-<id>` row id
-  /// until `raw` draws or queues them so the transcript never flashes blank in between.
-  prompts?: readonly QueuedSwitchPrompt[];
+  /// A config option picked in a live session, drawn until the session reports the value.
+  config?: { sessionId: string; configId: string; from?: string; value: string };
 };
 
 type Queued = QueuedSwitchPrompt & {
   attachments: ComposerAttachment[];
-  /// The port acknowledged the prompt (a Quick Composer may close once it is).
+  /// The prompt is acknowledged by the port (a Quick Composer may close once it is).
   written?(): void;
-  /// The send's gesture kept as a ticket on the port it was taken on: a harness can start slower than
-  /// the gesture lives (#23031).
+  /// The send's gesture, kept as a ticket for this prompt on the port it was taken on: the
+  /// harness can take longer to start than the gesture lives (#23031).
   ticket?: { port: SwitchPort; value: Promise<string | undefined> };
   resolve(value: unknown): void;
   reject(error: unknown): void;
@@ -200,20 +158,15 @@ type Intent = {
   reused?: boolean;
   error?: string;
   code?: string;
-  signInExpired?: true;
-  cause?: string;
   queued: Queued[];
   config: { model?: string; mode?: string; options: Record<string, string> };
   /// Each held mode or config pick's gesture ticket (`mode`, `config:<id>`), the newest pick's.
   tickets: Map<string, Promise<string | undefined>>;
   /// The port a run is in flight on; a reconnect runs again on the new one.
   running?: SwitchPort;
-  /// A start again after connection loss on a port no reconnect has replaced yet (`retryAfterLoss`);
-  /// cleared by any new run.
-  lossRetry?: { timer: ReturnType<typeof setTimeout>; delay: number };
   done: { resolve(sessionId: string | undefined): void; promise: Promise<string | undefined> };
-  /// The switch started in this event-loop turn: a send in the same turn (New Tab page pick and Send)
-  /// leaves its gesture to the session/new just sent (#23031).
+  /// The switch started in this turn of the event loop: a send in the same turn (the New Tab
+  /// page's agent pick and Send) leaves its gesture to the session/new it just sent (#23031).
   startedThisTurn?: boolean;
 };
 
@@ -224,20 +177,20 @@ export type GestureIntent =
   | { method: "session/prompt"; params: { promptId: string } };
 
 export type SwitchHandlers = {
-  /// Puts prompts a failed or cancelled switch held back into the composer: text joined in order, all
-  /// attachments intact.
+  /// Puts prompts a failed or cancelled switch held back into the composer: their text, joined
+  /// in order, and every attachment they carried, as they were.
   restore?(text: string, attachments: ComposerAttachment[]): void;
   /// A switch's session opened (the host persists it as the tab's session).
   opened?(sessionId: string): void;
   /// A pick the agent refused (a model it would not switch to).
   notice?(text: string): void;
-  /// Spends the pick gesture with the host (`transport.gesture`), resolving to a single-use ticket
-  /// bound to `intent`: the exact frame sent later (method, params without sessionId and _meta). Called
-  /// in the pick's handler while the gesture is live; a refusal means none, and the pick applies
-  /// without a ticket.
+  /// Spends the user's pick gesture with the host (`transport.gesture`) and resolves to its
+  /// single-use ticket, bound to `intent`: the exact frame the pick sends later (its method, and
+  /// its params without sessionId and _meta). Called in the pick's own handler, while the gesture
+  /// is live; a refusal means there was none, and the pick applies without a ticket.
   gesture?(intent: GestureIntent): Promise<string | undefined>;
-  /// Keeps the send's gesture for a prompt held behind the folder's trust question so it still goes
-  /// after Trust (heldPrompt.ts), bound to `promptId`.
+  /// Keeps the send's gesture for a prompt the switch holds behind the folder's trust question,
+  /// so the prompt still goes after Trust (heldPrompt.ts): bound to its `promptId`.
   holdPrompt?(promptId: string): void;
 };
 
@@ -247,108 +200,26 @@ function deferred<T>() {
   return { resolve, promise };
 }
 
-/// Whether a live pick (`SwitchView` `model` or `config`) has nothing left to draw on `snapshot`,
-/// whose session reports `reported` (HarnessSwitch.reconcile). A snapshot with no session yet
-/// settles nothing.
-function settledPick(
-  snapshot: Pick<AcpmuxSnapshot, "sessionId">,
-  pick: { sessionId: string; from?: string; answered?: boolean } & ({ model: string } | { value: string }),
-  reported: string | undefined,
-): boolean {
-  if (!snapshot.sessionId) return false;
-  if (snapshot.sessionId !== pick.sessionId) return true;
-  if (reported === undefined) return false;
-  const picked = "model" in pick ? pick.model : pick.value;
-  return reported === picked || (pick.answered === true && reported !== pick.from);
-}
-
-function promptInSnapshot(snapshot: Pick<AcpmuxSnapshot, "rows" | "queue">, id: string): boolean {
-  const localId = `local-${id}`;
-  return (
-    snapshot.rows.some((row) => row.id === localId || row.promptId === id || row.queued === id) ||
-    snapshot.queue.some((entry) => entry.id === id)
-  );
-}
-
-function queuedSwitchRow(prompt: QueuedSwitchPrompt): AcpmuxRow {
-  return {
-    id: `local-${prompt.id}`,
-    // The sent prompt keeps this id as version 1, so its row redraws once sent.
-    version: 0,
-    at: prompt.at,
-    kind: "user",
-    ...sentRowContent(prompt.text, [...prompt.attachments]),
-    pending: true,
-    queued: prompt.id,
-  };
-}
-
-/// `settling` minus picks with nothing left to draw: the session reports a value other than the
-/// replaced one, or the pane shows another chat. Same object when unchanged; undefined when none
-/// is left.
-function settledPicks(
-  snapshot: Pick<AcpmuxSnapshot, "sessionId" | "summary" | "rows" | "queue">,
-  settling: Settling,
-): Settling | undefined {
-  if (!snapshot.sessionId) return settling;
-  if (snapshot.sessionId !== settling.sessionId) return undefined;
-  const summary = snapshot.summary;
-  const done = (pick: { from?: string } | undefined, reported: string | undefined) =>
-    pick !== undefined && reported !== undefined && reported !== pick.from;
-  const model = done(settling.model, summary?.model) ? undefined : settling.model;
-  const mode = done(settling.mode, summary?.modes?.currentModeId) ? undefined : settling.mode;
-  const options = settling.options.filter(
-    (pick) => !done(pick, summary?.configOptions?.find((option) => option.id === pick.configId)?.currentValue),
-  );
-  const prompts = settling.prompts?.filter((prompt) => !promptInSnapshot(snapshot, prompt.id));
-  const keptPrompts = prompts?.length ? prompts : undefined;
-  if (
-    model === settling.model &&
-    mode === settling.mode &&
-    options.length === settling.options.length &&
-    (keptPrompts?.length ?? 0) === (settling.prompts?.length ?? 0)
-  )
-    return settling;
-  if (!model && !mode && !options.length && !keptPrompts) return undefined;
-  return {
-    sessionId: settling.sessionId,
-    ...(model && { model }),
-    ...(mode && { mode }),
-    options,
-    ...(keptPrompts && { prompts: keptPrompts }),
-  };
-}
+const errorText = errorMessage;
 
 export class HarnessSwitch {
   private intent?: Intent;
   private modelPick?: SwitchView["model"];
   private configPick?: SwitchView["config"];
-  private settling?: Settling;
   private port?: SwitchPort;
   private generation = 0;
   private current: SwitchView = {};
   private listeners = new Set<() => void>();
-  /// The empty session the pane left for the current intent: switching back reuses it.
+  /// The session the pane left for the current intent, when it was empty: switching back reuses it.
   private left?: { sessionId: string; harness?: string };
-  /// The mode and option picks of a start this page left for another agent before it opened (a New
-  /// Tab's Codex picked into Full access, then Claude Code picked): going back to that agent in that
-  /// folder starts with them again, never with the harness's own defaults (cmux#46434). Kept until a
-  /// start opens or the switch is cancelled, with the gesture tickets those picks took.
-  private kept = new Map<
-    string,
-    { mode?: string; options: Record<string, string>; tickets: Map<string, Promise<string | undefined>> }
-  >();
-  /// The permission mode last picked or run on each harness in this pane: a switch away and back
-  /// (Codex, Claude Code, Codex) starts the new chat on it again, as its model comes back.
-  private modes = new Map<string, string>();
   private hintTarget?: string;
   private cancelHint?: () => void;
   private lastHint?: { harness: string; at: number };
   private handlers: SwitchHandlers = {};
 
   constructor(private readonly clock: SwitchClock = browserSwitchClock) {
-    // A pending chat's access chip draws acpmux's kept answer (`applySwitch`): ask again when it may
-    // have changed, redraw when it did.
+    // A pending chat's access chip draws acpmux's kept answer (`applySwitch`): it asks again when
+    // the answer may have changed, and draws again when a kept answer changed.
     onStartModeAskAgain(() => {
       const intent = this.intent;
       if (intent && !intent.reused) void askStartMode(intent.harness, intent.cwd);
@@ -364,26 +235,15 @@ export class HarnessSwitch {
   };
   readonly view = (): SwitchView => this.current;
 
-  /// Drops a live model or config pick once nothing is left to draw: the session reports the picked
-  /// value, or the agent answered and the session reports a value other than the one the pick left
-  /// (changed elsewhere: another window, CLI, peer, restart), or the pane shows another chat. A pick
-  /// kept past these redrew over the session's value after a restore, reconnect or return, so the
-  /// chip named a model or level the chat no longer ran (Leo 2026-11-11: "switching models between
-  /// chats, and then the model picker state gets [messed up]").
+  /// Drops a live config pick once the host echoes the selected value. Keeping this in the
+  /// switch store prevents a late or reconnect snapshot from being masked by an old optimistic
+  /// value.
   reconcile(snapshot: AcpmuxSnapshot): void {
-    const model = this.modelPick && settledPick(snapshot, this.modelPick, snapshot.summary?.model);
-    const config =
-      this.configPick &&
-      settledPick(
-        snapshot,
-        this.configPick,
-        snapshot.summary?.configOptions?.find((item) => item.id === this.configPick?.configId)?.currentValue,
-      );
-    const settling = this.settling && settledPicks(snapshot, this.settling);
-    if (!model && !config && settling === this.settling) return;
-    if (model) this.modelPick = undefined;
-    if (config) this.configPick = undefined;
-    this.settling = settling;
+    const pick = this.configPick;
+    if (!pick || snapshot.sessionId !== pick.sessionId) return;
+    const option = snapshot.summary?.configOptions?.find((item) => item.id === pick.configId);
+    if (option?.currentValue !== pick.value) return;
+    this.configPick = undefined;
     this.changed();
   }
 
@@ -396,61 +256,51 @@ export class HarnessSwitch {
   connect(port: SwitchPort): void {
     this.port = port;
     const intent = this.intent;
-    // A chat on another machine whose start answered on a connection that dropped: the new connection
-    // already shows that empty same-agent chat, so take it instead of starting again, which the machine
-    // refuses (false failure, cx-k21v).
+    // A chat on another machine whose start answered on a connection that dropped: the new
+    // connection already shows that chat (empty, same agent), so the switch takes it instead of
+    // starting again, which the machine refuses (a false failure, cx-k21v).
     if (intent && !intent.sessionId && port.startsOnSend?.()) {
       const shown = port.shown();
       if (shown?.empty && (!shown.harness || shown.harness === intent.harness)) intent.sessionId = shown.sessionId;
     }
     if (intent && intent.phase !== "failed" && intent.phase !== "trust" && !intent.running) void this.run(intent);
   }
-  /// The connection dropped: in-flight work runs again on the next client.
+  /// The connection dropped: whatever was in flight runs again on the next client.
   disconnect(port?: SwitchPort): void {
     if (port && this.port !== port) return;
     this.port = undefined;
     if (this.intent) this.intent.running = undefined;
   }
 
-  /// Picks `harness` for a new chat in `cwd`, else the shown chat's folder. Draws it now; resolves
-  /// with the session once open (undefined if replaced, cancelled or failed). `deferred`: the pane
-  /// stays put (New Tab page, cx-e2aa) and the chat shows with the next prompt. `model`: a model row of
-  /// `harness`; the new chat starts on it and draws it now. `options`: config picks made with it (a
-  /// typed combo's effort and Fast, heldOptions.ts), held and applied before the first prompt.
+  /// Picks `harness` for a new chat, in `cwd`, else in the shown chat's folder (the switch keeps
+  /// the project). Draws it now; resolves with the session once it opens (undefined when a newer
+  /// pick or a cancel replaced it, or it failed). `deferred`: the pane stays where it is (the New
+  /// Tab page, cx-e2aa) and the new chat shows with the next prompt, as a pick during a turn does.
+  /// `model`: a model row of `harness` was picked; the new chat starts on it and draws it now.
+  /// `options`: config picks made with it (a typed combo's effort and Fast, under their kind's id,
+  /// heldOptions.ts), held as a pick during the switch is: applied before the first prompt.
   switchTo(
     harness: string,
-    folder?: string | null,
-    options: {
-      deferred?: boolean;
-      model?: string;
-      options?: Readonly<Record<string, string>>;
-      defaultMode?: string;
-      defaultOptions?: Readonly<Record<string, string>>;
-    } = {},
+    folder?: string,
+    options: { deferred?: boolean; model?: string; options?: Readonly<Record<string, string>> } = {},
   ): Promise<string | undefined> {
     const previous = this.intent;
     const port = this.port;
     const shownSession = port?.shown();
-    // `null`: a new chat with no folder (startFolderModel newChatFolder). acpmux's host fills it; an
-    // earlier start's folder never carries over, so a refused folder (a tab's inherited `~`) never
-    // reaches the next start (cmux#40938). A folder refused with `transport.path_outside_roots` is
-    // never carried either: only one the person names again, via the host's folder grant, starts there.
-    const carried = previous ? this.restartFolder(previous) : undefined;
-    const cwd =
-      folder === null || (folder === undefined && carried === null)
-        ? undefined
-        : (folder ?? carried ?? shownSession?.cwd);
+    const cwd = folder ?? previous?.cwd ?? shownSession?.cwd;
     const held = Object.entries(options.options ?? {});
     if (previous && previous.harness === harness && previous.phase !== "failed" && previous.cwd === cwd) {
       if (options.model) void this.pickModel(options.model);
       for (const [configId, value] of held) this.pickConfig(configId, value);
       return previous.done.promise;
     }
-    // While the shown session's turn streams (or the pane holds a page), the pick applies next turn.
+    // While the shown session's turn streams (or the pane holds a page), the pick applies to the next turn.
     const shown = options.deferred ? false : (previous?.shown ?? !(port?.turnRunning() ?? false));
-    // Back to the harness of the session still on screen: nothing to switch. Held options are not
-    // sent here: the composer sends a combo's effort and Fast to the live session once it reports the
-    // picked model (ComposerPickers `crossing`). Sending them here too raced that and went out twice.
+    // Back to the harness of the session still on screen: there is nothing left to switch. The
+    // pick's held options are not sent from here: that session is live, and the composer sends a
+    // combo's effort and Fast to it once it reports the picked model (ComposerPickers `crossing`),
+    // as a combo in a running chat does. Sending them here as well raced that, and a write still in
+    // flight when the model reported went out twice.
     if (!shown && previous && shownSession?.harness === harness) {
       this.cancel();
       if (options.model && options.model !== shownSession.model)
@@ -459,17 +309,6 @@ export class HarnessSwitch {
     }
     const done = deferred<string | undefined>();
     const model = options.model ?? (previous?.harness === harness ? previous.config.model : undefined);
-    // The harness being left keeps its mode for a switch back: a pending start's pick, else the shown chat's mode.
-    const leftHarness = previous ? previous.harness : shownSession?.harness;
-    const leftMode =
-      previous?.config.mode ?? (shownSession?.harness === leftHarness ? shownSession?.modeId : undefined);
-    if (leftHarness && leftMode) this.modes.set(leftHarness, leftMode);
-    // Only a switch back from another harness restores a mode: a new chat on the shown harness
-    // starts on acpmux's start mode (agent-pane-start-mode-chip), unless the caller carries over a
-    // remembered mode (`defaultMode`).
-    const back = leftHarness === harness ? undefined : this.modes.get(harness);
-    const carriedMode = previous?.harness === harness ? previous.config.mode : undefined;
-    const startMode = back ?? carriedMode ?? options.defaultMode;
     const intent: Intent = {
       id: ++this.generation,
       harness,
@@ -480,73 +319,31 @@ export class HarnessSwitch {
       // A model or mode picked for one harness does not carry to another; to another folder it does.
       config: {
         ...(previous?.harness === harness ? previous.config : { options: {} }),
-        // A model row of this harness, or the caller's `lastOfferedModel`, sets the new chat's model.
+        // A model row of this harness picked it, or the caller passed the one last picked on it
+        // (`lastOfferedModel`): the new chat starts on that model.
         ...(model ? { model } : {}),
-        ...(startMode ? { mode: startMode } : {}),
       },
       tickets: previous?.harness === harness ? previous.tickets : new Map(),
       done,
     };
-    // Another agent's start, left before it opened: its mode and option picks wait for a way back.
-    if (
-      previous &&
-      previous.harness !== harness &&
-      (previous.config.mode || Object.keys(previous.config.options).length)
-    )
-      this.kept.set(keptKey(previous.harness, previous.cwd), {
-        ...(previous.config.mode ? { mode: previous.config.mode } : {}),
-        options: previous.config.options,
-        tickets: previous.tickets,
-      });
-    // Back to an agent this page left before its start opened: what it kept for a way back.
-    const kept = previous && previous.harness !== harness ? this.kept.get(keptKey(harness, cwd)) : undefined;
-    // The restored or carried mode takes its gesture ticket now, in the pick's own handler, unless the
-    // person's own pick of that mode on the left start already took one.
-    const keptModeTicket = startMode && kept?.mode === startMode ? kept.tickets.get("mode") : undefined;
-    if (startMode && !intent.tickets.has("mode"))
-      intent.tickets.set(
-        "mode",
-        keptModeTicket ?? this.takeTicket({ method: "session/set_mode", params: { modeId: startMode } }),
-      );
     if (previous) this.retire(previous, false);
     this.modelPick = undefined;
     this.configPick = undefined;
-    this.settling = undefined;
     this.intent = intent;
-    // Its option picks come back with the tickets the person's own picks took, as a pick on the same
-    // agent keeps them (the mode comes back above, per agent). This pick's gesture is not spent on
-    // them: the host grants one ticket per gesture, and the start itself may need it (its folder
-    // check). A ticket lives 60 s, and a later pick of the same kind on another agent takes its slot;
-    // such a pick goes out with none, as any expired held pick does. Options passed with this pick go
-    // after them, with tickets of their own, so they win.
-    if (kept) {
-      this.kept.delete(keptKey(harness, cwd));
-      intent.config = { ...intent.config, options: { ...kept.options, ...intent.config.options } };
-      for (const [key, ticket] of kept.tickets) if (key !== "mode") intent.tickets.set(key, ticket);
-    }
     // Each held option takes its gesture ticket now, in the pick's own handler.
     for (const [configId, value] of held) this.holdConfig(intent, configId, value);
-    // Remembered defaults fill in only option kinds not already explicitly held on this start.
-    const existingKeys = Object.keys(intent.config.options);
-    const hasOptionKind = (configId: string) =>
-      existingKeys.includes(configId) ||
-      (isEffortOption({ id: configId }) && existingKeys.some((id) => isEffortOption({ id }))) ||
-      (isFastModeOption({ id: configId }) && existingKeys.some((id) => isFastModeOption({ id })));
-    for (const [configId, value] of Object.entries(options.defaultOptions ?? {})) {
-      if (!hasOptionKind(configId)) this.holdConfig(intent, configId, value);
-    }
     if (shown && shownSession && !previous) {
       this.left = shownSession.empty ? { sessionId: shownSession.sessionId, harness: shownSession.harness } : undefined;
       port?.leave();
     }
-    // Back to the empty chat the pane just left on that harness: reuse it.
+    // Back to the empty chat the pane just left on that harness: it is reused as it is.
     if (shown && this.left && this.left.harness === harness) {
       intent.sessionId = this.left.sessionId;
       intent.reused = true;
     }
     this.cancelHintTimer();
     this.changed();
-    // Before session/new: acpmux's answer under its current rules.
+    // Before session/new: acpmux's answer as its rules stand when the chat is asked for.
     if (!intent.reused) void askStartMode(intent.harness, intent.cwd);
     intent.startedThisTurn = true;
     this.clock.schedule(() => (intent.startedThisTurn = false), 0);
@@ -554,14 +351,15 @@ export class HarnessSwitch {
     return done.promise;
   }
 
-  /// A prompt sent from the composer. Returns undefined when no switch holds it (caller sends as
-  /// usual), else a promise that settles as the send would.
+  /// A prompt sent from the composer. Returns undefined when no switch holds it (the caller sends
+  /// it as usual), else a promise that settles as the send would.
   /// `promptId`: a seeded prompt's own id (its host ticket is bound to it, cx-k21v gap 4).
-  /// `byPerson`: the person's Enter or click sent it, so its gesture may become the ticket; false
-  /// for seeded or scripted sends, including any carrying a seeded prompt's id.
-  /// `bound`: the ticket the composer bound to `promptId` at Enter for a send held for files
-  /// (Composer `onBindSendGesture`). The prompt uses it and asks for no other: the host may have
-  /// no grant left (a pasted image's upload spends it).
+  /// `byPerson`: the person's own Enter or click sent it, so its gesture may become the prompt's
+  /// ticket; a seeded or scripted send takes none. The caller passes false for a send that carries
+  /// a seeded prompt's own id (its host ticket is bound to it), even when it passes an id.
+  /// `bound`: the ticket the composer bound to `promptId` at the Enter or click of a send it held
+  /// for its files (Composer `onBindSendGesture`). The prompt goes with it and asks for no other:
+  /// the host may have no grant left by now (a pasted image's upload spends it).
   send(
     text: string,
     attachments: ComposerAttachment[] = [],
@@ -575,7 +373,7 @@ export class HarnessSwitch {
     // After a failure, sending is retrying with this prompt.
     const restarts = intent.phase === "failed";
     if (restarts) {
-      void this.switchTo(intent.harness, this.restartFolder(intent), { deferred: !intent.shown });
+      void this.switchTo(intent.harness, intent.cwd, { deferred: !intent.shown });
       intent = this.intent!;
     }
     const { promise, resolve, reject } = (() => {
@@ -591,8 +389,9 @@ export class HarnessSwitch {
     const queued: Queued = { id, text, attachments, at: Date.now(), resolve, reject, written };
     intent.queued = [...intent.queued, queued];
     if (bound && this.port) queued.ticket = { port: this.port, value: bound.catch(() => undefined) };
-    // A prompt sent while waiting for the trust answer keeps this send's gesture for after Trust
-    // (first held prompt only: one ticket per send). One with a bound ticket takes no other.
+    // A prompt sent while the switch waits for the trust answer keeps this send's gesture for
+    // after Trust (the first held prompt only: one ticket per send).
+    // One with the ticket its Enter bound keeps that, and takes or holds no other.
     if (!queued.ticket && intent.phase === "trust" && intent.queued.length === 1) this.handlers.holdPrompt?.(id);
     // The first prompt held behind the start keeps this send's gesture as its ticket now: the
     // relay grants a prompt only on a gesture under 30 s old, and a harness can take longer to
@@ -605,7 +404,7 @@ export class HarnessSwitch {
       byPerson &&
       !restarts &&
       // A start sent in this same turn takes the Enter itself (its folder check may need it) and
-      // passes it to this prompt as its start credit.
+      // carries it to this prompt as its start credit.
       !intent.startedThisTurn &&
       intent.queued.length === 1 &&
       this.port &&
@@ -625,9 +424,9 @@ export class HarnessSwitch {
     return promise;
   }
 
-  /// A model pick. While a switch is pending it is recorded for the new session; in a live session
-  /// it draws at once and goes to the agent, reverting on refusal. Resolves whether the pick holds:
-  /// false if refused or no session took it.
+  /// A model pick. While a switch is pending it is recorded for the new session; in a live
+  /// session it draws at once and goes to the agent, reverting if the agent refuses it. Resolves
+  /// whether the pick holds: false when the agent refused it or there was no session to take it.
   pickModel(model: string, live?: { sessionId: string; model?: string }): Promise<boolean> {
     const intent = this.intent;
     if (intent) {
@@ -640,8 +439,6 @@ export class HarnessSwitch {
     const pick: NonNullable<SwitchView["model"]> = { sessionId: live.sessionId, from: live.model, model };
     this.modelPick = pick;
     this.configPick = undefined;
-    // The person's pick now is what the chip draws; no earlier held pick draws over it.
-    this.settling = undefined;
     this.changed();
     return port.setModel(model).then(
       () => {
@@ -655,12 +452,12 @@ export class HarnessSwitch {
         if (this.modelPick !== pick) return false;
         this.modelPick = undefined;
         this.changed();
-        this.handlers.notice?.(switchFailedText("model", model, error));
+        this.handlers.notice?.(t("switch.modelFailed", { model, reason: errorText(error) || "?" }));
         return false;
       },
     );
   }
-  /// A permission mode or config pick while a switch is pending; false otherwise.
+  /// A permission mode or config option picked while a switch is pending; false otherwise.
   /// A held pick takes a gesture ticket at once (pane-native transport); a live pick needs none.
   pickMode(mode: string): boolean {
     if (!this.intent) return false;
@@ -676,21 +473,13 @@ export class HarnessSwitch {
       const pick = { sessionId: live.sessionId, configId, from: live.current, value };
       this.configPick = pick;
       this.modelPick = undefined;
-      this.settling = undefined;
       this.changed();
-      void port.setConfig(configId, value).then(
-        () => {
-          if (this.configPick !== pick) return;
-          this.configPick = { ...pick, answered: true };
-          this.changed();
-        },
-        (error) => {
-          if (this.configPick !== pick) return;
-          this.configPick = undefined;
-          this.changed();
-          this.handlers.notice?.(switchFailedText("model", value, error));
-        },
-      );
+      void port.setConfig(configId, value).catch((error) => {
+        if (this.configPick !== pick) return;
+        this.configPick = undefined;
+        this.changed();
+        this.handlers.notice?.(t("switch.modelFailed", { model: value, reason: errorText(error) || "?" }));
+      });
       return true;
     }
     this.holdConfig(this.intent, configId, value);
@@ -698,7 +487,7 @@ export class HarnessSwitch {
     return true;
   }
 
-  /// Records a config pick on `intent`, with its gesture ticket.
+  /// Records a config pick on `intent` for its session, with the pick's gesture ticket.
   private holdConfig(intent: Intent, configId: string, value: string): void {
     intent.config = { ...intent.config, options: { ...intent.config.options, [configId]: value } };
     intent.tickets.set(
@@ -717,20 +506,22 @@ export class HarnessSwitch {
     }
   }
 
-  /// Cancel on a queued prompt: it returns to the composer. The harness keeps starting.
+  /// Cancel on a queued prompt: it leaves the queue and goes back to the composer. The harness
+  /// keeps starting.
   cancelQueued(id: string): void {
     const intent = this.intent;
     const prompt = intent?.queued.find((candidate) => candidate.id === id);
     if (!intent || !prompt) return;
     intent.queued = intent.queued.filter((candidate) => candidate !== prompt);
     this.handlers.restore?.(prompt.text, prompt.attachments);
-    // Back in the composer (`handedBack`): the sender restores nothing.
+    // Back in the composer (`handedBack`): the sender puts nothing back.
     prompt.reject(Object.assign(startCancelled(), { handedBack: true }));
     this.changed();
   }
 
-  /// The composer's Stop while the shown chat's prompts wait for its agent: all go back to the
-  /// composer in order. The harness keeps starting. False when no prompt waits (Stop then stops the turn).
+  /// The composer's Stop while the shown chat's prompts wait for its agent to start: they all go
+  /// back to the composer, in order, as Cancel on each did. The harness keeps starting. False when
+  /// no prompt waits here (Stop stops the running turn then).
   cancelQueuedAll(): boolean {
     const intent = this.intent;
     if (!intent?.shown || intent.queued.length === 0) return false;
@@ -742,8 +533,8 @@ export class HarnessSwitch {
     return true;
   }
 
-  /// After the folder's Trust answer: the waiting switch restarts the same harness and folder and
-  /// sends its kept prompts once (the trust route's re-run, direct.ts).
+  /// After the folder's Trust answer: the switch that waited for it starts the same harness in the
+  /// same folder now, and sends the prompts it kept, once (the trust route's re-run, direct.ts).
   resumeAfterTrust(): void {
     const intent = this.intent;
     if (intent?.phase !== "trust") return;
@@ -752,61 +543,18 @@ export class HarnessSwitch {
     void this.run(intent);
   }
 
-  /// Retry after a failure: restarts the harness (the prompt stays in the composer).
+  /// Retry after a failure: starts the harness again (the prompt stays in the composer).
   retry(): void {
     const intent = this.intent;
-    if (intent?.phase === "failed")
-      void this.switchTo(intent.harness, this.restartFolder(intent), { deferred: !intent.shown });
+    if (intent?.phase === "failed") void this.switchTo(intent.harness, intent.cwd, { deferred: !intent.shown });
   }
 
-  /// The user went elsewhere (another session, fork, default new chat): the switch ends and queued
-  /// prompts return to the composer.
-  /// New Tab page closed (cx-e2aa): an unshown switch (no prompt sent) ends and its session is
-  /// discarded. A shown switch is the chat's own.
+  /// The user went elsewhere (another session, a fork, a default new chat): the switch ends and
+  /// its queued prompts go back to the composer.
+  /// The New Tab page closed (cx-e2aa): a switch a pick started behind it, never shown because no
+  /// prompt went, ends and its session is discarded. A shown switch is the chat's own.
   cancelDeferred(): void {
     if (this.intent && !this.intent.shown) this.cancel();
-  }
-
-  /// The local session a pick on a sessionless page started (e.g. a GPT-6.1 Sol row on a Claude
-  /// page), once its start settles: undefined if no pick is held, it started none (failed, awaits
-  /// Trust, starts on first send) or `timeoutMs` passed. A Cloud start from that page names it as
-  /// `replacesChat`, so the host's hold (AcpmuxPaneReplacements) doesn't refuse it as "a chat is
-  /// already starting in this tab" (cmux#45946).
-  pickSession(timeoutMs: number): Promise<string | undefined> {
-    const settled = (): { sessionId?: string } | undefined => {
-      const intent = this.intent;
-      if (!intent || intent.phase === "failed" || intent.phase === "trust") return {};
-      if (intent.sessionId) return { sessionId: intent.sessionId };
-      // Nothing is starting it: no client runs it (starts on first send, or no connection).
-      if (!intent.running) return {};
-      return undefined;
-    };
-    const now = settled();
-    if (now) return Promise.resolve(now.sessionId);
-    return new Promise((resolve) => {
-      const deadline = this.clock.now() + timeoutMs;
-      let cancelTimer: (() => void) | undefined;
-      const finish = (sessionId: string | undefined) => {
-        cancelTimer?.();
-        unsubscribe();
-        resolve(sessionId);
-      };
-      const check = () => {
-        const done = settled();
-        if (done) return finish(done.sessionId);
-        if (this.clock.now() >= deadline) return finish(undefined);
-        // A shown pick's session is set before its open answers, with no change to draw: look again.
-        cancelTimer = this.clock.schedule(
-          check,
-          Math.min(PICK_SESSION_POLL_MS, Math.max(0, deadline - this.clock.now())),
-        );
-      };
-      const unsubscribe = this.subscribe(() => {
-        const done = settled();
-        if (done) finish(done.sessionId);
-      });
-      check();
-    });
   }
 
   cancel(): void {
@@ -817,15 +565,13 @@ export class HarnessSwitch {
     }
     this.modelPick = undefined;
     this.configPick = undefined;
-    this.settling = undefined;
     this.left = undefined;
-    this.kept.clear();
     this.changed();
   }
 
-  /// The picker highlight rests on `harness` (pointer, arrows, or choices opening on it). Debounced;
-  /// a repeat within PREWARM_REPEAT_MS and the pane's own harness are not sent. The hint names the
-  /// folder a switch would use.
+  /// The highlight rests on `harness` in the picker (the pointer, the arrows, or the choices
+  /// opening on it). Debounced; a repeat of the last hint within PREWARM_REPEAT_MS and the
+  /// harness the pane already runs are not sent. The hint names the folder a switch would use.
   hint(harness: string | undefined): void {
     if (harness === this.hintTarget) return;
     this.cancelHintTimer();
@@ -852,7 +598,7 @@ export class HarnessSwitch {
     this.cancelHint = undefined;
   }
 
-  /// Ends `intent`: discards its started, never-opened session and settles what waits on it.
+  /// Ends `intent`: discards the session it started that nobody opened, settles what waits on it.
   private retire(intent: Intent, restoreQueued: boolean): void {
     if (intent.sessionId && !intent.reused && intent.phase !== "failed") this.port?.discard(intent.sessionId);
     intent.sessionId = undefined;
@@ -864,71 +610,29 @@ export class HarnessSwitch {
     intent.done.resolve(undefined);
   }
 
-  /// A step answered on a client the switch no longer runs on (connection dropped or replaced): the
-  /// connected client, if any, reruns the start; else `connect` does when one comes. A reconnect
-  /// during the old step left it to that step.
-  private runOnNextClient(intent: Intent): void {
-    if (this.port && !intent.running && intent.phase !== "failed" && intent.phase !== "trust") void this.run(intent);
-  }
-
-  /// A start whose acpmux connection was lost before the pane replaced it: no failure, no card.
-  /// Prompts stay held, the switch stays starting; a reconnect runs it on the next client
-  /// (`connect`), meanwhile it asks this client again at 1 s, 2 s, ... up to 15 s while current.
-  private retryAfterLoss(intent: Intent, port: SwitchPort, error: unknown): void {
-    // The app's log still says what failed (#44964).
-    logStartFailure(intent.harness, intent.sessionId, startFailureCause(error));
-    const delay = Math.min((intent.lossRetry?.delay ?? 500) * 2, 15_000);
-    if (intent.lossRetry) clearTimeout(intent.lossRetry.timer);
-    const timer = setTimeout(() => {
-      if (this.intent === intent && this.port === port) this.runOnNextClient(intent);
-    }, delay);
-    intent.lossRetry = { timer, delay };
-  }
-
   private async run(intent: Intent): Promise<void> {
     const port = this.port;
     if (!port || intent.running) return;
-    if (intent.lossRetry) clearTimeout(intent.lossRetry.timer);
     let sessionId = intent.sessionId;
-    // A chat on another machine starts with the first send, never a pick (cx-k21v).
+    // A chat on another machine starts with the first send, never with a pick (cx-k21v).
     if (!sessionId && intent.queued.length === 0 && port.startsOnSend?.()) return;
     intent.running = port;
     if (!sessionId) {
-      // A start that never answers fails into the switch's card with Retry and held prompts back in
-      // the composer, not under a Thinking line forever (cmux#55755).
-      let expired = false;
-      const stopDeadline = this.clock.schedule(() => {
-        if (this.intent !== intent || intent.running !== port || intent.phase !== "starting") return;
-        expired = true;
-        intent.running = undefined;
-        this.fail(intent, new Error(t("switch.startTimedOut", { agent: agentName(intent.harness) })));
-      }, START_DEADLINE_MS);
       try {
         sessionId = await port.create(intent.harness, intent.cwd, intent.config.model);
       } catch (error) {
-        stopDeadline();
-        if (expired) return;
         if (intent.running === port) intent.running = undefined;
-        // A dropped connection is not a failure: the next client reruns it.
-        if (this.intent !== intent) return;
-        if (this.port !== port) return this.runOnNextClient(intent);
-        if (isConnectionLoss(error)) return this.retryAfterLoss(intent, port, error);
+        // A dropped connection is not a failure: the next client runs it again.
+        if (this.intent !== intent || this.port !== port) return;
         this.fail(intent, error);
         return;
       }
-      stopDeadline();
-      // Answered after the deadline failed it or a newer pick: nobody uses that session.
-      if (expired || this.intent !== intent) {
+      if (this.intent !== intent) {
         if (sessionId) port.discard(sessionId);
         return;
       }
       if (!sessionId) {
-        if (intent.running === port) intent.running = undefined;
-        // A client dropped or replaced while `session/new` was out answers no session (direct.ts
-        // startSession on a closed client): not a failure, the next client reruns the start. Failing
-        // showed "cmux did not start a session" though acpmux had started it (Leo, 2026-11-17: "i also
-        // ran into this error jsut now when starting a chat!").
-        if (this.port !== port) return this.runOnNextClient(intent);
+        intent.running = undefined;
         this.fail(intent, new Error(t("switch.noSession")));
         return;
       }
@@ -945,104 +649,66 @@ export class HarnessSwitch {
       opened = await port.open(sessionId);
     } catch (error) {
       if (intent.running === port) intent.running = undefined;
-      if (this.intent !== intent) return;
-      if (this.port !== port) return this.runOnNextClient(intent);
-      if (isConnectionLoss(error)) return this.retryAfterLoss(intent, port, error);
+      if (this.intent !== intent || this.port !== port) return;
       this.fail(intent, error);
       return;
     }
     if (this.intent !== intent) return;
-    // A newer open of this chat won (its store sub fell and reopened, issue 44964): if the chat is
-    // on screen and attached, the start counts as opened, not "cmux did not start a session".
-    if (!opened && this.port === port && port.shown()?.sessionId === sessionId) {
-      const attached = await port.attached?.(sessionId).catch(() => false);
-      if (this.intent !== intent) return;
-      if (attached && port.shown()?.sessionId === sessionId) opened = sessionId;
-    }
     if (!opened) {
-      if (intent.running === port) intent.running = undefined;
-      if (this.port !== port) return this.runOnNextClient(intent);
-      this.fail(intent, new Error(t("switch.noSession")));
+      intent.running = undefined;
+      if (this.port === port) this.fail(intent, new Error(t("switch.noSession")));
       return;
     }
     this.left = undefined;
-    // The chat opened: what another agent's start held for a way back is nobody's now.
-    this.kept.clear();
     this.handlers.opened?.(opened);
-    // What was picked while acpmux started the harness. A pick the opened session already has is
-    // not sent: the first prompt waits on every pick, and each is a round trip to the agent, seconds
-    // apiece on a busy Mac (Leo, 2026-11-05, on a new chat: "it thinks so so long..."). The model
-    // goes first and the rest after it, together: a model switch resets an effort or Fast tier the
-    // new model lacks (cmux-codex-acp `set_option`), so an effort sent beside it could land first
-    // and be reset, and the chat ran on the model's default level, not the one picked (Leo
-    // 2026-11-17: picks "don't randomly change to other things").
+    // What was picked while acpmux started the harness, one request at a time, in pick order of kind.
+    // A pick the opened session already has is not sent: the first prompt waits on every pick, and
+    // each is a round trip to the agent, seconds apiece on a busy Mac (Leo, 2026-11-05, on a new
+    // chat: "it thinks so so long..."). A model switch can reset the options the session reported,
+    // so with one in flight every option pick still goes.
     const { model, mode, options } = intent.config;
     const live = port.shown();
     const switchesModel = model !== undefined && model !== live?.model;
-    // What the agent answered for, drawn over the session's reports until they name it (`Settling`).
-    const settled: { model?: Settling["model"]; mode?: Settling["mode"]; options: Settling["options"][number][] } = {
-      options: [],
-    };
-    if (model && switchesModel)
-      await port.setModel(model).then(
-        () => {
-          settled.model = { ...(live?.model !== undefined && { from: live.model }), value: model };
-        },
-        (error) => this.refused(model, error),
-      );
-    if (this.intent !== intent) return;
     const applied: Promise<void>[] = [];
-    // A pick the host refuses (transport refusal) says so; other refusals stay quiet.
+    if (model && switchesModel) applied.push(port.setModel(model).catch((error) => this.refused(model, error)));
+    // A pick the host refuses (a transport refusal) says so; any other refusal stays quiet, as before.
     const pickRefused = (error: unknown) => {
       if (isHostRefusal(error)) this.handlers.notice?.(errorMessage(error));
     };
     const ticket = (key: string) => intent.tickets.get(key) ?? Promise.resolve(undefined);
     // A pick held before the session named its options (a New Tab combo's effort or Fast) goes under
-    // the opened session's own option id and value; with no such option or value, or an empty list,
-    // it is not sent. If the attach carried no list at all (older acpmux, port that can't read it),
-    // picks go as held and the agent answers. After a model switch the listed levels were the old
-    // model's: an effort goes under the session's effort option whatever it listed.
+    // the opened session's own option id and value; one it offers no option or no such value for is
+    // not sent, and a session that reports an empty list takes none. A session whose attach carried
+    // no list at all (an older acpmux, a port that cannot read it) has said nothing to resolve the
+    // picks against: they go as they were held, as before, and the agent answers for them.
     const offered = live?.configOptions;
     // A held mode the agent refuses always says so: a company-managed Mac's Claude Code settings can
-    // disable a mode, leaving the chat on another with no reason.
+    // disable a mode, and the chat would otherwise run on another one with no reason given.
     if (mode && mode !== live?.modeId)
       applied.push(
         ticket("mode")
           .then((t) => port.setMode(mode, t))
-          .then(
-            () => {
-              settled.mode = { ...(live?.modeId !== undefined && { from: live.modeId }), value: mode };
-            },
-            (error) => this.handlers.notice?.(switchFailedText("mode", mode, error)),
-          ),
+          .catch((error) => this.handlers.notice?.(t("switch.modeFailed", { mode, reason: errorText(error) || "?" }))),
       );
     for (const [configId, value] of Object.entries(options)) {
-      const pick = offered
-        ? heldOptionPick(configId, value, offered, { anyEffortLevel: switchesModel })
-        : { configId, value };
+      const pick = offered ? heldOptionPick(configId, value, offered) : { configId, value };
       if (!pick) continue;
-      const current = offered?.find((option) => option.id === pick.configId)?.currentValue ?? undefined;
-      if (!switchesModel && current === pick.value) continue;
-      // The ticket is bound to this config pick. `heldOptionPick` may rename an effort or Fast option
-      // to the opened harness's id; the native relay accepts those aliases.
+      if (!switchesModel && offered?.find((option) => option.id === pick.configId)?.currentValue === pick.value)
+        continue;
+      // The ticket is bound to this config pick. `heldOptionPick` may rename an effort or Fast
+      // option to the id the opened harness reports; the native relay accepts those aliases.
       applied.push(
         ticket(`config:${configId}`)
           .then((t) => port.setConfig(pick.configId, pick.value, t))
-          .then(() => {
-            settled.options.push({
-              configId: pick.configId,
-              ...(current !== undefined && { from: current }),
-              value: pick.value,
-            });
-          }, pickRefused),
+          .catch(pickRefused),
       );
     }
-    // Prompts go after the picks, so the first turn runs on what the user chose.
+    // Prompts go out after the picks, so the first turn runs on what the user chose.
     await Promise.all(applied);
     if (this.intent !== intent) return;
-    if (settled.model || settled.mode || settled.options.length) this.settling = { sessionId: opened, ...settled };
-    // A ticket from an earlier connection cannot cross a reconnect. Sending without it would recreate
-    // the failed bubble, so return the prompts to the composer; the next Enter starts a fresh switch.
+    // A ticket taken on an earlier connection cannot cross the reconnect boundary. Sending the
+    // prompt without it would recreate the issue's failed bubble, so return it to the composer and
+    // make the next Enter start a fresh switch with a new gesture.
     if (intent.queued.some((prompt) => prompt.ticket && prompt.ticket.port !== port)) {
       this.handBack(intent.queued);
       for (const prompt of intent.queued) prompt.reject(Object.assign(startCancelled(), { handedBack: true }));
@@ -1054,9 +720,10 @@ export class HarnessSwitch {
       intent.done.resolve(undefined);
       return;
     }
-    // Each prompt goes with its own ticket: the first send's (#23031), or the composer's bound at
-    // Enter for a send held for files. Without one it uses the port's live-gesture path.
-    // A prompt joining while these resolve gets its own collected before any goes.
+    // Each prompt goes with its own ticket: the first one's send took (#23031), or the one the
+    // composer bound at the Enter of a send it held for its files. One without a ticket falls back
+    // to the port's normal live-gesture path.
+    // A prompt that joins while they resolve gets its own collected too, before any goes.
     const tickets = new Map<Queued, string | undefined>();
     for (;;) {
       const missing = intent.queued.filter((prompt) => !tickets.has(prompt));
@@ -1070,48 +737,18 @@ export class HarnessSwitch {
     }
     const queued = intent.queued;
     intent.queued = [];
-    const handedPrompts = queued.map(({ id, text, attachments, at }) => ({ id, text, attachments, at }));
-    if (settled.model || settled.mode || settled.options.length || handedPrompts.length) {
-      this.settling = {
-        sessionId: opened,
-        ...settled,
-        ...(handedPrompts.length ? { prompts: handedPrompts } : {}),
-      };
-    }
     this.intent = undefined;
     for (const prompt of queued) {
-      port.send(prompt.text, prompt.attachments, prompt.id, tickets.get(prompt)).then(
-        (value) => {
-          this.dropSettlingPrompt(opened, prompt.id);
-          prompt.written?.();
-          prompt.resolve(value);
-        },
-        (error) => {
-          this.dropSettlingPrompt(opened, prompt.id);
-          prompt.reject(error);
-        },
-      );
+      port.send(prompt.text, prompt.attachments, prompt.id, tickets.get(prompt)).then((value) => {
+        prompt.written?.();
+        prompt.resolve(value);
+      }, prompt.reject);
     }
     this.changed();
     intent.done.resolve(opened);
   }
 
-  /// Drops a handed-off prompt once its send settles (or fails), when `reconcile` has not already seen it.
-  private dropSettlingPrompt(sessionId: string, promptId: string): void {
-    const settling = this.settling;
-    if (!settling || settling.sessionId !== sessionId || !settling.prompts?.length) return;
-    const nextPrompts = settling.prompts.filter((prompt) => prompt.id !== promptId);
-    if (nextPrompts.length === settling.prompts.length) return;
-    if (!settling.model && !settling.mode && !settling.options.length && nextPrompts.length === 0) {
-      this.settling = undefined;
-    } else {
-      const { prompts: _dropped, ...rest } = settling;
-      this.settling = nextPrompts.length ? { ...rest, prompts: nextPrompts } : rest;
-    }
-    this.changed();
-  }
-
-  /// Prompts returned to the composer with their attachments.
+  /// Prompts the composer gets back, with their attachments; nothing is lost.
   private handBack(prompts: Queued[]): void {
     this.handlers.restore?.(
       prompts.map((prompt) => prompt.text).join("\n\n"),
@@ -1120,78 +757,40 @@ export class HarnessSwitch {
   }
 
   private refused(model: string, error: unknown): void {
-    this.handlers.notice?.(switchFailedText("model", model, error));
+    this.handlers.notice?.(t("switch.modelFailed", { model, reason: errorText(error) || "?" }));
   }
 
   private fail(intent: Intent, error: unknown): void {
-    // Trust is a separate binary decision in the pane: its question owns the next step, never a
-    // generic "Couldn't start" card. The switch keeps harness, folder and prompts and waits; Trust
-    // reruns it (`resumeAfterTrust`) and sends them once (cx-nn3e).
+    // Trust is a separate binary decision in the pane: the one trust question owns the next step,
+    // never a generic "Couldn't start" card with Retry. The switch keeps its harness, folder and
+    // prompts and waits; Trust runs it again (`resumeAfterTrust`) and sends them once (cx-nn3e).
     if (isTrustRefusal(error)) {
       intent.phase = "trust";
       intent.error = undefined;
       intent.code = undefined;
-      intent.signInExpired = undefined;
-      intent.cause = undefined;
-      // The Trust click's gesture goes to the answer; the prompt keeps its own send's.
+      // The Trust click's gesture goes to the answer; the prompt keeps its own send's gesture.
       const first = intent.queued[0];
       if (first && !first.ticket) this.handlers.holdPrompt?.(first.id);
       this.changed();
       return;
     }
     intent.phase = "failed";
-    // acpmux's spawn error is only the io error ("No such file or directory"), same for a missing CLI
-    // and a gone folder; its `recovery` says which, so the card reads both: a missing agent gets
-    // Install, not a dead end.
-    const typed = error as { errorKind?: unknown; recovery?: unknown } | undefined;
-    const recovery =
-      typed?.errorKind === "spawn.failed" && typeof typed.recovery === "string" ? typed.recovery : undefined;
-    intent.error = [startErrorMessage(error) || t("switch.unknownError"), recovery].filter(Boolean).join("\n");
-    intent.code = startFailureCode(error);
-    // The cause stays under Details and goes to the app's log with the chat, so a start failing for
-    // every agent at once is distinguishable (#44964).
-    intent.cause = startFailureCause(error);
-    logStartFailure(intent.harness, intent.sessionId, intent.cause);
-    // An agent not signed in: cmux-tui codes it for another machine; acpmux on this Mac gives
-    // `data.reason` only. Either is the one sign-in code the card reads (hq#11225).
-    const signIn = error as { reason?: unknown; errorKind?: unknown } | undefined;
-    if (intent.code === SIGN_IN_REQUIRED || signIn?.reason === SIGN_IN_REASON) {
-      intent.code = SIGN_IN_REQUIRED;
-      intent.signInExpired = signIn?.errorKind === "auth.expired" ? true : undefined;
-    } else intent.signInExpired = undefined;
-    // A missing agent or unserved model route: cmux-tui codes them for another machine; acpmux here
-    // gives `data.reason` only. Either reads as one code (hq#11225).
-    if (!intent.code && typeof signIn?.reason === "string") {
-      if (signIn.reason === NOT_INSTALLED_REASON) intent.code = HARNESS_MISSING;
-      else if (ROUTE_REASONS.has(signIn.reason)) intent.code = ROUTE_UNAVAILABLE;
-    }
+    intent.error = errorText(error) || t("switch.unknownError");
+    const code = (error as { code?: unknown } | undefined)?.code;
+    intent.code = typeof code === "string" ? code : undefined;
     if (intent.queued.length) {
       this.handBack(intent.queued);
-      // Prompts are back in the composer (`handedBack`); acpmux's refusal reason rides along.
+      // The prompts are back in the composer (`handedBack`); acpmux's refusal reason rides along.
       const refusal = error as { reason?: unknown } | undefined;
       const reason = Object.assign(new Error(intent.error), {
         handedBack: true,
         ...(typeof refusal?.reason === "string" ? { reason: refusal.reason } : {}),
-        // The cause, for a caller's own card (New Tab's): startFailureCause reads it back.
-        ...(intent.cause ? { startCause: intent.cause } : {}),
-        // Its code, apart from `code` (a handed-back prompt's failure reads `code`): read back through
-        // startFailureCode so New Tab words the start as this card does.
-        ...(intent.code ? { startCode: intent.code } : {}),
       });
       for (const prompt of intent.queued) prompt.reject(reason);
       intent.queued = [];
     }
     this.changed();
     intent.done.resolve(undefined);
-  }
-
-  /// Where an ended start restarts (Retry, a send after failure, a pick naming no folder): its own
-  /// folder, unless the pane refused it (`transport.path_outside_roots`). Then the pane's current
-  /// start folder, or `null` (host fills it), never the refused one (cmux#40938).
-  private restartFolder(intent: Intent): string | null | undefined {
-    if (!refusedFolder(intent)) return intent.cwd;
-    const start = this.port?.startFolder?.();
-    return start && start !== intent.cwd ? start : null;
   }
 
   private changed(): void {
@@ -1206,16 +805,13 @@ export class HarnessSwitch {
           sessionId: intent.sessionId,
           error: intent.error,
           code: intent.code,
-          ...(intent.signInExpired && { signInExpired: true as const }),
-          ...(intent.cause && { cause: intent.cause }),
-          queued: intent.queued.map(({ id, text, attachments, at }) => ({ id, text, attachments, at })),
+          queued: intent.queued.map(({ id, text, at }) => ({ id, text, at })),
           config: intent.config,
           cwd: intent.cwd,
         },
       }),
       ...(this.modelPick && { model: this.modelPick }),
       ...(this.configPick && { config: this.configPick }),
-      ...(this.settling && { settling: this.settling }),
     };
     for (const listener of this.listeners) listener();
   }
@@ -1229,20 +825,17 @@ export class HarnessSwitch {
 /// saved default or the profile's own model (`start`, acpmux start_defaults.rs), else the one last
 /// picked on it here (lastPick.ts) while the harness still offers it, else acpmux's catalog
 /// default, else what a session acpmux last started there reported, else its last session's, else
-/// the catalog's first. For New Tab (`newTab`), acpmux's New Tab start (`start.newTab`) stands in
-/// for `start`: a pick in a chat saves acpmux's default, and New Tab is no chat (Leo 2026-11-27:
-/// "it should purely just be new tab"). Its last pick here is then New Tab's own (ComposerPickers).
+/// the catalog's first.
 export function defaultModel(
   harness: string,
   catalog: Catalog,
   profiles: HarnessProfiles = harnessProfiles,
   folder?: string,
-  newTab = false,
 ): string | undefined {
   const profile = profiles.get(harness);
-  const started = catalog.find((entry) => entry.id === harness)?.start;
-  const start = newTab && started?.newTab ? started.newTab : started;
-  // A saved default or the profile's own model wins over this page's last pick: acpmux starts the chat on it.
+  const start = catalog.find((entry) => entry.id === harness)?.start;
+  // A saved default (acpmux defaults, or a pick acpmux saved) or the profile's own model wins over
+  // this page's last pick: acpmux starts the chat on it.
   const decided = start?.modelSource === "saved" || start?.modelSource === "profile" ? start.model : undefined;
   return (
     decided ??
@@ -1254,42 +847,11 @@ export function defaultModel(
   );
 }
 
-/// The model last picked on `harness` in `folder` (lastPick.ts), if the harness still offers it.
+/// The model last picked on `harness` in `folder` (lastPick.ts), while the harness still offers it.
 export function lastOfferedModel(harness: string, catalog: Catalog, folder?: string): string | undefined {
   const picked = lastModel(harness, folder);
   const models = catalog.find((entry) => entry.id === harness)?.models ?? [];
   return picked && (models.length === 0 || models.some((model) => model.id === picked)) ? picked : undefined;
-}
-
-/// `raw` with a finished switch's picks and handed-off prompts drawn until the session reports them (`Settling`).
-function withSettling(raw: AcpmuxSnapshot, settling: Settling | undefined): AcpmuxSnapshot {
-  if (!settling || raw.sessionId !== settling.sessionId) return raw;
-  const summary = raw.summary;
-  const replaces = (pick: { from?: string; value: string } | undefined, reported: string | undefined) =>
-    pick !== undefined && reported === pick.from && reported !== pick.value;
-  let nextSummary = summary;
-  if (summary && summary.sessionId === settling.sessionId) {
-    if (replaces(settling.model, summary.model))
-      nextSummary = { ...nextSummary!, model: settling.model!.value, confirmedModel: summary.model };
-    if (summary.modes && replaces(settling.mode, summary.modes.currentModeId))
-      nextSummary = { ...nextSummary!, modes: { ...summary.modes, currentModeId: settling.mode!.value } };
-    if (summary.configOptions && settling.options.length) {
-      const configOptions = summary.configOptions.map((option) => {
-        const pick = settling.options.find((candidate) => candidate.configId === option.id);
-        return pick && replaces(pick, option.currentValue) ? { ...option, currentValue: pick.value } : option;
-      });
-      if (configOptions.some((option, at) => option !== summary.configOptions![at]))
-        nextSummary = { ...nextSummary!, configOptions };
-    }
-  }
-  const pendingRows =
-    settling.prompts?.filter((prompt) => !promptInSnapshot(raw, prompt.id)).map(queuedSwitchRow) ?? [];
-  if (nextSummary === summary && pendingRows.length === 0) return raw;
-  return {
-    ...raw,
-    ...(nextSummary !== summary ? { summary: nextSummary } : {}),
-    ...(pendingRows.length ? { rows: [...raw.rows, ...pendingRows] } : {}),
-  };
 }
 
 export function applySwitch(
@@ -1300,9 +862,8 @@ export function applySwitch(
 ): AcpmuxSnapshot {
   const intent = view.intent;
   if (!intent) {
-    const base = withSettling(raw, view.settling);
     const pick = view.model;
-    const summary = base.summary;
+    const summary = raw.summary;
     if (
       pick &&
       summary &&
@@ -1310,15 +871,13 @@ export function applySwitch(
       summary.model !== pick.model &&
       (summary.model === pick.from || !pick.answered)
     )
-      return { ...base, summary: { ...summary, model: pick.model, confirmedModel: summary.model } };
+      return { ...raw, summary: { ...summary, model: pick.model, confirmedModel: summary.model } };
     const config = view.config;
-    if (!config || !summary || summary.sessionId !== config.sessionId) return base;
+    if (!config || !summary || summary.sessionId !== config.sessionId) return raw;
     const option = summary.configOptions?.find((item) => item.id === config.configId);
-    if (!option || option.currentValue === config.value) return base;
-    // Answered, and the session reports another value than the pick left: it is the session's.
-    if (config.answered && option.currentValue !== config.from) return base;
+    if (!option || option.currentValue === config.value) return raw;
     return {
-      ...base,
+      ...raw,
       summary: {
         ...summary,
         configOptions: summary.configOptions?.map((item) =>
@@ -1333,8 +892,9 @@ export function applySwitch(
   const profile = profiles.get(intent.harness);
   const config = intent.config;
   const predicted = config.model ?? live?.model ?? defaultModel(intent.harness, catalog, profiles, intent.cwd);
-  // Before the session reports, use the mode acpmux answers it will start in (`_acpmux/start_mode`,
-  // kept per harness and folder), never the last chat's mode or another folder's answer.
+  // Before the session reports, the mode acpmux answers it will start the chat in
+  // (`_acpmux/start_mode`, kept per harness and folder), never the mode the harness's last chat
+  // ran, nor another folder's answer; none without an answer for this folder.
   const modes =
     live?.modes ??
     (profile?.modes && {
@@ -1344,44 +904,19 @@ export function applySwitch(
           ? undefined
           : exactStartMode(intent.harness, intent.cwd)?.modeId,
     });
-  const entry = catalog.find((candidate) => candidate.id === intent.harness);
-  // A held mode with no modes to name it (first chat on this page, session not attached) is named
-  // from the harness family's menu, so the access chip survives into the chat's first frames.
-  const familyMenu = !modes && config.mode ? harnessFamilyMenu(entry?.family, intent.harness) : undefined;
-  const heldModes = familyMenu && {
-    availableModes: familyMenu.rows.map(({ id, name, description }) => ({ id, name, description })),
-  };
-  const reported = live?.configOptions ?? profile?.configOptions;
-  // A held effort with no effort option is drawn on one built from the picked model's catalog
-  // levels, so the chip keeps the picked level, not acpmux's start level.
-  const heldEffort = Object.entries(config.options).find(([id]) => isEffortOption({ id }));
-  const levels = entry?.models.find((choice) => choice.id === predicted)?.efforts ?? [];
-  const configOptions =
-    heldEffort && levels.length > 1 && !reported?.some(isEffortOption)
-      ? [
-          ...(reported ?? []),
-          {
-            id: heldEffort[0],
-            category: "thought_level",
-            currentValue: heldEffort[1],
-            options: levels.map((value) => ({ value })),
-          },
-        ]
-      : reported;
+  const configOptions = live?.configOptions ?? profile?.configOptions;
   const held = { ...config.options };
   for (const [configId, value] of Object.entries(config.options)) {
-    // A session lists its model's levels; a held effort is one the composer offered for the picked model.
-    const pick = heldOptionPick(configId, value, configOptions ?? [], { anyEffortLevel: true });
+    const pick = heldOptionPick(configId, value, configOptions ?? []);
     if (pick && !(pick.configId in held)) held[pick.configId] = pick.value;
   }
-  const shownModes = modes ?? heldModes;
   const summary: Summary = {
     ...(live ?? { sessionId: "", turnCount: 0, cwd: raw.summary?.cwd ?? intent.cwd }),
     harness: intent.harness,
     model: predicted,
     // Nothing to confirm before a session: the composer sequences picks against what it draws.
     confirmedModel: live ? live.model : predicted,
-    modes: shownModes && config.mode ? { ...shownModes, currentModeId: config.mode } : shownModes,
+    modes: modes && config.mode ? { ...modes, currentModeId: config.mode } : modes,
     configOptions: configOptions?.map((option) =>
       option.id in held ? { ...option, currentValue: held[option.id] } : option,
     ),
@@ -1393,13 +928,19 @@ export function applySwitch(
     phase: intent.phase === "failed" ? "failed" : intent.shown ? "starting" : "deferred",
     ...(intent.error && { error: intent.error }),
     ...(intent.code && { code: intent.code }),
-    ...(intent.signInExpired && { signInExpired: true as const }),
-    ...(intent.cause && { cause: intent.cause }),
   };
-  // A held prompt reads as sent: no start status (the Thinking line covers it, conversation/turns.ts).
-  // It draws what its send's row and acpmux's echo draw (direct/queue.ts `sentRowContent`): pastes and
-  // images from the Enter, not words alone (#66280).
-  const queued: AcpmuxRow[] = intent.queued.map(queuedSwitchRow);
+  // A held prompt reads as sent: no start status on it (the Thinking line under it covers the
+  // start, conversation/turns.ts), and its footer keeps the room the sent prompt's has.
+  const queued: AcpmuxRow[] = intent.queued.map((prompt) => ({
+    id: `local-${prompt.id}`,
+    // The sent prompt keeps this id as version 1, so its row draws again once it went.
+    version: 0,
+    at: prompt.at,
+    kind: "user",
+    text: prompt.text,
+    pending: true,
+    queued: prompt.id,
+  }));
   if (!intent.shown || attached)
     return { ...raw, summary, switching, rows: queued.length ? [...raw.rows, ...queued] : raw.rows };
   return {
@@ -1421,14 +962,4 @@ export function applySwitch(
     unavailable: undefined,
     missingReason: undefined,
   };
-}
-
-/// The key a left start's picks are kept under (`HarnessSwitch.kept`): its agent and its folder.
-function keptKey(harness: string, cwd: string | undefined): string {
-  return `${harness}\u0000${cwd ?? ""}`;
-}
-
-/// The pane's relay refused the intent's folder (AcpmuxPathPolicy): it is outside the pane's roots.
-function refusedFolder(intent: { phase: string; code?: string; cwd?: string }): boolean {
-  return intent.phase === "failed" && intent.code === "transport.path_outside_roots" && !!intent.cwd;
 }

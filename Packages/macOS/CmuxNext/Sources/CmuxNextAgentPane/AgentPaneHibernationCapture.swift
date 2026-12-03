@@ -13,14 +13,6 @@ public struct AgentPaneHibernationCapture {
     /// Whether the page is still mounted where the user can see it.
     public var isOnScreen: Bool { view.window != nil && !view.isHiddenOrHasHiddenAncestor }
 
-    /// Whether the person can see the page now: mounted on screen in a window that is visible, not
-    /// miniaturized and not fully covered (the same sight app health times pages by,
-    /// ``PageWebView/isShownForHealth``). Not input idleness: a chat someone only reads is in sight.
-    public var isInSight: Bool {
-        guard isOnScreen, let window = view.window else { return false }
-        return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
-    }
-
     /// A bounded, appearance-tagged frame for hidden-page hibernation. The caller retains the
     /// page if this cannot produce the snapshot that covers its next first frame.
     public func frame() async -> (image: CGImage, size: NSSize, appearance: NSAppearance.Name?)? {
@@ -32,15 +24,15 @@ public struct AgentPaneHibernationCapture {
     }
 
     /// Reads restorable state and holds a usable cover when the page's engine can draw it.
-    /// What the page says it cannot hand back keeps it (``AgentPaneWakeState/keepReason(_:hasHandshake:)``).
+    /// `keepsDraft`: a composer holding a draft keeps the page (``AgentPaneWakeState/keepReason(_:hasHandshake:keepsDraft:)``).
     public func capture(
-        key: String, images: AgentPaneLaunchImages, requiresFrame: Bool,
+        key: String, images: AgentPaneLaunchImages, requiresFrame: Bool, keepsDraft: Bool = false,
         wake: @MainActor (AgentPaneView) async -> AgentPaneWakeState?,
         snapshot: @MainActor (AgentPaneView) async -> (image: CGImage, size: NSSize, appearance: NSAppearance.Name?)?
     ) async -> (wake: AgentPaneWakeState?, kept: String?) {
         let wasNewTab = view.model.newTab != nil
         let state = await wake(view)
-        if let reason = AgentPaneWakeState.keepReason(state, hasHandshake: view.model.hasHandshake) { return (state, reason) }
+        if let reason = AgentPaneWakeState.keepReason(state, hasHandshake: view.model.hasHandshake, keepsDraft: keepsDraft) { return (state, reason) }
         // Chromium draws over native covers. An untouched New Tab instead uses its native
         // context to rebuild. Never capture that hidden CEF surface: CEFThumbnail documents
         // the renderer-exit crash in the pinned engine's hidden capture path.

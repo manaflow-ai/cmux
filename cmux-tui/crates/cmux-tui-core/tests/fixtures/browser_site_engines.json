@@ -16,7 +16,6 @@
       "rules": "defaults",
       "cases": [
         ["https://open.spotify.com/track/1", "webkit"],
-        ["https://open.spotify.com/album/2mxjaerL9JdNbLnGdCfh8Q", "webkit"],
         ["https://spotify.com/", "webkit"],
         ["https://www.netflix.com/browse", "webkit"],
         ["https://www.disneyplus.com/", "webkit"],

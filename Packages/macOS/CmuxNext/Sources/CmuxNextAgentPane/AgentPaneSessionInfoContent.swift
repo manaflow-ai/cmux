@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
 import CmuxNextWakeups
-import CmuxVisibleRows
 
 /// What a section or row needs from the panel: its colors and how a click reaches the page. A value,
 /// not the store, so a row holds no reference to it.
@@ -154,7 +153,7 @@ extension AgentPaneSessionInfoModel {
 /// The panel's content: a scroll view over the list, drawn again when the store's model or colors
 /// change. AppKit, no SwiftUI (plans/cmux-next/no-swiftui-DESIGN.md).
 final class AgentPaneSessionInfoContent: NSView {
-    private let scroll = OverlayScrollView()
+    private let scroll = NSScrollView()
     private let list = SessionInfoListView()
     private let edgeFadeMask = CAGradientLayer()
     private weak var store: AgentPaneSessionInfoStore?
@@ -167,10 +166,7 @@ final class AgentPaneSessionInfoContent: NSView {
         super.init(frame: .zero)
         let clip = SessionInfoClipView(frame: .zero)
         scroll.contentView = clip
-        clip.onGeometryChange = { [weak self] in
-            self?.updateEdgeFades()
-            self?.list.scrolled()
-        }
+        clip.onGeometryChange = { [weak self] in self?.updateEdgeFades() }
         scroll.drawsBackground = false
         // No scroller at all, as Claude Code's panel: the list scrolls by wheel, trackpad and keyboard,
         // and the edge fades say there is more (Leo, 2026-11-03: "i mean there's literally no scrollbar
@@ -205,14 +201,14 @@ final class AgentPaneSessionInfoContent: NSView {
         // pixels leave the list untouched. At either scroll edge that end becomes fully opaque.
         let topAlpha: CGFloat = offset <= 1 ? 1 : 0
         let bottomAlpha: CGFloat = offset >= maxOffset - 1 ? 1 : 0
-        // Eased bands, as `ScrollEdgeFadeView`'s: smoothstep from the edge to full ink, so the fade
-        // ends in no line (Leo 2026-11-22: "simultaneously a fade AND a hard break").
-        let n = ScrollEdgeFadeView.bandSamples
-        let fadeFraction = min(0.5, Metrics.scrollEdgeFade / max(1, scroll.contentView.bounds.height))
-        let ramp = (0...n).map { CGFloat($0) / CGFloat(n) }
-        let alphas = ramp.map { max(topAlpha, ScrollEdgeFadeView.ease($0)) } + ramp.map { max(bottomAlpha, ScrollEdgeFadeView.ease(1 - $0)) }
-        edgeFadeMask.colors = alphas.map { NSColor.black.withAlphaComponent($0).cgColor }
-        edgeFadeMask.locations = (ramp.map { fadeFraction * $0 } + ramp.map { 1 - fadeFraction + fadeFraction * $0 }).map { NSNumber(value: Double($0)) }
+        let fadeFraction = min(0.5, 18 / max(1, scroll.contentView.bounds.height))
+        edgeFadeMask.colors = [
+            NSColor.black.withAlphaComponent(topAlpha).cgColor,
+            NSColor.black.cgColor,
+            NSColor.black.cgColor,
+            NSColor.black.withAlphaComponent(bottomAlpha).cgColor,
+        ]
+        edgeFadeMask.locations = [NSNumber(value: 0), NSNumber(value: Double(fadeFraction)), NSNumber(value: Double(1 - fadeFraction)), NSNumber(value: 1)]
         edgeFadeMask.frame = scroll.contentView.bounds
     }
 
@@ -227,12 +223,6 @@ final class AgentPaneSessionInfoContent: NSView {
 
     /// The list's views, for tests.
     var lines: [SessionInfoLineView] { list.subviews.compactMap { $0 as? SessionInfoLineView } }
-
-    /// The list, for the visible-rows contract (AgentPaneSessionInfoVisibleRowsTests).
-    var rows: SessionInfoListView { list }
-
-    /// The scroll view over the list, for the visible-rows contract.
-    var scrollView: NSScrollView { scroll }
 
     private func reload() {
         guard let store else { return }
@@ -272,35 +262,10 @@ private final class SessionInfoClipView: NSClipView {
     }
 }
 
-/// The list's document view: its items laid out top down at the scroll view's width. Only the items in
-/// view and one viewport each side have views (Leo, 2026-11-18: "we draw the visible area, right?");
-/// every other item is a slot height, measured once its view has been, estimated until then. A model
-/// change rebuilds only the mounted lines whose value changed and moves no view that kept its slot.
+/// The list's document view: its items laid out top down at the scroll view's width.
 final class SessionInfoListView: NSView {
     override var isFlipped: Bool { true }
-    /// The list's row work: lines configured, measured or moved, and items compared, per event.
-    let listWork = ListWorkMeter()
-    /// Keys measured in this placing pass: a line measured and framed in one pass is laid out once.
-    private var laidThisPass: Set<String> = []
     private var items: [SessionInfoItem] = []
-    /// Each item's key (its line's id, else its kind and place), and each key's index.
-    private var keys: [String] = []
-    private var indexByKey: [String: Int] = [:]
-    /// Each item's slot: its top and the room it takes, by index, and the items in view (RowSlots).
-    private var slots = RowSlots(start: Double(SessionInfoMetrics.padding))
-    /// View heights measured at `measuredWidth`, by key; an item without one has its estimate.
-    private var measured: [String: CGFloat] = [:]
-    private var measuredWidth: CGFloat = -1
-    /// The list's views by key: the realized items, and a line outside them that holds the keyboard,
-    /// a drag or a menu.
-    private var mounted: [String: NSView] = [:]
-    /// Mounted keys the last model may have changed: each is compared once, when next realized.
-    private var stale: Set<String> = []
-    /// Single-line text heights by font, for the estimates.
-    private var textHeights: [NSFont: CGFloat] = [:]
-    private var fit: (width: CGFloat, height: CGFloat)?
-    private var placing = false
-    private var scrolledWhilePlacing = false
     private var ink = SessionInfoInk(colors: AgentPaneSessionInfoColors(), act: { _, _ in }, rect: { _ in nil }, move: { _, _, _ in }, flush: {})
     private var pendingItems: [SessionInfoItem]?
     private var pendingInk: SessionInfoInk?
@@ -309,14 +274,10 @@ final class SessionInfoListView: NSView {
     var width: CGFloat = 0 { didSet { if width != oldValue { place() } } }
     /// The list's height changed (new items, a fold, a new width): the panel's frame follows it.
     var onHeightChange: (() -> Void)?
-    /// A list in no sized scroll view yet realizes this much, about a panel's height.
-    private static let unsizedViewport: CGFloat = 800
-
-    private var mountedLines: [SessionInfoLineView] { subviews.compactMap { $0 as? SessionInfoLineView } }
 
     @discardableResult
     func show(_ items: [SessionInfoItem], ink: SessionInfoInk) -> Bool {
-        if mountedLines.contains(where: { $0.isDragging || $0.isMenuOpen }) {
+        if subviews.compactMap({ $0 as? SessionInfoLineView }).contains(where: { $0.isDragging || $0.isMenuOpen }) {
             pendingItems = items
             pendingInk = ink
             return false
@@ -326,33 +287,66 @@ final class SessionInfoListView: NSView {
         let focusedIdentity = focusedLine?.line.id
         let focusedButton = firstResponder as? SessionInfoButtonView
         let focusedButtonLine = focusedButton.flatMap { button in
-            mountedLines.first { $0.buttons.contains { $0 === button } }
+            subviews.compactMap { $0 as? SessionInfoLineView }.first { $0.buttons.contains { $0 === button } }
         }
         let focusedButtonAction = focusedButton?.button.action
-        let old = Dictionary(zip(keys, self.items), uniquingKeysWith: { first, _ in first })
+        let origin = enclosingScrollView?.contentView.bounds.origin
+        let existingLines = subviews.compactMap { $0 as? SessionInfoLineView }
+            .reduce(into: [String: SessionInfoLineView]()) { result, line in
+                guard let identity = line.line.id, result[identity] == nil else { return }
+                result[identity] = line
+            }
         self.items = items
         self.ink = ink
-        keys = Self.keys(for: items)
-        indexByKey = Dictionary(keys.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        // An unchanged item keeps its measured height; a changed or new one is estimated until shown.
-        // The keys and slots above are an index over the page's snapshot; the compares are the work.
-        listWork.walked(measured.count)
-        let kept = RowKeyDiff.unchanged(measured.keys, old: old, index: indexByKey, items: items)
-        measured = measured.filter { kept.contains($0.key) }
-        slots.reset(items.indices.map { Double(extent(at: $0)) })
-        stale = Set(mounted.keys)
-        fit = nil
-        // Views stay in the list across a model change, so the scroll position and focus stay with them.
+        subviews.forEach { $0.removeFromSuperview() }
+        for item in items {
+            switch item {
+            case .title(let title, let action, let backLabel):
+                let label: NSView
+                if let action {
+                    let line = SessionInfoLine(
+                        id: "title", kind: .title, symbol: "chevron.left", title: backLabel ?? title,
+                        detail: nil, action: action)
+                    if let old = existingLines[line.id ?? ""] {
+                        if !old.matches(line: line, ink: ink) { old.update(line: line, ink: ink) }
+                        label = old
+                    } else {
+                        label = SessionInfoLineView(line: line, ink: ink)
+                    }
+                } else {
+                    let plain = ChromeLabel(labelWithString: title)
+                    plain.font = Typography.bodyEmphasized
+                    plain.textColor = ink.colors.primary
+                    plain.lineBreakMode = .byTruncatingTail
+                    label = plain
+                }
+                addSubview(label)
+            case .separator:
+                let line = NSView()
+                line.wantsLayer = true
+                line.layer?.backgroundColor = ink.colors.separator.cgColor
+                addSubview(line)
+            case .line(let value):
+                if let identity = value.id, let old = existingLines[identity] {
+                    if !old.matches(line: value, ink: ink) { old.update(line: value, ink: ink) }
+                    addSubview(old)
+                } else {
+                    addSubview(SessionInfoLineView(line: value, ink: ink))
+                }
+            }
+        }
         place()
+        if let origin, let scroll = enclosingScrollView {
+            scroll.contentView.scroll(to: origin)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
         if let focusedButtonLine, let focusedButtonAction,
-           let line = mountedLines.first(where: { $0.line.id == focusedButtonLine.line.id }),
-           let button = line.buttons.first(where: { $0.button.action == focusedButtonAction }),
-           window?.firstResponder !== button {
-            FocusRoute(.system, "Session Info rows changed: keep the focused row").moveKeyboard(in: window, to: button)
+           let line = subviews.compactMap({ $0 as? SessionInfoLineView }).first(where: { $0.line.id == focusedButtonLine.line.id }),
+           let button = line.buttons.first(where: { $0.button.action == focusedButtonAction }) {
+            window?.makeFirstResponder(button)
         } else if let focusedIdentity,
-                  let focused = mountedLines.first(where: { $0.line.id == focusedIdentity }),
-                  window?.firstResponder !== focused {
-            FocusRoute(.system, "Session Info rows changed: keep the focused row").moveKeyboard(in: window, to: focused)
+                  let focused = subviews.compactMap({ $0 as? SessionInfoLineView }).first(where: { $0.line.id == focusedIdentity }) {
+            window?.makeFirstResponder(focused)
         }
         pendingItems = nil
         pendingInk = nil
@@ -364,31 +358,28 @@ final class SessionInfoListView: NSView {
         _ = show(pendingItems, ink: pendingInk)
     }
 
-    /// The scroll view moved or resized: realize the items now in view.
-    func scrolled() {
-        if placing { scrolledWhilePlacing = true; return }
-        place()
-    }
-
     func move(from id: String, view: NSView, point: NSPoint) {
         let drop = convert(point, from: view)
-        var before: String?
-        if !items.isEmpty {
-            for index in slots.index(at: Double(drop.y))..<items.count {
-                guard case .line(let line) = items[index], line.kind == .header || line.reorderable, let candidate = line.id else { continue }
-                if Double(drop.y) < slots.tops[index] + slots.extents[index] / 2 { before = candidate; break }
-            }
-        }
+        let candidates = subviews.compactMap { $0 as? SessionInfoLineView }
+            .filter { ($0.line.kind == .header || $0.line.reorderable) && $0.line.id != nil }
+            .sorted { $0.frame.minY < $1.frame.minY }
+        let target = candidates.first { drop.y < $0.frame.midY }
+        let before = target?.line.id
         guard before != id else { return }
         ink.act("move:\(id):\(before ?? "end")", ink.rect(view))
         flushPending()
     }
 
     func reveal(section: String) {
-        guard let index = indexByKey[section], case .line = items[index], let scroll = enclosingScrollView else { return }
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, CGFloat(slots.tops[index]) - SessionInfoMetrics.rowHeight)))
+        guard let index = items.firstIndex(where: {
+            if case .line(let line) = $0 { return line.id == section }
+            return false
+        }), index < subviews.count,
+        let scroll = enclosingScrollView else { return }
+        let target = subviews[index]
+        let rect = target.frame
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, rect.minY - SessionInfoMetrics.rowHeight)))
         scroll.reflectScrolledClipView(scroll.contentView)
-        guard let target = mounted[keys[index]] else { return }
         target.layer?.backgroundColor = ink.colors.hover.withAlphaComponent(0.8).cgColor
         revealTimer.schedule(after: .milliseconds(350)) { @MainActor [weak target] in
             target?.layer?.backgroundColor = nil
@@ -396,296 +387,46 @@ final class SessionInfoListView: NSView {
     }
 
     /// The list's height at `width` with its current items, without moving a view: the panel hugs
-    /// it (Leo, 2026-11-02: "IT IS TAKING THIS STUPID FUCKING SPACE FOR NO REASON"). Mounted items are
-    /// measured at `width`; the rest keep their slots, as they will until they are shown there.
-    func height(forWidth width: CGFloat) -> CGFloat {
-        if width == self.width, measuredWidth == width { return total }
-        if let fit, fit.width == width { return fit.height }
-        let inner = Self.inner(width)
-        var height = total
-        for (key, view) in mounted {
-            guard let index = indexByKey[key], let measure = measure(view, inner: inner) else { continue }
-            listWork.laidOut()
-            height += Self.extent(items[index], height: measure) - CGFloat(slots.extents[index])
-        }
-        fit = (width, height)
-        return height
-    }
+    /// it (Leo, 2026-11-02: "IT IS TAKING THIS STUPID FUCKING SPACE FOR NO REASON").
+    func height(forWidth width: CGFloat) -> CGFloat { arrange(width: width, apply: false) }
 
-    private var total: CGFloat {
-        CGFloat(slots.end) + SessionInfoMetrics.padding
-    }
-
-    private static func inner(_ width: CGFloat) -> CGFloat { max(0, width - 2 * SessionInfoMetrics.edge) }
-
-    /// Realizes the items in view at the current width: makes or refreshes their views, measures each
-    /// once, restacks the slots under any whose estimate was off, and frames the views that moved.
     private func place() {
-        placing = true
-        defer {
-            placing = false
-            laidThisPass = []
-        }
-        // Another width's fit measured the mounted views, which this pass may change.
-        fit = nil
-        if measuredWidth != width {
-            measuredWidth = width
-            measured = [:]
-            slots.reset(items.indices.map { Double(extent(at: $0)) })
-        }
-        for _ in 0..<4 {
-            scrolledWhilePlacing = false
-            let clip = enclosingScrollView?.contentView.bounds
-            // The first item in view keeps its place on screen when an estimate above it was off.
-            let anchor = clip.flatMap { clip in items.isEmpty || clip.minY <= 0 ? nil : slots.index(at: Double(clip.minY)) }
-            let anchorTop = anchor.map { slots.tops[$0] }
-            let changed = realize()
-            if let changed { slots.restack(from: changed) }
-            resize()
-            if let anchor, let anchorTop, let scroll = enclosingScrollView, slots.tops[anchor] != anchorTop {
-                let origin = scroll.contentView.bounds.origin
-                scroll.contentView.scroll(to: NSPoint(x: origin.x, y: origin.y + CGFloat(slots.tops[anchor] - anchorTop)))
-                scroll.reflectScrolledClipView(scroll.contentView)
-            }
-            guard changed != nil || scrolledWhilePlacing else { break }
-        }
-        frameMounted()
-    }
-
-    private func resize() {
-        let height = total
+        let height = arrange(width: width, apply: true)
         let changed = abs(frame.height - height) >= 0.5
-        if changed || frame.width != width { setFrameSize(NSSize(width: width, height: height)) }
+        setFrameSize(NSSize(width: width, height: height))
         if changed { onHeightChange?() }
     }
 
-    /// The items in view and one viewport each side.
-    private func realizedRange() -> Range<Int> {
-        let clip = enclosingScrollView?.contentView.bounds ?? .zero
-        let viewport = clip.height >= 1 ? clip.height : Self.unsizedViewport
-        return slots.range(top: Double(clip.minY), height: Double(viewport))
-    }
-
-    /// Unmounts what left the realized range and mounts what entered it. Returns the first index
-    /// whose measured slot differs from its estimate, if any.
-    private func realize() -> Int? {
-        let range = realizedRange()
-        let responder = window?.firstResponder as? NSView
-        var kept: [Int] = []
-        for (key, view) in mounted {
-            guard let index = indexByKey[key] else {
-                view.removeFromSuperview()
-                mounted[key] = nil
-                continue
-            }
-            guard !range.contains(index) else { continue }
-            if let line = view as? SessionInfoLineView,
-               line.isDragging || line.isMenuOpen || responder.map({ $0.isDescendant(of: line) }) == true {
-                kept.append(index)
-                continue
-            }
-            view.removeFromSuperview()
-            mounted[key] = nil
-        }
-        stale.formIntersection(mounted.keys)
-        var changed: Int?
-        // Last to first, so a new view goes in just below the next one: the list keeps item order.
-        var next: NSView?
-        for index in (kept + Array(range)).sorted(by: >) {
-            if mount(index, below: next) { changed = min(changed ?? index, index) }
-            next = mounted[keys[index]]
-        }
-        return changed
-    }
-
-    /// Makes or refreshes item `index`'s view and measures it once at this width. True when its
-    /// measured slot differs from the one it had.
-    private func mount(_ index: Int, below next: NSView?) -> Bool {
-        let key = keys[index], item = items[index]
-        if let view = mounted[key], !Self.fits(view, item) {
-            view.removeFromSuperview()
-            mounted[key] = nil
-        }
-        if let view = mounted[key] {
-            if stale.remove(key) != nil { refresh(view, item) }
-        } else {
-            let view = make(item)
-            if let next { addSubview(view, positioned: .below, relativeTo: next) } else { addSubview(view) }
-            mounted[key] = view
-        }
-        guard measured[key] == nil, let view = mounted[key], let height = measure(view, inner: Self.inner(width)) else { return false }
-        if laidThisPass.insert(key).inserted { listWork.laidOut() }
-        measured[key] = height
-        return slots.set(index, extent: Double(Self.extent(item, height: height)))
-    }
-
-    /// Frames every mounted view at its slot, and keeps them in item order (accessibility, the tests).
-    private func frameMounted() {
-        for (key, view) in mounted {
-            guard let index = indexByKey[key] else { continue }
-            let frame = slotFrame(items[index], top: CGFloat(slots.tops[index]), height: measured[key] ?? 0)
-            if view.frame != frame {
-                view.frame = frame
-                if laidThisPass.insert(key).inserted { listWork.laidOut() }
-            }
-        }
-        // Items moved (a section dragged to a new place): put the kept views back in item order.
-        if !zip(subviews, subviews.dropFirst()).allSatisfy({ $0.frame.minY <= $1.frame.minY }) {
-            subviews = subviews.sorted { $0.frame.minY < $1.frame.minY }
-        }
-    }
-
-    /// Item `index`'s slot: its measured height's, else its estimate's.
-    private func extent(at index: Int, measuredOnly: Bool = true) -> CGFloat {
-        let item = items[index]
-        if measuredOnly, let height = measured[keys[index]] { return Self.extent(item, height: height) }
-        switch item {
-        case .title(let title, let action, let label):
-            return Self.extent(item, height: action == nil ? textHeight(Typography.bodyEmphasized)
-                                : estimate(Self.titleLine(title, action: action, label: label)))
-        case .separator:
-            return Self.extent(item, height: 1)
-        case .line(let line):
-            return Self.extent(item, height: estimate(line))
-        }
-    }
-
-    /// A line's height without a view: exact for a one-line row, the subtitle taken as one line.
-    private func estimate(_ line: SessionInfoLine) -> CGFloat {
-        var height = textHeight(line.font)
-        if line.subtitle ?? line.progress != nil { height += 1 + textHeight(Typography.caption) }
-        if line.segments?.isEmpty == false || line.meter != nil { height += 6 }
-        return SessionInfoLineView.rowHeight(content: height)
-    }
-
-    private func textHeight(_ font: NSFont) -> CGFloat {
-        if let height = textHeights[font] { return height }
-        let label = ChromeLabel(labelWithString: "Ag")
-        label.font = font
-        let height = label.naturalSize.height
-        textHeights[font] = height
-        return height
-    }
-
-    /// The room an item's view of `height` takes.
-    private static func extent(_ item: SessionInfoItem, height: CGFloat) -> CGFloat {
-        switch item {
-        case .title: height + 12
-        case .separator: 2 * SessionInfoMetrics.groupGap + 1
-        case .line: height
-        }
-    }
-
-    private func slotFrame(_ item: SessionInfoItem, top: CGFloat, height: CGFloat) -> CGRect {
-        let inner = Self.inner(width)
-        switch item {
-        case .title(_, let action, _):
-            return action != nil ? CGRect(x: SessionInfoMetrics.edge, y: top, width: inner, height: height)
-                : CGRect(x: SessionInfoMetrics.inset, y: top + 6, width: max(0, width - 2 * SessionInfoMetrics.inset), height: height)
-        case .separator:
-            return CGRect(x: SessionInfoMetrics.edge, y: top + SessionInfoMetrics.groupGap, width: inner, height: 1)
-        case .line:
-            return CGRect(x: SessionInfoMetrics.edge, y: top, width: inner, height: height)
-        }
-    }
-
-    /// A view's height at `inner`; nil for a hairline, whose height is fixed.
-    private func measure(_ view: NSView, inner: CGFloat) -> CGFloat? {
-        if let line = view as? SessionInfoLineView { return line.height(forWidth: inner) }
-        if let label = view as? ChromeLabel { return label.naturalSize.height }
-        return nil
-    }
-
-    private static func titleLine(_ title: String, action: String?, label: String?) -> SessionInfoLine {
-        SessionInfoLine(id: "title", kind: .title, symbol: "chevron.left", title: label ?? title, detail: nil, action: action)
-    }
-
-    private static func fits(_ view: NSView, _ item: SessionInfoItem) -> Bool {
-        switch item {
-        case .title(_, let action, _): action != nil ? view is SessionInfoLineView : view is ChromeLabel
-        case .separator: view is SessionInfoHairline
-        case .line: view is SessionInfoLineView
-        }
-    }
-
-    private func make(_ item: SessionInfoItem) -> NSView {
-        switch item {
-        case .title(let title, let action, let label):
-            if action != nil {
-                listWork.configured()
-                return SessionInfoLineView(line: Self.titleLine(title, action: action, label: label), ink: ink)
-            }
-            let plain = ChromeLabel(labelWithString: title)
-            plain.font = Typography.bodyEmphasized
-            plain.textColor = ink.colors.primary
-            plain.lineBreakMode = .byTruncatingTail
-            return plain
-        case .separator:
-            let line = SessionInfoHairline()
-            line.wantsLayer = true
-            line.layer?.backgroundColor = ink.colors.separator.cgColor
-            return line
-        case .line(let value):
-            listWork.configured()
-            return SessionInfoLineView(line: value, ink: ink)
-        }
-    }
-
-    /// Brings a kept view to its item's value; a line that already matches is left alone.
-    private func refresh(_ view: NSView, _ item: SessionInfoItem) {
-        switch item {
-        case .title(let title, let action, let label):
-            if let line = view as? SessionInfoLineView {
-                let value = Self.titleLine(title, action: action, label: label)
-                if !line.matches(line: value, ink: ink) {
-                    line.update(line: value, ink: ink)
-                    listWork.configured()
-                }
-            } else if let plain = view as? ChromeLabel {
-                if plain.stringValue != title { plain.stringValue = title }
-                plain.textColor = ink.colors.primary
-            }
-        case .separator:
-            view.layer?.backgroundColor = ink.colors.separator.cgColor
-        case .line(let value):
-            guard let line = view as? SessionInfoLineView, !line.matches(line: value, ink: ink) else { return }
-            line.update(line: value, ink: ink)
-            listWork.configured()
-        }
-    }
-
-    /// Each item's key: its line's id, a separator by the item under it, the rest by kind and place;
-    /// a repeated key gets its index.
-    private static func keys(for items: [SessionInfoItem]) -> [String] {
-        var keys: [String] = []
-        keys.reserveCapacity(items.count)
-        var used = Set<String>()
-        for (index, item) in items.enumerated() {
-            var key: String
+    @discardableResult
+    private func arrange(width: CGFloat, apply: Bool) -> CGFloat {
+        var y = SessionInfoMetrics.padding
+        let inner = max(0, width - 2 * SessionInfoMetrics.edge)
+        for (item, view) in zip(items, subviews) {
             switch item {
-            case .title: key = "title"
+            case .title:
+                let height: CGFloat
+                if let line = view as? SessionInfoLineView {
+                    height = line.height(forWidth: inner)
+                    if apply { line.frame = CGRect(x: SessionInfoMetrics.edge, y: y, width: inner, height: height) }
+                } else {
+                    height = (view as? ChromeLabel)?.naturalSize.height ?? 16
+                    if apply { view.frame = CGRect(x: SessionInfoMetrics.inset, y: y + 6, width: max(0, width - 2 * SessionInfoMetrics.inset), height: height) }
+                }
+                y += height + 12
             case .separator:
-                if index + 1 < items.count, case .line(let next) = items[index + 1], let id = next.id { key = "separator:\(id)" }
-                else { key = "separator#\(index)" }
-            case .line(let line): key = line.id ?? "line#\(index)"
+                y += SessionInfoMetrics.groupGap
+                if apply { view.frame = CGRect(x: SessionInfoMetrics.edge, y: y, width: inner, height: 1) }
+                y += 1 + SessionInfoMetrics.groupGap
+            case .line:
+                guard let line = view as? SessionInfoLineView else { continue }
+                let height = line.height(forWidth: inner)
+                if apply { line.frame = CGRect(x: SessionInfoMetrics.edge, y: y, width: inner, height: height) }
+                y += height
             }
-            if !used.insert(key).inserted {
-                key += "#\(index)"
-                used.insert(key)
-            }
-            keys.append(key)
         }
-        return keys
+        return y + SessionInfoMetrics.padding
     }
 }
-
-extension SessionInfoListView: VisibleRowsList {
-    /// Line views alive: the realized rows, and a line kept for the keyboard, a drag or a menu.
-    var rowViewsAlive: Int { mounted.count }
-}
-
-/// A hairline between the list's groups.
-private final class SessionInfoHairline: NSView {}
 
 /// A running row's three-dot wave. The page supplies the index and cadence; Motion only gates
 /// whether the supplied loop may run, and Core Animation owns the repeating work.
@@ -840,7 +581,7 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
             control.state = toggle ? .on : .off
             control.target = self
             control.action = #selector(toggleChanged(_:))
-            control.setAccessibilityHelp(line.help) // beside its title: no tooltip (a1315's cut 2: a control that shows its own text has no tooltip)
+            control.themedToolTip = line.help
             self.toggle = control
         }
         if !line.menu.isEmpty {
@@ -854,9 +595,7 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
         }
         buttons = line.buttons.map { SessionInfoButtonView(button: $0, ink: ink) }
         for view in [glyph, grip, title, detail, subtitle, trailing, chevron, meter, segmentedMeter, marksView, toggle, menuButton].compactMap({ $0 }) + buttons { addSubview(view) }
-        // A row has no tooltip (a1315's cut 3); VoiceOver hears what one said.
-        let help = [line.help, line.hover?.title, line.hover?.detail].compactMap { $0 }.joined(separator: ". ")
-        setAccessibilityHelp(help.isEmpty ? nil : help)
+        themedToolTip = [line.help, line.hover?.title, line.hover?.detail].compactMap { $0 }.joined(separator: "\n")
         setAccessibilityElement(true)
         setAccessibilityLabel([line.title, line.detail, line.subtitle ?? line.progress, line.trailing].compactMap { $0 }.joined(separator: ", "))
         setAccessibilityRole(line.action != nil ? .button : .staticText)
@@ -973,36 +712,35 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
 
     private var lead: CGFloat { CGFloat(line.indent) * SessionInfoMetrics.indent + SessionInfoMetrics.inset - SessionInfoMetrics.edge }
     /// The title column: the same for a line with an icon and one without, so headers and rows
-    /// start their titles on one line. The grip takes no room of its own (it sits in the gutter left of
-    /// the line's first mark).
+    /// start their titles on one line. The grip takes no room of its own (it sits at the line's
+    /// right end).
     private var textX: CGFloat { lead + SessionInfoMetrics.iconBox + LayoutGrid.gap }
     /// The six-dot grip shows on hover and while it drags; at rest the line draws no glyph for it.
     var showsGrip: Bool { grip != nil && (hovered || isDragging) }
     /// A foldable header's chevron, after its title, shows on hover and keyboard focus.
     var showsChevron: Bool { chevron != nil && (hovered || focused) }
-    /// The line's first mark: its icon's box when it has one, else its title.
-    private var firstMarkX: CGFloat { glyph != nil ? lead : textX }
-
-    /// Where a press grabs the grip, and the box that lights under the pointer: the gutter left of the
-    /// line's first mark (its icon, else its title), as the web panel's `.acpmux-session-info-section__handle`
-    /// (Lawrence, 2026-11-15: "move the grabber dots to left, we have space on the left of the text"). Where
-    /// there is room (a header with no icon) the dots end one grid gap before the title; a line with an icon
-    /// centres them in its lead inset. The box never covers the first mark nor runs past the line's left
-    /// end, and the trailing column (count, meter, controls) keeps its place at rest and under the pointer
-    /// (Leo, 2026-11-07: "simply don't highlight and have a thing you can click").
+    /// Where a press grabs the grip, and the box that lights under the pointer: one icon box by one
+    /// pill, its dots ending on the trailing column's right edge, where the head's count and every row's
+    /// trailing value end, so the line's left and right edges are the rows' at rest and under the pointer
+    /// (the web panel's `.acpmux-session-info-section__handle`; Leo, 2026-11-07: "the grip and the lef
+    /// tside aren't flush... simply don't highlight and have a thing you can click"). While it shows it
+    /// takes the trailing value's place. A line with a control at its right end (a switch, buttons, a
+    /// menu) keeps the grip in its right inset, past the control, so the grip never covers it: there the
+    /// box is the inset itself, narrower than an icon box, since one centred on the dots ran 4 pt past the
+    /// line's right end and over the control.
     var gripHitRect: CGRect? {
         guard grip != nil else { return nil }
         let pill = min(LayoutGrid.pill, bounds.height)
         let dots = SessionInfoGripView.size.width
-        let mark = firstMarkX
-        let midX = mark >= dots + 2 * LayoutGrid.gap ? mark - LayoutGrid.gap - dots / 2 : mark / 2
-        let half = (LayoutGrid.iconBox - LayoutGrid.base) / 2
-        let minX = max(0, midX - half), maxX = min(mark, midX + half)
+        let inset = SessionInfoMetrics.trail
+        let box = gripCoversTrailing ? LayoutGrid.iconBox : inset
+        let dotsRight = gripCoversTrailing ? bounds.width - inset : bounds.width - (inset - dots) / 2
+        let midX = dotsRight - dots / 2
         // Centred on the drawn grip, which sits on the title's line: a row whose subtitle wraps puts its
         // title, and so its grip, above the row's middle, and the box must still hold every dot.
         let midY = gripMidY ?? bounds.midY
         let y = max(0, min(midY - pill / 2, bounds.height - pill))
-        return CGRect(x: minX, y: y, width: maxX - minX, height: pill)
+        return CGRect(x: midX - box / 2, y: y, width: box, height: pill)
     }
 
     /// The drawn grip's vertical centre (its title's line), set by ``layout()``.
@@ -1019,21 +757,29 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
         return views
     }
 
+    /// A header with a meter (Context, Progress) keeps a slot of its own for the grip at its right end,
+    /// at rest too, so its meter and count sit left of it and the grip never draws across them at any
+    /// width; the meter is never hidden.
+    var gripHasOwnSlot: Bool {
+        grip != nil && gripCoversTrailing && line.kind == .header && (meter != nil || segmentedMeter != nil)
+    }
+
+    /// The room the grip's own slot takes from the trailing column's right edge: its box past the dots.
+    private static let gripSlot: CGFloat = SessionInfoGripView.size.width + (LayoutGrid.iconBox - SessionInfoGripView.size.width) / 2
+
+    /// The grip sits over the trailing column: the line has no control at its right end.
+    private var gripCoversTrailing: Bool { buttons.isEmpty && toggle == nil && menuButton == nil }
+
     func height(forWidth width: CGFloat) -> CGFloat {
         var height = title.naturalSize.height
         if let subtitle { height += 1 + subtitle.size(forWidth: max(1, textWidth(width))).height }
         if meter != nil || segmentedMeter != nil { height += 6 }
-        return Self.rowHeight(content: height)
-    }
-
-    /// A line's height for content `height` tall: a one-line row is the grid's 28; a taller one grows
-    /// by whole 4 pt steps.
-    static func rowHeight(content height: CGFloat) -> CGFloat {
-        max(SessionInfoMetrics.rowHeight, ((height + 12) / LayoutGrid.base).rounded(.up) * LayoutGrid.base)
+        // A one-line row is the grid's 28; a taller one grows by whole 4 pt steps.
+        return max(SessionInfoMetrics.rowHeight, ((height + 12) / LayoutGrid.base).rounded(.up) * LayoutGrid.base)
     }
 
     private func trailingWidth(_ width: CGFloat) -> CGFloat {
-        var used: CGFloat = 0
+        var used: CGFloat = gripHasOwnSlot ? Self.gripSlot : 0
         for button in buttons { used += button.naturalWidth + 2 }
         if let toggle { used += toggle.intrinsicContentSize.width + 6 }
         if let menuButton { used += menuButton.naturalWidth + 2 }
@@ -1049,7 +795,7 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
     override func layout() {
         super.layout()
         let width = bounds.width, height = bounds.height
-        var x = width - SessionInfoMetrics.trail
+        var x = width - SessionInfoMetrics.trail - (gripHasOwnSlot ? Self.gripSlot : 0)
         for button in buttons.reversed() {
             let size = CGSize(width: button.naturalWidth, height: 18)
             x -= size.width
@@ -1159,8 +905,7 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
         return visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
     }
 
-    // A line scrolled out of the list's realized rows, or whose row is gone, leaves the window: out of it,
-    // a line is never lit.
+    // A refresh takes every line out of the list and puts it back: out of the window, a line is never lit.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil, hovered { hovered = false }
@@ -1223,12 +968,7 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         // Keyboard focus only (the web's :focus-visible): a click that focuses a header leaves no chevron.
-        // The list holds views only near what is in view: a line Tab reaches scrolls into view, so the
-        // lines past it are made and Tab can go on to them.
-        if accepted, NSApp.isFullKeyboardAccessEnabled {
-            focused = true
-            scrollToVisible(bounds)
-        }
+        if accepted, NSApp.isFullKeyboardAccessEnabled { focused = true }
         return accepted
     }
     override func resignFirstResponder() -> Bool {
@@ -1295,6 +1035,11 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
         layer?.backgroundColor = hovered && line.action != nil && line.kind != .header ? ink.colors.hover.cgColor : nil
         grip?.isHidden = !showsGrip
         grip?.lit = isDragging
+        // The grip takes the count's place while it shows, as the web head's meta fades under its handle;
+        // a head with a meter keeps its own slot for the grip, so its count and meter stay. Nothing moves.
+        if grip != nil, gripCoversTrailing, !gripHasOwnSlot {
+            for view in trailingMeta { view.isHidden = showsGrip }
+        }
         // Only the grip's own box lights under the pointer (the web handle's :hover), never the head.
         gripFill.backgroundColor = showsGrip && (gripHovered || isDragging) ? ink.colors.hover.cgColor : nil
         chevron?.isHidden = !showsChevron
@@ -1365,7 +1110,7 @@ final class SessionInfoButtonView: NSView {
         }
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = Metrics.buttonCornerRadius
+        layer?.cornerRadius = Metrics.controlCornerRadius
         addSubview(content)
         themedToolTip = button.label
         setAccessibilityElement(true)
@@ -1409,7 +1154,7 @@ final class SessionInfoButtonView: NSView {
     override var acceptsFirstResponder: Bool { enabled }
     override var canBecomeKeyView: Bool { enabled && NSApp.isFullKeyboardAccessEnabled }
     override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Metrics.buttonCornerRadius, yRadius: Metrics.buttonCornerRadius).fill() }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Metrics.controlCornerRadius, yRadius: Metrics.controlCornerRadius).fill() }
     override func keyDown(with event: NSEvent) {
         if SessionInfoKeys.presses(event), press() { return }
         super.keyDown(with: event)
@@ -1481,7 +1226,7 @@ final class SessionInfoSegmentsView: NSView {
         for value in values {
             let width = bounds.width * CGFloat(max(0, value.share) / total)
             colors.color(for: value.color).setFill()
-            NSBezierPath(roundedRect: CGRect(x: x, y: bounds.minY, width: width, height: bounds.height), xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill() // radius-allow: a capsule meter segment, not a button
+            NSBezierPath(roundedRect: CGRect(x: x, y: bounds.minY, width: width, height: bounds.height), xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
             x += width
         }
     }
@@ -1506,8 +1251,8 @@ final class SessionInfoMeterView: NSView {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = bounds.height / 2 // radius-allow: a capsule meter track, not a button
-        fill.cornerRadius = bounds.height / 2 // radius-allow: the meter's capsule fill
+        layer?.cornerRadius = bounds.height / 2
+        fill.cornerRadius = bounds.height / 2
         // motion: allow the fill's frame is set, never animated (layout, not an animation)
         CATransaction.begin()
         CATransaction.setDisableActions(true)

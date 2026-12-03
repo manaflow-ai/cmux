@@ -1,9 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+// Settings > Accounts > Cloud Environments (plans/cmux-next/cloud-environments-DESIGN.md): the team's
+// environments as the app serves them (`cmux.settings.environments.state`), each with its build
+// status, and Add, Edit, Build, Delete and Refresh (`cmux.settings.environments.run`). Build and Delete
+// ask natively first (the host's confirmation sheet); the page only draws and forwards. The list is read
+// when the card mounts and on Refresh; it does not poll. Add and Edit share one form, like the Codex desktop
+// app's environment editor (Leo, 2026-11-09: "as for cloud, how about configuring
+// "environments" or whatever that stuff is in chatgpt desktop app"): name, repository, a multi-line
+// setup script and variables, each a plain value or a vault secret's name.
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { Select } from "../../../ui/Select";
 import { useStore } from "../context";
-import { Icon } from "../icons";
 import type {
   CloudEnvironmentRow,
   CloudEnvironmentsRun,
@@ -11,42 +18,29 @@ import type {
   CloudEnvironmentVariable,
 } from "../ops";
 import { t } from "../strings";
-import { STATUS } from "./cloudEnvironmentStatus";
-import { editRun, variableValue, type EnvironmentDraft } from "./cloudEnvironmentRun";
-import { parseDotenv, pasteVariables } from "./dotenv";
-import { GroupHeader } from "./GroupHeader";
-import { SettingsErrorRow } from "./SettingsErrorRow";
-import { EmptyCallout } from "./EmptyCallout";
 
-const FAILURE = {
-  refresh: "settingsPage.cloudEnvironments.loadFailed",
-  save: "settingsPage.cloudEnvironments.saveFailed",
-  build: "settingsPage.cloudEnvironments.buildFailed",
-  delete: "settingsPage.cloudEnvironments.deleteFailed",
+const STATUS: Record<string, string> = {
+  unbuilt: "settingsPage.cloudEnvironments.status.unbuilt",
+  building: "settingsPage.cloudEnvironments.status.building",
+  ready: "settingsPage.cloudEnvironments.status.ready",
+  stale: "settingsPage.cloudEnvironments.status.stale",
+  failed: "settingsPage.cloudEnvironments.status.failed",
 };
 
 export function CloudEnvironmentsCard() {
   const store = useStore();
   const [state, setState] = useState<CloudEnvironmentsState | null>(null);
-  const [failure, setFailure] = useState<CloudEnvironmentsRun["action"] | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [unsupported, setUnsupported] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const inFlight = useRef(false);
   const run = useCallback(
     async (gesture: CloudEnvironmentsRun) => {
-      if (inFlight.current) return false;
-      inFlight.current = true;
       setBusy(true);
-      setFailure(null);
       try {
         const result = await store.runEnvironments(gesture);
         if (result.state) setState(result.state);
-        setUnsupported(result.unsupported);
-        if (result.failed) setFailure(gesture.action);
-        return !result.failed && !result.unsupported;
+        setError(result.error);
+        return result.error === null;
       } finally {
-        inFlight.current = false;
         setBusy(false);
       }
     },
@@ -55,82 +49,45 @@ export function CloudEnvironmentsCard() {
   useEffect(() => {
     void run({ action: "refresh" });
   }, [run]);
-  const refresh = () => void run({ action: "refresh" });
-  const loading = state === null && !failure && !unsupported;
-  const available = state?.available === true && !unsupported;
-  const refreshLabel = t("settingsPage.cloudEnvironments.refresh");
   return (
-    <section className="group" data-card="cloudEnvironments" aria-busy={busy || loading}>
-      <GroupHeader title={t("settingsPage.cloudEnvironments.title")} help={t("settingsPage.cloudEnvironments.help")}>
-        {available && (
-          <>
-            {!failure && (
-              <Button
-                icon
-                variant="ghost"
-                data-environments="refresh"
-                disabled={busy}
-                onClick={refresh}
-                aria-label={refreshLabel}
-                title={refreshLabel}
-              >
-                <Icon name="reset" />
-              </Button>
+    <section className="group" data-card="cloudEnvironments">
+      <h3 className="group-title">{t("settingsPage.cloudEnvironments.title")}</h3>
+      <p className="row-help">{t("settingsPage.cloudEnvironments.help")}</p>
+      {state && !state.available ? (
+        <div className="row" data-environments-unavailable="">
+          <span className="row-help">{t("settingsPage.cloudEnvironments.unavailable")}</span>
+        </div>
+      ) : (
+        <>
+          <div className="rows">
+            {state && state.environments.length === 0 && (
+              <div className="row" data-environments-empty="">
+                <span className="row-help">{t("settingsPage.cloudEnvironments.empty")}</span>
+              </div>
             )}
-            <Button variant="ghost" data-environments="add" disabled={busy || adding} onClick={() => setAdding(true)}>
-              {t("settingsPage.cloudEnvironments.add")}
+            {state?.environments.map((row) => (
+              <EnvironmentRow key={row.id} row={row} busy={busy} run={run} />
+            ))}
+          </div>
+          <AddEnvironment busy={busy} run={run} />
+          <div className="host-footer">
+            <Button
+              type="button"
+              className="button"
+              data-environments="refresh"
+              disabled={busy}
+              onClick={() => void run({ action: "refresh" })}
+            >
+              {t("settingsPage.cloudEnvironments.refresh")}
             </Button>
-          </>
-        )}
-      </GroupHeader>
-      <div className="rows models-rows">
-        {loading && <output className="row row-help">{t("settingsPage.cloudEnvironments.loading")}</output>}
-        {unsupported && (
-          <div className="row row-callout" data-environments-unsupported="">
-            <EmptyCallout icon="cloud" body={t("settingsPage.cloudEnvironments.unsupported")} />
           </div>
-        )}
-        {state && !available && !unsupported && !failure && (
-          <div className="row row-callout" data-environments-unavailable="">
-            <EmptyCallout
-              icon="cloud"
-              body={t("settingsPage.cloudEnvironments.unavailable")}
-              hint="Prebuild repositories and scripts so new Cloud machines start ready."
-            />
-          </div>
-        )}
-        {failure && (
-          <SettingsErrorRow
-            message={t(FAILURE[failure])}
-            retry={failure === "refresh" && !busy ? refresh : undefined}
-          />
-        )}
-        {available && !failure && state.environments.length === 0 && !adding && (
-          <div className="row row-callout" data-environments-empty="">
-            <EmptyCallout icon="cloud" body={t("settingsPage.cloudEnvironments.empty")} />
-          </div>
-        )}
-        {available && state.environments.map((row) => <EnvironmentRow key={row.id} row={row} busy={busy} run={run} />)}
-        {available && adding && (
-          <div className="row">
-            <EnvironmentForm
-              busy={busy}
-              onSave={async (draft) => {
-                const env = draft.env.filter((variable) => variable.name);
-                const saved = await run({
-                  action: "save",
-                  name: draft.name,
-                  repo: draft.repo,
-                  setup_script: draft.setup_script,
-                  ...(env.length > 0 ? { env } : {}),
-                });
-                if (saved) setAdding(false);
-              }}
-              onCancel={() => setAdding(false)}
-            />
-          </div>
-        )}
-      </div>
+        </>
+      )}
+      {(error ?? state?.error) && (
+        <div className="row-error" data-environments-error="">
+          {error ?? state?.error}
+        </div>
+      )}
     </section>
   );
 }
@@ -204,6 +161,71 @@ function EnvironmentRow({ row, busy, run }: { row: CloudEnvironmentRow; busy: bo
   );
 }
 
+function AddEnvironment({ busy, run }: { busy: boolean; run: Run }) {
+  const [open, setOpen] = useState(false);
+  if (!open) {
+    return (
+      <div className="host-footer">
+        <Button type="button" className="button" data-environments="add" disabled={busy} onClick={() => setOpen(true)}>
+          {t("settingsPage.cloudEnvironments.add")}
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <EnvironmentForm
+      busy={busy}
+      onSave={async (draft) => {
+        const env = draft.env.filter((variable) => variable.name);
+        const saved = await run({
+          action: "save",
+          name: draft.name,
+          repo: draft.repo,
+          setup_script: draft.setup_script,
+          ...(env.length > 0 ? { env } : {}),
+        });
+        if (saved) setOpen(false);
+      }}
+      onCancel={() => setOpen(false)}
+    />
+  );
+}
+
+/** What the form holds: the fields of `cloud.environment.set`, trimmed on Save. */
+export type EnvironmentDraft = {
+  name: string;
+  repo: string;
+  setup_script: string;
+  env: CloudEnvironmentVariable[];
+};
+
+const variableValue = (variable: CloudEnvironmentVariable) => ("secret" in variable ? variable.secret : variable.value);
+
+/** Field by field, never by JSON text: the host's `{value, name}` and the form's `{name, value}` are
+ * the same variable. */
+const sameEnv = (a: CloudEnvironmentVariable[], b: CloudEnvironmentVariable[]) =>
+  a.length === b.length &&
+  a.every(
+    (variable, index) =>
+      variable.name === b[index]!.name &&
+      "secret" in variable === "secret" in b[index]! &&
+      variableValue(variable) === variableValue(b[index]!),
+  );
+
+/** An edit's Save names only what changed from `row` (the environment as Edit opened it): a rename
+ * alone leaves the built snapshot fresh, and a teammate's newer edit to another field stays. */
+export function editRun(row: CloudEnvironmentRow, draft: EnvironmentDraft): CloudEnvironmentsRun {
+  const env = draft.env.filter((variable) => variable.name);
+  return {
+    action: "save",
+    id: row.id,
+    ...(draft.name !== row.name ? { name: draft.name } : {}),
+    ...(draft.repo !== (row.repo ?? "") ? { repo: draft.repo } : {}),
+    ...(draft.setup_script !== row.setup_script ? { setup_script: draft.setup_script } : {}),
+    ...(sameEnv(env, row.env ?? []) ? {} : { env }),
+  };
+}
+
 /** The Add and Edit form: name, repository, the setup script on its own lines, and the variables. */
 export function EnvironmentForm({
   row,
@@ -273,17 +295,9 @@ export function EnvironmentForm({
               placeholder="NAME"
               value={variable.name}
               onChange={(e) => setVariable(index, { ...variable, name: e.target.value })}
-              onPaste={(e) => {
-                // A pasted .env fills one row per KEY=value, as Vercel's Environment Variables page does.
-                const pairs = parseDotenv(e.clipboardData.getData("text/plain"));
-                if (!pairs) return;
-                e.preventDefault();
-                setEnv((rows) => pasteVariables(rows, index, pairs));
-              }}
             />
             <Select
               className="environment-variable-kind"
-              buttonClassName="ui-btn"
               label={t("settingsPage.cloudEnvironments.variables")}
               value={"secret" in variable ? "secret" : "value"}
               options={kinds}

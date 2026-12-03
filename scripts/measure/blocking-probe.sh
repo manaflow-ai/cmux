@@ -105,8 +105,7 @@ if [[ -z "$app" || ! -d "$app" ]]; then
 fi
 image="$(basename "$app" .app)"
 # A hardened-runtime app would ignore DYLD_INSERT_LIBRARIES (Debug builds have ENABLE_HARDENED_RUNTIME = NO).
-# Read whole, then match: `codesign | grep -q` under pipefail misses a match when grep's exit SIGPIPEs codesign.
-if [[ "$(codesign -dv "$app" 2>&1 || true)" =~ flags=[^$'\n']*runtime ]]; then
+if codesign -dv "$app" 2>&1 | grep -q 'flags=.*runtime'; then
   echo "blocking-probe: $app has the hardened runtime; DYLD_INSERT_LIBRARIES would be ignored" >&2
   exit 1
 fi
@@ -123,9 +122,7 @@ watch_launches() {
       deadline=$((SECONDS + 20))
       until grep -q '^selftest' "$out/dumps/probe-$pid.tsv" 2>/dev/null; do
         if (( SECONDS > deadline )); then
-          # In a subshell that ignores SIGPIPE (tee inherits it): output nobody reads would otherwise end this
-          # function (set -e on the failed pipeline) before the kill (tests/test_guard_logs_survive_closed_pipe.py).
-          ( trap '' PIPE; echo "blocking-probe: FAIL: pid $pid has no probe self-test row 20 s after launch: the probe did not load or did not interpose" | tee "$out/selftest-failed" ) || true
+          echo "blocking-probe: FAIL: pid $pid has no probe self-test row 20 s after launch: the probe did not load or did not interpose" | tee "$out/selftest-failed"
           kill "$sweep_pid" 2>/dev/null
           return 1
         fi

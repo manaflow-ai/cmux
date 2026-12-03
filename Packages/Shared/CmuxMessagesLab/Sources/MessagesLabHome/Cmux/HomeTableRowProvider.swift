@@ -48,8 +48,7 @@ final class HomeTableRowProvider: TranscriptCustomRowProvider {
     /// wide; nil off a picture or on one still loading.
     static func picture(_ part: CustomPart, at point: CGPoint, width: CGFloat) -> String? {
         guard let payload = payload(part) else { return nil }
-        let grid = HomeTableGrid(payload.table, available: width)
-        return grid.pictureRects(at: grid.cardOrigin(.zero))
+        return HomeTableGrid(payload.table, available: width).pictureRects(at: .zero)
             .first { !$0.loading && $0.rect.insetBy(dx: -2, dy: -2).contains(point) }?.source
     }
 
@@ -71,8 +70,7 @@ final class HomeTableRowProvider: TranscriptCustomRowProvider {
 
     func drawRow(_ part: CustomPart, in ctx: CGContext, rect: CGRect, context: CustomRowDrawContext) {
         guard let payload = Self.payload(part) else { return }
-        let grid = HomeTableGrid(payload.table, available: rect.width)
-        grid.draw(ctx, at: grid.cardOrigin(rect.origin))
+        HomeTableGrid(payload.table, available: rect.width).draw(ctx, at: rect.origin)
     }
 
     func tapped(_ part: CustomPart, ref: PartRef) -> Bool {
@@ -190,12 +188,6 @@ struct HomeTableGrid {
         compare = style == .pairs ? HomeCompareLayout(table, slots: pictures, available: available) : nil
         cardWidth = compare?.width ?? min(available, widths.reduce(0, +) + 2 * Self.gutter)
     }
-
-    /// Where the card draws in a row whose body starts at `body`: at the body's leading edge, the edge every other
-    /// frame of the sender starts at, whatever the card's width (issue 66303, "it needs to be aligned left like all
-    /// of the other chief messages"; a card narrower than the row was centered in it). A wide row's spare room
-    /// stays on the trailing side, as a narrow text bubble's does.
-    func cardOrigin(_ body: CGPoint) -> CGPoint { body }
 
     /// Where the rule under row `r` starts and ends (x) in a card drawn at `origin`. The header's rule leaves an
     /// empty corner cell blank, so it does not cross the row labels' column (the user, 2026-11-05: "top left has

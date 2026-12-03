@@ -14,8 +14,9 @@ nonisolated struct KeepAwakePolicy: Equatable, Sendable {
     var commandsRunning = 0
     /// `sessions.keepAwakeForCommands`: those commands count, as `agents` allows.
     var commands = SessionSettings.keepAwakeForCommandsDefault
-    /// iPhone connections (`mobile.allowIPhoneConnections`) are on for a signed-in account that has
-    /// allowed at least one phone on this Mac (``IPhoneHostService/updateKeepAwake()``).
+    /// Phones can reach this Mac (signed in, `phone.allowConnections` on).
+    var phoneServing = false
+    /// NEXT iPhone connections are enabled for a signed-in account. Independent of Iroh.
     var iPhoneServing = false
     /// `phone.keepAwake`.
     var phone: PhoneKeepAwakeSetting = SessionSettings.phoneKeepAwakeDefault
@@ -45,7 +46,7 @@ nonisolated struct KeepAwakePolicy: Equatable, Sendable {
     }
 
     private var phoneHolds: Bool {
-        iPhoneServing && Self.allows(SessionKeepAwakeSetting(rawValue: phone.rawValue) ?? .off, onBattery: onBattery)
+        (phoneServing || iPhoneServing) && Self.allows(SessionKeepAwakeSetting(rawValue: phone.rawValue) ?? .off, onBattery: onBattery)
     }
 
     /// Whether a keep-awake choice applies on the current power source.

@@ -9,36 +9,12 @@ from pathlib import Path
 import unittest
 
 import yaml
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import workflow_jobs  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class WebPerfValidationBoundaryTests(unittest.TestCase):
-    def test_manual_suites_do_not_run_during_registration_or_each_other(self):
-        workflow = yaml.load(
-            (ROOT / ".github/workflows/cmux-next-web-perf.yml").read_text(),
-            Loader=yaml.BaseLoader,
-        )
-        self.assertEqual(workflow["on"]["push"]["paths"], [".github/workflows/cmux-next-web-perf.yml"])
-        inputs = workflow["on"]["workflow_dispatch"]["inputs"]
-        self.assertEqual(inputs["suite"]["default"], "chromium")
-        self.assertEqual(inputs["suite"]["options"], ["chromium", "stress"])
-        jobs = workflow["jobs"]
-        for name in ("measure", "validate", "stress-measure"):
-            self.assertIn("github.event_name == 'workflow_dispatch'", jobs[name]["if"])
-        for name in ("measure", "validate"):
-            self.assertIn("inputs.suite != 'stress'", jobs[name]["if"])
-        self.assertIn("inputs.suite == 'stress'", jobs["stress-measure"]["if"])
-        self.assertEqual(jobs["stress-compare"]["needs"], "stress-measure")
-        self.assertIn("needs.stress-measure.result != 'skipped'", jobs["stress-compare"]["if"])
-        self.assertIn("inputs.suite != 'stress'", workflow["concurrency"]["cancel-in-progress"])
-        self.assertIn("manual-bench-register-", workflow["concurrency"]["group"])
-
     def test_policy_evaluation_has_its_own_fresh_hosted_runner_and_base_checkout(self):
         workflow = yaml.load(
             (ROOT / ".github/workflows/cmux-next-web-perf.yml").read_text(),
@@ -55,11 +31,8 @@ class WebPerfValidationBoundaryTests(unittest.TestCase):
         validate_id, validator = validating[0]
         self.assertNotEqual(measure_id, validate_id, "head code can overwrite same-runner policy and tools")
         self.assertIn(measure_id, validator["needs"])
-        runs_on = workflow_jobs.single_runs_on(validator)
-        # A fresh one-job runner, never one the head's measurement ran on: #68244 moved it to the owned fleet label.
-        self.assertIn("cmux-fleet-linux-x64", runs_on)
-        self.assertNotIn("blacksmith", runs_on)
-        self.assertNotIn("vars.LINUX_RUNNER", runs_on)
+        self.assertIn("blacksmith-4vcpu-ubuntu-2404", validator["runs-on"])
+        self.assertNotIn("vars.LINUX_RUNNER", validator["runs-on"])
         checkouts = [step for step in validator["steps"] if step.get("uses", "").startswith("actions/checkout@")]
         self.assertEqual(len(checkouts), 1)
         self.assertIn("github.event.pull_request.base.sha", checkouts[0]["with"]["ref"])

@@ -7,16 +7,14 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, settle } = await import("./testing");
-const { HarnessesCard } = await import("./components/HarnessesCard");
-const { harnessesNeedAttention } = await import("./harnesses");
+const { renderPage, settle } = await import("./testing");
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="harnesses"]');
 const ids = (element: HTMLElement) =>
   [...element.querySelectorAll<HTMLElement>("[data-harness]")].map((row) => row.dataset.harness);
 
 test("owner job receipts stay pending until a terminal exit; a lost reply blocks another update, an unknown exit does not", async () => {
-  const page = await renderCard(<HarnessesCard />, { mock: { values: { "labs.previewFeatures": true } } });
+  const page = await renderPage({ path: "/settings/agents" });
   await settle();
   const base = page.provider.harnesses;
   const show = async (state: string, extra = {}) => {
@@ -82,7 +80,7 @@ test("owner job receipts stay pending until a terminal exit; a lost reply blocks
 });
 
 test("a recovered unstarted intent resumes only by an explicit click with its retained key", async () => {
-  const page = await renderCard(<HarnessesCard />, { mock: { values: { "labs.previewFeatures": true } } });
+  const page = await renderPage({ path: "/settings/agents" });
   await settle();
   const base = page.provider.harnesses;
   const show = async (canResume: boolean, state = "unknown") => {
@@ -125,7 +123,7 @@ test("a recovered unstarted intent resumes only by an explicit click with its re
 });
 
 test("an intent nothing runs for can be dismissed by an explicit click with its retained key", async () => {
-  const page = await renderCard(<HarnessesCard />);
+  const page = await renderPage({ path: "/settings/agents" });
   await settle();
   const base = page.provider.harnesses;
   const show = async (canDismiss: boolean, state = "unknown") => {
@@ -165,7 +163,7 @@ test("an intent nothing runs for can be dismissed by an explicit click with its 
 });
 
 test("a channel the update owner cannot run (a Homebrew cask) offers no Update or Update All", async () => {
-  const page = await renderCard(<HarnessesCard />, { mock: { values: { "labs.previewFeatures": true } } });
+  const page = await renderPage({ path: "/settings/agents" });
   await settle();
   const cask = {
     id: "claude",
@@ -190,12 +188,12 @@ test("a channel the update owner cannot run (a Homebrew cask) offers no Update o
   expect(manualCard.querySelector('[data-harness-action="updateCard"]')).toBeNull();
   expect(manualCard.querySelector("[data-harness-update-command]")!.textContent).toBe(cask.update.command);
   // Its auto-update choice stays: acpmux runs that itself.
-  expect(element.querySelector('[data-harness="claude"] [role="switch"][data-harness-auto]')).not.toBeNull();
+  expect(element.querySelector('[data-harness="claude"] input[data-harness-auto]')).not.toBeNull();
   page.unmount();
 });
 
 test("the card lists the host's harnesses with their names and reads them again when it opens", async () => {
-  const page = await renderCard(<HarnessesCard />);
+  const page = await renderPage({ path: "/settings/agents" });
   await settle();
   const element = card(page.container)!;
   expect(ids(element)).toEqual(["claude", "codex", "github-copilot-cli", "aider"]);
@@ -209,7 +207,7 @@ test("the card lists the host's harnesses with their names and reads them again 
 });
 
 test("Sign In and Check send the gesture for that harness; Browse ACP Registry sends its own", async () => {
-  const page = await renderCard(<HarnessesCard />);
+  const page = await renderPage({ path: "/settings/agents" });
   await settle();
   const element = card(page.container)!;
   const press = async (selector: string) => {
@@ -228,7 +226,7 @@ test("Sign In and Check send the gesture for that harness; Browse ACP Registry s
 });
 
 test("a change from the host shows without a reload; no daemon says why", async () => {
-  const page = await renderCard(<HarnessesCard />);
+  const page = await renderPage({ path: "/settings/agents" });
   await settle();
   await act(async () =>
     page.provider.setHarnesses({
@@ -245,22 +243,12 @@ test("a change from the host shows without a reload; no daemon says why", async 
   await settle();
   element = card(page.container)!;
   expect(element.querySelector<HTMLElement>("[data-harnesses-problem]")!.dataset.harnessesProblem).toBe("unreachable");
-  expect(element.textContent).toContain("cmux did not answer");
-  page.unmount();
-});
-
-test("the update card experiment stays quiet until Preview Features is enabled", async () => {
-  const page = await renderCard(<HarnessesCard />);
-  await settle();
-  expect(card(page.container)!.querySelector("[data-harness-update-cards]")).toBeNull();
-  await act(async () => page.store.set("labs.previewFeatures", true));
-  await settle();
-  expect(card(page.container)!.querySelector("[data-harness-update-cards]")).not.toBeNull();
+  expect(element.textContent).toContain("acpmux did not answer");
   page.unmount();
 });
 
 test("an outdated harness shows both versions and an Update; one that needs sudo shows its command; Agents gets a badge", async () => {
-  const page = await renderCard(<HarnessesCard />, { mock: { values: { "labs.previewFeatures": true } } });
+  const page = await renderPage({ path: "/settings/agents" });
   await settle();
   const element = card(page.container)!;
   const codex = element.querySelector<HTMLElement>('[data-harness="codex"]')!;
@@ -292,7 +280,7 @@ test("an outdated harness shows both versions and an Update; one that needs sudo
   // An up-to-date one has neither.
   const copilot = element.querySelector<HTMLElement>('[data-harness="github-copilot-cli"]')!;
   expect(copilot.querySelector('[data-harness-action="update"], [data-harness-command]')).toBeNull();
-  expect(harnessesNeedAttention(page.store.getSnapshot().harnesses)).toBe(true);
+  expect(page.container.querySelector('[data-section-link="agents"] [data-badge="update"]')).not.toBeNull();
   const press = async (selector: string) => {
     await act(async () => element.querySelector<HTMLButtonElement>(selector)!.click());
     await settle();
@@ -330,20 +318,19 @@ test("an outdated harness shows both versions and an Update; one that needs sudo
     }),
   );
   await settle();
-  expect(harnessesNeedAttention(page.store.getSnapshot().harnesses)).toBe(false);
+  expect(page.container.querySelector('[data-section-link="agents"] [data-badge]')).toBeNull();
   expect(card(page.container)!.querySelector('[data-harness-action="updateAll"]')).toBeNull();
   page.unmount();
 });
 
 test("Update Automatically turns auto-update on for one harness; a failed auto-update says why", async () => {
-  const page = await renderCard(<HarnessesCard />);
+  const page = await renderPage({ path: "/settings/agents" });
   await settle();
   const element = card(page.container)!;
   // Only a harness whose update needs no sudo offers it.
   expect(element.querySelector('[data-harness="claude"] [data-harness-auto]')).toBeNull();
-  // A switch, not a checkbox (Leo: "a toggle is nicer than a checkbox").
-  const box = element.querySelector<HTMLElement>('[data-harness="codex"] [role="switch"][data-harness-auto]')!;
-  expect(box.getAttribute("aria-checked")).toBe("false");
+  const box = element.querySelector<HTMLInputElement>('[data-harness="codex"] input[data-harness-auto]')!;
+  expect(box.checked).toBe(false);
   await act(async () => box.click());
   await settle();
   expect(page.provider.harnessRuns.at(-1)).toEqual({ action: "autoUpdate", id: "codex", on: true });
@@ -371,14 +358,14 @@ test("Update Automatically turns auto-update on for one harness; a failed auto-u
   );
   await settle();
   const row = card(page.container)!.querySelector<HTMLElement>('[data-harness="codex"]')!;
-  expect(row.querySelector('[role="switch"][data-harness-auto]')!.getAttribute("aria-checked")).toBe("true");
+  expect(row.querySelector<HTMLInputElement>("input[data-harness-auto]")!.checked).toBe(true);
   expect(row.querySelector("[data-harness-auto-failed]")!.textContent).toContain("npm ERR! network timeout");
   page.unmount();
 });
 
 test("an expired sign-in badges Agents and says so on its row, like a signed-out one", async () => {
   const { harnessesNeedAttention } = await import("./harnesses");
-  const page = await renderCard(<HarnessesCard />);
+  const page = await renderPage({ path: "/settings/agents" });
   await settle();
   const base = page.provider.harnesses;
   const harnesses = (base?.harnesses ?? []).map((row) => ({ ...row, outdated: false, auth: "signedIn" as const }));
@@ -392,42 +379,5 @@ test("an expired sign-in badges Agents and says so on its row, like a signed-out
   await settle();
   const codex = card(page.container)!.querySelector<HTMLElement>('[data-harness="codex"]')!;
   expect(codex.querySelector('[data-harness-auth="expired"]')?.textContent).toBe("Signed out");
-  page.unmount();
-});
-
-// Lawrence 2026-11-19 (msg 42278, "there are duplicates sometimes"): acpmux's `cmux` profile runs the
-// same ~/.local/bin/claude as `claude`, so Settings drew two update cards for one binary, one of them
-// titled "Update Cmux". The harness list keeps both profiles; the update cards are one per binary.
-test("two profiles that run one binary get one update card, named for that binary", async () => {
-  const page = await renderCard(<HarnessesCard />, { mock: { values: { "labs.previewFeatures": true } } });
-  await settle();
-  const claude = (id: string) => ({
-    id,
-    name: null,
-    kind: "claude-stdio",
-    source: id === "claude" ? "path" : "config",
-    problem: null,
-    version: "2.1.325",
-    latest: "2.1.329",
-    outdated: true,
-    auth: "signedIn" as const,
-    update: { command: "/Users/me/.local/bin/claude update", elevated: false },
-    ownerUpdate: true,
-    path: "/Users/me/.local/bin/claude",
-    package: "@anthropic-ai/claude-code",
-  });
-  for (const harnesses of [
-    [claude("claude"), claude("cmux")],
-    [claude("cmux"), claude("claude")],
-  ]) {
-    await act(async () => page.provider.setHarnesses({ loading: false, problem: null, harnesses }));
-    await settle();
-    const element = card(page.container)!;
-    expect(ids(element)).toEqual(harnesses.map((row) => row.id));
-    const cards = [...element.querySelectorAll<HTMLElement>("[data-harness-update-card]")];
-    expect(cards.map((node) => node.dataset.harnessUpdateCard)).toEqual(["claude"]);
-    expect(cards[0]!.textContent).toContain("Claude Code");
-    expect(element.querySelector("[data-harness-update-cards]")!.textContent).not.toContain("Cmux");
-  }
   page.unmount();
 });

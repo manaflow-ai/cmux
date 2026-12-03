@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+use std::mem::size_of;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -180,10 +182,7 @@ fn terminal_history_read(
         )
     })?;
     let styled = request.fields.get("styled").and_then(Value::as_bool).unwrap_or(true);
-    // Only the copy of the rows holds the terminal lock; the JSON is built
-    // after it is released, so a long page never stalls the terminal's
-    // writer behind a serializer (RFD 0199, section 10).
-    let (start, next, cells) = surface
+    let (start, next, rows) = surface
         .try_with_terminal(|terminal| {
             let total = u64::from(terminal.history_rows());
             let end = before.unwrap_or(total).min(total);
@@ -191,11 +190,14 @@ fn terminal_history_read(
             // start is at most `limit` rows before end, so the page fits in a u16.
             let count = u16::try_from(end.saturating_sub(start)).unwrap_or(limit);
             let cells = terminal.styled_history_rows(start as u32, count)?;
-            Ok::<_, ghostty_vt::Error>((start, (start > 0).then_some(start), cells))
+            Ok::<_, ghostty_vt::Error>((
+                start,
+                (start > 0).then_some(start),
+                history_rows_json(&cells, styled),
+            ))
         })
         .map_err(resource_operation_error)?
         .map_err(|error| resource_operation_error(error.into()))?;
-    let rows = history_rows_json(&cells, styled);
     Ok(json!({
         "start":start.to_string(),
         "next":next.map(|value| value.to_string()),
@@ -215,19 +217,17 @@ fn terminal_output_read(
     let after = optional_decimal(&request.fields, "after")?;
     // The catalog injects the default and enforces the 1..=4 MiB bounds.
     let max_bytes = required_u64(&request.fields, "max_bytes")?;
-    let recovery = super::optional_string(&request.fields, "recovery")?;
-    mux.terminal_output_read_with_recovery(&terminal_id, after, max_bytes, recovery.as_deref())
-        .map_err(|error| {
-            // Journal failures can contain SQLite paths, trigger text, and other
-            // host diagnostics. Keep those details in daemon logs; this resource
-            // is user-facing and must return a stable, non-sensitive error.
-            eprintln!("cmux-tui: terminal output read failed for {terminal_id}: {error:#}");
-            ResourceError::operation_failed(
-                "terminal.output_read",
-                "could not read terminal output",
-                json!({}),
-            )
-        })
+    mux.terminal_output_read(&terminal_id, after, max_bytes).map_err(|error| {
+        // Journal failures can contain SQLite paths, trigger text, and other
+        // host diagnostics. Keep those details in daemon logs; this resource
+        // is user-facing and must return a stable, non-sensitive error.
+        eprintln!("cmux-tui: terminal output read failed for {terminal_id}: {error:#}");
+        ResourceError::operation_failed(
+            "terminal.output_read",
+            "could not read terminal output",
+            json!({}),
+        )
+    })
 }
 
 fn terminal_wait(mux: &Arc<Mux>, request: &ParsedResourceRequest) -> Result<Value, ResourceError> {
@@ -446,7 +446,6 @@ fn execute_terminal_effect(
         return finish_projection_commit(mux, prepared, commit);
     }
 
-    mux.wake_lazy_terminal(&terminal_id);
     let Some(surface_id) = mux.resource_surface_for_terminal(&terminal_id) else {
         return effects::commit_known_failure(
             mux,
@@ -759,7 +758,7 @@ fn terminal_project(
         commit.result.get("value").filter(|value| value.is_object()).cloned().ok_or_else(|| {
             ResourceError::operation_failed(
                 "terminal.project",
-                "the projection was committed but returned no terminal; refresh the session to see it",
+                "terminal could not be added to the destination; refresh the session and try again",
                 json!({}),
             )
         })?;
@@ -771,34 +770,7 @@ fn confirmed_terminal_write(
     bytes: &[u8],
     operation: &str,
 ) -> Result<(), ActionFailure> {
-    confirmed_write_while_busy(|| surface.write_bytes_confirmed(bytes))
-        .map_err(|error| confirmed_input_error(operation, error))
-}
-
-/// How long a receipted write waits for a full input port to drain before
-/// it answers `terminal_input_unavailable`.
-const INPUT_BUSY_PATIENCE: Duration = Duration::from_secs(5);
-
-/// A full input port (`WouldBlock`) refuses the bytes before any of them are
-/// written, so the write is repeated while the writer drains it instead of
-/// asking the person to send it again.
-fn confirmed_write_while_busy(
-    mut write: impl FnMut() -> Result<(), crate::surface::ConfirmedInputFailure>,
-) -> Result<(), crate::surface::ConfirmedInputFailure> {
-    use crate::retry::{Attempt, Patience};
-    use crate::surface::ConfirmedInputFailure;
-    Patience::new("terminal input", INPUT_BUSY_PATIENCE)
-        .quiet()
-        .spaced(Duration::from_millis(10), Duration::from_millis(250))
-        .run(|| match write() {
-            Ok(()) => Ok(()),
-            Err(ConfirmedInputFailure::Known(error))
-                if error.kind() == std::io::ErrorKind::WouldBlock =>
-            {
-                Err(Attempt::Retry(ConfirmedInputFailure::Known(error)))
-            }
-            Err(error) => Err(Attempt::Fail(error)),
-        })
+    surface.write_bytes_confirmed(bytes).map_err(|error| confirmed_input_error(operation, error))
 }
 
 fn confirmed_input_error(
@@ -1131,8 +1103,6 @@ fn resolve_terminal_surface(
     let path = mux.resolve_resource_path(ResourceTarget::Terminal, selectors)?;
     let terminal_id =
         path.terminal.ok_or_else(|| ResourceError::not_found("terminal", "<resolved>"))?;
-    // A parked terminal starts on its first need (mux/terminal_respawn/lazy.rs).
-    mux.wake_lazy_terminal(&terminal_id);
     let surface_id = mux
         .resource_surface_for_terminal(&terminal_id)
         .ok_or_else(|| ResourceError::not_found("terminal", terminal_id.as_str()))?;
@@ -1589,9 +1559,56 @@ fn browser_key_description(value: &str) -> BrowserKeyDescription {
     }
 }
 
-/// The terminal child's own children (`platform::child_pids`); none when the kernel did not answer.
+#[cfg(target_os = "macos")]
 fn direct_child_pids(pid: u32) -> Vec<u32> {
-    crate::platform::child_pids(pid).unwrap_or_default()
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return Vec::new();
+    };
+    // SAFETY: the discovery call receives a null buffer as required by
+    // libproc. The second call writes at most `children.len()` pid_t values
+    // into an initialized, correctly aligned allocation.
+    let count = unsafe { libc::proc_listchildpids(pid, std::ptr::null_mut(), 0) };
+    let Ok(count) = usize::try_from(count) else {
+        return Vec::new();
+    };
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut children = vec![0 as libc::pid_t; count];
+    let Ok(bytes) = libc::c_int::try_from(children.len().saturating_mul(size_of::<libc::pid_t>()))
+    else {
+        return Vec::new();
+    };
+    // SAFETY: `children` owns a writable buffer of exactly `bytes` bytes.
+    let written = unsafe { libc::proc_listchildpids(pid, children.as_mut_ptr().cast(), bytes) };
+    let Ok(written) = usize::try_from(written) else {
+        return Vec::new();
+    };
+    children
+        .into_iter()
+        .take(written.min(count))
+        .filter(|child| *child > 0)
+        .filter_map(|child| u32::try_from(child).ok())
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn direct_child_pids(pid: u32) -> Vec<u32> {
+    std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+        .ok()
+        .into_iter()
+        .flat_map(|children| {
+            children
+                .split_whitespace()
+                .filter_map(|child| child.parse::<u32>().ok())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn direct_child_pids(_pid: u32) -> Vec<u32> {
+    Vec::new()
 }
 
 /// Browser bridge errors can echo a URL or typed text, so the daemon log

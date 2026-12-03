@@ -249,8 +249,6 @@ describe("Run all steps", () => {
   // The editor's load of a long doc is what is slow in jsdom; the step read itself is one pass.
   test("a long doc's steps come in one pass", async () => {
     const { editor } = await setup("## Step\n\nRun it:\n\n```bash\necho ok\n```\n\n".repeat(1_000));
-    // The sliced load finishes outside the timed read (runbookSteps settles it first, and that is the load).
-    editor.settle();
     const started = performance.now();
     const steps = editor.runbookSteps();
     expect(performance.now() - started).toBeLessThan(1_000);

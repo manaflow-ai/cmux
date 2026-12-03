@@ -49,29 +49,6 @@ export interface Principal {
 export const carriesRequiredLabels = (principal: Principal, labels: Readonly<Record<string, string>>): boolean =>
   principal.requiredLabels === undefined || Object.entries(principal.requiredLabels).every(([key, value]) => labels[key] === value);
 
-/** The label the Cloud service puts on every machine it creates, and the one naming the member it created it for. */
-export const CLOUD_ROLE_LABEL = "role";
-export const CLOUD_ROLE = "cloud";
-export const CLOUD_CREATOR_LABEL = "cmux_next_creator";
-
-let cloudCreatorRule = true;
-/** CMUX_VM_CLOUD_CREATOR_RULE=off restores the team-wide rule for Cloud machines; anything else keeps the creator rule. */
-export const setCloudCreatorRule = (on: boolean): void => {
-  cloudCreatorRule = on;
-};
-
-/**
- * Whether the principal may reach a VM or snapshot with these labels under the Cloud creator rule. A Cloud machine
- * (role=cloud) is its creator's: the service that made it reaches it (and decides who shares it), a member's session
- * reaches one labelled with them as its creator, and any caller reaches what it made itself. Other resources are
- * the team's, as before.
- */
-export const reachesCloudResource = (principal: Principal, row: { readonly labels: Readonly<Record<string, string>>; readonly createdBy: string }): boolean => {
-  if (!cloudCreatorRule || row.labels[CLOUD_ROLE_LABEL] !== CLOUD_ROLE) return true;
-  if (principal.actor.kind === "service" || row.createdBy === actorRef(principal.actor)) return true;
-  return principal.actor.kind === "session" && row.labels[CLOUD_CREATOR_LABEL] === principal.actor.userId;
-};
-
 export class CurrentPrincipal extends Context.Tag("cmux-vm/CurrentPrincipal")<CurrentPrincipal, Principal>() {}
 
 /** The audit/ownership `created_by` value for an actor. */

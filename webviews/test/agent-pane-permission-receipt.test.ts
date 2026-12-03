@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture prompts and commands, not shipped UI.
-// A single permission card (an ask outside the grouped panel) went once answered and left nothing.
-// Codex and Claude Code keep the answer
+// A single permission card (an ask outside the grouped panel) went once answered and left nothing:
+// the grouped panel shows a receipt, the single card none. Codex and Claude Code keep the answer
 // with the turn. The transcript now keeps a one-line receipt where the ask was answered: "Allowed:
 // Run npm test", "Always allowed: …", "Denied: …", or "Not answered: …" for one the turn's end
 // cancelled. It comes from acpmux's log (`permission_request`, then its `permission_decision`), so
@@ -13,14 +13,9 @@
 // JSON-RPC to a stand-in acpmux daemon that can push live events.
 //
 // Real Chromium from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
-//
-// The three live cases test the `runs` arm of live-turn-work, not the shipped `line` arm (`open` with
-// `liveRuns`): the call that says Approved is a finished call of a turn that still runs, which only `runs`
-// draws (support/liveTurnRuns.ts). The other cases take the shipped arms.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { pinLiveTurnRuns } from "./support/liveTurnRuns";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
@@ -228,11 +223,9 @@ await requireBrowserLane("agent-pane-permission-receipt.test.ts", async () => {
     const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
     return `http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${session}`;
   };
-  /// `liveRuns`: the `runs` arm of live-turn-work, for a test of a finished call of the running turn.
-  const open = async (session: string, shown: string, liveRuns = false) => {
+  const open = async (session: string, shown: string) => {
     sockets.clear();
     const page = await browser!.newPage({ viewport: { width: 900, height: 760 } });
-    if (liveRuns) await pinLiveTurnRuns(page);
     await page.goto(url(session));
     await page.getByText(shown).first().waitFor({ timeout: 25_000 });
     return page;
@@ -335,7 +328,7 @@ await requireBrowserLane("agent-pane-permission-receipt.test.ts", async () => {
   });
 
   test("answered live, the card goes and its call says Approved once it ran", async () => {
-    const page = await open(LIVE, "Check the build", true);
+    const page = await open(LIVE, "Check the build");
     await page.locator(".acpmux-permission-ask").waitFor({ timeout: 5_000 });
     expect(await receipts(page)).toEqual([]);
     push(picked("allow_once"));
@@ -353,7 +346,7 @@ await requireBrowserLane("agent-pane-permission-receipt.test.ts", async () => {
       [SWITCH_LIVE, "bypassPermissions"],
       [CODEX_SWITCH_LIVE, "agent-full-access"],
     ] as const) {
-      const page = await open(chat, "Check the build", true);
+      const page = await open(chat, "Check the build");
       await page.locator(".acpmux-permission-ask").waitFor({ timeout: 5_000 });
       push(approvedAfterSwitch(mode), chat);
       push(picked("allow_once"), chat);
@@ -381,7 +374,7 @@ await requireBrowserLane("agent-pane-permission-receipt.test.ts", async () => {
   });
 
   test("a resync that brings the answer keeps one approval and the reply that streams after it whole", async () => {
-    const page = await open(LAG, "Check the build", true);
+    const page = await open(LAG, "Check the build");
     const send = (message: Record<string, unknown>) => {
       for (const ws of sockets) ws.send(JSON.stringify({ jsonrpc: "2.0", ...message }));
     };

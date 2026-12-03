@@ -2,10 +2,6 @@ import { knownMark } from "../shared/AgentMark";
 import { agentName } from "./agents";
 import { type ModelPickerProps } from "./modelPickerLayout";
 
-/// acpmux's own Claude Code backend (claude_stdio): its every chat offers Ultracode on a model that
-/// runs Extra High (claude_stdio/mod.rs `ULTRACODE_OPTION`), so a pick can land it before a chat runs.
-export const CLAUDE_STDIO_KIND = "claude-stdio";
-
 export type HarnessChoice = {
   id: string;
   ids: string[];
@@ -17,7 +13,6 @@ export type HarnessChoice = {
     shortName?: string;
     family?: string;
     unavailable?: string;
-    codexUpdateVersion?: string;
     efforts?: string[];
     effortsDeclared?: boolean;
     defaultEffort?: string;
@@ -27,10 +22,6 @@ export type HarnessChoice = {
   }[];
   unavailable?: string;
   acpmuxHarness?: string;
-  login?: string;
-  /** The catalog's launcher kind (`_acpmux/models` `kind`): acpmux's own Claude Code backend is
-   * CLAUDE_STDIO_KIND. */
-  kind?: string;
   pickable: boolean;
   /** A catalog harness this machine does not have: its tab lists, its models cannot start. */
   notInstalled?: boolean;
@@ -64,8 +55,6 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
       },
       unavailable: entry.unavailable,
       acpmuxHarness: entry.id,
-      login: entry.auth?.login,
-      ...(entry.kind ? { kind: entry.kind } : {}),
       pickable: entry.pickable !== false,
       folder: entry.folder,
       mark: knownMark(entry.icon, entry.family, entry.id),
@@ -79,8 +68,7 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
   for (const entry of ordered) {
     if (entry.folder || (entry.pickable === false && !entry.notInstalled)) continue;
     const name = agentName(entry.id, entry.name);
-    const key = entry.endpoint ? `endpoint:${entry.id}` : `name:${name}`;
-    const existing = byName.get(key);
+    const existing = byName.get(name);
     // An installed harness of the same name already stands for it.
     if (existing && entry.notInstalled) continue;
     if (!existing) {
@@ -103,14 +91,12 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
         },
         unavailable: entry.unavailable,
         acpmuxHarness: entry.id,
-        login: entry.auth?.login,
-        ...(entry.kind ? { kind: entry.kind } : {}),
         pickable: true,
         ...(entry.notInstalled ? { notInstalled: true } : {}),
         ...(entry.top ? { top: entry.top } : {}),
       };
       result.push(next);
-      byName.set(key, { choice: next, sources });
+      byName.set(name, { choice: next, sources });
       continue;
     }
     existing.sources.push(entry);

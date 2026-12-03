@@ -10,11 +10,7 @@
 //                            "clip": ".css-selector (optional: crop to it, plus a margin)",
 //                            "setup": "JS run in the page before the shot (optional)",
 //                            "hover": ".css-selector the pointer rests on (optional)",
-//                            "arms": { "now": "", "A": "css…", "B": "css…" },
-//                            "armQuery": { "A": { "exp": "turn-fold-replies", "arm": "groups" } } }] }
-// An arm's `armQuery` (optional) adds frame.html query parameters for that arm alone, so one build
-// shows an experiment's arms side by side (exp + arm pick the arm, gallery/frame/main.ts): a Before
-// row on the old arm and an After row on the shipped one.
+//                            "arms": { "now": "", "A": "css…", "B": "css…" } }] }
 // Writes OUT_DIR/<shot>/<arm>-<scheme>-<background>.png and OUT_DIR/<shot>.png (the sheet), and prints
 // one JSON line per capture.
 import fs from "node:fs";
@@ -22,7 +18,6 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { chromium } from "playwright";
 import { preview } from "vite";
-import { waitForFrame } from "./frameReady.mjs";
 
 const spec = JSON.parse(fs.readFileSync(path.resolve(process.argv[2]), "utf8"));
 const out = path.resolve(process.argv[3] ?? process.env.FAST_CHECKS_OUT ?? "gallery-state-captures");
@@ -80,12 +75,13 @@ try {
         });
         if (shot.variant) query.set("variant", shot.variant);
         if (shot.opts) query.set("opts", shot.opts);
-        for (const [key, value] of Object.entries(shot.armQuery?.[arm] ?? {})) query.set(key, String(value));
         if (background !== "none") query.set("background", background);
         const file = path.join(dir, `${arm}-${scheme}-${background}.png`);
         try {
           await page.goto(`${baseUrl}/frame.html?${query}`, { waitUntil: "domcontentloaded" });
-          await waitForFrame(page, shot.entry);
+          await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
+            timeout: 90_000,
+          });
           if (css) await page.addStyleTag({ content: css });
           if (shot.setup) await page.evaluate(shot.setup);
           if (shot.hover) await page.locator(shot.hover).first().hover({ timeout: 10_000 });
@@ -112,9 +108,7 @@ try {
         } catch (error) {
           failures += 1;
           row.push(null);
-          console.log(
-            JSON.stringify({ shot: shot.name, arm, scheme, background, error: String(error).slice(0, 1200) }),
-          );
+          console.log(JSON.stringify({ shot: shot.name, arm, scheme, background, error: String(error).slice(0, 300) }));
         }
         await context.close();
       }
@@ -124,7 +118,7 @@ try {
     const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
     const page = await context.newPage();
     const cells = grid.map(([arm, row]) => [arm, row.map((f) => (f ? fs.readFileSync(f).toString("base64") : null))]);
-    const labels = envs.map(([s, b]) => (b === "none" ? s : `${s} over ${b}`));
+    const labels = envs.map(([s, b]) => (b === "none" ? s : `${s} over picture`));
     const png = await page.evaluate(
       async ([cells, labels, title]) => {
         const load = (src) =>

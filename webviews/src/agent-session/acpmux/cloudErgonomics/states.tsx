@@ -17,16 +17,13 @@ import { summary } from "../../../gallery/fixtures/acpmux";
 import type { CloudSignIn } from "../cloudAgentLogin";
 import cloudStartGallery from "../CloudStartView.gallery";
 import { CloudStartView } from "../CloudStartView";
-import { createCloudPlanSubscribe } from "../cloudPlanSubscribe";
 import { cloudStartEnded, type CloudStartProgress } from "../cloudStartProgress";
 import type { FailureKind, FailureRoute } from "../failureCopy";
 import repoRecoveryGallery from "../conversation/RepoRecoveryCard.gallery";
 import { RepoRecoveryCard } from "../conversation/RepoRecoveryCard";
 import { TurnFooter } from "../conversation/TurnRows";
 import { TurnActionsContext, type TurnActions } from "../conversation/turnActions";
-import { FailedSendsContext, type FailedSends } from "../conversation/promptDeliveryModel";
 import type { Effect } from "./classify";
-import { TURN_FAILURES, turnFailureRoute } from "./turnFailureFixtures";
 
 export type Recorder = (effect: Effect) => void;
 
@@ -56,30 +53,15 @@ const inPlace =
 function cloudStartHandlers(record: Recorder) {
   return {
     onAnswer: inPlace(record, "answer the start's question"),
-    // retry-prompt-ok: CloudStartView's Retry sends the start prompt again and starts a billed Cloud machine.
     onRetry: inPlace(record, "retry the start"),
     // cloudSignInRetry: the browser sign-in, then the same start goes again by itself.
     onSignIn: inPlace(record, "sign in, then the start goes again"),
-    // cloudPlanStore: Subscribe or Upgrade to <plan> opens the plan's checkout (`cloud.plan.subscribe`), then the
-    // same start goes again by itself once the plan is on.
-    planStore: createCloudPlanSubscribe({
-      call: async () => {
-        record({ kind: "out-of-app", what: "subscribe to the plan" });
-        return { opened: true };
-      },
-      watchKey: () => () => undefined,
-      isKey: () => false,
-    }),
+    // access.addCredits: the app's paid-plan path (palette.pro.upgrade).
+    onUpgrade: () => record({ kind: "out-of-app", what: "upgrade the plan" }),
     onRunHere: inPlace(record, "run the prompt on this Mac"),
     onDismiss: () => record({ kind: "dismiss", what: "not now" }),
     // The plan card's Switch to <team>: the team picker's switch, then the same start goes again.
     onSwitchTeam: inPlace(record, "switch to the person's own team, then the start goes again"),
-    // cloudTooBigActions: a repository or a folder picked (project.browse), or none, then the same prompt goes there.
-    onPickRepo: inPlace(record, "start the prompt in a repository inside the folder"),
-    onPickFolder: inPlace(record, "pick a folder, then the start goes again there"),
-    onStartWithoutFolder: inPlace(record, "start the prompt with no folder"),
-    // openNewCloudChatForStart: a new Cloud chat (palette.newCloudChat) with the same prompt and folder.
-    onOpenNewCloudChat: inPlace(record, "open a new Cloud chat with the same prompt"),
   };
 }
 
@@ -122,8 +104,7 @@ const HOST_ANSWERS: readonly HostAnswer[] = [
     retryable: true,
     from: "copying",
   },
-  // CloudStartChat: any other error (CloudMoveStrings.moveFailed). The host's own words; its "Try again" is the
-  // move's Retry (retry-prompt-ok: moving a chat starts a billed Cloud machine and copies the folder again).
+  // CloudStartChat: any other error (CloudMoveStrings.moveFailed).
   {
     id: "cloud_start_failed.other",
     code: "cloud_start_failed",
@@ -158,20 +139,6 @@ const HOST_ANSWERS: readonly HostAnswer[] = [
       ],
       canSwitch: true,
     },
-  },
-  // The platform's size check: the folder needs a larger machine than the plan includes (Upgrade to Max, This Mac,
-  // Retry), or than any plan does (This Mac, Retry).
-  {
-    id: "cloud_size_locked",
-    code: "cloud_size_locked",
-    retryable: true,
-    details: { needed: "xl", allowed: "lg", upgrade_plan: "max", folder_bytes: 60_000_000_000 },
-  },
-  {
-    id: "cloud_size_locked.largest",
-    code: "cloud_size_locked",
-    retryable: true,
-    details: { needed: "xl", allowed: "lg", upgrade_plan: null, folder_bytes: 60_000_000_000 },
   },
   // CloudStartChat: a create the team's spending cap or the member's budget refused (cmux-platform SpendCap.ts),
   // in the backend's words; the pane words it itself (cloudStartProgress `spendRefusal`) with Run on This Mac.
@@ -234,6 +201,7 @@ const CLOUD_START_WAITS: ErgoState[] = Object.entries(startVariants)
 // ---- A failed turn on a Cloud chat (TurnRows.tsx TurnFailure), with App.tsx's turn actions ----
 
 const PROMPT = "Run the sidebar tests and fix what fails";
+const CLOUD_ROUTE: FailureRoute = { harness: "claude", name: "Claude Code", hostKind: "cloud" };
 
 function cloudSignIn(record: Recorder): CloudSignIn {
   return {
@@ -251,14 +219,14 @@ function cloudSignIn(record: Recorder): CloudSignIn {
 }
 
 /// What App.tsx's `turnActions` holds for a connected Cloud chat on the person's own machine whose acpmux
-/// retries turns and signs agents in (`agent_login`), whose agent lists /compact.
+/// retries turns and signs agents in (`agent_login`), whose agent lists /compact, with credential setup on.
 function cloudChatActions(record: Recorder, route: FailureRoute): TurnActions {
   return {
-    // retry-prompt-ok: both send a paid model request again.
     retry: inPlace(record, "send the prompt again"),
     retryFailed: inPlace(record, "retry the turn"),
     resume: inPlace(record, "continue the turn"),
     compact: inPlace(record, "compact the chat"),
+    transferCloudCredentials: inPlace(record, "set up credentials on the machine"),
     cloudSignIn: cloudSignIn(record),
     switchModel: () => record({ kind: "in-place", what: "open the model picker" }),
     access: { addCredits: () => record({ kind: "out-of-app", what: "add credits" }) },
@@ -266,9 +234,124 @@ function cloudChatActions(record: Recorder, route: FailureRoute): TurnActions {
   };
 }
 
-/// What App.tsx's `failedSends` holds for a chat whose folder is not trusted yet and whose pane answers for it.
-function cloudChatSends(record: Recorder): FailedSends {
-  return { runs: new Map(), trustFolder: () => record({ kind: "in-place", what: "trust the folder" }) };
+type TurnFailureFixture = { id: string; kind: FailureKind; error: string; code?: string; teamMachine?: true };
+
+/// One per kind (failureCopy.ts `FailureKind`; KINDS below makes a new kind fail typecheck until it has one).
+const TURN_FAILURES: readonly TurnFailureFixture[] = [
+  {
+    id: "trust-pending",
+    kind: "trust-pending",
+    error: "trust.pending: answer the trust question for the folder first",
+  },
+  { id: "trust-untrusted", kind: "trust-untrusted", error: "trust.untrusted: the folder is not trusted" },
+  {
+    id: "no-team-account",
+    kind: "no-team-account",
+    error: "Codex needs a team account on this machine: run cr add codex to add one",
+  },
+  {
+    id: "needs-credits",
+    kind: "needs-credits",
+    error: "AI models need cmux credits, your own API key, or a paid plan",
+  },
+  {
+    id: "team-cap",
+    kind: "team-cap",
+    error:
+      'API Error: 402 {"error":{"code":"team.cap_reached","message":"Your team reached its spending cap for this billing period. A team admin can raise it.","type":"insufficient_quota"}}',
+  },
+  {
+    id: "no-credit",
+    kind: "no-credit",
+    error:
+      "Your credit balance is too low to access the API. Please go to Plans & Billing to upgrade or purchase credits.",
+  },
+  {
+    id: "cloud-auth-expired",
+    kind: "cloud-auth-expired",
+    error: "Error loading SSO Token: The SSO session associated with this profile has expired or is otherwise invalid.",
+  },
+  { id: "rate-limited", kind: "rate-limited", error: "API Error: 529 overloaded_error" },
+  { id: "unreachable", kind: "unreachable", error: "API Error: Connection error." },
+  { id: "invalid-key", kind: "invalid-key", error: "invalid x-api-key" },
+  { id: "subscription-login", kind: "subscription-login", error: "Not logged in · Please run /login" },
+  { id: "auth", kind: "auth", error: "401 Unauthorized: stream disconnected" },
+  {
+    id: "auth-team-machine",
+    kind: "subscription-login",
+    error: "Not logged in · Please run /login",
+    teamMachine: true,
+  },
+  {
+    id: "disk-full",
+    kind: "disk-full",
+    error:
+      "agent process closed\nstderr: Error: ENOSPC: no space left on device, write '/root/.claude/projects/x.jsonl'",
+  },
+  {
+    id: "context-full",
+    kind: "context-full",
+    error:
+      'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 212043 tokens > 200000 maximum"}}',
+  },
+  {
+    id: "codex-config",
+    kind: "codex-config",
+    error: "failed to load workspace requirements: invalid input parameter",
+  },
+  {
+    id: "tailscale",
+    kind: "tailscale",
+    error: "peer build-box unreachable: dial tcp build-box.tail0e5a.ts.net:4717: i/o timeout",
+  },
+  { id: "agent-exited", kind: "agent-exited", error: "agent process closed" },
+  { id: "spawn-failed", kind: "spawn-failed", error: "failed to spawn agent: spawn claude-code-acp ENOENT" },
+  {
+    id: "other",
+    kind: "other",
+    error: "RpcError(-32603): internal error: unexpected end of frame (state=Streaming, seq=4417)",
+  },
+  // turnErrorCard.gallery's Cloud login rows (an owner machine with no, an expired, a refused Claude login).
+  { id: "cloud-login-missing", kind: "auth", error: "Claude failed to authenticate: credential is missing" },
+  { id: "cloud-login-expired", kind: "subscription-login", error: "OAuth token expired (HTTP 401)" },
+  { id: "cloud-login-rejected", kind: "auth", error: "HTTP 403 Forbidden" },
+  // The card's three ways in: the machine's team has cmux's gateway (acpmux names it).
+  {
+    id: "cloud-login-gateway",
+    kind: "subscription-login",
+    error:
+      "Claude is not signed in here. Click Set up Claude Code credentials on this message to sign it in from your Mac; the message is sent again. Or click Use cmux's gateway: this machine's team has an account there. (Claude said: Not logged in · Please run /login)",
+  },
+];
+
+/// Every failure kind, so a kind added to failureCopy.ts is a typecheck error here until it has a fixture.
+export const KINDS: { [kind in FailureKind]: true } = {
+  "trust-pending": true,
+  "trust-untrusted": true,
+  "no-team-account": true,
+  "needs-credits": true,
+  "team-cap": true,
+  "no-credit": true,
+  "cloud-auth-expired": true,
+  "rate-limited": true,
+  unreachable: true,
+  "invalid-key": true,
+  "subscription-login": true,
+  "proxy-auth": true,
+  auth: true,
+  "disk-full": true,
+  "context-full": true,
+  "codex-config": true,
+  tailscale: true,
+  "agent-exited": true,
+  "spawn-failed": true,
+  other: true,
+};
+/// Kinds a Cloud chat cannot fail with: a proxy (`claude-sr`, `claude-cr`) is never a Cloud machine's route.
+export const NOT_ON_CLOUD: ReadonlySet<FailureKind> = new Set(["proxy-auth"]);
+
+export function turnFailureRoute(fixture: Pick<TurnFailureFixture, "teamMachine">): FailureRoute {
+  return fixture.teamMachine ? { ...CLOUD_ROUTE, teamMachine: true } : CLOUD_ROUTE;
 }
 
 const TURN_FAILURE_STATES: ErgoState[] = TURN_FAILURES.map((fixture) => {
@@ -287,18 +370,18 @@ const TURN_FAILURE_STATES: ErgoState[] = TURN_FAILURES.map((fixture) => {
     type: "error",
     surface: "turn-failure",
     kind: fixture.kind,
-    // The card. Not the footer's Retry icon, which every failed turn draws whatever its cause: it is
-    // not a way out the error names.
-    region: ".cv-turn-error",
+    // The card, and the footer's Set up credentials beside it. Not the footer's Retry icon, which every failed
+    // turn draws whatever its cause: it is not a way out the error names.
+    region: ".cv-turn-error, .cv-turn-actions .cv-turn-auth-action",
     render: (record) => (
       <TurnActionsContext.Provider value={cloudChatActions(record, route)}>
-        <FailedSendsContext.Provider value={cloudChatSends(record)}>
-          <TurnFooter row={row} />
-        </FailedSendsContext.Provider>
+        <TurnFooter row={row} />
       </TurnActionsContext.Provider>
     ),
   };
 });
+
+export const TURN_FAILURE_FIXTURES = TURN_FAILURES;
 
 // ---- A repository the machine cannot reach (RepoRecoveryCard under a failed tool row) ----
 
@@ -319,3 +402,22 @@ const REPO_RECOVERY: ErgoState[] = Object.entries(
 export function cloudErgonomicsStates(): ErgoState[] {
   return [...CLOUD_START_ERRORS, ...TURN_FAILURE_STATES, ...REPO_RECOVERY, ...CLOUD_START_WAITS];
 }
+
+/// What this measurement does not reach yet, said in the report so a zero is never read as "none".
+export const UNCOVERED: readonly { surface: string; why: string }[] = [
+  {
+    surface: "CloudSignIn step failures (bad code, expired, busy, CLI missing, shared machine)",
+    why: "drawn only after clicks through the sign-in card; not driven yet",
+  },
+  {
+    surface: "RepoRecoveryCard after a click (Connecting GitHub, Couldn't recover)",
+    why: "drawn only after a click; not driven yet",
+  },
+  { surface: "CloudStartAsk (first login, login copy, Codex device code)", why: "asks, not errors; not counted" },
+  { surface: "HarnessHealthNotice, failed prompt delivery on a Cloud chat", why: "not in the catalog yet" },
+  { surface: "Cloud move, resume and desktop progress", why: "not in the catalog yet" },
+  {
+    surface: "start-to-working-chat steps",
+    why: "the pane's in-page mock serves no Cloud start, so steps are not measured on Linux",
+  },
+];

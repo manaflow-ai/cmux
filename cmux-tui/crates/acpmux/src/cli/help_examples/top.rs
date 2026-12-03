@@ -19,179 +19,6 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
-        "archive",
-        &[
-            ("Take two finished chats off the lists", "acpmux archive docs-cleanup api-review"),
-            ("The same, with each outcome as JSON", "acpmux --json archive docs-cleanup"),
-        ],
-    ),
-    (
-        "audit-export",
-        &[
-            (
-                "Write the whole audit log as JSON lines, for a bucket or SIEM",
-                "acpmux audit-export",
-            ),
-            (
-                "Check the hash chain, then export what came after the last run",
-                "acpmux audit-export --verify --cursor 4120",
-            ),
-            (
-                "One session's entries since a time (Unix ms)",
-                "acpmux audit-export --session api-review --since 1795800000000",
-            ),
-        ],
-    ),
-    (
-        "unarchive",
-        &[
-            ("Bring a chat back to the lists", "acpmux unarchive api-review"),
-            ("The same, with each outcome as JSON", "acpmux --json unarchive api-review"),
-        ],
-    ),
-    (
-        "restore",
-        &[
-            (
-                "Bring an archived or deleted chat back, its log fetched if offloaded",
-                "acpmux restore api-review",
-            ),
-            ("The same, with the outcome as JSON", "acpmux --json restore api-review"),
-        ],
-    ),
-    (
-        "machine-auth",
-        &[
-            (
-                "Check how this Cloud machine's agents reach models (the edge, the placeholder key, no login)",
-                "acpmux machine-auth",
-            ),
-            ("The same report as JSON", "acpmux --json machine-auth"),
-        ],
-    ),
-    (
-        "machine-logout",
-        &[
-            (
-                "Break glass: sign this machine out of every provider and check none stays",
-                "acpmux machine-logout",
-            ),
-            ("Only Codex, as JSON", "acpmux --json machine-logout --provider codex"),
-        ],
-    ),
-    (
-        "pr-wait",
-        &[
-            (
-                "Wait for the checks at the head you pushed, at most an hour",
-                "acpmux pr-wait 1234 --repo octo/app --sha 0123abcd --timeout 3600",
-            ),
-            ("Wait until a pull request merges or closes", "acpmux pr-wait 1234 --until merged"),
-        ],
-    ),
-    (
-        "gh-write",
-        &[
-            (
-                "Merge a pull request through this machine's write meter",
-                "acpmux gh-write -- pr merge 1234 --squash",
-            ),
-            (
-                "Comment on a private repo's issue",
-                "acpmux gh-write --private -- issue comment 12 --body-file note.md",
-            ),
-        ],
-    ),
-    (
-        "gh-content",
-        &[
-            (
-                "Which content write a gh call is",
-                "acpmux gh-content -- pr comment 12 --body-file note.md",
-            ),
-            (
-                "Did the write gh just ran make anything",
-                "acpmux gh-content --empty-out out.json -- api graphql -f query=@m.graphql",
-            ),
-        ],
-    ),
-    (
-        "gh-merged",
-        &[(
-            "The merge line after gh merged a pull request (gh's stdout in out.txt)",
-            "acpmux gh-merged --out out.txt -- pr merge 12 --squash",
-        )],
-    ),
-    (
-        "gh-read",
-        &[
-            (
-                "Read a pull request through this machine's one GitHub poller",
-                "acpmux gh-read repos/octo/app/pulls/1234",
-            ),
-            (
-                "Read a run's jobs, taking a kept answer up to 5 minutes old",
-                "acpmux gh-read 'repos/octo/app/actions/runs/1/jobs?per_page=100' --fresh 300",
-            ),
-        ],
-    ),
-    (
-        "care",
-        &[
-            ("Show the disk, its budget and what each family would free", "acpmux care status"),
-            ("Run a cleanup pass now", "acpmux care clean"),
-        ],
-    ),
-    (
-        "care status",
-        &[
-            ("Show the disk, its budget and forecast", "acpmux care status"),
-            ("The same as JSON", "acpmux --json care status"),
-        ],
-    ),
-    (
-        "care clean",
-        &[
-            ("Report what a pass would remove, acting on nothing", "acpmux care clean --dry-run"),
-            (
-                "Clean only old worktrees and the npm cache",
-                "acpmux care clean --family worktrees --family npm-cache",
-            ),
-        ],
-    ),
-    ("care why", &[("Why a path was kept or removed", "acpmux care why ~/src/old-checkout")]),
-    (
-        "care tick",
-        &[
-            ("Sample the disk and run a pass if one is due", "acpmux care tick"),
-            ("Run the pass even with auto cleanup off", "acpmux care tick --force"),
-        ],
-    ),
-    (
-        "care paused-clean",
-        &[
-            (
-                "Print what a paused machine's clean would remove",
-                "acpmux care paused-clean ~/src/app",
-            ),
-            (
-                "Remove it, with week-old npm cache entries too",
-                "acpmux care paused-clean ~/src/app --cache ~/.npm/_cacache --apply",
-            ),
-            (
-                "Remove what the plan names, ended worktrees too",
-                "acpmux care paused-clean ~/src/app --ended-worktrees --apply",
-            ),
-        ],
-    ),
-    (
-        "care install-timer",
-        &[(
-            "Install the timer that runs care tick every five minutes",
-            "acpmux care install-timer",
-        )],
-    ),
-    (
         "who-else",
         &[
             (
@@ -341,28 +168,6 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         )],
     ),
     (
-        "search",
-        &[(
-            "Find a prompt or reply on this machine or its peers",
-            "acpmux search resize lag -n 10",
-        )],
-    ),
-    (
-        "bg",
-        &[
-            ("List this agent session's background tasks", "acpmux bg list"),
-            ("Start a background test command", "acpmux bg start \"cargo test -p acpmux\""),
-        ],
-    ),
-    (
-        "bg start",
-        &[("Start a background test command", "acpmux bg start \"cargo test -p acpmux\"")],
-    ),
-    ("bg list", &[("List this agent session's background tasks", "acpmux bg list")]),
-    ("notices", &[("Read a session's inbox notices", "acpmux notices review-27310")]),
-    ("open", &[("Open a session in a new cmux workspace", "acpmux open review-27310")]),
-    ("open-tab", &[("Open a session as a cmux tab", "acpmux open-tab review-27310")]),
-    (
         "skill",
         &[
             ("Print the guide for driving acpmux from a script or agent", "acpmux skill"),
@@ -470,16 +275,6 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
-        "resume-here",
-        &[
-            (
-                "Run a Claude Code or Codex chat in this terminal once its turn ends",
-                "acpmux resume-here review-27310",
-            ),
-            ("Print the resume command instead of running it", "acpmux resume-here coord --print"),
-        ],
-    ),
-    (
         "stdio",
         &[
             ("Serve an editor ACP sessions on Claude", "acpmux stdio -m claude"),
@@ -506,7 +301,6 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         "uniichat-agent",
         &[
             ("Serve ACP backed by uniichat.com", "acpmux uniichat-agent"),
-            ("Sign in to uniichat.com (no `unii` program needed)", "acpmux uniichat-agent login"),
             (
                 "Serve ACP backed by your own `unii serve`",
                 "acpmux uniichat-agent --url http://127.0.0.1:8787",
@@ -517,72 +311,7 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         "web",
         &[
             ("Open the dashboard in the browser", "acpmux web"),
-            ("Open the NEXT agent pane in the browser", "acpmux web --app"),
             ("Only print the dashboard URL", "acpmux web --no-open"),
         ],
     ),
-    (
-        "board",
-        &[
-            ("Show this device's branch board (Labs > Show Preview Features)", "acpmux board"),
-            ("The same board as JSON", "acpmux --json board"),
-        ],
-    ),
-    (
-        "scorecard",
-        &[
-            (
-                "Compare each feature on against off over the last day",
-                "acpmux scorecard --since 24h --by feature",
-            ),
-            (
-                "The 10 sessions that spent most this week",
-                "acpmux scorecard --since 7d --by session --limit 10",
-            ),
-        ],
-    ),
-    (
-        "scorecard replay",
-        &[
-            (
-                "Check every session's log against the cache-prefix invariants",
-                "acpmux scorecard replay",
-            ),
-            (
-                "Check two sessions from a copied state directory",
-                "acpmux scorecard replay coord api-review --home ./fixtures/state",
-            ),
-        ],
-    ),
-    (
-        "fetch",
-        &[
-            (
-                "Download a file, checking its digest",
-                "acpmux fetch https://example.com/model.bin -o model.bin --sha256 0123abcd",
-            ),
-            (
-                "Download a release tarball",
-                "acpmux fetch https://example.com/a.tar.gz --output a.tar.gz",
-            ),
-        ],
-    ),
-    (
-        "role",
-        &[
-            ("Claim a goal for this session", "acpmux role claim goal:ci-linux-on-pool"),
-            ("List every role held here", "acpmux role ls"),
-        ],
-    ),
-    (
-        "role release",
-        &[
-            ("Give a goal up", "acpmux role release goal:ci-linux-on-pool"),
-            (
-                "Give it up for another session",
-                "acpmux role release goal:ci-linux-on-pool --session coord",
-            ),
-        ],
-    ),
-    ("role ls", &[("List every role and successor entry here", "acpmux role ls")]),
 ];

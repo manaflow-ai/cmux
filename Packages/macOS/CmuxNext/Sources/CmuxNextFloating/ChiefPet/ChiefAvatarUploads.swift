@@ -1,7 +1,6 @@
 public import AppKit
 public import Foundation
 import CmuxNextCompat
-import CmuxNextHomeModel
 import CmuxNextWakeups
 import ImageIO
 import Observation
@@ -38,7 +37,7 @@ public final class ChiefAvatarUploads {
     }
 
     /// Why an upload was refused; ``message`` says it in the person's words.
-    public nonisolated enum Refusal: String, Error, Equatable, Sendable, Decodable {
+    public nonisolated enum Refusal: Error, Equatable, Sendable {
         case unreadable, tooLarge, tooManyPixels, gifTooLarge, gifTooBig, unsaved
 
         @MainActor public var message: String {
@@ -150,28 +149,26 @@ public final class ChiefAvatarUploads {
 
     /// `Application Support/<bundle id>/AvatarUploads`.
     public nonisolated static var defaultFolder: URL? {
-        NextSupport.applicationSupportDirectory()
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "cmux", isDirectory: true)
             .appendingPathComponent("AvatarUploads", isDirectory: true)
     }
 
     /// The key of Chief `chief` (a participant id).
-    public nonisolated static func key(chief: String) -> String { key("chief", chief) }
+    public nonisolated static func key(chief: String) -> String { "chief-" + safe(chief) }
     /// The key of agent session `session`.
-    public nonisolated static func key(agent session: String) -> String { key("agent", session) }
+    public nonisolated static func key(agent session: String) -> String { "agent-" + safe(session) }
 
-    /// Rust `chief_settings.uploadKey`; without the rules, the bare prefix (never a key, so nothing is stored).
-    private nonisolated static func key(_ kind: String, _ id: String) -> String {
-        struct Request: Encodable { let kind: String; let id: String }
-        return (try? HomeRules.call("chief_settings.uploadKey", Request(kind: kind, id: id))) ?? kind + "-"
+    private nonisolated static func safe(_ id: String) -> String {
+        id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "_"
     }
 
     /// Whether `key` is one ``key(chief:)`` or ``key(agent:)`` makes: one folder name of letters,
     /// digits and percent escapes after its prefix, so it never names a path outside the uploads folder.
-    /// Rust `chief_settings.uploadIsKey`; without the rules, no key.
     public nonisolated static func isKey(_ key: String) -> Bool {
-        struct Request: Encodable { let key: String }
-        return (try? HomeRules.call("chief_settings.uploadIsKey", Request(key: key))) ?? false
+        let prefixes = ["chief-", "agent-"]
+        guard let prefix = prefixes.first(where: key.hasPrefix), key.count > prefix.count else { return false }
+        return key.dropFirst(prefix.count).unicodeScalars.allSatisfy { $0 == "%" || ($0.isASCII && CharacterSet.alphanumerics.contains($0)) }
     }
 
     /// `key`'s upload while it is worn over `mascot` (the character picked now); nil when there is
@@ -211,13 +208,10 @@ public final class ChiefAvatarUploads {
             case .failure(let refusal):
                 return .failure(refusal)
             case .success(var stored):
-                // Rust `chief_settings.uploadPublish`: a removal asked for after this upload deletes it next in the
-                // line (not shown); a pick asked for after it writes its marker next, and shows now.
-                let plan = Self.publishPlan(generation: generation, removedAt: removedAt[key, default: 0],
-                                            pick: woreAt[key].map { Pick(generation: $0.generation, mascot: $0.mascot) },
-                                            wornOver: stored.upload.wornOver)
-                guard plan.publish else { return .success(()) }
-                stored.upload.wornOver = plan.wornOver
+                // A removal asked for after this upload deletes it next in the line: it is not shown.
+                guard removedAt[key, default: 0] < generation else { return .success(()) }
+                // A pick asked for after it: its marker is written next in the line, and it shows now.
+                if let pick = woreAt[key], pick.generation > generation { stored.upload.wornOver = pick.mascot }
                 images[stored.upload.still] = stored.image
                 uploads[key] = stored.upload
                 return .success(())
@@ -268,47 +262,30 @@ public final class ChiefAvatarUploads {
         }
     }
 
-    private nonisolated struct Pick: Encodable { let generation: Int; let mascot: String? }
-    private nonisolated struct PublishPlan: Decodable { let publish: Bool; let wornOver: String? }
-
-    /// Without the rules the upload is shown as stored.
-    private nonisolated static func publishPlan(generation: Int, removedAt: Int, pick: Pick?, wornOver: String?) -> PublishPlan {
-        struct Request: Encodable { let generation: Int; let removedAt: Int; let pick: Pick?; let wornOver: String? }
-        let request = Request(generation: generation, removedAt: removedAt, pick: pick, wornOver: wornOver)
-        return (try? HomeRules.call("chief_settings.uploadPublish", request)) ?? PublishPlan(publish: true, wornOver: wornOver)
-    }
-
     // MARK: Files
 
     /// The still's PNG and, for a GIF with more than one frame, the GIF's bytes as given.
     nonisolated static func prepare(_ source: URL) throws(Refusal) -> (still: Data, gif: Data?) {
         let bytes = (try? source.blockingResourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-        var readable = false
-        var width = 0, height = 0
-        var animated = false
-        let image = CGImageSourceCreateWithURL(source as CFURL, nil)
-        if let image, CGImageSourceGetCount(image) > 0,
-           let type = (CGImageSourceGetType(image) as String?).flatMap(UTType.init),
-           types.contains(where: { type.conforms(to: $0) }),
-           let header = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
-           let w = header[kCGImagePropertyPixelWidth] as? Int, let h = header[kCGImagePropertyPixelHeight] as? Int {
-            readable = true
-            width = w
-            height = h
-            animated = type.conforms(to: .gif) && CGImageSourceGetCount(image) > 1
-        }
-        // Rust `chief_settings.uploadLimits`: the limits, in order. Without the rules nothing is taken.
-        let plan = limits(bytes: bytes, readable: readable, width: width, height: height, animated: animated, image: image)
-        if let refusal = plan.refusal { throw refusal }
-        guard let image else { throw .unreadable }
+        guard bytes > 0 else { throw .unreadable }
+        guard bytes <= maximumBytes else { throw .tooLarge }
+        guard let image = CGImageSourceCreateWithURL(source as CFURL, nil), CGImageSourceGetCount(image) > 0,
+              let type = (CGImageSourceGetType(image) as String?).flatMap(UTType.init),
+              types.contains(where: { type.conforms(to: $0) }),
+              let header = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
+              let width = header[kCGImagePropertyPixelWidth] as? Int, let height = header[kCGImagePropertyPixelHeight] as? Int
+        else { throw .unreadable }
+        guard max(width, height) <= maximumPixels else { throw .tooManyPixels }
         var gif: Data?
-        if animated {
+        if type.conforms(to: .gif), CGImageSourceGetCount(image) > 1 {
+            guard bytes <= maximumGIFBytes else { throw .gifTooLarge }
+            guard max(width, height) <= maximumGIFPixels, gifFitsLimits(image) else { throw .gifTooBig }
             gif = try? Data(blockingContentsOf: source)
             guard gif != nil else { throw .unreadable }
         }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                         kCGImageSourceCreateThumbnailWithTransform: true,
-                                        kCGImageSourceThumbnailMaxPixelSize: plan.stillPixels]
+                                        kCGImageSourceThumbnailMaxPixelSize: min(stillSide, max(width, height))]
         let still = NSMutableData()
         guard let frame = CGImageSourceCreateThumbnailAtIndex(image, 0, options as CFDictionary),
               let png = CGImageDestinationCreateWithData(still as CFMutableData, UTType.png.identifier as CFString, 1, nil)
@@ -318,41 +295,19 @@ public final class ChiefAvatarUploads {
         return (still as Data, gif)
     }
 
-    private nonisolated struct LimitsPlan: Decodable {
-        let refusal: Refusal?
-        let stillPixels: Int
-    }
-
-    /// The header facts of a GIF's canvas and frames (read from their headers, none decoded) for the rules.
-    private nonisolated static func gifSides(_ image: CGImageSource) -> (canvas: Int, frames: [Int?]) {
+    /// Whether the GIF's canvas and every frame (read from their headers, none decoded) fit
+    /// ``maximumGIFPixels``.
+    nonisolated static func gifFitsLimits(_ image: CGImageSource) -> Bool {
         let whole = CGImageSourceCopyProperties(image, nil) as? [CFString: Any]
         let canvas = whole?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
         let side = [kCGImagePropertyGIFCanvasPixelWidth, kCGImagePropertyGIFCanvasPixelHeight].compactMap { canvas?[$0] as? Int }.max() ?? 0
-        let frames: [Int?] = (0..<CGImageSourceGetCount(image)).map { index in
+        guard side <= maximumGIFPixels else { return false }
+        return (0..<CGImageSourceGetCount(image)).allSatisfy { index in
             guard let frame = CGImageSourceCopyPropertiesAtIndex(image, index, nil) as? [CFString: Any],
                   let width = frame[kCGImagePropertyPixelWidth] as? Int, let height = frame[kCGImagePropertyPixelHeight] as? Int
-            else { return nil }
-            return max(width, height)
+            else { return false }
+            return max(width, height) <= maximumGIFPixels
         }
-        return (side, frames)
-    }
-
-    private nonisolated static func limits(bytes: Int, readable: Bool, width: Int, height: Int, animated: Bool, image: CGImageSource?) -> LimitsPlan {
-        struct Request: Encodable {
-            let bytes: Int
-            let readable: Bool
-            let width: Int
-            let height: Int
-            let animated: Bool
-            let canvasSide: Int
-            let frameSides: [Int?]
-        }
-        // A GIF's frame headers are only read once the cheaper limits pass (as before).
-        let early = animated && bytes <= maximumGIFBytes && max(width, height) <= maximumPixels
-        let sides = early ? image.map(gifSides) ?? (0, []) : (0, [])
-        let request = Request(bytes: bytes, readable: readable, width: width, height: height, animated: animated,
-                              canvasSide: sides.0, frameSides: sides.1)
-        return (try? HomeRules.call("chief_settings.uploadLimits", request)) ?? LimitsPlan(refusal: .unreadable, stillPixels: 0)
     }
 
     /// The first frame of the still `data` holds (the PNG ``prepare(_:)`` made), decoded now (off the main actor).
@@ -377,17 +332,10 @@ public final class ChiefAvatarUploads {
         (try? FileManager.checked.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeRegular
     }
 
-    /// Rust `chief_settings.uploadStamp`; without the rules, the plain digits (still unique by its suffix).
-    private nonisolated static func stamp(milliseconds: Int, suffix: String) -> String {
-        struct Request: Encodable { let milliseconds: Int; let suffix: String }
-        return (try? HomeRules.call("chief_settings.uploadStamp", Request(milliseconds: milliseconds, suffix: suffix)))
-            ?? "\(milliseconds)-" + suffix.prefix(8).lowercased()
-    }
-
     /// Replaces what `directory` holds with `prepared`, worn over `mascot`.
     nonisolated static func write(_ prepared: (still: Data, gif: Data?), over mascot: String, in directory: URL) throws(Refusal) -> Upload {
         // Milliseconds first: the newest upload's name sorts last (``scan(_:)`` takes it).
-        let stamp = stamp(milliseconds: Int(Date().timeIntervalSince1970 * 1000), suffix: UUID().uuidString)
+        let stamp = String(format: "%013d", Int(Date().timeIntervalSince1970 * 1000)) + "-" + UUID().uuidString.prefix(8).lowercased()
         let still = directory.appendingPathComponent("\(stamp)-still.png")
         let gif = prepared.gif.map { _ in directory.appendingPathComponent("\(stamp).gif") }
         let manager = FileManager.checked
@@ -414,14 +362,6 @@ public final class ChiefAvatarUploads {
         return Upload(file: gif ?? still, still: still, wornOver: mascot)
     }
 
-    private nonisolated struct Newest: Decodable { let still: String; let gif: String? }
-
-    /// Rust `chief_settings.uploadNewest`: the newest still among `names` and the GIF beside it; nil without the rules.
-    private nonisolated static func newest(_ names: [String]) -> Newest? {
-        struct Request: Encodable { let names: [String] }
-        return (try? HomeRules.call("chief_settings.uploadNewest", Request(names: names))) ?? nil
-    }
-
     /// Every upload `folder` holds, with its first frame decoded.
     /// A key whose folder is a link, or whose still is not a real file that decodes, is left out.
     nonisolated static func scan(_ folder: URL) -> [String: (upload: Upload, image: CGImage)] {
@@ -433,11 +373,11 @@ public final class ChiefAvatarUploads {
             let directory = folder.appendingPathComponent(key, isDirectory: true)
             guard isPlainFolder(directory) else { continue }
             let names = (try? manager.contentsOfDirectory(atPath: directory.path)) ?? []
-            guard let newest = newest(names) else { continue }
-            let stillURL = directory.appendingPathComponent(newest.still)
+            guard let still = names.filter({ $0.hasSuffix("-still.png") }).max() else { continue }
+            let stamp = String(still.dropLast("-still.png".count))
+            let stillURL = directory.appendingPathComponent(still), gifURL = directory.appendingPathComponent("\(stamp).gif")
             guard isPlainFile(stillURL), let image = decode(stillURL) else { continue }
-            let gifURL = newest.gif.map { directory.appendingPathComponent($0) }
-            let gif = gifURL.flatMap { isPlainFile($0) ? $0 : nil }
+            let gif = names.contains(gifURL.lastPathComponent) && isPlainFile(gifURL) ? gifURL : nil
             let marker = directory.appendingPathComponent(wornMarker)
             let worn = isPlainFile(marker) ? manager.contents(atPath: marker.path).flatMap { String(data: $0, encoding: .utf8) } : nil
             found[key] = (Upload(file: gif ?? stillURL, still: stillURL, wornOver: worn), image)

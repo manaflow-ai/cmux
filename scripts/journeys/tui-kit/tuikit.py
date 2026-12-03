@@ -40,16 +40,6 @@ import subprocess
 import sys
 import time
 import zlib
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'cmux-next'))
-try:
-    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
-except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
-    def safe_print(*args, **kwargs):
-        try:
-            print(*args, **kwargs)
-        except (BrokenPipeError, OSError, ValueError):
-            pass
 
 BSU = "\x1b[?2026h"  # begin synchronized update: the terminal shows the frame whole
 ESU = "\x1b[?2026l"
@@ -71,17 +61,6 @@ EMOJI = ("🚀", "🌈", "🔥", "🎉", "🐙", "💡", "🧪", "🍀", "🎯",
 # Every EMOJI entry is a single code point with Emoji_Presentation (2 columns, no VS16 or ZWJ),
 # except U+1F6F0 (satellite), which needs VS16: it is replaced here so every one is wide alone.
 EMOJI = tuple(e if e != "🛰" else "🌍" for e in EMOJI)
-
-
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 class Quit(Exception):
@@ -682,7 +661,7 @@ def cmd_sigwinch(a):
                 timeout = max(0.0, min(timeout, next_tick - time.monotonic()))
             if run.duration:
                 timeout = max(0.0, min(timeout, run.t0 + run.duration - time.monotonic()))
-            ready = _readable([rfd], timeout)
+            ready, _, _ = select.select([rfd], [], [], timeout)
             if ready:
                 os.read(rfd, 4096)
             while pending:
@@ -1337,7 +1316,7 @@ def cmd_serve(a):
 
     handler = functools.partial(Quiet, directory=a.dir)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), handler)
-    safe_print(json.dumps({"url": "http://127.0.0.1:%d/%s" % (server.server_address[1], name)}), flush=True)
+    print(json.dumps({"url": "http://127.0.0.1:%d/%s" % (server.server_address[1], name)}), flush=True)
     install_quit()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

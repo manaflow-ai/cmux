@@ -109,19 +109,20 @@ enum DaemonClosedHistory {
     /// window. The failure (if any) is the tracked work's result.
     static func reopen(_ entry: Entry, services: AppServices) {
         let daemon = entry.daemon, item = entry.item
-        let pane = item.paneID.flatMap { id in daemon.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).first { $0.resourceID == id } }
+        let pane = item.paneID.flatMap { id in
+            daemon.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).first { $0.resourceID == id }
+        }
         let clock = ContinuousClock(), start = clock.now
         // Its browser tabs' pages restore the history they closed with (cx-d0d.59).
         if daemon.isLocal { services.cache.pageRequests.closedHistories.expect(item) }
         services.registry.track(Task { @MainActor in
             guard let connection = daemon.connection else { return ActionWorkFailure(MiscHandlerStrings.daemonOffline) }
             let reopened: StateResourceClient.ReopenedItem
-            let holds = PendingWorkspaceRows.shared.reopens, hold = holds.hold(daemon: daemon, workspaces: Set(daemon.store.workspaces.map(\.id)))
             do {
                 reopened = try await connection.state.reopenClosed(item.id)
-                holds.release(hold, after: { _ = await daemon.appliedThroughReply(on: connection, after: "reopen placed") }, catchingUp: { [doc = services.sidebarDoc] in doc.catchingUp })
                 // Where a slow restore spends its time (nxdog52: the first Cmd-Z took over 2 s).
-                let reply = start.duration(to: clock.now), tabs = reopened.tabIDs
+                let reply = start.duration(to: clock.now)
+                let tabs = reopened.tabIDs
                 let undo = services.closedTabs?.undoToasts
                 undo?.lastReopen = ReopenTiming(id: item.id, tabs: tabs.map(\.rawValue), reply: reply)
                 // task-owner: CloseUndoToasts.reopenWatch (the next reopen cancels it); event-driven
@@ -138,10 +139,10 @@ enum DaemonClosedHistory {
                     }
                 }
             } catch {
-                holds.release(hold)
                 daemon.logger.error("closed.reopen failed: \(String(describing: error), privacy: .public)")
                 services.cache.pageRequests.closedHistories.drop(item)
-                if item.kind == .workspace, item.group == nil, case DaemonError.command(_, _, let code, _, _) = error, code == "resource.not_found" {
+                if item.kind == .workspace, item.group == nil,
+                   case DaemonError.command(_, _, let code, _, _) = error, code == "resource.not_found" {
                     services.registry.refuse(RefusalStrings.noRecentlyClosedWorkspace)
                     return ActionWorkFailure(refusal: .unavailable, reason: RefusalStrings.noRecentlyClosedWorkspace)
                 }
@@ -246,7 +247,7 @@ enum DaemonClosedHistory {
         switch kind {
         case .screen:
             guard let screen = workspace.screens.first(where: { $0.resourceID == reopened.screenIDs.first }),
-                  let content = (services.windows.controller(for: services.windows.registry.value.owner(of: workspace.id) ?? window.state.id) ?? window).content else { return } // the window that shows it, if another lists it
+                  let content = window.content else { return }
             ScreenCommands.select(LayoutScreenID(screen.id), in: content)
         case .tab:
             guard let tab = reopened.tabIDs.first,

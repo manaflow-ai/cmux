@@ -38,16 +38,9 @@
 //     the chat read again, with none of the session before's live records.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
+import { keptTail, rememberTail, resetKeptTailsForTests } from "../src/agent-session/acpmux/tailCache";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
-const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
-const { eventKindsFilter } = await importWithDom(() => import("./support/eventKinds"));
-const { keptTail, rememberTail, resetKeptTailsForTests } = await importWithDom(
-  () => import("../src/agent-session/acpmux/tailCache"),
-);
 
 const START = Date.UTC(2026, 9, 25, 9, 0, 0);
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -59,8 +52,7 @@ beforeAll(() => {
   scope.document = dom.window.document;
 });
 
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   if (saved.had) Object.assign(scope, { window: saved.window, document: saved.document });
   else {
     delete scope.window;
@@ -428,12 +420,10 @@ class Daemon {
         : [];
       return this.reply(message.id, { result: { events, hasMore: false, lastSeq: seq } });
     }
-    // A read of named kinds only (the turn-end read before a page) gets only those (support/eventKinds.ts).
-    const ofKinds = eventKindsFilter(p.kinds);
     if (message.method === "_acpmux/events" && p.beforeSeq !== undefined) {
       // An older page: the newest records before `beforeSeq`, as many as the limit takes.
       const before = Number(p.beforeSeq);
-      const older = this.log.filter((r) => r.seq < before && ofKinds(r));
+      const older = this.log.filter((r) => r.seq < before);
       const events = older.slice(-Number(p.limit ?? 400));
       return this.reply(message.id, {
         result: {
@@ -445,7 +435,7 @@ class Daemon {
     }
     if (message.method === "_acpmux/events") {
       const after = Number(p.afterSeq ?? 0);
-      const events = this.log.filter((r) => r.seq > after && ofKinds(r));
+      const events = this.log.filter((r) => r.seq > after);
       return this.reply(message.id, {
         result: { events, hasMore: false, lastSeq: this.log.at(-1)?.seq ?? 0 },
       });

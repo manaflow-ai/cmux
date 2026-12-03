@@ -22,7 +22,7 @@ struct Conn {
 fn connect(mux: &Arc<Mux>, transport: ClientTransport) -> Conn {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients().register(transport, writer.clone());
+    let client = mux.control_clients.register(transport, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     Conn { client, writer, outbound, scheduler }
@@ -143,7 +143,7 @@ fn only_the_owners_own_unix_connection_adopts_an_agent() {
 
     // A paired device (a pairing-store credential).
     let paired = connect(&mux, ClientTransport::WebSocket);
-    mux.control_clients().mark_person(paired.client);
+    mux.control_clients.mark_person(paired.client);
     assert_eq!(
         forbidden(&send(&mux, &paired, &v2("chief.profile.adopt", &adopt, Some("d1"), None))),
         "chief_registry_caller"
@@ -212,7 +212,7 @@ fn only_the_owners_own_unix_connection_adopts_an_agent() {
     set_scoped_page(&mux, page_mint.client, "home-channels".to_owned());
     let device_mint = connect(&mux, ClientTransport::Remote);
     let paired_mint = connect(&mux, ClientTransport::WebSocket);
-    mux.control_clients().mark_person(paired_mint.client);
+    mux.control_clients.mark_person(paired_mint.client);
     let other_token = command(
         &mux,
         &owner,

@@ -25,8 +25,6 @@ type Kind = {
   /** What the row is, in the report. */
   name: string;
   entry: string;
-  /** The entry's variant, when the line is not in its first one. */
-  variant?: string;
   /** The line the pointer visits. */
   line: string;
   /** The line's words, inside `line`. */
@@ -77,13 +75,13 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
     },
     {
       // A failure's line under the default background-turn-look (inline): its rows already draw under
-      // it, and since #48648 the line opens to the task that ran ("background tasks not expandable ...
-      // why shouldn't they get the same treatment?", Leo, 2026-11-21): a button, lit as a tool row is.
-      name: "background reaction line (opens its task)",
+      // it, so it opens nothing and is no button, like "Subagent finished" with no report.
+      name: "background reaction line (opens nothing)",
       entry: "agent-pane.background-reactions",
-      line: 'button.cv-background-turn[data-opens="task"]',
+      line: "div.cv-background-turn",
       words: ".cv-agent-activity__sentence",
       glyph: ".cv-agent-activity__icon",
+      lights: false,
     },
     {
       name: "Subagent finished, no report (only its name chip opens)",
@@ -102,11 +100,6 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
     {
       name: "sub-session line (its name chip opens its chat)",
       entry: "agent-pane.long-report",
-      // A running stretch draws no finished call (live-turn-work `line`, shipped since 8a37e5fcf650).
-      // In this variant the stretch that started the sub-session ended and its play opens it, so the
-      // line is in sight while the lead works on. The play leaves the pointer on the name chip; the
-      // test moves it away before it reads the line at rest.
-      variant: "lead-running-hover",
       line: ".cv-disclosure__open",
       words: ".cv-disclosure__label",
       glyph: ".cv-disclosure__icon",
@@ -118,9 +111,8 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
       words: ".cv-notice__lead",
     },
     {
-      name: "Background task completion",
-      entry: "agent-pane.lone-system-rows",
-      variant: "background-task",
+      name: "Background command completed",
+      entry: "agent-pane.turn-after-subagent",
       line: "button.cv-tool.cv-bgtask.is-toggle",
       words: ".cv-tool__text",
       glyph: ".cv-tool__icon",
@@ -130,6 +122,12 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
       entry: "agent-pane.inbox-notice",
       line: "button.cv-lane-batch__toggle",
       words: ".cv-tool__text",
+    },
+    {
+      name: "plan summary",
+      entry: "agent-pane.plan-list",
+      line: "button.cv-plan__summary",
+      words: ".cv-plan__text",
     },
     {
       name: "Worked for",
@@ -172,12 +170,12 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
     await vite?.close();
   });
 
-  const open = async (entry: string, variant?: string) => {
+  const open = async (entry: string) => {
     const page = await browser.newPage({ viewport: { width: 760, height: 2400 } });
     await page.emulateMedia({ reducedMotion: "reduce" });
     const port = (vite!.httpServer!.address() as { port: number }).port;
     await page.goto(
-      `http://127.0.0.1:${port}${galleryFrame(entry, { variant, width: 760, exp: "background-turn-look", arm: "line" })}`,
+      `http://127.0.0.1:${port}${galleryFrame(entry, { width: 760, exp: "background-turn-look", arm: "line" })}`,
     );
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
       timeout: 120_000,
@@ -227,7 +225,7 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
 
   for (const kind of KINDS)
     test(`${kind.name}: ${kind.lights === false ? "never lights" : "its words light all the way through on hover, nothing moves"}`, async () => {
-      const page = await open(kind.entry, kind.variant);
+      const page = await open(kind.entry);
       try {
         await page.mouse.move(1, 1);
         const rest = await read(page, kind);

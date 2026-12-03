@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentLanes
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextBridge
@@ -54,12 +53,6 @@ extension LocationTrailService {
     func isAvailable(_ location: HistoryLocation) -> Bool {
         if let page = location.page { return TopPageRoute(rawValue: page).map(hasPage) ?? false }
         return services.locateTab(location.key.tab, onMachine: location.key.machine) != nil
-    }
-
-    /// Whether the location's tab is an agent chat now (Go Back One Session's steps).
-    func isAgentSession(_ location: HistoryLocation) -> Bool {
-        guard location.page == nil, location.content == .other else { return false }
-        return services.locateTab(location.key.tab, onMachine: location.key.machine)?.0.agentSession != nil
     }
 
     func hasPage(_ route: TopPageRoute) -> Bool {

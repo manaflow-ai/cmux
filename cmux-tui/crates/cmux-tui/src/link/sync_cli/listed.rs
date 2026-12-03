@@ -5,9 +5,7 @@ use std::path::Path;
 
 use anyhow::{Context as _, bail};
 
-#[cfg(test)]
-use super::local::Rules;
-use super::local::{LocalFile, LocalSet, Source, holdable, permissions_of, swapped};
+use super::local::{LocalFile, LocalSet, Rules, Source, holdable, permissions_of, swapped};
 use super::place;
 use super::skips::{self, Why};
 
@@ -45,9 +43,8 @@ pub(super) fn open_listed(path: &Path, id: Option<(u64, u64)>) -> anyhow::Result
 }
 
 /// The entry `name` (not a folder) of the folder `handle` holds open, as
-/// `entry` found it, read only through that descriptor: a secret or credential
-/// file is left out, a regular file and a symlink go, anything else is named skipped.
-#[cfg(test)]
+/// `entry` found it, read only through that descriptor: a credential file is
+/// left out, a regular file and a symlink go, anything else is named skipped.
 pub(super) fn entry_in(
     set: &mut LocalSet,
     rules: Rules,
@@ -57,7 +54,7 @@ pub(super) fn entry_in(
     name: &str,
     entry: place::Entry,
 ) -> anyhow::Result<()> {
-    if let Some(why) = skips::secret_at(set.skips.top(), relative)
+    if let Some(why) = skips::secret(name)
         .or_else(|| skips::credential(relative, false))
         .filter(|_| rules == Rules::Copy)
     {
@@ -92,19 +89,17 @@ pub(super) fn add_entry(
 
 /// Adds the working file `path` of `folder` (`top` holds it open), reached
 /// through the folders on its way, each opened by descriptor without following
-/// a symlink; one gone or swapped since git listed it is left out. `chain`
-/// keeps the folders the last path went through open for the next one.
+/// a symlink; one gone or swapped since git listed it is left out.
 pub(super) fn add_working(
     set: &mut LocalSet,
-    chain: &mut place::Chain,
     top: &place::Dir,
     folder: &Path,
     path: &str,
 ) -> anyhow::Result<()> {
-    match chain.parent_of(top, path) {
+    match place::parent_of(top, path) {
         Ok(Some((dir, name))) => {
-            let entry = dir.entry(name)?;
-            add_entry(set, path.to_string(), &folder.join(path), dir, name, entry)
+            let entry = dir.entry(&name)?;
+            add_entry(set, path.to_string(), &folder.join(path), &dir, &name, entry)
         }
         Ok(None) => Ok(()),
         Err(error) if swapped(&error) => Ok(()),
@@ -119,7 +114,6 @@ pub(super) fn add_working(
 pub(super) fn walk_in(
     dir: &place::Dir,
     prefix: &str,
-    enter: &dyn Fn(&str) -> bool,
     visit: &mut dyn FnMut(&str, &place::Dir, &str, place::Entry) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     for name in dir.names()? {
@@ -130,9 +124,8 @@ pub(super) fn walk_in(
             continue;
         }
         match dir.entry(name)? {
-            place::Entry::Dir if !enter(&relative) => {}
             place::Entry::Dir => match dir.child(name) {
-                Ok(Some(child)) => walk_in(&child, &relative, enter, visit)?,
+                Ok(Some(child)) => walk_in(&child, &relative, visit)?,
                 Ok(None) => {}
                 Err(error) if swapped(&error) => {}
                 Err(error) => return Err(error.into()),
@@ -153,47 +146,30 @@ fn link_in(
     handle: &place::Dir,
     name: &str,
 ) -> anyhow::Result<()> {
-    match link_at(set.skips.top(), relative, path, handle, name)? {
-        Some(Ok(kept)) => {
-            set.links.insert(relative.to_string(), kept);
-        }
-        Some(Err(why)) => set.skips.note(relative, why),
-        None => {}
-    }
-    Ok(())
-}
-
-/// What becomes of the symlink `name` of the folder `handle` holds open (`relative` in the folder
-/// `top`, at `path` here): kept with its text, skipped with why, or none when it is gone or no
-/// longer a symlink. Its text is read through `handle`, never through `path`.
-pub(super) fn link_at(
-    top: &Path,
-    relative: &str,
-    path: &Path,
-    handle: &place::Dir,
-    name: &str,
-) -> anyhow::Result<Option<Result<super::Linked, Why>>> {
     if !holdable(relative) {
-        return Ok(Some(Err(skips::unholdable(relative))));
+        set.skips.note(relative, skips::unholdable(relative));
+        return Ok(());
     }
     let text = match handle.read_link(name) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-            return Ok(Some(Err(Why::NameNotUtf8)));
+            set.skips.note(relative, Why::NameNotUtf8);
+            return Ok(());
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         // Not a symlink there any more: left out, never read through `path`.
-        Err(error) if error.raw_os_error() == Some(libc::EINVAL) => return Ok(None),
+        Err(error) if error.raw_os_error() == Some(libc::EINVAL) => return Ok(()),
         Err(error) => return Err(error).with_context(|| format!("cannot read {}", path.display())),
     };
-    Ok(Some(
-        match super::links::local_with(top, relative, path, &text)
-            .with_context(|| format!("cannot read {}", path.display()))?
-        {
-            super::links::Local::Keep(kept) => Ok(kept),
-            super::links::Local::Skip(why) => Err(why),
-        },
-    ))
+    match super::links::local_with(set.skips.top(), relative, path, &text)
+        .with_context(|| format!("cannot read {}", path.display()))?
+    {
+        super::links::Local::Keep(kept) => {
+            set.links.insert(relative.to_string(), kept);
+        }
+        super::links::Local::Skip(why) => set.skips.note(relative, why),
+    }
+    Ok(())
 }
 
 /// [`add`] for the regular file `name` (listed with `mode`) of the folder
@@ -282,5 +258,95 @@ pub(super) fn git_text(
 }
 
 #[cfg(test)]
-#[path = "listed_tests.rs"]
-mod tests;
+mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::super::local::{Rules, collect};
+
+    /// A file this user cannot read is listed by its entry, not opened, so a
+    /// sharing rule can leave it out before anything reads it.
+    #[test]
+    fn an_unreadable_file_is_listed_without_being_read() {
+        let root = tempfile::tempdir().unwrap();
+        let top = std::fs::canonicalize(root.path()).unwrap();
+        std::fs::write(top.join("a.txt"), "a\n").unwrap();
+        std::fs::write(top.join(".env"), "TOKEN=x\n").unwrap();
+        std::fs::set_permissions(top.join(".env"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let set = collect(&top, Rules::Share, None).unwrap();
+        let env = set.files.get(".env").expect("listed");
+        assert_eq!(env.permissions, 0o600);
+        assert!(env.id.is_some() && set.files.contains_key("a.txt"));
+    }
+
+    /// A git file's symlink is followed from the folder listed, through its
+    /// descriptor: with that folder swapped since for a symlink to another
+    /// (`~/.ssh`), a relative text never reaches a file there. A symlinked
+    /// reflog is left out, and so is a config whose file is in a credential
+    /// folder.
+    #[test]
+    fn a_git_file_symlink_is_read_from_the_folder_listed_never_its_path() {
+        use super::super::place;
+        use super::git_text;
+        let root = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(root.path()).unwrap();
+        let (git, ssh) = (root.join("repo/.git"), root.join("home/.ssh"));
+        std::fs::create_dir_all(&git).unwrap();
+        std::fs::create_dir_all(&ssh).unwrap();
+        std::fs::write(git.join("config.real"), "[core]\n\tmine = 1\n").unwrap();
+        std::fs::write(ssh.join("config.real"), "PRIVATE KEY\n").unwrap();
+        for name in ["config", "id_rsa"] {
+            std::os::unix::fs::symlink("config.real", git.join(name)).unwrap();
+        }
+        let held = place::Dir::open(&git).unwrap();
+        std::fs::rename(&git, root.join("repo/.git-old")).unwrap();
+        std::os::unix::fs::symlink(&ssh, &git).unwrap();
+        let read =
+            |name: &str| git_text(&held, name, &place::Entry::Link, &git.join(name)).unwrap();
+        assert_eq!(read("config").as_deref(), Some(&b"[core]\n\tmine = 1\n"[..]));
+        assert_eq!(read("id_rsa"), None, "a symlinked reflog or other git file is left out");
+        let secret = place::Dir::open(&root.join("repo/.git-old")).unwrap();
+        std::fs::remove_file(root.join("repo/.git-old/config")).unwrap();
+        std::os::unix::fs::symlink(ssh.join("config.real"), root.join("repo/.git-old/config"))
+            .unwrap();
+        assert_eq!(git_text(&secret, "config", &place::Entry::Link, &git).unwrap(), None);
+    }
+
+    /// A share of files reads no git state: an unreadable reflog never fails it.
+    #[test]
+    fn a_share_of_a_working_copy_reads_no_git_state() {
+        let root = tempfile::tempdir().unwrap();
+        let top = std::fs::canonicalize(root.path()).unwrap();
+        let git = |args: &[&str]| {
+            assert!(
+                cmux_process::Command::new("git")
+                    .arg("-C")
+                    .arg(&top)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q"]);
+        std::fs::write(top.join("a.txt"), "a\n").unwrap();
+        git(&["add", "a.txt"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "a",
+        ]);
+        let head = top.join(".git/logs/HEAD");
+        std::fs::set_permissions(&head, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let set = collect(&top, Rules::Share, None).unwrap();
+        std::fs::set_permissions(&head, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(
+            set.files.contains_key("a.txt")
+                && set.files.keys().all(|key| !key.starts_with(".git/"))
+        );
+    }
+}

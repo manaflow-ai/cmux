@@ -281,7 +281,7 @@ final class MessageEffectPickerViewController: UIViewController, UIScrollViewDel
     func select(_ effect: ConversationMessageEffect) {
         let changed = selectedBubbleEffect != effect
         selectedBubbleEffect = effect
-        ConversationHaptics.selectionChanged()
+        UISelectionFeedbackGenerator().selectionChanged()
         for row in rows { row.setSelected(row.effect == effect) }
         view.setNeedsLayout()
         stage.layer.removeAnimation(forKey: "messageEffect")
@@ -296,7 +296,7 @@ final class MessageEffectPickerViewController: UIViewController, UIScrollViewDel
             }
         }
         guard changed else { play(); return }
-        UIView.animateUnlessReduceMotion(withDuration: reduceMotion ? 0 : 0.32, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+        UIView.animate(withDuration: reduceMotion ? 0 : 0.32, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.placeStage(target)
             self.view.setNeedsLayout()
             self.view.layoutIfNeeded()
@@ -320,14 +320,9 @@ final class MessageEffectPickerViewController: UIViewController, UIScrollViewDel
         pager.isHidden = !isScreen
         pageControl.isHidden = !isScreen
         screenSendButton.isHidden = !isScreen
-        // The stage moves to its slot (at once under Reduce Motion); the
-        // screen preview crossfades.
-        UIView.animateUnlessReduceMotion(withDuration: 0.25) {
-            self.placeStage(self.slotFrame(for: isScreen ? nil : self.selectedBubbleEffect))
-        }
-        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: 0.25) {
             self.screenPreview.alpha = isScreen ? 1 : 0
+            self.placeStage(self.slotFrame(for: isScreen ? nil : self.selectedBubbleEffect))
         }
         if isScreen {
             playScreenPreview()
@@ -339,8 +334,6 @@ final class MessageEffectPickerViewController: UIViewController, UIScrollViewDel
     }
 
     private func scrollToPage(_ page: Int, animated: Bool) {
-        // Under Reduce Motion the page lands at once.
-        let animated = animated && !UIView.reducesMotion
         pager.setContentOffset(CGPoint(x: CGFloat(page) * pager.bounds.width, y: 0), animated: animated)
         if !animated { pageSettled() }
     }
@@ -353,7 +346,7 @@ final class MessageEffectPickerViewController: UIViewController, UIScrollViewDel
         guard page != screenPage || !screenPreview.isPlaying else { return }
         screenPage = max(0, min(page, ConversationMessageEffect.screenEffects.count - 1))
         pageControl.currentPage = screenPage
-        ConversationHaptics.selectionChanged()
+        UISelectionFeedbackGenerator().selectionChanged()
         playScreenPreview()
     }
 
@@ -381,7 +374,7 @@ final class MessageEffectPickerViewController: UIViewController, UIScrollViewDel
 
     private func send(_ effect: ConversationMessageEffect) {
         previewGeneration += 1
-        ConversationHaptics.impact(.light)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         onSend?(effect)
     }
 
@@ -487,7 +480,7 @@ private final class EffectRow {
         labelButton.setTitle(name.localizedUppercase, for: .normal)
         labelButton.alpha = selected == false ? 0.4 : 1
         let selected = selected == true
-        UIView.animateUnlessReduceMotion(withDuration: 0.2) { self.dot.isSelectedForSend = selected }
+        UIView.animate(withDuration: 0.2) { self.dot.isSelectedForSend = selected }
         dot.accessibilityLabel = selected
             ? String(format: String(localized: "conversation.effect.sendWithNamed", defaultValue: "Send with %@", bundle: .module), effect.localizedName)
             : effect.localizedName

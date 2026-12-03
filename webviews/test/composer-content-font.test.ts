@@ -97,9 +97,7 @@ await requireBrowserLane("composer-content-font.test.ts", async () => {
                 .first()
                 .evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
             if (context === "new-tab") {
-              // The New Tab card's field is the lab's 14.5 px over a 14 px text size, scaled by the
-              // person's size (--uc-field-text, the one-card New Tab of #57406).
-              expect(await font(".nt-field")).toBeCloseTo((size * 14.5) / 14, 2);
+              expect(await font(".nt-field")).toBeCloseTo(size, 2);
               continue;
             }
             expect(await font(".acpmux-md")).toBeCloseTo(size, 2);
@@ -135,11 +133,7 @@ await requireBrowserLane("composer-content-font.test.ts", async () => {
             context === "new-tab" ? ".nt-screen[data-shell] .nt-field" : ".acpmux-shell-field",
           );
           await shell.waitFor();
-          // The New Tab card's shell field keeps the card field's size (--uc-field-text, #57406).
-          expect(await shell.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBeCloseTo(
-            context === "new-tab" ? (28 * 14.5) / 14 : 28,
-            2,
-          );
+          expect(await shell.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBeCloseTo(28, 2);
         } finally {
           await page.close();
         }

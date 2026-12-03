@@ -5,11 +5,20 @@ import { useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { useStore } from "../context";
-import { linkRefusal } from "../backdropRefusal";
 import { t } from "../strings";
-import { intl } from "../../../ui/intl";
 
-export function BackdropLink({ onClose, onAdded }: { onClose: () => void; onAdded?: () => void }) {
+const REFUSALS: Record<string, string> = {
+  "cmux.settings.backdrop.not_https": "settingsWindow.backdropPicker.notHttps",
+  "cmux.settings.backdrop.not_media": "settingsWindow.backdropPicker.notMedia",
+  "cmux.settings.backdrop.too_large": "settingsWindow.backdropPicker.tooLarge",
+};
+
+/** Why a link could not be used, in the page's words. */
+export function linkRefusal(code: string): string {
+  return t(REFUSALS[code] ?? "settingsWindow.backdropPicker.downloadFailed");
+}
+
+export function BackdropLink({ onClose }: { onClose: () => void }) {
   const store = useStore();
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
@@ -21,12 +30,8 @@ export function BackdropLink({ onClose, onAdded }: { onClose: () => void; onAdde
     setRefusal(null);
     const code = await store.addBackdropLink(text);
     setBusy(false);
-    if (code === null) {
-      onAdded?.();
-      onClose();
-    } else {
-      setRefusal(linkRefusal(code));
-    }
+    if (code === null) onClose();
+    else setRefusal(linkRefusal(code));
   };
   return (
     <div className="art-browser" data-card="backdrop-link">
@@ -60,11 +65,9 @@ export function BackdropLink({ onClose, onAdded }: { onClose: () => void; onAdde
 /** Bytes as the person reads them: megabytes, or gigabytes past a thousand of them. */
 export function formatBytes(bytes: number, locale?: string): string {
   const giga = bytes >= 1e9;
-  return intl
-    .NumberFormat(locale, {
-      style: "unit",
-      unit: giga ? "gigabyte" : "megabyte",
-      maximumFractionDigits: 1,
-    })
-    .format(giga ? bytes / 1e9 : bytes / 1e6);
+  return new Intl.NumberFormat(locale, {
+    style: "unit",
+    unit: giga ? "gigabyte" : "megabyte",
+    maximumFractionDigits: 1,
+  }).format(giga ? bytes / 1e9 : bytes / 1e6);
 }

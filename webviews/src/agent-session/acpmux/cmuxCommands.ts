@@ -15,16 +15,13 @@ export type CmuxCommand = SlashCommand & {
     | "passThrough"
     | "import"
     | "continue"
+    | "fork"
     | "btw"
     | "side"
     | "status"
-    | "rename"
-    | "mcp"
     | "cd"
     | "resume"
-    | "login"
-    | "customize"
-    | "help";
+    | "login";
   descriptionKey?: SlashCommand["descriptionKey"];
 };
 
@@ -32,14 +29,7 @@ export type CmuxCommand = SlashCommand & {
 /// (attachments and steer included), as if cmux did not own the command.
 export const CMUX_PASS_THROUGH: unique symbol = Symbol("cmux.passThrough");
 
-const HARNESS_TOO: ReadonlySet<CmuxCommand["action"]> = new Set([
-  "model",
-  "fast",
-  "context",
-  "plan",
-  "passThrough",
-  "mcp",
-]);
+const HARNESS_TOO: ReadonlySet<CmuxCommand["action"]> = new Set(["model", "fast", "context", "plan", "passThrough"]);
 
 /// A command the harness also takes as typed: with no host to run cmux's own version, it is sent.
 export function harnessTakesToo(command: CmuxCommand): boolean {
@@ -97,16 +87,12 @@ export const CMUX_COMMANDS: readonly CmuxCommand[] = [
     source: "cmux",
     action: "continue",
   },
-  // `/fork` is `/side` by another name (cmux#65863): the same action, so the `/` menu lists both
-  // whenever it lists either and both fork the chat into a side chat beside it, in every harness
-  // and place. Its own action once had its own menu gate (canFork and a finished turn), which hid
-  // it ("No matching commands") in Cloud chats and idle chats where /side still showed.
   {
     name: "fork",
     description: "",
-    descriptionKey: "composer.slashSide",
+    descriptionKey: "composer.slashFork",
     source: "cmux",
-    action: "side",
+    action: "fork",
   },
   {
     name: "btw",
@@ -120,8 +106,8 @@ export const CMUX_COMMANDS: readonly CmuxCommand[] = [
     name: "side",
     description: "",
     descriptionKey: "composer.slashSide",
-    // No argument hint: the row reads as /fork's does (#43977). `--on=cloud` (or `--on cloud`)
-    // still opens a new Cloud chat with the prompt (commandPlace.ts).
+    // `--on=cloud` (or `--on cloud`) opens a new Cloud chat with the prompt (commandPlace.ts).
+    hint: "[--on=cloud] <prompt>",
     source: "cmux",
     action: "side",
   },
@@ -131,26 +117,6 @@ export const CMUX_COMMANDS: readonly CmuxCommand[] = [
     descriptionKey: "composer.slashStatus",
     source: "cmux",
     action: "status",
-  },
-  // The header's Rename (⌘R, a double-click on the title), typed: a harness's own /rename needs its
-  // terminal UI, which a GUI chat does not have.
-  {
-    name: "rename",
-    description: "",
-    descriptionKey: "composer.slashRename",
-    source: "cmux",
-    action: "rename",
-  },
-  // A bare /mcp shows the chat's MCP servers where cmux lists them, Session Info's Connectors, at
-  // once: like /status it sends nothing to the agent, so it never queues or steers behind a running
-  // turn (Leo, 2026-11-10: "typing /mcp or /status on its own should NOT queue/steer and wait
-  // behind ... they should just... go there. and run"). With arguments it is the agent's own.
-  {
-    name: "mcp",
-    description: "",
-    descriptionKey: "composer.slashMcp",
-    source: "cmux",
-    action: "mcp",
   },
   {
     name: "cd",
@@ -179,26 +145,6 @@ export const CMUX_COMMANDS: readonly CmuxCommand[] = [
     descriptionKey: "composer.slashLogin",
     source: "cmux",
     action: "login",
-  },
-  // Customize cmux by asking (customizeCommand.ts): the chat's agent changes the real settings,
-  // themes and views while the person watches, then they apply, refine or discard.
-  {
-    name: "customize",
-    description: "",
-    descriptionKey: "composer.slashCustomize",
-    hint: "<change>",
-    source: "cmux",
-    action: "customize",
-  },
-  // Every command, skill and key in one searchable sheet (composerHelp.ts, HelpSheet.tsx), for
-  // every harness: Claude Code's own /help needs its terminal (Leo 2026-11-22: "is there a /help?
-  // apparently not").
-  {
-    name: "help",
-    description: "",
-    descriptionKey: "composer.slashHelp",
-    source: "cmux",
-    action: "help",
   },
 ];
 
@@ -278,18 +224,6 @@ export function continueTargets<T extends HarnessTarget>(
   );
 }
 
-/// The harnesses a started chat's model menu can switch to (forkHold.ts, App.tsx `chat.switchModel`):
-/// every one but the chat's own that can run here, another account or launch profile of its own
-/// family too, since a switch forks the chat in place rather than handing it off (Leo 2026-11-11:
-/// "across any and all conditions of workspaces/folders/models/provides/harnesses").
-export function switchTargets<T extends HarnessTarget>(
-  catalog: readonly (T & { pickable?: boolean; unavailable?: string })[],
-  currentHarness: string | undefined,
-): T[] {
-  if (!currentHarness) return [];
-  return catalog.filter((target) => target.id !== currentHarness && target.pickable !== false && !target.unavailable);
-}
-
 /** Resolves the target typed after `/continue` by id or its visible catalog name. */
 export function resolveHarnessTarget(
   value: string | undefined,
@@ -324,9 +258,8 @@ export function composerCommand(
 }
 
 /// The commands that take `--on here|cloud` before their arguments (commandPlace.ts): the ones that
-/// start a chat. `/side` (and `/fork`, its other name) and `/cd` start theirs in Cloud; `/continue`
-/// says why it can't.
-export const PLACED_ACTIONS: ReadonlySet<CmuxCommand["action"]> = new Set(["side", "cd", "continue"]);
+/// start a chat. `/side` and `/cd` start theirs in Cloud; `/fork` and `/continue` say why they can't.
+export const PLACED_ACTIONS: ReadonlySet<CmuxCommand["action"]> = new Set(["side", "cd", "fork", "continue"]);
 
 /** The same refusal policy is used before either composer dispatches a command. */
 export function cmuxCommandRefusal(
@@ -334,14 +267,11 @@ export function cmuxCommandRefusal(
   typedArgs: string | undefined,
   state: {
     summary: boolean;
-    /// Why `/side` (or `/fork`) cannot fork the chat now (`sideChatRefusal`), undefined when it can:
+    forkable: boolean;
+    /// Why `/side` cannot fork the chat now (`sideChatRefusal`), undefined when it can: unlike `/fork`,
     /// a working chat forks as it is now and its own turn goes on (#38042).
     sideFork?: "unavailable" | "nothingYet";
     sideAvailable: boolean;
-    /// Where no side chat opens beside this one (Quick Chat's panel, a chat on a peer Mac), whether
-    /// `/side` and `/fork` fork it into a new chat tab instead, as Fork Conversation does: acpmux
-    /// serves the fork and the chat is working or has a finished turn.
-    tabForkable?: boolean;
     canContinue: boolean;
     sideSessions: boolean;
     session: boolean;
@@ -355,10 +285,6 @@ export function cmuxCommandRefusal(
     inCloud?: boolean;
     /// This pane can open New Cloud Chat for a started chat's `--on cloud` (not Quick Chat).
     cloudStart?: boolean;
-    /// No chat has started and Cloud or Sandboxed is picked for it (there is no chat to read a host
-    /// from yet), or the chat runs on another machine of the person's: either way the prompt
-    /// would not act on this machine's own files.
-    startsElsewhere?: boolean;
   },
 ): StringKey | undefined {
   const placed = PLACED_ACTIONS.has(command.action) ? commandPlace(typedArgs) : undefined;
@@ -366,7 +292,7 @@ export function cmuxCommandRefusal(
   if (placed?.place === "cloud" && !state.inCloud) {
     // `/cd --on cloud`: a chat with no turn yet picks the folder and Cloud in this composer; a
     // started one opens New Cloud Chat in the folder. `/side --on cloud` opens New Cloud Chat with the
-    // prompt: a new chat, not a fork. /continue takes this chat with it.
+    // prompt: a new chat, not a fork. /fork and /continue take this chat with them.
     if (command.action === "cd") {
       if (state.newTab) return "composer.cmuxCdNewTab";
       if (state.session && !state.cloudStart) return "composer.cmuxUnavailable";
@@ -386,27 +312,20 @@ export function cmuxCommandRefusal(
     case "passThrough":
     case "resume":
     case "login":
-    case "help":
       return undefined;
-    case "customize":
-      // The agent edits this machine's cmux: a chat on a Cloud machine would change that machine's,
-      // and so would the chat a New Tab with Cloud or Sandboxed picked is about to start.
-      return state.inCloud || state.startsElsewhere ? "composer.cmuxCustomizeHere" : undefined;
     case "status":
       return state.summary ? undefined : "composer.cmuxStatusUnavailable";
-    case "mcp":
-      // `/mcp <args>` is the agent's own, sent as typed (New Tab too); a bare one needs the chat's servers.
-      return state.summary || args?.trim() ? undefined : "composer.cmuxUnavailable";
     case "cd":
       if (state.newTab) return "composer.cmuxCdNewTab";
       return !args?.trim() || cdFolder(args, state.cwd, state.inCloud) ? undefined : "composer.cmuxCdPath";
     case "side":
       // `/side <prompt>` sends the prompt to the side chat; the chat itself gets nothing.
-      // No side chat here: a bare one forks into a new tab where acpmux serves that; a prompt has no
-      // side chat to go to.
-      if (!state.sideAvailable) return state.tabForkable && !args?.trim() ? undefined : "composer.cmuxSideUnavailable";
+      if (!state.sideAvailable) return "composer.cmuxSideUnavailable";
       if (state.sideFork === "nothingYet") return "notice.forkNothingYet";
       return state.sideFork ? "composer.cmuxForkBusy" : undefined;
+    case "fork":
+      if (args?.trim()) return "composer.cmuxForkArgs";
+      return state.forkable ? undefined : "composer.cmuxForkBusy";
     case "continue":
       if (args?.trim() && !resolveHarnessTarget(args, state.targets)) return "composer.cmuxContinueUnknown";
       return state.canContinue ? undefined : "composer.cmuxContinueBusy";

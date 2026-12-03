@@ -1,17 +1,13 @@
-import React, { memo } from "react";
-import { useStableCallback } from "./stableCallback";
+import React from "react";
 
-import { HomeAge, HomeInbox, type HomeInboxActions, type HomeInboxLook } from "./HomeInbox";
+import { HomeInbox, type HomeInboxActions, type HomeInboxLook } from "./HomeInbox";
 import { useT } from "./i18n";
 
 import { type WatchedAsk } from "./needsYou/model";
 import type { AttentionTab } from "./needsYou/attentionTabs";
 import { activityTime, type AcpmuxSessionEntry, projectLabel } from "./sessionList";
-import { HOME_LABELS, homeLists } from "./homeListsModel";
+import { HOME_LABELS, homeLists, age } from "./homeListsModel";
 import { pressToOpen } from "../../ui/pressToOpen";
-import { settledShelf } from "./settledChats";
-import { SettledShelf } from "./SettledShelf";
-import { WithFacts } from "./chips/FactsHoverCard";
 /// The lists under a new chat's composer. Each row opens its session. Renders
 /// nothing when neither list has a row, so the home is the hero and composer alone.
 export function HomeLists({
@@ -24,8 +20,6 @@ export function HomeLists({
   onAnswer,
   look,
   shortcuts = true,
-  onUnsettle,
-  holds = holdsNone,
 }: {
   sessions: AcpmuxSessionEntry[];
   currentId?: string;
@@ -40,18 +34,10 @@ export function HomeLists({
   look?: HomeInboxLook;
   /// False while the home's own chat shows an ask card, which takes the permission shortcuts.
   shortcuts?: boolean;
-  /// Unsettles a chat from the Settled shelf; without it the home has no shelf.
-  onUnsettle?: (entry: AcpmuxSessionEntry) => void;
-  /// Whether the pane holds a chat, which only then has Unsettle on the shelf (SettledShelf.tsx).
-  holds?: (entry: AcpmuxSessionEntry) => boolean;
 }) {
   const { waiting, review } = homeLists(sessions, currentId, asks, tabs);
-  const settled = onUnsettle ? settledShelf(sessions, currentId) : NO_SETTLED;
   const t = useT();
-  // homeListsShown (homeListsModel.ts) answers the same question for the pane's `data-home-lists`.
-  // One select for every row, calling the latest `onSelect`: a parent's new closure draws no row.
-  const select = useStableCallback((sessionId: string) => onSelect(sessionId));
-  if (waiting.length === 0 && review.length === 0 && settled.total === 0) return null;
+  if (waiting.length === 0 && review.length === 0) return null;
   return (
     <div className="acpmux-home">
       <HomeInbox
@@ -75,33 +61,18 @@ export function HomeLists({
           {review.map((session) => (
             <HomeRow
               key={session.sessionId}
-              sessionId={session.sessionId}
-              sessionTitle={session.displayTitle}
-              cwd={session.cwd}
-              at={activityTime(session)}
-              mark={PULL_REQUEST_MARK}
+              session={session}
+              mark={<PullRequestIcon />}
               title={session.pullRequest!.title}
               detail={`#${session.pullRequest!.number}`}
-              onSelect={select}
+              onSelect={onSelect}
             />
           ))}
         </HomeList>
       )}
-      {onUnsettle && (
-        <SettledShelf
-          rows={settled.rows}
-          total={settled.total}
-          onSelect={select}
-          onUnsettle={onUnsettle}
-          holds={holds}
-        />
-      )}
     </div>
   );
 }
-
-const NO_SETTLED = { rows: [], total: 0 };
-const holdsNone = () => false;
 
 function HomeList({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -112,49 +83,45 @@ function HomeList({ label, children }: { label: string; children: React.ReactNod
   );
 }
 
-/// One chat. Its own component, given the session's values rather than the session: a relist (a
-/// reconnect, a lag) brings every session as a new object, and draws only a row whose words changed.
-const HomeRow = memo(function HomeRow({
-  sessionId,
-  sessionTitle,
-  cwd,
-  at,
+function HomeRow({
+  session,
   mark,
   title,
   detail,
   onSelect,
 }: {
-  sessionId: string;
-  sessionTitle?: string;
-  cwd?: string;
-  at?: number;
+  session: AcpmuxSessionEntry;
   mark: React.ReactNode;
   title?: string;
   detail?: string;
   onSelect: (sessionId: string) => void;
 }) {
-  const project = cwd ? projectLabel(cwd) : undefined;
+  const t = useT();
+  const project = session.cwd ? projectLabel(session.cwd) : undefined;
+  const when = age(activityTime(session), Date.now(), t);
   return (
     <li>
-      <button type="button" className="acpmux-home-row" {...pressToOpen(() => onSelect(sessionId))}>
+      <button type="button" className="acpmux-home-row" {...pressToOpen(() => onSelect(session.sessionId))}>
         {mark}
-        <span className="acpmux-home-title">{title ?? sessionTitle}</span>
-        {detail && <span className="acpmux-home-detail">{detail}</span>}
-        {project && (
-          <WithFacts facts={[{ value: cwd ?? "", code: true }]}>
-            {(facts) => (
-              <span {...facts} className="acpmux-home-meta acpmux-home-project">
-                {project}
-              </span>
-            )}
-          </WithFacts>
+        <span className="acpmux-home-title" title={title ?? session.displayTitle}>
+          {title ?? session.displayTitle}
+        </span>
+        {detail && (
+          <span className="acpmux-home-detail" title={detail}>
+            {detail}
+          </span>
         )}
-        {at !== undefined && <HomeAge at={at} />}
+        {project && (
+          <span className="acpmux-home-meta acpmux-home-project" title={session.cwd}>
+            {project}
+          </span>
+        )}
+        {when && <span className="acpmux-home-meta">{when}</span>}
         <ChevronIcon />
       </button>
     </li>
   );
-});
+}
 
 function Icon({ children }: { children: React.ReactNode }) {
   return (
@@ -188,5 +155,3 @@ const ChevronIcon = () => (
     <path d="m6.25 4.25 3.5 3.75-3.5 3.75" />
   </Icon>
 );
-/// The review list's mark, one element for every row and draw.
-const PULL_REQUEST_MARK = <PullRequestIcon />;

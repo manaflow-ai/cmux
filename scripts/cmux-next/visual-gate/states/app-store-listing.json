@@ -2,8 +2,7 @@
   "title": "App Store: the Hello Deploy listing (install = deploy + pin)",
   "settings": {
     "labs": {
-      "previewFeatures": true,
-      "appStore": true
+      "previewFeatures": true
     }
   },
   "launch_args": [],

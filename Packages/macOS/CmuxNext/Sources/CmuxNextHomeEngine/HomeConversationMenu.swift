@@ -31,10 +31,14 @@ public struct HomeMenuEntry: Hashable, Sendable {
         self.init(action: ActionID(rawValue: action), title: "", arguments: textArguments.mapValues(ActionValue.string))
     }
 
-    /// Runs it as the person's choice. Delete Conversation (`home.hideConversation`) runs at once and offers Undo.
+    /// Runs it as the person's choice. Delete Conversation (`home.hideConversation`) asks first, as
+    /// Messages does (`HomeListActions.confirmDelete`), in `window`.
     @MainActor
     public func perform(in registry: ActionRegistry, window: NSWindow?) {
-        _ = registry.perform(action, invocation: ActionInvocation(arguments: arguments, origin: .user))
+        let run: @MainActor @Sendable () -> Void = { [action, arguments] in
+            _ = registry.perform(action, invocation: ActionInvocation(arguments: arguments, origin: .user))
+        }
+        if action == "home.hideConversation" { HomeListActions.confirmDelete(in: window, run) } else { run() }
     }
 }
 
@@ -51,14 +55,17 @@ public struct HomeConversationMenu {
     public var deletableChief: (InboxRow) -> String?
     /// Chief Usage's action and menu title, nil in a build without this Mac's Chiefs.
     public var usage: (action: ActionID, title: String)?
+    /// Import Memories… (`chief.importMemories`).
+    public var importMemories: ActionID
 
     public init(registry: ActionRegistry, directory: HomeDirectory, groupActions: HomeGroupActions,
-                deletableChief: @escaping (InboxRow) -> String?, usage: (action: ActionID, title: String)?) {
+                deletableChief: @escaping (InboxRow) -> String?, usage: (action: ActionID, title: String)?, importMemories: ActionID) {
         self.registry = registry
         self.directory = directory
         self.groupActions = groupActions
         self.deletableChief = deletableChief
         self.usage = usage
+        self.importMemories = importMemories
     }
 
     /// The actions a row's menu or the compose menu may run (what `cmux.home.messages.perform` takes).
@@ -66,7 +73,7 @@ public struct HomeConversationMenu {
         var actions: Set<ActionID> = [
             "home.conversationInfo", "home.muteConversation", "home.unmuteConversation", "home.renameConversation",
             "home.addMembers", "home.leaveConversation", "home.chatColors", "home.archiveChief", "home.deleteChief",
-            "home.hideConversation",
+            "home.hideConversation", importMemories,
         ]
         actions.formUnion(HomePageMenus.composeActions)
         if let usage { actions.insert(usage.action) }
@@ -85,12 +92,15 @@ public struct HomeConversationMenu {
             let usage = usage.map { item($0.action, $0.title) } ?? []
             // Delete for any Chief but the default one; Archive for a cloud Chief (this Mac's have no archive).
             let delete = deletableChief(row).map { item("home.deleteChief", nil, ["chief": .string($0)]) } ?? []
-            if let chief = row.summary.participants.lazy.compactMap({ directory.chief(for: $0.id) }).first {
+            // Import Memories…: into this Mac's Chief, or into the Cloud Chief the row is.
+            let cloudChief = row.summary.participants.lazy.compactMap({ directory.chief(for: $0.id) }).first
+            let bring = item(importMemories, nil, cloudChief.map { ["chief": .string($0.id)] } ?? [:])
+            if let chief = cloudChief {
                 // A Cloud Chief's conversation is shared with teammates from its info (Add People…).
-                items = item("home.conversationInfo", nil, conversation) + usage
+                items = item("home.conversationInfo", nil, conversation) + usage + bring
                     + item("home.archiveChief", nil, ["chief": .string(chief.id)]) + delete
             } else {
-                items = usage + delete
+                items = usage + bring + delete
             }
         } else {
             if row.kind == .group { items += item("home.conversationInfo", HomeGroupInfo.groupInfoMenuTitle, conversation) }

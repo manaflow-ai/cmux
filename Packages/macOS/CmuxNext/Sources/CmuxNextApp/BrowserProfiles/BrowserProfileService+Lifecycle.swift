@@ -112,14 +112,15 @@ extension BrowserProfileService {
 
 /// The one path that makes a browser profile for a person's pick: New Browser Profile… (palette,
 /// menu, CLI) and the New Tab page's Open in New Profile both name it the same way and give it the
-/// same most distinct color.
+/// same first free color.
 extension BrowserProfileService {
     /// The name and color a new profile gets: `name` trimmed, else "Profile N" (N one past the
-    /// profiles there are); `color`, else the palette color that looks the most unlike the other profiles' (``GroupColor/automatic(after:)``).
+    /// profiles there are); `color`, else the first color no other profile uses.
     func newProfileDefaults(name: String?, color: String?) -> (name: String, color: String?) {
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = trimmed.flatMap { $0.isEmpty ? nil : $0 } ?? BrowserProfileAppStrings.defaultName(ordered.count + 1)
-        return (name, color ?? GroupColor.automatic(after: ordered.compactMap(\.color)).rawValue)
+        let used = Set(ordered.compactMap(\.color))
+        return (name, color ?? GroupColor.automatic(used: used)?.rawValue)
     }
 
     /// Makes a profile named as ``newProfileDefaults(name:color:)`` says and returns its id once this

@@ -130,7 +130,6 @@ fn request(origin: &str, cache: &std::path::Path, op: Op) -> Request {
         app_version: None,
         local_only: false,
         max_bytes: None,
-        answer_within_ms: None,
     }
 }
 
@@ -158,7 +157,7 @@ fn an_empty_spooled_read_keeps_the_json_contract_and_output_errors_propagate() {
         status: 200,
         code: None,
         body: json!({ "path": "/empty", "size": 0 }),
-        file: Some(Spool::Bytes(private_spool().unwrap())),
+        file: Some(Spool::Bytes(tempfile::tempfile().unwrap())),
     };
     assert_eq!(
         wire_body(Route::Direct, &mut answer),
@@ -226,28 +225,6 @@ fn mints_once_then_reuses_the_cached_session_with_only_the_identity_token() {
         );
         assert_eq!(exec.json()["linuxUser"], "cmux");
     }
-}
-
-/// The daemon names no cache folder (`machine::worker` drops `cache_dir`), so before the memory
-/// cache every exec on a Worker machine minted a client session first: a round trip to the cmux
-/// API on each step of a chat start. With no folder the session now stays in the process.
-#[test]
-fn with_no_cache_folder_a_long_lived_process_still_mints_once() {
-    let origin_cell = Arc::new(Mutex::new(String::new()));
-    let cell = Arc::clone(&origin_cell);
-    let (origin, seen) =
-        fake(move |s| if s.is_mint() { minted(&cell.lock().unwrap()) } else { stat_reply() });
-    *origin_cell.lock().unwrap() = origin.clone();
-    let dir = tempfile::tempdir().unwrap();
-    let mut req = request(&origin, dir.path(), Op::Stat);
-    req.cache_dir = None;
-    let (route, _) = go(&req, T0);
-    assert_eq!(route, Route::Direct);
-    let (route, _) = go(&req, T0 + 60_000);
-    assert_eq!(route, Route::Direct);
-    assert_eq!(count(&seen, Seen::is_mint), 1, "the second call reuses the session in memory");
-    assert_eq!(count(&seen, Seen::is_exec_await), 2);
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "nothing is written to disk");
 }
 
 #[test]
@@ -782,14 +759,16 @@ fn a_large_read_spools_to_disk_and_streams_the_existing_wire_format() {
     };
     let (route, mut answer) = go(&request, T0);
     assert_eq!((route, answer.status), (Route::Direct, 200));
-    let Some(Spool::Bytes(stored)) = answer.file.as_mut() else {
-        panic!("read bytes stay spooled until stdout consumes them");
+    let Some(Spool::Bytes(stored)) = answer.file.as_ref() else {
+        panic!("read bytes stay on disk until stdout consumes them");
     };
-    assert!(stored.is_rolled(), "a read past the in-memory bound moves to a temporary file");
-    let meta = stored.disk_file().unwrap().metadata().unwrap();
-    assert_eq!(meta.nlink(), 0, "no named temporary file survives cancellation or process exit");
-    assert_eq!(meta.mode() & 0o777, 0o600);
-    assert_eq!(stored.seek(SeekFrom::End(0)).unwrap(), size as u64);
+    assert_eq!(stored.metadata().unwrap().len(), size as u64);
+    assert_eq!(
+        stored.metadata().unwrap().nlink(),
+        0,
+        "no named temporary file survives cancellation or process exit"
+    );
+    assert_eq!(stored.metadata().unwrap().mode() & 0o777, 0o600);
     assert!(answer.body.get("dataBase64").is_none(), "metadata carries no file-sized string");
     assert_eq!(count(&seen, Seen::is_exec_await), 4, "four bounded ranged reads");
 
@@ -1154,324 +1133,16 @@ fn a_listing_exactly_at_max_bytes_is_whole_and_one_byte_under_is_refused() {
         path: Some(root.display().to_string()),
         ..request(&origin, &dir.path().join("cache"), Op::Dir)
     };
-    let size = |answer: &mut Answer| match answer.file.as_mut() {
-        Some(Spool::Json(file)) => file.seek(std::io::SeekFrom::End(0)).unwrap(),
+    let size = |answer: &Answer| match answer.file.as_ref() {
+        Some(Spool::Json(file)) => file.metadata().unwrap().len(),
         other => panic!("no listing: {other:?}"),
     };
-    let (_, mut whole) = go(&base, T0);
-    let exact = size(&mut whole);
-    let (_, mut at) = go(&Request { max_bytes: Some(exact), ..base.clone() }, T0);
-    assert_eq!((at.status, size(&mut at)), (200, exact), "exactly the limit is whole");
+    let (_, whole) = go(&base, T0);
+    let exact = size(&whole);
+    let (_, at) = go(&Request { max_bytes: Some(exact), ..base.clone() }, T0);
+    assert_eq!((at.status, size(&at)), (200, exact), "exactly the limit is whole");
     let (_, under) = go(&Request { max_bytes: Some(exact - 1), ..base.clone() }, T0);
     assert_eq!(under.code.as_deref(), Some("too_large"));
     let (_, tiny) = go(&Request { max_bytes: Some(13), ..base }, T0);
     assert_eq!(tiny.code.as_deref(), Some("too_large"), "not even the wrapper fits");
-}
-
-/// Freestyle as it answers an exec that outlives its edge: held open with no background header,
-/// the edge cuts it (524; production 2026-11-21 cut a 290 s exec-await after about 125 s); with
-/// `x-freestyle-background-after-secs` it answers 202 and the stored answer is polled.
-fn long_exec(origin: &Arc<Mutex<String>>, polls: &Arc<Mutex<usize>>, s: &Seen) -> Reply {
-    if s.is_mint() {
-        return minted(&origin.lock().unwrap());
-    }
-    if s.is_exec_await() {
-        if !s.headers.contains("x-freestyle-background-after-secs: 60") {
-            return (524, "error code: 524".into());
-        }
-        return (202, json!({ "requestId": "bg-1", "status": "pending" }).to_string());
-    }
-    if s.line.starts_with("GET /v5/background-requests/bg-1 ") {
-        let mut n = polls.lock().unwrap();
-        *n += 1;
-        return if *n < 2 {
-            (202, json!({ "requestId": "bg-1", "status": "pending" }).to_string())
-        } else {
-            (200, json!({ "statusCode": 0, "stdout": "done\n", "stderr": "" }).to_string())
-        };
-    }
-    proxy_reply()
-}
-
-#[test]
-fn a_command_longer_than_the_provider_edge_holds_a_request_runs_as_a_background_request() {
-    let dir = tempfile::tempdir().unwrap();
-    let cell = Arc::new(Mutex::new(String::new()));
-    let polls = Arc::new(Mutex::new(0));
-    let (c, p) = (Arc::clone(&cell), Arc::clone(&polls));
-    let (origin, seen) = fake(move |s| long_exec(&c, &p, s));
-    *cell.lock().unwrap() = origin.clone();
-    let req = Request {
-        command: Some("sleep 200; echo done".into()),
-        timeout_ms: Some(290_000),
-        ..request(&origin, dir.path(), Op::Exec)
-    };
-    let (route, mut answer) = go(&req, T0);
-    assert_eq!((route, answer.status), (Route::Direct, 200));
-    let body = wire_body(route, &mut answer);
-    assert_eq!((body["exitCode"].clone(), body["stdout"].clone()), (json!(0), json!("done\n")));
-    assert_eq!(count(&seen, Seen::is_proxy), 0, "a command that may have run never goes twice");
-    let log = seen.lock().unwrap();
-    let polled: Vec<&Seen> =
-        log.iter().filter(|s| s.line.starts_with("GET /v5/background-requests/")).collect();
-    assert_eq!(polled.len(), 2);
-    assert!(
-        polled
-            .iter()
-            .all(|s| s.headers.contains(&format!("x-freestyle-identity-access-token: {TOKEN}")))
-    );
-    assert!(
-        polled.iter().all(|s| !s.headers.contains("authorization:")),
-        "never the cmux credential"
-    );
-}
-
-/// Rebake 45960390204 (2026-11-27): Freestyle answered 503 to every poll for 9 min while the
-/// command ran on. Five failed polls in a row lost it; failures now back off and keep polling.
-#[test]
-fn a_provider_overload_is_waited_out_and_the_stored_answer_read() {
-    let dir = tempfile::tempdir().unwrap();
-    let cell = Arc::new(Mutex::new(String::new()));
-    let polls = Arc::new(Mutex::new(0usize));
-    let (c, p) = (Arc::clone(&cell), Arc::clone(&polls));
-    let (origin, seen) = fake(move |s| {
-        if s.is_mint() {
-            minted(&c.lock().unwrap())
-        } else if s.is_exec_await() {
-            (202, json!({ "requestId": "bg-3" }).to_string())
-        } else if s.line.starts_with("GET /v5/background-requests/bg-3 ") {
-            let mut n = p.lock().unwrap();
-            *n += 1;
-            if *n <= 9 {
-                (503, "{}".into())
-            } else {
-                (200, json!({ "statusCode": 0, "stdout": "ran\n", "stderr": "" }).to_string())
-            }
-        } else {
-            proxy_reply()
-        }
-    });
-    *cell.lock().unwrap() = origin.clone();
-    let req = Request {
-        command: Some("sleep 200; echo ran".into()),
-        timeout_ms: Some(290_000),
-        ..request(&origin, dir.path(), Op::Exec)
-    };
-    let (route, mut answer) = go(&req, T0);
-    assert_eq!((route, answer.status), (Route::Direct, 200));
-    let body = wire_body(route, &mut answer);
-    assert_eq!(body["stdout"], json!("ran\n"));
-    assert_eq!(*polls.lock().unwrap(), 10);
-    assert_eq!(count(&seen, Seen::is_proxy), 0, "a command that may have run never goes twice");
-}
-
-#[test]
-fn a_background_exec_whose_answer_never_comes_is_reported_as_maybe_run() {
-    let dir = tempfile::tempdir().unwrap();
-    let cell = Arc::new(Mutex::new(String::new()));
-    let c = Arc::clone(&cell);
-    let (origin, seen) = fake(move |s| {
-        if s.is_mint() {
-            minted(&c.lock().unwrap())
-        } else if s.is_exec_await() {
-            (202, json!({ "requestId": "bg-2" }).to_string())
-        } else if s.line.starts_with("GET /v5/background-requests/") {
-            (503, "{}".into())
-        } else {
-            proxy_reply()
-        }
-    });
-    *cell.lock().unwrap() = origin.clone();
-    let req = Request {
-        // The shortest exec: polls past its deadline (1 s + 15 s) only while within the outage window.
-        command: Some("touch /tmp/once".into()),
-        timeout_ms: Some(1_000),
-        ..request(&origin, dir.path(), Op::Exec)
-    };
-    let (route, answer) = go(&req, T0);
-    assert_eq!(
-        (route, answer.status, answer.code.as_deref()),
-        (Route::Direct, 502, Some("vm_unavailable"))
-    );
-    assert_eq!(count(&seen, Seen::is_proxy), 0);
-}
-
-/// A paused machine: every read and send first answers "not running; start it first". The resume
-/// wakes it, and the same operation then answers, so no caller sees the refusal.
-#[test]
-fn a_paused_machine_is_resumed_and_the_read_and_the_send_then_answer() {
-    let dir = tempfile::tempdir().unwrap();
-    let awake = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (flag, count) = (Arc::clone(&awake), Arc::clone(&polls));
-    let (origin, seen) = fake(move |s| {
-        use std::sync::atomic::Ordering::SeqCst;
-        if s.line.starts_with(&format!("POST /v1/machines/{VM}/resume ")) {
-            return (200, json!({"id": VM, "status": "running"}).to_string());
-        }
-        // The machine needs two asks after the resume to come up.
-        if flag.load(SeqCst) || count.fetch_add(1, SeqCst) >= 3 {
-            flag.store(true, SeqCst);
-            return proxy_reply();
-        }
-        (
-            409,
-            json!({"ok": false, "error": {"code": "vm_not_running",
-                "message": "the machine is not running; start it first"}})
-            .to_string(),
-        )
-    });
-    let steps = Arc::new(Mutex::new(Vec::<String>::new()));
-    for op in [Op::Read, Op::Exec] {
-        awake.store(false, std::sync::atomic::Ordering::SeqCst);
-        polls.store(0, std::sync::atomic::Ordering::SeqCst);
-        let req = Request {
-            route: RouteChoice::Proxy,
-            command: Some("echo hi".into()),
-            ..request(&origin, dir.path(), op)
-        };
-        let log = Arc::clone(&steps);
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let policy = Resume {
-            budget: std::time::Duration::from_secs(20),
-            poll: std::time::Duration::from_millis(20),
-        };
-        let started = std::time::Instant::now();
-        let (route, answer) =
-            runtime.block_on(perform_with(&client(), &req, || T0, policy, &move |step| {
-                log.lock().unwrap().push(step.to_owned());
-            }));
-        assert_eq!((route, answer.status), (Route::Proxy, 200), "{op:?}: {answer:?}");
-        assert!(started.elapsed() < std::time::Duration::from_secs(20));
-    }
-    let steps = steps.lock().unwrap();
-    assert_eq!(steps.iter().filter(|s| s.contains("resuming")).count(), 2);
-    assert_eq!(steps.iter().filter(|s| s.contains("running again")).count(), 2);
-    let resumes = seen.lock().unwrap().iter().filter(|s| s.line.contains("/resume ")).count();
-    assert_eq!(resumes, 2, "one resume per paused operation, not one per ask");
-}
-
-/// A machine that never wakes ends as the refusal after the budget, not a hang.
-#[test]
-fn a_machine_that_stays_paused_ends_as_the_refusal_after_the_budget() {
-    let dir = tempfile::tempdir().unwrap();
-    let (origin, _seen) = fake(|s| {
-        if s.line.contains("/resume ") {
-            return (200, "{}".into());
-        }
-        (409, json!({"error": {"code": "cloud.machine.paused", "message": "paused"}}).to_string())
-    });
-    let req = Request { route: RouteChoice::Proxy, ..request(&origin, dir.path(), Op::Read) };
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let policy = Resume {
-        budget: std::time::Duration::from_millis(200),
-        poll: std::time::Duration::from_millis(20),
-    };
-    let (_, answer) = runtime.block_on(perform_with(&client(), &req, || T0, policy, &|_| {}));
-    assert_eq!(answer.status, 409);
-}
-
-/// A machine still waking when the caller's wait ends: the platform's exec route holds the ask
-/// for the wake, then refuses "not running". The resume and its asks again stop when the next ask
-/// could not answer inside `answer_within_ms`, so the app gets that refusal (which its callers
-/// resume on) before its own bound, never "cmux did not answer" ("Couldn't reach cmux Cloud",
-/// `chat.settings_refused`, hq#39915).
-#[test]
-fn a_machine_still_waking_answers_its_refusal_inside_the_callers_wait() {
-    let dir = tempfile::tempdir().unwrap();
-    let (origin, seen) = fake(|s| {
-        if s.line.contains("/resume ") {
-            return (200, json!({"id": VM, "status": "starting"}).to_string());
-        }
-        // The route's wake hold.
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        (
-            409,
-            json!({"ok": false, "error": {"code": "vm_not_running",
-                "message": "the machine is not running; start it first"}})
-            .to_string(),
-        )
-    });
-    let req = Request {
-        route: RouteChoice::Proxy,
-        command: Some("echo hi".into()),
-        answer_within_ms: Some(1_000),
-        ..request(&origin, dir.path(), Op::Exec)
-    };
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let policy = Resume {
-        budget: std::time::Duration::from_secs(150),
-        poll: std::time::Duration::from_millis(100),
-    };
-    let started = std::time::Instant::now();
-    let (_, answer) = runtime.block_on(perform_with(&client(), &req, || T0, policy, &|_| {}));
-    assert_eq!(answer.status, 409, "{answer:?}");
-    assert!(machine_asleep(&answer), "the machine's own refusal: {answer:?}");
-    // Well inside the app's own bound past `answer_within_ms` (its 30 s margin; 2 s here).
-    assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen.iter().filter(|s| s.line.contains("/resume ")).count(), 1);
-    // The first ask (300 ms), one more that fits (100 ms + 300 ms), none that would end past 1 s.
-    assert_eq!(seen.iter().filter(|s| !s.line.contains("/resume ")).count(), 2);
-}
-
-/// With room in the caller's wait, a paused machine is still woken and the exec answers.
-#[test]
-fn a_machine_that_wakes_inside_the_callers_wait_answers() {
-    let dir = tempfile::tempdir().unwrap();
-    let asks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let count = Arc::clone(&asks);
-    let (origin, _seen) = fake(move |s| {
-        if s.line.contains("/resume ") {
-            return (200, json!({"id": VM, "status": "starting"}).to_string());
-        }
-        if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2 {
-            return proxy_reply();
-        }
-        (409, json!({"error": {"code": "vm_not_running", "message": "start it first"}}).to_string())
-    });
-    let req = Request {
-        route: RouteChoice::Proxy,
-        command: Some("echo hi".into()),
-        answer_within_ms: Some(10_000),
-        ..request(&origin, dir.path(), Op::Exec)
-    };
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let policy = Resume {
-        budget: std::time::Duration::from_secs(150),
-        poll: std::time::Duration::from_millis(20),
-    };
-    let (_, answer) = runtime.block_on(perform_with(&client(), &req, || T0, policy, &|_| {}));
-    assert_eq!(answer.status, 200, "{answer:?}");
-}
-
-#[test]
-fn a_small_spool_stays_in_memory_and_a_large_one_is_an_unnamed_private_file() {
-    use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
-    use std::os::unix::fs::MetadataExt as _;
-    let mut small = private_spool().unwrap();
-    small.write_all(&[7; 64 * 1024]).unwrap();
-    assert!(!small.is_rolled(), "a 64 KiB read makes no temporary file");
-    small.set_len(10).unwrap();
-    small.rewind().unwrap();
-    let mut back = Vec::new();
-    small.read_to_end(&mut back).unwrap();
-    assert_eq!(back, vec![7; 10]);
-
-    let mut large = private_spool().unwrap();
-    large.write_all(b"head").unwrap();
-    large.write_all(&vec![7; SPOOL_IN_MEMORY]).unwrap();
-    assert!(large.is_rolled());
-    let meta = large.disk_file().unwrap().metadata().unwrap();
-    assert_eq!(meta.len(), SPOOL_IN_MEMORY as u64 + 4);
-    assert_eq!(meta.nlink(), 0, "no named temporary file survives cancellation or process exit");
-    assert_eq!(meta.mode() & 0o777, 0o600);
-    large.seek(SeekFrom::Start(0)).unwrap();
-    let mut head = [0; 4];
-    large.read_exact(&mut head).unwrap();
-    assert_eq!(&head, b"head", "what was in memory moved with it");
-
-    let mut disk = SpoolFile::new(0).unwrap();
-    assert!(disk.is_rolled(), "a bound of 0 always spools to disk");
-    disk.write_all(b"x").unwrap();
 }

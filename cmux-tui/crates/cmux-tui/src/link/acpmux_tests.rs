@@ -278,7 +278,6 @@ async fn inbound(hello: &str, target: &AcpmuxTarget) -> Result<(), InboundRefuse
         None,
         target,
         None,
-        None,
     ))
     .await
 }
@@ -289,11 +288,11 @@ fn an_unknown_service_is_refused_and_never_reaches_acpmux() {
         let acpmux = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let record = live_home(acpmux.local_addr().unwrap());
         let target = live(&record);
-        // Inbound: an unknown service, and acpmux with a token a paired peer never sends. A field a
-        // newer peer adds is ignored (#49743), so it is no refusal of its own.
+        // Inbound: an unknown service, and acpmux with a token a paired peer never sends.
         for hello in [
             "{\"service\":\"nonsense\"}\n",
             "{\"service\":\"acpmux\",\"link_token\":\"t\",\"epoch\":1}\n",
+            "{\"service\":\"acpmux\",\"extra\":1}\n",
         ] {
             assert_eq!(inbound(hello, &target).await, Err(InboundRefused::BadHello), "{hello}");
         }
@@ -338,7 +337,6 @@ fn a_link_with_acpmux_off_serves_no_acpmux_stream() {
             None,
             None,
             &AcpmuxTarget::Off,
-            None,
             None,
         ))
         .await;
@@ -489,7 +487,6 @@ fn acpmux_connect_baseline() {
                     peer_token: None,
                     vm_boundary: false,
                     github_broker: false,
-                    group: None,
                 },
             )]);
             config

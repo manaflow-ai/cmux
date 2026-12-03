@@ -31,6 +31,7 @@ on:
       - Packages/macOS/CmuxNext/Sources/CmuxNextTabs/TabStripDebug.swift
       - Packages/macOS/CmuxNext/Sources/CmuxNextTabs/TabMotion.swift
       - Packages/macOS/CmuxNext/Sources/CmuxNextTabs/TabLayoutEngine.swift
+      - Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Spring.swift
       - Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarContainerView*.swift
       - Packages/macOS/CmuxNext/Sources/CmuxNextApp/WindowRootView.swift
       - Packages/macOS/CmuxNext/Sources/CmuxNextApp/Windows/ShellWindow*.swift
@@ -46,82 +47,33 @@ permissions: {}
 
 concurrency:
   # Adding another label starts a run that skips; its own group keeps it from cancelling the real one.
-  group: cmux-next-motion-golden-${{ github.event.pull_request.number }}-${{ github.event.action == 'labeled' && github.event.label.name != 'motion-golden' && github.run_id || 'run' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: cmux-next-motion-golden-${{ github.event.pull_request.number }}-${{ github.event.action == 'labeled' && github.event.label.name != 'motion-golden' && github.run_id || 'run' }}
   cancel-in-progress: true
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh).
+  BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
 
 jobs:
   dispatch:
     # Only with the label, and on `labeled` only when the label added is this one.
     if: >-
-      ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (
       github.repository == 'manaflow-ai/cmux' && github.event.pull_request.head.repo.full_name == github.repository
       && !github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'motion-golden')
       && (github.event.action != 'labeled' || github.event.label.name == 'motion-golden')
-      ) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_4 }}
     timeout-minutes: 5
     permissions:
       actions: write # starts cmux-next-frame-pacing.yml on this pull request's branch
     steps:
-      - name: Mint the dispatch's cmux-bot token
-        id: cmux-bot-token
-        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-actions: write
       - name: Start the golden interactions on this branch
         env:
-          # Tried in this order: the CI pool tokens (swapped by run id), cmux-bot, then github.token, the repository's
-          # job token every workflow shares (tests/test_ci_pr_dispatch_pool.py).
-          POOL_1: ${{ secrets.CI_POOL_TOKEN_1 }}
-          POOL_2: ${{ secrets.CI_POOL_TOKEN_2 }}
-          CMUX_BOT: ${{ steps.cmux-bot-token.outputs.token }}
-          JOB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.head_ref }}
         run: |
-          set -uo pipefail
-          names=(); tokens=()
-          pools=("pool-1:$POOL_1" "pool-2:$POOL_2")
-          (( GITHUB_RUN_ID % 2 == 0 )) || pools=("pool-2:$POOL_2" "pool-1:$POOL_1")
-          for pair in "${pools[@]}" "cmux-bot:$CMUX_BOT" "github.token:$JOB_TOKEN"; do
-            [[ -n "${pair#*:}" ]] && { names+=("${pair%%:*}"); tokens+=("${pair#*:}"); }
-          done
-          err="$(mktemp)"
-          # Any refusal moves to the next identity at once; 2 means every one refused for the rate limit.
-          dispatch_all() {
-            local i spent=0
-            for i in "${!tokens[@]}"; do
-              if GH_TOKEN="${tokens[$i]}" "$@" 2>"$err"; then used="${names[$i]}"; return 0; fi
-              cat "$err" >&2
-              if grep -qiE 'rate limit|HTTP 429' "$err"; then spent=$((spent + 1)); fi
-              echo "::notice::${names[$i]} refused the dispatch; trying the next identity"
-            done
-            [[ "$spent" -lt "${#tokens[@]}" ]] && return 1
-            soonest=""
-            for i in "${!tokens[@]}"; do
-              r="$(GH_TOKEN="${tokens[$i]}" gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || echo 0)"
-              [[ "$r" =~ ^[0-9]+$ && "$r" -gt 0 ]] && { [[ -z "$soonest" || "$r" -lt "$soonest" ]] && soonest="$r"; }
-            done
-            return 2
-          }
-          rc=0
-          dispatch_all gh workflow run cmux-next-frame-pacing.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" \
-            -f ref="$BRANCH" -f suites=golden || rc=$?
-          # The golden run warns only: with every identity's hour spent this head goes without one, and no red.
-          if [[ "$rc" == 2 ]]; then
-            echo "::notice title=Golden interactions::every identity (${names[*]}) is rate limited; no golden run for this head"
-            exit 0
-          fi
-          [[ "$rc" == 0 ]] || { echo "::error::could not start the golden interactions: $(tail -n 1 "$err")"; exit 1; }
-          echo "started the golden interactions as $used"
+          set -euo pipefail
+          gh workflow run cmux-next-frame-pacing.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" \
+            -f ref="$BRANCH" -f suites=golden
           query="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote("branch:" + sys.argv[1]))' "$BRANCH")"
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/cmux-next-frame-pacing.yml?query=$query"
           echo "::notice title=Golden interactions::Started on $BRANCH (warning only): $url"

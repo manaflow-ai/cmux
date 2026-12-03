@@ -6,7 +6,6 @@
 // opening its own transcript with a way back.
 import { afterAll, describe, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -38,7 +37,6 @@ const replacements: Record<string, unknown> = {
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
   IS_REACT_ACT_ENVIRONMENT: true,
-  cmuxExperiments: { "subagent-tray-fold-head": "groups" },
 };
 for (const key of Object.getOwnPropertyNames(dom.window))
   if (/^(HTML|SVG|CSS|Shadow|Document|Mutation)/.test(key) && !(key in scope))
@@ -61,17 +59,14 @@ type BackgroundGroup = import("../src/agent-session/acpmux/backgroundTasks/backg
 type AcpmuxRow = import("../src/agent-session/acpmux/model").AcpmuxRow;
 type Subagent = import("../src/agent-session/acpmux/subagents/subagentFold").Subagent;
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 setPaneLanguage("en");
-// The folded header counts its groups in words (trayFoldHead.experiment.ts `groups`); its default is now
-// the one `line` ("N subagents working"), which draws the panel button only while open.
-globalThis.cmuxExperiments = { ...globalThis.cmuxExperiments, "subagent-tray-fold-head": "groups" };
-afterAll(() => {
-  const pins = globalThis.cmuxExperiments as Record<string, string> | undefined;
-  if (pins) delete pins["subagent-tray-fold-head"];
-});
 
 const now = Date.now();
 const agent = (id: string, task: string, startedAgo: number): Subagent => ({
@@ -112,9 +107,9 @@ describe("the running tray opens the Background tasks panel", () => {
       // A sibling of the header's own button (a button holds no button), over its slot.
       expect(bar.head().contains(button)).toBe(false);
       expect(bar.head().querySelector(".acpmux-running-tray__open-slot")).not.toBeNull();
-      // The folded header counts its two groups in words while they fit (the `groups` default,
-      // trayFoldHead.experiment.ts; an unmeasured header draws its richest step); running needs no word.
-      expect(bar.head().querySelector(".acpmux-running-tray__title")?.textContent).toBe("2 subagents");
+      // The folded header keeps its names (#33104, #33364): the longest-running one, then +N more
+      // (subagents/trayHeadOrder.ts).
+      expect(bar.head().querySelector(".acpmux-running-tray__title")?.textContent).toBe("Review the tray");
       await act(async () => button!.click());
       expect(opened).toBe(1);
       expect(bar.head().getAttribute("aria-expanded")).toBe("false");
@@ -249,16 +244,13 @@ describe("the Background tasks panel", () => {
     expect(panelSections([GROUPS[0]!]).map((section) => section.id)).toEqual(["running"]);
   });
 
-  test("renders the headings, an agent's task counts, durations and Failed", async () => {
+  test("renders the headings, an agent's N tasks fold, durations and Failed", async () => {
     const view = await panel();
     try {
       const heads = [...view.host.querySelectorAll(".acpmux-bg__section-head")].map((node) => node.textContent);
-      // Each heading is its word and its count (Lucas, 2026-11-28).
       expect(heads).toEqual(["Running1", "Finished2"]);
       const live = view.host.querySelector('[data-group="agent:live"]')!;
-      // One row per agent (Lucas, 2026-11-28): no task counts on it; its tasks are in its transcript.
-      expect(live.querySelector(".acpmux-bg__row")?.textContent).not.toContain("tasks");
-      expect(live.querySelector(".acpmux-bg__kids")).toBeNull();
+      expect(live.querySelector(".acpmux-bg__fold")?.textContent).toBe("3 tasks, 1 failed");
       // A heading folds its agents: Finished starts folded, as Claude Desktop's panel opens.
       expect(
         view.host.querySelector('[data-section="finished"] .acpmux-bg__section-head')?.getAttribute("aria-expanded"),
@@ -267,9 +259,9 @@ describe("the Background tasks panel", () => {
       await view.click(view.host.querySelector('[data-section="finished"] .acpmux-bg__section-head'));
       expect(view.host.querySelector('[data-group="agent:review"]')).not.toBeNull();
       const review = view.host.querySelector('[data-group="agent:review"]')!;
-      expect(review.querySelector(".acpmux-bg__row .acpmux-bg__time")?.textContent).toBe("50s");
+      expect(review.querySelector(".acpmux-bg__agent .acpmux-bg__time")?.textContent).toBe("50s");
       const broken = view.host.querySelector('[data-group="agent:broken"]')!;
-      const state = broken.querySelector(".acpmux-bg__row .acpmux-bg__time");
+      const state = broken.querySelector(".acpmux-bg__agent .acpmux-bg__time");
       expect(state?.textContent).toBe("Failed");
       expect(state?.classList.contains("acpmux-bg__failed")).toBe(true);
     } finally {
@@ -277,28 +269,26 @@ describe("the Background tasks panel", () => {
     }
   });
 
-  test("an agent's row opens its transcript, and Back returns to the list as it was", async () => {
+  test("an agent's row and each of its tasks open that agent's transcript, and Back returns", async () => {
     const view = await panel();
     try {
       // A finished agent, from the Finished heading (folded at first).
       await view.click(view.host.querySelector('[data-section="finished"] .acpmux-bg__section-head'));
-      await view.click(view.host.querySelector('[data-group="agent:review"] .acpmux-bg__row-open'));
+      await view.click(view.host.querySelector('[data-group="agent:review"] .acpmux-bg__name'));
       expect(view.title()).toBe("Review asks sort change");
       expect(view.listHidden()).toBe(true);
       expect(view.transcript()).toContain("the review agent's reply");
       await view.click(view.back());
       expect(view.title()).toBe("Background tasks");
       expect(view.listHidden()).toBe(false);
-      // A running agent: its own transcript.
-      await view.click(view.host.querySelector('[data-group="agent:live"] .acpmux-bg__row-open'));
+      // A running agent's task: its own agent's transcript.
+      await view.click(view.host.querySelector('[data-group="agent:live"] .acpmux-bg__task .acpmux-bg__task-open'));
       expect(view.title()).toBe("Link or route the unrouted asks");
       expect(view.transcript()).toContain("the live agent's reply");
       await view.click(view.back());
       expect(view.listHidden()).toBe(false);
-      // The list is as it was: Finished still open.
-      expect(
-        view.host.querySelector('[data-section="finished"] .acpmux-bg__section-head')?.getAttribute("aria-expanded"),
-      ).toBe("true");
+      // The list is as it was: the running agent's tasks still open.
+      expect(view.host.querySelector('[data-group="agent:live"] .acpmux-bg__tasks')).not.toBeNull();
     } finally {
       await view.done();
     }
@@ -329,18 +319,16 @@ describe("Background tasks opens as a tab in the right column", () => {
     expect(await openBackgroundPane(async () => Promise.reject(new Error("no host")), "Background tasks")).toBe(false);
   });
 
-  test("in its own tab there is no header: no title, no Expand or Close, and Clear finished is on the Finished heading", async () => {
+  test("in its own tab the header keeps Clear finished, without Expand or Close", async () => {
     const host = dom.window.document.getElementById("root")!;
     const root = createRoot(host);
     await act(async () =>
       root.render(createElement(BackgroundTasksPanel, { groups: GROUPS, views: VIEWS, onClearFinished: () => {} })),
     );
-    // The tab already says "Background tasks" (Leo, 2026-11-24: "could be cut entirely").
-    expect(host.querySelector(".acpmux-bg__head")).toBeNull();
-    expect(host.querySelector(".acpmux-bg__title")).toBeNull();
-    const clear = host.querySelector('[data-section="finished"] .acpmux-bg__clear');
-    expect(clear?.textContent).toBe("Clear finished");
-    expect(host.querySelector(".acpmux-bg__head .acpmux-bg__clear")).toBeNull();
+    const labels = [...host.querySelectorAll(".acpmux-bg__head button")].map((b) => b.getAttribute("aria-label"));
+    expect(labels).not.toContain("Expand");
+    expect(labels).not.toContain("Close");
+    expect(host.querySelector(".acpmux-bg__title")?.textContent).toBe("Background tasks");
     await act(async () => root.unmount());
   });
 });

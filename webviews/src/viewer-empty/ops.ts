@@ -55,6 +55,11 @@ export interface ChooseResult {
   path: string;
 }
 
+export interface DiffOpenParams {
+  path: string;
+  source: DiffSource;
+}
+
 /** One row of a `cmux.picker.list` listing. */
 export interface PickerEntry {
   name: string;
@@ -133,6 +138,19 @@ export function diffConfigNeedsPick(config: unknown): boolean {
 export function markdownConfigNeedsPick(config: unknown): boolean {
   const value = config as { pick?: unknown; path?: unknown } | null;
   return value?.pick === true || (value != null && typeof value === "object" && value.path == null);
+}
+
+/** The session source of an empty-state source choice for `repoRoot`. */
+export function emptySource(kind: EmptySourceKind, repoRoot: string, baseRef?: string): DiffSource {
+  switch (kind) {
+    case "uncommitted":
+      return { kind: "branch", repoRoot, baseRef: "HEAD" };
+    case "staged":
+    case "unstaged":
+      return { kind, repoRoot };
+    default:
+      return baseRef ? { kind: "branch", repoRoot, baseRef } : { kind: "branch", repoRoot };
+  }
 }
 
 /** Whether `name` is a markdown file the markdown page opens. */

@@ -15,11 +15,7 @@
 //!   `busy`; a key lock another process holds (the cmux link) is refused `key_held` with its
 //!   pid. A new rotation while a configured WireGuard peer or the hub carrier's registration
 //!   reaches this machine by its current key is refused `machine.rotate_strands_peers`, naming
-//!   them: peers have no way yet to learn a rotated key from the platform. Any rekey, a pending
-//!   one included, is refused `node_key.adopted` while the cmux link's adoption, current or
-//!   archived with a signed-out install, depends on the key (`mesh_node_key::adoption_depends`,
-//!   asked under the key lock): the link's paired peers know it by that key alone, and until the
-//!   link rekeys them itself a rotation would cut them all off.
+//!   them: peers have no way yet to learn a rotated key from the platform.
 //!
 //! The person's cmux access token comes in the app's call (`server/machine_tunnel.rs`: the unix
 //! socket with the person proof only). It is the bearer of that one request, never stored,
@@ -132,28 +128,8 @@ pub(crate) async fn attach(
     } else {
         format!("/v1/mesh/nodes/{}/attach", machine.id)
     };
-    // Attaching (or detaching) twice is as once: a platform that did not answer, or a busy
-    // mesh hub (503), is asked again for a few seconds instead of the person.
-    cmux_tui_util::retry::Patience::new("the cmux platform", PLATFORM_PATIENCE)
-        .quiet()
-        .run_async(platform_unreachable, {
-            let path = path.as_str();
-            move || async move {
-                post(machine, path, token, None).await.map_err(|e| {
-                    if e.data.as_ref().and_then(|d| d.get("retryable")) == Some(&Value::Bool(true))
-                    {
-                        cmux_tui_util::retry::Attempt::Retry(e)
-                    } else {
-                        cmux_tui_util::retry::Attempt::Fail(e)
-                    }
-                })
-            }
-        })
-        .await
+    post(machine, &path, token, None).await
 }
-
-/// How long an idempotent platform call is asked again while the platform does not answer.
-const PLATFORM_PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// Who holds this machine's WireGuard key for a rekey.
 pub(crate) enum Holder {
@@ -258,14 +234,6 @@ pub(crate) async fn rekey(
             "this Mac could not write a new WireGuard key; its key is unchanged",
         )
     };
-    // Before a candidate is written or sent: the lock is held from here to the rename, so no
-    // adoption begins in between (`promote_pending_held` asks again under it).
-    let depends = holder
-        .with_lock(|lock| Ok(crate::cli::mesh_node_key::adoption_depends_held(state_dir, lock)))
-        .map_err(|_| unwritten())?;
-    if depends {
-        return Err(adopted());
-    }
     let private = match holder
         .with_lock(|lock| crate::cli::mesh_node_key::read_pending_held(state_dir, lock))
         .map_err(|_| unwritten())?
@@ -383,17 +351,6 @@ fn refuse_stranding(state_dir: &Path, stranded: &[String]) -> Result<(), RpcErro
     })))
 }
 
-/// The refusal of a rekey while the cmux link's adoption depends on this machine's node key.
-fn adopted() -> RpcError {
-    let code = crate::cli::mesh_node_key::ADOPTED;
-    RpcError::new(
-        -32000,
-        "the cmux link serves this Mac's WireGuard key, and the Macs paired with it know it by \
-         that key alone; it is not rotated until the link can tell them a new one",
-    )
-    .with_data(json!({"reason": code, "code": code}))
-}
-
 /// Whether a refused platform call may still have happened there: no answer at all, or a 500,
 /// 502 or 504 (a gateway or the platform failing after its write).
 fn ambiguous(error: &RpcError) -> bool {
@@ -443,9 +400,13 @@ async fn post(
     if let Some(body) = body {
         request = request.json(&body);
     }
-    let response = request.send().await.map_err(|_| platform_unreachable())?;
+    let unreachable = || {
+        refusal("platform_unreachable", "the cmux platform did not answer; try again")
+            .with_data(json!({"reason": "platform_unreachable", "retryable": true}))
+    };
+    let response = request.send().await.map_err(|_| unreachable())?;
     let status = response.status().as_u16();
-    let bytes = response.bytes().await.map_err(|_| platform_unreachable())?;
+    let bytes = response.bytes().await.map_err(|_| unreachable())?;
     // The whole answer is read: a long one that names the key still settles the rekey.
     let answer: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if (200..300).contains(&status) {
@@ -467,11 +428,6 @@ async fn post(
     })))
 }
 
-fn platform_unreachable() -> RpcError {
-    refusal("platform_unreachable", "the cmux platform did not answer")
-        .with_data(json!({"reason": "platform_unreachable", "retryable": true}))
-}
-
 fn refused_words(status: u16, code: &str) -> String {
     match code {
         "machine.wg_key_in_use" => {
@@ -486,7 +442,7 @@ fn refused_words(status: u16, code: &str) -> String {
                 .into()
         }
         _ if status == 401 => "sign in to cmux again".into(),
-        _ if status == 503 => "the cmux mesh hub is busy or unreachable".into(),
+        _ if status == 503 => "the cmux mesh hub is busy or unreachable; try again".into(),
         "" => format!("the cmux platform refused (HTTP {status})"),
         code => format!("the cmux platform refused: {code} (HTTP {status})"),
     }
@@ -496,6 +452,6 @@ fn refusal(reason: &'static str, message: &str) -> RpcError {
     RpcError::new(-32000, message).with_data(json!({"reason": reason}))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "machine_tunnel_tests.rs"]
 mod tests;

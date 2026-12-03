@@ -19,7 +19,7 @@
   --cv-inset-end: max(var(--cv-inset), clamp(0px, (100% - 599.5px) * 1000, 140px));
 }
 .acpmux-main[data-vscode-minimap][data-cu-preview] {
-  --cv-inset-end: max(var(--cv-inset), calc(var(--cu-preview-small) + 24px));
+  --cv-inset-end: max(var(--cv-inset), 204px);
 }
 /* Sized inline, so it contains its own layout and style (not paint: that would clip the focus ring). */
 .acpmux-chat-minimap__track {
@@ -107,7 +107,7 @@
 }
 /* The other looks (placeholder.experiment.ts), compared in the gallery: none moves. */
 .acpmux-chat-minimap__placeholder[data-look="skeleton"] {
-  background: var(--ds-surface-inset);
+  background: color-mix(in srgb, var(--agent-text) 12%, transparent);
 }
 .acpmux-chat-minimap__placeholder[data-look="dotted"] {
   background: none;

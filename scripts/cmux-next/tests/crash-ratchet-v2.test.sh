@@ -153,10 +153,6 @@ mkdir -p "$src/odd"
 printf 'fn t() { a.unwrap(); }\n' > "$src/odd/place.rs"
 g add -A
 out="$(ratchet)" || fail "an unwrap in an out-of-line cfg(test) module (or below one) counted: $out"
-# The same with a relative --repo: a #[path] target is normalized, so it must match a file path that is not
-# (2026-11-08: `--repo .` counted cmux-vnc's #[path = "session_backpressure.rs"] tests as unwrap 0 -> 28).
-out="$(cd "$tmp" && python3 scripts/cmux-next/crash_ratchet.py --repo . 2>&1)" \
-  || fail "with --repo ., an unwrap in a #[path] cfg(test) module counted: $out"
 printf 'pub mod shell;\n#[cfg(any(test, feature = "x"))]\nmod helpers;\n' > "$src/lib.rs"
 printf 'mod test_pty;\npub fn f() {}\n' > "$src/shell.rs"
 rm -r "$src/shell/watch" "$src/odd"
@@ -271,8 +267,7 @@ reset
 
 # 14. async_closure_default_arg (cx-bsue, Swift 6.3.3 weak-symbol context size mismatch): an
 #    async closure literal as a parameter default counts; a stored property with an async
-#    closure value and a non-async default do not, nor does the next parameter's sync
-#    default after an async parameter with none (SettingsBillingUsage.init, 2026-12-01).
+#    closure value and a non-async default do not.
 cat > "$app/Sources/M/A.swift" <<'SWIFT'
 init(sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {}
 func f(isOnline: @escaping @Sendable () async -> Bool = { true },
@@ -283,8 +278,6 @@ if out="$(ratchet)"; then fail "async closure defaults passed: $out"; fi
 cat > "$app/Sources/M/A.swift" <<'SWIFT'
 var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 func g(done: @escaping () -> Void = {}) {}
-init(cli: @escaping @MainActor () async -> URL?, planName: @escaping @MainActor (String) -> String? = { _ in nil },
-     run: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data) = Runner.run) {}
 SWIFT
 out="$(ratchet)" || fail "a stored async closure or a sync default counted: $out"
 reset

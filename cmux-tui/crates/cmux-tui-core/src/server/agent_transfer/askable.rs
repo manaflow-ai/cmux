@@ -18,10 +18,12 @@
 //! in memory only.
 
 use std::path::Path;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
 
 use super::state_file::{self, now_ms, read_trusted, save};
 use super::{MAX_CALLS, MAX_RECEIVES, MAX_SETTLED, Moved, is_plain_id, lock};
-use crate::agent_transfer_state::AskableReceive;
 use crate::mux::Mux;
 
 /// The askable receives file in the session state directory.
@@ -29,6 +31,14 @@ pub(super) const ASKABLE_FILE: &str = "agent-transfer-receives.json";
 /// Receives remembered (the oldest goes first): every live and settled one,
 /// and the calls that may be making more.
 const MAX_ASKABLE: usize = MAX_RECEIVES + MAX_SETTLED + MAX_CALLS;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct AskableReceive {
+    receive: String,
+    transfer: String,
+    session: String,
+    at_ms: u64,
+}
 
 impl AskableReceive {
     fn well_formed(&self) -> bool {
@@ -38,6 +48,12 @@ impl AskableReceive {
     fn fresh(&self, now: u64) -> bool {
         state_file::fresh(self.at_ms, now)
     }
+}
+
+/// The askable receives, read from the file on first use (`None` until then).
+#[derive(Default)]
+pub(super) struct Askable {
+    receives: Mutex<Option<Vec<AskableReceive>>>,
 }
 
 /// The file's fresh, well formed records, oldest first; none when it is
@@ -57,17 +73,9 @@ fn load(directory: Option<&Path>) -> Vec<AskableReceive> {
     receives
 }
 
-/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
-pub(crate) trait MuxAskableExt {
+impl Mux {
     /// Records receive `receive_id` of `moved` (acpmux answered it here).
-    fn remember_askable_receive(&self, receive_id: &str, moved: &Moved);
-    /// The move and chat of receive `receive_id`, when this daemon recorded
-    /// it (within the last 24 h, the 40 most recent).
-    fn askable_receive(&self, receive_id: &str) -> Option<Moved>;
-}
-
-impl MuxAskableExt for Mux {
-    fn remember_askable_receive(&self, receive_id: &str, moved: &Moved) {
+    pub(super) fn remember_askable_receive(&self, receive_id: &str, moved: &Moved) {
         let record = AskableReceive {
             receive: receive_id.to_owned(),
             transfer: moved.transfer_id.clone(),
@@ -93,7 +101,9 @@ impl MuxAskableExt for Mux {
         }
     }
 
-    fn askable_receive(&self, receive_id: &str) -> Option<Moved> {
+    /// The move and chat of receive `receive_id`, when this daemon recorded
+    /// it (within the last 24 h, the 40 most recent).
+    pub(super) fn askable_receive(&self, receive_id: &str) -> Option<Moved> {
         let directory = self.session_state_directory();
         let mut receives = lock(&self.agent_transfers.askable.receives);
         let receives = receives.get_or_insert_with(|| load(directory.as_deref()));

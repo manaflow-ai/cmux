@@ -4,8 +4,7 @@
 # picks its program from argv[0]; plans/cmux-next/cli.md). When the manifest publishes
 # cmux-tui-app-host-<target>, the app host goes to Contents/Resources/bin/cmux-app-host,
 # where the daemon looks for it; cmux-tui-cloud-server-<target> (the first-party Cloud
-# app server, cmux/cloud) goes beside it as bin/cmux-cloud-plugin (never bin/cmux-cloud: that is the
-# cmux Cloud CLI people type, and bin/ is first on PATH in cmux terminals; CMUX-938). The app carries the exact client that talks to cmux
+# app server, cmux/cloud) goes beside it as bin/cmux-cloud. The app carries the exact client that talks to cmux
 # Cloud machines, so the Machines panel needs no separate install.
 # cmux-tui-browser-host-<target> goes beside bin/cmux as bin/cmux-browser-host, where
 # the daemon looks for it (the sibling of its own executable), but only once
@@ -18,8 +17,6 @@
 # cmux-tui-holder-<target> (the terminal holder, std and libc only) goes beside
 # bin/cmux as bin/cmux-holder: the daemon starts every terminal holder from a
 # content-addressed copy of it, else runs the holder built into cmux-tui-host.
-# cmux-tui-launch-preread-<target> (the optional login-time pre-read) goes beside
-# bin/cmux as bin/cmux-launch-preread. Older manifests without it install none.
 # cmux-tui-agent-screen-detection-<target> (the agent screen-detection plugin,
 # GPL-3.0-or-later AND Apache-2.0) goes beside bin/cmux as
 # bin/cmux-agent-screen-detection, the exact name the daemon runs by default
@@ -27,10 +24,6 @@
 # installed only while bundle-map.json maps that path; a build that publishes
 # none installs none.
 #
-# When the installed cmux runs a companion by argv[0] (link-folded-hosts.sh
-# --list: the app host, the browser host, the screen-detection plugin, the
-# Cloud server), its bin/ name is a relative link to cmux instead, and its
-# artifact is not fetched.
 # The build comes from the artifacts manifest the cmux-tui-artifacts workflow publishes
 # (rolling `latest` by default; a commit-addressed manifest pins one build). Both
 # darwin slices are downloaded, sha256-verified against the manifest, and lipo'd into
@@ -39,7 +32,7 @@
 #
 #   scripts/install-cmux-tui-client.sh <app-path> [--manifest-url <url>] [--cache-dir <dir>]
 #     [--expected-commit <sha>] [--require-capability <name>]... [--require-acpmux]
-#     [--require-companions] [--arch <native|arm64|x86_64|universal>]
+#     [--arch <native|arm64|x86_64|universal>]
 #     [--attest-signer-workflow <owner/repo/.github/workflows/name.yml>] [--allow-unattested]
 #
 # Every remote install authenticates the downloaded manifest before any value in it is
@@ -73,7 +66,7 @@
 # and still checked with remote-probe and any required capabilities.
 set -euo pipefail
 
-usage() { sed -n '2,40p' "$0"; }
+usage() { sed -n '2,36p' "$0"; }
 
 APP_PATH=""
 MANIFEST_URL="${CMUX_TUI_CLIENT_MANIFEST_URL:-https://files.cmux.com/cmux-tui/latest/manifest.json}"
@@ -83,7 +76,6 @@ ARCH="universal"
 ATTEST_SIGNER_WORKFLOW="manaflow-ai/cmux/.github/workflows/cmux-tui-artifacts.yml"
 ALLOW_UNATTESTED=0
 REQUIRE_ACPMUX=0
-REQUIRE_COMPANIONS=0
 REQUIRED_CAPABILITIES=()
 while (( $# )); do
   case "$1" in
@@ -94,7 +86,6 @@ while (( $# )); do
     --attest-signer-workflow) shift; ATTEST_SIGNER_WORKFLOW="${1:?--attest-signer-workflow needs a value}" ;;
     --allow-unattested) ALLOW_UNATTESTED=1 ;;
     --require-acpmux) REQUIRE_ACPMUX=1 ;;
-    --require-companions) REQUIRE_COMPANIONS=1 ;;
     --require-capability) shift; REQUIRED_CAPABILITIES+=("${1:?--require-capability needs a value}") ;;
     -h|--help) usage; exit 0 ;;
     -*) echo "unknown option: $1" >&2; usage >&2; exit 64 ;;
@@ -239,8 +230,6 @@ install_binary() {
     rm -rf "${DEST_DIR:?}/$name"
     ln -s cmux "$DEST_DIR/$name"
   done
-  # The Cloud server's name before CMUX-938, a link or a copy: never leave it on PATH.
-  rm -f "$DEST_DIR/cmux-cloud"
 }
 
 # acpmux is linked into the binary; bin/acpmux runs it through argv[0].
@@ -258,7 +247,7 @@ check_acpmux() {
 # The companions this bundle may carry: the browser host and the agent
 # screen-detection plugin only while their license notices are mapped (see the
 # header).
-COMPANIONS=(cmux-app-host cmux-cloud-plugin cmux-tui-host cmux-holder cmux-launch-preread)
+COMPANIONS=(cmux-app-host cmux-cloud cmux-tui-host cmux-holder)
 BUNDLE_MAP="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cmux-next/notices/bundle-map.json"
 bundle_map_has() { # <installed name>
   python3 -c 'import json,sys; sys.exit(0 if any(e.get("path") == "Contents/Resources/bin/" + sys.argv[2] for e in json.load(open(sys.argv[1]))["entries"]) else 1)' "$BUNDLE_MAP" "$1" 2>/dev/null
@@ -278,39 +267,15 @@ else
   echo "note: bin/cmux-agent-screen-detection is not installed: $BUNDLE_MAP does not map it (no license notices yet)"
 fi
 
-# The companions bin/cmux runs by argv[0] when the installed client carries
-# them (link-folded-hosts.sh --list, CMUX-570: the browser host, the app host,
-# the screen-detection plugin, the Cloud server) become links to cmux, like
-# cmux-tui and acpmux, and no copy is fetched. folded_hosts names them after
-# fold_hosts; a client from before a fold folds none of that program.
-folded_hosts=()
-fold_hosts() {
-  local name carried
-  folded_hosts=()
-  carried=" $("$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cmux-next/link-folded-hosts.sh" --list "$DEST" | tr '\n' ' ') "
-  for name in "${COMPANIONS[@]}"; do
-    [[ "$carried" == *" $name "* ]] && folded_hosts+=("$name")
-  done
-  (( ${#folded_hosts[@]} )) || return 0
-  "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cmux-next/link-folded-hosts.sh" "$DEST_DIR" "${folded_hosts[@]}"
-}
-is_folded() { [[ " ${folded_hosts[*]:-} " == *" $1 "* ]]; }
-
 if [[ -n "${CMUX_TUI_CLIENT_LOCAL:-}" ]]; then
   [[ -f "$CMUX_TUI_CLIENT_LOCAL" ]] || { echo "error: CMUX_TUI_CLIENT_LOCAL not found: $CMUX_TUI_CLIENT_LOCAL" >&2; exit 1; }
   install_binary "$CMUX_TUI_CLIENT_LOCAL"
   # A local client brings its app host and app servers when they sit beside it.
   rm -f "$DEST_DIR/cmux-browser-host" "$DEST_DIR/cmux-agent-screen-detection"
-  fold_hosts
   for companion in "${COMPANIONS[@]}"; do
-    is_folded "$companion" && continue
     rm -f "$DEST_DIR/$companion"
     if [[ -f "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/$companion" ]]; then
       install -m 755 "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/$companion" "$DEST_DIR/$companion"
-    elif [[ "$companion" == cmux-cloud-plugin && -f "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/cmux-cloud" && ! -L "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/cmux-cloud" ]]; then
-      # A client set whose producer stages the Cloud server by its Cargo name (the fleet
-      # recipes). Not a link: a bundle's bin/cmux-cloud from before CMUX-938 links to its cmux.
-      install -m 755 "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/cmux-cloud" "$DEST_DIR/$companion"
     fi
   done
   verify_probe
@@ -453,35 +418,18 @@ case "$ARCH" in
     ;;
 esac
 install_binary "$CLIENT"
-fold_hosts
 # The app host (apps-v1) and the first-party app servers ship from the same build when
 # the manifest has them. Older builds have none; then none is bundled (the app reports
 # that it needs a newer cmux-tui, and the supervisor answers apps.server_missing).
 manifest_has() {
   python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2]) else 1)' "$MANIFEST" "$1"
 }
-# install_companion <artifact prefix> <installed name> [optional]: the slices --arch needs
-# (both for universal, lipo'd like the client), sha256-verified by fetch_slice.
-# An arm64 install needs no x86_64 slice: off main, cmux-tui-artifacts.yml
-# publishes aarch64-apple-darwin only.
+# install_companion <artifact prefix> <installed name>: both darwin slices, lipo'd
+# like the client, sha256-verified by fetch_slice.
 install_companion() {
-  local prefix="$1" name="$2" optional="${3:-0}" dest="$DEST_DIR/$2" binary arm x64 arch has
-  case "$ARCH" in
-    arm64) manifest_has "$prefix-aarch64-apple-darwin" && has=1 || has=0 ;;
-    x86_64) manifest_has "$prefix-x86_64-apple-darwin" && has=1 || has=0 ;;
-    universal) { manifest_has "$prefix-aarch64-apple-darwin" && manifest_has "$prefix-x86_64-apple-darwin"; } && has=1 || has=0 ;;
-  esac
-  if [[ "$has" != 1 ]]; then
+  local prefix="$1" name="$2" dest="$DEST_DIR/$2" binary arm x64 arch
+  if ! { manifest_has "$prefix-aarch64-apple-darwin" && manifest_has "$prefix-x86_64-apple-darwin"; }; then
     rm -f "$dest"
-    # --require-companions (the nightly bundle): required companions the build
-    # lacks are an error, so an app without bin/cmux-app-host (every apps/ext
-    # call answers apps.unavailable) never publishes. The login-time pre-read
-    # is optional for compatibility with older manifests, though: those builds
-    # legitimately install without bin/cmux-launch-preread.
-    if (( REQUIRE_COMPANIONS && !optional )); then
-      echo "error: cmux-tui ${COMMIT:0:10} publishes no $name for $ARCH, so the app would ship without bin/$name (--require-companions)" >&2
-      exit 1
-    fi
     echo "note: cmux-tui ${COMMIT:0:10} publishes no $name"
     return 0
   fi
@@ -510,18 +458,17 @@ install_companion() {
   fi
   for arch in "${VERIFY_ARCHS[@]}"; do lipo "$dest" -verify_arch "$arch"; done
 }
-is_folded cmux-app-host || install_companion cmux-tui-app-host cmux-app-host
-is_folded cmux-cloud-plugin || install_companion cmux-tui-cloud-server cmux-cloud-plugin
+install_companion cmux-tui-app-host cmux-app-host
+install_companion cmux-tui-cloud-server cmux-cloud
 install_companion cmux-tui-host cmux-tui-host
 install_companion cmux-tui-holder cmux-holder
-install_companion cmux-tui-launch-preread cmux-launch-preread 1
 if [[ "$SHIP_BROWSER_HOST" == 1 ]]; then
-  is_folded cmux-browser-host || install_companion cmux-tui-browser-host cmux-browser-host
+  install_companion cmux-tui-browser-host cmux-browser-host
 else
   rm -f "$DEST_DIR/cmux-browser-host"
 fi
 if [[ "$SHIP_SCREEN_DETECTION" == 1 ]]; then
-  is_folded cmux-agent-screen-detection || install_companion cmux-tui-agent-screen-detection cmux-agent-screen-detection
+  install_companion cmux-tui-agent-screen-detection cmux-agent-screen-detection
 else
   rm -f "$DEST_DIR/cmux-agent-screen-detection"
 fi
@@ -552,9 +499,7 @@ client_reports() {
 }
 SSH_TARGETS=()
 if ! client_reports ssh-payload-macos-from-client; then
-  SSH_TARGETS=(aarch64-apple-darwin)
-  # Off main the build publishes no Intel Mac slice (cmux-tui-artifacts.yml).
-  if manifest_has cmux-tui-x86_64-apple-darwin; then SSH_TARGETS+=(x86_64-apple-darwin); fi
+  SSH_TARGETS=(aarch64-apple-darwin x86_64-apple-darwin)
 fi
 if ! client_reports ssh-payload-download; then
   SSH_TARGETS=(aarch64-unknown-linux-musl x86_64-unknown-linux-musl ${SSH_TARGETS[@]+"${SSH_TARGETS[@]}"})

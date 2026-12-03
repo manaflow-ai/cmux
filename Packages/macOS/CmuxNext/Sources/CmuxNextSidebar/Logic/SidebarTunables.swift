@@ -144,6 +144,12 @@ public nonisolated enum SidebarTunables {
         "sidebar.groupRowLimit", .sidebar, "Rows before Show more",
         help: "A group or list longer than this shows its first rows, the ones that need you and the active one, then a Show more row. 0 shows every row.",
         default: 0, range: 0...100, step: 1, unit: .count, code: "SidebarTunables.groupRowLimit")
+    /// One list (`sidebar.groupByComputer` off) draws a quiet "Workspaces" heading over its rows, as the Codex sidebar
+    /// heads its list "Recents" (https://github.com/manaflow-ai/cmux/issues/39956). Off draws the bare list (cx-mdo0).
+    public static let listHeading = Tunable<Bool>.toggle(
+        "sidebar.listHeading", .sidebar, "Workspaces heading over the list",
+        help: "Draws a quiet Workspaces heading over the sidebar's one workspace list, as the Codex sidebar heads its list. Off: the list starts with its first row.",
+        default: true, code: "SidebarTunables.listHeading")
 
     /// Black over the sidebar so it reads a step dimmer than the panes beside it, as the Codex desktop sidebar's
     /// under-surface does (https://github.com/manaflow-ai/cmux/issues/39956). Off by default: the sidebar is the
@@ -173,12 +179,6 @@ public nonisolated enum SidebarTunables {
         "sidebar.laneFixture", .sidebar, "Sample agent states on rows",
         help: "Gives every workspace row a sample agent chat (needs you, working, done, failed or idle), to see the row states without real sessions.",
         default: false, code: "SidebarTunables.laneFixture")
-
-    /// Sample subagents on rows for captures (`SidebarSubagentFixture`), as `laneFixture` gives sample chats.
-    public static let subagentFixture = Tunable<Bool>.toggle(
-        "sidebar.subagents.fixture", .sidebar, "Sample subagents on rows",
-        help: "Gives workspace rows sample subagents (running, done, failed), to see the hover card's count and the failed mark without real sessions.",
-        default: false, code: "SidebarTunables.subagentFixture")
 
     /// How a remote machine's group shows its free RAM, cores busy and free disk (`RemoteMachinesSidebar`).
     public static let remoteMachineResources = Tunable<RemoteMachineResourcesStyle>.choice(
@@ -273,6 +273,7 @@ public nonisolated enum SidebarTunables {
             groupEdgeFraction.descriptor,
             groupExitFraction.descriptor,
             groupRowLimit.descriptor,
+            listHeading.descriptor,
             surfaceDimDark.descriptor,
             surfaceDimLight.descriptor,
             laneStatus.descriptor,
@@ -304,17 +305,15 @@ public nonisolated enum SidebarTunables {
             SidebarRowBadgeStackCap.tunable.descriptor,
             SidebarRowBadgeStyle.tunable.descriptor,
             simulatePendingUpdate.descriptor,
-            subagentFixture.descriptor,
             updateCardAutomaticControl.descriptor,
             updateCardAutomaticSize.descriptor,
             updateCardButton.descriptor,
-            updateCardLayout.descriptor,
             workspaceHoverCardLeave.descriptor,
             workspaceHoverCardTitle.descriptor,
             workspaceOntoEnd.descriptor,
             workspaceOntoStart.descriptor,
             workspacesAsTabs.descriptor,
             workspaceTitleMotion.descriptor,
-        ] + SidebarSectionTunables.all + SidebarRowTuning.all
+        ] + SidebarSectionTunables.all
     }
 }

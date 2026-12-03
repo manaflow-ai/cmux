@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const BUILD_COMMIT_ENV: &str = "CMUX_TUI_BUILD_COMMIT";
-const LIVE_IDENTITY_ENV: &str = "CMUX_TUI_BUILD_IDENTITY_LIVE";
 const BUILD_IDENTITY_PREFIX: &str = "cargo:rustc-env=CMUX_TUI_BUILD_IDENTITY=";
 
 static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
@@ -125,10 +124,7 @@ impl BuildFixture {
 
     fn run_output(&self, override_identity: Option<&str>) -> Output {
         let mut command = Command::new(&self.executable);
-        command
-            .env("CARGO_MANIFEST_DIR", &self.manifest_dir)
-            .env_remove(BUILD_COMMIT_ENV)
-            .env_remove(LIVE_IDENTITY_ENV);
+        command.env("CARGO_MANIFEST_DIR", &self.manifest_dir).env_remove(BUILD_COMMIT_ENV);
         if let Some(identity) = override_identity {
             command.env(BUILD_COMMIT_ENV, identity);
         }
@@ -240,40 +236,6 @@ fn release_override_remains_exact_and_stable_for_dirty_sources() {
 }
 
 #[test]
-fn live_identity_skips_the_source_walk_and_yields_to_a_release_override() {
-    let fixture = BuildFixture::new();
-    fixture.write_source("dirty live edit\n");
-    let live = format!("{}-dirty.{}", fixture.head(), "ab".repeat(20));
-
-    let mut command = Command::new(&fixture.executable);
-    command
-        .env("CARGO_MANIFEST_DIR", &fixture.manifest_dir)
-        .env_remove(BUILD_COMMIT_ENV)
-        .env(LIVE_IDENTITY_ENV, &live);
-    let output = command.output().unwrap();
-    assert_success("run build.rs with a live identity", &output);
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let identity = stdout.lines().find_map(|line| line.strip_prefix(BUILD_IDENTITY_PREFIX));
-    assert_eq!(identity, Some(live.as_str()), "the live identity was not used verbatim");
-    assert!(
-        !stdout.lines().any(|line| line.starts_with("cargo:rerun-if-changed=")),
-        "a live build still walked the source tree:\n{stdout}"
-    );
-    assert!(
-        stdout.contains(&format!("cargo:rerun-if-env-changed={LIVE_IDENTITY_ENV}")),
-        "Cargo would not rerun the build script for a new live identity:\n{stdout}"
-    );
-
-    let output = command.env(BUILD_COMMIT_ENV, "release-build-identity").output().unwrap();
-    assert_success("run build.rs with both overrides", &output);
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(
-        stdout.contains(&format!("{BUILD_IDENTITY_PREFIX}release-build-identity")),
-        "a release override did not win over a live identity:\n{stdout}"
-    );
-}
-
-#[test]
 fn cargo_tracks_source_inputs_without_watching_target() {
     let fixture = BuildFixture::new();
     let untracked_source = fixture.root.join("cmux-tui/new-source.rs");
@@ -350,103 +312,4 @@ fn cargo_directive_paths_reject_cr_and_lf() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
-}
-
-fn commit_empty(root: &Path, message: &str) {
-    run_git(
-        root,
-        [
-            "-c",
-            "user.name=cmux test",
-            "-c",
-            "user.email=cmux@example.test",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--quiet",
-            "--allow-empty",
-            "-m",
-            message,
-        ],
-    );
-}
-
-/// The paths under `root`'s Git directory the build script watches, relative
-/// to that directory.
-fn watched_git_paths(fixture: &BuildFixture) -> Vec<PathBuf> {
-    let git_dir = fixture.root.join(".git").canonicalize().unwrap();
-    fixture
-        .run(None)
-        .lines()
-        .filter_map(|line| line.strip_prefix("cargo:rerun-if-changed="))
-        .filter_map(|path| Path::new(path).canonicalize().ok())
-        .filter_map(|path| path.strip_prefix(&git_dir).ok().map(Path::to_owned))
-        .collect()
-}
-
-#[test]
-fn watched_git_files_have_the_same_bytes_in_a_fresh_clone_of_the_commit() {
-    let fixture = BuildFixture::new();
-    let watched = watched_git_paths(&fixture);
-    assert!(
-        watched.iter().any(|path| path == Path::new("HEAD")),
-        "the build script does not watch HEAD: {watched:?}"
-    );
-
-    // A re-clone of the same commit (a cache restoring target/ under a fresh
-    // checkout) must leave the script fresh: every watched Git file must be
-    // byte-identical there, or a cache that serves mtimes by content cannot.
-    let clone = fixture.root.join("fresh-clone");
-    let output = Command::new("git")
-        .args(["clone", "--quiet", "--no-local"])
-        .arg(&fixture.root)
-        .arg(&clone)
-        .output()
-        .unwrap();
-    assert_success("clone the fixture", &output);
-    for path in &watched {
-        let original = fixture.root.join(".git").join(path);
-        let cloned = clone.join(".git").join(path);
-        if original.is_dir() {
-            continue;
-        }
-        assert_eq!(
-            fs::read(&original).unwrap(),
-            fs::read(&cloned).unwrap_or_default(),
-            "watched Git file {} differs in a fresh clone of the same commit: {watched:?}",
-            path.display()
-        );
-    }
-}
-
-#[test]
-fn cargo_restamps_a_commit_on_a_packed_branch_and_on_a_detached_head() {
-    let fixture = BuildFixture::new();
-    // A packed branch ref has no loose file; its first commit creates one and
-    // touches neither HEAD nor packed-refs.
-    run_git(&fixture.root, ["pack-refs", "--all", "--prune"]);
-    assert_eq!(fixture.cargo_identity(), fixture.head(), "the packed-branch build was stale");
-
-    commit_empty(&fixture.root, "on a packed branch");
-    assert_eq!(
-        fixture.cargo_identity(),
-        fixture.head(),
-        "Cargo kept the old identity after a commit on a packed branch"
-    );
-
-    // Back to a loose ref: the next commit rewrites it.
-    commit_empty(&fixture.root, "on a loose branch");
-    assert_eq!(
-        fixture.cargo_identity(),
-        fixture.head(),
-        "Cargo kept the old identity after a commit on a loose branch"
-    );
-
-    run_git(&fixture.root, ["checkout", "--quiet", "--detach"]);
-    commit_empty(&fixture.root, "on a detached HEAD");
-    assert_eq!(
-        fixture.cargo_identity(),
-        fixture.head(),
-        "Cargo kept the old identity after a commit on a detached HEAD"
-    );
 }

@@ -52,18 +52,8 @@ SPARKLE_281_ASSET_ID="316680272"
 if [[ -n "${SPARKLE_TOOLS_DIR:-}" ]]; then
   tools_dir="$SPARKLE_TOOLS_DIR"
 elif [[ "$SPARKLE_VERSION" == "2.8.1" ]]; then
-  tarball="$work_dir/Sparkle-${SPARKLE_VERSION}.tar.xz"
-  # The tarball is kept on the Mac (checksum checked on every use): the download took 2.5 min in
-  # build-nightly-deltas of run 44152453711, and nightly-next now builds deltas on the signer's critical
-  # path (hq#13299). A missing, unwritable or mismatched cache just downloads again.
-  cache_dir="${SPARKLE_TOOLS_CACHE_DIR:-${HOME:-/nonexistent}/Library/Caches/cmux-ci/sparkle}"
-  cached="$cache_dir/Sparkle-${SPARKLE_VERSION}-${SPARKLE_281_TARBALL_SHA256:0:16}.tar.xz"
-  if [[ -f "$cached" ]] && [[ "$(shasum -a 256 "$cached" | awk '{print $1}')" == "$SPARKLE_281_TARBALL_SHA256" ]]; then
-    echo "Using cached Sparkle ${SPARKLE_VERSION} tools ($cached)"
-    cp "$cached" "$tarball"
-    cached=""
-  else
   echo "Downloading Sparkle ${SPARKLE_VERSION} tools..."
+  tarball="$work_dir/Sparkle-${SPARKLE_VERSION}.tar.xz"
   # github.com's release download path answered 504 for over an hour on
   # 2026-11-08 (nightly runs 42462657834, 42464844265) while the API's asset
   # endpoint served the same file. Over HTTP/2 that 504 is curl exit 56, which
@@ -78,21 +68,17 @@ elif [[ "$SPARKLE_VERSION" == "2.8.1" ]]; then
     sparkle_download -H "Accept: application/octet-stream" \
       "https://api.github.com/repos/sparkle-project/Sparkle/releases/assets/${SPARKLE_281_ASSET_ID}"
   fi
-  fi
   actual_sha="$(shasum -a 256 "$tarball" | awk '{print $1}')"
   if [[ "$actual_sha" != "$SPARKLE_281_TARBALL_SHA256" ]]; then
     echo "Sparkle ${SPARKLE_VERSION} tarball checksum mismatch: $actual_sha" >&2
     exit 1
-  fi
-  if [[ -n "$cached" ]] && mkdir -p "$cache_dir" 2>/dev/null && cp "$tarball" "$cached.partial.$$" 2>/dev/null; then
-    mv -f "$cached.partial.$$" "$cached" 2>/dev/null || rm -f "$cached.partial.$$"
   fi
   mkdir -p "$work_dir/Sparkle"
   tar -xf "$tarball" -C "$work_dir/Sparkle" ./bin
   tools_dir="$work_dir/Sparkle/bin"
 else
   echo "Cloning Sparkle ${SPARKLE_VERSION}..."
-  GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=120 git clone --depth 1 --branch "$SPARKLE_VERSION" https://github.com/sparkle-project/Sparkle "$work_dir/Sparkle"
+  git clone --depth 1 --branch "$SPARKLE_VERSION" https://github.com/sparkle-project/Sparkle "$work_dir/Sparkle"
   for scheme in generate_appcast sign_update BinaryDelta; do
     echo "Building Sparkle $scheme tool..."
     xcodebuild \
@@ -326,30 +312,6 @@ done
 delta_prefix="${SPARKLE_DELTA_NAME_PREFIX:-$(basename "$DMG_PATH" .dmg | sed -E 's/-[0-9]+$//')-}"
 "$(dirname "$0")/ci/finalize-sparkle-deltas.sh" \
   "$generated_appcast_path" "$archives_dir" "$(cd "$(dirname "$OUT_PATH")" && pwd)" "$delta_prefix"
-
-# SPARKLE_KEEP_ONLY_ARCHIVE_ITEM=1 (the stable release's deltas): generate_appcast writes an item for
-# every archive in the folder, and the earlier releases' items would point at this tag's URL prefix,
-# where their DMGs do not live. Keep only the new archive's item (with its deltas), before the floor
-# and the legacy item are applied to it.
-if [[ "${SPARKLE_KEEP_ONLY_ARCHIVE_ITEM:-}" == 1 ]]; then
-  python3 - "$generated_appcast_path" "$(basename "$DMG_PATH")" <<'PY'
-import re, sys, urllib.parse
-path, dmg_name = sys.argv[1:3]
-xml = open(path, encoding="utf-8").read()
-items = list(re.finditer(r"\s*<item>.*?</item>", xml, re.S))
-names = {dmg_name, urllib.parse.quote(dmg_name)}
-def ours(item):
-    return any(re.search(r'<enclosure[^>]*url="[^"]*/' + re.escape(n) + '"', item.group(0)) for n in names)
-kept = [m for m in items if ours(m)]
-if len(kept) != 1:
-    sys.exit(f"ERROR: expected one item for {dmg_name}, found {len(kept)}")
-for match in reversed(items):
-    if match is not kept[0]:
-        xml = xml[:match.start()] + xml[match.end():]
-open(path, "w", encoding="utf-8").write(xml)
-print(f"  Kept the {dmg_name} item; dropped {len(items) - 1} earlier archive item(s)")
-PY
-fi
 
 floor_tool="$(dirname "$0")/ci/appcast_minimum_system_version.py"
 python3 "$floor_tool" enforce "$generated_appcast_path" \

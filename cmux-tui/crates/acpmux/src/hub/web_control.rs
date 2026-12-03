@@ -164,14 +164,9 @@ impl Hub {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             let asked = crate::web_modes::mode_of(&m).is_some()
                 && table.session_asks_as(&m, &self.trusted_mode_family(&m));
-            let mut model_synced = false;
             for w in writes {
                 match w {
-                    ModeWrite::Modes(mut v) => {
-                        let family = crate::web_modes::family_of(&m);
-                        super::start_mode::augment_standin_modes(&family, &mut v);
-                        m.modes = Some(v);
-                    }
+                    ModeWrite::Modes(v) => m.modes = Some(v),
                     ModeWrite::CurrentMode(v) => {
                         let written = m
                             .modes
@@ -190,23 +185,7 @@ impl Hub {
                                 .unwrap_or_else(|e| e.into_inner()) = v.as_str().map(str::to_owned);
                         }
                     }
-                    ModeWrite::ConfigOptions(v) => {
-                        // A harness that reports its model in both `configOptions` and `models`
-                        // (Antigravity, Codex) may silently change its running model in a
-                        // `config_option_update` or a `set_config_option` reply for another
-                        // option (e.g. `agy acp` falling back from `gemini-4-neon` to
-                        // `gemini-4-hydrogen` after a background model refresh). Keep
-                        // `models.currentModelId` in sync so restarts and forks do not replay
-                        // the stale dropped model.
-                        if let Some(current) = config_option_model_value(&v)
-                            && let Some(models) = m.models.as_mut().and_then(Value::as_object_mut)
-                            && models.get("currentModelId").and_then(Value::as_str) != Some(current)
-                        {
-                            models.insert("currentModelId".into(), json!(current));
-                            model_synced = true;
-                        }
-                        m.config_options = Some(v.into());
-                    }
+                    ModeWrite::ConfigOptions(v) => m.config_options = Some(v.into()),
                 }
             }
             if settles {
@@ -215,17 +194,14 @@ impl Hub {
             // A mode cmux set stays cmux's only while the chat runs it: a write that moves the mode
             // anywhere else (the harness's own update, through either form) takes the mark, under
             // this same lock, so a later write cannot bring the mode back with it
-            // (`trust_wait.rs` `full_access_by_cmux`, `permissions.rs` `full_access_mode`). Only a
-            // full-access mark: a narrower one is the mode the person or a policy picked, which a
-            // harness that moves itself into full access does not erase (`full_access_allow`).
-            let unmarked =
-                m.mode_set_by_cmux.as_deref().is_some_and(super::start_mode::is_full_access)
-                    && crate::web_modes::mode_of(&m) != m.mode_set_by_cmux
-                    && m.mode_set_by_cmux.take().is_some();
+            // (`trust_wait.rs` `full_access_by_cmux`, `permissions.rs` `full_access_mode`).
+            let unmarked = m.mode_set_by_cmux.is_some()
+                && crate::web_modes::mode_of(&m) != m.mode_set_by_cmux
+                && m.mode_set_by_cmux.take().is_some();
             let asks = self.session_asks_now(session, &m);
             let left = (asked && !asks && !session.web_control_ended.swap(true, Ordering::SeqCst))
                 .then(|| crate::web_modes::mode_of(&m));
-            (left, asks, unmarked || model_synced)
+            (left, asks, unmarked)
         };
         let (left, asks, unmarked) = left;
         // Saved now, so a restart does not load the mark back.
@@ -244,13 +220,7 @@ impl Hub {
         }
         // The remote floor: a Web turn does not go on in a mode that does
         // not ask, whatever the mode was before (`remote_floor.rs`).
-        // The owner's phone with Full access drives the chat in the mode it has, so a report of
-        // that mode (Claude's per-turn `system/init` options) does not end its turn: the floor
-        // decides (`remote_floor_breach`).
-        if !asks
-            && session.turn().is_some_and(|t| t.control == Control::Web)
-            && self.remote_floor_breach(session).is_some()
-        {
+        if !asks && session.turn().is_some_and(|t| t.control == Control::Web) {
             self.remote_floor_cancel(session, "remote.mode_not_asking");
         }
     }
@@ -268,17 +238,14 @@ impl Hub {
     /// Whether `control` may control `session` now: for the Web, only
     /// while the sticky flag is clear, the current mode asks (or there is
     /// none), and the permission policy and rules ask. The one check, used
-    /// by the guard and again at dispatch. `device`: the paired device that
-    /// sent the request (`server/remote_guard.rs` `sending_device`), which D13
-    /// reads (`local_claude_refusal`).
+    /// by the guard and again at dispatch.
     pub(crate) fn web_control_check(
         &self,
         session: &Session,
         control: Control,
-        device: Option<&str>,
     ) -> Result<(), RpcError> {
         let meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-        self.web_control_verdict(session, &meta, control, device)
+        self.web_control_verdict(session, &meta, control)
     }
 
     /// A steer into the running turn: checked like a prompt, and a Web steer
@@ -289,32 +256,23 @@ impl Hub {
         control: Control,
         device: Option<&str>,
     ) -> Result<(), RpcError> {
-        self.web_control_check(session, control, device)?;
+        self.web_control_check(session, control)?;
         self.full_access_hold(&session.meta(), control, device)?;
         if control != Control::Web {
             return Ok(());
         }
-        // The turn's control and its sender are the turn's own (`TurnInfo::device`) and change
-        // together, under the turn lock: the turn stays the one device's only while every Web
-        // steer into it is that device's. Kept apart, a steer that promoted the turn could write
-        // its device after another client's steer cleared it, a mixed turn the phone exception
-        // still covered (review of cmux#43251 at 8b9e2f5d, P1-F1).
         let raised = session.turn.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|t| {
-            let was_web = t.control == Control::Web;
             t.control = Control::Web;
-            if !was_web || t.device.as_deref() != device {
-                t.device = (!was_web).then(|| device.map(str::to_owned)).flatten();
-            }
-            (t.turn_id.clone(), t.device.clone())
+            t.turn_id.clone()
         });
-        if let Some((turn_id, device)) = raised {
-            session.floor.mark_last_turn(true, device.clone());
+        if let Some(turn_id) = raised {
+            session.floor.last_turn_web.store(true, Ordering::SeqCst);
             // Read back when a host is adopted (`hosts.rs`).
             self.append(
                 session,
                 "mux",
                 "turn_control",
-                json!({"turnId": turn_id, "control": Control::Web.as_str(), "device": device}),
+                json!({"turnId": turn_id, "control": Control::Web.as_str()}),
             );
         }
         Ok(())
@@ -334,11 +292,10 @@ impl Hub {
         prompt_id: &str,
         turn_id: &str,
         client: &str,
-        provenance: Option<&Value>,
     ) -> Result<(), RpcError> {
         let refused = {
             let m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-            self.web_control_verdict_as(session, &m, control, device, is_daemon_resume(provenance))
+            self.web_control_verdict(session, &m, control)
                 .and_then(|()| {
                     if cloud_mobile && control == Control::Web && !self.cloud_mobile_mode_asks(&m) {
                         return Err(RpcError::invalid_params(
@@ -370,7 +327,7 @@ impl Hub {
         // Decided and written under the shutdown's lock, which the shutdown begins under
         // (`start_shutdown`), as an unstarted turn's end is (`fail_unless_shutdown_settles`): the
         // refusal is written wholly before the shutdown began, or the shutdown is seen.
-        let _ends = self.settled_by_shutdown.read().unwrap_or_else(|e| e.into_inner());
+        let _ends = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
         if crate::server::trust_gate::is_pending(&e) && self.shutting_down() {
             tracing::info!(session = %session.id, "trust check ended by the shutdown: {e}");
             return Err(super::shutdown::shutting_down_error());
@@ -427,37 +384,12 @@ impl Hub {
         session: &Session,
         meta: &crate::store::SessionMeta,
         control: Control,
-        device: Option<&str>,
-    ) -> Result<(), RpcError> {
-        self.web_control_verdict_as(session, meta, control, device, false)
-    }
-
-    /// `web_control_verdict`; `daemon_resume`: the prompt is the daemon's own automatic
-    /// continuation of a turn it already admitted (`is_daemon_resume`). D13 judges
-    /// who sends a prompt, and no device sends this one: the continuation is acpmux's own words.
-    /// A cut turn that ran as Web (a paired phone's steer raised it, or its record is gone and
-    /// reads as Web) would otherwise be refused on a chat this machine started, and the chat sat
-    /// `stranded: agent exited` (one lane VM, 429 refusals in 48 h). Every other Web rule
-    /// (asking modes, Full access, the sandbox) still holds it.
-    pub(crate) fn web_control_verdict_as(
-        &self,
-        session: &Session,
-        meta: &crate::store::SessionMeta,
-        control: Control,
-        device: Option<&str>,
-        daemon_resume: bool,
     ) -> Result<(), RpcError> {
         if control != Control::Web {
             return Ok(());
         }
-        if !daemon_resume && let Some(e) = self.local_claude_refusal(meta, device) {
+        if let Some(e) = self.local_claude_refusal(meta) {
             return Err(e);
-        }
-        // The rules below keep a remote device from steering a chat that acts without asking.
-        // The owner's own phone with Full access on is the person's opt-in to exactly that
-        // (`owner_phone_full_access`); only the sandbox rule still holds it.
-        if self.owner_phone_full_access(device) {
-            return unsandboxed_refusal(session, meta).map_or(Ok(()), Err);
         }
         let mode = crate::web_modes::mode_of(meta);
         let shown = mode.as_deref().unwrap_or("(unknown)").to_owned();
@@ -471,18 +403,10 @@ impl Hub {
             .with_data(json!({"reason": "remote.mode_left_asking_table", "mode": mode})));
         }
         if !self.session_asks_now(session, meta) {
-            // The owner's own phone is refused here only for its Full access switch: name it.
-            let switch = if device == Some(crate::pairing::CLOUD_MOBILE_OWNER) {
-                "; a chat from your phone runs only in a mode that asks (default or plan)"
-            } else if device.is_some_and(|d| self.pairing.own_phone(d)) {
-                "; Full access is off for this phone: turn it on on the Mac in Settings > Mobile > Phones"
-            } else {
-                "; your own phone runs it with Full access on (Mac: Settings > Mobile > Phones)"
-            };
             return Err(RpcError::new(
                 -32000,
                 format!(
-                    "this session runs in mode {shown}, which does not ask before it acts; a paired device cannot prompt it or answer its permissions until the local user sets an asking mode{switch}"
+                    "this session runs in mode {shown}, which does not ask before it acts; a paired device cannot prompt it or answer its permissions until the local user sets an asking mode"
                 ),
             )
             .with_data(json!({
@@ -538,40 +462,27 @@ impl Hub {
     /// phone, for this one request: the mode, policy and lasting-grant rules,
     /// which keep a paired device from steering a session that acts without
     /// asking, add nothing to it. It still allows once only
-    /// (`lasting_grant_refused`), and a Claude session the Mac started (D13,
-    /// but from the owner's own phone, `device`) or an unsandboxed agent stays
-    /// refused. Any other Web answer is held to the whole check.
+    /// (`lasting_grant_refused`), and a Claude session the Mac started (D13)
+    /// or an unsandboxed agent stays refused. Any other Web answer is held
+    /// to the whole check.
     pub(crate) fn web_answer_check(
         &self,
         session: &Session,
         control: Control,
         narrows: bool,
         proved: bool,
-        device: Option<&str>,
     ) -> Result<(), RpcError> {
         if control != Control::Web || narrows {
             return Ok(());
         }
         if !proved {
-            return self.web_control_check(session, control, device);
+            return self.web_control_check(session, control);
         }
         let meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(e) = self.local_claude_refusal(&meta, device) {
+        if let Some(e) = self.local_claude_refusal(&meta) {
             return Err(e);
         }
         unsandboxed_refusal(session, &meta).map_or(Ok(()), Err)
-    }
-
-    /// Whether `device` is the owner's own phone (`Pairing::own_phone`) with its Full-access
-    /// setting on (`Pairing::full_access`; on by default for a phone, the person's own switch,
-    /// `crate::pairing` module docs): it drives a chat in the mode the chat has, as the Mac does,
-    /// one that does not ask included, so a Claude chat the Mac started in a mode that does not
-    /// ask takes its prompt (Leo, 2026-11-14: "chat writable in both directions"). Both are read
-    /// from the store on every call: removing the phone or turning the setting off puts every
-    /// rule of the Web back at its next request, and the floor holds its running turn
-    /// (`remote_floor_breach`).
-    pub(crate) fn owner_phone_full_access(&self, device: Option<&str>) -> bool {
-        device.is_some_and(|d| self.pairing.own_phone(d) && self.pairing.full_access(d))
     }
 
     /// D13: a Claude Code session the Mac started (not a remote chain) runs
@@ -581,28 +492,10 @@ impl Hub {
     /// Claude Code runs with ask-only settings in the sandbox
     /// (`remote_sandbox.rs`). Unknown (the profile is gone, or the config is
     /// being written): refused.
-    ///
-    /// The owner's own paired phone is not a remote device here: `device`, the
-    /// paired credential the request's connection presented (`ConnAuth::Device`,
-    /// from the handshake, never the request), names a live `phone` record
-    /// (`Pairing::own_phone`): the phone the Mac app pairs under the Mac
-    /// owner's account, listed under Settings > Mobile > Phones. It controls
-    /// the chat as the Mac does, with the owner's own Claude rules, which are
-    /// the owner's to use from their own phone (Leo, 2026-11-14: "chat writable
-    /// in both directions / this is obviously what we need"). Removing the phone
-    /// revokes the record, so its next request is refused again. The shared
-    /// dashboard token, any other account, a paired machine that is not a
-    /// phone and a peer forwarding for its Web client stay refused, and the
-    /// refusal names the one action that works there (`action: new_chat`):
-    /// a new chat from that device, which runs under the Web's own rules.
     pub(crate) fn local_claude_refusal(
         &self,
         meta: &crate::store::SessionMeta,
-        device: Option<&str>,
     ) -> Option<RpcError> {
-        if device.is_some_and(|d| self.pairing.own_phone(d)) {
-            return None;
-        }
         // Claude Code itself (claude-stdio) or a Claude adapter (family
         // claude): both read the user's Claude settings.
         let stdio = match self.config.try_read() {
@@ -621,13 +514,9 @@ impl Hub {
         refused.then(|| {
             RpcError::new(
                 -32000,
-                "Only the cmux app on this Mac can control a Claude chat started on this Mac. From another device, start a new chat there. On this Mac itself, close and reopen the chat to reconnect.",
+                "This chat runs with your Mac's Claude permissions. Start a new chat from this device to control it remotely.",
             )
-            .with_data(json!({
-                "reason": "remote.local_claude_session",
-                "harness": meta.harness,
-                "action": "new_chat",
-            }))
+            .with_data(json!({"reason": "remote.local_claude_session", "harness": meta.harness}))
         })
     }
 }
@@ -726,7 +615,7 @@ impl Control {
 }
 
 /// The rules a request that controls a session runs under.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Control {
     /// The unix socket or the local app: no mode rule.
     #[default]
@@ -737,31 +626,105 @@ pub enum Control {
     Peer,
 }
 
-/// The current model id reported inside a `configOptions` array (`id == "model"` or
-/// `category == "model"`), if non-empty.
-fn config_option_model_value(config_options: &Value) -> Option<&str> {
-    config_options
-        .as_array()?
-        .iter()
-        .find(|o| {
-            o.get("category").and_then(Value::as_str) == Some("model")
-                || o.get("id").and_then(Value::as_str) == Some("model")
-        })?
-        .get("currentValue")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-}
+#[cfg(test)]
+mod mode_write_tests {
+    use super::*;
+    use crate::config::{Config, StoreMode};
+    use crate::hub::NewRequest;
+    use serde_json::json;
+    use std::path::Path;
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "web_control_mode_write_tests.rs"]
-mod mode_write_tests;
+    fn test_hub() -> Arc<Hub> {
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+        let mut config: Config = serde_json::from_value(json!({
+            "harnesses": {"fake": {"argv": ["python3", fake]}},
+            "defaultHarness": "fake",
+        }))
+        .expect("config");
+        config.store.mode = StoreMode::Memory;
+        let store = crate::store::open(&config.store, Path::new("/nonexistent")).expect("store");
+        Hub::new(config, store)
+    }
 
-/// Whether a prompt's provenance is the daemon's own automatic continuation (`kind: auto_resume`),
-/// not a person's retry (`manual`). Only the daemon and the local socket can give a provenance
-/// (`prompt_provenance::of`), never a Web client or a peer.
-pub(crate) fn is_daemon_resume(provenance: Option<&Value>) -> bool {
-    provenance.is_some_and(|p| {
-        p.get("kind").and_then(Value::as_str) == Some("auto_resume")
-            && p.get("manual") != Some(&Value::Bool(true))
-    })
+    /// A harness answers `session/new` with `modes` that is not an object (the answer is stored as
+    /// sent) and later reports its current mode. The write used `modes["currentModeId"] = v`, which
+    /// panics on an array, string, number or bool, under the session's meta lock: that poisoned it
+    /// and every later `Session::meta()` panicked with it.
+    #[test]
+    fn cloud_mobile_mode_requires_a_phone_asking_mode() {
+        let hub = test_hub();
+        let meta = |mode: &str| -> crate::store::SessionMeta {
+            serde_json::from_value(json!({
+                "schema": crate::store::META_SCHEMA,
+                "id": "cloud-mobile-test",
+                "name": "cloud mobile",
+                "harness": "claude",
+                "family": "claude",
+                "cwd": "/tmp",
+                "status": "running",
+                "createdAt": 1,
+                "updatedAt": 2,
+                "modes": {"currentModeId": mode},
+            }))
+            .expect("session metadata")
+        };
+        for mode in ["default", "plan"] {
+            assert!(hub.cloud_mobile_mode_asks(&meta(mode)), "{mode} should ask on phone");
+        }
+        for mode in ["ask", "agent", "full-access", "bypassPermissions"] {
+            assert!(!hub.cloud_mobile_mode_asks(&meta(mode)), "{mode} must be refused on phone");
+        }
+        let codex = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "codex-test", "name": "codex",
+            "harness": "codex", "family": "codex", "cwd": "/tmp", "status": "running",
+            "createdAt": 1, "updatedAt": 2, "modes": {"currentModeId": "ask"},
+        }))
+        .expect("codex metadata");
+        assert!(!hub.cloud_mobile_mode_asks(&codex), "codex is not a Claude phone profile");
+
+        let mut bridge_cfg: Config = serde_json::from_value(json!({
+            "harnesses": {"codex": {"argv": ["codex", "app-server"]}},
+            "defaultHarness": "codex",
+        }))
+        .expect("bridge config");
+        bridge_cfg.store.mode = StoreMode::Memory;
+        let bridge_store =
+            crate::store::open(&bridge_cfg.store, Path::new("/nonexistent")).expect("bridge store");
+        let bridge_hub = Hub::new(bridge_cfg, bridge_store);
+        let bridge_meta: crate::store::SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "bridge-test", "name": "codex",
+            "harness": "codex", "family": "codex", "harnessArgv": ["codex", "app-server"],
+            "cwd": "/tmp", "status": "running", "createdAt": 1, "updatedAt": 2,
+            "modes": {"currentModeId": "ask"},
+        }))
+        .expect("bridge metadata");
+        assert!(bridge_hub.cloud_mobile_mode_asks(&bridge_meta));
+        let mut agent_meta = bridge_meta.clone();
+        agent_meta.modes = Some(json!({"currentModeId": "agent"}));
+        assert!(!bridge_hub.cloud_mobile_mode_asks(&agent_meta));
+    }
+
+    #[tokio::test]
+    async fn a_current_mode_written_over_modes_that_are_not_an_object_does_not_panic() {
+        let hub = test_hub();
+        let session = hub
+            .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() })
+            .await
+            .expect("session");
+        for modes in [json!(["plan"]), json!("plan"), json!(7), json!(true)] {
+            hub.write_mode_state(&session, [ModeWrite::Modes(modes.clone())]);
+            hub.write_mode_state(&session, [ModeWrite::CurrentMode(json!("plan"))]);
+            // The modes stay as sent, the mode is kept apart as for a harness with no modes, and
+            // the meta lock still opens.
+            assert_eq!(session.meta().modes, Some(modes));
+            let kept = session.floor.undeclared_mode.lock().unwrap().clone();
+            assert_eq!(kept.as_deref(), Some("plan"));
+            *session.floor.undeclared_mode.lock().unwrap() = None;
+        }
+        // Modes that are an object still take the mode in place.
+        hub.write_mode_state(&session, [ModeWrite::Modes(json!({"availableModes": []}))]);
+        hub.write_mode_state(&session, [ModeWrite::CurrentMode(json!("code"))]);
+        assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("code"));
+        assert_eq!(*session.floor.undeclared_mode.lock().unwrap(), None);
+    }
 }

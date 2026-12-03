@@ -17,7 +17,6 @@ use serde_json::{Value, json};
 
 use crate::websocket_credential::{self, CredentialFile};
 use cmux_json::JsonSet as _;
-use cmux_tui_core::server::page_listener::MuxPageListenerExt;
 
 /// A bound listener and, for a minted credential, its file.
 pub(crate) type Listener = (WebSocketServer, Option<CredentialFile>);

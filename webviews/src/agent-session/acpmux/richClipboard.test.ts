@@ -2,7 +2,6 @@
 // Rich text on the clipboard (richClipboard.ts): a reply's Markdown as HTML for other apps, and HTML
 // from other apps (and the transcript's own selection copy) as Markdown for the composer.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { settleReact } from "../../../test/support/domTeardown";
 import { JSDOM } from "jsdom";
 import { htmlHasBlocks, htmlMarkdown, looksLikeMarkdown, markdownHtml } from "./richClipboard";
 
@@ -17,8 +16,7 @@ beforeAll(() => {
     scope[key] = (dom.window as unknown as Record<string, unknown>)[key];
   }
 });
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   for (const key of KEYS) {
     const value = saved.get(key);
     if (value === undefined) delete scope[key];

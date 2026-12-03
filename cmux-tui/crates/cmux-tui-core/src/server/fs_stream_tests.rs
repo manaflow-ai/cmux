@@ -11,7 +11,6 @@ use super::super::LinkVerifier;
 use super::super::remote_entry::{RemoteEntryServer, serve_remote_entry_with};
 use super::tests::{Home, test_mux};
 use super::*;
-use crate::server::remote_relay::revocation::MuxRevocationExt;
 
 const STAMP: &str = r#"{"link_peer":{"install":"inst_1","user":"42","team":"team_a"}}"#;
 
@@ -62,7 +61,7 @@ fn start_write(entry: &Entry) -> (UnixStream, BufReader<UnixStream>) {
 }
 
 fn remote_clients(mux: &Mux) -> Vec<u64> {
-    let state = mux.control_clients().state.lock().unwrap();
+    let state = mux.control_clients.state.lock().unwrap();
     state
         .clients
         .iter()

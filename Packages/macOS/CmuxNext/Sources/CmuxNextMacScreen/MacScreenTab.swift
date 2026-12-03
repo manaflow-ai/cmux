@@ -1,6 +1,4 @@
 public import AppKit
-import CmuxNextCompat
-import CmuxNextDesign
 
 /// One Mac Screen page tab (`MacScreenPages`): the home page, or one paired
 /// Mac's screen (`MacScreenPane`), in a view of its own. No browser engine,
@@ -34,16 +32,21 @@ public final class MacScreenTab {
     func showHome(_ home: NSView) {
         clear()
         self.home = home
-        view.fill(with: home, focus: { [weak home] in home })
+        view.fill(with: home, focus: home)
     }
 
     /// Shows `pane` (a record whose Mac is read), ending what showed before.
     func install(_ pane: MacScreenPane) {
         clear()
         self.pane = pane
-        // Asked each time: the pane's target changes with its state (a card's button, the strip's, the screen).
-        view.fill(with: pane.view, focus: { [weak pane] in pane?.focusTarget })
+        view.fill(with: pane.view, focus: pane.focusTarget)
         if view.isShown { pane.resume() }
+    }
+
+    /// Nothing yet.
+    func showLoading() {
+        clear()
+        view.fill(with: nil, focus: nil)
     }
 
     func rename(_ name: String) { pane?.model.name = name }
@@ -67,8 +70,7 @@ public final class MacScreenTabView: NSView {
     public var onVisibilityChange: ((Bool) -> Void)?
     public private(set) var isShown = false
     private weak var content: NSView?
-    /// The view that takes the keyboard, resolved when asked (nil: the tab view itself).
-    private var keyTarget: @MainActor () -> NSView? = { nil }
+    private weak var keyTarget: NSView?
 
     public init() {
         super.init(frame: .zero)
@@ -78,11 +80,11 @@ public final class MacScreenTabView: NSView {
     public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// The view that takes the keyboard when the tab is focused.
-    public var focusTarget: NSView { keyTarget() ?? self }
+    public var focusTarget: NSView { keyTarget ?? self }
 
     public override var acceptsFirstResponder: Bool { true }
 
-    func fill(with view: NSView?, focus: @escaping @MainActor () -> NSView?) {
+    func fill(with view: NSView?, focus: NSView?) {
         let hadKeyboard = window.map { window in
             (window.firstResponder as? NSView).map { $0 === self || $0.isDescendant(of: self) } ?? false
         } ?? false
@@ -95,31 +97,11 @@ public final class MacScreenTabView: NSView {
             addSubview(view)
         }
         // The tab had the keyboard (a focused tab whose screen just came in): its input surface takes it.
-        if hadKeyboard { FocusRoute(.system, "a Mac screen tab refilled").moveKeyboard(in: window, to: focusTarget) }
+        if hadKeyboard { window?.makeFirstResponder(focusTarget) }
     }
-
-    /// The window said it is not on screen (minimized, fully covered, on another Space, the app hidden):
-    /// the tab counts as hidden, so its stream ends after the pane's hidden grace like a tab switched away
-    /// (Leo 2026-11-29: "also when i click away from it i hope it saves on resources and eventually reaps it?").
-    /// Set only by the window's own occlusion state, so a window never ordered front (tests) still shows.
-    private var occluded = false
-    private let windowVisibility = WindowVisibilityObserver()
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        occluded = false
-        // A window not ordered front yet reports no `.visible`: follow its changes, not its first answer.
-        var first = true
-        windowVisibility.observe(window) { [weak self] visible in
-            defer { first = false }
-            guard !first else { return }
-            self?.occlusionChanged(visible: visible)
-        }
-        updateShown()
-    }
-
-    func occlusionChanged(visible: Bool) {
-        occluded = !visible
         updateShown()
     }
 
@@ -134,7 +116,7 @@ public final class MacScreenTabView: NSView {
     }
 
     private func updateShown() {
-        let shown = window != nil && !isHiddenOrHasHiddenAncestor && !occluded
+        let shown = window != nil && !isHiddenOrHasHiddenAncestor
         guard shown != isShown else { return }
         isShown = shown
         onVisibilityChange?(shown)

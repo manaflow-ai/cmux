@@ -67,19 +67,12 @@ public final class HomeDirectory {
         sessionWatch?.cancel()
         // task-owner: lives as long as the directory (HomeService's); event-driven (Observation)
         sessionWatch = Task { [weak self] in
-            var previous: String?
+            var scope: [Substring]?
             for await key in ObservationStream(session) {
                 guard let self else { return }
-                // `compose.directory.sessionScope`: a new account or team clears the list (no key is its own scope).
-                let changed = switch (previous, key) {
-                case (nil, nil): false
-                case (nil, _), (_, nil): true
-                case (let previous?, let key?):
-                    HomeComposeRules().call("directory.sessionScope", DirectoryScopeRequest(key: key, previous: previous),
-                                            fallback: DirectoryScopeAnswer(changed: true)).changed
-                }
-                if changed { teamMembers = [] }
-                previous = key
+                let next = key.map { Array($0.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).prefix(2)) }
+                if next != scope { teamMembers = [] }
+                scope = next
                 if key != nil { await refresh() }
             }
         }
@@ -102,12 +95,18 @@ public final class HomeDirectory {
     /// (72ca5bb), so a new team's members are there to read. A team whose role may not list
     /// members (a guest), or whose read fails, gives nil: never another team's people.
     private func readTeamMembers(team: String?) async -> [HomeContact]? {
-        let done = await run(["kind": "members", "team": Self.json(teamCall == nil ? nil : team), "me": Self.json(me())]).done
-        guard let list = done["members"] as? [[String: Any]] else { return nil }
-        return list.compactMap { member in
-            guard let id = member["id"] as? String, let name = member["name"] as? String else { return nil }
-            return HomeContact(id: ParticipantID(id), name: name, source: .team)
+        let body: [String: Any] = ["op": "team.members.list", "params": ["limit": 200]]
+        let value: Any?
+        if let team, let teamCall {
+            _ = try? await call("v1/read", ["op": "user.teams.list", "params": [String: Any]()])
+            guard let read = try? Self.value(try await teamCall("v1/read", body, team)) else { return nil }
+            value = read
+        } else {
+            guard let read = try? Self.value(try await call("v1/read", body)) else { return nil }
+            value = read
         }
+        var seen = Set<ParticipantID>()
+        return Self.members(from: value, excluding: me()).filter { seen.insert($0.id).inserted }
     }
 
     /// Reads the Chiefs; then each Chief archived here while offline gets its cloud archive.
@@ -135,20 +134,29 @@ public final class HomeDirectory {
 
     /// `chief.archive` at the record's revision (history stays read-only).
     private func cloudArchive(_ record: HomeChiefRecord) async -> HomeChiefArchive.Reply {
-        let done = await run(["kind": "archive", "id": record.id, "rev": record.rev]).done
-        return switch done["kind"] as? String {
-        case "archived": .archived
-        case "conflict": .conflict
-        case "isDefault": .isDefault
-        case "notFound": .notFound
-        case "refused": .refused(done["reason"] as? String ?? "")
-        default: .unreachable
+        let body: [String: Any] = ["op": "chief.archive", "params": ["chief": record.id, "expected_rev": record.rev],
+                                   "idempotency_key": "chief-archive-\(record.id)-\(record.rev)", "origin": "user"]
+        do {
+            _ = try Self.value(try await call("v1/ops", body))
+            return .archived
+        } catch FeedServiceError.owner(let code, let message) {
+            switch code {
+            case "revision.conflict": return .conflict
+            case "chief_is_default": return .isDefault
+            case "selector.not_found": return .notFound
+            default: return .refused(message)
+            }
+        } catch {
+            return .unreachable
         }
     }
 
     /// `chief.list` with the archived ones; false when it did not answer (the last list stays).
     public func readChiefs() async -> Bool {
-        guard await run(["kind": "readChiefs"]).done["read"] as? Bool == true else { return false }
+        guard let reply = try? await call("v1/read", ["op": "chief.list", "params": ["include_archived": true]]),
+              let value = try? Self.value(reply) else { return false }
+        chiefs = HomeChiefRecord.list(from: value)
+        hiddenCloudChiefs = HomeChiefRecord.archivedIDs(from: value)
         chiefsRead = true
         return true
     }
@@ -165,11 +173,18 @@ public final class HomeDirectory {
     }
 
     /// `chief.create` with a display name; the new Chief's main conversation
-    /// reaches the inbox through the owner (UserDO's outbox). A refusal that wants `user.ensure`
-    /// ensures the user and creates once more, under a new key (the owner keeps a refused key's answer).
+    /// reaches the inbox through the owner (UserDO's outbox).
     public func createChief(named name: String) async throws -> HomeChiefRecord {
-        let done = try await runThrowing(["kind": "create", "name": name])
-        guard let record: HomeChiefRecord = Self.decode(done["record"]) else { throw FeedServiceError.badReply }
+        // A new key per attempt: the owner keeps a refused key's answer, so a
+        // retry after user.ensure under the same key would replay the refusal.
+        let value = try await ensuringUser {
+            let body: [String: Any] = ["op": "chief.create", "params": ["display_name": name],
+                                       "idempotency_key": "chief-create-" + UUID().uuidString.lowercased(), "origin": "user"]
+            return try Self.value(try await self.call("v1/ops", body))
+        }
+        guard let record = HomeChiefRecord.parse(value) else { throw FeedServiceError.badReply }
+        chiefs.removeAll { $0.id == record.id }
+        chiefs.append(record)
         return record
     }
 
@@ -183,17 +198,50 @@ public final class HomeDirectory {
     ///   - people: Who to invite, in order.
     /// - Returns: The channel Chief, the channel and one result per person.
     public func createChannel(title: String, chiefName: String?, people: [HomeChannelPerson]) async throws -> HomeChannelCreation {
-        let done = try await runThrowing(["kind": "channel", "title": title, "chiefName": Self.json(chiefName),
-                                          "people": people.map(\.flowEntry)])
-        guard let record: HomeChiefRecord = Self.decode(done["record"]), let conversation = done["conversation"] as? String,
-              let invited: [HomeChannelCreation.Invited] = Self.decode(done["invited"]) else { throw FeedServiceError.badReply }
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 200 else { throw FeedServiceError.owner(code: "validation.invalid", message: "title") }
+        var params: [String: Any] = ["title": name]
+        if let chief = chiefName?.trimmingCharacters(in: .whitespacesAndNewlines), !chief.isEmpty { params["display_name"] = chief }
+        let key = "channel-create-" + UUID().uuidString.lowercased()
+        let value = try await ensuringUser {
+            try Self.value(try await self.call("v1/ops", ["op": "channel.create", "params": params, "idempotency_key": key, "origin": "user"]))
+        }
+        guard let record = HomeChiefRecord.parse(value), let conversation = record.mainConversation else { throw FeedServiceError.badReply }
+        chiefs.removeAll { $0.id == record.id }
+        chiefs.append(record)
+        var invited: [HomeChannelCreation.Invited] = []
+        for (index, person) in people.enumerated() {
+            let body: [String: Any]
+            switch person {
+            case .email(let address):
+                body = ["op": "invite.create", "idempotency_key": "\(key):invite:\(index)", "origin": "user",
+                        "params": ["conversation": conversation, "address": ["email": address],
+                                   "display_name": String(address.prefix { $0 != "@" })]]
+            case .account(let id):
+                body = ["op": "participants.add", "idempotency_key": "\(key):add:\(index)", "origin": "user",
+                        "params": ["conversation": conversation, "participant": ["id": id, "kind": "human"]]]
+            }
+            do {
+                _ = try Self.value(try await call("v1/ops", body))
+                invited.append(.init(who: person.label, ok: true))
+            } catch FeedServiceError.owner(let code, _) {
+                invited.append(.init(who: person.label, ok: false, code: code))
+            } catch {
+                invited.append(.init(who: person.label, ok: false, code: "unreachable"))
+            }
+        }
         return HomeChannelCreation(chief: record, conversation: conversation, invited: invited)
     }
 
     /// `chief.delete` at the record's revision: the Chief goes for good (only its tombstone stays),
     /// and its conversation leaves the list as an archived one's does.
     public func deleteChief(_ id: String) async throws {
-        _ = try await runThrowing(["kind": "delete", "id": id])
+        guard let record = chiefs.first(where: { $0.id == id }) else { throw FeedServiceError.owner(code: "selector.not_found", message: id) }
+        let body: [String: Any] = ["op": "chief.delete", "params": ["chief": id, "expected_rev": record.rev],
+                                   "idempotency_key": "chief-delete-\(id)-\(record.rev)", "origin": "user"]
+        _ = try Self.value(try await call("v1/ops", body))
+        chiefs.removeAll { $0.id == id }
+        hiddenCloudChiefs.insert(id)
     }
 
     /// Renames the cloud Chief whose main conversation is `conversation`: `chief.update
@@ -202,7 +250,36 @@ public final class HomeDirectory {
     /// device changed the Chief) reads the list again and retries once. Nil when the name was
     /// saved, else why it was not.
     public func renameChief(conversation: String, to name: String) async -> HomeChiefRenameFailure? {
-        Self.changeFailure(await run(["kind": "rename", "conversation": conversation, "name": name]).done)
+        for attempt in 0..<2 {
+            if attempt > 0 || !chiefs.contains(where: { $0.mainConversation == conversation }) {
+                do {
+                    let value = try Self.value(try await call("v1/read", ["op": "chief.list", "params": ["include_archived": true]]))
+                    chiefs = HomeChiefRecord.list(from: value)
+                    hiddenCloudChiefs = HomeChiefRecord.archivedIDs(from: value)
+                } catch {
+                    return Self.renameFailure(error)
+                }
+            }
+            guard let record = chiefs.first(where: { $0.mainConversation == conversation }) else { return .notFound }
+            let body: [String: Any] = ["op": "chief.update", "origin": "user",
+                                       "idempotency_key": "chief-rename-\(record.id)-\(record.rev)-\(UUID().uuidString.lowercased())",
+                                       "params": ["chief": record.id, "expected_rev": record.rev, "display_name": name]]
+            do {
+                let value = try Self.value(try await call("v1/ops", body))
+                var renamed = HomeChiefRecord.parse(value) ?? record
+                if HomeChiefRecord.parse(value) == nil {
+                    renamed.name = name
+                    renamed.rev += 1
+                }
+                chiefs = chiefs.map { $0.id == renamed.id ? renamed : $0 }
+                return nil
+            } catch FeedServiceError.owner(code: "revision.conflict", message: _) where attempt == 0 {
+                continue
+            } catch {
+                return Self.renameFailure(error)
+            }
+        }
+        return .changedElsewhere
     }
 
     /// Makes the cloud Chief `id` the account's primary one, the Chief texts to the cmux line reach:
@@ -211,7 +288,40 @@ public final class HomeDirectory {
     /// one flag. One revision conflict reads the list again and retries once. Nil when it is
     /// primary (already, or now), else why not.
     public func makePrimaryChief(_ id: String) async -> HomeChiefRenameFailure? {
-        Self.changeFailure(await run(["kind": "primary", "id": id]).done)
+        for attempt in 0..<2 {
+            if attempt > 0 || !chiefs.contains(where: { $0.id == id }) {
+                do {
+                    let value = try Self.value(try await call("v1/read", ["op": "chief.list", "params": ["include_archived": true]]))
+                    chiefs = HomeChiefRecord.list(from: value)
+                    hiddenCloudChiefs = HomeChiefRecord.archivedIDs(from: value)
+                } catch {
+                    return Self.renameFailure(error)
+                }
+            }
+            guard let record = chiefs.first(where: { $0.id == id }) else { return .notFound }
+            if record.isDefault { return nil }
+            let body: [String: Any] = ["op": "chief.update", "origin": "user",
+                                       "idempotency_key": "chief-primary-\(record.id)-\(record.rev)-\(UUID().uuidString.lowercased())",
+                                       "params": ["chief": record.id, "expected_rev": record.rev, "is_default": true]]
+            do {
+                let value = try Self.value(try await call("v1/ops", body))
+                var primary = HomeChiefRecord.parse(value) ?? record
+                if HomeChiefRecord.parse(value) == nil { primary.rev += 1 }
+                primary.isDefault = true
+                chiefs = chiefs.map { chief in
+                    if chief.id == primary.id { return primary }
+                    var other = chief
+                    other.isDefault = false
+                    return other
+                }
+                return nil
+            } catch FeedServiceError.owner(code: "revision.conflict", message: _) where attempt == 0 {
+                continue
+            } catch {
+                return Self.renameFailure(error)
+            }
+        }
+        return .changedElsewhere
     }
 
     /// Archives one of my cloud Chiefs; nil when it is gone from the list (the cloud archive may
@@ -241,9 +351,38 @@ public final class HomeDirectory {
     /// The cloud Chief with id `idOrName`, else the one whose name matches it (case and spacing
     /// do not matter); nil when none or several do.
     public func chiefNamed(_ idOrName: String) -> HomeChiefRecord? {
-        let request = DirectoryChiefRequest(chiefs: chiefs.map { .init(id: $0.id, name: $0.name) }, text: idOrName)
-        let id: String? = HomeComposeRules().call("directory.chiefNamed", request, fallback: nil)
-        return id.flatMap { id in chiefs.first { $0.id == id } }
+        let wanted = idOrName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let byID = chiefs.first(where: { $0.id == wanted }) { return byID }
+        let key = { (s: String) in s.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        let named = chiefs.filter { key($0.name) == key(wanted) }
+        return named.count == 1 ? named[0] : nil
+    }
+
+    /// The card's reason for an error of `call` or of the owner.
+    public static func renameFailure(_ error: any Error) -> HomeChiefRenameFailure {
+        switch error {
+        case FeedServiceError.signedOut: .signedOut
+        case FeedServiceError.owner(code: "revision.conflict", _): .changedElsewhere
+        case FeedServiceError.owner(code: "validation.invalid", _): .invalidName
+        case FeedServiceError.owner(code: "selector.not_found", _), FeedServiceError.owner(code: "chief_archived", _): .notFound
+        case FeedServiceError.owner(let code, let message): .refused(message.isEmpty ? code : message)
+        // No answer, or one that could not be read: the card's "try again in a moment".
+        default: .noConnection
+        }
+    }
+
+    /// Runs `op`; UserDO refuses user ops of an account that never ran
+    /// `user.ensure` ("call user.ensure first", seen on staging): then
+    /// ensures the user (idempotent) and runs `op` once more.
+    private func ensuringUser<T>(_ op: @MainActor () async throws -> T) async throws -> T {
+        do {
+            return try await op()
+        } catch FeedServiceError.owner(let code, let message) where code == "validation.invalid" && message.contains("user.ensure") {
+            let ensure: [String: Any] = ["op": "user.ensure", "params": [String: Any](),
+                                         "idempotency_key": "home-user-ensure-" + UUID().uuidString.lowercased(), "origin": "user"]
+            _ = try Self.value(try await call("v1/ops", ensure))
+            return try await op()
+        }
     }
 
     /// The Chief whose agent id is `participant`, when it is one of mine.
@@ -251,51 +390,25 @@ public final class HomeDirectory {
         chiefs.first { $0.id == participant.rawValue }
     }
 
-    // MARK: Owner calls
+    // MARK: Replies
 
-    /// Runs one `compose.directory.step` flow: sends each call it names (as the signed-in user, or in its
-    /// team), stores the Chief list it answers, and returns its answer with the last error a call threw.
-    private func run(_ flow: [String: Any]) async -> (done: [String: Any], error: (any Error)?) {
-        var step: Any = NSNull()
-        var event: Any = NSNull()
-        var thrown: (any Error)?
-        // Each turn awaits one owner call; a flow is a few calls plus one per invited person.
-        for _ in 0..<Self.maxFlowCalls {
-            let request: [String: Any] = ["flow": flow, "chiefs": Self.encode(chiefs), "step": step, "event": event,
-                                          "nonce": UUID().uuidString.lowercased()]
-            guard let answer = Self.rule("directory.step", request) as? [String: Any] else { return (["badReply": true], thrown) }
-            if let list: [HomeChiefRecord] = Self.decode(answer["chiefs"]) { chiefs = list }
-            if let hidden = answer["hidden"] as? [String] { hiddenCloudChiefs = Set(hidden) }
-            hiddenCloudChiefs.formUnion(answer["hide"] as? [String] ?? [])
-            if let done = answer["done"] as? [String: Any] { return (done, thrown) }
-            guard let next = answer["call"] as? [String: Any], let path = next["path"] as? String,
-                  let body = next["body"] as? [String: Any] else { return (["badReply": true], thrown) }
-            step = answer["step"] ?? NSNull()
-            do {
-                let reply = if let team = next["team"] as? String, let teamCall {
-                    try await teamCall(path, body, team)
-                } else {
-                    try await call(path, body)
-                }
-                event = ["kind": "reply", "reply": reply]
-            } catch {
-                thrown = error
-                event = ["kind": "error", "error": Self.failure(error)]
-            }
+    /// The reply's `value`; a Worker error reply (`{_tag, code, message}`) throws.
+    static func value(_ reply: [String: Any]) throws -> Any? {
+        if reply["_tag"] != nil, let code = reply["code"] as? String {
+            throw FeedServiceError.owner(code: code, message: reply["message"] as? String ?? code)
         }
-        return (["badReply": true], thrown)
+        return reply["value"]
     }
 
-    private static let maxFlowCalls = 512
-
-    /// ``run(_:)`` for a flow that throws: the owner's refusal, a call's own error, or a reply it could not read.
-    private func runThrowing(_ flow: [String: Any]) async throws -> [String: Any] {
-        let (done, error) = await run(flow)
-        if let owner = done["throw"] as? [String: Any] {
-            throw FeedServiceError.owner(code: owner["code"] as? String ?? "", message: owner["message"] as? String ?? "")
+    static func members(from value: Any?, excluding me: String?) -> [HomeContact] {
+        let list = (value as? [String: Any])?["members"] as? [[String: Any]] ?? []
+        return list.compactMap { member -> HomeContact? in
+            guard let user = member["user"] as? String, !user.isEmpty else { return nil }
+            let id = CloudIdentity.cloudID(stackUserID: user)
+            guard id != me.map({ CloudIdentity.cloudID(stackUserID: $0) }) else { return nil }
+            let name = (member["display_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? user
+            return HomeContact(id: ParticipantID(id), name: name, source: .team)
         }
-        if done["rethrow"] != nil { throw error ?? FeedServiceError.badReply }
-        if done["badReply"] != nil { throw FeedServiceError.badReply }
-        return done
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 }

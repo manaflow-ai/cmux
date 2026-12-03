@@ -23,12 +23,9 @@ import { experimentArm } from "../../../experiments/experiment";
 import { Button } from "../../../ui/Button";
 import { sliceWhole, sliceWholeEnd } from "../../../ui/wholeChars";
 import { type CoveredCandidates, useSeeThroughBlur } from "../../../ui/glass/seeThroughBlur";
-import { hostGlassCover } from "../chatUnderGlass";
 import { useSenderIdentity } from "../subagents/subsessions";
 import { SenderIdentityLabel } from "../SenderIdentityLabel";
 import { PromptMarksSession } from "./promptMarks";
-import { intl } from "../../../ui/intl";
-import { writeScrollBy } from "../conversation/scrollController";
 
 const middleEllipsis = (value: string, max = 36) => {
   if (value.length <= max) return value;
@@ -45,7 +42,7 @@ const linkLabel = (href: string) => {
 /// one, and the card renders again for each row the pointer (or a wheel under it) passes.
 let timeFormat: Intl.DateTimeFormat | undefined;
 const timeLabel = (at: number) =>
-  (timeFormat ??= intl.DateTimeFormat(undefined, {
+  (timeFormat ??= new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
     minute: "2-digit",
   })).format(new Date(at));
@@ -55,7 +52,7 @@ const timeLabel = (at: number) =>
 const previewText = (value: string) =>
   value.split(/(\S{40,})/).map((token, index) =>
     index % 2 === 1 && /[/.\\]|^[a-f\d]+$/i.test(token) ? (
-      <span key={index}>
+      <span key={index} title={token}>
         <span aria-hidden="true">{middleEllipsis(token)}</span>
         <span className="acpmux-minimap__full-token">{token}</span>
       </span>
@@ -85,7 +82,7 @@ function forwardScrollKey(scroller: HTMLElement, event: React.KeyboardEvent): vo
   if (by === undefined) return;
   event.preventDefault();
   scroller.dispatchEvent(new KeyboardEvent("keydown", { key: event.key, bubbles: false }));
-  writeScrollBy(scroller, by, "keys");
+  scroller.scrollTop += by;
 }
 
 /// What the card covers when it draws in the scroller's parent: the transcript scroller alone, never
@@ -196,35 +193,21 @@ export const PreviewCard = React.forwardRef<
   const at = useRef({ x, center, viewportHeight, layer, side });
   at.current = { x, center, viewportHeight, layer, side };
   /// Where the card's row is: the rail's origin in the card's containing block (none without a
-  /// layer). Reads only: the anchor and the layer, never the card's own size.
-  ///
-  /// Read once and kept (`originAt`) while nothing can move it. The rail's root is sticky at the
-  /// top of the transcript scroller, its first child, so the transcript's own scroll leaves it where
-  /// it is in the layer, and its shift (the `translate` here) is taken out. Only a resize of the
-  /// layer, the scroller, the rail or the containing block, or a scroll of something holding the
-  /// layer, moves it: those drop it (the effect below). Read on each place, it forced the streaming
-  /// transcript's style and layout from the frame's callbacks or the task after its paint (49
-  /// recalcs, 32 ms in a 1000-turn run under load).
-  const originAt = useRef<{ x: number; y: number; layer: HTMLElement; side: "left" | "right" } | null>(null);
+  /// layer). Reads only: the anchor and the layer, never the card's own size, so it shares one layout
+  /// with the fit's reads.
   const origin = useCallback((node: HTMLElement) => {
     const into = at.current.layer;
     const from = anchor.current;
     if (!into || !from) return { x: 0, y: 0 };
-    const kept = originAt.current;
-    if (kept && kept.layer === into && kept.side === at.current.side) return kept;
     const base = node.offsetParent instanceof HTMLElement ? node.offsetParent : into;
     const mark = from.getBoundingClientRect();
     const frame = base.getBoundingClientRect();
     const shiftX =
       Number.parseFloat(from.ownerDocument.defaultView?.getComputedStyle(from.parentElement!).translate ?? "") || 0;
-    const read = {
+    return {
       x: mark.left - shiftX - frame.left - base.clientLeft + base.scrollLeft,
       y: mark.top - frame.top - base.clientTop + base.scrollTop,
-      layer: into,
-      side: at.current.side,
     };
-    originAt.current = read;
-    return read;
   }, []);
   /// The card's top as `move` last wrote it, and where an open card keeps its top (`open`): it grows
   /// down from where it was, under the pointer, never re-centering on its row, and moves up only as
@@ -265,21 +248,14 @@ export const PreviewCard = React.forwardRef<
   /// origin and the card's height, one layout) and writes the transform: the measuring passes the
   /// three-line prompt needed, which shared its lines with the reply, are gone (Leo, 2026-11-04:
   /// "hovering across the session rail gets a bit laggy ... it needs to get faster").
-  ///
-  /// The height is the card's resize notification's (`measured`), or the one last placed: a card
-  /// whose content changes size is placed again by that notification, after layout and before paint.
-  /// Only the card's first place reads it.
-  const place = useCallback(
-    (measured?: number) => {
-      const node = self.current;
-      if (!node) return;
-      const from = origin(node);
-      const height = measured ?? (placedHeight.current >= 0 ? placedHeight.current : node.offsetHeight);
-      move(node, from, height);
-      placedHeight.current = height;
-    },
-    [origin, move],
-  );
+  const place = useCallback(() => {
+    const node = self.current;
+    if (!node) return;
+    const from = origin(node);
+    const height = node.offsetHeight;
+    move(node, from, height);
+    placedHeight.current = height;
+  }, [origin, move]);
   /// The pointer moved from the rail into the card: it opens to more of the reply (`more`), growing
   /// down from where it is (`openTop`). It closes again when the pointer leaves, and a card for another
   /// row starts closed.
@@ -291,78 +267,22 @@ export const PreviewCard = React.forwardRef<
   }
   /// The content the card was last placed for: a card for another row centers again on its row.
   const placedFor = useRef<readonly unknown[]>([]);
-  /// The one place a commit asked for, waiting: in the next frame's animation callbacks (before it
-  /// paints) or right after it paints. 0 when none waits; a newer place or unmount clears it.
-  const placeLater = useRef<{ token: number; frame: number; beforePaint: boolean }>({
-    token: 0,
-    frame: 0,
-    beforePaint: false,
-  });
-  const placeTokens = useRef(0);
-  const placeSoon = useCallback(
-    (beforePaint: boolean) => {
-      // With no frames to wait for (a DOM test's environment), the commit places it, as before.
-      if (typeof requestAnimationFrame !== "function") {
-        place();
-        return;
-      }
-      const waiting = placeLater.current;
-      if (waiting.token !== 0 && (waiting.beforePaint || !beforePaint)) return;
-      if (waiting.token !== 0) cancelAnimationFrame(waiting.frame);
-      const token = ++placeTokens.current;
-      const run = () => {
-        if (placeLater.current.token !== token) return;
-        placeLater.current = { token: 0, frame: 0, beforePaint: false };
-        place();
-      };
-      placeLater.current = {
-        token,
-        beforePaint,
-        frame: requestAnimationFrame(beforePaint ? run : () => setTimeout(run, 0)),
-      };
-    },
-    [place],
-  );
-  // After every commit on purpose: the rail can move under the card with any render. Only a card
-  // that opens is placed in the commit. A rail click's transcript commits many times a frame (pages
-  // arriving, rows mounting), and each moved the rail under the resting pointer, so the open card
-  // showed another turn, and each placed it here: a forced layout of the freshly mounted transcript
-  // per commit, the largest single cost of the click (40 to 145 ms of a 160 to 450 ms click). An open
-  // card that shows another turn is placed once in the next frame, before it paints; one that shows
-  // the same turn once right after the paint, when the read costs nothing.
+  // After every commit on purpose: the rail can move under the card with any render.
   useLayoutEffect(() => {
     const node = self.current;
     if (!node) return;
-    // The reply by its words, not its array: the rail rebuilds its turns (every reply array) with
-    // each page the transcript loads. It is the arm's few clamped lines, cheap to compare.
-    const now = [metadata?.failure, metadata?.failed, prompt, from, JSON.stringify(reply), row];
-    const opening = placedFor.current.length === 0;
-    if (!opening && now.every((value, index) => Object.is(value, placedFor.current[index]))) {
-      placeSoon(false);
-      return;
+    const now = [metadata?.failure, metadata?.failed, prompt, from, reply, row];
+    if (
+      now.length !== placedFor.current.length ||
+      !now.every((value, index) => Object.is(value, placedFor.current[index]))
+    ) {
+      placedFor.current = now;
+      openTop.current = undefined;
     }
-    // Another turn centers again on its row.
-    placedFor.current = now;
-    openTop.current = undefined;
-    if (!opening) {
-      placeSoon(true);
-      return;
-    }
-    if (placeLater.current.token !== 0) cancelAnimationFrame(placeLater.current.frame);
-    placeLater.current = { token: 0, frame: 0, beforePaint: false };
     place();
   });
-  useLayoutEffect(
-    () => () => {
-      if (placeLater.current.token !== 0) cancelAnimationFrame(placeLater.current.frame);
-      placeLater.current = { token: 0, frame: 0, beforePaint: false };
-    },
-    [],
-  );
   // After the card is placed, so the blur's first measure finds it where it draws.
-  // Over the composer, which takes no filter, it keeps the page's glass (data-glass-keeps-underlay):
-  // on the App's glass alone the composer's text would read crisp through it.
-  useSeeThroughBlur(self, !!layer, underCard, hostGlassCover);
+  useSeeThroughBlur(self, !!layer, underCard);
   // Content that grows or shrinks without a render (a font loading, a wrap, the card opening over
   // its transition) places it again. One observer for the card's life, not one per row the pointer
   // crosses (each new one notifies on observe). It stops with the card: disconnected in the cleanup
@@ -370,60 +290,13 @@ export const PreviewCard = React.forwardRef<
   useLayoutEffect(() => {
     const node = self.current;
     if (!node || typeof ResizeObserver === "undefined") return;
-    // The notification's own size, not a read: it comes after layout, and the box it gives is the
-    // one `offsetHeight` reads (the transform does not change it).
-    const observer = new ResizeObserver((entries) => {
-      const box = entries[entries.length - 1]?.borderBoxSize?.[0];
-      const height = box ? Math.round(box.blockSize) : node.offsetHeight;
-      if (height === placedHeight.current) return;
-      place(height);
+    const observer = new ResizeObserver(() => {
+      if (node.offsetHeight === placedHeight.current) return;
+      place();
     });
     observer.observe(node);
     return () => observer.disconnect();
   }, [place]);
-  // What moves the rail's origin in the layer drops the kept one (`originAt`): a resize of the layer,
-  // the scroller, the rail or the card's containing block places the card again from the
-  // notification, where the reads are free; a scroll of anything holding the layer, or of the
-  // containing block, drops it for the next place. The transcript's own scroll does not (its rail
-  // is sticky).
-  useLayoutEffect(() => {
-    const node = self.current;
-    const rail = anchor.current?.parentElement;
-    if (!node || !layer || !scroller || typeof ResizeObserver === "undefined") return;
-    const doc = layer.ownerDocument;
-    const seen = new WeakSet<Element>();
-    const observer = new ResizeObserver((entries) => {
-      let changed = false;
-      for (const entry of entries) {
-        // Each target's first notification is its observing, not a change.
-        if (seen.has(entry.target)) changed = true;
-        else seen.add(entry.target);
-      }
-      if (!changed) return;
-      originAt.current = null;
-      place();
-    });
-    const base = node.offsetParent;
-    for (const target of new Set([layer, scroller, rail, base]))
-      if (target instanceof Element) observer.observe(target);
-    const scrolled = (event: Event) => {
-      const target = event.target;
-      if (target === scroller) return;
-      if (target === doc || (target instanceof Node && (target === base || target.contains(layer))))
-        originAt.current = null;
-    };
-    const resized = () => {
-      originAt.current = null;
-    };
-    doc.addEventListener("scroll", scrolled, { capture: true, passive: true });
-    doc.defaultView?.addEventListener("resize", resized);
-    return () => {
-      observer.disconnect();
-      doc.removeEventListener("scroll", scrolled, { capture: true });
-      doc.defaultView?.removeEventListener("resize", resized);
-      originAt.current = null;
-    };
-  }, [layer, scroller, place]);
   const promptCard = prompt !== undefined && !pending;
   const canOpen = promptCard && reply.length > 0;
   const openCard = () => {
@@ -454,11 +327,7 @@ export const PreviewCard = React.forwardRef<
     <div
       ref={own}
       id={id}
-      // One material (design/glass-system.md): the hover-card glass, on the App's popover glass in a
-      // see-through pane (ui/glass/hostGlass.ts). It blurs what it covers itself (useSeeThroughBlur),
-      // so it is no cover surface.
-      className="acpmux-minimap__card ui-glass ui-glass-transient"
-      data-host-glass="popover"
+      className="acpmux-minimap__card"
       data-prompt={prompt !== undefined ? "" : undefined}
       data-incoming={from !== undefined || undefined}
       data-pending={pending || undefined}
@@ -554,6 +423,7 @@ export const PreviewCard = React.forwardRef<
               href={href}
               rel="noreferrer"
               target="_blank"
+              title={href}
               onKeyDown={scrollKey}
             >
               {middleEllipsis(linkLabel(href))}

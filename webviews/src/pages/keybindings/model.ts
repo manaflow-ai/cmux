@@ -114,81 +114,16 @@ export function resettableCommands(bindings: readonly Binding[]): Set<string> {
   return out;
 }
 
-/** The shown rows with each one's identity and place: built once per query or re-read, so a
- *  selection, a key press or a scroll finds its row without a pass over the table. */
-export interface RowList {
-  rows: readonly Binding[];
-  ids: readonly string[];
-  /** Row identity to its index in `rows`. */
-  index: ReadonlyMap<string, number>;
-}
-
-export function rowList(rows: readonly Binding[]): RowList {
-  const ids = rows.map(identity);
-  return { rows, ids, index: new Map(ids.map((id, at) => [id, at])) };
-}
-
-/** The index of `id`'s row, or -1 when it is not shown. */
-export function rowIndex(list: RowList, id: string | undefined): number {
-  return id === undefined ? -1 : (list.index.get(id) ?? -1);
-}
-
 /** The next row identity for Up/Down; from no selection, Down picks the first and Up the last. */
-export function moveSelection(list: RowList, selection: string | undefined, offset: number): string | undefined {
-  const { ids } = list;
-  if (!ids.length) return selection;
-  let index = rowIndex(list, selection);
-  if (index < 0) index = offset > 0 ? -1 : ids.length;
-  return ids[Math.max(0, Math.min(ids.length - 1, index + offset))];
-}
-
-/**
- * The re-read table, each entry that did not change kept as the object the page already holds: a
- * re-read sends the whole table, and a memoized row draws again only for the entry that changed.
- *
- * Entries are matched by what they are (`identity`, and the nth of equal ones), not by `id`: ids are
- * positions, so removing one entry moves the id of every later one. The table returned numbers its
- * entries with page ids instead, stable across re-reads (a kept entry keeps its id; a new one gets
- * one never used), and its `conflicts` name those ids. `next` comes in display order (sorted, its
- * wire ids breaking ties), which is kept.
- */
-export function keepUnchanged(previous: readonly Binding[], next: readonly Binding[]): Binding[] {
-  if (!previous.length) return [...next];
-  const names = new Map<string, number>();
-  const name = (binding: Binding) => {
-    const id = identity(binding);
-    const nth = names.get(id) ?? 0;
-    names.set(id, nth + 1);
-    return `${id}\u0000${nth}`;
-  };
-  const held = new Map(previous.map((binding) => [name(binding), binding]));
-  names.clear();
-  const olds = next.map((binding) => held.get(name(binding)));
-  // Wire id to page id.
-  let fresh = previous.reduce((most, binding) => Math.max(most, binding.id), -1) + 1;
-  const ids = new Map(next.map((binding, at) => [binding.id, olds[at]?.id ?? fresh++]));
-  return next.map((binding, at) => {
-    const paged: Binding = {
-      ...binding,
-      id: ids.get(binding.id)!,
-      conflicts: binding.conflicts.flatMap((id) => (ids.has(id) ? [ids.get(id)!] : [])),
-    };
-    const old = olds[at];
-    return old && sameBinding(old, paged) ? old : paged;
-  });
-}
-
-function sameBinding(a: Binding, b: Binding): boolean {
-  const keys = Object.keys(a) as (keyof Binding)[];
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) => {
-    const x = a[key];
-    const y = b[key];
-    if (x === y) return true;
-    if (Array.isArray(x) && Array.isArray(y)) return x.length === y.length && x.every((item, at) => item === y[at]);
-    // `args` (a plain JSON object from the wire).
-    return typeof x === "object" && typeof y === "object" && JSON.stringify(x) === JSON.stringify(y);
-  });
+export function moveSelection(
+  rows: readonly Binding[],
+  selection: string | undefined,
+  offset: number,
+): string | undefined {
+  if (!rows.length) return selection;
+  let index = rows.findIndex((row) => identity(row) === selection);
+  if (index < 0) index = offset > 0 ? -1 : rows.length;
+  return identity(rows[Math.max(0, Math.min(rows.length - 1, index + offset))]);
 }
 
 /** Keeps a selection whose row is still shown; else nothing is selected. */

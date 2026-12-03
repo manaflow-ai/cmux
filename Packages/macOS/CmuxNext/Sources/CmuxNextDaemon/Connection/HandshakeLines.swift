@@ -59,8 +59,9 @@ enum HandshakeLines {
     }
 
     private static func servesMachineMetadata(_ reply: Result<LineTransport.Response, any Error>) -> Bool {
-        guard let line = try? reply.get().line else { return false }
-        return HandshakeVerdict.servesMachineMetadata(identifyReply: line)
+        guard let line = try? reply.get().line,
+              let identity = try? WireCoding.decodeResponse(DaemonIdentity.self, from: line) else { return false }
+        return identity.app == "cmux-tui" && identity.protocolVersion == 12 && identity.supports("machine-identity-v1")
     }
 
     private static func fencedMetadata(_ reply: Result<LineTransport.Response, any Error>,

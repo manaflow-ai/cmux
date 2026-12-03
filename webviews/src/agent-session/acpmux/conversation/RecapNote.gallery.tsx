@@ -3,8 +3,6 @@
 // (cmux-design-references claude/web/october-recap-card): a hairline card with a × (shipped), a
 // tool-row line and a left rule. A compact row, never a user or assistant bubble.
 import { componentEntry } from "../../../gallery/format";
-import type { AcpmuxRow } from "../model";
-import { oneRecap } from "./oneRecap";
 import { RecapNote, type RecapLook } from "./RecapNote";
 
 const SHORT =
@@ -30,33 +28,7 @@ function RecapLooks({ look, readOnly = false }: { look: RecapLook; readOnly?: bo
   );
 }
 
-/// A chat logged before acpmux kept one recap per chat: eight returns, eight recaps of the same
-/// facts. Drawn through oneRecap.ts, only the newest shows.
-const STACK = [
-  "The Chief CSS design-system batch is finished: #34338, the surface map #34349 and the spec updates are all merged.",
-  "The Chief CSS design-system batch is finished and merged (#34338, #34349). The lane folder isn't on this machine.",
-  "Chief CSS batch 8 is landed: #34338 and #34349 are merged. Next: send the restart to the right lane.",
-  "The goal was moving the Chief pages' CSS onto the design system; that's merged (#34338, #34349). Next: find where the lane lives.",
-];
-
-function OnePerChat() {
-  const rows: AcpmuxRow[] = STACK.map((text, n) => ({
-    id: `recap-${n + 1}`,
-    version: 1,
-    at: n,
-    kind: "recap",
-    recap: { key: `gallery-chat:${n + 1}`, text },
-  }));
-  return (
-    <div className="acpmux-shell" style={{ padding: 16, display: "grid", gap: 16 }}>
-      {oneRecap(rows, () => []).map((row) =>
-        row.recap ? <RecapNote key={row.id} recap={row.recap} onDismiss={() => {}} /> : null,
-      )}
-    </div>
-  );
-}
-
-export default componentEntry<{ look: RecapLook; readOnly?: boolean; stack?: boolean }>({
+export default componentEntry<{ look: RecapLook; readOnly?: boolean }>({
   id: "agent-pane.recap-note",
   title: "Session recap row",
   area: "Agent pane",
@@ -65,8 +37,7 @@ export default componentEntry<{ look: RecapLook; readOnly?: boolean; stack?: boo
   widths: { narrow: 420, normal: 640, wide: 820 },
   covers: ["agent-session/acpmux/conversation/RecapNote.tsx"],
   styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
-  load: async () => (props: { look: RecapLook; readOnly?: boolean; stack?: boolean }) =>
-    props.stack ? <OnePerChat /> : <RecapLooks {...props} />,
+  load: async () => RecapLooks,
   variants: {
     card: {
       note: "Chosen: a hairline card with a ×, as Claude's own recap card; muted text, the lead-in in the body color.",
@@ -79,10 +50,6 @@ export default componentEntry<{ look: RecapLook; readOnly?: boolean; stack?: boo
     rule: {
       note: "A left rule like a quote; reads as quoted text from someone else.",
       props: { look: "rule" },
-    },
-    "one-per-chat": {
-      note: "A chat with a recap from each of four returns, all saying the same thing: one card, the newest.",
-      props: { look: "card", stack: true },
     },
     "read-only": {
       note: "A shared chat's guest or a replay: the card with no ×, which would do nothing there.",

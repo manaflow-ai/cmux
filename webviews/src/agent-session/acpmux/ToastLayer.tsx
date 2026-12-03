@@ -5,21 +5,18 @@
 // the composer and the rows never move when a toast comes or goes. A toast dragged elsewhere
 // settles at one of six anchors (ui/anchors.ts): the bottom row stands on this same line, so a
 // bottom toast still never covers the composer; the top row hangs under the chat's header.
-import { memo } from "react";
 import type { DeckAlign, DragFeel } from "../../ui/NoticeDeck";
 import { NoticeStack, type NoticeQueue, type StackLayout } from "../../ui/NoticeStack";
-import type { ToastLook } from "../../ui/toastsV2.experiment";
 import { useT } from "./i18n";
 import "./toastLayer.css";
 
 /// `layout` and `align` are the gallery's compared options; the pane ships the default deck.
-function ToastLayerView({
+export function ToastLayer({
   queue,
   topHost,
   layout = "stacked",
   align = "center",
   drag = "ghosts",
-  look,
 }: {
   queue: NoticeQueue;
   /** The box at the chat's top edge (under the header) where the top anchors' decks are drawn. */
@@ -28,8 +25,6 @@ function ToastLayerView({
   align?: DeckAlign;
   /** How a dragged toast feels; the pane ships `ghosts` (ToastLayer.gallery.tsx says why). */
   drag?: DragFeel;
-  /** The toasts-v2 arm (the gallery pins one); default the experiment's. */
-  look?: ToastLook;
 }) {
   const t = useT();
   return (
@@ -40,14 +35,8 @@ function ToastLayerView({
         align={align}
         drag={drag}
         topHost={topHost}
-        look={look}
         dismissLabel={t("toast.dismiss")}
-        label={t("toast.region")}
       />
     </div>
   );
 }
-
-// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
-// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
-export const ToastLayer = memo(ToastLayerView);

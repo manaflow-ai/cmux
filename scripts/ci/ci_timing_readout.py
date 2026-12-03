@@ -367,15 +367,6 @@ def get_json(url: str, token: str | None = None, timeout: float = 15) -> dict:
         return json.load(response)
 
 
-def _refused(error: BaseException) -> str:
-    """ERROR with GitHub's reason when it is an HTTP refusal (scripts/ci/github_refusal.py)."""
-    try:
-        from github_refusal import describe  # noqa: PLC0415 - a log line only; a checkout without it says less
-    except ImportError:
-        return str(error)
-    return describe(error)
-
-
 def fetch_jobs(api: str, repo: str, run_id: str, attempt: str, token: str) -> list[dict]:
     jobs: list[dict] = []
     for page in (1, 2, 3):
@@ -395,7 +386,7 @@ def main() -> int:
     try:
         jobs = fetch_jobs(env.get("GITHUB_API_URL", "https://api.github.com"), repo, run_id, attempt, env.get("GH_TOKEN", ""))
     except Exception as error:  # noqa: BLE001 - a readout never fails CI
-        print(f"ci timing readout: could not list this run's jobs: {_refused(error)}", file=sys.stderr)
+        print(f"ci timing readout: could not list this run's jobs: {error}", file=sys.stderr)
         return 0
     stats, note = None, ""
     base = env.get("CI_TIMING_STATS_URL", "").strip()

@@ -1,4 +1,4 @@
-import { useId, useState, memo } from "react";
+import { useId, useState } from "react";
 import { useT } from "./i18n";
 import { useNoticeTurn } from "./noticeSlotModel";
 import { useScrollEdges } from "../../ui/scrollEdges";
@@ -6,7 +6,7 @@ import { type ForumRule } from "./rulesNoticeModel";
 /// The forum's current rules, pinned above the composer: one line with the newest rule, and
 /// Show All for the Rules view, every rule with its author and how many agents acked it.
 /// Nothing while there are none.
-function RulesNoticeView({ rules }: { rules: ForumRule[] }) {
+export function RulesNotice({ rules }: { rules: ForumRule[] }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const listId = useId();
@@ -51,7 +51,7 @@ function RulesNoticeView({ rules }: { rules: ForumRule[] }) {
             ))}
           </ul>
         ) : (
-          <p className="acpmux-host-error-message acpmux-rules-newest">
+          <p className="acpmux-host-error-message acpmux-rules-newest" title={newest.body}>
             <span className="acpmux-rules-key">{newest.key}</span> {newest.body}
           </p>
         )}
@@ -59,7 +59,3 @@ function RulesNoticeView({ rules }: { rules: ForumRule[] }) {
     </section>
   );
 }
-
-// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
-// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
-export const RulesNotice = memo(RulesNoticeView);

@@ -5,7 +5,6 @@ use super::client_ids::{
     requested_reopen_tab_id,
 };
 use super::*;
-use crate::mux::resource_content::collect_screen_split_ids;
 use crate::state::app_workspaces::{APP_WORKSPACE_FIELD, APP_WORKSPACE_NAME_FIELD};
 use cmux_json::JsonSet as _;
 
@@ -104,7 +103,6 @@ impl Mux {
                     "bad request: around split {around} does not end at pane {target}"
                 );
             }
-            quick_terminal::refuse_second_make(state, resolved.pane, fields)?;
         }
         if topology_effect_may_create_workspace(operation) {
             let mutation = context.mutation.reservation();
@@ -362,7 +360,6 @@ impl Mux {
                             size: effect_cell_size(fields)?,
                             ratio: None,
                             viewport_width: None,
-                            fit: false,
                             row_height: None,
                             focus: true,
                         },
@@ -412,10 +409,6 @@ impl Mux {
                             .get("viewport_width")
                             .and_then(Value::as_f64)
                             .map(|value| value as f32),
-                        fit: fields
-                            .get(PANE_SPLIT_FIT_FIELD)
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false),
                         row_height: rows::row_height_field(fields)?,
                         // Absent only on the daemon's own and the user's
                         // splits: the resource router sends `focus: false`
@@ -443,20 +436,12 @@ impl Mux {
                     optional_owned_string(fields, "name")?,
                     effect_cell_size(fields)?,
                     effect_on_exit(fields)?,
-                    Default::default(),
+                    None,
                 )
                 .map(|created| created.path)
             }
             ResourceOperation::TabCreateTerminal => {
                 let slots = self.effect_slots(&path)?;
-                // `after` (tab-create-terminal-after-v1) names a tab of the pane
-                // the tab lands in, as for a browser; a workspace-wide create has
-                // no strip to place it in.
-                anyhow::ensure!(
-                    slots.pane.is_some()
-                        || !fields.contains_key(browser_tab_create::PUBLIC_AFTER_FIELD),
-                    "bad request: after names a tab of the pane the tab lands in, and this create has no pane"
-                );
                 match slots.pane {
                     Some(pane) => self.effect_add_terminal_tab(
                         intent,
@@ -466,7 +451,7 @@ impl Mux {
                         optional_owned_string(fields, "name")?,
                         effect_cell_size(fields)?,
                         None,
-                        self.terminal_spot_after(fields, pane)?,
+                        tab_strip::tab_slot::effect_index(fields),
                     ),
                     None if slots.workspace.is_some() => self.effect_create_terminal_in_workspace(
                         intent,
@@ -498,14 +483,6 @@ impl Mux {
             ResourceOperation::TabCreateBrowser => {
                 let slots = self.effect_slots(&path)?;
                 let size = effect_browser_cell_size(self, fields)?;
-                // `after` names a tab of the pane the tab lands in; a pane-less
-                // request has its pane filled before here, so this refuses only a
-                // workspace-wide create, which has no strip to place it in.
-                anyhow::ensure!(
-                    slots.pane.is_some()
-                        || !fields.contains_key(browser_tab_create::PUBLIC_AFTER_FIELD),
-                    "bad request: after names a tab of the pane the tab lands in, and this create has no pane"
-                );
                 let identity = self.effect_browser_reservation(intent)?;
                 let surface = match slots.pane {
                     Some(pane) => self.new_browser_tab_for_effect(fields, pane, size, identity)?,
@@ -732,9 +709,6 @@ impl Mux {
             &workspace_mutation,
             crate::state::home_store::EmptyWorkspaceMark::ephemeral(ephemeral),
             focus,
-            // Only `workspace.create` names the workspace it makes here: the
-            // caller's own name (CLI and MCP `--name`), pinned (#56422).
-            true,
         )?;
         crate::debug_spans::mark("effect.workspace_created");
         self.effect_create_terminal_in_workspace(intent, placement.workspace, options)
@@ -790,6 +764,113 @@ impl Mux {
         Ok(CreatedTerminalEffect { path })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn effect_add_terminal_tab(
+        self: &Arc<Self>,
+        intent: &Value,
+        target: PaneId,
+        argv: Option<Vec<String>>,
+        cwd: Option<String>,
+        name: Option<String>,
+        size: Option<(u16, u16)>,
+        on_exit: Option<TerminalOnExit>,
+        index: Option<usize>,
+    ) -> anyhow::Result<CreatedTerminalEffect> {
+        // `pinned-dock-v1`: a pinned column that takes no tabs refuses
+        // before anything spawns, and again when the tab attaches.
+        let operation = ResourceOperation::TabCreateTerminal.wire_name();
+        self.with_state(|state| ensure_pane_takes_tabs(operation, state, target))?;
+        let workspace_key = self
+            .workspace_key_for_pane(target)
+            .with_context(|| format!("pane {target} has no workspace"))?;
+        let cwd = self.new_terminal_cwd(cwd, Some(target), None);
+        let reservation = self.effect_terminal_reservation(
+            intent,
+            &workspace_key,
+            argv.as_deref(),
+            cwd.as_deref(),
+            name.as_deref(),
+            size,
+            on_exit,
+        )?;
+        let surface =
+            self.spawn_surface_in_workspace_reserved(&workspace_key, cwd, size, argv, reservation)?;
+        if let Some(name) = name {
+            surface.set_name(Some(name));
+        }
+        let active_at = self.next_active_at();
+        let notifications = self.tree_decorations_placing(&surface);
+        let mut refused = None;
+        let attached = {
+            let mut state = self.state.lock().unwrap();
+            if let Err(error) = ensure_pane_takes_tabs(operation, &state, target) {
+                refused = Some(error);
+            }
+            let pane = if refused.is_some() { None } else { state.panes.get_mut(&target) };
+            let delta = match pane {
+                Some(pane) => {
+                    // At its end, or at the strip index the creation names
+                    // (`tab_slot`: Reopen Closed puts a tab back in place).
+                    let index = tab_strip::tab_slot::slot(index, pane.tabs.len());
+                    pane.tabs.insert(index, surface.id);
+                    pane.active_tab = index;
+                    pane.active_at = active_at;
+                    fence_layout_undo_for_tab_membership(&mut state, &[target]);
+                    state.register_placed_tab_identity(surface.id);
+                    let (workspace_index, screen_index) =
+                        state.screen_of(target).expect("live pane belongs to a screen");
+                    let workspace = state.workspaces[workspace_index].id;
+                    let screen = state.workspaces[workspace_index].screens[screen_index].id;
+                    let entity = crate::server::tree_entity_json(
+                        &state,
+                        &notifications,
+                        TreeDeltaKind::TabAdded,
+                        surface.id,
+                    )
+                    .expect("new terminal tab is present in tree snapshot");
+                    Some(TreeDelta {
+                        kind: TreeDeltaKind::TabAdded,
+                        workspace,
+                        screen: Some(screen),
+                        pane: Some(target),
+                        surface: Some(surface.id),
+                        index: Some(index),
+                        entity,
+                        workspace_revision: None,
+                        transaction: None,
+                        mutation: None,
+                    })
+                }
+                None => None,
+            };
+            delta
+                .map(|delta| {
+                    self.created_resource_path_in_state(&state, surface.id)
+                        .map(|path| (delta, CreatedTerminalEffect { path }))
+                })
+                .transpose()?
+        };
+        if let Some(error) = refused {
+            self.fail_hosted_terminal_attachment(
+                &surface,
+                "resource-terminal-tab-attach-failed",
+                "pinned-column-takes-no-tabs",
+            )?;
+            return Err(error);
+        }
+        let Some((delta, created)) = attached else {
+            self.fail_hosted_terminal_attachment(
+                &surface,
+                "resource-terminal-tab-attach-failed",
+                "pane-disappeared-before-attach",
+            )?;
+            anyhow::bail!("pane disappeared while creating tab");
+        };
+        self.emit_tree_delta(delta, true);
+        self.reap_if_dead(&surface);
+        Ok(created)
+    }
+
     pub(super) fn effect_rename_created_screen(
         &self,
         surface: SurfaceId,
@@ -808,19 +889,8 @@ impl Mux {
         target: PaneId,
         options: PaneAddOptions<'_>,
     ) -> anyhow::Result<CreatedTerminalEffect> {
-        let PaneAddOptions {
-            direction,
-            argv,
-            cwd,
-            size,
-            ratio,
-            viewport_width,
-            fit,
-            row_height,
-            focus,
-        } = options;
-        // `fit` makes a column too; its width is set once the screen is known.
-        let viewport_width = viewport_width.or(fit.then_some(FIT_SCROLLING_COLUMN_WIDTH));
+        let PaneAddOptions { direction, argv, cwd, size, ratio, viewport_width, row_height, focus } =
+            options;
         let split_direction = direction
             .map(|direction| {
                 Ok(match direction {
@@ -883,7 +953,7 @@ impl Mux {
             (viewport_width.is_some() || row_height.is_some()).then(|| self.next_id());
         let base_row_id = row_height.map(|_| self.next_id());
         let active_at = self.next_active_at();
-        let notifications = self.tab_decorations_placing(&surface);
+        let notifications = self.tree_decorations_placing(&surface);
         // A conversation tab's split (`conversation-tab-split-v1`): its one
         // `pane-added` carries the client transaction.
         let transaction = intent["fields"].as_object().and_then(frontend_browser_transaction);
@@ -905,9 +975,9 @@ impl Mux {
                     "split_id_exists: {split_public_id}"
                 );
             }
-            let (workspace, screen_index) =
-                state.screen_of(target).context("pane disappeared before new pane attachment")?;
-            quick_terminal::refuse_second_make_at_attach(&state, workspace, intent, operation)?;
+            let Some((workspace, screen_index)) = state.screen_of(target) else {
+                anyhow::bail!("pane disappeared before new pane attachment");
+            };
             if viewport_width.is_none() {
                 ensure_pane_column_not_agent_chat(operation, &state, target, splits_down(&state))?;
             }
@@ -915,8 +985,6 @@ impl Mux {
             let screen_id = state.workspaces[workspace].screens[screen_index].id;
             let screen = &mut state.workspaces[workspace].screens[screen_index];
             let before = screen.layout_snapshot();
-            let mut old_splits = HashSet::new();
-            collect_screen_split_ids(screen, &mut old_splits);
             if let Some(height) = row_height {
                 anyhow::ensure!(
                     screen.insert_layout_row_below(
@@ -933,16 +1001,10 @@ impl Mux {
                 let base = base_column_id.expect("viewport column reserved a base id");
                 // `direction: "left"` (`column-left-v1`) opens the column before the target's.
                 let before = split_direction.is_some_and(|(_, before_target)| before_target);
-                // A `fit` column on a screen that fits the window shares it.
-                let fits = fit && screen.strip_fits_window();
-                let column_id = column.id;
                 anyhow::ensure!(
                     screen.insert_layout_column_beside(target, base, column, before),
                     "target pane disappeared from its layout"
                 );
-                if fits {
-                    screen.fit_strip_after_insert(column_id);
-                }
             } else if let Some((dir, before_target)) = split_direction {
                 let split = split_id.expect("split direction reserves an id");
                 let in_viewport_column = screen.layout_columns_active();
@@ -1014,8 +1076,6 @@ impl Mux {
                 screen.active_pane = pane_id;
             }
             screen.zoomed_pane = None;
-            // `floating-panes-v1`, `quick-terminal-v1`: the list follows the new layout; a quick terminal floats.
-            quick_terminal::settle_new_pane(screen, pane_id, before.active_pane, intent);
             screen.record_layout_change(before, vec![pane_id], None);
             if let (Some(split), Some(public_id)) = (split_id, split_public_id) {
                 state.resource_indexes.splits.insert(public_id.clone(), split);
@@ -1034,8 +1094,8 @@ impl Mux {
             if focus {
                 stamp_pane_focus(self, &mut state, pane_id);
             }
-            Self::reindex_screen_after_growth(&mut state, workspace, screen_index, &old_splits);
-            let entity = crate::tree_wire::tree_entity_json(
+            Self::rebuild_split_screen_index(&mut state);
+            let entity = crate::server::tree_entity_json(
                 &state,
                 &notifications,
                 TreeDeltaKind::PaneAdded,

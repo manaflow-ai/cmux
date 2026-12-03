@@ -27,7 +27,7 @@ struct HomeGroupMemberRow: View {
             Spacer(minLength: Metrics.space2)
             if let onRemove {
                 Button(HomeConversationStrings.infoRemove) { onRemove() }
-                    .buttonStyle(.cmuxPressFill)
+                    .buttonStyle(.plain)
                     .font(Font(Typography.caption))
                     .foregroundStyle(colors.danger)
                     .accessibilityIdentifier("cmux.home.groupInfo.remove.\(member.id.rawValue)")

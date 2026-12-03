@@ -10,14 +10,10 @@ usage() {
 Usage:
   ./scripts/verify-cmux-tui-hosted.sh --filter <rust-test-name>
   ./scripts/verify-cmux-tui-hosted.sh --filter chatmux_relay
-  ./scripts/verify-cmux-tui-hosted.sh --filter windows
   ./scripts/verify-cmux-tui-hosted.sh --full
   ./scripts/verify-cmux-tui-hosted.sh [--cancel-on-timeout] --filter <name> | --full
-  ./scripts/verify-cmux-tui-hosted.sh --full --no-fail-fast
 
 --filter runs matching Rust tests on hosted Linux and macOS.
-The reserved `windows` filter runs the Windows Rust tests alone, on the Windows
-runner, with no macOS or Linux test job (a Windows change before it merges).
 The reserved `chatmux_relay` filter runs the complete `chatmux-relay` package;
 Cargo test names do not include their package name, so a plain test-name filter
 cannot select that crate.
@@ -36,30 +32,16 @@ The wait ends after CMUX_TUI_HOSTED_TIMEOUT_SECONDS (default 7200). The hosted
 run is not cancelled then: the script prints the run URL and how to keep
 waiting, and exits with status 3. Ctrl-C cancels the hosted run.
 --cancel-on-timeout also cancels the hosted run when the wait ends (exit 1).
-
-A run state that cannot be read is not "still running": after
-CMUX_TUI_HOSTED_UNREADABLE_READS (default 3) failed reads in a row the script
-stops waiting, prints the read's error and the run URL, and exits with status
-5. The run is not cancelled.
-
-Fail fast (--filter and --full): the first job that fails cancels the rest of the run, so a
-red run ends at its first failure instead of running every other job on (each
-job's "Fail fast (cancel the run)" step). The script then reports the failure
-at once, with no wait for a CI rescue. --no-fail-fast runs every job to its
-end (to see every failure of one commit in one run).
 EOF
 }
 
 mode=""
 test_filter=""
 cancel_on_timeout=false
-fail_fast=true
 args=()
 for arg in "$@"; do
   if [[ "$arg" == "--cancel-on-timeout" ]]; then
     cancel_on_timeout=true
-  elif [[ "$arg" == "--no-fail-fast" ]]; then
-    fail_fast=false
   else
     args+=("$arg")
   fi
@@ -101,13 +83,6 @@ timeout_seconds="${CMUX_TUI_HOSTED_TIMEOUT_SECONDS:-7200}"
 rescue_window_seconds="${CMUX_TUI_HOSTED_RESCUE_WINDOW_SECONDS:-300}"
 # The shortest time between two waiter rounds.
 round_seconds="${CMUX_TUI_HOSTED_ROUND_SECONDS:-30}"
-# How many state reads in a row may fail before the wait ends as unreadable
-# (exit 5). A state that cannot be read is never "still running".
-unreadable_reads_limit="${CMUX_TUI_HOSTED_UNREADABLE_READS:-3}"
-if [[ ! "$unreadable_reads_limit" =~ ^[1-9][0-9]*$ ]]; then
-  echo "error: CMUX_TUI_HOSTED_UNREADABLE_READS must be a positive integer" >&2
-  exit 2
-fi
 if [[ ! "$timeout_seconds" =~ ^[1-9][0-9]*$ ]]; then
   echo "error: hosted verification timeout must be a positive integer" >&2
   exit 2
@@ -138,31 +113,17 @@ if [[ -n "$(git status --porcelain --untracked-files=normal)" ]]; then
 fi
 
 branch="$(git symbolic-ref --quiet --short HEAD || true)"
-if [[ -n "$branch" ]]; then
-  upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)"
-  if [[ "$upstream" == */* ]]; then
-    remote="${upstream%%/*}"
-    remote_branch="${upstream#*/}"
-  else
-    remote="origin"
-    remote_branch="$branch"
-  fi
+if [[ -z "$branch" ]]; then
+  echo "error: hosted verification requires a pushed branch, not detached HEAD" >&2
+  exit 1
+fi
+upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)"
+if [[ "$upstream" == */* ]]; then
+  remote="${upstream%%/*}"
+  remote_branch="${upstream#*/}"
 else
-  # A detached HEAD is enough when this commit is already a pushed branch's head:
-  # the dispatch below names a ref, so the branch holding this commit is the ref,
-  # whether or not a local branch is checked out at it. A clean detached worktree
-  # at a commit whose branch is checked out elsewhere is the usual way to verify.
   remote="origin"
-  remote_branch="$(git for-each-ref --points-at HEAD --format='%(refname:lstrip=3)' \
-    "refs/remotes/$remote" | grep -v '^HEAD$' | head -n 1)"
-  if [[ -z "$remote_branch" ]]; then
-    echo "error: HEAD is detached and no $remote branch is known to point at it" >&2
-    echo "push this commit as a branch, then verify from that tree:" >&2
-    echo "  git push $remote HEAD:refs/heads/BRANCH" >&2
-    exit 1
-  fi
-  branch="$remote_branch"
-  echo "note: HEAD is detached at $(git rev-parse --short HEAD); verifying as $remote/$remote_branch, which points at it"
+  remote_branch="$branch"
 fi
 remote_ref="$remote/$remote_branch"
 remote_url="$(git remote get-url "$remote")"
@@ -326,12 +287,6 @@ done <<< "$open_run_lookup"
 echo "Dispatching $mode verification for $commit"
 # return_run_details makes the dispatch answer with the run it created, so
 # there is no run list to poll for it.
-# Sent only to opt out: a branch whose cmux-tui.yml predates the fail_fast
-# input refuses a dispatch naming it, and the input's default is true.
-fail_fast_input=()
-if [[ "$fail_fast" == false ]]; then
-  fail_fast_input=(-f "inputs[fail_fast]=false")
-fi
 dispatch() {
   gh api -X POST "repos/$REPO/actions/workflows/$WORKFLOW/dispatches" \
     -f "ref=$remote_branch" \
@@ -339,7 +294,6 @@ dispatch() {
     -f "inputs[mode]=$mode" \
     -f "inputs[test_filter]=$test_filter" \
     -f "inputs[request_id]=$request_id" \
-    ${fail_fast_input[@]+"${fail_fast_input[@]}"} \
     -F return_run_details=true \
     --jq '.workflow_run_id // ""' 2>"$temp_dir/dispatch.err"
 }
@@ -504,50 +458,17 @@ exec 3<> "$watch_result_fifo"
     exec 5>&-
     rm -f "$done_fifo"
   }
-  # Reads the run's status, conclusion and attempt. A gh that has no
-  # `attempt` field refuses the whole read (cmuxterm-hq#10604: every read
-  # failed, and the script waited out its 2-hour deadline after the run had
-  # passed), so that answer is read again without it, attempt "?". A read
-  # that fails or answers no known status sets run_status to "unreadable",
-  # never to a state that means "not done yet".
-  # Whether a job of the run cancelled it (its "Fail fast (cancel the run)" step
-  # ran and succeeded). One read, made only for a cancelled run; a read that
-  # fails answers no, which keeps the rescue wait.
-  run_failed_fast() {
-    local answer="$temp_dir/fail-fast"
-    : > "$answer"
-    run_child 60 gh run view --repo "$REPO" "$run_id" --json jobs \
-      --jq '[.jobs[] | select(.conclusion == "failure") | .steps[]? | select(.name == "Fail fast (cancel the run)" and .conclusion == "success")] | length' \
-      > "$answer" 2>/dev/null
-    [[ "$child_status" -eq 0 && "$(head -c 20 "$answer")" =~ ^[1-9] ]]
-  }
   read_run_state() {
     : > "$run_state_file"
     run_child 60 gh run view --repo "$REPO" "$run_id" --json status,conclusion,attempt \
-      --jq '"\(.status)|\(.conclusion)|\(.attempt)"' > "$run_state_file" 2> "$run_state_err"
-    if [[ "$child_status" -ne 0 ]] && grep -q 'Unknown JSON field: "attempt"' "$run_state_err"; then
-      : > "$run_state_file"
-      run_child 60 gh run view --repo "$REPO" "$run_id" --json status,conclusion \
-        --jq '"\(.status)|\(.conclusion)|?"' > "$run_state_file" 2> "$run_state_err"
-    fi
-    run_status="unreadable"
-    run_conclusion=""
+      --jq '"\(.status)|\(.conclusion)|\(.attempt)"' > "$run_state_file"
+    run_status="unknown"
+    run_conclusion="unknown"
     run_attempt="?"
     if [[ "$child_status" -eq 0 ]]; then
       # "|", not a tab: IFS whitespace would merge the empty conclusion of a
       # queued run into one separator.
-      local status="" conclusion="" attempt=""
-      IFS='|' read -r status conclusion attempt < "$run_state_file" || true
-      case "$status" in
-        queued|in_progress|completed|waiting|requested|pending)
-          run_status="$status"
-          run_conclusion="$conclusion"
-          run_attempt="${attempt:-?}"
-          ;;
-        *) printf 'gh answered no known run status: %s\n' "$(head -c 200 "$run_state_file")" > "$run_state_err" ;;
-      esac
-    elif [[ ! -s "$run_state_err" ]]; then
-      echo "gh run view exited $child_status" > "$run_state_err"
+      IFS='|' read -r run_status run_conclusion run_attempt < "$run_state_file" || true
     fi
   }
 
@@ -563,8 +484,6 @@ exec 3<> "$watch_result_fifo"
   deadline=$((SECONDS + timeout_seconds))
   waiter_log="$temp_dir/waiter.log"
   run_state_file="$temp_dir/run-state"
-  run_state_err="$temp_dir/run-state.err"
-  unreadable_reads=0
   have_glaeda=false
   command -v glaeda-gh >/dev/null 2>&1 && have_glaeda=true
   use_glaeda=$have_glaeda
@@ -590,15 +509,6 @@ exec 3<> "$watch_result_fifo"
     waiter_status=$child_status
     waited=$((SECONDS - round_start))
     read_run_state
-    if [[ "$run_status" == "unreadable" ]]; then
-      unreadable_reads=$((unreadable_reads + 1))
-      echo "warning: could not read the run's state (${unreadable_reads} of ${unreadable_reads_limit} in a row): $(tr '\n' ' ' < "$run_state_err" | head -c 300)" >&2
-      if (( unreadable_reads >= unreadable_reads_limit )); then
-        break
-      fi
-    else
-      unreadable_reads=0
-    fi
 
     # A run that ended other than in success may be re-run by the CI rescue:
     # cancelled (the run waited for a busy owned pool) or failed (a runner
@@ -606,12 +516,6 @@ exec 3<> "$watch_result_fifo"
     if [[ "$run_status" == "completed" ]]; then
       if [[ "$run_conclusion" == "success" ]]; then
         ended_since=""
-        break
-      fi
-      # The run cancelled itself after a job failed (fail fast): that is the
-      # result, and no rescue re-runs a job that failed in its own steps.
-      if [[ "$run_conclusion" == "cancelled" && -z "$ended_since" ]] && run_failed_fast; then
-        run_conclusion="failure (fail fast)"
         break
       fi
       if [[ -z "$ended_since" ]]; then
@@ -652,9 +556,7 @@ exec 3<> "$watch_result_fifo"
     fi
   done
   # The deadline came while a re-run may still follow: that is not a result.
-  if [[ "$run_status" == "unreadable" ]]; then
-    run_conclusion="$(tr '\n\t' '  ' < "$run_state_err" | head -c 300)"
-  elif [[ -n "$ended_since" ]]; then
+  if [[ -n "$ended_since" ]]; then
     run_status="ended-awaiting-rerun"
   fi
   set -e
@@ -670,15 +572,6 @@ if IFS=$'\t' read -r -t "$((timeout_seconds + 150))" run_status run_conclusion <
   wait "$watch_owner_pid" || true
   watch_owner_pid=""
   [[ "$run_status" == "completed" ]] && run_finished=true
-fi
-# The run's state could not be read: that is not "still running". Say so and
-# leave the run alone.
-if [[ "$run_status" == "unreadable" ]]; then
-  cancel_on_interrupt=false
-  stop_owned_process watch_owner_pid
-  echo "error: could not read hosted run $run_id's state ${unreadable_reads_limit} times in a row (${run_conclusion}); not cancelled: $run_url" >&2
-  echo "Read it with: glaeda-gh status run $REPO/$run_id --jobs (or wait on it: glaeda-gh wait run $REPO/$run_id)" >&2
-  exit 5
 fi
 # The deadline came with the run not done. The macOS queue can be longer than
 # the wait, so by default the run keeps going and the caller waits on it; it is
@@ -717,8 +610,6 @@ if [[ "$run_conclusion" != "success" ]]; then
   echo "Hosted verification failed: $run_url" >&2
   if [[ "$run_conclusion" == "cancelled" ]]; then
     echo "The run was cancelled outside this script and was not re-run within ${rescue_window_seconds}s." >&2
-  elif [[ "$run_conclusion" == "failure (fail fast)" ]]; then
-    echo "A job failed and cancelled the rest of the run (fail fast; --no-fail-fast runs every job)." >&2
   fi
   gh run view --repo "$REPO" "$run_id" --log-failed || true
   exit 1

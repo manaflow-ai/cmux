@@ -8,7 +8,8 @@
 //! [`check`] reads the command string, never runs it, and names one of three shapes:
 //!
 //! - the top level ends on `echo`, `printf`, `true`, `:` or `exit 0` after an earlier `;` or
-//!   newline list ran a real command whose failure nothing handled (no `set -e`, no `|| exit N`);
+//!   newline list ran a real command whose failure nothing handled (no `|| exit N`, and no `set -e`,
+//!   which does not cover a command left of `&&` or `||`);
 //! - the last list ends `|| true` (or `|| :`, `|| echo ...`, `|| exit 0`);
 //! - a pipeline (`a | b`, `a |& b`) in the last list, or anywhere after `set -e`, with a real
 //!   command left of a pipe and no `set -o pipefail` (or `set -euo pipefail`, `bash -o pipefail`)
@@ -18,7 +19,8 @@
 //! command's, with the options before `-c` (`-e`, `-o pipefail`, `-euo pipefail`) as its start.
 //!
 //! It is conservative: it warns only on a string it parsed. Quotes (`'`, `"`, `$'...'`),
-//! backslashes, `$(...)`, backticks, `${...}`, comments and redirections are read; a heredoc's body
+//! backslashes, `$(...)`, backticks, `${...}`, comments and redirections are read (a `$'...'` with
+//! `\x`, `\u`, octal or `\c` escapes is not a literal); a heredoc's body
 //! is skipped up to its delimiter. Anything else it does not follow gives no warning at all: a
 //! subshell or `{ ...; }` group, `if`/`for`/`while`/`case`/functions, `[[ ]]`, `!`, `time`, a
 //! `bash -c` payload that is not a plain literal (it holds `$` or a backtick), an unbalanced quote
@@ -52,7 +54,10 @@ fn check_from(command: &str, mut st: State, depth: usize) -> Option<String> {
         if let Some(why) = st.walk(list, false) {
             return Some(why);
         }
-        if !st.errexit && list.runs_real() && !list.handles_failure() {
+        // Under `set -e` a failure exits the shell, except left of `&&` or `||` (bash's errexit
+        // exceptions): `set -e; false && echo skipped; echo done` exits 0.
+        let exposed = if st.errexit { list.runs_real_left_of_and_or() } else { list.runs_real() };
+        if exposed && !list.handles_failure() {
             hidden_real = true;
         }
     }
@@ -362,6 +367,12 @@ fn lex_word(src: &mut Src) -> Option<Word> {
                 }
                 src.bump(1);
             }
+            '$' if src.at(1) == Some('\'') => {
+                src.bump(2);
+                if !ansi_c(src, &mut lit)? {
+                    expands = true;
+                }
+            }
             '$' | '`' => {
                 expands = true;
                 skip_expansion(src)?;
@@ -373,6 +384,45 @@ fn lex_word(src: &mut Src) -> Option<Word> {
         }
     }
     Some(Word { raw: src.text(from), lit: (!expands).then_some(lit) })
+}
+
+/// An ANSI-C quoted string's body (`$'...'`, the cursor past its `'`), decoded into `lit` up to
+/// and past its closing `'`. False when it holds an escape this does not decode (`\x`, `\u`,
+/// `\U`, octal, `\c`): it is still skipped, and the word is not a literal. `None` when it never
+/// ends.
+fn ansi_c(src: &mut Src, lit: &mut String) -> Option<bool> {
+    let mut decoded = true;
+    loop {
+        match src.peek()? {
+            '\'' => {
+                src.bump(1);
+                return Some(decoded);
+            }
+            '\\' => {
+                let c = match src.at(1)? {
+                    'n' => Some('\n'),
+                    't' => Some('\t'),
+                    'r' => Some('\r'),
+                    'a' => Some('\u{7}'),
+                    'b' => Some('\u{8}'),
+                    'e' | 'E' => Some('\u{1b}'),
+                    'f' => Some('\u{c}'),
+                    'v' => Some('\u{b}'),
+                    c @ ('\\' | '\'' | '"' | '?') => Some(c),
+                    _ => None,
+                };
+                match c {
+                    Some(c) => lit.push(c),
+                    None => decoded = false,
+                }
+                src.bump(2);
+            }
+            c => {
+                lit.push(c);
+                src.bump(1);
+            }
+        }
+    }
 }
 
 /// Past an expansion at the cursor (`$name`, `$?`, `$(...)`, `$((...))`, `${...}`, `$'...'`,
@@ -556,6 +606,12 @@ impl Cmd {
         self.named_words().iter().skip(1).map(|w| w.lit.as_deref()).collect()
     }
 
+    /// It ends the shell (or function) with the failure that reached it: `exit` but `exit 0`,
+    /// `return`, `exec`.
+    fn terminal(&self) -> bool {
+        matches!(self.name(), Some("exit" | "return" | "exec")) && self.masks().is_none()
+    }
+
     /// What it is when it always succeeds and so stands in for the exit before it.
     fn masks(&self) -> Option<String> {
         match self.name()? {
@@ -639,6 +695,20 @@ impl List {
         self.chain.iter().flatten().any(|c| !c.setup())
     }
 
+    /// Real work left of an `&&` or `||`, whose failure `set -e` does not exit on. A failure
+    /// left of a `|| exit N`, `|| return` or `|| exec ...` in the list reaches it (an `&&` skips
+    /// on to it), so the scan starts after the last one: `set -e; false || exit 1 && echo done`
+    /// keeps its failure.
+    fn runs_real_left_of_and_or(&self) -> bool {
+        let Some((_, left)) = self.chain.split_last() else { return false };
+        let ends = |i: usize| {
+            let joined = i.checked_sub(1).and_then(|o| self.ops.get(o)) == Some(&AndOr::Or);
+            joined && matches!(left.get(i).map(Vec::as_slice), Some([cmd]) if cmd.terminal())
+        };
+        let from = (0..left.len()).rev().find(|&i| ends(i)).map_or(0, |i| i.saturating_add(1));
+        left.get(from..).unwrap_or_default().iter().flatten().any(|c| !c.setup())
+    }
+
     /// It ends `|| exit N` (N not 0) or `|| exit`, which keeps a failure.
     fn handles_failure(&self) -> bool {
         if self.ops.last() != Some(&AndOr::Or) {
@@ -649,6 +719,176 @@ impl List {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "bg_exit_masking_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::check;
+
+    fn warns(cmd: &str) -> String {
+        check(cmd).unwrap_or_else(|| panic!("expected a warning for {cmd:?}"))
+    }
+
+    fn quiet(cmd: &str) {
+        assert_eq!(check(cmd), None, "expected no warning for {cmd:?}");
+    }
+
+    /// The 2026-11-11 wrapper: the exit is the echo's, not cmux-ci's.
+    #[test]
+    fn the_echo_of_its_exit_wrapper_warns() {
+        let cmd =
+            r#"cmux-ci test -- python3 x.py > /tmp/log 2>&1; echo "cmux-ci exit $?" >> /tmp/log"#;
+        assert_eq!(warns(cmd), "last stage is echo");
+        assert_eq!(warns("make test\nprintf 'done\\n'"), "last stage is printf");
+        assert_eq!(warns("cargo test; true"), "last stage is true");
+        assert_eq!(warns("cargo test; exit 0"), "last stage is exit 0");
+        assert_eq!(warns("cmux-ci test -- x && echo ok; :"), "last stage is :");
+    }
+
+    #[test]
+    fn or_true_warns() {
+        assert_eq!(warns("cmux-ci test -- x || true"), "|| true hides a failure");
+        assert_eq!(warns("cmux-ci test -- x || :"), "|| : hides a failure");
+        assert_eq!(warns("cmux-ci test -- x > log 2>&1 || echo failed"), "|| echo hides a failure");
+        assert_eq!(warns("set -e; cargo test || exit 0"), "|| exit 0 hides a failure");
+    }
+
+    #[test]
+    fn a_pipeline_without_pipefail_warns() {
+        assert_eq!(
+            warns("cmux-ci test -- python3 x.py | tee log"),
+            "pipeline without pipefail, so the exit is tee's"
+        );
+        assert_eq!(
+            warns("cargo test 2>&1 |& tail -50"),
+            "pipeline without pipefail, so the exit is tail's"
+        );
+        // set -e alone does not cover a pipe, and it makes an earlier pipeline's exit matter.
+        assert_eq!(
+            warns("set -e; make | tee log; ls"),
+            "pipeline without pipefail, so the exit is tee's"
+        );
+        // pipefail turned off again.
+        assert!(check("set -o pipefail; set +o pipefail; make | tee log").is_some());
+    }
+
+    #[test]
+    fn a_clean_command_does_not_warn() {
+        quiet("set -o pipefail; cmux-ci test -- python3 x.py | tee log");
+        quiet("set -euo pipefail; cmux-ci test -- python3 x.py | tee log");
+        quiet("set -eo pipefail\ncargo test 2>&1 | tail -50");
+        quiet("cmux-ci test -- x");
+        quiet("cmux-ci test -- x > log 2>&1");
+        quiet("cd /tmp && cargo test");
+        quiet("cargo build && echo built");
+        quiet("echo hello");
+        quiet("echo starting; cargo test");
+        quiet("cargo test; rc=$?; echo \"exit $rc\" >> log; exit $rc");
+        quiet("cargo test || exit 1; echo ran");
+        quiet("set -e; cargo test; echo done");
+        quiet("rm -f log || true; cmux-ci test -- x");
+        quiet("echo x | cmux-ci test -- y");
+        quiet("cat list | xargs cargo test");
+        quiet("cargo test; exit");
+        quiet("FOO=1 cargo test");
+        quiet("");
+        quiet("# just a comment\ncargo test # trailing");
+    }
+
+    /// Quoted operators are words, not operators.
+    #[test]
+    fn quoted_operators_are_words() {
+        quiet(r#"cmux-ci test -- python3 -c 'print(1); exit(0)'"#);
+        quiet(r#"git commit -m "fix: a | b; echo" "#);
+        quiet(r#"grep -E 'a|b' file"#);
+        quiet(r#"echo "a; b" > x; cargo test"#);
+        quiet("printf '%s\\n' x\\;y");
+        quiet(r#"cargo test --message "$(git log -1 | head -1)""#);
+        quiet("cargo test `echo a | tr a b`");
+        assert_eq!(warns(r#"cargo test "a|b"; echo 'x; y'"#), "last stage is echo");
+    }
+
+    /// A `bash -c` payload is read when it is a literal; one that expands is not.
+    #[test]
+    fn a_bash_c_payload_is_read_when_literal() {
+        assert_eq!(warns(r#"bash -c 'cmux-ci test -- x; echo "exit $?"'"#), "last stage is echo");
+        assert_eq!(
+            warns("bash -lc \"cargo test | tee log\""),
+            "pipeline without pipefail, so the exit is tee's"
+        );
+        quiet("bash -o pipefail -c 'cargo test | tee log'");
+        quiet("bash -euo pipefail -c 'cargo test | tee log'");
+        quiet(r#"bash -c "cargo test $ARGS; echo done""#);
+        quiet("bash script.sh");
+        quiet("bash -c 'cargo test'");
+        assert_eq!(warns("bash -c 'cargo test' || true"), "|| true hides a failure");
+    }
+
+    /// An ANSI-C quoted payload (`$'...'`) is decoded and read like any literal; one with an
+    /// escape it does not decode (`\x`, `\u`, octal, `\c`) is not read.
+    #[test]
+    fn an_ansi_c_payload_is_decoded_and_read() {
+        assert_eq!(warns("bash -c $'false; echo done'"), "last stage is echo");
+        assert_eq!(warns("bash -c $'cargo test\\necho \\'done\\''"), "last stage is echo");
+        assert_eq!(
+            warns("bash -c $'cargo test\\t| tee log'"),
+            "pipeline without pipefail, so the exit is tee's"
+        );
+        quiet("bash -c $'cargo test'");
+        quiet("bash -c $'cargo test \\x7c tee log'");
+        quiet("bash -o pipefail -c $'cargo test | tee log'");
+        quiet("printf $'%s\\n' a; cargo test");
+    }
+
+    /// `set -e` does not exit on a failure left of `&&` or `||` (bash's errexit exceptions), so a
+    /// failing command there is still hidden by a last-stage echo.
+    #[test]
+    fn errexit_does_not_cover_the_left_of_an_and_or() {
+        assert_eq!(warns("set -e; false && echo skipped; echo done"), "last stage is echo");
+        assert_eq!(
+            warns("set -euo pipefail\ncargo build || cargo clean\necho done"),
+            "last stage is echo"
+        );
+        quiet("set -e; false; echo done");
+        quiet("set -e; cargo test || exit 1; echo done");
+        quiet("set -e; cd x && cargo test; echo done");
+        quiet("set -e; echo a && cargo test; echo done");
+    }
+
+    /// A failure left of a `|| exit N`, `|| return` or `|| exec` reaches it, so it is not hidden
+    /// (#41270 review F1); work after it, or before an `&& exit` a failure skips, still is.
+    #[test]
+    fn errexit_scan_stops_at_a_terminal_exit() {
+        quiet("set -e; false || exit 1 && echo done; echo final");
+        quiet("set -e; cargo test && cargo doc || exit 2 && echo built; echo final");
+        quiet("set -e; cargo test || return && echo done; echo final");
+        quiet("set -e; cargo test || exec false && echo done; echo final");
+        assert_eq!(
+            warns("set -e; false || exit 1 && make && echo done; echo final"),
+            "last stage is echo"
+        );
+        assert_eq!(warns("set -e; false && exit 1 && echo done; echo final"), "last stage is echo");
+        assert_eq!(warns("set -e; false || exit 0 && echo done; echo final"), "last stage is echo");
+    }
+
+    /// A heredoc's body is skipped: its `|` and `;` are text.
+    #[test]
+    fn heredoc_bodies_are_skipped() {
+        quiet("cat > x.py <<'EOF'\nprint('a | b'); exit 0\nEOF\npython3 x.py");
+        quiet("python3 - <<-EOF\n\tprint(1) || true\n\tEOF\n");
+        assert_eq!(warns("cat > x <<EOF\nhi\nEOF\ncargo test; echo done"), "last stage is echo");
+        // No end delimiter: not read.
+        quiet("cat <<EOF\ncargo test | tee\n");
+    }
+
+    /// What it does not follow gives no warning (module docs).
+    #[test]
+    fn what_it_cannot_read_does_not_warn() {
+        quiet("(cargo test; echo done)");
+        quiet("{ cargo test; echo done; }");
+        quiet("if cargo test; then echo ok; fi");
+        quiet("for i in 1 2; do cargo test; done; echo done");
+        quiet("[[ -f x ]] || true");
+        quiet("cargo test 'unbalanced");
+        quiet("cargo test; echo done &");
+        quiet("case x in a) echo;; esac");
+    }
+}

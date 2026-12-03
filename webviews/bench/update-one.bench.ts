@@ -12,11 +12,10 @@
 // TaskDuration, which other processes on a busy runner do not add to) from the call until two frames
 // after it have rendered, less the median of as many no-op rounds (the same two frames, no change):
 // the main-thread work of one update, which a 120 Hz display needs under 8.3 ms at any size. Also counted per change: the
-// components that rendered (`acpmuxPerf.renders`: the pane root, the composer, the transcript and its
-// rows), long tasks.
+// components that rendered (`acpmuxPerf.renders`: the pane root, the transcript and its rows, the
+// home lists and their rows), long tasks.
 //   kinds    status (done -> working -> input -> done), unread, title, cost (usageStats.costUsd24h)
-//   surfaces home   a new chat: the plain new chat and its composer (EmptyState.tsx; it lists no
-//                   other chat since 2026-11-23, so the change is one this chat draws nothing of);
+//   surfaces home   a new chat's home: the composer and the Waiting on you inbox (HomeLists.tsx);
 //            chat   a long chat open (`loadSeed(TURNS, {light: true})`) beside the list: the change
 //                   is another chat's, which this chat draws nothing of.
 // Not here: the sidebar session list is native (Swift: SidebarRowFeed patches one row per frame);
@@ -29,13 +28,10 @@
 //   bun bench/update-one.bench.ts [--sizes 100,1000,3000] [--changes 40] [--turns 4000] [--surfaces home,chat]
 /// <reference types="bun" />
 import path from "node:path";
-import { chromium } from "./browsers";
-import type { CDPSession, Page } from "playwright";
+import { chromium, type CDPSession, type Page } from "playwright";
 import { SourceMapConsumer, type RawSourceMap } from "source-map-js";
 import { warmViteServer } from "../test/support/warmDevServer";
-import { requireProductionReact, installReactWatch } from "./support/benchPage";
 import { perfRow, TARGET_MS } from "./perfRow";
-import { UPDATE_ONE_READY, type UpdateOneSurface } from "./updateOneSurfaces";
 
 const argv = process.argv.slice(2);
 const flag = (name: string) => {
@@ -57,7 +53,7 @@ if (SIZES.some((size) => !Number.isInteger(size) || size < 0) || !(CHANGES > 0) 
 }
 const webviews = path.resolve(import.meta.dir, "..");
 
-type Surface = UpdateOneSurface;
+type Surface = "home" | "chat";
 type Kind = (typeof KINDS)[number];
 type Sample = { ms: number[]; idleMs: number[]; renders: Record<string, number>; longMs: number; changes: number };
 
@@ -213,38 +209,22 @@ function printProfile(profile: Profile, size: number) {
 
 async function openPage(page: Page, port: number, size: number, surface: Surface) {
   await page.addInitScript((count) => {
-    const mock = globalThis as { cmuxAcpmuxMockListSize?: number; cmuxAcpmuxMockPaged?: boolean };
-    mock.cmuxAcpmuxMockListSize = count;
-    // The list in pages of the client's `limit`, as acpmux sends it (mock.ts `listPage`).
-    mock.cmuxAcpmuxMockPaged = true;
+    (globalThis as { cmuxAcpmuxMockListSize?: number }).cmuxAcpmuxMockListSize = count;
   }, size);
-  // Before the page's own code: the recorder has to see react-dom's request
-  // (bench/support/benchPage.ts installReactWatch).
-  await installReactWatch(page);
   await page.goto(`http://127.0.0.1:${port}/?mock`);
   await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, { timeout: 60_000 });
-  // After the pane is up, not right after `goto`: react-dom rides a lazy chunk the page fetches when
-  // it mounts, and asking before that read as "no react-dom on this page". This bench already asks
-  // Vite for production mode; the check says so from the code the page loaded, so a config change
-  // cannot turn these numbers into dev numbers quietly (bench/support/benchPage.ts).
-  await requireProductionReact(page, { dev: false });
   if (surface === "chat") {
     const seeded = (await page.evaluate(
       (turns) => (window as any).cmuxAcpmuxDebug.loadSeed(turns, { light: true }),
       TURNS,
     )) as Record<string, any>;
     if (seeded.error) throw new Error(`loadSeed: ${seeded.error}`);
+    await page.locator(".acpmux-scroll").first().waitFor({ timeout: 60_000 });
   } else {
-    // A new chat: the plain new chat over the composer, which lists no other chat.
+    // A new chat: its home shows the composer and the inbox of every other chat's waiting asks.
     await page.evaluate(() => (window as any).cmuxAcpmuxActions["chat.new"]({ harness: "claude" }));
+    await page.locator(".acpmux-home-inbox").first().waitFor({ timeout: 60_000 });
   }
-  // What the pane draws once the surface is up (updateOneSurfaces.ts, held to the product by
-  // test/bench-update-one-surfaces.test.ts).
-  // The plain new chat is an empty box until a tour offer fills it: attached is all there is to wait for.
-  await page.waitForSelector(UPDATE_ONE_READY[surface], {
-    state: surface === "home" ? "attached" : "visible",
-    timeout: 60_000,
-  });
   // Let the open settle: list reads, read-ahead and fonts.
   await page.waitForTimeout(1500); // fixed-wait: the page's idle read-ahead (600 ms) and list pages land first.
 }
@@ -278,6 +258,9 @@ const vite = await createServer({
   logLevel: "error",
 });
 const browser = await chromium.launch({
+  ...(process.env.CMUX_CHROME_HEADLESS_SHELL
+    ? { executablePath: process.env.CMUX_CHROME_HEADLESS_SHELL }
+    : { channel: "chrome" }),
   headless: true,
 });
 type Result = { surface: Surface; kind: Kind; size: number; p50: number; p95: number; renders: number; longMs: number };

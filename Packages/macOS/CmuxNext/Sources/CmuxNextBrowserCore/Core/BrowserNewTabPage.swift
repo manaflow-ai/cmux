@@ -24,19 +24,10 @@ public nonisolated enum BrowserNewTabPage {
         return isNewTabPage(url.absoluteString)
     }
 
-    /// The rule is Rust's (cmux-browser-rules `link_routes.rs`, over BrowserLinkRulesFFI).
     public static func isNewTabPage(_ text: String) -> Bool {
-        isNewTabPage(text, answer: BrowserLinkRulesFFI.call("is_new_tab_page", ["text": text]))
+        switch text.lowercased() {
+        case blankURL, chromiumURL, "chrome://newtab": true
+        default: false
+        }
     }
-
-    /// `answer` is the library's reply. With none (an app FFI release pinned
-    /// before the op existed: nightly 4620776893401 showed `chrome://newtab/`
-    /// in the omnibar, issue 66268) the tab's own New Tab addresses still read
-    /// as the New Tab page, so the omnibar never shows an internal address.
-    static func isNewTabPage(_ text: String, answer: Any?) -> Bool {
-        (answer as? Bool) ?? addresses.contains(text.lowercased())
-    }
-
-    /// The addresses a new tab opens at (``initialURL(for:)``), lowercased.
-    static let addresses: Set<String> = [chromiumURL, "chrome://newtab", blankURL]
 }

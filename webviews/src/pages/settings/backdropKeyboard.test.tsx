@@ -7,10 +7,9 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, settle } = await import("./testing");
-const { Backdrops } = await import("./components/HostCards");
+const { renderPage, settle } = await import("./testing");
 
-const runs = (page: Awaited<ReturnType<typeof renderCard>>, op: string) =>
+const runs = (page: Awaited<ReturnType<typeof renderPage>>, op: string) =>
   page.provider.log.filter((entry) => entry.op === op).map((entry) => entry.params);
 
 /// The page's timers on a fake clock: the dwell is the behavior, so it never rides the wall clock.
@@ -19,9 +18,7 @@ const wait = (ms: number) => void jest.advanceTimersByTime(ms);
 const drain = () => act(async () => {});
 
 test("tabbing across the tiles previews only the tile you rest on", async () => {
-  // Appearance's cards keep More Options closed: opening them is a click, which takes the keyboard's
-  // focus ring away (ui/focusModality.ts), and a tile previews on focus only while the ring shows.
-  const page = await renderCard(<Backdrops />);
+  const page = await renderPage({ path: "/settings/appearance" });
   const tiles = [
     ...page.container.querySelectorAll<HTMLButtonElement>(
       '[data-card="backdrop"] .backdrop-tile[aria-pressed]:not(.backdrop-pending)',

@@ -48,25 +48,9 @@ EXEMPT = {
         "runs the relay TLS verifier under Xcode 16.2 / Swift 6, below the "
         "floor on purpose",
     ("remote-daemon.yml", "remote-daemon-macos-tests"): "Go only; no Xcode",
-    ("auto-journey.yml", "nightly-journal-recovery"):
-        "unpacks a published NIGHTLY and drives it with Bun, Node and the Claude CLI; builds nothing, no Xcode",
-    ("acpmux-harness-parity-nightly.yml", "parity-fleet"):
-        "submits a fleet-client step that times each harness raw and through acpmux on a quiet fleet Mac; builds nothing here, no Xcode",
-    ("chat-move-nightly-readback.yml", "readback-fleet"):
-        "submits a fleet-client step that moves a chat in a published NIGHTLY on a display Mac; builds nothing, no Xcode",
-    ("cloud-mvp-nightly-readback.yml", "readback-fleet"):
-        "submits a fleet-client step that reads a published NIGHTLY back on a display Mac; builds nothing, no Xcode",
-    ("cmux-next-crash-notice.yml", "notice"):
-        "crashes the installed NIGHTLY and reads its restart notice with a shell probe; builds nothing, no Xcode",
     ("nightly-next-launch-smoke.yml", "smoke"):
         "launches the published nightly-next DMG; builds nothing, no Xcode",
-    ("nightly-next-update-e2e.yml", "update"):
-        "installs the published NIGHTLY and has Sparkle update it with Python; builds nothing, no Xcode",
-    ("stable-next-update-e2e.yml", "update"):
-        "installs the published cmux NEXT Stable and has Sparkle update it with Python (#64600); builds nothing, no Xcode",
     ("cmux-tui.yml", "lint"): "Rust only; no Xcode",
-    ("cmux-rd-windows.yml", "live-macos-viewer"):
-        "Rust only (the cmux-rd bench, VideoToolbox through the image's SDK); no Swift or xcodebuild",
     ("gateway-e2e.yml", "mac"): "runs the published cmux CLI and Bun against the inference gateway; builds nothing, no Xcode",
     ("machine-vault-e2e.yml", "e2e"): "runs the published cmux CLI and a disposable user's join; builds nothing, no Xcode",
     ("cmux-tui.yml", "test"): "Rust only; no Xcode",
@@ -91,11 +75,6 @@ EXEMPT = {
         "builds nothing here",
     ("stable-next.yml", "smoke-27"): "launches the signed cmux NEXT Stable DMG; builds nothing, no Xcode",
     ("stable-next.yml", "smoke-26"): "launches the signed cmux NEXT Stable DMG; builds nothing, no Xcode",
-    ("cmux-tui-team-signed.yml", "sign"):
-        "codesigns published tree binaries with the OS's /usr/bin/codesign; compiles nothing, no Xcode",
-    ("cmux-tui-team-signed.yml", "sign-helper"):
-        "codesigns the prebuilt Screen Sharing helper with the OS's /usr/bin/codesign on hosted macos-26, "
-        "whose image has no pool-pinned Xcode; compiles nothing, no Xcode",
     ("nightly.yml", "decide"):
         "control job: attempt 1 of a nightly-next push takes the owned nightly slot "
         "(CI_NIGHTLY_NEXT_BUILD_RUNNER); git, github-script and Python only, no Xcode",
@@ -106,6 +85,9 @@ EXEMPT = {
         "control job: takes Blacksmith macOS only while Blacksmith Linux overflow is off "
         "(CI_CLOUD_OVERFLOW_SAVED); git, gh and Python only, no Xcode",
     ("nightly.yml", "pick-nightly-build-runner"):
+        "control job: takes Blacksmith macOS only while Blacksmith Linux overflow is off "
+        "(CI_CLOUD_OVERFLOW_SAVED); git, gh and Python only, no Xcode",
+    ("nightly.yml", "pick-nightly-sign-runner"):
         "control job: takes Blacksmith macOS only while Blacksmith Linux overflow is off "
         "(CI_CLOUD_OVERFLOW_SAVED); git, gh and Python only, no Xcode",
     ("nightly.yml", "find-nightly-next-recovery"):
@@ -125,12 +107,13 @@ EXEMPT = {
         "compile-check; the compile runs on a fleet worker, never with this "
         "runner's Xcode",
     ("cmux-next.yml", "app-compile-fleet"):
-        "reads the build fleet's posted compile result (fleet_compile_result.py); "
-        "the compile runs on a fleet worker, not on this runner",
-    ("cmux-next.yml", "fast-tier-fleet-mac"):
-        "mac fallback build-fleet gateway: checks nothing out and only runs "
-        "cmux-ci run (package-test-lane.sh suites); the suites build on a "
-        "fleet worker, never with this runner's Xcode",
+        "build-fleet gateway: checks nothing out and only runs cmux-ci "
+        "compile-check; the compile runs on a fleet worker, never with this "
+        "runner's Xcode",
+    ("cmux-next.yml", "fast-tier-fleet"):
+        "build-fleet gateway: checks nothing out and only runs cmux-ci "
+        "run (package-test-lane.sh suites); the suites build on a fleet "
+        "worker, never with this runner's Xcode",
     ("cmux-next.yml", "release-compile-fast"):
         "build-fleet gateway: checks nothing out and only runs cmux-ci "
         "compile-check --release; the compile runs on a fleet worker, never "
@@ -140,11 +123,9 @@ EXEMPT = {
 # (workflow, job, step name) allowed to set CMUX_CI_XCODE_ALLOW_BELOW_FLOOR.
 BELOW_FLOOR_STEPS = {("ci-macos.yml", "swift-package-tests", "Select helper Xcode")}
 
-# A step that reaches the Xcode toolchain directly or through a repo script. A `.swift` file name (a
-# sparse-checkout path such as scripts/measure/screen-share-ax-walk.swift) names a source, not the tool;
-# `swift x.swift` and `/usr/bin/swiftc` still match.
+# A step that reaches the Xcode toolchain directly or through a repo script.
 TOOLCHAIN = re.compile(
-    r"\bxcodebuild\b|\bxcrun\b|(?<!\.)\bswiftc?\b|\bclang\b|\bcodesign\b|\blipo\b"
+    r"\bxcodebuild\b|\bxcrun\b|\bswiftc?\b|\bclang\b|\bcodesign\b|\blipo\b"
     r"|reload[a-z0-9]*\.sh|scripts/ci/workloads/|compile-app-host-test-product"
     r"|tests/run_[A-Za-z0-9_-]+\.sh|scripts/build-[A-Za-z0-9_-]+\.sh"
 )
@@ -285,8 +266,6 @@ def check_workflow(name: str, text: str) -> list[str]:
             if BELOW_FLOOR in body and (name, job_id, step_name) not in BELOW_FLOOR_STEPS:
                 errors.append(f"{label} sets {BELOW_FLOOR}; only the SDK 15 helper may")
             scanned = re.sub(r".*select-ci-xcode\.sh.*", "", body)
-            # A whole-line YAML comment (`# Why: 2026-11-24-swift-test-1.md`, a note pointer) runs nothing.
-            scanned = re.sub(r"(?m)^\s*#.*$", "", scanned)
             uses_toolchain = TOOLCHAIN.search(job_id_token.sub("", scanned) if job_id_token else scanned)
             if uses_toolchain and first_select is not None and index < first_select:
                 errors.append(f"{label} uses the toolchain ({uses_toolchain.group(0)}) before {SELECTOR} runs")
@@ -412,31 +391,6 @@ def check_detects_regressions() -> list[str]:
                 "      - name: Select Xcode\n",
                 "      - name: Report\n        run: swift --version  # for swift-check\n      - name: Select Xcode\n",
             ) + "  swift-check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo ok\n",
-            ["before scripts/select-ci-xcode.sh runs"],
-        ),
-        "a comment naming swift is not the toolchain": (
-            base.replace(
-                "      - name: Select Xcode\n",
-                "      - name: Checkout\n        uses: actions/checkout@v6\n        with:\n"
-                "          # Why: 2026-11-24-swift-test-1.md\n          fetch-depth: 2\n      - name: Select Xcode\n",
-            ),
-            [],
-        ),
-        "a sparse .swift path is not the toolchain": (
-            base.replace(
-                "      - name: Select Xcode\n",
-                "      - name: Checkout scripts\n        uses: actions/checkout@v6\n        with:\n"
-                "          sparse-checkout: |\n            scripts/measure/screen-share-ax-walk.swift\n"
-                "      - name: Select Xcode\n",
-            ),
-            [],
-        ),
-        "swift running a .swift file is still the toolchain": (
-            base.replace(
-                "      - name: Select Xcode\n",
-                "      - name: Walk\n        run: swift scripts/measure/screen-share-ax-walk.swift\n"
-                "      - name: Select Xcode\n",
-            ),
             ["before scripts/select-ci-xcode.sh runs"],
         ),
         "selector through a step alias": (

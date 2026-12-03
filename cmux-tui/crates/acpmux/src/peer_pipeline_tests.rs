@@ -146,23 +146,18 @@ async fn link_once_then(
         out_rx
     });
     let mut lists = Vec::new();
-    // Ready, and listed: a link after a far restart reads its list after it is ready. `took`
-    // runs until both, the handshake's round trips and the list's.
-    let (mut ready, mut listed) = (false, false);
-    while !ready || !listed {
+    loop {
         let (_, _, notice) = tokio::time::timeout(Duration::from_secs(30), notices.recv())
             .await
             .expect("the link connects")
             .expect("the link stays open");
         match notice {
             PeerNotice::Sessions(rows) => lists.push(
-                crate::peer::parse_rows(&rows)
-                    .iter()
+                rows.iter()
                     .map(|r| r["sessionId"].as_str().unwrap_or_default().to_owned())
                     .collect(),
             ),
-            PeerNotice::Listed => listed = true,
-            PeerNotice::Connected => ready = true,
+            PeerNotice::Connected => break,
             _ => {}
         }
     }

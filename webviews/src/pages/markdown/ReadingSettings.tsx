@@ -18,8 +18,6 @@ import {
 } from "./settings";
 import { L } from "./strings";
 import { WidthField } from "./WidthField";
-import { intl } from "../../ui/intl";
-import { rangeDrag } from "../../ui/rangeRelease";
 
 /** What the popover changes: one option's value, or null to reset every option. */
 export interface ReadingSettingsActions {
@@ -34,23 +32,14 @@ export interface ReadingSettingsProps {
   settings: unknown;
   strings: Strings;
   actions: ReadingSettingsActions;
-  onPrint?(): void;
 }
 
 /** A number shown with at most two decimals and no trailing zeros. */
 const shown = (value: number) => String(Number(value.toFixed(2)));
 
-export function ReadingSettings({
-  open,
-  onOpenChange,
-  anchor,
-  settings,
-  strings,
-  actions,
-  onPrint,
-}: ReadingSettingsProps) {
+export function ReadingSettings({ open, onOpenChange, anchor, settings, strings, actions }: ReadingSettingsProps) {
   const { t, format } = strings;
-  const percent = intl.NumberFormat(strings.language, { style: "percent", maximumFractionDigits: 0 });
+  const percent = new Intl.NumberFormat(strings.language, { style: "percent", maximumFractionDigits: 0 });
   const values = markdownReadingValues(settings);
   const r = MARKDOWN_READING;
   return (
@@ -131,19 +120,6 @@ export function ReadingSettings({
           onChange={(value) => actions.set("theme", value)}
         />
         <div className="md-reading-footer">
-          {onPrint ? (
-            <button
-              type="button"
-              className="md-button md-print-button"
-              title={t(L.printTitle)}
-              onClick={() => {
-                onOpenChange(false);
-                onPrint();
-              }}
-            >
-              {t(L.print)}
-            </button>
-          ) : null}
           <button type="button" className="md-button" onClick={() => actions.reset()}>
             {t(L.readingReset)}
           </button>
@@ -192,8 +168,6 @@ function Slider({
         aria-label={label}
         className="md-reading-slider"
         type="range"
-        // Ends a drag whose release the page never hears (rangeRelease.ts).
-        {...rangeDrag()}
         min={range.min}
         max={range.max}
         step={range.step}

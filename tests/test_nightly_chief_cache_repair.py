@@ -106,11 +106,10 @@ class ChiefCacheRepairTests(unittest.TestCase):
         from_branch = bundles.split('if [ "$MODE" = from ]; then', 1)[1].split("\nfi\n", 1)[0]
         self.assertIn('cmp -s "$FROM_ROOT/$INSPECTOR/index.html" "$ROOT/$INSPECTOR/index.html"', from_branch)
         self.assertNotRegex(from_branch, r'(cp|mv|install|rsync)\b[^\n]*\$INSPECTOR')
-        # The builders run at once (#67426): a write is the generator's call, alone or as `spawn NAME CMD`.
         writes = [line.strip() for line in bundles.splitlines()
                   if "build-optchat-inspector-web.sh\"" in line and "--check" not in line]
-        self.assertEqual(writes, ['spawn optchat-inspector "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out "$(out "$INSPECTOR")"'])
-        self.assertRegex(bundles, re.escape('if [ -n "$OUT_ROOT" ]; then\n  spawn optchat-inspector "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out'))
+        self.assertEqual(writes, ['"$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out "$(out "$INSPECTOR")"'])
+        self.assertRegex(bundles, re.escape('if [ -n "$OUT_ROOT" ]; then\n  "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out'))
 
 
 if __name__ == "__main__":

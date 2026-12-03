@@ -2,12 +2,10 @@
 // scroll rail, you should be able to ... filter out the other agent messages to only your own, or
 // filtering out your own to only the agent messages", and "if you scroll to the very top, there should
 // be no fade. But then as you scroll down, like gradually, there's more and more of a fade").
-import { readFileSync } from "node:fs";
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { teardownDom } from "./support/domTeardown";
-import { railFrame } from "./support/railFrame";
+import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 // The compact rail; the full-height map reads the same side (ScrollMap.tsx).
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 
@@ -48,7 +46,6 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport (the transcript's first height) over a long conversation,
 // and a scroll offset the test moves as the reader would.
@@ -78,9 +75,13 @@ const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { setChatDisplay } = await import("../src/agent-session/acpmux/chatDisplay");
 
-afterAll(async () => {
+afterAll(() => {
   setChatDisplay({});
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
   delete (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments;
 });
 
@@ -111,12 +112,6 @@ async function pick(label: string) {
     "Show All Messages",
     "Show Only My Messages",
     "Show Only Agent Messages",
-    "Show Agent Replies",
-    "Show Messages and Replies",
-    "Show Turns with Errors",
-    "Show Turns with Edits",
-    "Show Turns with Tool Calls",
-    "Show Turns with Subagents",
   ]);
   await act(async () => items.find((item) => item.textContent?.endsWith(label))!.click());
 }
@@ -135,10 +130,8 @@ test("right-clicking the rail filters its ticks to my prompts or to other agents
         />,
       ),
     );
-    await railFrame();
-    // Unfiltered, the received messages get no tick: the rail ticks the person's prompts (Leo,
-    // 2026-11-27: "honestly non-user messages shouldnt appear in the scroll rail anymore").
-    expect(ticks()).toHaveLength(8);
+    // Unfiltered, the received messages each keep a tick (no two sit next to each other to fold).
+    expect(ticks()).toHaveLength(12);
     await pick("Show Only My Messages");
     expect(ticks()).toHaveLength(8);
     await pick("Show Only Agent Messages");
@@ -147,15 +140,10 @@ test("right-clicking the rail filters its ticks to my prompts or to other agents
     await act(async () => {
       ticks()[0]!.dispatchEvent(new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     });
-    expect(filterItems().map((item) => item.getAttribute("aria-checked"))).toEqual([
-      "false",
-      "false",
-      "true",
-      ...Array(6).fill("false"),
-    ]);
+    expect(filterItems().map((item) => item.getAttribute("aria-checked"))).toEqual(["false", "false", "true"]);
     await act(async () => document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" })));
     await pick("Show All Messages");
-    expect(ticks()).toHaveLength(8);
+    expect(ticks()).toHaveLength(12);
   } finally {
     await act(async () => root.unmount());
     setChatDisplay({});
@@ -179,27 +167,19 @@ test("Next Turn from above every kept prompt lands on the first one the filter k
         />,
       ),
     );
-    await railFrame();
     const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
     const scrolled = async () => void scroller.dispatchEvent(new dom.window.Event("scroll"));
     await pick("Show Only Agent Messages");
     await act(async () => {
       scroller.scrollTop = 0;
       await scrolled();
-      // The transcript re-windows to the new top over the next frames; its rows at the top mount then.
-      for (let frame = 0; frame < 5; frame += 1)
-        await new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
     });
     const prompts = turns.filter((entry) => entry.kind === "user");
-    /// The prompt being read: the last whose turn's first row is at or above 35 px under the view's top.
-    /// A received message's turn opens on its "Worked for" line (#49052), which holds the message under
-    /// it, so the line, not the bubble, is where the rail lands the turn.
+    /// The prompt being read: the last whose bubble is at or above 35 px under the view's top.
     const reading = () => {
       let read = 0;
       prompts.forEach((entry, index) => {
-        const node =
-          document.querySelector<HTMLElement>(`.acpmux-row[data-row-id="worked-${entry.id}"]`) ??
-          document.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${entry.id}"]`);
+        const node = document.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${entry.id}"]`);
         const top =
           Number.parseFloat(node?.style.top ?? "") + (Number.parseFloat(node?.style.marginTop ?? "") || 0) - 16;
         if (Math.max(0, 16 + top - 35) <= scroller.scrollTop + 1) read = index;
@@ -228,7 +208,7 @@ test("a filter keeps its prompts in order and counts the earlier ones it keeps",
     key: id,
     prompt: id,
     reply: [],
-    ...(from ? { from, others: true as const } : {}),
+    ...(from ? { from } : {}),
   });
   const all = [turn("a"), turn("b", "Grid fix"), turn("c"), turn("d", "Grid fix")];
   // An earlier indexed turn (before loadedStart 2) that a filter keeps still counts as earlier.
@@ -279,114 +259,10 @@ test("the transcript's edges deepen as the view leaves each end", async () => {
         />,
       ),
     );
-    await railFrame();
     const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
     // A chat that opens at its end: no bottom fade there, and a top one at full depth far from the top.
     expect(scroller.style.getPropertyValue("--acpmux-fade-bottom-reach")).toBe("0");
   } finally {
     await act(async () => root.unmount());
-  }
-});
-
-// Lawrence saw the rail's latest shadow (#42298) as a "weird timeline bg whiteness" (Leo: "maybe this is
-// what lawrence meant? the scroll rail havign a bsckgorund?"): the rail and its pseudo-elements paint
-// nothing of their own, at the latest message or scrolled up from it.
-test("the rail draws no background or shadow while the view is scrolled up", async () => {
-  const css = readFileSync(
-    new URL("../src/agent-session/acpmux/threadMinimap/threadMinimap.css", import.meta.url),
-    "utf8",
-  ).replace(/\/\*[\s\S]*?\*\//g, "");
-  // Every rule that targets the rail itself or its ::before/::after (with any attribute on the rail).
-  const railRules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, selector]) =>
-    selector!
-      .split(",")
-      .some((part) => /\.acpmux-minimap__rail(\[[^\]]*\]|:not\([^)]*\))*(::?(before|after))?\s*$/.test(part.trim())),
-  );
-  expect(railRules.length).toBeGreaterThan(0);
-  for (const [, selector, body] of railRules)
-    expect({
-      selector: selector!.trim(),
-      paint: body!.match(/(^|;|\s)(background[\w-]*|box-shadow)\s*:[^;]*/g),
-    }).toEqual({
-      selector: selector!.trim(),
-      paint: null,
-    });
-  setChatDisplay({ "agentPane.display.minimap": "compact" });
-  const root = createRoot(document.getElementById("root")!);
-  try {
-    await act(async () =>
-      root.render(
-        <VirtualTranscript
-          rows={turnView(turns, new Set())}
-          sessionId="rail-no-shadow"
-          onToggleActivity={() => {}}
-          expanded={new Set()}
-        />,
-      ),
-    );
-    await railFrame();
-    const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
-    // Scrolled up to the top of the chat, far from the latest message.
-    await act(async () => {
-      scroller.scrollTop = 0;
-      scroller.dispatchEvent(new dom.window.Event("scroll"));
-    });
-    const shell = document.querySelector<HTMLElement>(".acpmux-minimap")!;
-    const rail = document.querySelector<HTMLElement>("nav.acpmux-minimap__rail")!;
-    expect(rail).toBeTruthy();
-    // No distance-driven paint on the rail: no shadow reach on its shell, no shadow variant on it.
-    expect([...shell.style].filter((name) => name.includes("shadow"))).toEqual([]);
-    expect([...rail.style].filter((name) => name.includes("shadow"))).toEqual([]);
-    expect(rail.hasAttribute("data-shadow-variant")).toBe(false);
-  } finally {
-    await act(async () => root.unmount());
-    setChatDisplay({});
-  }
-});
-
-test("the rail shows the agent's replies, prompts and replies together, and only the turns of a kind", async () => {
-  // Leo, 2026-11-21: "why cant you see an agents'? why cant you filter it? customize it immediately?"
-  setChatDisplay({ "agentPane.display.minimap": "compact" });
-  const failedAt = 5;
-  const rows = turns.map((entry) =>
-    entry.id === `t${failedAt}-end` ? { ...entry, status: "failed" } : entry,
-  ) as AcpmuxRow[];
-  const root = createRoot(document.getElementById("root")!);
-  try {
-    await act(async () =>
-      root.render(
-        <VirtualTranscript
-          rows={turnView(rows, new Set())}
-          sessionId="rail-show"
-          onToggleActivity={() => {}}
-          expanded={new Set()}
-        />,
-      ),
-    );
-    await railFrame();
-    expect(ticks()).toHaveLength(8);
-    await pick("Show Agent Replies");
-    expect(ticks()).toHaveLength(12);
-    expect(ticks().every((tick) => tick.dataset.reply !== undefined)).toBe(true);
-    expect(ticks()[0]!.getAttribute("aria-label")).toStartWith("Reply 1 of 12");
-    await pick("Show Messages and Replies");
-    // Every reply, and the prompts the person typed: another agent's message keeps only its reply.
-    expect(ticks().map((tick) => tick.dataset.reply !== undefined)).toEqual(
-      Array.from({ length: 12 }, (_, at) => (at % 3 === 2 ? [true] : [false, true])).flat(),
-    );
-    await pick("Show Turns with Errors");
-    expect(ticks()).toHaveLength(1);
-    // No turn here edits a file: that choice is offered disabled.
-    await act(async () => {
-      ticks()[0]!.dispatchEvent(new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-    });
-    const edits = filterItems().find((item) => item.textContent?.endsWith("Show Turns with Edits"))!;
-    expect(edits.hasAttribute("disabled") || edits.getAttribute("aria-disabled") === "true").toBe(true);
-    await act(async () => document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" })));
-    await pick("Show All Messages");
-    expect(ticks()).toHaveLength(8);
-  } finally {
-    await act(async () => root.unmount());
-    setChatDisplay({});
   }
 });

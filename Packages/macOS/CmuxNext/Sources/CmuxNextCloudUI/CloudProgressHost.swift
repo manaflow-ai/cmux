@@ -1,5 +1,4 @@
 public import AppKit
-public import CmuxNextDesign
 public import CmuxNextPages
 
 /// The window content of one Cloud creation (cx-lu8f): the React progress page
@@ -13,15 +12,12 @@ public import CmuxNextPages
 public final class CloudProgressHost: NSView {
     public let source: any CloudProgressSource
     public let provider: CloudProgressPageProvider
-    /// Workspace theme scope rooted on this progress view so resuming a paused workspace keeps its theme.
-    public let progressThemeScope = ThemeScope(level: .workspace)
     private let page: PageWebView?
     public init(source: any CloudProgressSource, actions: CloudProgressPageProvider.Actions) {
         self.source = source
         provider = CloudProgressPageProvider(source: source, actions: actions)
         page = PageWebView(descriptor: .cloudProgress, routes: [PageRoute(prefix: "cmux.cloudProgress.", provider: provider)])
         super.init(frame: .zero)
-        progressThemeScope.root(self)
         if let page {
             page.frame = bounds
             page.autoresizingMask = [.width, .height]

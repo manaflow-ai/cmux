@@ -16,7 +16,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import unittest.mock
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -28,14 +27,9 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / "scripts" / "ci"
 sys.path.insert(0, str(CI))
-sys.path.insert(0, str(ROOT / "tests"))
-import workflow_jobs  # noqa: E402
 
 
 def load(name: str, file: str):
-    # One module object per file (tests/test_script_module_loads.py): reuse what another test registered.
-    if name in sys.modules:
-        return sys.modules[name]
     spec = importlib.util.spec_from_file_location(name, CI / file)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
@@ -428,12 +422,6 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(doc, {"schema": 1, "build": self.BUILD, "verdict": "pass", "commit": self.COMMIT,
                                "canaryRun": f"https://github.com/{REPO}/actions/runs/555", "checkedAt": "T"})
 
-    def test_verdict_binds_to_the_attempt_that_measured_the_artifact(self) -> None:
-        jobs = [{"name": f"canary {self.BUILD}", "status": "completed", "conclusion": "success", "run_attempt": 1},
-                {"name": f"verdict pass {self.BUILD}", "status": "in_progress", "run_attempt": 2}]
-        doc = train.checked_verdict(self.api(jobs=jobs), REPO, self.BUILD, "pass", "555")
-        self.assertEqual(doc["canaryAttempt"], 1)
-
     def test_a_pass_needs_the_canary_job_green(self) -> None:
         with self.assertRaises(train.TrainError):
             train.checked_verdict(self.api(jobs=[{"name": f"canary {self.BUILD}", "status": "completed", "conclusion": "failure"}]),
@@ -558,7 +546,7 @@ class OwnedRefusal(unittest.TestCase):
         import yaml
         jobs = yaml.safe_load((ROOT / ".github/workflows/nightly-next-train.yml").read_text(encoding="utf-8"))["jobs"]
         pick = jobs["pick-train-runner"]
-        self.assertEqual(workflow_jobs.resolve(pick).environment, {"name": "ci-routing-agent", "deployment": False})
+        self.assertEqual(pick["environment"], {"name": "ci-routing-agent", "deployment": False})
         self.assertIn("nightly_build_runner.py", pick["steps"][-1]["run"])
         self.assertNotIn("DEDICATED_LABEL", pick["steps"][-1]["env"])
         # vars.NIGHTLY_NEXT_TRAIN_RUNNER reaches only OWNED_LABELS, and the picker offers no hosted Mac from it.
@@ -570,19 +558,12 @@ class OwnedRefusal(unittest.TestCase):
         self.assertEqual([line.split(":")[0].strip() for line in text.splitlines()
                           if "vars.NIGHTLY_NEXT_TRAIN_RUNNER" in line and not line.lstrip().startswith("#")],
                          ["OWNED_LABELS"])
-        pick_cells = workflow_jobs.runs_on_cells(pick)
-        self.assertIsNotNone(pick_cells, "pick-train-runner: runs-on has a matrix value nothing resolves")
-        self.assertIn("ubuntu", "\n".join(pick_cells))
-        cells = workflow_jobs.runs_on_cells(jobs["build"])
-        self.assertIsNotNone(cells, "build: runs-on has a matrix value nothing resolves")
-        self.assertEqual(len(cells), 1, cells)
-        runs_on = cells[0]
+        self.assertIn("ubuntu", pick["runs-on"])
+        runs_on = jobs["build"]["runs-on"]
         self.assertEqual(jobs["build"]["needs"], "pick-train-runner")
         self.assertIn("needs.pick-train-runner.outputs.attempt == format('{0}', github.run_attempt) && "
-                      "needs.pick-train-runner.outputs.owned || vars.CI_BLACKSMITH_MACOS == 'on' && "
-                      "needs.pick-train-runner.outputs.blacksmith || (vars.CI_BLACKSMITH_MACOS != 'on' && "
-                      "vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) }}",
-                      runs_on)
+                      "needs.pick-train-runner.outputs.owned || needs.pick-train-runner.outputs.blacksmith || "
+                      "vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}", runs_on)
 
 
 class Wiring(unittest.TestCase):
@@ -625,44 +606,6 @@ class Wiring(unittest.TestCase):
         tick = self.read("nightly-next-tick.yml")
         self.assertIn("gh workflow run nightly-next-train.yml", tick)
         self.assertIn("if: vars.NIGHTLY_NEXT_TRAIN != 'on'", tick)
-
-
-class CarGuardBounds(unittest.TestCase):
-    """Run 46068974948: two car guards hit the 1800 s bound with no verdict, while eight cars each ran cpu_count tests
-    at once. Each car gets its share of the CPUs and a deadline under the bound, and a guard past the bound is
-    stopped with everything it started."""
-
-    def guard(self, body: str) -> tuple[str, Path]:
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(lambda: subprocess.run(["rm", "-r", "--", tmp], check=False))
-        script = Path(tmp) / "guard.sh"
-        script.write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8")
-        script.chmod(0o755)
-        return str(script), Path(tmp)
-
-    def test_each_car_gets_a_cpu_share_and_a_deadline_under_the_bound(self):
-        command, tmp = self.guard('echo "$CAR_GUARDS_JOBS $CAR_GUARDS_DEADLINE" > "$(dirname "$0")/env.txt"\n')
-        env = {k: v for k, v in os.environ.items() if not k.startswith("CAR_GUARDS_")}
-        with unittest.mock.patch.dict(os.environ, env, clear=True):
-            out, warnings = drive.run_car_guards([train.Car(id="pr-1", kind="pr", commits=["a" * 40], pr=1)], command)
-        self.assertEqual((out, warnings), ([], []))
-        jobs, deadline = (tmp / "env.txt").read_text().split()
-        self.assertEqual(int(jobs), max(2, (os.cpu_count() or 4) // drive.GUARD_CARS))
-        self.assertLess(float(deadline), drive.GUARD_TIMEOUT_S)
-
-    def test_a_guard_past_the_bound_is_stopped_with_its_children(self):
-        command, tmp = self.guard('sleep 60 & echo $! > "$(dirname "$0")/child.pid"\nwait\n')
-        with unittest.mock.patch.object(drive, "GUARD_TIMEOUT_S", 2):
-            out, warnings = drive.run_car_guards([train.Car(id="pr-1", kind="pr", commits=["a" * 40], pr=1)], command)
-        self.assertEqual(out, [])
-        self.assertEqual(len(warnings), 1)
-        self.assertIn("timed out", warnings[0])
-        pid = int((tmp / "child.pid").read_text())
-        stat = Path(f"/proc/{pid}/stat")
-        alive = stat.exists() and stat.read_text().split()[2] != "Z"
-        if alive:
-            os.kill(pid, 9)  # the sleeper this test started
-        self.assertFalse(alive, "the guard's child outlived its bound")
 
 
 if __name__ == "__main__":

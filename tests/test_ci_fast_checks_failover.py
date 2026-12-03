@@ -33,26 +33,11 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "fast-checks.yml"
-# The Linux pool picker is frozen to its label (cmux#54437: "one label (`runs-on: cmux-linux`) for every own-branch Linux job").
-POOL = "|| 'cmux-linux' }}"
+POOL = "|| fromJSON(vars.RUNNER_POOLS).linux }}"
 
 FORK_BRANCH = re.compile(r"github\.repository_owner != 'manaflow-ai' && 'ubuntu-[0-9.]+' \|\|")
-# A fork pull request in manaflow-ai takes hosted Ubuntu too (#68244: "on fork PR branches, a GitHub-hosted one").
-FORK_PR_BRANCH = re.compile(r"github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name "
-                            r"!= github\.repository && 'ubuntu-[0-9.]+' \|\|")
-# The one source of truth for runner labels: .github/live-runner-labels.txt (lint: test_ci_runs_on_live_set.py).
-LIVE_LABELS = {line.strip() for line in (Path(__file__).resolve().parents[1] / ".github/live-runner-labels.txt")
-               .read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")}
-OWNED_LINUX = {label for label in LIVE_LABELS if label.startswith("cmux-") and "linux" in label}
 BLACKSMITH_LINUX = re.compile(r"blacksmith-\d+vcpu-ubuntu-\d+(-arm)?")
 HOSTED = re.compile(r"ubuntu-(latest|slim|\d)")
-# #54437 froze the pool read to the label it resolved to and marked the line `# frozen-label: RUNNER_POOLS.linux`
-# (Leo's one-label design: the pickers "deleted now, not after a soak"). A frozen line names its size on purpose.
-FROZEN = re.compile(r"#.*\bfrozen-label: RUNNER_POOLS\.linux\b")
-
-
-def from_pool(line: str) -> bool:
-    return line.split(" # ")[0].rstrip().endswith(POOL) or bool(FROZEN.search(line))
 
 
 def runs_on_lines() -> list[str]:
@@ -89,22 +74,18 @@ class FastChecksFailoverTests(unittest.TestCase):
         return result, receipt
 
     def test_the_label_comes_from_the_linux_pool(self) -> None:
-        # The Linux job's label; setup=kernel-free's Mac job (checks-mac) names the owned side-light pool.
-        lines = [line for line in runs_on_lines() if "inputs.runner" in line]
+        lines = runs_on_lines()
         self.assertEqual(len(lines), 1)
-        line = lines[0]
-        self.assertTrue(from_pool(line), line.strip())
-        # Past the re-dispatch input, no size is written down, unless #54437 froze the pool to it.
-        if not FROZEN.search(line):
-            self.assertNotRegex(line.split(" # ")[0].split("inputs.runner ||")[-1], BLACKSMITH_LINUX)
+        line = lines[0].rstrip()
+        self.assertTrue(line.endswith(POOL), line.strip())
+        # Past the re-dispatch input, no size is written down.
+        self.assertNotRegex(line.split("inputs.runner ||")[-1], BLACKSMITH_LINUX)
 
     def test_the_linux_pool_is_selected_from_the_live_pool_variable(self) -> None:
         lines = runs_on_lines()
         self.assertTrue(lines)
-        self.assertTrue(any(from_pool(line) for line in lines))
+        self.assertTrue(any("fromJSON(vars.RUNNER_POOLS).linux" in line for line in lines))
         for line in lines:
-            if FROZEN.search(line):
-                continue
             # The fallback after the broker input is the live pool value, never
             # one hard-coded Blacksmith size.
             self.assertNotRegex(line.split("inputs.runner ||")[-1], BLACKSMITH_LINUX)
@@ -116,11 +97,11 @@ class FastChecksFailoverTests(unittest.TestCase):
             self.assertNotIn("LINUX_RUNNER", line, line.strip())
             # The fork branch is the one hosted label allowed; every other
             # ubuntu image named must be a Blacksmith label.
-            rest = FORK_PR_BRANCH.sub("", FORK_BRANCH.sub("", line, count=1), count=1)
+            rest = FORK_BRANCH.sub("", line, count=1)
             rest = BLACKSMITH_LINUX.sub("", rest)
             self.assertNotRegex(rest, HOSTED, line.strip())
 
-    def test_a_broker_redispatch_may_name_only_a_listed_owned_linux_label(self) -> None:
+    def test_a_broker_redispatch_may_name_only_a_listed_blacksmith_linux_label(self) -> None:
         # HQ's lane-gh broker dispatches a run again with `runner` when the first waited on a label that started
         # nothing (Leo, 2026-10-28: "just pin the set of the shit that isn't hilariously slow").
         text = WORKFLOW.read_text(encoding="utf-8")
@@ -132,8 +113,7 @@ class FastChecksFailoverTests(unittest.TestCase):
         labels = json.loads(listed.group(1))
         self.assertTrue(labels)
         for label in labels:
-            # #68244 retired the Blacksmith labels: a re-dispatch names an owned Linux label from the live set.
-            self.assertIn(label, OWNED_LINUX)
+            self.assertRegex(label, r"^blacksmith-\d+vcpu-ubuntu-2404$")
 
     def test_the_hosted_check_catches_hosted_labels(self) -> None:
         for bad in ("runs-on: ubuntu-latest",

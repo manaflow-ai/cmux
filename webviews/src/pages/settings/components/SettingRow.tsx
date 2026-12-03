@@ -1,28 +1,20 @@
-import { memo, useId, type ReactNode, type Ref, useState } from "react";
+import { memo, useId, type ReactNode, type Ref } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { useRowState, useStore, type RowState } from "../context";
 import { Editor } from "../editors/Editor";
-import { Switch } from "../editors/ToggleEditor";
-import { FONT_PREVIEWS } from "../fontPreviewModel";
 import { Icon } from "../icons";
 import { revealRow } from "../keyboard";
-import { rowsByKey, type SchemaRow } from "../schema";
+import type { SchemaRow } from "../schema";
 import { managedText, type SettingsStore } from "../store";
-import { locale, t, text } from "../strings";
-import { isExperimentalRow, useBetaChips } from "../betaChips";
-import { PHASE1_CONDITIONAL, PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
-import { BetaChip } from "./BetaChip";
-import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
-import { FontPreview } from "./FontPreview";
+import { t, text } from "../strings";
 import { Highlight } from "./Highlight";
-import { RowNotes } from "./RowNotes";
+import { ResetButton } from "./ResetButton";
 import { RowNotice } from "./RowNotice";
 
 /**
- * The menu of a setting's title and summary (right-click): copy its cmux.json key, or reset it. The
- * row has no Reset button (standup 2026-11-11: it shifted the row's controls), so this menu is the
- * page's one reset path. Every row that edits a setting uses it, including the Theme page's own
- * rows (cx-64hi).
+ * The menu of a setting's title and summary (right-click): copy its cmux.json key, or reset it (the
+ * row's Reset control's path). Every row that edits a setting uses it, including the Theme page's
+ * own rows (cx-64hi).
  */
 export function useRowMenu(key: string): ContextMenuItem[] {
   return rowMenu(key, useRowState(key), useStore());
@@ -34,8 +26,7 @@ function rowMenu(key: string, state: RowState, store: SettingsStore): ContextMen
     { id: "copyKey", label: t("settingsPage.copySettingKey"), onSelect: () => void store.copy(key) },
     {
       id: "reset",
-      // A color row's default is the theme's color.
-      label: rowsByKey.get(key)?.kind === "color" ? t("settingsPage.useThemeColor") : t("settingsPage.resetToDefault"),
+      label: t("settingsPage.resetToDefault"),
       separatorBefore: true,
       disabled: !customized || managed !== null || !state.connected || !state.readable,
       onSelect: () => void store.reset(key),
@@ -55,13 +46,9 @@ export const SettingRow = memo(function SettingRow({
   focused = false,
   filtered = false,
   inactive = false,
-  searching = false,
 }: {
   row: SchemaRow;
-  /** Marked in the title, summary and key. */
   query?: string;
-  /** A search result: its key shows, even when `query` marks nothing in it. */
-  searching?: boolean;
   focused?: boolean;
   /** Shown but off: it applies only to a choice not made now (Change Picture without a shuffle). */
   inactive?: boolean;
@@ -69,41 +56,32 @@ export const SettingRow = memo(function SettingRow({
   filtered?: boolean;
 }) {
   const state = useRowState(row.key);
-  const condition = PHASE1_CONDITIONAL[row.key];
-  const parentState = useRowState(condition?.parent ?? row.key);
   const store = useStore();
   const labelId = useId();
-  const isInactive = inactive || Boolean(condition && !condition.active(parentState.value));
-  const disabled = isInactive || !state.connected || !state.readable || state.managed !== null;
+  const { managed, customized } = state;
+  const disabled = inactive || !state.connected || !state.readable || managed !== null;
+  const interfaceSize = row.key === "appearance.metrics.chromeFontSize" || row.key === "appearance.interfaceScale";
   const menu = rowMenu(row.key, state, store);
-  const beta = useBetaChips() && isExperimentalRow(row);
-  const consent = asksConsent(row);
-  const [asking, setAsking] = useState(false);
-  const isEnglish = locale() === "en";
-  const titleText = (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
-  const summaryText = (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? (row.summary ? text(row.summary) : null);
   return (
     <RowFrame
       settingKey={row.key}
       kind={row.kind}
       state={state}
       filtered={filtered}
-      data-inactive={isInactive ? "" : undefined}
       // Revealed once the owner's values arrive: before that every control is disabled.
       rowRef={focused && state.readable ? revealRow : undefined}
     >
       <div className="row-main">
         <ContextMenu className="row-label" items={menu}>
           <div className="row-title" id={labelId}>
-            <Highlight text={titleText} query={query} />
-            {beta && <BetaChip />}
+            <Highlight text={text(row.title)} query={query} />
           </div>
-          {summaryText && (
+          {row.summary && (
             <div className="row-help">
-              <Highlight text={summaryText} query={query} />
+              <Highlight text={text(row.summary)} query={query} />
             </div>
           )}
-          {(searching || query) && (
+          {query && (
             <div className="row-key">
               <Highlight text={row.key} query={query} />
             </div>
@@ -113,35 +91,16 @@ export const SettingRow = memo(function SettingRow({
         {/* The control has the row's menu too (cx-2lm4); a text field keeps its own Cut, Copy and Paste. */}
         <ContextMenu className="row-control-menu" items={menu} ignore={TEXT_FIELDS}>
           <div className="row-control">
-            {consent ? (
-              // Turning it on asks first (ConsentPrompt.tsx); turning it off never does.
-              <Switch
-                checked={state.value === true}
-                disabled={disabled}
-                labelId={labelId}
-                onToggle={(next) => {
-                  setAsking(next);
-                  if (!next) void store.set(row.key, false);
-                }}
-              />
-            ) : (
-              <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} />
-            )}
+            <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} />
+            <ResetButton
+              settingKey={row.key}
+              shown={(customized || interfaceSize) && !managed}
+              disabled={!state.connected || !state.readable || !customized}
+              label={row.kind === "color" ? t("settingsPage.useThemeColor") : undefined}
+            />
           </div>
         </ContextMenu>
       </div>
-      {asking && !disabled && (
-        <ConsentPrompt
-          row={row}
-          labelId={labelId}
-          onAccept={() => {
-            setAsking(false);
-            void store.set(row.key, true);
-          }}
-          onCancel={() => setAsking(false)}
-        />
-      )}
-      {FONT_PREVIEWS[row.key] && <FontPreview row={row} value={state.value} disabled={disabled} />}
     </RowFrame>
   );
 });
@@ -185,7 +144,6 @@ export function RowFrame({
       {...attributes}
     >
       {state?.diagnostics && <RowNotice settingKey={settingKey} messages={state.diagnostics} disabled={disabled} />}
-      {state?.notes && <RowNotes notes={state.notes} disabled={disabled} />}
       {children}
     </div>
   );

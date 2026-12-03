@@ -20,8 +20,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
-sys.path.insert(0, str(ROOT / "tests"))
-from nightly_workflow_text import write_out_step_aliases  # noqa: E402
 BUNDLE_SCRIPT = ROOT / "scripts" / "cmux-next" / "build-web-bundles.sh"
 INSPECTOR = "Native/OptChat/optchat-chief/inspector/index.html"
 
@@ -44,7 +42,7 @@ def job_steps(text, job):
 
 
 failures = []
-names = [name for name, _ in job_steps(write_out_step_aliases(WORKFLOW.read_text()), "build-nightly-app")]
+names = [name for name, _ in job_steps(WORKFLOW.read_text(), "build-nightly-app")]
 for step in (*BUNDLE_STEPS, RELEASE_BUILD):
     if step not in names:
         failures.append(f"build-nightly-app has no step {step!r}")
@@ -58,13 +56,11 @@ tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch",
 if tracked.returncode != 0:
     failures.append(f"{INSPECTOR} is not committed: the Chief build would need the web bundles first")
 script = BUNDLE_SCRIPT.read_text()
-# The only write of the inspector page is the --out-root build's own copy. The builders start at once,
-# each through `spawn NAME COMMAND...`.
-LAUNCH = 'spawn optchat-inspector "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out'
+# The only write of the inspector page is the --out-root build's own copy.
 writes = [line.strip() for line in script.splitlines()
           if '"$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh"' in line and "--check" not in line]
-if writes != [LAUNCH + ' "$(out "$INSPECTOR")"'] \
-        or f'if [ -n "$OUT_ROOT" ]; then\n  {LAUNCH}' not in script:
+if writes != ['"$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out "$(out "$INSPECTOR")"'] \
+        or 'if [ -n "$OUT_ROOT" ]; then\n  "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out' not in script:
     failures.append("build-web-bundles.sh may write the committed inspector page in-tree; the Chief would then read it")
 
 if failures:

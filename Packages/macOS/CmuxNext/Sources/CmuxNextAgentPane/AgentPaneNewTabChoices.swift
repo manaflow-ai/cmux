@@ -23,20 +23,11 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// The page's New terminal and New browser tab buttons: the new tab takes the page's place in its
     /// pane, never the pane on the right or a new split (`newTab.picksFollowLinks` is for picks).
     public var inPlace: Bool
-    /// Browser: the person asked for a new tab (Option-Return or a modified row click, as in Chrome's
-    /// omnibox), so the address opens where links go and the page stays. Without it a browser pick is a
-    /// navigation: it takes the page's tab (``navigatesInPlace``).
-    public var beside: Bool
-    /// Typed in the page's own field (its Terminal or Browser pick), not one of its setup actions (Sign In, Install, Log
-    /// In): only these follow a Cloud chat the page was opened from to its machine (cmux#57249).
-    public var picked: Bool
 
     public init(kind: AgentPaneTabKind, text: String, cwd: String? = nil, search: Bool = false, run: Bool = true, keep: Bool = false,
-                profile: AgentPaneOpenTabProfile? = nil, inPlace: Bool = false, picked: Bool = false, beside: Bool = false) {
-        self.picked = picked
+                profile: AgentPaneOpenTabProfile? = nil, inPlace: Bool = false) {
         self.profile = profile
         self.inPlace = inPlace
-        self.beside = beside
         self.kind = kind
         self.text = text
         self.cwd = cwd
@@ -44,10 +35,4 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
         self.run = run
         self.keep = keep
     }
-
-    /// Whether this open navigates the page's own tab: a browser pick (a typed address, a web search, a
-    /// visited page, a profile pick) that asked for no new tab, as Return in a browser's new tab loads there
-    /// (Lawrence 2026-11-11: "we should instead just open it as replacement of current page, so a
-    /// navigation"). `newTab.picksFollowLinks` still sends terminals and chats where links go.
-    public var navigatesInPlace: Bool { kind == .browser && !beside && !keep }
 }

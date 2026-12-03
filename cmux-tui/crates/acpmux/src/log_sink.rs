@@ -35,10 +35,7 @@ struct Shared {
     /// Lines queued, and lines written: [`flush`] waits for the second to reach the first.
     queued: AtomicU64,
     written: AtomicU64,
-    /// Bytes written, and lines dropped all told, for `daemon status` (`gauges.log`).
-    written_bytes: AtomicU64,
-    dropped_total: AtomicU64,
-    /// Taken by the writer thread to wake [`flush`] after each write, and by [`flush`] to wait.
+    /// Taken by the writer thread to wake [`flush`] after each line, and by [`flush`] to wait.
     wake: Mutex<()>,
     woken: Condvar,
 }
@@ -114,21 +111,12 @@ impl Sink {
         let _ = INSTALLED.set(self.shared.clone());
     }
 
-    /// Queues one whole line the sink did not format (a summary `log_repeats` says): dropped
-    /// and counted like any line when the queue is full.
-    pub fn write_line(&self, bytes: Vec<u8>) {
-        if !bytes.is_empty() {
-            self.queue(bytes);
-        }
-    }
-
     fn queue(&self, bytes: Vec<u8>) {
         let len = bytes.len();
         let before = self.shared.queued_bytes.fetch_add(len, Ordering::AcqRel);
         if before.saturating_add(len) > QUEUE_BYTES {
             self.shared.queued_bytes.fetch_sub(len, Ordering::AcqRel);
             self.shared.dropped.fetch_add(1, Ordering::Relaxed);
-            self.shared.dropped_total.fetch_add(1, Ordering::Relaxed);
             return;
         }
         let dropped = self.shared.dropped.swap(0, Ordering::AcqRel);
@@ -139,44 +127,22 @@ impl Sink {
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
                 self.shared.queued_bytes.fetch_sub(len, Ordering::AcqRel);
                 self.shared.dropped.fetch_add(dropped + 1, Ordering::AcqRel);
-                self.shared.dropped_total.fetch_add(1, Ordering::Relaxed);
             }
         }
     }
 }
 
-/// The most bytes the writer thread gathers into one write: the lines queued by the time it
-/// wakes go out together, one write and one flush, not one each (a burst of debug lines was a
-/// syscall a line).
-const BATCH_BYTES: usize = 256 << 10;
-
 /// The writer thread: each queued line in order, after a line that counts the lines dropped
-/// just before it. The lines already queued when it takes one are written with it, in one write.
+/// just before it.
 fn write_lines<W: Write>(rx: Receiver<Queued>, mut out: W, shared: &Shared) {
-    let mut batch = Vec::with_capacity(BATCH_BYTES);
-    while let Ok(first) = rx.recv() {
-        let (mut lines, mut bytes) = (0_u64, 0_usize);
-        let mut next = Some(first);
-        while let Some(Queued { dropped, bytes: line }) = next.take() {
-            if dropped > 0 {
-                batch.extend_from_slice(&dropped_line(dropped));
-            }
-            batch.extend_from_slice(&line);
-            lines += 1;
-            bytes += line.len();
-            if batch.len() < BATCH_BYTES {
-                next = rx.try_recv().ok();
-            }
+    for Queued { dropped, bytes } in rx {
+        if dropped > 0 {
+            let _ = out.write_all(&dropped_line(dropped));
         }
-        let _ = out.write_all(&batch);
+        let _ = out.write_all(&bytes);
         let _ = out.flush();
-        batch.clear();
-        if batch.capacity() > BATCH_BYTES * 2 {
-            batch.shrink_to(BATCH_BYTES);
-        }
-        shared.queued_bytes.fetch_sub(bytes, Ordering::AcqRel);
-        shared.written.fetch_add(lines, Ordering::AcqRel);
-        shared.written_bytes.fetch_add(bytes as u64, Ordering::Relaxed);
+        shared.queued_bytes.fetch_sub(bytes.len(), Ordering::AcqRel);
+        shared.written.fetch_add(1, Ordering::AcqRel);
         // Taken after the count: a `flush` that read the old count is waiting by now.
         drop(shared.wake_lock());
         shared.woken.notify_all();
@@ -195,17 +161,6 @@ fn dropped_line(dropped: u64) -> Vec<u8> {
 }
 
 static INSTALLED: OnceLock<Arc<Shared>> = OnceLock::new();
-
-/// The installed sink's lines and bytes written and lines dropped since the daemon started, or
-/// `None` when no sink is installed.
-pub fn written() -> Option<(u64, u64, u64)> {
-    let shared = INSTALLED.get()?;
-    Some((
-        shared.written.load(Ordering::Acquire),
-        shared.written_bytes.load(Ordering::Relaxed),
-        shared.dropped_total.load(Ordering::Relaxed),
-    ))
-}
 
 /// Waits, at most `budget`, until every line queued before the call is written. True when they
 /// are (or no sink is installed). A line queued while it waits may or may not be waited for.
@@ -228,6 +183,6 @@ fn flush_shared(shared: &Shared, budget: Duration) -> bool {
     true
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "log_sink_tests.rs"]
 mod tests;

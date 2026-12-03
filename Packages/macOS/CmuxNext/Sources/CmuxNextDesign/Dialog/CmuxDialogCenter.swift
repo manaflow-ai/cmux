@@ -1,6 +1,5 @@
 public import AppKit
 public import CmuxNextDesignTokens
-import os
 
 /// The single owner of every open cmux dialog. Callers present a spec in a
 /// scope and get exactly one answer; automation (the debug socket, the
@@ -42,8 +41,8 @@ public final class CmuxDialogCenter {
         case app
     }
 
-    /// The host that places dialogs: the overlay host with the native card (``CmuxDialogNativeDrawing``) by
-    /// default. A dialog shown before the host changes moves to the new host.
+    /// The host that places dialogs. The app's composition root gives the shared center a host that draws
+    /// them (CmuxNextPages `OverlayDialogDrawing`); a dialog shown before that moves to the new host.
     public var host: any CmuxDialogHosting {
         didSet { rehost(from: oldValue) }
     }
@@ -82,7 +81,6 @@ public final class CmuxDialogCenter {
             }
         }
         entries[id] = entry
-        Self.note(entry.spec, "\(id) opened in \(Self.kindName(entry.scope.kind)) window=\(scope.window?.windowNumber ?? -1) frame=\(scope.window?.frame ?? .zero)")
         if queue.enqueue(id, in: key) { show(id) }
         if let record = record(id) { emit(.opened(record)) }
         return id
@@ -156,9 +154,8 @@ public final class CmuxDialogCenter {
     /// Ends dialog `id` as its cancel answer (tab closed, app quitting,
     /// the asking page navigated away).
     @discardableResult
-    public func dismiss(_ id: Int, file: StaticString = #fileID, line: UInt = #line) -> Bool {
+    public func dismiss(_ id: Int) -> Bool {
         guard let entry = entries[id] else { return false }
-        Self.note(entry.spec, "\(id) dismissed at \(file):\(line)")
         finish(id, .dismissed(entry.spec, values: values(of: entry)))
         return true
     }
@@ -234,25 +231,9 @@ public final class CmuxDialogCenter {
             return
         }
         let dialog = CmuxDialogPresentation(id: id, spec: entry.spec, activeLook: scope.window?.backdropActiveLook)
-        dialog.onPress = { [weak self, weak dialog] button in
-            guard let self, let dialog else { return }
-            self.cardPressed(dialog, button: button)
-        }
+        dialog.onPress = { [weak self] button in self?.press(id, button: button) }
         entries[id]?.dialog = dialog
         host.show(dialog, in: scope) { [weak self] in self?.dismiss(id) }
-    }
-
-    /// A press on a shown card (a click, Return, Escape, Space): it answers the dialog the card shows. A card that is not
-    /// its dialog's shown card any more (the dialog ended, or it shows again in another card) answers nothing: it leaves
-    /// the screen, so no card ever stays up taking clicks and keys that end nothing.
-    private func cardPressed(_ dialog: CmuxDialogPresentation, button: String) {
-        if entries[dialog.id]?.dialog === dialog {
-            press(dialog.id, button: button)
-            return
-        }
-        Logger(subsystem: "com.cmuxterm.app.next", category: "dialog")
-            .fault("a card took a press after its dialog \(dialog.id, privacy: .public) ended; it leaves the screen")
-        host.discard(dialog)
     }
 
     /// Shows the dialogs `old` showed on ``host`` instead, so none is left in a host that no longer draws.
@@ -265,26 +246,11 @@ public final class CmuxDialogCenter {
         }
     }
 
-    /// One app.log line per confirmation opened, dismissed (with the dismissing call site) or answered: the quit gamut's
-    /// cmdq rows (startup matrix 2026-11-30) could not tell a "Quit cmux?" shown with no AX buttons from one cancelled.
-    private static func note(_ spec: CmuxDialogSpec, _ line: String) {
-        if spec.identifier == "cmux.dialog.confirmation" { FileHandle.standardError.write(Data("dialog confirmation \(line)\n".utf8)) }
-    }
-
     private func finish(_ id: Int, _ answer: CmuxDialogAnswer) {
         guard let entry = entries.removeValue(forKey: id) else { return }
         if let observer = entry.closeObserver { NotificationCenter.default.removeObserver(observer) }
-        if let dialog = entry.dialog {
-            host.hide(dialog)
-            // The host let its card go, or the card stays up answering nothing: take it off the screen now.
-            if dialog.isPresented {
-                Logger(subsystem: "com.cmuxterm.app.next", category: "dialog")
-                    .fault("dialog \(id, privacy: .public) ended but its host kept its card on screen; it leaves the screen")
-                host.discard(dialog)
-            }
-        }
+        if let dialog = entry.dialog { host.hide(dialog) }
         let next = queue.remove(id)
-        Self.note(entry.spec, "\(id) answered \(answer.button)\(answer.isDismissal ? " (dismissed)" : "")")
         entry.completion(answer)
         emit(.answered(id: id, answer: answer))
         if let next { show(next) }

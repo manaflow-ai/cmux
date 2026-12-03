@@ -1,6 +1,6 @@
 // Settings on TanStack Router (Lawrence 2026-10-21, msg 8948): a section link preloads its section
 // on hover (the router's intent preload runs the section route's loader), the click then reads
-// nothing again, and the sidebar search lives in the route (`?q=`).
+// nothing again, and the sidebar search lives in the route (`?q=`, `?changed=1`).
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
@@ -39,22 +39,23 @@ async function until(done: () => boolean): Promise<void> {
 
 test("hovering a section link reads that section's host data before any click", async () => {
   page = await renderPage({ path: "/settings/general" });
-  expect(actionReads(page, "keyboard")).toBe(0);
-  await hover(link(page, "keyboard"));
-  await until(() => actionReads(page!, "keyboard") === 1);
+  expect(actionReads(page, "advanced")).toBe(0);
+  await hover(link(page, "advanced"));
+  await until(() => actionReads(page!, "advanced") === 1);
   // A preload changes nothing on screen.
   expect(shown(page)).toBe("general");
 });
 
-test("a click on a hovered section draws its data with no second read", async () => {
+test("a click on a hovered section draws its buttons with no second read", async () => {
   page = await renderPage({ path: "/settings/general" });
-  expect(ops(page.provider, "cmux.settings.keys.list").length).toBe(0);
-  await hover(link(page, "developer"));
-  await until(() => ops(page!.provider, "cmux.settings.keys.list").length === 1);
-  await click(link(page, "developer"));
-  expect(shown(page)).toBe("developer");
-  expect(page.container.querySelector('[data-card="keys"]')).not.toBeNull();
-  expect(ops(page.provider, "cmux.settings.keys.list").length).toBe(1);
+  await hover(link(page, "advanced"));
+  await until(() => actionReads(page!, "advanced") === 1);
+  await click(link(page, "advanced"));
+  expect(shown(page)).toBe("advanced");
+  expect(
+    page.container.querySelector('[data-section-actions="advanced"] [data-action="reloadConfiguration"]'),
+  ).not.toBeNull();
+  expect(actionReads(page, "advanced")).toBe(1);
 });
 
 test("a section opened by its route draws its buttons from the route's loader", async () => {
@@ -66,11 +67,13 @@ test("a section opened by its route draws its buttons from the route's loader", 
   expect(actionReads(page, "advanced")).toBe(1);
 });
 
-test("the search text is the route's search", async () => {
+test("the search text and the Changed filter are the route's search", async () => {
   page = await renderPage({ path: "/settings/general" });
   const field = page.container.querySelector<HTMLInputElement>("input[data-settings-search]")!;
   await changeValue(field, "font");
   expect(new URLSearchParams(page.history.location.search).get("q")).toBe("font");
+  await click(page.container.querySelector("[data-changed-only]")!);
+  expect(new URLSearchParams(page.history.location.search).get("changed")).toBe("1");
   // Typing adds no history entries: Back leaves the search for the page before it.
   await click(link(page, "appearance"));
   expect(shown(page)).toBe("appearance");

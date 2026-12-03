@@ -42,14 +42,10 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/app-ffi-release.yml"
 REPIN_WORKFLOW = ROOT / ".github/workflows/app-ffi-repin.yml"
 sys.path.insert(0, str(ROOT / "tests"))
-import workflow_jobs  # noqa: E402
-from cmux_next_step_text import inline_steps  # noqa: E402
 from test_seed_derived_data import evaluate  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
-import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -115,7 +111,7 @@ def executable(path: Path, text: str) -> None:
 
 
 def render(text: str, context: dict) -> str:
-    return gh_expressions.EXPRESSION.sub(lambda match: str(evaluate(match.group(1), context) or ""), str(text))
+    return re.sub(r"\$\{\{(.*?)\}\}", lambda match: str(evaluate(match.group(1), context) or ""), str(text))
 
 
 def condition(expression: str | None, context: dict, failed: bool, cancelled: bool = False) -> bool:
@@ -136,25 +132,21 @@ def condition(expression: str | None, context: dict, failed: bool, cancelled: bo
 class PublishJob(unittest.TestCase):
     def run_publish(self, *, workflow_changed: bool, create: str = "ok", existing: bool = False,
                     read_fails: str = "", curl_fails: str = "") -> tuple[bool, str]:
-        document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        job = document["jobs"]["publish"]
+        job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["publish"]
         with tempfile.TemporaryDirectory() as temp:
             temp_path = Path(temp)
             bin_dir, state, work = temp_path / "bin", temp_path / "state", temp_path / "work"
-            # The job downloads into ${{ runner.temp }}/assets (RUNNER_TEMP is `temp`), not into its workspace.
-            assets = temp_path / "assets"
-            work.mkdir()
-            for path in (bin_dir, state, assets):
+            for path in (bin_dir, state, work / "assets"):
                 path.mkdir(parents=True)
             executable(bin_dir / "gh", FAKE_GH)
             executable(bin_dir / "curl", FAKE_CURL)
             executable(bin_dir / "sleep", "#!/bin/sh\nexit 0\n")
-            archive = assets / "CCmuxAppFFI.xcframework.zip"
+            archive = work / "assets/CCmuxAppFFI.xcframework.zip"
             archive.write_bytes(b"xcframework bytes")
             checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
-            (assets / "CCmuxAppFFI.xcframework.zip.sha256").write_text(checksum + "\n")
-            (assets / "SHA256SUMS").write_text(f"{checksum}  CCmuxAppFFI.xcframework.zip\n")
-            (assets / "SOURCE_SHA").write_text(SHA + "\n")
+            (work / "assets/CCmuxAppFFI.xcframework.zip.sha256").write_text(checksum + "\n")
+            (work / "assets/SHA256SUMS").write_text(f"{checksum}  CCmuxAppFFI.xcframework.zip\n")
+            (work / "assets/SOURCE_SHA").write_text(SHA + "\n")
             if existing:
                 (state / "release").mkdir()
                 (state / "release/CCmuxAppFFI.xcframework.zip").write_bytes(archive.read_bytes())
@@ -173,7 +165,7 @@ class PublishJob(unittest.TestCase):
                         "GITHUB_RUN_ID": RUN_ID, "GITHUB_SERVER_URL": "https://github.com",
                         "RUNNER_TEMP": temp, "GITHUB_OUTPUT": str(temp_path / "output"),
                         "GITHUB_STEP_SUMMARY": str(temp_path / "summary")})
-            base_env.update({key: render(value, context) for key, value in workflow_jobs.effective_env(document, job).items()})
+            base_env.update({key: render(value, context) for key, value in (job.get("env") or {}).items()})
             failed, log = False, []
             for step in job["steps"]:
                 if "run" not in step or not condition(step.get("if"), context, failed):
@@ -218,17 +210,6 @@ class PublishJob(unittest.TestCase):
         passed, log = self.run_publish(workflow_changed=False, existing=True)
         self.assertTrue(passed, log)
 
-    def test_the_hand_publish_command_is_one_shell_command_that_ends_with_the_pin_proved(self):
-        # Review of #37645 at ec4829a3, F1: it read "...; then pin it with ...", prose no shell accepts, so the
-        # command named on a failed publish could not be pasted as given.
-        command = workflow_jobs.resolve(workflow_jobs.jobs(WORKFLOW)["publish"]).env["HAND_PUBLISH"]
-        command = gh_expressions.EXPRESSION.sub("X", command)
-        checked = subprocess.run(["bash", "-n", "-c", command], capture_output=True, text=True)
-        self.assertEqual(checked.returncode, 0, checked.stderr)
-        self.assertRegex(command, r"&& scripts/cmux-next/repin-app-ffi\.sh X X "
-                                  r"&& scripts/cmux-next/check-app-ffi-pin\.sh --verify-release$")
-
-
     def test_a_failed_read_of_a_published_release_is_asked_again(self):
         # Run 42919934207 published the release, then one read in the last
         # check failed (GitHub 502s) and the job said the release did not
@@ -266,7 +247,7 @@ class PublishToken(unittest.TestCase):
         self.steps = {step.get("id") or step.get("name"): step for step in self.job["steps"]}
 
     def test_the_job_runs_in_the_ffi_release_environment_with_a_read_only_github_token(self):
-        self.assertEqual(workflow_jobs.resolve(self.job).environment, {"name": "ffi-release"})
+        self.assertEqual(self.job.get("environment"), "ffi-release")
         self.assertEqual(self.job.get("permissions"), {"contents": "read"})
 
     def test_the_app_tokens_are_scoped_to_this_repository(self):
@@ -297,79 +278,43 @@ class PublishToken(unittest.TestCase):
 
 
 REPIN = ROOT / "scripts/cmux-next/repin-app-ffi.sh"
-# Imported by name, never loaded by path: one module object per file (tests/test_script_module_loads.py).
-if str(ROOT / "scripts/ci") not in sys.path:
-    sys.path.insert(0, str(ROOT / "scripts/ci"))
-import app_ffi_pin  # noqa: E402
-
-
-def manifest(checksum):
-    """A Package.swift holding the loader for CHECKSUM, with text before and after it."""
-    return ("// swift-tools-version: 6.2\n\nimport Foundation\nimport PackageDescription\n\n"
-            + app_ffi_pin.loader(checksum) + "\nlet package = Package(\n    name: \"x\",\n    targets: [\n        appFFI,\n    ]\n)\n")
 
 
 class RePin(unittest.TestCase):
     @staticmethod
-    def canonical(sha, checksum):
-        """app-ffi-pin.json in its one format (scripts/ci/app_ffi_pin.py render)."""
-        return json.dumps({"url": f"https://github.com/manaflow-ai/cmux/releases/download/cmux-app-ffi-{sha}/"
-                                  "CCmuxAppFFI.xcframework.zip", "checksum": checksum}) + "\n"
+    def canonical(sha, checksum, extra=""):
+        return ("// CmuxNextCloud -> CCmuxAppFFI\nlet appFFI: Target = .binaryTarget(\n"
+                '    name: "CCmuxAppFFI",\n'
+                f'    url: "https://github.com/manaflow-ai/cmux/releases/download/cmux-app-ffi-{sha}/CCmuxAppFFI.xcframework.zip",\n'
+                f'    checksum: "{checksum}"\n)\n'
+                '            dependencies: ["CmuxNextDesign", "CCmuxAppFFI"],\n'
+                f'let other = [1] // checksum is {"a" * 64}\n{extra}')
 
     def test_repin_rewrites_only_the_url_sha_and_checksum(self):
-        # The pin file's two values and Package.swift's one checksum line, nothing else (SwiftPM caches the evaluated
-        # manifest by Package.swift's text, so a re-pin must change that text).
         with tempfile.TemporaryDirectory() as temp:
-            pin_file = Path(temp) / "app-ffi-pin.json"
-            package = Path(temp) / "Package.swift"
-            pin_file.write_text(self.canonical(SHA, "a" * 64))
-            package.write_text(manifest("a" * 64))
+            manifest = Path(temp) / "Package.swift"
+            old_sum = "a" * 64
+            manifest.write_text(self.canonical(SHA, old_sum).replace(f"is {'a' * 64}", "unchanged"))
             new_sha, new_sum = "d" * 40, "e" * 64
-            subprocess.run(["bash", str(REPIN), new_sha, new_sum, str(pin_file)], check=True, capture_output=True)
-            self.assertEqual(pin_file.read_text(), self.canonical(new_sha, new_sum))
-            self.assertEqual(package.read_text(), manifest(new_sum))
-            changed = [(a, b) for a, b in zip(manifest("a" * 64).split("\n"), package.read_text().split("\n")) if a != b]
-            self.assertEqual(changed, [(f"// app-ffi-pin-checksum: {'a' * 64}", f"// app-ffi-pin-checksum: {new_sum}")])
+            subprocess.run(["bash", str(REPIN), new_sha, new_sum, str(manifest)], check=True, capture_output=True)
+            self.assertEqual(manifest.read_text(),
+                             self.canonical(new_sha, new_sum).replace(f"is {'a' * 64}", "unchanged"))
             for bad in (("x", new_sum), (new_sha, "y")):
-                result = subprocess.run(["bash", str(REPIN), *bad, str(pin_file)], capture_output=True)
+                result = subprocess.run(["bash", str(REPIN), *bad, str(manifest)], capture_output=True)
                 self.assertNotEqual(result.returncode, 0, bad)
-            self.assertEqual(pin_file.read_text(), self.canonical(new_sha, new_sum))
-            self.assertEqual(package.read_text(), manifest(new_sum))
 
-    def test_repin_refuses_a_manifest_whose_checksum_line_is_not_the_pin_files(self):
+    def test_repin_refuses_a_manifest_that_is_not_canonical(self):
         with tempfile.TemporaryDirectory() as temp:
-            pin_file = Path(temp) / "app-ffi-pin.json"
-            package = Path(temp) / "Package.swift"
-            pin_file.write_text(self.canonical(SHA, "a" * 64))
-            for text in (manifest("b" * 64), manifest("a" * 64).replace(f"// app-ffi-pin-checksum: {'a' * 64}\n", "")):
-                package.write_text(text)
-                result = subprocess.run(["bash", str(REPIN), "d" * 40, "e" * 64, str(pin_file)], capture_output=True,
+            manifest = Path(temp) / "Package.swift"
+            for text in (self.canonical(SHA, "a" * 64, extra='let s = """\nx\n"""\n'),
+                         self.canonical(SHA, "a" * 64).replace('name: "CCmuxAppFFI"', "name: ffiName"),
+                         self.canonical(SHA, "a" * 64, extra='.binaryTarget(name: "Other", path: "x"),\n')):
+                manifest.write_text(text)
+                result = subprocess.run(["bash", str(REPIN), "d" * 40, "e" * 64, str(manifest)], capture_output=True,
                                         text=True)
                 self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn("app-ffi-pin-checksum", result.stderr)
-                self.assertEqual(pin_file.read_text(), self.canonical(SHA, "a" * 64))
-                self.assertEqual(package.read_text(), text)
-
-    def test_repin_refuses_a_pin_file_that_is_not_canonical(self):
-        with tempfile.TemporaryDirectory() as temp:
-            pin_file = Path(temp) / "app-ffi-pin.json"
-            (Path(temp) / "Package.swift").write_text(manifest("a" * 64))
-            good = self.canonical(SHA, "a" * 64)
-            for text in (good.replace('", "checksum"', '", "extra": 1, "checksum"'),
-                         json.dumps(json.loads(good), indent=2) + "\n",
-                         good.replace("manaflow-ai/cmux", "someone/cmux"),
-                         "let x = 1\n"):
-                pin_file.write_text(text)
-                result = subprocess.run(["bash", str(REPIN), "d" * 40, "e" * 64, str(pin_file)], capture_output=True,
-                                        text=True)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn("error: Packages/macOS/CmuxNext/app-ffi-pin.json", result.stderr)
-                self.assertEqual(pin_file.read_text(), text)
-
-    def test_the_repin_writes_package_swift_only_through_the_pin_reader(self):
-        body = REPIN.read_text().split("set -euo pipefail", 1)[1]
-        self.assertEqual([line for line in body.splitlines() if "$manifest" in line and "app_ffi_pin.py" not in line
-                          and not line.startswith("manifest=")], [])
+                self.assertIn("error: Package.swift", result.stderr)
+                self.assertEqual(manifest.read_text(), text)
 
     def test_repin_job_opens_or_updates_a_pull_request(self):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
@@ -396,52 +341,12 @@ path = Path(os.environ["STATE"])
 state = json.loads(path.read_text())
 args = sys.argv[1:]
 def save(): path.write_text(json.dumps(state))
-def server_error():
-    """A 502 as gh prints it: GitHub's JSON error body on stdout with no final newline, the error on stderr."""
-    sys.stdout.write(json.dumps({"message": "Server Error", "status": "502"}))
-    print("gh: Server Error (HTTP 502)", file=sys.stderr); sys.exit(1)
-# `gh api --include` prints the status line and headers, a blank line, then the body. The real header that names
-# other headers comes first, so a reader that does not anchor at a line's start would take it for retry-after.
-INCLUDE = Path(sys.argv[0]).name == "gh" and "--include" in args
-if INCLUDE: args.remove("--include")
-EXPOSE = "Access-Control-Expose-Headers: ETag, Link, Retry-After, X-RateLimit-Remaining, X-RateLimit-Reset\r\n"
 def emit(value):
-    if INCLUDE:
-        sys.stdout.write("HTTP/2.0 200 OK\n" + EXPOSE + "X-Ratelimit-Remaining: 4000\r\n\r\n"); sys.stdout.flush()
     if "--jq" in args:
         result = subprocess.run(["jq", "-r", args[args.index("--jq") + 1]],
                                 input=json.dumps(value), text=True)
         sys.exit(result.returncode)
     print(json.dumps(value))
-def refuse_for_the_rate_limit():
-    """GitHub's refusal of a rate-limited call, as gh prints it, for the first rule (the test's rate_limits) whose
-    match is in the call's words: `times` refusals (-1: every one). The style picks the headers: primary (remaining 0,
-    reset in 7 s), far (reset in an hour), retry-after (3 s), secondary (none of these). A call without --include
-    (scripts/ci/gh_pages.py's) gets no headers."""
-    import time
-    words = " ".join(args)
-    for rule in state.get("rate_limits", []):
-        if rule["match"] not in words or rule.get("times", 1) == 0: continue
-        if rule.get("times", 1) > 0: rule["times"] = rule.get("times", 1) - 1
-        state.setdefault("refused", []).append(rule["match"]); save()
-        style = rule.get("style", "primary")
-        headers = {"primary": f"X-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: {int(time.time()) + 7}\r\n",
-                   "far": f"X-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: {int(time.time()) + 3600}\r\n",
-                   "retry-after": "Retry-After: 3\r\nX-Ratelimit-Remaining: 40\r\n",
-                   "secondary": "X-Ratelimit-Remaining: 40\r\n"}[style]
-        message = ("You have exceeded a secondary rate limit" if style in ("retry-after", "secondary")
-                   else "API rate limit exceeded for installation ID 1")
-        if INCLUDE: sys.stdout.write("HTTP/2.0 403 Forbidden\n" + EXPOSE + headers + "\r\n")
-        sys.stdout.write(json.dumps({"message": message, "documentation_url": "https://docs.github.com/rest"}))
-        print(f"gh: {message}. If you reach out to GitHub Support for help, please include the request ID "
-              "E9AE:869ED:15A843:20AEAF:6B00B0AB (HTTP 403)", file=sys.stderr)
-        sys.exit(1)
-if Path(sys.argv[0]).name == "gh":
-    # gh 2.105 prints a hint block on stderr for PR reads, failed or not; a hint that names a rate limit must not make
-    # a failed read look rate-limited (the test's 502s carry one).
-    print("hint: if you need to wait for this pull request, use gh event listen instead of polling:\n"
-          "  - a poll can hit the API rate limit; gh event listen does not.", file=sys.stderr)
-    refuse_for_the_rate_limit()
 if Path(sys.argv[0]).name == "git":
     if args[0] == "diff":
         # `git diff --quiet A B -- INPUTS`: the FFI inputs of two releases are the same only when the test says so
@@ -454,22 +359,6 @@ if Path(sys.argv[0]).name == "git":
             same = state.get("same_inputs")
             sys.exit(0 if same is True or (isinstance(same, list) and (shas in same or shas[::-1] in same)) else 1)
         sys.exit(1)
-    if args[0] == "show" and "--format=%ct" in args:
-        # `git show -s --format=%ct SHA`: the release commit's time, when the test gives its age; else unknown.
-        if state.get("pin_age_min") is None: sys.exit(128)
-        import time
-        print(int(time.time()) - 60 * state["pin_age_min"]); sys.exit(0)
-    if args[0] == "log" and "--format=%ct" in args:
-        # `git log --format=%ct PIN..RELEASE -- INPUTS`: the times of the FFI commits the base's pin lacks, newest
-        # first; the test gives the oldest one's age, else the read fails.
-        state["unpinned_walks"] = state.get("unpinned_walks", 0) + 1; save()
-        if state.get("unpinned_age_min") is None: sys.exit(128)
-        import time
-        if "--" in args and state.get("input_walk_hangs"):
-            # A treeless clone's walk of the inputs fetching a tree per commit (run 46002456039): it outlasts its bound.
-            time.sleep(30); sys.exit(0)
-        print(int(time.time()) - 60 * min(5, state["unpinned_age_min"]))
-        print(int(time.time()) - 60 * state["unpinned_age_min"]); sys.exit(0)
     if args[0] == "show":
         # `git show REV:PATH`: the files of the re-pin branch's head (the test's pr_files), nothing else.
         rev, _, file = args[-1].partition(":")
@@ -484,13 +373,6 @@ if Path(sys.argv[0]).name == "git":
         ref = args[-1].removeprefix("refs/heads/")
         if ref in refs: print(refs[ref] + "\trefs/heads/" + ref)
     elif args[0] in ("fetch", "checkout"): pass
-    elif args[0] == "rev-list":
-        # `git rev-list --count HEAD..TIP`: how far behind the tip the re-pin head is (the test's behind).
-        print(state.get("behind", 0))
-    elif args[0] == "merge-base" and "--is-ancestor" not in args:
-        # `git merge-base HEAD TIP`: the commit the re-pin head was staged on, when the test gives one.
-        if not state.get("staged_on"): sys.exit(1)
-        print(state["staged_on"])
     elif args[0] == "merge-base":
         # --is-ancestor A B: A is older than B when the test lists it so; a commit it does not know is unknown here.
         older, newer = args[-2], args[-1]
@@ -513,7 +395,7 @@ if Path(sys.argv[0]).name == "git":
     else: raise AssertionError(args)
 elif args[:2] == ["pr", "list"]: print("1")  # deliberately stale
 elif args[:2] == ["pr", "edit"]:
-    raise AssertionError("gh pr edit reads Projects (classic) fields GitHub refuses; edit through REST")
+    if state["close_on_edit"]: state["prs"][args[2]] = "closed"; save()
 elif args[:2] == ["pr", "close"]:
     state["prs"][args[2]] = "closed"; state.setdefault("closes", []).append(args[2]); save()
 elif args[:2] == ["workflow", "run"]:
@@ -521,23 +403,9 @@ elif args[:2] == ["workflow", "run"]:
 elif args[:2] == ["pr", "create"]:
     state["prs"]["2"] = "open"; save()
     print("https://github.com/manaflow-ai/cmux/pull/2")
-elif args[:2] == ["api", "rate_limit"]:
-    # GET /rate_limit (free of the limit): the token's core budget, when the test gives it; else the read fails.
-    if state.get("core_limit") is None: sys.exit(1)
-    import time
-    remaining, reset_in = state["core_limit"]
-    emit({"resources": {"core": {"remaining": remaining, "reset": int(time.time()) + reset_in}}})
 elif args[0] == "api":
     endpoint = next(a for a in args if a.startswith("repos/"))
-    if not os.environ.get("GH_TOKEN"):
-        print("gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable.",
-              file=sys.stderr); sys.exit(4)
-    if "PATCH" in args and "/pulls/" in endpoint:
-        # The re-pin's title and body edit (REST, not `gh pr edit`: run 44655157417).
-        state.setdefault("edits", []).append(endpoint.rsplit("/", 1)[1])
-        if state["close_on_edit"]: state["prs"][endpoint.rsplit("/", 1)[1]] = "closed"
-        save(); emit({"number": int(endpoint.rsplit("/", 1)[1])})
-    elif "contents/" in endpoint:
+    if "contents/" in endpoint:
         if "PUT" in args:
             payload = json.loads(Path(args[args.index("--input") + 1]).read_text())
             state["writes"] += 1
@@ -549,75 +417,43 @@ elif args[0] == "api":
     elif "/git/ref/heads/" in endpoint:
         ref = endpoint.split("/heads/")[1]
         if state["ref_read"] == "fail":
-            server_error()
+            print("gh: Server Error (HTTP 502)", file=sys.stderr); sys.exit(1)
         if ref not in state["refs"]:
-            # Real gh prints the error body on stdout, --jq or not (run 42536967661), with no final newline.
-            sys.stdout.write(json.dumps({"message": "Not Found", "status": "404"}))
+            # Real gh prints the error body on stdout, --jq or not (run 42536967661).
+            print(json.dumps({"message": "Not Found", "status": "404"}))
             print("gh: Not Found (HTTP 404)", file=sys.stderr); sys.exit(1)
         emit({"object": {"sha": state["refs"][ref]}})
     elif "/actions/workflows/" in endpoint:
         if os.environ.get("GH_TOKEN") != "read-token":
             print("gh: Resource not accessible by integration (HTTP 403)", file=sys.stderr); sys.exit(1)
         if state.get("runs_read") == "fail":
-            server_error()
+            print("gh: Server Error (HTTP 502)", file=sys.stderr); sys.exit(1)
         state.setdefault("run_reads", []).append(endpoint); save()
         emit({"workflow_runs": state.get("runs", [])})
-    elif "/actions/runs?head_sha=" in endpoint:
-        # The workflow runs at a re-pin head: held_pr counts the ones that never started.
-        if os.environ.get("GH_TOKEN") != "read-token":
-            print("gh: Resource not accessible by integration (HTTP 403)", file=sys.stderr); sys.exit(1)
-        if state.get("head_runs_read") == "fail":
-            server_error()
-        emit({"workflow_runs": [{"conclusion": c} for c in state.get("head_runs", [])]})
     elif "/actions/runs/" in endpoint and endpoint.split("?")[0].endswith("/jobs"):
         if os.environ.get("GH_TOKEN") != "read-token":
             print("gh: Resource not accessible by integration (HTTP 403)", file=sys.stderr); sys.exit(1)
         run_id = endpoint.split("/actions/runs/")[1].split("/")[0]
         state.setdefault("job_reads", []).append(run_id); save()
         if state.get("jobs_read") == "fail":
-            server_error()
+            print("gh: Server Error (HTTP 502)", file=sys.stderr); sys.exit(1)
         emit({"total_count": len(state.get("jobs", {}).get(run_id, [])), "jobs": state.get("jobs", {}).get(run_id, [])})
-    elif "DELETE" in args and "/labels/" in endpoint:
-        # The re-pin's ready-to-land pulse (publish-app-ffi-repin.sh pulse_land_label): off, then on again.
-        state.setdefault("unlabelled", []).append(endpoint.split("/labels/")[0].split("/")[-1]); save()
-        emit([])
-    elif "POST" in args and endpoint.endswith("/labels"):
-        # The re-pin PR's stack-blocker label (publish-app-ffi-repin.sh stack_blocker_label).
-        names = [a.split("=", 1)[1] for a in args if a.startswith("labels[]=")]
-        state.setdefault("labelled", []).append(endpoint.split("/")[-2]); state.setdefault("label_names", []).append(names)
-        save(); emit([{"name": n} for n in names])
-    elif "/pulls?" in endpoint: emit([{"number": 1, "labels": [{"name": n} for n in state.get("pr_labels", [])]}])  # stale even after auto-close
+    elif "/pulls?" in endpoint: emit([{"number": 1}])  # stale even after auto-close
     elif "/commits/" in endpoint and os.environ.get("GH_TOKEN") != "read-token":
         print("gh: Resource not accessible by integration (HTTP 403)", file=sys.stderr); sys.exit(1)
     elif endpoint.endswith("/status") and state.get("status_read") == "fail":
-        server_error()
-    elif "/check-runs?" in endpoint:
-        # Named check-0, check-1, ...; at the staged-on commit, the test's base_checks. Served a page at a time
-        # (per_page/page, as scripts/ci/gh_pages.py asks).
-        base = state.get("staged_on") and f"/commits/{state['staged_on']}/" in endpoint
-        if state.get("base_checks_read" if base else "checks_read") == "fail":
-            server_error()
-        # A check given as [name, conclusion] keeps its name.
-        runs = [{"name": c[0], "conclusion": c[1]} if isinstance(c, list) else {"name": f"check-{i}", "conclusion": c}
-                for i, c in enumerate(state.get("base_checks" if base else "checks", []))]
-        query = dict(part.split("=", 1) for part in endpoint.split("?", 1)[1].split("&") if "=" in part)
-        size, number = int(query.get("per_page", 30)), int(query.get("page", 1))
-        emit({"total_count": len(runs), "check_runs": runs[(number - 1) * size:number * size]})
-    elif endpoint.endswith("/status"):
-        # A status given as a string is one "ci" context in that state; a list is [context, state] pairs.
-        given = state.get("status", "pending")
-        # A pair may carry a third item, its description (cmux/land-tier's "Cheap tier: ...").
-        pairs = [("ci", given, "")] if isinstance(given, str) else [(tuple(p) + ("",))[:3] for p in given]
-        emit({"state": given if isinstance(given, str) else "error",
-              "statuses": [{"context": c, "state": st, "description": d} for c, st, d in pairs]})
+        print("gh: Server Error (HTTP 502)", file=sys.stderr); sys.exit(1)
+    elif endpoint.endswith("/check-runs?per_page=100"):
+        runs = [{"conclusion": c} for c in state.get("checks", [])]
+        emit({"total_count": state.get("check_total", len(runs)), "check_runs": runs})
+    elif endpoint.endswith("/status"): emit({"state": state.get("status", "pending")})
     elif "/commits/" in endpoint:
         import datetime
         at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=state.get("head_age_min", 600))
         emit({"commit": {"committer": {"date": at.strftime("%Y-%m-%dT%H:%M:%SZ")}}})
     elif "/pulls/" in endpoint:
-        if state.get("pr_read") == "fail": server_error()
         number = endpoint.rsplit("/", 1)[1]
-        emit({"state": state["prs"][number], "base": {"ref": "feat-cmux-next"}, "mergeable": state.get("mergeable"),
+        emit({"state": state["prs"][number], "base": {"ref": "feat-cmux-next"},
               "head": {"ref": "app-ffi-repin", "sha": "f" * 40 if state["wrong_head"]
                        else state["refs"]["app-ffi-repin"]}})
     else: raise AssertionError(args)
@@ -646,10 +482,7 @@ def pin_step(job: dict) -> dict:
 
 def dispatch_step(job: dict) -> dict:
     """The re-pin job's step that starts app-ffi-repin.yml when the re-pin failed."""
-    # #63649 moved the dispatch into scripts/cmux-next/dispatch-app-ffi-repin.sh (cmux-bot's budget, a wait for the
-    # rate limit's reset); the step that runs it is the one.
-    return next(step for step in job["steps"] if any(
-        mark in str(step.get("run", "")) for mark in ("gh workflow run", "dispatch-app-ffi-repin.sh")))
+    return next(step for step in job["steps"] if "gh workflow run" in str(step.get("run", "")))
 
 
 class RePinPublication(unittest.TestCase):
@@ -657,13 +490,9 @@ class RePinPublication(unittest.TestCase):
 
     def run_repin(self, *, closed=False, write_mode="ok", push_mode="ok", wrong_head=False, close_on_edit=False,
                   refs=None, cache=None, ref_read="ok", head_age_min=600, checks=(), status="pending", status_read="ok",
-                  runs=(), ancestry=(), runs_read="ok", jobs=None, same_inputs=False,
-                  workflow=WORKFLOW, pr_files=None, current_pin=None, diff_exit=None,
-                  jobs_read="ok", base_result="newer", base_enabled="true", pin_age_min=None,
-                  unpinned_age_min=None, staged_on=None, base_checks=(), base_checks_read="ok", checks_read="ok",
-                  rate_limits=(), wait_bound=None, pr_read="ok", fleet_verdict=None, fast_tier_verdict=None, head_runs=(),
-                  head_runs_read="ok", mergeable=None, behind=0, input_walk_hangs=False, env_extra=None, core_limit=None,
-                  pr_labels=(), pr_token="pr-token"):
+                  check_total=None, runs=(), ancestry=(), runs_read="ok", jobs=None, same_inputs=False,
+                  workflow=WORKFLOW, pr_files=None, pin_json=False, current_pin=None, diff_exit=None,
+                  jobs_read="ok", base_result="newer", base_enabled="true"):
         step = pin_step(yaml.safe_load(workflow.read_text())["jobs"]["repin"])
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
@@ -672,15 +501,16 @@ class RePinPublication(unittest.TestCase):
             manifest = work / "Packages/macOS/CmuxNext/Package.swift"
             manifest.parent.mkdir(parents=True)
             current = self.PINNED if current_pin is None else current_pin
-            # The JSON pin: the pin file holds the pin, Package.swift its loader block (scripts/ci/app_ffi_pin.py).
-            manifest.write_text("loader\n")
-            (manifest.parent / "app-ffi-pin.json").write_text(current + "\n")
+            if pin_json:
+                manifest.write_text("loader\n")
+                (manifest.parent / "app-ffi-pin.json").write_text(current + "\n")
+            else:
+                manifest.write_text(current + "\n")
             bin_dir = work / "bin"
             bin_dir.mkdir()
             for command in ("git", "gh"):
                 executable(bin_dir / command, REPIN_FAKE)
-            # Each sleep is recorded, not slept (state["sleeps"]).
-            executable(bin_dir / "sleep", '#!/bin/sh\necho "$1" >> "$RUNNER_TEMP/sleeps"\n')
+            executable(bin_dir / "sleep", "#!/bin/sh\nexit 0\n")
             executable(scripts / "repin-app-ffi.sh", "#!/usr/bin/env python3\n" + textwrap.dedent('''\
                 import json, os, sys
                 path = os.environ["STATE"]
@@ -693,41 +523,14 @@ class RePinPublication(unittest.TestCase):
             # The current pin, read as the check reads it.
             (work / "scripts/ci").mkdir()
             executable(work / "scripts/ci/app_ffi_pin.py", PIN_READER_FAKE)
-            # The bounded page reader the hold reads check runs with (tests/test_gh_pages.py tests it).
-            executable(work / "scripts/ci/gh_pages.py", (ROOT / "scripts/ci/gh_pages.py").read_text())
-            # The build fleet's compile verdict for a head (scripts/ci/fleet_compile_result.py): None, no reader.
-            if fleet_verdict is not None:
-                executable(work / "scripts/ci/fleet_compile_result.py", "#!/usr/bin/env python3\n" + textwrap.dedent(f'''\
-                    import json, os, sys
-                    path = os.environ["STATE"]
-                    state = json.load(open(path))
-                    state.setdefault("fleet_reads", []).append(sys.argv[1:])
-                    json.dump(state, open(path, "w"))
-                    print({fleet_verdict!r})
-                    '''))
-            # The build fleet's fast tier verdict for a head (scripts/ci/fleet_fast_tier_result.py): None, no reader.
-            if fast_tier_verdict is not None:
-                executable(work / "scripts/ci/fleet_fast_tier_result.py", "#!/usr/bin/env python3\n" + textwrap.dedent(f'''\
-                    import json, os, sys
-                    path = os.environ["STATE"]
-                    state = json.load(open(path))
-                    state.setdefault("fast_tier_reads", []).append(sys.argv[1:])
-                    json.dump(state, open(path, "w"))
-                    print({fast_tier_verdict!r})
-                    '''))
             # The newest published release (NewestPublishedRelease tests the real one).
             executable(scripts / "newest_app_ffi_release.py",
                        f"print('{'d' * 40} {'e' * 64}')\n")
             # The pin on the base (pin-app-ffi-on-base.test.sh tests the real one): None fails it, else it
-            # writes that result; it records the token and switch it was given. "proven" plays a release that does
-            # not only add: pinned when PROVEN_PIN names it, else pr.
-            result_line = ('if [ -n "$PROVEN_PIN" ] && [ "$PROVEN_PIN" = "$1" ]; then echo result=pinned; '
-                           'else echo result=pr; fi >> "$GITHUB_OUTPUT"\n' if base_result == "proven" else
-                           f'echo "result={base_result}" >> "$GITHUB_OUTPUT"\n')
+            # writes that result; it records the token and switch it was given.
             executable(scripts / "pin-app-ffi-on-base.sh", "#!/bin/sh\nexit 1\n" if base_result is None else
-                       '#!/bin/sh\n' + result_line +
-                       'echo "$TOKEN $ENABLED $1 $2" > "$RUNNER_TEMP/base-call"\n'
-                       'echo "${PROVEN_PIN:-none} $1 $2" >> "$RUNNER_TEMP/base-proofs"\n')
+                       f'#!/bin/sh\necho "result={base_result}" >> "$GITHUB_OUTPUT"\n'
+                       f'echo "$TOKEN $ENABLED $1 $2" > "$RUNNER_TEMP/base-call"\n')
             helper = ROOT / "scripts/cmux-next/publish-app-ffi-repin.sh"
             if helper.exists(): executable(scripts / helper.name, helper.read_text())
             state_path = work / "state.json"
@@ -736,34 +539,22 @@ class RePinPublication(unittest.TestCase):
                 "prs": {"1": "closed" if closed else "open"}, "published": [],
                 "writes": 0, "write_mode": write_mode, "push_mode": push_mode,
                 "wrong_head": wrong_head, "close_on_edit": close_on_edit,
-                "head_age_min": head_age_min, "checks": list(checks), "status": status, "mergeable": mergeable,
+                "head_age_min": head_age_min, "checks": list(checks), "status": status,
                 "status_read": status_read, "runs": list(runs), "ancestry": [list(pair) for pair in ancestry],
                 "runs_read": runs_read, "jobs": jobs or {}, "same_inputs": same_inputs,
                 "pr_files": pr_files or {}, "diff_exit": diff_exit, "jobs_read": jobs_read,
-                "pin_age_min": pin_age_min, "unpinned_age_min": unpinned_age_min, "core_limit": core_limit, "staged_on": staged_on, "base_checks": list(base_checks),
-                "base_checks_read": base_checks_read, "checks_read": checks_read,
-                "rate_limits": [dict(rule) for rule in rate_limits], "pr_read": pr_read,
-                "head_runs": list(head_runs), "head_runs_read": head_runs_read,
-                "input_walk_hangs": input_walk_hangs, "behind": behind, "pr_labels": list(pr_labels)}))
+                **({} if check_total is None else {"check_total": check_total})}))
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", STATE=str(state_path),
                        GH_TOKEN="pr-token", APP_TOKEN="contents-token", READ_TOKEN="read-token", TAG=TAG, CHECKSUM="f" * 64,
                        BASE_TOKEN="base-token", BASE_PIN_ENABLED=base_enabled,
                        GITHUB_SHA=SHA, GITHUB_REPOSITORY=REPO, GITHUB_REPOSITORY_OWNER="manaflow-ai",
                        GITHUB_RUN_ID=RUN_ID, GITHUB_RUN_ATTEMPT="2", GITHUB_SERVER_URL="https://github.com",
-                       RUNNER_TEMP=temp, **({} if wait_bound is None else {"REPIN_RATE_LIMIT_WAIT_S": str(wait_bound)}),
-                       **(env_extra or {}))
-            if pr_token is None:
-                env.pop("GH_TOKEN")
+                       RUNNER_TEMP=temp)
             result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=work,
-                                    # 10 s timed out twice on a loaded PR-CI runner (8 cargo jobs beside it).
-                                    env=env, capture_output=True, text=True, timeout=60)
+                                    env=env, capture_output=True, text=True, timeout=10)
             state = json.loads(state_path.read_text())
             base_call = Path(temp) / "base-call"
             state["base_call"] = base_call.read_text().split() if base_call.exists() else None
-            proofs = Path(temp) / "base-proofs"
-            state["base_proofs"] = [line.split() for line in proofs.read_text().splitlines()] if proofs.exists() else []
-            sleeps = Path(temp) / "sleeps"
-            state["sleeps"] = [int(word) for word in sleeps.read_text().split()] if sleeps.exists() else []
             return result, state
 
     def test_a_pin_on_the_base_opens_no_pull_request(self):
@@ -799,63 +590,8 @@ class RePinPublication(unittest.TestCase):
         result, state = self.run_repin()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(state["published"], ["b" * 40])
-        # One signed commit per pin path: the pin file, then Package.swift's checksum line.
-        self.assertEqual(state["writes"], 2)
         self.assertEqual(state["prs"]["1"], "open")
         self.assertEqual(list(state["refs"]), ["app-ffi-repin"])
-
-    def test_the_re_pin_pull_request_carries_the_stack_blocker_label(self):
-        # Every PR that needs the new FFI waits on the re-pin landing: its CI ranks as a stack blocker (cmux#60275's
-        # compile waited 69 min behind ordinary PR CI). The open PR is labelled before the push, a new one on create,
-        # and a PR that has it already is not labelled again.
-        # The moved head's ready-to-land pulse after the push is a label call too (test_a_moved_re_pin_head_...).
-        result, state = self.run_repin()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(state.get("labelled"), ["1", "1"])
-        self.assertEqual(state.get("label_names"), [["stack-blocker", "ready-to-land"], ["ready-to-land"]])
-        result, state = self.run_repin(closed=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(state.get("labelled"), ["1", "2"])
-        # ready-to-land with it: the PR-head compile does not start without it (land-judge on cmux#60965).
-        self.assertEqual(state.get("label_names"), [["stack-blocker", "ready-to-land"]] * 2)
-
-    # hosted#1861, 2026-11-30: cmux#68891 was force-pushed nine times from 01:02Z to 13:31Z and never merged. Each new
-    # head reached a PR that already had ready-to-land, so it got only a `synchronize`, which head_tier.py gives the
-    # cheap tier until a `ready-to-land` *labeled* event at that head; cmux-next/compile sat "No compile passed at this
-    # head yet (cheap tier)", the hold ran out, the next release moved the head again, and "Check the app FFI pin" stayed
-    # red 521 min (bound 120). Docs: cmuxterm-hq docs/handbook/green-bot-repin-left-unmerged.md.
-    LAND_TIER_CHEAP = ["cmux/land-tier", "pending", "Cheap tier: the full tier runs when ready-to-land or full-ci is added"]
-
-    def test_a_moved_re_pin_head_gets_a_ready_to_land_event_of_its_own(self):
-        result, state = self.run_repin(pr_labels=("stack-blocker", "ready-to-land"))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotEqual(state["refs"]["app-ffi-repin"], "c" * 40)
-        self.assertEqual(state.get("unlabelled"), ["1"])
-        self.assertEqual(state.get("label_names", [])[-1], ["ready-to-land"])
-        self.assertIn("pulsed ready-to-land on #1", result.stdout)
-
-    def test_a_new_re_pin_pull_request_is_not_pulsed(self):
-        # Its labels go on right after create: that is the head's labeled event already.
-        result, state = self.run_repin(closed=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(state.get("unlabelled"), None)
-
-    def test_a_kept_head_still_on_the_cheap_tier_is_pulsed(self):
-        result, state = self.run_repin(head_age_min=20, checks=("success", "skipped", None),
-                                       status=[self.LAND_TIER_CHEAP], pr_labels=("stack-blocker", "ready-to-land"))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("kept #1 at cccccccccccc", result.stdout)
-        self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
-        self.assertEqual(state.get("unlabelled"), ["1"])
-
-    def test_a_kept_head_whose_land_tier_ran_is_not_pulsed(self):
-        for status in ([["cmux/land-tier", "success", "Full tier"]], [["cmux/land-tier", "pending", "Full tier: running"]]):
-            with self.subTest(status=status):
-                result, state = self.run_repin(head_age_min=20, checks=("success", "skipped", None), status=status,
-                                               pr_labels=("stack-blocker", "ready-to-land"))
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("kept #1 at cccccccccccc", result.stdout)
-                self.assertEqual(state.get("unlabelled"), None)
 
     def test_closed_cached_pr_is_replaced_by_an_open_pr(self):
         result, state = self.run_repin(closed=True)
@@ -872,7 +608,7 @@ class RePinPublication(unittest.TestCase):
     def test_lost_write_response_reuses_the_signed_commit(self):
         result, state = self.run_repin(write_mode="lost")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(state["writes"], 2)  # each file once, never repeated after a lost response
+        self.assertEqual(state["writes"], 1)
         self.assertEqual(state["published"], ["b" * 40])
 
     def test_concurrent_stable_ref_change_is_preserved(self):
@@ -912,285 +648,29 @@ class RePinPublication(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(state["published"], [])
 
-    def test_a_kept_head_asks_the_fleet_for_its_app_compile(self):
-        # 2026-11-28, release run 46198581574: #65686 was kept at c55f0e5b with no fleet compile record of that head
-        # and no land row, so it sat past its hold and the pin fell 125 min behind. The keep asks for the compile by
-        # naming the pull request (a read with --pr submits it).
-        result, state = self.run_repin(head_age_min=20, checks=("success", "skipped", None), fleet_verdict="none")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("kept #1 at cccccccccccc", result.stdout)
-        self.assertIn("asked the build fleet for #1's app compile at cccccccccccc (cmux-next/compile): none",
-                      result.stdout)
-        asks = [r for r in state.get("fleet_reads", []) if "--pr" in r]
-        self.assertEqual(len(asks), 1, state.get("fleet_reads"))
-        self.assertEqual(asks[0][asks[0].index("--pr") + 1], "1")
-        self.assertEqual(asks[0][asks[0].index("--sha") + 1], "c" * 40)
-        self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
-
     def test_a_young_head_under_ci_is_kept_not_moved(self):
         # 2026-11-09: #39384 was moved five times in 4.5 hours; each move
         # cancelled its checks, nothing landed, and the pin fell 359 min behind.
-        for mergeable in (None, True):  # GitHub answers null while it computes mergeability: that holds too
-            with self.subTest(mergeable=mergeable):
-                result, state = self.run_repin(head_age_min=20, checks=("success", "skipped", None), mergeable=mergeable)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("kept #1 at cccccccccccc", result.stdout)
-                self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
-                self.assertEqual(state["published"], [])
-                self.assertEqual(state["writes"], 0)
-                # A kept PR gets the stack-blocker and ready-to-land labels too (cmux#60965 sat unlabelled).
-                self.assertEqual(state.get("label_names"), [["stack-blocker", "ready-to-land"]])
-
-    def test_a_failed_read_leaves_the_re_pin_branch_alone(self):
-        # 2026-11-16: the open-PR read hit the App's rate limit and moved #44074 from 8f7f9e7d to 1b93c4a6 (run
-        # 43937628010), restarting its CI; a failed read now leaves the branch for the next re-pin run.
-        cases = {
-            "a failed status read": {"status_read": "fail"},
-            "a failed check-run read": {"checks_read": "fail"},
-            "a failed read of the head's workflow runs": {"head_runs_read": "fail"},
-            # gh prints the 502's JSON body with no final newline, so held_pr's `read` of the PR's state fails: a
-            # failed read, not a closed PR (review of #48228: a body copied with a newline moved the head).
-            "a failed read of the PR's state": {"pr_read": "fail"},
-        }
-        for name, options in cases.items():
-            with self.subTest(name):
-                result, state = self.run_repin(head_age_min=20, **options)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("left app-ffi-repin alone", result.stdout)
-                self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
-                self.assertEqual(state["published"], [])
-                self.assertEqual(state["writes"], 0)
-
-    # 2026-11-20, runs 44804668946 and 44820694017: a read of the hold got "API rate limit exceeded for installation"
-    # (HTTP 403), held_pr took it for a failed read, and each job ended green with "left app-ffi-repin alone": #48065
-    # kept an older pin, and every Mac build lost the prebuilt FFI. A rate-limited call now waits and asks again, and
-    # one GitHub still refuses after the run's wait bound fails the job with the reason.
-    HEAD = "c" * 40  # the re-pin branch's head (run_repin's refs)
-    # Each read of the hold, by a word of its call, with what the run decides once the read answers. A head past the
-    # hold moves after its commit read; the check runs and the status are read only for a young head, which is kept.
-    HOLD_READS = (
-        ("the open re-pin pull request", "pulls?state=open", {}, "moved"),
-        ("its state and head", "pulls/1 --jq", {}, "moved"),
-        ("the head's commit", f"/commits/{HEAD} --jq", {}, "moved"),
-        ("the head's check runs (scripts/ci/gh_pages.py)", "/check-runs", {"head_age_min": 20}, "kept"),
-        ("the head's status", "/status", {"head_age_min": 20}, "kept"),
-    )
-    BACKOFF = [60, 120, 240, 180]  # no retry-after or reset: 60 s doubling, cut at the 600 s bound
-
-    def assert_decided(self, result, state, outcome):
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("left app-ffi-repin alone", result.stdout)
-        if outcome == "moved":
-            self.assertEqual(state["refs"]["app-ffi-repin"], "b" * 40)
-            self.assertIn("verified open", result.stdout)
-        else:
-            self.assertIn(f"kept #1 at {self.HEAD[:12]}", result.stdout)
-            self.assertEqual(state["refs"], {"app-ffi-repin": self.HEAD})
-
-    def assert_failed_loud(self, result, state, sleeps):
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("::error title=Re-pin rate-limited::GitHub rate-limited", result.stderr)
-        self.assertNotIn("left app-ffi-repin alone", result.stdout)
-        self.assertEqual(state["sleeps"], sleeps)
-        self.assertLessEqual(sum(state["sleeps"]), 600)
-
-    def test_a_rate_limited_read_of_the_hold_waits_and_asks_again(self):
-        # A stand-in gh that answers "API rate limit exceeded" once, then answers the read.
-        for name, match, options, outcome in self.HOLD_READS:
-            # gh_pages.py asks without --include, so its refusal has no headers: the backoff's first step.
-            waits = {"primary": [60], "retry-after": [60], "secondary": [60]} if "gh_pages" in name else \
-                {"primary": list(range(6, 10)), "retry-after": [3], "secondary": [60]}
-            for style, expected in waits.items():
-                with self.subTest(name, style=style):
-                    result, state = self.run_repin(rate_limits=[{"match": match, "style": style}], **options)
-                    self.assert_decided(result, state, outcome)
-                    self.assertEqual(state["refused"], [match])
-                    self.assertEqual(len(state["sleeps"]), 1, state["sleeps"])
-                    self.assertIn(state["sleeps"][0], expected)
-                    self.assertIn("rate limit: GitHub refused", result.stderr)
-
-    def test_a_read_of_the_hold_still_rate_limited_fails_the_job_loud(self):
-        # A stand-in gh that never answers: the job fails red with the reason, the branch unchanged, never green.
-        for name, match, options, _ in self.HOLD_READS:
-            for style in ("far", "secondary"):
-                with self.subTest(name, style=style):
-                    result, state = self.run_repin(rate_limits=[{"match": match, "style": style, "times": -1}],
-                                                   **options)
-                    # A reset an hour off is past the bound: no wait at all. No headers: the backoff, to the bound.
-                    self.assert_failed_loud(result, state, [] if style == "far" and "gh_pages" not in name
-                                            else self.BACKOFF)
-                    self.assertEqual(state["refs"], {"app-ffi-repin": self.HEAD})
-                    self.assertEqual(state["published"], [])
-                    self.assertEqual(state["writes"], 0)
-                    reason = result.stderr.split("::error title=Re-pin rate-limited::")[1].splitlines()[0]
-                    self.assertIn("rate limit", reason)
-
-    def test_every_other_github_call_waits_out_a_rate_limit_too(self):
-        newer = "7" * 40
-        pending = {"runs": [{"id": 9, "status": "queued", "head_sha": newer}], "ancestry": [(self.NEWEST, newer)]}
-        stale = {"same_inputs": [[self.PINNED, self.NEWEST]], "pr_files": self.pr_head(self.PR_PIN),
-                 "ancestry": [(self.PR_PIN, self.NEWEST)]}
-        published = lambda result, state: "verified open" in result.stdout  # noqa: E731
-        closed = lambda result, state: state["prs"]["1"] == "closed"  # noqa: E731
-        cases = (
-            # (name, match, options, whether the run did its work once the call answered)
-            ("the re-pin branch's head", "/git/ref/heads/app-ffi-repin", {}, published),
-            ("the release runs", "/actions/workflows/", {}, published),
-            ("a newer release run's jobs", "/actions/runs/9/jobs", pending,
-             lambda result, state: "Re-pin held::release run 9" in result.stdout),
-            ("the open re-pin PR, when the base has the inputs", "pulls?state=open", stale, closed),
-            ("the close of that stale PR", "pr close", stale, closed),
-            ("the open re-pin PR, after the pin on the base", "pulls?state=open", {"base_result": "pinned"}, closed),
-            ("the close after the pin on the base", "pr close", {"base_result": "pinned"}, closed),
-            ("the title and body edit", "-X PATCH", {}, published),
-            ("the create of a new PR", "pr create", {"closed": True}, published),
-        )
-        for name, match, options, done in cases:
-            with self.subTest(name, answers="after one refusal"):
-                result, state = self.run_repin(rate_limits=[{"match": match, "style": "retry-after"}], **options)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertTrue(done(result, state), result.stdout)
-                self.assertEqual(state["refused"], [match])
-                # `gh pr close` and `gh pr create` print no headers: the backoff's first step, not the retry-after.
-                self.assertEqual(state["sleeps"], [60] if match.startswith("pr ") else [3])
-            with self.subTest(name, answers="never"):
-                result, state = self.run_repin(rate_limits=[{"match": match, "style": "secondary", "times": -1}],
-                                               **options)
-                self.assert_failed_loud(result, state, self.BACKOFF)
-                self.assertFalse(done(result, state), result.stdout)
-
-    def test_the_wait_bound_is_for_the_whole_run(self):
-        # One refusal waits 60 s; the next call then has 40 s of a 100 s bound left, and fails once that is spent.
-        result, state = self.run_repin(head_age_min=20, wait_bound=100, rate_limits=[
-            {"match": "pulls/1 --jq", "style": "secondary"}, {"match": "/status", "style": "secondary", "times": -1}])
-        self.assert_failed_loud(result, state, [60, 40])
-        self.assertIn("past this run's 100s rate-limit wait (100s waited)", result.stderr)
-
-    def test_after_one_call_gives_up_no_other_call_is_made(self):
-        # Two newer release runs to read the jobs of; the limit resets in an hour, so the first read gives up at once.
-        # The second is never asked (review of #48228: it would ask into the spent limit, and could wait 600 s more).
-        runs = [{"id": 9, "status": "queued", "head_sha": "7" * 40}, {"id": 10, "status": "queued", "head_sha": "8" * 40}]
-        result, state = self.run_repin(runs=runs, ancestry=[(self.NEWEST, "7" * 40), (self.NEWEST, "8" * 40)],
-                                       rate_limits=[{"match": "/jobs?", "style": "far", "times": -1}])
-        self.assert_failed_loud(result, state, [])
-        self.assertEqual(state["refused"], ["/jobs?"])
-        self.assertEqual(state.get("job_reads", []), [])
-
-    def test_a_refusal_that_is_not_the_rate_limit_is_answered_at_once(self):
-        # A 502 still leaves the branch alone, a 404 is a missing branch, a failed runs read re-pins as before: none
-        # of them waits.
-        for name, options, said in (("a 502", {"head_age_min": 20, "status_read": "fail"}, "left app-ffi-repin alone"),
-                                    ("a 404", {"refs": {}, "closed": True}, "verified open"),
-                                    ("a failed runs read", {"runs_read": "fail"}, "verified open")):
-            with self.subTest(name):
-                result, state = self.run_repin(**options)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn(said, result.stdout)
-                self.assertEqual(state["sleeps"], [])
-                self.assertNotIn("rate limit: GitHub refused", result.stderr)
-                self.assertNotIn("Re-pin rate-limited", result.stderr)
-
-    def test_a_head_whose_only_failures_fail_on_its_base_or_were_cancelled_is_kept(self):
-        # 2026-11-16: #44074 had about 200 check runs and the cmux-next checks job red on base reds; one page and
-        # any failure moved it at every publish (6f1d36c1, fe47e481, a30893db, c5a8aa57), and no head finished CI.
-        cases = {
-            "more check runs than one page": {"checks": ("success",) * 150},
-            "a failure the base has too": {"checks": ("failure", "success"), "staged_on": "5" * 40,
-                                           "base_checks": ("failure", "success")},
-            # 2026-11-17: the re-pin's own PR edit started a size budget run that cancelled the head's (group
-            # cmux-next-size-budget-<PR>, cancel-in-progress), and run 44042861860 moved #45149's head df6ee657 for
-            # "8 failed check(s) of its own" while its Mac jobs were still queued: a cancel is not a failure.
-            "a check run cancelled by a newer run of its workflow": {"checks": ("success", "cancelled"),
-                                                                     "staged_on": "5" * 40,
-                                                                     "base_checks": ("success",)},
-            # 2026-11-27: re-pin run 46033637560 moved cmux#60965 off 2da59316, seated on the merge train, for an
-            # advisory fleet compile and the train's own "not seated" status: neither gates the land.
-            "an advisory check's failure": {"checks": ("success", ["nightly app compile arm64 fleet job (advisory)",
-                                                                   "failure"])},
-            "the merge train's seat status": {"checks": ("success",),
-                                              "status": [["merge-train", "error"], ["ci", "success"]]},
-            # 2026-11-28: cmux#64303 was moved off 512ee340 and 68a65d55 for one red each (a cancelled migration
-            # plan, a build fleet fetch fault) while its Mac and fleet compiles still ran; every pinned land stopped.
-            "a failed check while others still run": {"checks": ("success", "failure", None)},
-            "a failed commit status while a check still runs": {"checks": ("success", None), "status": "failure"},
-            # 2026-11-29: feat-cmux-next took 111 commits in 46 min, and #66334's head b3d87ee6 was moved for "33
-            # commits behind" 16 min after its push, its app compile still running: no head finished its CI.
-            "a young head far behind the tip, its checks still running": {"checks": ("success", None), "behind": 33},
-        }
-        for name, options in cases.items():
-            with self.subTest(name):
-                result, state = self.run_repin(head_age_min=20, **options)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("kept #1 at cccccccccccc", result.stdout)
-                self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
-                self.assertEqual(state["writes"], 0)
-
-    def test_an_old_head_far_behind_the_tip_with_no_failed_check_is_kept(self):
-        # 2026-11-29: re-pin run 46239943328 moved #66334 off 12ade50a for "86 commits behind ... and 67 min old"
-        # while 249 of its 250 checks were green and its land was queued at that head: the land stopped head_moved.
-        cases = {
-            "every check green": {"checks": ("success",) * 5},
-            "checks still running, none failed": {"checks": ("success", None)},
-        }
-        for name, options in cases.items():
-            with self.subTest(name):
-                result, state = self.run_repin(head_age_min=67, behind=86, **options)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("kept #1 at cccccccccccc", result.stdout)
-                self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
-                self.assertEqual(state["writes"], 0)
-
-    def test_the_hold_holds_without_the_pull_request_token(self):
-        # #39645 F1: the hold read the open PR with the pull-request token, so a
-        # failed mint of that token turned the hold off and every publish moved
-        # the head again. The hold reads with the job token.
-        result, state = self.run_repin(head_age_min=20, checks=("success",), pr_token=None)
+        result, state = self.run_repin(head_age_min=20, checks=("success", "skipped", None))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("kept #1 at cccccccccccc", result.stdout)
+        self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
         self.assertEqual(state["published"], [])
         self.assertEqual(state["writes"], 0)
-
-    def test_a_missing_pull_request_token_fails_loud_after_the_push(self):
-        result, state = self.run_repin(pr_token=None)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("::error title=Open the re-pin pull request::", result.stderr)
-        self.assertEqual(state["refs"]["app-ffi-repin"], "b" * 40)
-        self.assertNotIn("verified open", result.stdout)
 
     def test_a_head_past_the_hold_or_with_a_failed_check_is_moved(self):
         cases = {
             "past the hold": {"head_age_min": 95},
             "a failed check run": {"head_age_min": 20, "checks": ("success", "failure")},
-            "a failed check run, and only an advisory one still running": {
-                "head_age_min": 20, "checks": ("failure", ["nightly app compile arm64 fleet job (advisory)", None])},
-            "a failed check with checks still running, past the hold": {"head_age_min": 95,
-                                                                       "checks": ("failure", None)},
             "a timed-out check run": {"head_age_min": 20, "checks": ("timed_out",)},
             "a check run that never started": {"head_age_min": 20, "checks": ("startup_failure",)},
             "a stale check run": {"head_age_min": 20, "checks": ("stale",)},
             "a check run waiting for approval": {"head_age_min": 20, "checks": ("action_required",)},
-            "a failure on the second page": {"head_age_min": 20, "checks": ("success",) * 100 + ("failure",)},
-            "a failure the base does not have": {"head_age_min": 20, "checks": ("success", "failure"),
-                                                 "staged_on": "5" * 40, "base_checks": ("failure", "success")},
-            "a failure, and the base's checks unreadable": {"head_age_min": 20, "checks": ("failure",),
-                                                          "staged_on": "5" * 40, "base_checks": ("failure",),
-                                                          "base_checks_read": "fail"},
-            # 2026-11-26: #58251's base had a cmux-next.yml over GitHub's size limit, its dispatch never started,
-            # and cmux-next/compile stayed pending while the hold kept the head.
-            "a workflow run that never started": {"head_age_min": 20, "head_runs": ("success", "startup_failure")},
+            "more check runs than one page": {"head_age_min": 20, "checks": ("success",), "check_total": 101},
             "a failed commit status": {"head_age_min": 20, "status": "failure"},
             "an errored commit status": {"head_age_min": 20, "status": "error"},
-            "an errored status beside the merge train's": {"head_age_min": 20,
-                                                           "status": [["merge-train", "error"], ["ci", "error"]]},
-            "a failed check named like an advisory one, not ending in it": {
-                "head_age_min": 20, "checks": (["nightly (advisory) compile", "failure"],)},
+            "a failed status read": {"head_age_min": 20, "status_read": "fail"},
             "the PR is closed": {"head_age_min": 20, "closed": True},
-            # 2026-11-27: #60275's head c175a22a conflicted with feat-cmux-next, no check failed, and each re-pin kept
-            # it for the 90 min hold while the app FFI pin sat 182 min behind.
-            "a head that conflicts with the base": {"head_age_min": 20, "checks": ("success",), "mergeable": False},
-            # 2026-11-28: #65686 sat 53 commits behind feat-cmux-next with its fleet compile red on the drift.
-            "a head 53 commits behind the tip": {"head_age_min": 45, "checks": ("success", "failure", None),
-                                                 "behind": 53},
         }
         for name, options in cases.items():
             with self.subTest(name):
@@ -1211,16 +691,13 @@ class RePinPublication(unittest.TestCase):
         job = workflow["jobs"]["repin"]
         release = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["repin"]
         self.assertNotIn("needs", job)
-        self.assertEqual(workflow_jobs.resolve(job).environment, {"name": "ffi-release"})
-        self.assertEqual(job["concurrency"], {"group": "app-ffi-repin-v2", "cancel-in-progress": False})
-        self.assertEqual(job["permissions"], {"actions": "write", "contents": "read", "pull-requests": "read", "checks": "read", "statuses": "read"})
+        self.assertEqual(job["environment"], "ffi-release")
+        self.assertEqual(job["concurrency"], {"group": "app-ffi-repin", "cancel-in-progress": False})
+        self.assertEqual(job["permissions"], {"actions": "write", "contents": "read", "checks": "read", "statuses": "read"})
         self.assertEqual(release["permissions"], job["permissions"])
-        self.assertEqual(pin_step(job)["env"]["READ_TOKEN"], "${{ steps.bot-token.outputs.token || github.token }}")
-        self.assertEqual(pin_step(release)["env"]["READ_TOKEN"], "${{ steps.bot-token.outputs.token || github.token }}")
-        cells = workflow_jobs.runs_on_cells(job)
-        self.assertTrue(cells, "repin: runs-on reads a matrix value nothing resolves, or is missing")
-        for runs_on in cells:
-            self.assertNotIn("macos", runs_on)
+        self.assertEqual(pin_step(job)["env"]["READ_TOKEN"], "${{ github.token }}")
+        self.assertEqual(pin_step(release)["env"]["READ_TOKEN"], "${{ github.token }}")
+        self.assertNotIn("macos", str(job["runs-on"]))
         self.assertEqual([s.get("with") for s in job["steps"]], [s.get("with") for s in release["steps"]])
         self.assertEqual(pin_step(job)["run"], pin_step(release)["run"])
         result, state = self.run_repin(workflow=REPIN_WORKFLOW, refs={})
@@ -1370,17 +847,15 @@ class RePinPublication(unittest.TestCase):
     def test_a_release_with_changed_inputs_is_re_pinned(self):
         result, state = self.run_repin()
         self.assertEqual(result.returncode, 0, result.stderr)
-        # The skip compares the pin with the release, then the hold compares the tip with it before any runs read.
-        self.assertEqual(state["input_diffs"], [[self.PINNED, self.NEWEST], ["a" * 40, self.NEWEST]])
+        self.assertEqual(state["input_diffs"], [[self.PINNED, self.NEWEST]])
         # The inputs compared are the ones the pin check lists (the fake check-app-ffi-pin.sh --list-inputs).
-        self.assertEqual(state["input_paths"], [["cmux-tui/crates/cmux-app-ffi/src"]] * 2)
+        self.assertEqual(state["input_paths"], [["cmux-tui/crates/cmux-app-ffi/src"]])
         self.assertEqual(state["published"], ["b" * 40])
 
     def test_the_json_pin_is_read_when_the_tree_has_it(self):
-        result, state = self.run_repin(same_inputs=True)
+        result, state = self.run_repin(pin_json=True, same_inputs=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        # Every read is the pin file with Package.swift's loader block, never Package.swift alone.
-        self.assertEqual(set(state["pin_reads"]), {"read-pin-file"})
+        self.assertIn("read-pin-file", state["pin_reads"])
         self.assertEqual(state["input_diffs"], [[self.PINNED, self.NEWEST]])
         self.assertEqual(state["published"], [])
 
@@ -1399,24 +874,10 @@ class RePinPublication(unittest.TestCase):
     # an open PR that pins something else stayed open, stale.
     PR_PIN = "4" * 40  # the pin at the head of the open re-pin PR
 
-    @staticmethod
-    def pr_head(pin):
-        """The re-pin branch head's pin files: PIN in app-ffi-pin.json, Package.swift its loader block."""
-        return {"Packages/macOS/CmuxNext/Package.swift": "loader", "Packages/macOS/CmuxNext/app-ffi-pin.json": pin}
-
-    def test_a_re_pin_head_without_the_pin_file_pins_nothing(self):
-        # A head from before the pin moved to app-ffi-pin.json: its Package.swift alone is no pin, so the run re-pins
-        # the picked release instead of keeping the branch's.
-        result, state = self.run_repin(same_inputs=[[self.PR_PIN, self.NEWEST]],
-                                       pr_files={"Packages/macOS/CmuxNext/Package.swift": self.PR_PIN})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("keeping that release", result.stdout)
-        self.assertEqual(state["repins"], [[self.NEWEST, "e" * 64]])
-
     def test_an_open_re_pin_pr_that_pins_the_picked_inputs_keeps_its_pin(self):
         for name, same in {"the same inputs": [[self.PR_PIN, self.NEWEST]], "the picked release itself": []}.items():
             pr_pin = self.PR_PIN if same else self.NEWEST
-            files = self.pr_head(pr_pin)
+            files = {"Packages/macOS/CmuxNext/Package.swift": pr_pin}
             with self.subTest(name, head="young, no failed check"):
                 result, state = self.run_repin(same_inputs=same, pr_files=files, head_age_min=20)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -1460,14 +921,15 @@ class RePinPublication(unittest.TestCase):
 
     def test_the_pin_on_the_base_gets_the_branchs_release_after_the_swap(self):
         result, state = self.run_repin(base_result="pinned", same_inputs=[[self.PR_PIN, self.NEWEST]],
-                                       pr_files=self.pr_head(self.PR_PIN))
+                                       pr_files={"Packages/macOS/CmuxNext/Package.swift": self.PR_PIN})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("keeping that release", result.stdout)
         # The branch's release and its checksum (the fake pin reader's), not the newest release's.
         self.assertEqual(state["base_call"], ["base-token", "true", self.PR_PIN, "0" * 64])
 
     def test_an_open_re_pin_pr_is_closed_when_the_picked_release_has_the_base_inputs(self):
-        result, state = self.run_repin(same_inputs=[[self.PINNED, self.NEWEST]], pr_files=self.pr_head(self.PR_PIN), ancestry=[(self.PR_PIN, self.NEWEST)])
+        result, state = self.run_repin(same_inputs=[[self.PINNED, self.NEWEST]], pr_files={
+            "Packages/macOS/CmuxNext/Package.swift": self.PR_PIN}, ancestry=[(self.PR_PIN, self.NEWEST)])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(state.get("closes"), ["1"])
         self.assertIn("closed #1", result.stdout)
@@ -1480,90 +942,17 @@ class RePinPublication(unittest.TestCase):
                               "the PR pins a commit after the picked release": {}}.items():
             with self.subTest(name):
                 same = [[options.get("current_pin", self.PINNED), self.NEWEST]]
-                result, state = self.run_repin(same_inputs=same, head_age_min=20, pr_files=self.pr_head(self.PR_PIN), **options)
+                result, state = self.run_repin(same_inputs=same, head_age_min=20, pr_files={
+                    "Packages/macOS/CmuxNext/Package.swift": self.PR_PIN}, **options)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn("closes", state)
         # A PR that already pins the base's pin, or no re-pin branch at all, is not closed.
-        for options in ({"pr_files": self.pr_head(self.PINNED)}, {"refs": {}}):
+        for options in ({"pr_files": {"Packages/macOS/CmuxNext/Package.swift": self.PINNED}}, {"refs": {}}):
             with self.subTest(**options):
                 result, state = self.run_repin(same_inputs=[[self.PINNED, self.NEWEST]], **options)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn("closes", state)
                 self.assertEqual(state["published"], [])
-
-    def test_a_release_older_than_the_hold_bound_is_pinned_at_once(self):
-        # 2026-11-14 (hq#10943): ead26e75 published 148 min after its commit and held for a newer queued run, so the
-        # base stayed red. A release whose commit is already older than the bound pins now; a young one still holds.
-        newer = "7" * 40
-        for age, holds in ((90, False), (10, True)):
-            with self.subTest(age=age):
-                result, state = self.run_repin(runs=[{"id": 9, "status": "in_progress", "head_sha": newer}],
-                                               ancestry=[(self.NEWEST, newer)], jobs={"9": []}, pin_age_min=age)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual("Re-pin held" in result.stdout, holds, result.stdout + result.stderr)
-                if not holds:
-                    self.assertIn("no newer run holds its re-pin", result.stderr)
-
-    def test_a_release_past_the_bound_skips_the_unpinned_commit_walk(self):
-        # 2026-11-27: the path-limited `git log` of the unpinned FFI commits fetched trees one by one in the treeless
-        # clone, 16 min in job 140515668328 for a release 481 min old against the 60 min bound. The walk can only make
-        # the age larger, so a release already past the bound pins with no walk; a young one still walks.
-        for age, walks in ((481, 0), (5, 1)):
-            with self.subTest(age=age):
-                result, state = self.run_repin(pin_age_min=age, unpinned_age_min=90)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(state.get("unpinned_walks", 0), walks)
-                self.assertIn("no newer run holds its re-pin", result.stderr)
-
-    def test_a_headerless_refusal_reads_the_reset_from_rate_limit(self):
-        # 2026-11-27 job 140440306992: gh_pages.py's refusal carries no headers, so the backoff slept 60+120+240+180 s
-        # for a limit that reset 30 min later. GET /rate_limit names the reset: one past the bound fails at once, one
-        # inside it is waited out, and a budget that is not spent (a secondary limit) keeps the backoff.
-        match = "/check-runs"
-        for core, sleeps, ok in (((0, 1800), [], False), ((0, 7), None, True), ((40, 1800), [60], True)):
-            with self.subTest(core=core):
-                result, state = self.run_repin(rate_limits=[{"match": match, "style": "secondary",
-                                                             "times": -1 if not ok else 1}],
-                                               head_age_min=20, core_limit=core)
-                if ok:
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    if sleeps is None:
-                        self.assertEqual(len(state["sleeps"]), 1)
-                        self.assertLessEqual(state["sleeps"][0], 8)
-                    else:
-                        self.assertEqual(state["sleeps"], sleeps)
-                else:
-                    self.assert_failed_loud(result, state, sleeps)
-
-    def test_a_young_release_does_not_hold_once_the_oldest_unpinned_ffi_commit_is_past_the_bound(self):
-        # 2026-11-18: four FFI pushes 07:56Z to 09:46Z, each 25 to 45 min apart. Every release run held its re-pin for
-        # the next one (44262749842 for 44269219861, then 44272641346, then 44279092668): each release's own commit was
-        # young, so the bound never ended a hold, and the pin trailed the base's oldest unpinned FFI commit past the
-        # 120 min grace. The bound reads that oldest commit's age; this release's commit alone is not enough.
-        newer = "7" * 40
-        for unpinned, holds in ((90, False), (10, True), (None, True)):
-            with self.subTest(unpinned=unpinned):
-                result, state = self.run_repin(runs=[{"id": 9, "status": "in_progress", "head_sha": newer}],
-                                               ancestry=[(self.NEWEST, newer)], jobs={"9": []}, pin_age_min=5,
-                                               unpinned_age_min=unpinned)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual("Re-pin held" in result.stdout, holds, result.stdout + result.stderr)
-                if not holds:
-                    self.assertIn("no newer run holds its re-pin", result.stderr)
-
-    def test_a_walk_of_the_inputs_past_its_bound_reads_the_oldest_commit_since_the_pin(self):
-        # 2026-11-27, app FFI release run 46002456039: the walk of the FFI inputs since a pin 501 min behind fetched a
-        # tree per commit of the treeless checkout from 13:19Z until the job's timeout cancelled it at 13:47Z. Past
-        # its bound the clock reads the range's oldest commit, which is no younger, and the re-pin goes on.
-        newer = "7" * 40
-        result, state = self.run_repin(runs=[{"id": 9, "status": "in_progress", "head_sha": newer}],
-                                       ancestry=[(self.NEWEST, newer)], jobs={"9": []}, pin_age_min=5,
-                                       unpinned_age_min=90, input_walk_hangs=True,
-                                       env_extra={"REPIN_INPUT_WALK_S": "1"})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("did not finish in 1 s", result.stderr)
-        self.assertNotIn("Re-pin held", result.stdout)
-        self.assertIn("no newer run holds its re-pin", result.stderr)
 
     def test_a_run_waiting_for_hours_does_not_hold(self):
         # A run stuck waiting for a runner or an approval would hold every re-pin until it ends, maybe for days.
@@ -1598,114 +987,17 @@ class RePinPublication(unittest.TestCase):
                 env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", STATE=str(state_path),
                            GH_TOKEN="actions-token", GITHUB_REPOSITORY=REPO)
                 result = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True,
-                                        timeout=10, cwd=ROOT)
+                                        timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(state_path.read_text())["dispatches"],
                                  [["app-ffi-repin.yml", "--ref", "feat-cmux-next"]])
 
     def test_final_pr_must_be_open_at_the_published_commit(self):
-        result, _ = self.run_repin(close_on_edit=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("verified open", result.stdout)
-
-    # 2026-11-25: after the force-push to 38e0d0d2, GitHub's pull request still read head 4910b844 (its head sync lags a
-    # push), and the job failed "re-pin PR is not open at the published head" though the branch held the new pin. Its
-    # failure step then dispatched a re-pin on the same rate-limited quota. An open PR whose branch GitHub serves at the
-    # published commit is published: the run re-reads the PR a few times, then warns and succeeds.
-    def test_a_pr_head_that_lags_the_published_branch_is_not_a_failure(self):
-        result, state = self.run_repin(wrong_head=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(state["refs"]["app-ffi-repin"], "b" * 40)
-        self.assertIn("::warning", result.stdout + result.stderr)
-        self.assertIn("app-ffi-repin is at bbbbbbbbbbbb", result.stdout + result.stderr)
-        self.assertTrue(state["sleeps"], "the PR's head was not re-read after a wait")
-
-    # 2026-11-25: release b6be67e4 changed a declaration over the pin 7c787a1cd7ea (run 45645816280), so the pin on the
-    # base refused it and it went to re-pin PR #55633, whose whole rollup never went green on infra reds; base merges
-    # restarted its CI, and the pin sat about 11 hours behind. Its app compile had passed. A re-pin PR head whose app
-    # compile passed (the build fleet's verdict for that head, scripts/ci/fleet_compile_result.py) and whose fast tier
-    # (HandlerCoverageTests) succeeded proves its pin: the pin on the base takes it (PROVEN_PIN).
-    PROVEN_CHECKS = (["cmux-next fast tier", "success"], ["cmux-next app compile (build fleet)", "success"])
-
-    def test_a_pin_the_re_pin_pr_proved_lands_on_the_base(self):
-        for name, same in {"the picked release itself": [], "the same inputs": [[self.PR_PIN, self.NEWEST]]}.items():
-            pr_pin = self.NEWEST if not same else self.PR_PIN
-            with self.subTest(name):
-                result, state = self.run_repin(base_result="proven", same_inputs=same, pr_files=self.pr_head(pr_pin),
-                                               checks=self.PROVEN_CHECKS, fleet_verdict="pass")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("no re-pin pull request", result.stdout)
-                self.assertEqual(state["published"], [])
-                self.assertEqual(state["base_proofs"][-1], [pr_pin, pr_pin, "0" * 64])
-                # The verdict of the PR's head, read with no PR number (that would submit a compile).
-                self.assertEqual(len(state["fleet_reads"]), 1)
-                read = state["fleet_reads"][0]
-                self.assertEqual(read[read.index("--sha") + 1], "c" * 40)
-                self.assertNotIn("--pr", read)
-
-    # 2026-11-28: since #53487 the cmux-next fast tier runs only on feat-cmux-next pushes and pr-router's nightly gate
-    # skips pr-pipeline's mac job on a landing re-pin head, so #64944's head dd754ec6 (fleet compile pass) had every
-    # fast tier check skipped and sat held 15:08Z-18:48Z until the PR landed. The build fleet's own fast tier verdict
-    # for the head (scripts/ci/fleet_fast_tier_result.py --ffi-repin) proves it instead.
-    SKIPPED_CHECKS = (["cmux-next fast tier", "skipped"], ["cmux-next fast tier (build fleet)", "skipped"],
-                      ["pr pipeline / mac", "skipped"], ["cmux-next app compile (build fleet)", "success"])
-
-    def test_the_build_fleets_fast_tier_proves_a_head_whose_fast_tier_checks_skipped(self):
-        result, state = self.run_repin(base_result="proven", pr_files=self.pr_head(self.NEWEST),
-                                       checks=self.SKIPPED_CHECKS, fleet_verdict="pass", fast_tier_verdict="pass")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("no re-pin pull request", result.stdout)
-        self.assertEqual(state["base_proofs"][-1], [self.NEWEST, self.NEWEST, "0" * 64])
-        self.assertEqual(len(state["fast_tier_reads"]), 1)
-        read = state["fast_tier_reads"][0]
-        self.assertEqual(read[read.index("--sha") + 1], "c" * 40)
-        self.assertIn("--ffi-repin", read)
-
-    def test_a_passing_fast_tier_check_needs_no_build_fleet_read(self):
-        result, state = self.run_repin(base_result="proven", pr_files=self.pr_head(self.NEWEST),
-                                       checks=self.PROVEN_CHECKS, fleet_verdict="pass", fast_tier_verdict="fail")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("no re-pin pull request", result.stdout)
-        self.assertEqual(state.get("fast_tier_reads", []), [])
-
-    def test_a_pin_the_re_pin_pr_has_not_proved_stays_on_the_pr(self):
-        cases = {
-            "the compile failed": {"fleet_verdict": "fail"},
-            "no compile verdict": {"fleet_verdict": "none"},
-            "no verdict reader": {},
-            "the fast tier failed": {"fleet_verdict": "pass",
-                                     "checks": (["cmux-next fast tier", "failure"],
-                                                ["cmux-next fast tier (build fleet)", "success"])},
-            "no fast tier yet": {"fleet_verdict": "pass", "checks": (["cmux-next app compile (build fleet)", "success"],)},
-            "the build fleet's fast tier failed": {"fleet_verdict": "pass", "checks": self.SKIPPED_CHECKS,
-                                                   "fast_tier_verdict": "fail"},
-            "no build fleet fast tier verdict": {"fleet_verdict": "pass", "checks": self.SKIPPED_CHECKS,
-                                                 "fast_tier_verdict": "unavailable"},
-            "a failed fast tier check over a fleet pass": {
-                "fleet_verdict": "pass", "fast_tier_verdict": "pass",
-                "checks": (["cmux-next fast tier", "failure"], ["cmux-next app compile (build fleet)", "success"])},
-            "a failed check-run read": {"fleet_verdict": "pass", "checks": self.PROVEN_CHECKS, "checks_read": "fail"},
-            "the head pins the current pin": {"fleet_verdict": "pass", "checks": self.PROVEN_CHECKS,
-                                              "pr_files": self.pr_head(self.PINNED)},
-        }
-        for name, options in cases.items():
-            with self.subTest(name):
-                options = {"pr_files": self.pr_head(self.NEWEST), "checks": self.PROVEN_CHECKS, **options}
-                result, state = self.run_repin(base_result="proven", **options)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn("no re-pin pull request", result.stdout)
-                self.assertTrue(all(proof[0] == "none" for proof in state["base_proofs"]), state["base_proofs"])
-
-    # 2026-11-25: the hold's read of the release runs (actions/workflows/app-ffi-release.yml/runs?per_page=100) got the
-    # installation rate limit's 403. When feat-cmux-next's tip already has the picked release's FFI inputs, no newer
-    # release can be building for it, so the hold reads no runs.
-    def test_the_hold_reads_no_runs_when_the_tip_has_the_releases_inputs(self):
-        newer = "7" * 40
-        result, state = self.run_repin(runs=[{"id": 9, "status": "queued", "head_sha": newer}],
-                                       ancestry=[(self.NEWEST, newer)], same_inputs=[["a" * 40, self.NEWEST]])
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(state.get("run_reads", []), [])
-        self.assertEqual(state["refs"]["app-ffi-repin"], "b" * 40)
+        for options in ({"wrong_head": True}, {"close_on_edit": True}):
+            with self.subTest(**options):
+                result, _ = self.run_repin(**options)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("verified open", result.stdout)
 
 
 class NewestPublishedRelease(unittest.TestCase):
@@ -1729,7 +1021,7 @@ class NewestPublishedRelease(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(self.work)], check=True)
         self.git("remote", "add", "origin", str(self.origin))
         self.commits = [self.commit(f"c{i}") for i in range(6)]
-        self.pin_file = self.temp / "app-ffi-pin.json"
+        self.manifest = self.temp / "Package.swift"
         self.pin(self.commits[1], "1" * 64)
 
     def git(self, *args):
@@ -1741,7 +1033,7 @@ class NewestPublishedRelease(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def pin(self, sha, checksum):
-        self.pin_file.write_text(RePin.canonical(sha, checksum).replace("manaflow-ai/cmux", REPO))
+        self.manifest.write_text(RePin.canonical(sha, checksum).replace("manaflow-ai/cmux", REPO))
 
     def publish(self, sha, checksum, *, sums=True, source=None):
         """A release: its tag on origin, and the files its downloads serve (a missing one is a 404)."""
@@ -1755,7 +1047,7 @@ class NewestPublishedRelease(unittest.TestCase):
 
     def pick(self):
         env = dict(os.environ, CMUX_APP_FFI_RELEASE_DOWNLOAD=self.releases.as_uri())
-        return subprocess.run([sys.executable, str(self.PICKER), "--pin-file", str(self.pin_file)], cwd=self.work,
+        return subprocess.run([sys.executable, str(self.PICKER), "--manifest", str(self.manifest)], cwd=self.work,
                               env=env, capture_output=True, text=True, timeout=30)
 
     def test_the_newest_published_release_wins(self):
@@ -1795,12 +1087,12 @@ class NewestPublishedRelease(unittest.TestCase):
         self.assertEqual(result.stdout.split(), [self.commits[1], "1" * 64])
         self.assertIn("nothing newer", result.stderr)
 
-    def test_a_pin_file_with_no_pin_fails(self):
-        self.pin_file.write_text("let x = 1\n")
+    def test_a_manifest_with_no_pin_fails(self):
+        self.manifest.write_text("let x = 1\n")
         self.assertNotEqual(self.pick().returncode, 0)
 
-    def test_a_pin_file_that_is_not_canonical_fails(self):
-        self.pin_file.write_text(self.pin_file.read_text().replace('", "checksum"', '",  "checksum"'))
+    def test_a_manifest_whose_pin_is_not_canonical_fails(self):
+        self.manifest.write_text(self.manifest.read_text() + 'let s = #"x"#\n')
         result = self.pick()
         self.assertEqual(result.returncode, 1)
         self.assertIn("no canonical cmux-app-ffi pin", result.stderr)
@@ -1870,25 +1162,12 @@ class BuildSpeedAndSupersede(unittest.TestCase):
         self.assertEqual(publish["group"], "app-ffi-release-publish-${{ github.sha }}")
         self.assertIs(publish["cancel-in-progress"], False)
         repin = self.jobs["repin"]["concurrency"]
-        self.assertEqual(repin["group"], "app-ffi-repin-v2")
+        self.assertEqual(repin["group"], "app-ffi-repin")
         self.assertIs(repin["cancel-in-progress"], False)
 
-    def test_the_re_pin_hold_ends_inside_the_pin_grace(self):
-        # publish-app-ffi-repin.sh holds a published release for a newer run created at most REPIN_PENDING_MAX_MIN
-        # ago. That hold plus the newer build's timeout-minutes must end inside "Check the app FFI pin"'s
-        # --stale-grace, or a newer run still queued turns the base red (2026-11-14, hq#10943: the hold was 180 min,
-        # the grace 120).
-        script = (ROOT / "scripts/cmux-next/publish-app-ffi-repin.sh").read_text()
-        hold = int(re.search(r'pending_max_min="\$\{REPIN_PENDING_MAX_MIN:-(\d+)\}"', script).group(1))
-        checks = inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text())
-        grace = int(re.search(r"check-app-ffi-pin\.sh --verify-release --stale-grace (\d+)", checks).group(1)) // 60
-        build = int(self.jobs["build"]["timeout-minutes"])
-        self.assertLess(hold + build, grace, f"re-pin hold {hold} min + build {build} min vs pin grace {grace} min")
-
     def test_build_checkout_is_treeless_with_full_history(self):
-        # The first checkout: "Drop a reused shallow checkout" runs before it (cmux#44583).
-        checkout = next(step for step in self.jobs["build"]["steps"]
-                        if str(step.get("uses", "")).startswith("actions/checkout@"))
+        checkout = self.jobs["build"]["steps"][0]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["fetch-depth"], 0)
         self.assertEqual(checkout["with"]["filter"], "tree:0")
 
@@ -1904,125 +1183,6 @@ def load_module(name: str, path: Path):
     return module
 
 
-class WaitingBuildIsReplacedByTheNewestRun(unittest.TestCase):
-    """A build still waiting for a runner never holds the build group against a newer run.
-
-    A build queued for a runner counts as the group's running job. Run 43978720557 (2026-11-16) queued its build
-    on the saturated side-std label for hours while newer FFI runs 43979315440, 43982240915 and 43985437623 each
-    went pending behind it and were replaced by the next: nothing built, and the pin stayed red. Each new push or
-    dispatch's placement now cancels an older run whose build has not started on a runner; a running build is
-    never cancelled (BuildSpeedAndSupersede).
-    """
-
-    OWN = 43993339863
-    BRANCH = "feat-cmux-next"
-
-    def setUp(self):
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        self.module = load_module("ffi_build_supersede", ROOT / "scripts/ci/ffi_build_supersede.py")
-
-    def play(self, runs: list[dict], jobs: dict[int, list[dict]]) -> tuple[list[int], list[tuple[str, str]]]:
-        calls: list[tuple[str, str]] = []
-
-        def request(method: str, path: str):
-            calls.append((method, path))
-            if method == "GET" and "/workflows/app-ffi-release.yml/runs" in path:
-                return {"workflow_runs": runs}
-            if method == "GET" and path.split("?")[0].endswith("/jobs"):
-                return {"jobs": jobs[int(path.split("/runs/")[1].split("/")[0])]}
-            if method == "POST" and path.endswith("/cancel"):
-                return {}
-            raise AssertionError(f"unexpected call {method} {path}")
-
-        cancelled = self.module.supersede(request, REPO, self.OWN, self.BRANCH, log=lambda _line: None)
-        return cancelled, calls
-
-    def run_(self, run_id: int, status: str = "queued", branch: str = BRANCH) -> dict:
-        return {"id": run_id, "status": status, "head_branch": branch}
-
-    @staticmethod
-    def build(status: str, runner: str = "") -> list[dict]:
-        return [{"name": "place the build", "status": "completed", "runner_name": "blacksmith-linux"},
-                {"name": "build xcframework", "status": status, "runner_name": runner}]
-
-    def test_an_older_build_queued_for_a_runner_is_cancelled(self):
-        cancelled, calls = self.play([self.run_(self.OWN, "in_progress"), self.run_(43978720557)],
-                                     {43978720557: self.build("queued")})
-        self.assertEqual(cancelled, [43978720557])
-        self.assertIn(("POST", f"/repos/{REPO}/actions/runs/43978720557/cancel"), calls)
-
-    def test_an_older_run_still_placing_is_cancelled_before_its_build_takes_the_group(self):
-        # Two close pushes: the older run's build is not created until its placement ends.
-        placing = [{"name": "place the build", "status": "in_progress", "runner_name": "blacksmith-linux"}]
-        cancelled, _calls = self.play([self.run_(43979315440, "in_progress")], {43979315440: placing})
-        self.assertEqual(cancelled, [43979315440])
-
-    def test_a_running_or_finished_build_is_never_cancelled(self):
-        cancelled, calls = self.play(
-            [self.run_(43978720557, "in_progress"), self.run_(43979315440, "in_progress")],
-            {43978720557: self.build("in_progress", "side-runner-6"),
-             43979315440: self.build("completed", "side-runner-6")})
-        self.assertEqual(cancelled, [])
-        self.assertFalse([call for call in calls if call[0] == "POST"])
-
-    def test_newer_finished_or_other_branch_runs_are_left_alone(self):
-        cancelled, calls = self.play(
-            [self.run_(self.OWN + 1), self.run_(43978720557, "completed"), self.run_(43979315440, branch="main")],
-            {})
-        self.assertEqual(cancelled, [])
-        self.assertEqual([call[0] for call in calls], ["GET"])
-
-    def test_a_failed_call_never_fails_the_placement(self):
-        def broken(_method, _path):
-            raise self.module.urllib.error.URLError("HTTP 502")
-
-        env = {"GH_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "GITHUB_REF_NAME": self.BRANCH,
-               "GITHUB_RUN_ID": str(self.OWN)}
-        with unittest.mock.patch.object(self.module, "github_request", return_value=broken):
-            self.assertEqual(self.module.main(env), 0)
-
-    def test_the_placement_runs_it_with_a_write_token_and_never_fails_on_it(self):
-        placement = self.workflow["jobs"]["placement"]
-        self.assertEqual(placement["permissions"].get("actions"), "write")
-        step = next(step for step in placement["steps"] if "ffi_build_supersede.py" in str(step.get("run", "")))
-        self.assertIs(step.get("continue-on-error"), True)
-        self.assertEqual(step["env"]["GH_TOKEN"], "${{ github.token }}")
-        # The build does not wait on it: the placement's outputs come from the place step alone.
-        self.assertNotIn("supersede", json.dumps(placement["outputs"]))
-
-
-class PortableUnitTests(unittest.TestCase):
-    def test_native_build_requires_linux_tests_even_when_placement_fails(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
-        self.assertIn("portable-tests", jobs["build"]["needs"])
-        for result in ("success", "failure", "skipped", "cancelled", ""):
-            with self.subTest(result=result):
-                context = {"github": {"ref": "refs/heads/feat-cmux-next"},
-                           "needs": {"placement": {"result": "failure"},
-                                     "portable-tests": {"result": result}}}
-                self.assertEqual(condition(jobs["build"]["if"], context, failed=True), result == "success")
-                self.assertFalse(condition(jobs["build"]["if"], context, failed=True, cancelled=True))
-
-    def test_same_locked_suites_run_on_linux_and_leave_the_mac(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
-        job = jobs["portable-tests"]
-        for attempt in (1, 3):
-            runner = evaluate(job["runs-on"], {"github": {"repository_owner": "manaflow-ai",
-                                                        "run_attempt": attempt}})
-            self.assertIn(runner, ("cmux-linux", "cmux-gcp-nightly-x64"))
-        self.assertFalse(job.get("continue-on-error", False))
-        # #66625: each suite sources cargo-mem-env.sh first, so the suite is the run's cargo test line.
-        suites = {(step.get("working-directory"), line.strip())
-                  for step in job["steps"] for line in step.get("run", "").splitlines()
-                  if line.strip().startswith("cargo test")}
-        self.assertEqual(suites, {
-            ("cmux-tui", "cargo test -p cmux-layout-reducer --locked"),
-            ("cmux-tui/crates/cmux-rd-ffi", "cargo test --locked"),
-            ("cmux-tui", "cargo test -p cmux-palette-ranker --locked"),
-        })
-        self.assertFalse(any("cargo test" in step.get("run", "") for step in jobs["build"]["steps"]))
-
-
 class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
     """The release build takes a Blacksmith slot ahead of the PR queue when no promote runner is idle, and the
     promote pool once CI_NEXT_PROMOTE_POOL is set (2026-11-10: run 42833220418's build queued 66 minutes on
@@ -2031,30 +1191,12 @@ class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
     PROMOTE = "glaeda-promote-trusted-std-xcode-26.6"
     SMALL = "blacksmith-6vcpu-macos-26"
 
-    NIGHTLY_SLOT = "mac-nightly"  # #61222 (RFD 0185): workflows read the unified mac-* labels
-
-    def runner(self, promote: str, event: str = "push", attempt: int = 1, slot: str = "off",
-               owner: str = "manaflow-ai") -> str:
-        """The build's runs-on; `slot` is vars.CI_RELEASE_PIN_SLOT (`off` here reads the routes behind the slot)."""
+    def runner(self, promote: str, event: str = "push", attempt: int = 1) -> str:
         build = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["build"]
-        return evaluate(workflow_jobs.single_runs_on(build), {
-            "github": {"repository_owner": owner, "event_name": event, "run_attempt": attempt},
-            "vars": {"CI_NEXT_PROMOTE_POOL": promote, "MACOS_RUNNER_26": self.SMALL, "CI_RELEASE_PIN_SLOT": slot,
+        return evaluate(build["runs-on"], {
+            "github": {"repository_owner": "manaflow-ai", "event_name": event, "run_attempt": attempt},
+            "vars": {"CI_NEXT_PROMOTE_POOL": promote, "MACOS_RUNNER_26": self.SMALL,
                      "RUNNER_POOLS": json.dumps({"macos_26": self.SMALL})}})
-
-    def test_every_attempt_takes_the_nightly_slot_ahead_of_pull_request_jobs(self):
-        # RELEASE_FIRST (claude-sr2-coord, 2026-11-16): run 43869638705's build, a dispatch, queued 1 to 4 hours on
-        # glaeda-side-std-xcode-26.6 behind PR jobs. glaeda's nightly slot label carries no PR job, and glaeda's
-        # hook ranks this build as a nightly job there.
-        for event in ("push", "workflow_dispatch"):
-            for attempt in (1, 2, 3):
-                for promote in ("", self.PROMOTE):
-                    with self.subTest(event=event, attempt=attempt, promote=promote):
-                        self.assertEqual(self.runner(promote, event, attempt, slot=""), self.NIGHTLY_SLOT)
-
-    def test_the_slot_switch_off_and_a_fork_keep_their_routes(self):
-        self.assertEqual(self.runner(self.PROMOTE, slot="off"), self.PROMOTE)
-        self.assertEqual(self.runner(self.PROMOTE, slot="", owner="someone"), "macos-26")
 
     def snapshot(self, path: str) -> dict:
         janitor = load_module("queue_janitor", ROOT / "scripts/ci/queue_janitor.py")
@@ -2091,417 +1233,6 @@ class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
         self.assertEqual(pr[self.SMALL], ())
         nightly = cascade.cascade(["release-compile"], live, waiting, reserved=held, fresh=("release-compile",))
         self.assertEqual(nightly[self.SMALL], ("release-compile",))
-
-
-class BuildRescueToBlacksmith(unittest.TestCase):
-    """hq#3690: a build no owned runner took in 20 minutes is re-dispatched to Blacksmith macOS (scripts/ci/
-    app_ffi_rescue.py). On 2026-11-16 run 43978720557's build sat queued on glaeda-side-std-xcode-26.6 from 23:23Z to
-    02:38Z with no runner and was cancelled having never run."""
-
-    SMALL, LARGE = "blacksmith-6vcpu-macos-26", "blacksmith-12vcpu-macos-26"
-    SIDE = "glaeda-side-std-xcode-26.6"
-    MINUTE = 60.0
-
-    def setUp(self):
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        self.rescue_module = load_module("app_ffi_rescue", ROOT / "scripts/ci/app_ffi_rescue.py")
-
-    def runner(self, rescue: str, twelve: bool = False, switch: str = "pr-rescue", six: bool = True,
-               pin_slot: str = "off") -> str:
-        # pin_slot: vars.CI_RELEASE_PIN_SLOT; unset ("") sends the build to the nightly slot (RELEASE_FIRST), so the
-        # owned routes these tests pin are read with it `off`.
-        build = self.workflow["jobs"]["build"]
-        return evaluate(workflow_jobs.single_runs_on(build), {
-            "github": {"repository_owner": "manaflow-ai", "event_name": "workflow_dispatch", "run_attempt": 1},
-            "inputs": {"rescue": rescue, "rescue_pool": ""},
-            "needs": {"placement": {"outputs": {"placed_attempt": "1",
-                                                "blacksmith_12_jobs": " app-ffi-build " if twelve else "",
-                                                "blacksmith_6_jobs": " app-ffi-build " if six else ""}}},
-            "vars": {"CI_SIDE_LANE_RUNNER": self.SIDE, "CI_BLACKSMITH_MACOS": switch, "CI_RELEASE_PIN_SLOT": pin_slot,
-                     "RUNNER_POOLS": json.dumps({"macos_26": self.SMALL, "macos_26_large": self.LARGE})}})
-
-    def test_a_rescued_run_takes_the_placements_blacksmith_slot_ahead_of_every_owned_route(self):
-        self.assertEqual(self.runner("blacksmith"), self.SMALL)
-        self.assertEqual(self.runner("blacksmith", twelve=True), self.LARGE)
-        # No live slot (BuildRescueNeverToAnOffOrDeadBlacksmith): no Blacksmith label.
-        self.assertEqual(self.runner("blacksmith", six=False), self.SIDE)
-
-    def test_an_ordinary_run_keeps_its_owned_route(self):
-        self.assertEqual(self.runner(""), self.SIDE)
-        self.assertEqual(self.runner("something-else"), self.SIDE)
-        # with the switch unset the ordinary run takes the nightly slot; a rescue still goes first
-        self.assertEqual(self.runner("", pin_slot=""), "mac-nightly")
-        self.assertEqual(self.runner("blacksmith", pin_slot=""), self.SMALL)
-
-    POOL = "glaeda-promote-trusted-light-xcode-26.6"
-
-    def pool_runner(self, pool: str, rescue: str = "", event: str = "push", attempt: int = 1,
-                    pin_slot: str = "off") -> str:
-        build = self.workflow["jobs"]["build"]
-        return evaluate(workflow_jobs.single_runs_on(build), {
-            "github": {"repository_owner": "manaflow-ai", "event_name": event, "run_attempt": attempt},
-            "inputs": {"rescue": rescue, "rescue_pool": ""},
-            "needs": {"placement": {"outputs": {"placed_attempt": "1",
-                                                "blacksmith_6_jobs": " app-ffi-build " if rescue else ""}}},
-            "vars": {"CI_FFI_RELEASE_POOL": pool, "CI_SIDE_LANE_RUNNER": self.SIDE, "CI_RELEASE_PIN_SLOT": pin_slot,
-                     "CI_NEXT_PROMOTE_POOL": "glaeda-promote-trusted-std-xcode-26.6",
-                     "RUNNER_POOLS": json.dumps({"macos_26": self.SMALL, "macos_26_large": self.LARGE})}})
-
-    def test_the_ffi_release_pool_takes_every_attempt_when_set(self):
-        for event in ("push", "workflow_dispatch"):
-            for attempt in (1, 2):
-                with self.subTest(event=event, attempt=attempt):
-                    self.assertEqual(self.pool_runner(self.POOL, event=event, attempt=attempt), self.POOL)
-
-    def test_a_rescue_still_goes_first_and_unset_keeps_the_earlier_routes(self):
-        self.assertEqual(self.pool_runner(self.POOL, rescue="blacksmith"), self.SMALL)
-        self.assertEqual(self.pool_runner(""), self.SIDE)
-        # the dedicated pool, when set, goes ahead of the nightly slot; unset, the nightly slot takes the build
-        self.assertEqual(self.pool_runner(self.POOL, pin_slot=""), self.POOL)
-        self.assertEqual(self.pool_runner("", pin_slot=""), "mac-nightly")
-
-    def test_only_this_workflow_reads_the_ffi_release_pool(self):
-        readers = sorted(path.name for path in (ROOT / ".github/workflows").glob("*.yml")
-                         if "CI_FFI_RELEASE_POOL" in path.read_text(encoding="utf-8"))
-        self.assertEqual(readers, ["app-ffi-release.yml"])
-
-    def test_a_rescued_run_places_with_blacksmith_on(self):
-        place = next(step for step in self.workflow["jobs"]["placement"]["steps"] if step.get("id") == "place")
-        expression = place["env"]["CI_BLACKSMITH_MACOS"]
-        self.assertEqual(render(expression, {"inputs": {"rescue": "blacksmith"}, "vars": {"CI_BLACKSMITH_MACOS": ""}}),
-                         "on")
-        self.assertEqual(render(expression, {"inputs": {"rescue": ""}, "vars": {"CI_BLACKSMITH_MACOS": "pr-rescue"}}),
-                         "pr-rescue")
-
-    def rescue_runs(self, switch: str, rescue: str = "", ref: str = "refs/heads/feat-cmux-next") -> bool:
-        """Whether the watch runs; the switch no longer gates it (the script reads it)."""
-        job = self.workflow["jobs"]["rescue"]
-        return bool(evaluate(str(job["if"]).strip()[3:-2].replace("!cancelled()", "true"), {
-            "github": {"ref": ref, "repository_owner": "manaflow-ai"}, "inputs": {"rescue": rescue},
-            "vars": {"CI_BLACKSMITH_MACOS": switch}}))
-
-    def test_the_watch_runs_on_feat_cmux_next_and_never_in_a_rescued_run(self):
-        for switch in ("pr-rescue", "on", "", "off"):
-            self.assertTrue(self.rescue_runs(switch), switch)
-        self.assertFalse(self.rescue_runs("pr-rescue", rescue="blacksmith"))
-        self.assertFalse(self.rescue_runs("", rescue="owned"))
-        self.assertFalse(self.rescue_runs("pr-rescue", ref="refs/heads/main"))
-
-    def test_nothing_waits_on_the_watch(self):
-        for name, job in self.workflow["jobs"].items():
-            needs = job.get("needs") or []
-            self.assertNotIn("rescue", [needs] if isinstance(needs, str) else needs, name)
-        self.assertEqual(self.workflow["jobs"]["rescue"]["permissions"], {"actions": "write", "contents": "read"})
-
-    def test_decide(self):
-        m = self.rescue_module
-        queued = {"name": m.BUILD_JOB, "status": "queued", "runner_name": None}
-        self.assertEqual(m.decide(None, None, 0.0), (m.WAIT, None))
-        self.assertEqual(m.decide(queued, None, 100.0), (m.WAIT, 100.0))
-        self.assertEqual(m.decide(queued, 100.0, 100.0 + 19 * self.MINUTE)[0], m.WAIT)
-        self.assertEqual(m.decide(queued, 100.0, 100.0 + 20 * self.MINUTE)[0], m.RESCUE)
-        self.assertEqual(m.decide(dict(queued, runner_name="cmux18-glaeda-3"), 100.0, 1e9)[0], m.DONE)
-        for status in ("in_progress", "completed"):
-            self.assertEqual(m.decide(dict(queued, status=status), 100.0, 1e9)[0], m.DONE)
-        # A build that stops being queued (pending again) restarts the clock.
-        self.assertEqual(m.decide(dict(queued, status="pending"), 100.0, 1e9), (m.WAIT, None))
-
-    def watch(self, switch: str, pages: list) -> tuple[str, list]:
-        m = self.rescue_module
-        calls, clock = [], [0.0]
-
-        def api(method, path, token, body=None):
-            calls.append((method, path, body))
-            return {"jobs": pages[min(len([c for c in calls if c[0] == "GET"]) - 1, len(pages) - 1)]} \
-                if method == "GET" else None
-
-        def sleep(seconds):
-            clock[0] += seconds
-
-        env = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1",
-               "GH_TOKEN": "t", "GITHUB_REF_NAME": "feat-cmux-next", "CI_BLACKSMITH_MACOS": switch}
-        verdict = m.watch(env, api=api, clock=lambda: clock[0], sleep=sleep, out=lambda line: None)
-        return verdict, [c for c in calls if c[0] == "POST"]
-
-    def test_a_build_queued_20_minutes_is_dispatched_to_blacksmith_then_its_run_cancelled(self):
-        m = self.rescue_module
-        verdict, posts = self.watch("pr-rescue", [[{"name": m.BUILD_JOB, "status": "queued"}]])
-        self.assertEqual(verdict, m.RESCUE)
-        self.assertEqual(posts, [
-            ("POST", "repos/manaflow-ai/cmux/actions/workflows/app-ffi-release.yml/dispatches",
-             {"ref": "feat-cmux-next", "inputs": {"rescue": "blacksmith", "rescue_pool": "", "rescue_tried": "blacksmith"}}),
-            ("POST", "repos/manaflow-ai/cmux/actions/runs/7/cancel", None)])
-
-    def test_a_build_that_got_a_runner_or_a_switch_off_with_no_other_owned_pool_rescues_nothing(self):
-        m = self.rescue_module
-        started = [[{"name": m.BUILD_JOB, "status": "queued"}], [{"name": m.BUILD_JOB, "status": "in_progress",
-                                                                  "runner_name": "cmux14-glaeda-2"}]]
-        self.assertEqual(self.watch("pr-rescue", started), (m.DONE, []))
-        self.assertEqual(self.watch("off", [[{"name": m.BUILD_JOB, "status": "queued"}]]), (m.WAIT, []))
-
-    def test_the_watch_is_bounded(self):
-        m = self.rescue_module
-        self.assertEqual(self.watch("pr-rescue", [[]]), (m.WAIT, []))
-
-    def blind_watch(self, errors: list) -> tuple[str, int, list]:
-        """(verdict, GET count, POSTs) of a watch whose reads raise ERRORS in order, then a queued build."""
-        import email.message
-        import urllib.error
-        m = self.rescue_module
-        calls, clock = [], [1000.0]
-
-        def refusal(code, **headers):
-            message = email.message.Message()
-            for key, value in headers.items():
-                message[key.replace("_", "-")] = str(value)
-            return urllib.error.HTTPError("u", code, "Forbidden", message, None)
-
-        def api(method, path, token, body=None):
-            calls.append(method)
-            gets = calls.count("GET")
-            if method == "GET" and gets <= len(errors) and errors[gets - 1] is not None:
-                code, headers = errors[gets - 1]
-                raise refusal(code, **{k: (v + clock[0] if k == "x_ratelimit_reset" else v)
-                                       for k, v in headers.items()})
-            return {"jobs": [{"name": m.BUILD_JOB, "status": "queued"}]} if method == "GET" else None
-
-        def sleep(seconds):
-            clock[0] += seconds
-
-        env = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1",
-               "GH_TOKEN": "t", "GITHUB_REF_NAME": "feat-cmux-next", "CI_BLACKSMITH_MACOS": "pr-rescue"}
-        verdict = m.watch(env, api=api, clock=lambda: clock[0], sleep=sleep, out=lambda line: None)
-        return verdict, calls.count("GET"), [c for c in calls if c == "POST"]
-
-    def test_a_watch_refused_by_a_rate_limit_ends_instead_of_holding_its_runner(self):
-        # 2026-11-26: watches held a Linux runner 18-42 min with every read a 403 and never dispatched.
-        m = self.rescue_module
-        spent = (403, {"x_ratelimit_remaining": "0", "x_ratelimit_reset": 1800})
-        self.assertEqual(self.blind_watch([spent]), (m.WAIT, 1, []))
-        self.assertEqual(self.blind_watch([(429, {"retry_after": "1500"})]), (m.WAIT, 1, []))
-        # A reset within RESCUE_MINUTES still leaves time to rescue: one sleep to it, then the watch goes on.
-        for close in ((403, {"x_ratelimit_remaining": "0", "x_ratelimit_reset": 600}), (429, {"retry_after": "900"})):
-            verdict, gets, posts = self.blind_watch([close, close])
-            self.assertEqual((verdict, len(posts)), (m.RESCUE, 2), close)
-        # A reset before the next read is waited out, and the watch goes on to rescue.
-        soon = (403, {"x_ratelimit_remaining": "0", "x_ratelimit_reset": 30})
-        verdict, _gets, posts = self.blind_watch([soon])
-        self.assertEqual((verdict, len(posts)), (m.RESCUE, 2))
-
-    def test_a_watch_blind_for_three_reads_in_a_row_ends(self):
-        m = self.rescue_module
-        bare = (403, {})
-        self.assertEqual(self.blind_watch([bare] * 5), (m.WAIT, m.BLIND_READS, []))
-        # Two unread pages, then readable ones: the watch goes on and rescues.
-        verdict, _gets, posts = self.blind_watch([bare, bare])
-        self.assertEqual((verdict, len(posts)), (m.RESCUE, 2))
-
-    def test_a_readable_page_resets_the_unread_count(self):
-        m = self.rescue_module
-        bare = (403, {})
-        # Two unread, one readable (errors has a None slot), two unread again: never three in a row, so it rescues.
-        verdict, _gets, posts = self.blind_watch([bare, bare, None, bare, bare])
-        self.assertEqual((verdict, len(posts)), (m.RESCUE, 2))
-
-
-class BuildRescueNeverToAnOffOrDeadBlacksmith(unittest.TestCase):
-    """2026-11-17: vars.CI_BLACKSMITH_MACOS was unset (off) and the Blacksmith macOS labels had 0 of 267 runners
-    online, yet a rescued FFI build's runs-on fell back to blacksmith-6vcpu-macos-26 whatever the placement saw. The
-    rescue takes Blacksmith macOS only when the switch allows it and the rescued run's placement (dead- and
-    stall-aware, next_macos_cascade) found a live slot; otherwise it takes another owned pool than the one the build
-    sat on, never Blacksmith."""
-
-    SMALL, LARGE = "blacksmith-6vcpu-macos-26", "blacksmith-12vcpu-macos-26"
-    SIDE = "glaeda-side-std-xcode-26.6"
-    FFI_POOL = "glaeda-promote-trusted-light-xcode-26.6"
-    PROMOTE = "glaeda-promote-trusted-std-xcode-26.6"
-    BLACKSMITH = re.compile(r"blacksmith-\d+vcpu-macos-")
-
-    def setUp(self):
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        self.rescue_module = load_module("app_ffi_rescue", ROOT / "scripts/ci/app_ffi_rescue.py")
-
-    def runner(self, rescue: str, pool: str, switch: str, twelve: bool = False, six: bool = False) -> str:
-        """The rescued run's build label; the placement read Blacksmith live (twelve/six) or dead (neither)."""
-        return evaluate(workflow_jobs.single_runs_on(self.workflow["jobs"]["build"]), {
-            "github": {"repository_owner": "manaflow-ai", "event_name": "workflow_dispatch", "run_attempt": 1},
-            "inputs": {"rescue": rescue, "rescue_pool": pool},
-            "needs": {"placement": {"outputs": {"placed_attempt": "1",
-                                                "blacksmith_12_jobs": " app-ffi-build " if twelve else "",
-                                                "blacksmith_6_jobs": " app-ffi-build " if six else ""}}},
-            "vars": {"CI_SIDE_LANE_RUNNER": self.SIDE, "CI_BLACKSMITH_MACOS": switch,
-                     "CI_FFI_RELEASE_POOL": self.FFI_POOL, "CI_NEXT_PROMOTE_POOL": self.PROMOTE,
-                     "RUNNER_POOLS": json.dumps({"macos_26": self.SMALL, "macos_26_large": self.LARGE})}})
-
-    def test_a_dead_blacksmith_label_sends_the_rescued_build_to_the_other_owned_pool(self):
-        for switch in ("on", "pr-rescue"):
-            with self.subTest(switch=switch):
-                label = self.runner("blacksmith", "promote", switch)
-                self.assertIsNone(self.BLACKSMITH.match(label), label)
-                self.assertEqual(label, self.PROMOTE)
-                # A live slot the placement found is still taken.
-                self.assertEqual(self.runner("blacksmith", "promote", switch, six=True), self.SMALL)
-                self.assertEqual(self.runner("blacksmith", "promote", switch, twelve=True), self.LARGE)
-
-    def test_a_switch_off_rescue_takes_the_other_owned_pool(self):
-        for switch in ("", "off"):
-            for pool, label in (("promote", self.PROMOTE), ("ffi-pool", self.FFI_POOL), ("side", self.SIDE)):
-                with self.subTest(switch=switch, pool=pool):
-                    self.assertEqual(self.runner("owned", pool, switch), label)
-
-    def watch(self, switch: str, stuck_on: str) -> tuple[str, list]:
-        m = self.rescue_module
-        calls, clock = [], [0.0]
-
-        def api(method, path, token, body=None):
-            calls.append((method, path, body))
-            return {"jobs": [{"name": m.BUILD_JOB, "status": "queued", "labels": [stuck_on]}]} \
-                if method == "GET" else None
-
-        def sleep(seconds):
-            clock[0] += seconds
-
-        env = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1",
-               "GH_TOKEN": "t", "GITHUB_REF_NAME": "feat-cmux-next", "CI_BLACKSMITH_MACOS": switch,
-               "CI_FFI_RELEASE_POOL": self.FFI_POOL, "CI_NEXT_PROMOTE_POOL": self.PROMOTE,
-               "CI_SIDE_LANE_RUNNER": self.SIDE}
-        verdict = m.watch(env, api=api, clock=lambda: clock[0], sleep=sleep, out=lambda line: None)
-        return verdict, [c for c in calls if c[0] == "POST"]
-
-    def test_switch_off_dispatches_an_owned_rescue_never_blacksmith(self):
-        m = self.rescue_module
-        for switch in ("", "off"):
-            with self.subTest(switch=switch):
-                verdict, posts = self.watch(switch, self.FFI_POOL)
-                self.assertEqual(verdict, m.RESCUE)
-                self.assertEqual(posts[0][2], {"ref": "feat-cmux-next", "inputs": {
-                    "rescue": "owned", "rescue_pool": "promote", "rescue_tried": "ffi-pool,promote"}})
-                self.assertEqual(posts[1], ("POST", "repos/manaflow-ai/cmux/actions/runs/7/cancel", None))
-        # The pool the build sat on is never the rescue's pool.
-        self.assertEqual(self.watch("", self.PROMOTE)[1][0][2]["inputs"],
-                         {"rescue": "owned", "rescue_pool": "ffi-pool", "rescue_tried": "ffi-pool,promote"})
-
-    def test_switch_on_names_the_owned_pool_its_rescued_run_falls_back_to(self):
-        m = self.rescue_module
-        verdict, posts = self.watch("pr-rescue", self.FFI_POOL)
-        self.assertEqual(verdict, m.RESCUE)
-        self.assertEqual(posts[0][2]["inputs"], {"rescue": "blacksmith", "rescue_pool": "promote",
-                                                 "rescue_tried": "ffi-pool,promote"})
-
-    def rescue_runs(self, switch: str, rescue: str = "") -> bool:
-        job = self.workflow["jobs"]["rescue"]
-        return bool(evaluate(str(job["if"]).strip()[3:-2].replace("!cancelled()", "true"), {
-            "github": {"ref": "refs/heads/feat-cmux-next", "repository_owner": "manaflow-ai"},
-            "inputs": {"rescue": rescue}, "vars": {"CI_BLACKSMITH_MACOS": switch}}))
-
-    def test_the_watch_runs_with_the_switch_off_and_never_in_a_rescued_run(self):
-        for switch in ("", "off", "on", "pr-rescue"):
-            self.assertTrue(self.rescue_runs(switch), switch)
-            for rescue in ("blacksmith", "owned"):
-                self.assertFalse(self.rescue_runs(switch, rescue), (switch, rescue))
-        rescue = self.workflow["jobs"]["rescue"]
-        env = next(step for step in rescue["steps"] if "app_ffi_rescue.py" in str(step.get("run")))["env"]
-        for name in ("CI_FFI_RELEASE_POOL", "CI_NEXT_PROMOTE_POOL", "CI_SIDE_LANE_RUNNER"):
-            self.assertEqual(env.get(name), f"${{{{ vars.{name} }}}}", name)
-
-
-
-class BuildRescueAgainToAnUntriedPool(unittest.TestCase):
-    """2026-11-20: rescued run 44734106982 (dispatched 12:14Z) sent its build to glaeda-side-std-xcode-26.6, the pool
-    its rescue picked; it sat there 110 min with no runner and was cancelled at 14:04Z, while a push run's build got
-    another owned Mac in 15 s. A rescued run never rescued again, so nothing moved it, and the app FFI pin passed its
-    120 min bound (goal fix-running-ffi-pin). A rescued run now rescues again, to an owned pool no build of its chain
-    has named (`rescue_tried`, pool keys), never Blacksmith again, and leaves the build queued once every owned
-    pool is tried: at most three dispatches in a chain."""
-
-    SIDE = "glaeda-side-std-xcode-26.6"
-    FFI_POOL = "glaeda-promote-trusted-light-xcode-26.6"
-    PROMOTE = "glaeda-promote-trusted-std-xcode-26.6"
-
-    def setUp(self):
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        self.rescue_module = load_module("app_ffi_rescue", ROOT / "scripts/ci/app_ffi_rescue.py")
-
-    def watch(self, switch: str, stuck_on: str, tried: str) -> tuple[str, list]:
-        m = self.rescue_module
-        calls, clock = [], [0.0]
-
-        def api(method, path, token, body=None):
-            calls.append((method, path, body))
-            return {"jobs": [{"name": m.BUILD_JOB, "status": "queued", "labels": [stuck_on] if stuck_on else []}]} \
-                if method == "GET" else None
-
-        def sleep(seconds):
-            clock[0] += seconds
-
-        env = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1",
-               "GH_TOKEN": "t", "GITHUB_REF_NAME": "feat-cmux-next", "CI_BLACKSMITH_MACOS": switch,
-               "CI_FFI_RELEASE_POOL": self.FFI_POOL, "CI_NEXT_PROMOTE_POOL": self.PROMOTE,
-               "CI_SIDE_LANE_RUNNER": self.SIDE, "RESCUE_TRIED": tried}
-        verdict = m.watch(env, api=api, clock=lambda: clock[0], sleep=sleep, out=lambda line: None)
-        return verdict, [c for c in calls if c[0] == "POST"]
-
-    def test_a_rescued_build_stuck_on_its_rescue_pool_moves_to_an_untried_pool(self):
-        m = self.rescue_module
-        # The 2026-11-20 chain: the first build sat on the FFI pool, its rescue sent the build to the side pool.
-        for switch in ("", "pr-rescue"):
-            with self.subTest(switch=switch):
-                verdict, posts = self.watch(switch, self.SIDE, "ffi-pool,side")
-                self.assertEqual(verdict, m.RESCUE)
-                # A rescued run's rescue is always an owned one: Blacksmith first would win over rescue_pool again.
-                self.assertEqual(posts[0][2], {"ref": "feat-cmux-next", "inputs": {
-                    "rescue": "owned", "rescue_pool": "promote", "rescue_tried": "ffi-pool,promote,side"}})
-                self.assertEqual(posts[1], ("POST", "repos/manaflow-ai/cmux/actions/runs/7/cancel", None))
-
-    def test_every_owned_pool_tried_leaves_the_build_queued(self):
-        m = self.rescue_module
-        # The side pool's build can ask for labels other than CI_SIDE_LANE_RUNNER (CI_SIDE_LANE_LABELS): the chain
-        # records the pool it sent the build to, not the labels, so that pool still counts as tried.
-        for switch in ("", "on", "pr-rescue"):
-            for stuck in (self.PROMOTE, "glaeda-side-xcode-26.6", "blacksmith-6vcpu-macos-26"):
-                with self.subTest(switch=switch, stuck=stuck):
-                    self.assertEqual(self.watch(switch, stuck, "ffi-pool,promote,side"), (m.WAIT, []))
-
-    def test_a_blacksmith_rescue_that_waits_again_moves_to_an_owned_pool_and_the_chain_ends(self):
-        m = self.rescue_module
-        # Rescue 1 (switch on): rescue=blacksmith, falling back to promote; the chain records both pools it named.
-        verdict, posts = self.watch("pr-rescue", self.FFI_POOL, "")
-        self.assertEqual(posts[0][2]["inputs"], {"rescue": "blacksmith", "rescue_pool": "promote",
-                                                 "rescue_tried": "ffi-pool,promote"})
-        # Rescue 2: its build waited on a Blacksmith label; never Blacksmith again, the last owned pool.
-        verdict, posts = self.watch("pr-rescue", "blacksmith-6vcpu-macos-26", "ffi-pool,promote")
-        self.assertEqual(posts[0][2]["inputs"], {"rescue": "owned", "rescue_pool": "side",
-                                                 "rescue_tried": "ffi-pool,promote,side"})
-        # Rescue 3: nothing left; at most three dispatches in a chain.
-        self.assertEqual(self.watch("pr-rescue", self.SIDE, "ffi-pool,promote,side"), (m.WAIT, []))
-
-    def test_a_first_rescue_starts_the_tried_list(self):
-        m = self.rescue_module
-        verdict, posts = self.watch("", self.FFI_POOL, "")
-        self.assertEqual(verdict, m.RESCUE)
-        self.assertEqual(posts[0][2]["inputs"], {"rescue": "owned", "rescue_pool": "promote",
-                                                 "rescue_tried": "ffi-pool,promote"})
-        # A first build whose job lists no labels still starts a chain the rescued run can continue.
-        verdict, posts = self.watch("", "", "")
-        self.assertEqual(posts[0][2]["inputs"]["rescue_tried"], "ffi-pool")
-
-    def rescue_runs(self, rescue: str, tried: str) -> bool:
-        job = self.workflow["jobs"]["rescue"]
-        return bool(evaluate(str(job["if"]).strip()[3:-2].replace("!cancelled()", "true"), {
-            "github": {"ref": "refs/heads/feat-cmux-next", "repository_owner": "manaflow-ai"},
-            "inputs": {"rescue": rescue, "rescue_tried": tried}, "vars": {"CI_BLACKSMITH_MACOS": ""}}))
-
-    def test_the_watch_runs_in_a_rescued_run_that_carries_its_tried_labels(self):
-        self.assertTrue(self.rescue_runs("", ""))
-        for rescue in ("blacksmith", "owned"):
-            self.assertTrue(self.rescue_runs(rescue, "ffi-pool"), rescue)
-            # A rescued run from before rescue_tried existed still never rescues.
-            self.assertFalse(self.rescue_runs(rescue, ""), rescue)
-        inputs = self.workflow[True]["workflow_dispatch"]["inputs"]
-        self.assertEqual(inputs["rescue_tried"]["type"], "string")
-        rescue = self.workflow["jobs"]["rescue"]
-        env = next(step for step in rescue["steps"] if "app_ffi_rescue.py" in str(step.get("run")))["env"]
-        self.assertEqual(env.get("RESCUE_TRIED"), "${{ inputs.rescue_tried }}")
 
 
 STATUS_CALL = re.compile(r"\b(success|failure|cancelled|always)\(\)")

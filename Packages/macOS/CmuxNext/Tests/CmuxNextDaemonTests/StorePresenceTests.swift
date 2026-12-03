@@ -2,10 +2,8 @@ import Testing
 @testable import CmuxNextDaemon
 
 /// Agent presence is live-only (cx-gg84): when the store may have missed a
-/// clear (a daemon shutdown, dropped events), no tab keeps showing what an
-/// agent was doing. The next hook event brings it back. A lost connection
-/// alone keeps it until the next connect decides (hq#19373, #57557:
-/// ReconnectPresenceTests).
+/// clear (a lost connection, a daemon shutdown, dropped events), no tab keeps
+/// showing what an agent was doing. The next hook event brings it back.
 @MainActor
 struct StorePresenceTests {
     private func storeWithPresence() -> DaemonStore {
@@ -17,7 +15,7 @@ struct StorePresenceTests {
         return store
     }
 
-    @Test(arguments: [DaemonEvent.daemonShutdown, .overflow("inbox full")])
+    @Test(arguments: [DaemonEvent.disconnected(reason: "socket closed"), .daemonShutdown, .overflow("inbox full")])
     func presenceClearsWhenAClearMayHaveBeenMissed(_ event: DaemonEvent) {
         let store = storeWithPresence()
         #expect(store.tab(surface: 1)?.presence?.activity == .editing)
@@ -60,7 +58,7 @@ struct StorePresenceTests {
     @Test func heldPresenceDoesNotSurviveAMissedClear() {
         let store = DaemonStore()
         store.apply(presence(2))
-        store.apply(.daemonShutdown)
+        store.apply(.disconnected(reason: "socket closed"))
         store.apply(snapshot: tree(surfaces: [2]))
         #expect(store.tab(surface: 2)?.presence == nil)
     }

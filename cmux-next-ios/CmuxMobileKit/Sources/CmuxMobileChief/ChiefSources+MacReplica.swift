@@ -1,5 +1,4 @@
 import CmuxConversationCore
-import CmuxMobileModel
 import Foundation
 
 /// The Mac Chief with the Mac offline (cmux-prompts logs/iphone-chief-DESIGN.md, a450):
@@ -8,17 +7,6 @@ extension ChiefSources {
     /// Why the Mac Chief runs on its cloud copy: shown on Chief's bar.
     public static var macOfflineReason: String {
         String(localized: "Your Mac is offline. Messages wait in the cloud and reach Chief when your Mac is back.")
-    }
-
-    /// Why the Mac Chief runs on its cloud copy while the Mac's link is up: Chief on it did not
-    /// answer. Never "offline" for a Mac this phone is connected to (ask-02dd2cc9ee).
-    public static var chiefNotAnsweringReason: String {
-        String(localized: "Chief on your Mac isn't answering. Messages wait in the cloud and reach Chief when it's back.")
-    }
-
-    /// Chief's bar on its cloud copy, from the Mac's shared ``MacPresence``.
-    public static func awayReason(_ presence: MacPresence) -> String {
-        presence.isUp ? chiefNotAnsweringReason : macOfflineReason
     }
 
     /// The cloud copy of the Mac Chief on the Mac named `macName`, or nil when
@@ -56,7 +44,7 @@ extension ChiefSources {
 
     /// Hands `request` to the Cloud Chief with the Mac Chief's last 20
     /// messages (``handOffText(_:context:meID:)``), through the Cloud Chief's
-    /// own session (it sends when the Cloud Chief connects).
+    /// own session (its outbox keeps it until the Cloud Chief answers).
     public func askCloudChief(_ request: String) async {
         let trimmed = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -66,7 +54,7 @@ extension ChiefSources {
         } else {
             context = Array(mac.store.messages.suffix(20))
         }
-        cloud.sendKeepingDraft(ConversationComposeMessage(text: Self.handOffText(trimmed, context: context, meID: ChiefIdentity.standard.meID)))
+        cloud.send(ConversationComposeMessage(text: Self.handOffText(trimmed, context: context, meID: ChiefIdentity.standard.meID)))
     }
 
     nonisolated static func read(_ http: ChiefCloudHTTP, _ op: String, _ params: [String: Any]) async throws -> [String: Any] {

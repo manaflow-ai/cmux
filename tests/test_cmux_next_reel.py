@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import base64
 import html
-import io
 import json
 import os
 import shutil
@@ -121,85 +120,8 @@ class FfmpegEnvTests(unittest.TestCase):
         self.assertFalse({"PR_MEDIA_PRIVATE_TERMS", "GH_TOKEN"} & set(seen))
 
 
-class PrivateTitleTests(unittest.TestCase):
-    """A title naming a fleet host or a listed private term is withheld before it reaches the
-    log, reel.json or the page, so it cannot refuse the whole reel (nightly run 46309573249)."""
-
-    def test_a_private_name_in_a_title_or_author_is_withheld_from_the_report(self):
-        notes = {"build": "100", "items": [
-            {"title": "Tabs keep their order", "author": "Ada", "pr": 11},
-            {"title": "fix the cmux12 runner's cache", "author": "Bob", "pr": 22},
-            {"title": "Sidebar: quieter", "author": "glow-box", "pr": 33},
-        ]}
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            env = dict(os.environ, GITHUB_ACTIONS="true", PR_MEDIA_PRIVATE_TERMS='["glow-box"]')
-            done = subprocess.run([sys.executable, str(SCRIPT), "--build", "100",
-                                   "--notes", str(write(tmp / "notes.json", notes)), "--allow-unsigned",
-                                   "--tree", str(write(tmp / "tree.json", {"tree": []})),
-                                   "--out", str(tmp / "out"), "--dry-run"],
-                                  capture_output=True, text=True, timeout=240, env=env)
-            self.assertEqual(done.returncode, 0, done.stderr)
-            text = (tmp / "out/reel.json").read_text(encoding="utf-8")
-        for private in ("cmux12", "glow-box"):
-            self.assertNotIn(private, text)
-            self.assertNotIn(private, done.stdout + done.stderr)
-        prs = {p["pr"]: p for p in json.loads(text)["prs"]}
-        self.assertEqual(prs[11]["title"], "Tabs keep their order")
-        self.assertEqual(prs[22]["title"], "(withheld: shows a fleet host name)")
-        self.assertEqual(prs[22]["author"], "Bob")
-        self.assertEqual(prs[33]["author"], "(withheld: shows a personal machine or account name)")
-        self.assertIn("#22, #33", done.stderr)
-
-    def test_screened_entries_pass_the_gate(self):
-        spec = importlib.util.spec_from_file_location("media_reel_screen", SCRIPT)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        env = {"GITHUB_ACTIONS": "true", "PR_MEDIA_PRIVATE_TERMS": '["glow-box"]'}
-        entries = [{"pr": 5, "title": "ssh cmux@build-host for logs", "author": "A", "clip": "no clip"},
-                   {"pr": 6, "title": "ok", "author": "B", "clip": "x", "error": "open /Users/cmux/x.mp4 failed"}]
-        self.assertEqual(module.screen_entries(entries, env), [5, 6])
-        with tempfile.TemporaryDirectory() as tmp:
-            page = Path(tmp) / "index.html"
-            page.write_text(module.render_html("100", "manaflow-ai/cmux", entries, False), encoding="utf-8")
-            report = module.pr_media.privacy_module().check_upload(
-                [("nightly-next/100/index.html", page)], env=env, ocr=None, out=io.StringIO())
-        self.assertFalse(report["refused"])
-
-
 @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg")
 class BuildTests(unittest.TestCase):
-    def test_a_build_over_the_clip_cap_keeps_the_reel_short_and_lists_the_rest(self):
-        # Run 46309573249: 68 clips made a reel the publish gate could not read within its OCR limit.
-        spec = importlib.util.spec_from_file_location("media_reel_cap", SCRIPT)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        cap = module.MAX_REEL_CLIPS
-        entries = [{"pr": n, "title": f"Change {n}", "author": "Ada", "clip": f"{RAW}{n}/a/next-core-after/tour.mp4"}
-                   for n in range(1, cap + 6)]
-        entries.insert(1, {"pr": 900, "title": "No media", "author": "Bo", "clip": module.NO_CLIP})
-        made, joined = [], []
-
-        def segment(pr, clip, work):
-            made.append(pr)
-            return work / f"clip-{pr}.mp4"
-
-        with tempfile.TemporaryDirectory() as out, \
-                mock.patch.object(module, "local_clip", side_effect=lambda pr, where, work, repo: work / "in.mp4"), \
-                mock.patch.object(module, "make_segment", side_effect=segment), \
-                mock.patch.object(module, "make_card", side_effect=lambda pr, title, work: work / f"card-{pr}.mp4"), \
-                mock.patch.object(module, "concat", side_effect=lambda segments, out, work: joined.extend(segments)), \
-                mock.patch("sys.stderr", new=io.StringIO()) as err:
-            self.assertTrue(module.build_reel(entries, Path(out), "manaflow-ai/cmux"))
-        self.assertEqual(made, list(range(1, cap + 1)))
-        self.assertEqual(len(joined), 2 * cap)
-        self.assertEqual([e["pr"] for e in entries if e.get("omitted")], list(range(cap + 1, cap + 6)))
-        self.assertIn("5 more clips are not in the reel", err.getvalue())
-        page = module.render_html("100", "manaflow-ai/cmux", entries, True)
-        self.assertIn("5 more clips are not in the reel; each is linked below.", page)
-        self.assertEqual(page.count("not in the reel: it shows the first"), 5)
-        self.assertIn(f"{RAW}{cap + 5}/a/next-core-after/tour.mp4", page)
-
     def test_two_clips_an_odd_title_and_a_pr_without_a_clip(self):
         notes = {"build": "100", "items": [{"title": ODD_TITLE, "author": "Ada", "pr": 11},
                                            {"title": "Sidebar <b>quieter</b>", "author": "Cy", "pr": 22},
@@ -236,32 +158,6 @@ class BuildTests(unittest.TestCase):
         self.assertIn("refused URL", refused[44])
         self.assertIn("refused URL", refused[55])
         self.assertNotIn('href="file:', page)
-
-    def test_a_narrow_clip_fills_the_frame_at_2x(self):
-        # Leo, 2026-11-16: "the video being so narrow resolution at some points". A tall red clip used to
-        # sit in the middle of white bars at 1280x800; now it is on its own blurred copy at 2560x1600.
-        notes = {"build": "100", "items": [{"title": "Narrow", "author": "Ada", "pr": 11}]}
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
-                            "color=c=red:size=200x600:rate=10:duration=1", "-pix_fmt", "yuv420p",
-                            str(tmp / "narrow.mp4")], check=True)
-            out = tmp / "out"
-            done = reel("--build", "100", "--notes", str(write(tmp / "notes.json", notes)),
-                        "--clips", str(write(tmp / "clips.json", {"11": str(tmp / "narrow.mp4")})),
-                        "--out", str(out), "--allow-unsigned")
-            self.assertEqual(done.returncode, 0, done.stderr)
-            size = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                                   "stream=width,height", "-of", "csv=p=0", str(out / "reel.mp4")],
-                                  capture_output=True, text=True, check=True).stdout.strip()
-            self.assertEqual(size, "2560,1600")
-            # One pixel at the left edge, half a second into the clip (after the 1.5 s card).
-            pixel = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", "2", "-i", str(out / "reel.mp4"),
-                                    "-frames:v", "1", "-vf", "format=rgb24,crop=2:2:4:800", "-f", "rawvideo",
-                                    "-"], capture_output=True, check=True).stdout
-        red, green, blue = pixel[:3]
-        self.assertGreater(red, 100, pixel)
-        self.assertLess(max(green, blue), 80, pixel)
 
 
 # gh: every read is a 404 (nothing published yet); every contents PUT is logged

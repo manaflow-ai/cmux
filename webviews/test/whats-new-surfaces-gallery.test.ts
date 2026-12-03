@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
-import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
+import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("whats-new-surfaces-gallery.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -21,10 +21,7 @@ await requireBrowserLane("whats-new-surfaces-gallery.test.ts", async () => {
 
   const engines: [string, BrowserType][] = [
     ["chromium", chromium],
-    // WebKit runs where it launches; where it cannot and the lane is not required, it skips (probeEngineOrSkip).
-    ...((await probeEngineOrSkip("whats-new-surfaces-gallery webkit", "webkit", webkit))
-      ? [["webkit", webkit] as [string, BrowserType]]
-      : []),
+    ["webkit", webkit],
   ];
   for (const [name, engine] of engines) {
     describe(name, () => {

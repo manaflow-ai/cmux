@@ -104,16 +104,15 @@ final class SidebarLayoutService {
     /// its reply), or to the DEV prototype. Throws the refusal when edits
     /// are unavailable or the reducer rejects the op against the visible
     /// layout (the owner checks again).
-    func send(_ op: SidebarLayoutOp) throws { try sendAll([op]) }
-
-    /// `send` for each op in order, in one Rust fold over the log (`SidebarLayoutReducer.append`, RFD 0226 row 2).
-    func sendAll(_ ops: [SidebarLayoutOp]) throws {
-        guard usesOwner else { return try ops.forEach(sendToPrototype) }
-        let (visible, accepted, reject) = SidebarLayoutReducer.append(ops, to: pending.map(\.op), over: docLayout ?? mirror)
-        for op in ops.prefix(accepted) { pending.append(("sidebar-layout-" + UUID().uuidString.lowercased(), op, false)) }
-        if let visible { if visible != document { document = visible } } else { recompute() }
+    func send(_ op: SidebarLayoutOp) throws {
+        guard usesOwner else { return try sendToPrototype(op) }
+        if case .failure(let reject) = SidebarLayoutReducer.reduce(document, op) {
+            throw ActionFailure(message: SidebarSectionStrings.rejected(reject.rawValue))
+        }
+        let key = "sidebar-layout-" + UUID().uuidString.lowercased()
+        pending.append((key, op, false))
+        recompute()
         sendNext()
-        if let reject { throw ActionFailure(message: SidebarSectionStrings.rejected(reject.rawValue)) }
     }
 
     private func sendToPrototype(_ op: SidebarLayoutOp) throws {
@@ -186,7 +185,7 @@ final class SidebarLayoutService {
 
     /// A stored layout that still equals the window rail's default (Leo,
     /// 2026-10-03, removed by R52) moves back to the sections default
-    /// (`SidebarLayoutDocument.layoutMigrationOps`, the Rust planner) through
+    /// (`SidebarLayoutDocument.sectionsMigrationOps`) through
     /// ordinary intents, so the owner applies and syncs it like any edit. A
     /// layout the user changed is never touched. Waits for a quiet log, so
     /// it reads the owner's layout rather than one with the user's edits in
@@ -210,7 +209,9 @@ final class SidebarLayoutService {
         }
         guard !ops.isEmpty else { return }
         migrationSent = true
-        try? sendAll(ops)
+        for op in ops {
+            do { try send(op) } catch { return }
+        }
     }
 
     /// The mirror only moves forward (a late reply never rolls it back).
@@ -220,8 +221,11 @@ final class SidebarLayoutService {
 
     /// Visible = mirror + pending intents (a pending op the mirror now
     /// rejects shows nothing until its own reply settles it).
-    private func recompute() { // one bridge call for the whole log (`reduceAll`)
-        let visible = SidebarLayoutReducer.reduceAll(docLayout ?? mirror, pending.map(\.op)).document
+    private func recompute() {
+        var visible = docLayout ?? mirror
+        for entry in pending {
+            if case .success(let next) = SidebarLayoutReducer.reduce(visible, entry.op) { visible = next }
+        }
         if visible != document { document = visible }
     }
 }

@@ -27,29 +27,13 @@ fn device(install: &str, display_name: &str) -> Participant {
     }
 }
 
-/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
-pub trait MuxParticipantsExt {
+impl Mux {
     /// `participants.add_system` for one conversation: add the device
     /// participant of `install` and publish the change. Idempotent per
     /// conversation and install. Tests place a device in one conversation
     /// with it; pairing uses [`Mux::pair_remote_install`].
     #[cfg(test)]
-    fn add_remote_participant_system(
-        &self,
-        conversation: &str,
-        install: &str,
-        display_name: &str,
-    ) -> anyhow::Result<()>;
-    /// Pairing: add the device of `install` to every conversation of the
-    /// server's own user that does not list it yet, in one transaction: all
-    /// of them join or none does (no half-applied pairing). Returns how many
-    /// conversations it joined.
-    fn pair_remote_install(&self, install: &str, display_name: &str) -> anyhow::Result<usize>;
-}
-
-impl MuxParticipantsExt for Mux {
-    #[cfg(test)]
-    fn add_remote_participant_system(
+    pub(crate) fn add_remote_participant_system(
         &self,
         conversation: &str,
         install: &str,
@@ -61,7 +45,11 @@ impl MuxParticipantsExt for Mux {
         Ok(())
     }
 
-    fn pair_remote_install(&self, install: &str, display_name: &str) -> anyhow::Result<usize> {
+    /// Pairing: add the device of `install` to every conversation of the
+    /// server's own user that does not list it yet, in one transaction: all
+    /// of them join or none does (no half-applied pairing). Returns how many
+    /// conversations it joined.
+    pub fn pair_remote_install(&self, install: &str, display_name: &str) -> anyhow::Result<usize> {
         let participant = remote_participant(install);
         let key = format!("system-pair-{install}");
         let outcomes = self.conversation_write_many(

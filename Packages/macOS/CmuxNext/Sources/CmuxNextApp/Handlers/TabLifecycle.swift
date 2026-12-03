@@ -7,7 +7,6 @@ import CmuxNextBrowserTabs
 import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextSettings
-import CmuxNextTabs
 import CmuxNextWakeups
 import CmuxNextWindowRules
 import Foundation
@@ -23,7 +22,8 @@ enum TabLifecycle {
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed { NewTerminalTrace.shared.markAction() } // `debug.new_terminal_trace`
         #endif
-        let cwd = invocation["cwd"]?.stringValue; guard let focused = ctx.daemonPane(invocation), !CloudFrontedChats.openOnCloud(.terminal, pane: focused, invocation: invocation, cwd: cwd, services: ctx.services) else { return }
+        guard let focused = ctx.daemonPane(invocation) else { return }
+        let cwd = invocation["cwd"]?.stringValue
         // `--keep`: the terminal outlives its tab (a background terminal made on purpose).
         let keep = invocation["keep"]?.boolValue == true ? true : nil
         let opensWorkspace = NewTerminalWorkspaceSetting.resolves(
@@ -54,13 +54,13 @@ enum TabLifecycle {
         let tabCwd = cwd ?? NewTerminalStart.uninherited(.tab, services: ctx.services, daemon: ctx.services.daemon(for: pane),
                                                           besides: ctx.services.paneController(for: pane)?.selectedTab)
         if let controller = ctx.services.paneController(for: pane) {
-            // From the docked agent chat, a tab in the strip; a lone chat stays a tab in its pane (matching Shift-Cmd-L, #49625).
-            // Its cwd is the explicit one, else the chat's, else nil for the daemon's resolver (NEW-TERMINAL-INHERITS-CWD).
+            // From the docked agent chat, a tab in the strip (ChatColumnPlacement). Its
+            // cwd is the explicit one, else the chat's, else nil for the daemon's resolver (NEW-TERMINAL-INHERITS-CWD).
             // The chat's folder here, not the daemon's: its resolver skips chats (the strip, the dock's respawn).
             let chatStart = tabCwd ?? NewTerminalStart.inherited(besides: controller.selectedTab, in: pane, services: ctx.services)
             let spawn = SpawnOptions(cwd: chatStart, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
             var target: PaneController? = controller
-            if invocation.origin == .user, ChatColumnPlacement.resolve(from: controller, services: ctx.services) != .dockChat { target = ChatColumnPlacement.route(from: controller, respawn: .terminal(spawn), services: ctx.services) }
+            if invocation.origin == .user { target = ChatColumnPlacement.route(from: controller, respawn: .terminal(spawn), services: ctx.services) }
             // A pinned dock taking no tab (Home's before its `allow_tabs`, FC-1) refuses one: a column right of it (H1, H5).
             if let closed = target, closed.isClosedPinnedDockPane { return ChatColumnPlacement.openBesideDock(closed, respawn: .terminal(spawn), services: ctx.services) }
             // A script's tab aimed at Home's dock opens beside it (HomeDockOpens), in its slot or not.
@@ -112,7 +112,7 @@ enum TabLifecycle {
                 do {
                     _ = try await repair.fillFirstTab(key) {
                         if page { return try await services.agentTabs.openFirstPage(in: workspace, on: daemon, services: services) }
-                        return try await connection.createTerminal(in: key, cwd: NewTerminalStart.defaultFolder(on: daemon)).surface
+                        return try await connection.createTerminal(in: key, cwd: daemon.defaultCwd).surface
                     }
                     return nil
                 } catch {
@@ -138,8 +138,7 @@ enum TabLifecycle {
         // The kind is Rust's (cmux-window-rules `tabs::new_tab_kind`); agent tabs and the page live in a
         // shown pane whose daemon holds agent tabs.
         let facts = NewTabKind.facts(tab, id: selectedID, agent: onAgentTab, newTabPage: onAgentTab && selectedID.map { ctx.services.agentTabs.isNewTabPage($0) } == true,
-                                     user: user, followsSetting: followsSetting, canHostAgent: controller.map { ctx.services.agentTabs.canHost(on: $0.daemon) } ?? false,
-                                     terminalFirst: ctx.services.settings?.snapshot.newTabTemplate == .terminal)
+                                     user: user, followsSetting: followsSetting, canHostAgent: controller.map { ctx.services.agentTabs.canHost(on: $0.daemon) } ?? false)
         // The position action's slot, else a person's setting (the +: `tabs.newTabButtonPosition`, else `tabs.newTabPosition`), else the end (NewTabSlot).
         let slot = NewTabSlot.target(current: tab, in: controller, pane: pane.tabs, explicit: position, user: user, setting: invocation[StripNewTab.button]?.boolValue == true
                                      ? ctx.services.settings?.snapshot.newTabButtonPosition ?? .buttonDefault : ctx.services.settings?.snapshot.newTabPosition)
@@ -156,15 +155,18 @@ enum TabLifecycle {
             // The docked agent chat gets no tools: a chat or page from it opens in the strip (ChatColumnPlacement),
             // except a person's New Tab page, which opens in the dock, the main pane (Leo 2026-10-30: "IF I'M
             // FOCUSED ON THE MAIN PANE OPEN IT THERE"). What is picked on it opens beside the chat (NewTabPage.replace).
-            let asTab = kind == .agent && user && controller?.plusChatIsTab == true // Option-click on the +: a tab here (user 2026-11-12)
-            if user, !asTab, let controller, !(kind == .page && ChatColumnPlacement.keepsNewTabPage(in: controller)) {
+            if user, let controller, !(kind == .page && ChatColumnPlacement.keepsNewTabPage(in: controller)) {
                 // Nil: Home's pinned dock alone opened the page in a new column beside it.
                 guard let strip = ChatColumnPlacement.route(from: controller, respawn: nil, services: ctx.services) else { return }
                 if strip !== controller { return strip.newTabPage() }
             }
-            let docks = !asTab && kind == .agent && controller.map { NewChatPlacement.resolve(from: $0) != .here } ?? false // bound for the chat dock: not moved
+            let docks = kind == .agent && controller.map { NewChatPlacement.resolve(from: $0) != .here } ?? false // bound for the chat dock: not moved
             let placed = NewTabSlot.placing(docks ? nil : slot, services: ctx.services, then: nil as (@MainActor (String) -> Void)?)
-            _ = kind == .page ? controller?.newTabPage(then: placed) : controller?.newAgentTab(placed: !asTab, then: placed)
+            if kind == .page {
+                controller?.newTabPage(then: placed)
+            } else {
+                controller?.newAgentTab(then: placed)
+            }
         }
     }
 
@@ -213,7 +215,6 @@ enum TabLifecycle {
     /// absent, see `BrowserEngineResolver`). An explicit Chromium request
     /// never silently becomes WebKit.
     static func newBrowser(_ ctx: AppActionContext, _ invocation: ActionInvocation, slot: NewTabSlot.Target? = nil) {
-        var invocation = invocation
         let plan: BrowserOpenPlan
         switch BrowserOpenPlan.make(url: invocation["url"]?.stringValue, engine: invocation["engine"]?.stringValue,
                                     origin: invocation.origin) {
@@ -234,13 +235,15 @@ enum TabLifecycle {
         if case .explicit(let id) = profileRequest, !ctx.services.browserProfiles.isKnown(id) {
             return ctx.refuse(MiscHandlerStrings.unknownBrowserProfile(id))
         }
-        guard let invoked = ctx.daemonPane(invocation), !CloudFrontedChats.openOnCloud(.browser, pane: invoked, invocation: invocation, namesPlace: plan.engine == BrowserEngineTag.webkit.rawValue, url: url, services: ctx.services) else { return }
+        guard let invoked = ctx.daemonPane(invocation) else { return }
         let engine = plan.engine
         if openBrowserFromDock(ctx, invocation, pane: invoked, url: url, engine: engine, profile: profileRequest) { return }
-        // From the docked agent chat, a tab in the strip (ChatColumnPlacement); the header's Preview as an agent's. A lone chat's New Browser Tab (Shift-Cmd-L, menus, palette) stays a tab in its pane, never docks (#49625).
+        // From the docked agent chat, a tab in the strip (ChatColumnPlacement),
+        // not in the chat's pane. The chat header's Preview is placed beside the
+        // chat as an agent's is.
         let pane: PaneModel
         var docked = false
-        if invocation.origin == .user, !invocation.besideCaller, let chat = ctx.services.paneController(for: invoked), ChatColumnPlacement.resolve(from: chat, services: ctx.services) != .dockChat {
+        if invocation.origin == .user, !invocation.besideCaller, let chat = ctx.services.paneController(for: invoked) {
             let respawn = chatRespawn(ctx, url: url, engine: engine, profile: profileRequest)
             if let target = ChatColumnPlacement.route(from: chat, respawn: respawn, services: ctx.services) {
                 pane = target.pane
@@ -249,18 +252,15 @@ enum TabLifecycle {
                 pane = invoked
                 docked = true
             }
-        } else if !invocation.besideCaller, let caller = invocation.callerTerminal, let from = ctx.services.paneController(for: invoked),
-                  invoked.tabs.contains(where: { $0.id == invocation.target?.id && [$0.terminalID?.rawValue, $0.terminalResourceID?.rawValue].contains(caller) }) {
-            // A CLI or MCP browser at its own terminal's tab goes where a Cmd-click's would (LinkOpenPlacement, Lawrence 2026-11-15): the pane on its right, else a new pane beside it (AgentBesidePlacement).
-            let target = ctx.services.linkOpener.target(from: from, kind: .browser), id = from.layoutPaneID
-            if case .pane(let right) = target, right != id, let shown = from.workspace?.panes[right] { pane = shown.pane } else { pane = invoked }
-            if case .splitRight = target { invocation.newColumnBeside = true } else if case .newColumn = target { invocation.newColumnBeside = true }
-            invocation.besideCaller = invocation.newColumnBeside
         } else {
             pane = invoked
         }
         if docked { return }
-        let scripted = invocation.isScripted // an agent's tab (ActionInvocation.isScripted)
+        // A tab the CLI, MCP or a script opens is an agent's: no saved password fills in it (plans/cmux-next/browser.md).
+        // Whether it opens behind and is an agent's: Rust's (cmux-window-rules `tabs::browser_placement`).
+        // An agent never swaps out the page the person is working in: its tab opens unselected in the
+        // pane that has their focus, or wherever the run asks (plans/cmux-next/agent-browser-passkey-DESIGN.md 3.1).
+        let scripted = [.cli, .mcp, .script].contains(invocation.origin)
         let placement = WindowRules().browserPlacement(WindowRules.BrowserPlacementFacts(
             scripted: scripted, allowsViewChange: invocation.allowsViewChange,
             focusedHere: ctx.services.windows.active?.focusedPane?.pane.id == pane.id, besideCaller: invocation.besideCaller,
@@ -270,26 +270,21 @@ enum TabLifecycle {
         var agentTab: (@MainActor (SurfaceID) -> Void)?
         var homePlacement = false
         if placement?.agentDriven ?? scripted {
-            agentTab = { @MainActor [weak cache, session = invocation.callerAgentSession] surface in cache?.markAgentDriven(surface: surface, session: session) }
+            agentTab = { @MainActor [weak cache] surface in cache?.markAgentDriven(surface: surface) }
         }
-        let beside = invocation.besideCaller ? ctx.services.paneController(for: pane) : nil // An agent's tab beside its chat: selected there, or moved out (AgentBesidePlacement).
+        // An agent's tab beside its chat: selected there, focus stays in the chat; with no column
+        // there it opens unselected in the chat's pane and moves into a new one (AgentBesidePlacement).
+        let beside = invocation.besideCaller ? ctx.services.paneController(for: pane) : nil
         if invocation.besideCaller {
             agentTab = AgentBesidePlacement.placed(invocation, pane: pane, controller: beside, services: ctx.services, then: agentTab)
-            // In the column that is already there, right after the agent's own tab, else the selected one, not at the
-            // strip's end (Leo, ask-9a479b69cf: "it'd be nice if you could literally open the tab right after your existing tab").
-            if !invocation.newColumnBeside, !invocation.besideTakesFocus,
-               let anchor = AgentBesidePlacement.anchor(in: pane.tabs, session: invocation.callerAgentSession,
-                                                        sessions: cache?.agentMarks.sessions ?? [:], selected: beside?.selectedTab) {
-                agentTab = NewTabSlot.placing(after: anchor, services: ctx.services, then: agentTab)
-            }
         }
         let background = placement?.background ?? (scripted || invocation.opensInBackground)
-        // A script's tab aimed at Home's dock opens beside it (HomeDockOpens); an agent's beside its chat by AgentBesidePlacement.
+        // A script's tab aimed at Home's dock opens beside it (HomeDockOpens); an agent's beside its
+        // chat is placed by AgentBesidePlacement.
         if !invocation.besideCaller {
             homePlacement = HomeDockOpens.opensBeside(pane, services: ctx.services)
             agentTab = HomeDockOpens.placing(pane, services: ctx.services, focus: !background,
                                              target: url == nil ? .addressBar : .content, then: agentTab)
-            if !homePlacement, slot == nil, let id = invocation.agentTabAnchorID, let anchor = pane.tabs.first(where: { $0.id == id }) { agentTab = NewTabSlot.placing(after: anchor, services: ctx.services, then: agentTab) } // right after its own tab (ActionInvocation.agentTabAnchorID)
         }
         switch profileRequest {
         case .cascade: break
@@ -310,8 +305,9 @@ enum TabLifecycle {
             })
             return
         }
-        // `layout.newPanePlacement: split` with `layout.tileBrowsers`: a person's browser opens as a tab in the pane Auto Layout
-        // picks, then moves into its own pane (PanePlacementRouting). Only a person's browser tiles: `agentTab` is nil there.
+        // `layout.newPanePlacement: split` with `layout.tileBrowsers`: a person's browser opens
+        // as a tab in the pane Auto Layout picks, then moves into its own pane (PanePlacementRouting).
+        // Only a person's browser tiles, so `agentTab` is nil on that path.
         var opener = pane
         var then: (@MainActor (SurfaceID) -> Void)?
         if case .split(let target, let direction) = PanePlacementRouting.route(
@@ -445,6 +441,7 @@ enum TabLifecycle {
             if let back, let content = back.workspace { PaneHandlers.focus(back.layoutPaneID, in: content) }
             return
         }
+        if let target = ctx.explicitTarget(invocation, kinds: [.tab]) { ctx.services.closedTabs?.undoToasts.hiddenPages.lift(target.id) } // a tab hidden while its page decided (HiddenPageCloses): found again
         guard let (tab, pane) = ctx.daemonTab(invocation) else { return }
         if let controller = ctx.services.paneController(for: pane) {
             return CloseUndoToasts.close(in: controller, ctx.actingTabs(invocation, controller, StripTabID(tab.id)))

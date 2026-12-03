@@ -15,9 +15,8 @@
 // CMUX_BROWSER_TESTS=1 bun test test/composer-scroll-fade.test.ts
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
-import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
+import { requireBrowserLane } from "./support/requireBrowserLane";
 import { papercutPane } from "./support/papercutChat";
-import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("composer-scroll-fade.test.ts", async () => {
   setDefaultTimeout(300_000);
@@ -26,9 +25,12 @@ await requireBrowserLane("composer-scroll-fade.test.ts", async () => {
     ["chromium", chromium],
     ["webkit", webkit],
   ] as [string, BrowserType][]) {
-    // Fails where the lane is required, skips the engine where it cannot launch (probeEngineOrSkip).
-    if (await probeEngineOrSkip(`composer-scroll-fade.test.ts (${engine[0]})`, engine[0], engine[1]))
+    try {
+      await (await engine[1].launch({ headless: true })).close();
       engines.push(engine);
+    } catch {
+      throw new Error(`composer-scroll-fade: cannot launch ${engine[0]}`);
+    }
   }
   const browsers = new Map<string, Browser>();
   let current: Browser | undefined;
@@ -46,7 +48,7 @@ await requireBrowserLane("composer-scroll-fade.test.ts", async () => {
   });
 
   const FIELD = ".acpmux-composer-prompt";
-  const EDITABLE = COMPOSER_EDITOR;
+  const EDITABLE = ".acpmux-composer-prompt [contenteditable='true']";
 
   /// Three painted frames: a paste's own scroll to its end runs a frame after it, and the edge marks
   /// follow that scroll's event.

@@ -3,7 +3,6 @@
 // are the indexed chats plus live chats at rest. All is the default and shows what the list showed.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -48,8 +47,12 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { AllChatsList } = await import("../src/agent-session/acpmux/newtab/AllChatsList");
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const document = dom.window.document;

@@ -20,21 +20,7 @@ extension SidebarLayoutDocument {
 
     /// Whether `ref` is a pinned tile.
     public func isPinned(_ ref: LayoutItemRef) -> Bool {
-        pinnedItem(ref) != nil
-    }
-
-    /// The pinned tile that draws `ref` (in the sidebar document's projection, its document item), or nil. What a window
-    /// draws in Pinned is pinned for its menu and its Unpin (Leo 2026-11-29: "you cant unpin right now").
-    public func pinnedItem(_ ref: LayoutItemRef) -> LayoutItemID? {
-        section(Self.pinnedSectionID)?.items.first { $0.ref == ref }?.id
-    }
-
-    /// Whether item `id` is a top row (not a pinned tile): its menu has no Remove from Top, it is dragged out instead.
-    /// Leo 2026-11-22 (ask-890db939a2): "why is there even a remove from top option. just move it yourself. you can
-    /// drag it anywhere you want."
-    public func isTopRow(_ id: LayoutItemID) -> Bool {
-        guard let (s, _) = locate(id) else { return false }
-        return sections[s].region == .top && sections[s].id != Self.pinnedSectionID
+        section(Self.pinnedSectionID)?.items.contains { $0.ref == ref } ?? false
     }
 
     /// Whether `ref` shows in the top region in any room (a tile or a top
@@ -65,13 +51,9 @@ extension SidebarLayoutDocument {
     /// earlier ones leave, so they apply in order as one change (Pin on a selection). Refs
     /// already in the asked state add no op.
     public func pinOps(_ refs: [(ref: LayoutItemRef, label: String?)], pinned: Bool) -> [SidebarLayoutOp] {
-        guard !refs.isEmpty else { return [] }
-        let pins = refs.map { SidebarLayoutReducer.PinRef(ref: $0.ref, label: $0.label, newItem: .mint()) }
-        // One Rust planner call (RFD 0226 row 2), where the Swift fold paid one whole-document reduce per ref.
-        if let ops = SidebarLayoutReducer.plan(.pinAll(self, pins, pinned: pinned)).ops { return ops }
         var document = self, ops: [SidebarLayoutOp] = []
-        for pin in pins {
-            guard let op = pinned ? document.pinOp(pin.ref, label: pin.label, newItem: pin.newItem) : document.unpinOp(pin.ref),
+        for (ref, label) in refs {
+            guard let op = pinned ? document.pinOp(ref, label: label) : document.unpinOp(ref),
                   case let .success(next) = SidebarLayoutReducer.reduce(document, op) else { continue }
             ops.append(op)
             document = next
@@ -135,15 +117,10 @@ extension SidebarLayoutDocument {
     /// (a tile or a top row). Lossless: nothing is removed. `labels` are the
     /// workspaces' names, stored with their tiles.
     public func legacyPinMigrationOps(_ refs: [LayoutItemRef], labels: [LayoutItemRef: String] = [:]) -> [SidebarLayoutOp] {
-        guard !refs.isEmpty else { return [] }
-        let pins = refs.map { SidebarLayoutReducer.PinRef(ref: $0, label: labels[$0], newItem: .mint()) }
-        // One Rust planner call (RFD 0226 row 2), where the Swift fold paid one whole-document reduce per ref.
-        if let ops = SidebarLayoutReducer.plan(.legacyPins(self, pins)).ops { return ops }
         var document = self
         var ops: [SidebarLayoutOp] = []
-        for pin in pins where !document.isOnTop(pin.ref) {
-            guard let op = document.pinOp(pin.ref, label: pin.label, newItem: pin.newItem),
-                  case .success(let next) = SidebarLayoutReducer.reduce(document, op) else { continue }
+        for ref in refs where !document.isOnTop(ref) {
+            guard let op = document.pinOp(ref, label: labels[ref]), case .success(let next) = SidebarLayoutReducer.reduce(document, op) else { continue }
             ops.append(op)
             document = next
         }

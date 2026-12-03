@@ -22,8 +22,6 @@ struct NewWorkspaceDiskFullRefusalTests {
     log = open(sys.argv[1], 'a')
     FULL = {'code': 'operation.failed', 'message': 'database or disk is full', 'retryable': False,
             'details': {'operation': 'resource.runtime', 'reason': 'database or disk is full'}}
-    # No profiles-v1 in identify, so the app never sends pin-workspace here; create-workspace's refusal is the test.
-    # fixture-capability-unadvertised: pin-workspace
     print('{"ok":true}', file=sys.stderr, flush=True)
     for line in sys.stdin:
         request = json.loads(line)
@@ -92,7 +90,7 @@ struct NewWorkspaceDiskFullRefusalTests {
             await Self.settle()
             #expect(hud.shownCount == before + 1, "one refused create showed \(hud.shownCount - before) refusals: \(hud.history.suffix(3))")
             let message = hud.history.last ?? ""
-            // The localized reason itself: never assert English text.
+            // The localized reason itself (REVIEW.md: never assert English text).
             #expect(message.contains(RefusalStrings.diskFull), "the refusal does not say the disk is full: \(message)")
             #expect(message != RefusalStrings.diskFull, "the refusal does not name the change that did not apply: \(message)")
             #expect(!message.contains("operation.failed"), "the refusal shows the daemon's raw error: \(message)")

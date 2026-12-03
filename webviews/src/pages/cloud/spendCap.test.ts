@@ -79,33 +79,4 @@ describe("spend refusals", () => {
     expect(refusalTitle(refusal, t)).toBe("You've spent your monthly budget");
     expect(refusalText(refusal, t, "en")).toBe("$50.20 of your $50.00 budget spent. A team admin can raise it.");
   });
-
-  test("a NEXT plan's hours used: paused with memory kept, and See plans offers the next plan up", () => {
-    const used = Object.assign(pageError("cmux.cloud.protocol_error", "raw", false, { period_end: 1 }), {
-      upstream_code: "cloud.pool.used",
-    });
-    const refusal = planRefusal(used, "next_pro")!;
-    expect(refusal).toEqual({ kind: "pool_used", periodEnd: 1, plan: "next_pro" });
-    expect(refusalText(refusal, t, "en")).toBe(t("pool.pausedUpgradeBody"));
-    // NEXT Max has no plan above it: the body points at the spend limit instead.
-    expect(refusalText(planRefusal(used, null)!, t, "en")).toBe(t("pool.pausedBody"));
-    // Server-provided details.plan takes precedence over the caller's upgradePlan fallback.
-    const withServerPlan = Object.assign(
-      pageError("cmux.cloud.protocol_error", "raw", false, { period_end: 1, plan: "next_max" }),
-      { upstream_code: "cloud.pool.used" },
-    );
-    expect(planRefusal(withServerPlan, null)).toEqual({ kind: "pool_used", periodEnd: 1, plan: "next_max" });
-  });
-
-  test("this week's hours used: when more come, and See plans", () => {
-    const at = Date.UTC(2026, 11, 8);
-    const error = pageError("cmux.cloud.pool_week_used", "raw", false, { next_release_at: at });
-    const refusal = planRefusal(error, "next_max")!;
-    expect(refusal).toMatchObject({ kind: "pool_week_used", nextReleaseAt: at, plan: "next_max" });
-    expect(refusalTitle(refusal, t)).toBe(t("pool.weekUsedTitle"));
-    const formatted = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(at));
-    expect(refusalText(refusal, t, "en")).toBe(
-      `More hours are released on ${formatted}. Choose a larger plan to keep working now.`,
-    );
-  });
 });

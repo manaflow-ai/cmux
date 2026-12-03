@@ -1,32 +1,31 @@
-// Onboarding tool window's page protocol (cmux-page://cmux.onboarding/). The window is native
-// (OnboardingWindowController: placement, glass backdrop, close button); all content is this page.
-// The host (CmuxNextOnboarding/Page/OnboardingPageProvider.swift) answers `state`, pushes `changed`
-// with the whole state after every model change, and runs gestures on OnboardingModel. Page text
-// lives in Localizable.xcstrings here; the host sends values, never sentences.
-import type { AccountFamily, AccountRowWire, AccountRunParams, AccountRunReply } from "../shared/signIn/accountSignIn";
+// The onboarding tool window's page protocol (cmux-page://cmux.onboarding/). The window is native
+// (OnboardingWindowController: placement, the one glass backdrop, the close button); everything in
+// it is this page. The host (CmuxNextOnboarding/Page/OnboardingPageProvider.swift) reads its
+// OnboardingModel and answers `state`, pushes `changed` with the whole state after every model
+// change, and runs each gesture on the model. Text the page shows is its own (Localizable.xcstrings
+// next to this file); the host sends values, never sentences.
 
-/** The one tool a window shows; fixed per window. */
-/** `makeItYours` is a new person's one setup screen: work style, density, background (cmux#48416). */
-export type OnboardingStep = "agents" | "importData" | "computerUse" | "makeItYours";
+/** The one tool a window shows; it never changes for a window. */
+export type OnboardingStep = "agents" | "importData" | "computerUse";
 
-/** The footer's filled button label (OnboardingModel.primaryTitle). */
+/** What the footer's filled button says (OnboardingModel.primaryTitle). */
 export type PrimaryAction = "continue" | "done" | "detecting" | "findBrowsers" | "import" | "beginImporting";
 
 export interface OnboardingFooter {
   primary: PrimaryAction;
-  /** False while browser detection runs (button stays, disabled). */
+  /** False while browser detection runs (the button stays, disabled). */
   primaryEnabled: boolean;
   /** Skip, or Skip Importing on the Keychain explainer. */
   skip: "skip" | "skipImporting";
-  /** Back shows over the import explainers (progress bar up). */
+  /** Back shows over the import explainers (the progress bar is up). */
   showsBack: boolean;
   backEnabled: boolean;
-  /** Bar over the import explainers (0.5 access, 0.75 Keychain); null elsewhere. */
+  /** The bar over the import explainers (0.5 access, 0.75 Keychain); null elsewhere. */
   progress: number | null;
 }
 
-/** A host-drawn `data:` PNG. `template`: single-color mark tinted with the text color (agent marks,
- * SF Symbols); else drawn as is (app icons, profile pictures). */
+/** An image the host drew: a `data:` PNG. `template`: a single-color mark the page tints with the
+ * text color (agent marks, SF Symbols); otherwise drawn as is (app icons, profile pictures). */
 export interface HostImage {
   src: string;
   template: boolean;
@@ -36,14 +35,14 @@ export interface HostImage {
 
 export type AgentAuth = "signedIn" | "signedOut" | "expired" | "unknown";
 
-/** Install offer for an agent CLI missing from this Mac that cmux can install (Claude Code, Codex); absent if installed. */
+/** The Install offer of an agent CLI not on this Mac that cmux can install (Claude Code, Codex); absent for an installed one. */
 export interface AgentInstall {
   state: "idle" | "installing" | "failed" | "installed";
-  /** While installing: acpmux's current step (`download`, `verify`, ...). */
+  /** While installing: the step acpmux reports (`download`, `verify`, ...). */
   step?: string | null;
   /** When failed: acpmux's own text. */
   message?: string | null;
-  /** Vendor install page, for failures or manual install. */
+  /** The vendor's install page, for a failure or a manual install. */
   vendorURL?: string | null;
 }
 
@@ -59,36 +58,27 @@ export interface AgentRow {
 
 export interface AgentsState {
   rows: AgentRow[];
-  /** First read answered (an empty list then means no agents found). */
+  /** The first read answered (an empty list then says no agents were found). */
   loaded: boolean;
-  /** Agent whose Sign In ran last; its terminal tab hosts the login. */
+  /** The agent whose Sign In ran last; its terminal tab is where the login runs. */
   signingIn: string | null;
   signInFailed: boolean;
 }
 
 // MARK: Import from Browser
 
-export type ImportDataKind =
-  | "bookmarks"
-  | "history"
-  | "openTabs"
-  | "extensions"
-  | "cookies"
-  | "searchEngines"
-  | "passwords";
+export type ImportDataKind = "bookmarks" | "history" | "openTabs" | "cookies" | "searchEngines" | "passwords";
 
 export interface ImportCounts {
   bookmarks: number;
   history: number;
   openTabs: number;
-  /** Extensions read (store ones open their page in the profile, unpacked ones are copied); older hosts omit it. */
-  extensions?: number;
   cookies: number;
   passwords: number;
   searchEngines: number;
 }
 
-/** A profile row's state in the current or last import (ImportStepModel.RowState). */
+/** One profile row's place in the current or last import (ImportStepModel.RowState). */
 export type ImportRowState =
   | { kind: "idle" }
   | { kind: "waiting" }
@@ -106,11 +96,11 @@ export type ImportRow =
       profileName: string | null;
       icon: HostImage | null;
       avatar: HostImage | null;
-      /** macOS blocks it until Full Disk Access: show Open System Settings, not a checkbox. */
+      /** macOS blocks it until Full Disk Access: Open System Settings instead of a checkbox. */
       needsFullDiskAccess: boolean;
       checked: boolean;
       state: ImportRowState;
-      /** Target cmux profile; null creates its own matching profile. */
+      /** The cmux profile it goes into; null makes its own matching profile. */
       target: string | null;
     }
   | {
@@ -134,7 +124,7 @@ export type ImportPhase =
 
 export interface ImportSummaryState {
   counts: ImportCounts;
-  /** Passwords not imported, excluding conflicts, summed over batches. */
+  /** Passwords not imported other than conflicts, summed over the batches. */
   passwordsSkipped: number;
   /** Already saved with a different password: the saved one was kept. */
   passwordsConflicts: number;
@@ -150,11 +140,11 @@ export interface ImportState {
   failure: string | null;
   /** Profiles, then browsers awaiting a folder grant, in detection order (Edge first). */
   rows: ImportRow[];
-  /** Checkboxes, target menus and Keep in Sync accept clicks. */
+  /** Checkboxes, the target menus and Keep in Sync take clicks. */
   editable: boolean;
-  /** cmux profiles a row can target; empty hides the menus. */
+  /** The cmux profiles a row can go into; empty hides the menus. */
   targetChoices: { id: string; name: string }[];
-  /** Caller fixed the target (cookie card): no row menus. */
+  /** A caller fixed the target (the cookie card): no row menus. */
   targetFixed: boolean;
   kindChoices: ImportDataKind[];
   kinds: ImportDataKind[];
@@ -185,92 +175,23 @@ export type ComputerUsePane = "accessibility" | "screenRecording";
 
 export interface ComputerUseRow {
   pane: ComputerUsePane;
-  /** Trailing control: Done with check, Allow (filled if `allowPrimary`), or nothing. */
+  /** The trailing control: Done with a check, Allow (filled when `allowPrimary`), or nothing. */
   control: "done" | "allow" | "allowPrimary" | "hidden";
   icon: HostImage | null;
 }
 
 export interface ComputerUseState {
-  /** Helper app icon (cmux's own until the helper is found on disk). */
+  /** The helper app's icon (cmux's own until the helper is found on disk). */
   helperIcon: HostImage | null;
   rows: ComputerUseRow[];
   allGranted: boolean;
-  /** Footer line on why Allow cannot help, if so. */
+  /** The footer's one line on why Allow cannot help, if it cannot. */
   note: "helperFailed" | "helperVersionMismatch" | "unavailable" | "off" | null;
   /** Restart shows (the helper did not answer). */
   showsRestart: boolean;
-  /** A grant landed or the drag panel's back button closed it: count increments, page refocuses its primary control. */
+  /** A grant landed or the drag panel's back button closed it: the count goes up, and the page
+   * moves focus back to its primary control. */
   comebacks: number;
-  /** Allow turned on the last grant: done view, window auto-closes. A window opened with all grants on keeps rows and the ready line. */
-  finished: boolean;
-  /** Screen Recording turned on after Allow here: Screenshots row says macOS asks once more (private window picker "bypass" alert) on first capture. */
-  confirmsCapture: boolean;
-}
-
-// MARK: Make cmux Yours
-
-/** GUI-first (recommended: chats, browsers, terminals side by side; Cmd-T opens New Tab page) or terminal-first (Cmd-T opens a terminal). */
-export type WorkStyle = "gui" | "terminal";
-/** Where a new chat runs (`agentPane.newChatsIn`): this Mac (default) or Cloud, which needs nothing installed here. */
-export type ChatsRunIn = "local" | "cloud";
-/** An offered density: `appearance.density` preset id (`cozy` is Settings' Default) and its Settings name. Covers every Settings density (cmux#49636). */
-export interface MakeItYoursDensity {
-  id: string;
-  name: string;
-}
-
-/** Window material under a background (`appearance.backgroundBlur`), as Settings offers. */
-export type MakeItYoursMaterial = "none" | "frosted" | "glass" | "glass-clear";
-
-/** A background offered: Shuffle Paintings (`daily`, no name: the page names it) or a built-in work. */
-export interface MakeItYoursBackground {
-  id: string;
-  /** The work's "Title — Artist"; empty for Shuffle Paintings. */
-  name: string;
-  preview: HostImage | null;
-}
-
-export interface MakeItYoursState {
-  workStyle: WorkStyle;
-  /** The density's preset id. */
-  density: string;
-  densities: MakeItYoursDensity[];
-  /** The background's id; null: none. */
-  background: string | null;
-  backgrounds: MakeItYoursBackground[];
-  /** Opacity slider value, 0 to 1: the set one, else what the window shows; null: unknown. */
-  opacity: number | null;
-  /** Settings set the Opacity (else the theme's). */
-  opacitySet: boolean;
-  /** `appearance.backgroundBlur`; null: unset (theme's). */
-  material: MakeItYoursMaterial | null;
-  materials: MakeItYoursMaterial[];
-  /** Intro walk's other settings by dotted path (walk.ts `WALK_PATHS`); absent: unset. */
-  walk?: Record<string, string | number | boolean | null>;
-  /** `experiments.introWalk`: step is the intro walk's four screens; absent/false: one screen. */
-  introWalk?: boolean;
-  /** `experiments.setupShelf`: step offers the setups shelf (setupShelf.ts); absent/false: none. */
-  setupShelf?: boolean;
-  /** Where a new chat runs; older hosts omit it and the row is not drawn. */
-  chatsRunIn?: ChatsRunIn;
-  /** The backgrounds' previews were read. */
-  loaded: boolean;
-}
-
-// MARK: Sign-in (logins done right)
-
-/** A provider's standing as the daemon decides it: the page never re-derives installed/ready, only overlays its own moments (installing from `agents`, sign-in progress from shared/signIn/useAccountSignIn.ts). */
-export interface SignInReadinessProvider {
-  family: AccountFamily;
-  state: "notInstalled" | "signInRequired" | "ready";
-  /** Ready: the signed-in account. */
-  account?: string;
-  /** Account label, when the daemon has one. */
-  label?: string;
-}
-
-export interface SignInReadiness {
-  providers: SignInReadinessProvider[];
 }
 
 // MARK: The page
@@ -281,29 +202,22 @@ export interface OnboardingState {
   agents: AgentsState | null;
   importer: ImportState | null;
   computerUse: ComputerUseState | null;
-  /** Make cmux Yours state; null on other steps (absent from older hosts). */
-  makeItYours?: MakeItYoursState | null;
-  /** In-place sign-in accounts, same rows Settings reads (`accounts.signInAccounts`); absent from older hosts. */
-  signInAccounts?: AccountRowWire[] | null;
-  /** Each provider's readiness (GitHub, ChatGPT, Claude); absent from older hosts, then the agents step is unchanged. */
-  signInReadiness?: SignInReadiness | null;
 }
 
-/** Ops the page calls: [params, result]. Every gesture answers `{}`; the change returns on `cmux.onboarding.changed`. */
+/** Ops the page calls: [params, result]. Every gesture answers `{}` and the change comes back on
+ * `cmux.onboarding.changed`. */
 export interface OnboardingOps {
   "cmux.onboarding.state": [Record<string, never>, OnboardingState];
-  /** Page gained focus (back from Sign In): host rechecks sign-ins. A read, so no click or key needed (the page engine keys its own child window, not the onboarding window). */
+  /** The page gained focus: back from a Sign In, the host checks the sign-ins again. A read, so it
+   * needs no click or key (the page engine keys its own child window, not the onboarding window). */
   "cmux.onboarding.focused": [Record<string, never>, unknown];
-  /** Footer's filled button, or Return (cmux Tools: Turn On, then Done). */
-  "cmux.onboarding.next": [{ screen?: number }, unknown];
-  /** Skip / Skip Importing / Not Now, or Escape (cmux Tools' Not Now answers no). */
-  /** `screen`: Make cmux Yours walk screen index, logged at walk end (IntroWalkSplit). */
-  "cmux.onboarding.skip": [{ screen?: number }, unknown];
+  /** The footer's filled button, or Return. */
+  "cmux.onboarding.next": [Record<string, never>, unknown];
+  /** Skip / Skip Importing / Not Now, or Escape. */
+  "cmux.onboarding.skip": [Record<string, never>, unknown];
   "cmux.onboarding.back": [Record<string, never>, unknown];
   "cmux.onboarding.agents.signIn": [{ id: string }, unknown];
   "cmux.onboarding.agents.install": [{ id: string }, unknown];
-  /** One in-place sign-in gesture: same actions (ACCOUNT_ACTIONS) and replies as `cmux.settings.accounts.run`; unlike other gestures, answers with the daemon's reply. */
-  "cmux.onboarding.accounts.run": [AccountRunParams, AccountRunReply];
   "cmux.onboarding.import.toggleProfile": [{ id: string }, unknown];
   "cmux.onboarding.import.toggleKind": [{ kind: ImportDataKind }, unknown];
   "cmux.onboarding.import.toggleKeepInSync": [Record<string, never>, unknown];
@@ -316,20 +230,6 @@ export interface OnboardingOps {
   "cmux.onboarding.import.skipPasswords": [Record<string, never>, unknown];
   "cmux.onboarding.computerUse.allow": [{ pane: ComputerUsePane }, unknown];
   "cmux.onboarding.computerUse.restart": [Record<string, never>, unknown];
-  /** Make cmux Yours: each pick is written at once, so the window behind shows it. */
-  "cmux.onboarding.makeItYours.workStyle": [{ value: WorkStyle }, unknown];
-  "cmux.onboarding.makeItYours.density": [{ value: string }, unknown];
-  "cmux.onboarding.makeItYours.chatsRunIn": [{ value: ChatsRunIn }, unknown];
-  /** `id` null: no background. */
-  "cmux.onboarding.makeItYours.background": [{ id: string | null }, unknown];
-  /** Window Opacity, 0 to 1 (Settings > Appearance's row). */
-  "cmux.onboarding.makeItYours.opacity": [{ value: number }, unknown];
-  "cmux.onboarding.makeItYours.material": [{ value: MakeItYoursMaterial }, unknown];
-  /** Intro walk (look bundle, trust and noise rows, Tidy): one publish; null value removes. */
-  "cmux.onboarding.makeItYours.walk": [
-    { writes: { path: string; value: string | number | boolean | null }[] },
-    unknown,
-  ];
 }
 
 export interface OnboardingEvents {
@@ -344,7 +244,6 @@ export const OPS = {
   back: "cmux.onboarding.back",
   signIn: "cmux.onboarding.agents.signIn",
   install: "cmux.onboarding.agents.install",
-  accountsRun: "cmux.onboarding.accounts.run",
   toggleProfile: "cmux.onboarding.import.toggleProfile",
   toggleKind: "cmux.onboarding.import.toggleKind",
   toggleKeepInSync: "cmux.onboarding.import.toggleKeepInSync",
@@ -356,12 +255,5 @@ export const OPS = {
   skipPasswords: "cmux.onboarding.import.skipPasswords",
   allow: "cmux.onboarding.computerUse.allow",
   restart: "cmux.onboarding.computerUse.restart",
-  workStyle: "cmux.onboarding.makeItYours.workStyle",
-  density: "cmux.onboarding.makeItYours.density",
-  chatsRunIn: "cmux.onboarding.makeItYours.chatsRunIn",
-  background: "cmux.onboarding.makeItYours.background",
-  opacity: "cmux.onboarding.makeItYours.opacity",
-  material: "cmux.onboarding.makeItYours.material",
-  walk: "cmux.onboarding.makeItYours.walk",
   changed: "cmux.onboarding.changed",
 } as const satisfies Record<string, keyof OnboardingOps | keyof OnboardingEvents>;

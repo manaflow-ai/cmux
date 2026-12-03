@@ -15,32 +15,27 @@
 // - The clicked line opens and stays open through every streamed update.
 // - It stays on the pixel it was clicked at, and the run's header with it: the view stops following.
 //
-// This file tests the `runs` arm of live-turn-work, not the shipped `line` arm: the run it clicks is a
-// finished run of a turn that still runs, which only `runs` draws (support/liveTurnRuns.ts).
-//
 // Real Chromium and WebKit from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
-import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
-import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
-import { pinLiveTurnRuns } from "./support/liveTurnRuns";
+import { chromium, webkit, type Browser, type Page } from "playwright";
 import { installPaintedFrames } from "./support/paintedFrames";
-import { pinArms } from "./support/pinArms";
-import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
+import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
 await requireBrowserLane("transcript-toggle-under-load-browser.test.ts", async () => {
   setDefaultTimeout(180_000);
+  try {
+    await (await chromium.launch({ headless: true })).close();
+  } catch {
+    console.warn("transcript-toggle-under-load-browser: skipping (run `bunx playwright install chromium`)");
+    describe.skip("a toggle under load opens in place", () => test("chromium", () => {}));
+    return;
+  }
   const { createServer } = await import("vite");
   const webviews = path.resolve(import.meta.dir, "..");
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
-  // Each engine is probed first: one that cannot launch here (the fleet pool has no WebKit host
-  // libraries) skips its cases; GitHub Actions still fails the file (probeEngineOrSkip).
-  const allEngines = { chromium, webkit } as const;
-  const engines: Partial<Record<keyof typeof allEngines, BrowserType>> = {};
-  for (const name of Object.keys(allEngines) as (keyof typeof allEngines)[])
-    if (await probeEngineOrSkip("transcript-toggle-under-load-browser.test.ts", name, allEngines[name]))
-      engines[name] = allEngines[name];
-  if (Object.keys(engines).length === 0) return;
+  const engines = { chromium, webkit } as const;
   const browsers: Partial<Record<keyof typeof engines, Browser>> = {};
   beforeAll(async () => {
     vite = await createServer({
@@ -52,7 +47,7 @@ await requireBrowserLane("transcript-toggle-under-load-browser.test.ts", async (
     await vite.listen();
     await warmViteServer(vite, "/test/browser/transcript-follow.html");
     for (const name of Object.keys(engines) as (keyof typeof engines)[])
-      browsers[name] = await engines[name]!.launch({ headless: true });
+      browsers[name] = await engines[name].launch({ headless: true });
   });
   afterAll(async () => {
     for (const each of Object.values(browsers)) await each?.close();
@@ -95,8 +90,7 @@ await requireBrowserLane("transcript-toggle-under-load-browser.test.ts", async (
     row(`t${index}-answer`, "assistant", paragraphs(2, "keeper")),
   ]).flat();
   const calls = [
-    // Three commands, not a read: a finished `cat` of one file is a plain read row since 2026-11-17.
-    call("b1", "grep -c pass /tmp/review/output.txt"),
+    call("b1", "cat /tmp/review/output.txt"),
     call("b2", "git log --oneline -14 -- Sources/Cloud"),
     call("b3", "router-review manaflow-ai/cmux 9062"),
   ];
@@ -160,9 +154,6 @@ await requireBrowserLane("transcript-toggle-under-load-browser.test.ts", async (
     const { port } = vite!.httpServer!.address() as { port: number };
     const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
     await installPaintedFrames(page);
-    await pinLiveTurnRuns(page);
-    // This suite measures transcript growth; a boxed run keeps its output in a separate scroller.
-    await pinArms(page, { "run-scroll": "inline" });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.goto(`http://127.0.0.1:${port}/test/browser/transcript-follow.html`);
     await page.waitForFunction(() => "__showLiveRows" in window);
@@ -289,10 +280,15 @@ await requireBrowserLane("transcript-toggle-under-load-browser.test.ts", async (
       test(`${name}: a ${pick} line clicked during a slow render while the turn streams opens in place`, async () => {
         const page = await open(browsers[name]!);
         const failures: string[] = [];
-        // Runs start closed. The command case opens its run first, then presses a closed call.
-        if (pick === "command") {
-          await page.locator('[data-row-id="run-b"] button[data-tool-group]').first().click();
-          await settle(page);
+        // The run is open while it runs: its line closes on the first click, so open the command
+        // under it, and for the run's own line close it first, then open it slowly.
+        if (pick === "run") {
+          const shut = await page.evaluate(() => {
+            const line = document.querySelector<HTMLElement>('[data-row-id="run-b"] [aria-expanded]')!;
+            if (line.getAttribute("aria-expanded") === "true") line.click();
+            return true;
+          });
+          if (shut) await settle(page);
           await toLatest(page);
         }
         if (!(await atLatest(page))) failures.push("the view does not start at the latest row");

@@ -81,50 +81,16 @@ public final class ConversationStore {
         set { primaryObserver = newValue }
     }
     private var primaryObserver: (@MainActor (ConversationStoreChange) -> Void)?
-    private var observers: [(id: Int, observe: @MainActor (ConversationStoreChange) -> Void)] = []
-    private var nextObserverID = 0
+    private var observers: [@MainActor (ConversationStoreChange) -> Void] = []
 
     /// Additional listeners (a sidebar preview, a window title) beside `onChange`.
-    /// Returns a token for ``removeObserver(_:)``.
-    @discardableResult
-    public func addObserver(_ observer: @escaping @MainActor (ConversationStoreChange) -> Void) -> Int {
-        nextObserverID += 1
-        observers.append((nextObserverID, observer))
-        return nextObserverID
-    }
-
-    /// Stops a listener ``addObserver(_:)`` added.
-    public func removeObserver(_ token: Int) {
-        observers.removeAll { $0.id == token }
-    }
-
-    /// Whether a screen draws this store now (it set `onChange`): a second screen over the same
-    /// store would take its updates.
-    public var hasPrimaryObserver: Bool { primaryObserver != nil }
-
-    /// Whether a screen that claimed this store (``claimPrimary(_:_:)``) is still alive. A screen
-    /// that left (Home's Chief screen popped) leaves its observer behind, but not itself.
-    public var hasLivePrimaryOwner: Bool { primaryOwner != nil }
-
-    /// The screen that set `onChange` (``claimPrimary(_:)``), so only it gives the updates back.
-    public private(set) weak var primaryOwner: AnyObject?
-
-    /// Sets `onChange` for `owner`.
-    public func claimPrimary(_ owner: AnyObject, _ observer: @escaping @MainActor (ConversationStoreChange) -> Void) {
-        primaryOwner = owner
-        primaryObserver = observer
-    }
-
-    /// Clears `onChange` only while `owner` still holds it (a newer screen keeps its own).
-    public func releasePrimary(_ owner: AnyObject) {
-        guard primaryOwner === owner else { return }
-        primaryOwner = nil
-        primaryObserver = nil
+    public func addObserver(_ observer: @escaping @MainActor (ConversationStoreChange) -> Void) {
+        observers.append(observer)
     }
 
     func notify(_ change: ConversationStoreChange) {
         primaryObserver?(change)
-        for observer in observers { observer.observe(change) }
+        for observer in observers { observer(change) }
     }
 
     // MARK: Transcript journal
@@ -1220,7 +1186,6 @@ public final class ConversationStore {
               let clientID = message.clientMessageID,
               let index = indexByID[message.id] else { return }
         messages[index].delivery = .sending
-        messages[index].uploadProgress = nil
         // Try Again is a send made now: the row leaves its failed place for
         // the bottom, with the other sends in flight.
         messages[index].sentAt = Date()
@@ -1283,28 +1248,16 @@ public final class ConversationStore {
             guard let self else { return }
             do {
                 var attachmentIDs: [String] = []
-                // The row's "Uploading N%" counts every attachment's bytes, in send order.
-                let total = (audio?.data.count ?? 0) + images.reduce(0) { $0 + $1.data.count } + files.reduce(0) { $0 + $1.data.count }
-                var done = 0
                 if let audio {
-                    let uploaded = try await self.uploading(clientID, from: done, bytes: audio.data.count, of: total) {
-                        try await self.backend.uploadAudio(audio.data, mimeType: audio.mimeType, info: audio.info)
-                    }
-                    done += audio.data.count
+                    let uploaded = try await self.backend.uploadAudio(audio.data, mimeType: audio.mimeType, info: audio.info)
                     attachmentIDs.append(uploaded.id)
                 }
                 for image in images {
-                    let uploaded = try await self.uploading(clientID, from: done, bytes: image.data.count, of: total) {
-                        try await self.backend.uploadImage(image.data, mimeType: image.mimeType)
-                    }
-                    done += image.data.count
+                    let uploaded = try await self.backend.uploadImage(image.data, mimeType: image.mimeType)
                     attachmentIDs.append(uploaded.id)
                 }
                 for file in files {
-                    let uploaded = try await self.uploading(clientID, from: done, bytes: file.data.count, of: total) {
-                        try await self.backend.uploadFile(file.data, info: file.info)
-                    }
-                    done += file.data.count
+                    let uploaded = try await self.backend.uploadFile(file.data, info: file.info)
                     attachmentIDs.append(uploaded.id)
                 }
                 guard let current = self.message(id: "local:\(clientID)") ?? self.messages.first(where: { $0.clientMessageID == clientID }) else { return }
@@ -1333,35 +1286,10 @@ public final class ConversationStore {
         }
     }
 
-    /// Runs one attachment's upload with ``ConversationUploadProgress`` bound to the sending row:
-    /// the attachment's `bytes` start at `from` of the send's `total`.
-    private func uploading(_ clientID: String, from start: Int, bytes: Int, of total: Int,
-                           _ upload: () async throws -> ConversationAttachment) async throws -> ConversationAttachment {
-        let report: @Sendable (Double) -> Void = { [weak self] fraction in
-            let overall = total > 0 ? (Double(start) + fraction * Double(bytes)) / Double(total) : fraction
-            Task { @MainActor in self?.setUploadProgress(clientID: clientID, overall) }
-        }
-        return try await ConversationUploadProgress.$report.withValue(report) { try await upload() }
-    }
-
-    /// A sending row's upload progress, redrawn per whole percent; it only moves forward
-    /// (reports hop to the main actor in any order) and stops once the row is sent or failed.
-    func setUploadProgress(clientID: String, _ fraction: Double) {
-        guard let index = messages.firstIndex(where: { $0.clientMessageID == clientID && $0.seq == nil }),
-              messages[index].delivery == .sending else { return }
-        let percent = (min(1, max(0, fraction)) * 100).rounded(.down) / 100
-        guard percent > (messages[index].uploadProgress ?? -1) else { return }
-        changingMessages(from: index) { messages[index].uploadProgress = percent }
-        notify(.live(insertedRowIDs: [], sentByMe: false))
-    }
-
     private func markFailed(clientID: String, reason: String) {
         guard let index = messages.firstIndex(where: { $0.clientMessageID == clientID }),
               messages[index].seq == nil else { return }
-        changingMessages(from: index) {
-            messages[index].delivery = .failed(reason)
-            messages[index].uploadProgress = nil
-        }
+        changingMessages(from: index) { messages[index].delivery = .failed(reason) }
         failedAnchorSeq[messages[index].id] = messages.last { $0.seq != nil }?.seq ?? 0
         notify(.live(insertedRowIDs: [], sentByMe: true))
     }

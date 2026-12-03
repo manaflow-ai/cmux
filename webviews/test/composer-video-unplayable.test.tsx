@@ -4,7 +4,6 @@
 // and the click did nothing. When nothing can play it, the chip says so.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -108,9 +107,13 @@ try {
     }
   });
 } finally {
-  afterAll(async () => {
+  afterAll(() => {
     setChipHost(undefined);
     act(() => root.unmount());
-    await teardownDom(saved, { window: dom.window, scope });
+    dom.window.close();
+    for (const [key, had, value] of saved) {
+      if (had) scope[key] = value;
+      else delete scope[key];
+    }
   });
 }

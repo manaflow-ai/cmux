@@ -263,7 +263,7 @@ impl TabSource for ProviderSource {
                 state: "live".to_owned(),
                 data_store: tab.profile,
                 opener: None,
-                incognito: tab.incognito,
+                incognito: false,
             })
             .collect()
     }
@@ -275,10 +275,6 @@ impl TabSource for ProviderSource {
 
     fn kept_tabs(&self) -> Vec<String> {
         self.0.kept_tabs.lock().unwrap_or_else(PoisonError::into_inner).iter().cloned().collect()
-    }
-
-    fn agent_tab(&self, target_id: &str) -> bool {
-        self.0.agent_tabs.lock().unwrap_or_else(PoisonError::into_inner).contains(target_id)
     }
 
     fn all_tab_rows(&self) -> Vec<TabRow> {
@@ -330,10 +326,6 @@ impl TabSource for ProviderSource {
     }
 
     fn tab_call(&self, call: &TabCall<'_>) -> Result<Reply, DriverError> {
-        // Every call here reaches the app, which marks the tab agent-driven before it acts.
-        let mut agent_tabs = self.0.agent_tabs.lock().unwrap_or_else(PoisonError::into_inner);
-        agent_tabs.insert(call.target_id.to_owned());
-        drop(agent_tabs);
         if call.engine == "cef"
             && !matches!(call.method, "tabs.close" | "tabs.activate" | "tab.bringToFront")
         {

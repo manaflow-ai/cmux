@@ -1,7 +1,5 @@
-import CmuxEgress
 public import CmuxNextWakeups
 public import Foundation
-import os
 
 /// One open text WebSocket.
 public protocol DeviceHubSocketConnection: Sendable {
@@ -21,59 +19,17 @@ public struct URLSessionDeviceHubConnector: DeviceHubSocketConnector {
     public let client: DeviceHubClient
     let session: URLSession
 
-    /// The socket's own session. URLSession fails a WebSocket receive that sees no frame within
-    /// `timeoutIntervalForRequest` ("The request timed out"), and between pings the only frame is the
-    /// hub's pong, so this bound must outlast the ping interval with room for a slow pong. The REST
-    /// transport's 30 s did not once the ping went to 60 s (#54449): each socket timed out between pings.
-    public static let idleTimeout: Duration = DeviceHubSocket.defaultPingInterval * 2
-
-    /// A session for one connector's sockets (built per connector, not a shared static).
-    public static func makeTransport() -> URLSession {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.httpCookieStorage = nil
-        configuration.timeoutIntervalForRequest = TimeInterval(idleTimeout.components.seconds)
-        return CmuxEgress.session(site: "CmuxNextDevices.DeviceHubSocket", configuration: configuration)
-    }
-
-    public init(client: DeviceHubClient, session: URLSession? = nil) {
+    public init(client: DeviceHubClient, session: URLSession = DeviceHubClient.transport) {
         self.client = client
-        self.session = session ?? Self.makeTransport()
+        self.session = session
     }
 
     public func connect() async throws -> any DeviceHubSocketConnection {
         let handshake = try await client.userSocketHandshake()
-        let task = CmuxEgress.websocket(session, with: handshake.request, site: "CmuxNextDevices.DeviceHubSocket")
+        let task = session.webSocketTask(with: handshake.request)
         task.maximumMessageSize = 1 << 20
         task.resume()
-        // Connected means upgraded: the first pong comes only once the hub accepted the socket. A
-        // refused upgrade (a stale signature, a 401) throws here with its status, so it is a
-        // failed connect that backs off and says why, not a "connected" that drops at once.
-        do { try await Self.firstPong(task) } catch {
-            let status = (task.response as? HTTPURLResponse)?.statusCode
-            task.cancel(with: .goingAway, reason: nil)
-            if let status, status != 101 { throw DeviceHubError.http(status: status) }
-            throw error
-        }
         return URLSessionSocketConnection(task: task)
-    }
-
-    private static func firstPong(_ task: URLSessionWebSocketTask) async throws {
-        // URLSession may call a ping's handler twice during teardown: the continuation resumes once.
-        // lint:allow lock -- the URLSession callback is synchronous; it claims the one resume without an async hop.
-        let resumed = OSAllocatedUnfairLock(initialState: false)
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
-                task.sendPing { error in
-                    guard resumed.withLock({ let first = !$0; $0 = true; return first }) else { return }
-                    if let error { done.resume(throwing: error) } else { done.resume() }
-                }
-            }
-        } onCancel: {
-            // Cancelling the task fails the ping, which resumes the wait.
-            task.cancel(with: .goingAway, reason: nil)
-        }
     }
 }
 
@@ -112,16 +68,6 @@ public struct URLSessionSocketConnection: DeviceHubSocketConnection {
 /// interval, and a reconnect with jittered backoff whenever it drops. While
 /// a socket is open nothing else wakes it but frames and the ping.
 public final class DeviceHubSocket: Sendable {
-    /// A WebSocket upgrade or its first ping can stay pending when the network stack never
-    /// completes the request. Bound each attempt so a device listing can retry instead of
-    /// remaining in ``DeviceHub/devicesListed``'s finding state forever.
-    public static let connectTimeout: Duration = .seconds(15)
-    /// How long a socket must stay up before its drop retries from the backoff's start. A
-    /// socket the Worker accepts and then closes or stalls at once keeps backing off, so a
-    /// struggling service is not redialed every second by every Mac (Leo, 2026-11-27: "That's a
-    /// loop that keeps going once it starts, which fits 'worked, then broke super suddenly'").
-    public static let stableAfter: Duration = .seconds(30)
-
     public enum State: Sendable, Equatable {
         case disconnected
         case connecting
@@ -147,36 +93,17 @@ public final class DeviceHubSocket: Sendable {
         case push(DeviceHubPush)
     }
 
-    /// PROTOCOL.md's keepalive; ``URLSessionDeviceHubConnector/idleTimeout`` is derived from it.
-    public static let defaultPingInterval: Duration = .seconds(60)
-
     let connector: any DeviceHubSocketConnector
     let pingInterval: Duration
     let backoff: Backoff
     let clock: any Clock<Duration>
-    let connectTimeout: Duration
-    let stableAfter: Duration
 
-    public init(connector: any DeviceHubSocketConnector, pingInterval: Duration = DeviceHubSocket.defaultPingInterval,
-                backoff: Backoff = Backoff(initial: .seconds(1), maximum: .seconds(60)),
-                connectTimeout: Duration = DeviceHubSocket.connectTimeout,
-                stableAfter: Duration = DeviceHubSocket.stableAfter,
-                clock: any Clock<Duration> = ContinuousClock()) {
+    public init(connector: any DeviceHubSocketConnector, pingInterval: Duration = .seconds(30),
+                backoff: Backoff = Backoff(initial: .seconds(1), maximum: .seconds(60)), clock: any Clock<Duration> = ContinuousClock()) {
         self.connector = connector
         self.pingInterval = pingInterval
         self.backoff = backoff
-        self.connectTimeout = connectTimeout
-        self.stableAfter = stableAfter
         self.clock = clock
-    }
-
-    /// A stopwatch on `clock`: the returned closure says how long since it was made.
-    private static func stopwatch(_ clock: any Clock<Duration>) -> @Sendable () -> Duration {
-        func open<C: Clock<Duration>>(_ clock: C) -> @Sendable () -> Duration {
-            let start = clock.now
-            return { start.duration(to: clock.now) }
-        }
-        return open(clock)
     }
 
     /// Connects and keeps connecting until the calling task is cancelled.
@@ -189,17 +116,14 @@ public final class DeviceHubSocket: Sendable {
             var failure = "the socket closed"
             var closeCode: Int?
             do {
-                let connection = try await connect()
+                let connection = try await connector.connect()
                 await handler(.state(.connected))
-                let upFor = Self.stopwatch(clock)
+                backoff.reset()
                 do { try await serve(connection, handler) } catch {
                     failure = "\(error)"
                     closeCode = (error as? Closed)?.code
                 }
                 connection.close()
-                // Only a socket that stayed up starts the next failure from the backoff's start:
-                // one that drops right after connecting keeps the backoff growing.
-                if upFor() >= stableAfter { backoff.reset() }
             } catch {
                 failure = "\(error)"
             }
@@ -213,34 +137,6 @@ public final class DeviceHubSocket: Sendable {
             do { try await backoff.wait(owner: "device-hub.socket", clock: clock) } catch { break }
         }
         await handler(.state(.disconnected))
-    }
-
-    /// Bounds a connector that never completes its upgrade or first-pong wait. Connector
-    /// implementations are cancellation-aware, so the losing operation is stopped when the
-    /// deadline wins or the socket task is cancelled.
-    private func connect() async throws -> any DeviceHubSocketConnection {
-        // concurrency-allow: DeviceHubSocketConnector implementations cancel their in-flight
-        // URLSession or remote-channel operation when this task is cancelled.
-        try await withThrowingTaskGroup(of: (any DeviceHubSocketConnection).self) { group in
-            group.addTask { try await self.connector.connect() }
-            group.addTask {
-                // wakeup-allow: one-shot deadline for a socket connection attempt.
-                try await self.clock.sleep(for: self.connectTimeout)
-                throw DeviceHubError.transport("socket connect timed out after \(self.connectTimeout)")
-            }
-            let first: (any DeviceHubSocketConnection)?
-            do { first = try await group.next() } catch {
-                group.cancelAll()
-                throw error
-            }
-            group.cancelAll()
-            // A connection that opened as the deadline fired (or after the winner) is closed, never leaked.
-            while !group.isEmpty {
-                if let late = try? await group.next() { late.close() }
-            }
-            guard let first else { throw DeviceHubError.transport("socket connect ended without a result") }
-            return first
-        }
     }
 
     /// The state a server close code ends the socket in, with no reconnect (PROTOCOL.md,

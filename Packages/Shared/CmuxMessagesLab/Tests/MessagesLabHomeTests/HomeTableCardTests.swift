@@ -27,7 +27,9 @@ import UniformTypeIdentifiers
     init() {
         HomeMarkdownPolicy.install()
         HomePlanRowProvider.plan = .empty
-        HomeTableRowProvider.reinstall()
+        CustomRows.unregister(HomeTableRowProvider.kind)
+        CustomRows.unregister(HomePlanRowProvider.kind)
+        HomeTableRowProvider.install()
     }
 
     static func table(_ text: String) -> HomeTable? {
@@ -244,19 +246,5 @@ import UniformTypeIdentifiers
         // Five body rows and the header, each at least one line tall.
         #expect(grid.heights.count == 6)
         #expect(grid.heights.allSatisfy { $0 >= Fixture.bodyFont.pointSize })
-    }
-
-    /// Issue 66303: a card narrower than the row starts at the row's leading edge, like the Chief's text bubbles
-    /// (it was centered in the row); one whose columns fill the row starts there too.
-    @Test func aNarrowTableStartsAtTheLeadingEdgeAsAFullOneDoes() throws {
-        let narrow = HomeTable(header: ["Agent", "State"], alignments: [.leading, .leading],
-                               rows: [["a42", "building"], ["a49", "done"]], pictures: nil, loading: nil)
-        let small = HomeTableGrid(narrow, available: 760)
-        #expect(small.cardWidth < 760)
-        #expect(small.cardOrigin(CGPoint(x: 10, y: 4)) == CGPoint(x: 10, y: 4))
-        let wide = HomeTableGrid(try #require(Self.table(Self.reply)), available: 400)
-        // Its columns share the row (each rounded down to a whole point): it fills the row.
-        #expect(wide.cardWidth > 400 - 8)
-        #expect(wide.cardOrigin(CGPoint(x: 10, y: 4)) == CGPoint(x: 10, y: 4))
     }
 }

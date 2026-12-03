@@ -1,7 +1,7 @@
 /// `feed.mirrorNotifications.terminal`: what of a terminal program's
 /// notification (OSC 9/777/99) the app copies into the cloud feed. Program
 /// output can hold secrets, so the default copies nothing.
-public nonisolated enum FeedTerminalMirror: String, Hashable, Sendable, CaseIterable, Codable {
+public nonisolated enum FeedTerminalMirror: String, Hashable, Sendable, CaseIterable {
     /// Not mirrored (default).
     case off
     /// The title only (no body, no tab title).
@@ -12,7 +12,7 @@ public nonisolated enum FeedTerminalMirror: String, Hashable, Sendable, CaseIter
 
 /// `feed.mirrorNotifications` (plans/cmux-next/feed.md section 9): which
 /// daemon notifications the app also posts to the user's feed.
-public nonisolated struct FeedMirrorPreferences: Hashable, Sendable, Codable {
+public nonisolated struct FeedMirrorPreferences: Hashable, Sendable {
     /// Notices from agents, agent hooks and `cmux notify`.
     public var agents = Self.agentsDefault
     public var terminal: FeedTerminalMirror = Self.terminalDefault

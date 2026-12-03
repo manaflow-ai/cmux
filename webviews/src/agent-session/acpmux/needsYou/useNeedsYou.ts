@@ -1,7 +1,7 @@
 // The pane's Needs you wiring (App.tsx): the list from the snapshot, the header badge's actions,
 // and the transcript's Needs your input pill, which share one list and one way to answer.
 import { useMemo, useRef } from "react";
-import { answerFromHome, replyElsewhere } from "../homeInboxModel";
+import { answerFromHome } from "../homeInboxModel";
 import { revealTurnWhenShown } from "../links";
 import type { AcpmuxSnapshot } from "../model";
 import { reply, replyParams, selection, type QuestionReply } from "../question/model";
@@ -13,7 +13,6 @@ import { nextAsk, needsYouPillOn, pillAsks } from "./jumpPillModel";
 import { needsYouItems, type NeedsYouAnswer, type NeedsYouItem } from "./model";
 import { findSession } from "../sessionIndex";
 import { needsYouMode, type NeedsYouActions, type NeedsYouMode, type NeedsYouPlace } from "./needsYouModel";
-import { focusRoute } from "../../../ui/focusRoute";
 
 type CallNative = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
 
@@ -41,11 +40,11 @@ export function answerParams(
   };
 }
 
-/// An answer to an ask of a chat this pane does not show: a tool permission's allow or deny once,
-/// or a question's choice as its card sends it, the host answers on this click (`chat.asks.answer`,
-/// AgentPaneAskAnswer: a chat on this Mac's acpmux only), else that chat opens, where its card
-/// takes the answer ("opened"). Another computer's chat always opens. Needs you's rows, Waiting on
-/// you (queue/QueueScreen.tsx) and the composer hat answer through this one path.
+/// An answer to an ask of a chat this pane does not show: a tool permission the host answers on
+/// this click (`chat.asks.answer`, AgentPaneAskAnswer: allow once or deny once, a chat on this
+/// Mac's acpmux only), else that chat opens, where its card takes the answer ("opened"). A
+/// question, or another computer's chat, always opens. Needs you's rows and Waiting on you
+/// (queue/QueueScreen.tsx) answer through this one path.
 export async function answerAnotherChat(
   callNative: CallNative,
   item: NeedsYouItem,
@@ -53,7 +52,7 @@ export async function answerAnotherChat(
   { peer, open }: { peer: boolean; open: () => unknown },
 ): Promise<"answered" | "opened"> {
   if (!answerParams(item, choice)) throw new Error("unanswerable");
-  if (!peer) return answerFromHome(callNative, item, choice, () => void open());
+  if (!item.question && !peer) return answerFromHome(callNative, item, choice, () => void open());
   await open();
   return "opened";
 }
@@ -99,26 +98,11 @@ export function useNeedsYou({
   /// same) is the expanded row's pick: the workspace whose tab shows the chat, or a new workspace.
   const isPeer = (item: NeedsYouItem) =>
     sessions.some((session) => session.sessionId === item.sessionId && session.peer);
-  /// `there` is what the pane that shows the chat does once it does (Leo 2026-10-20: "have an
-  /// option to go to the source, or like have an option to maybe even make a side chat to just ask
-  /// like, okay, but what is going on here?"): `turnId` scrolls to the asking turn, `ask` starts
-  /// that chat's Ask about this side chat with the question. This pane cannot do either for another
-  /// chat (the relay scopes both to the chat a pane shows); the host hands them to that chat's pane
-  /// (AgentPaneAskOpen), which answers `{asked: true}` once it took the question.
-  const openElsewhere = (
-    item: NeedsYouItem,
-    place: NeedsYouPlace = "right",
-    there: { turnId?: string; ask?: string } = {},
-  ): Promise<{ asked?: boolean } | undefined> => {
+  const openElsewhere = (item: NeedsYouItem, place: NeedsYouPlace = "right") => {
     // Peer sessions stay in the header list; they are not local chats that this pane can open.
-    if (isPeer(item)) return Promise.resolve(undefined);
+    if (isPeer(item)) return Promise.resolve();
     const where = place === "right" ? {} : { where: place };
-    return callNative<{ asked?: boolean } | undefined>("chat.asks.open", {
-      sessionId: item.sessionId,
-      ...where,
-      ...(there.turnId ? { turnId: there.turnId } : {}),
-      ...(there.ask ? { ask: there.ask } : {}),
-    }).catch(() => undefined);
+    return callNative("chat.asks.open", { sessionId: item.sessionId, ...where }).catch(() => undefined);
   };
   const goTo = (item: NeedsYouItem) => {
     // A tab an agent marked: the app shows it as Search Tabs does.
@@ -134,15 +118,14 @@ export function useNeedsYou({
           (each) => each.getAttribute("data-queued-message") === item.promptId,
         );
         card?.scrollIntoView({ block: "center" });
-        focusRoute(card, "system", "a Needs You card revealed", { preventScroll: true });
+        card?.focus({ preventScroll: true });
       } else
         document
           .querySelector(item.kind === "held" ? ".cv-agent-pair" : ".acpmux-permission")
           ?.scrollIntoView({ block: "nearest" });
     };
     if (item.sessionId === sessionId) return reveal();
-    // Another chat's ask: that chat's pane scrolls to the asking turn once it shows.
-    void openElsewhere(item, "right", item.turnId ? { turnId: item.turnId } : {});
+    void openElsewhere(item);
   };
   const actions: NeedsYouActions = {
     answer: async (item, choice) => {
@@ -165,15 +148,10 @@ export function useNeedsYou({
       return callNative(call.method, call.params);
     },
     reply: async (item: NeedsYouItem, sent: QuestionReply) => {
-      // An expanded question's whole answer goes the way its card sends it: this chat's through the
-      // relay; another chat's on this Mac through the host on this click (`replyElsewhere`), else
-      // (another computer's, or a host that can't) that chat opens on the side, where its card
-      // takes the answer, and the row stays.
+      // An expanded question's whole answer goes the way its card sends it, for this chat only:
+      // another chat's opens that chat on the side, where its card takes the answer.
       if (item.sessionId !== sessionId) {
-        const outcome = isPeer(item)
-          ? (await openElsewhere(item), "opened")
-          : await replyElsewhere(callNative, sent, () => void openElsewhere(item));
-        if (outcome === "answered") return;
+        await openElsewhere(item);
         throw new Error();
       }
       return callNative("chat.permission", replyParams(sent));
@@ -184,16 +162,10 @@ export function useNeedsYou({
     goTo,
     ask: async (item, question) => {
       // `_acpmux/btw` is session scoped like an answer: another chat's ask opens in that chat's
-      // tab, at the asking turn, and that chat's pane starts the side chat with the question. A
-      // host that takes no question (an older app, another computer's chat) only opens the chat,
-      // and the row says so. A marked tab names no chat.
+      // tab, asked about there. A marked tab names no chat.
       if (item.kind === "tab") throw new Error();
       if (item.sessionId !== sessionId) {
-        const opened = await openElsewhere(item, "right", {
-          ...(item.turnId ? { turnId: item.turnId } : {}),
-          ask: question,
-        });
-        if (opened?.asked === true) return;
+        await openElsewhere(item);
         throw new Error();
       }
       return sideSession(item.sessionId, question);

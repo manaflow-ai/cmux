@@ -18,15 +18,9 @@ import CmuxNextCompat
         subtitle = row.plan.map { "\(who) · \(CloudStrings.teamPlan(Self.planName($0)))" } ?? who
     }
 
-    /// A plan id as its product name ("pro" is "Pro"): the id the server wrote, capitalized; cmux NEXT's own plans by
-    /// their names ("next_pro" is "NEXT Pro").
+    /// A plan id as its product name ("pro" is "Pro"): the id the server wrote, capitalized.
     static func planName(_ id: String) -> String {
-        switch id {
-        case "next_plus": "NEXT Plus"
-        case "next_pro": "NEXT Pro"
-        case "next_max": "NEXT Max"
-        default: id.prefix(1).uppercased() + id.dropFirst()
-        }
+        id.prefix(1).uppercased() + id.dropFirst()
     }
 
     /// The account's teams as the values of Switch Active Team's `team` argument.
@@ -40,13 +34,12 @@ import CmuxNextCompat
     /// The active team as the agent pane's `cloudMachine.list` reply names it; nil signed out or before membership loads.
     public static func paneTeam(_ auth: CloudAuth) -> AgentPaneCloudMachines.Team? {
         guard auth.isSignedIn, let row = auth.activeTeam.activeRow else { return nil }
-        return AgentPaneCloudMachines.Team(id: row.id, name: row.title, personal: row.kind == .personal)
+        return AgentPaneCloudMachines.Team(name: row.title, personal: row.kind == .personal)
     }
 
-    /// The account's teams as the agent pane's `cloudMachine.list` reply lists them; none signed out.
-    public static func paneTeams(_ auth: CloudAuth) -> [AgentPaneCloudMachines.Team] {
-        guard auth.isSignedIn else { return [] }
-        return auth.activeTeam.rows.map { AgentPaneCloudMachines.Team(id: $0.id, name: $0.title, personal: $0.kind == .personal) }
+    /// The active team as the Machines section's Cloud header names it (`MachineSectionPageProvider` `cloudTeam`).
+    public static func machinesTeam(_ auth: CloudAuth) -> (name: String, personal: Bool)? {
+        paneTeam(auth).map { ($0.name, $0.personal) }
     }
 
     /// Follows the signed-in account's active team (who, which team, its name and kind): `changed`

@@ -16,6 +16,7 @@ venv="${RUNNER_TEMP:-/tmp}/car-guard-venv"
 exec 9> "$venv.lock"
 flock 9 2> /dev/null || true
 if ! "$venv/bin/python" -c 'import yaml, bashlex' 2> /dev/null; then
-  bash "$(dirname "$0")/venv-with-packages.sh" "$venv" PyYAML==6.0.3 bashlex==0.18 >&2
+  python3 -m venv "$venv" >&2
+  "$venv/bin/python" -m pip install --disable-pip-version-check --no-input --quiet PyYAML==6.0.3 bashlex==0.18 >&2
 fi
 echo "$venv/bin/python"

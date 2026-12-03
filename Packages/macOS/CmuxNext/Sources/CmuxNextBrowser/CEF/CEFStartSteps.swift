@@ -39,12 +39,9 @@ final class CEFStartSteps {
 
     /// A point in the first Chromium page's creation (`page_task`,
     /// `configured`, `history`): recorded once per name, with no duration.
-    func point(_ name: String) { point(name, at: clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) }
-
-    /// ``point(_:)`` at `uptimeNanos` (`CLOCK_UPTIME_RAW`): a point taken off the main thread, posted to it later.
-    func point(_ name: String, at uptimeNanos: UInt64) {
+    func point(_ name: String) {
         guard marks.count < 64, !marks.contains(where: { $0.name == name }) else { return }
-        marks.append(CEFStartMark(name: name, startUptimeNanos: uptimeNanos, milliseconds: 0))
+        marks.append(CEFStartMark(name: name, startUptimeNanos: clock_gettime_nsec_np(CLOCK_UPTIME_RAW), milliseconds: 0))
     }
 
     /// A sub-step of the start (`cef_initialize`, `ready_hooks`): timed only.

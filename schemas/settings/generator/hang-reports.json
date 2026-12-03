@@ -3,18 +3,6 @@
   "swift": "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Schema/SettingsSchema+HangReports.generated.swift",
   "type": "HangReportsSettingsSchema",
   "lists": {
-    "hangReports": [
-      "hangReportRows",
-      null
-    ],
-    "usagePatterns": [
-      "usagePatternRows",
-      "HangReportsSettingsSchema"
-    ],
-    "anonymousTelemetry": [
-      "anonymousTelemetryRows",
-      "HangReportsSettingsSchema"
-    ]
-  },
-  "joined": "descriptors"
+    "hangReports": ["descriptors", null]
+  }
 }

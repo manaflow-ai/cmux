@@ -9,7 +9,6 @@ import unittest, zipfile
 from unittest import mock
 import importlib.util  # noqa: E402
 import os  # noqa: E402
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 # tests/git_fixture_env.py turns off git's background maintenance in temp repos.
 _git_fixture_env = importlib.util.spec_from_file_location(
@@ -116,12 +115,10 @@ class ReferenceTests(unittest.TestCase):
             self.assertEqual(measure_tip(state, sha(100 + k), {name: row(45.0)}, at(12 * (i - 3 + k))), "still")
         self.assertEqual([r["name"] for r in state["regressions"]], [name])
         self.assertEqual([e["p95"] for e in state["row_history"][name]], history, "no closing value entered the baseline")
-        # A bisect commit is decided by BISECT_RUNS agreeing runs (test_perf_bisect.py).
-        for k in range(cron.BISECT_RUNS):
-            state["current"] = cron.new_measurement(sha(12), "bisect", ["motion"], at(12 * (i + 2) + k), bisect_range=rng)
-            state["current"]["parts"] = {"motion": {"state": "done"}}
-            event = cron.finish_measurement(state, {name: row(45.0)}, 8.33, "bench", "u", at(12 * (i + 2) + k), budgets_mod)
-        self.assertEqual(event, "narrowed")
+        state["current"] = cron.new_measurement(sha(12), "bisect", ["motion"], at(12 * (i + 2)), bisect_range=rng)
+        state["current"]["parts"] = {"motion": {"state": "done"}}
+        self.assertEqual(cron.finish_measurement(state, {name: row(45.0)}, 8.33, "bench", "u", at(12 * (i + 2)), budgets_mod),
+                         "narrowed")
         self.assertEqual(state["regressions"][0]["range"]["bad"], sha(12), "45.0 is bad against the confirmed reference")
 
     def test_a_step_on_a_flat_row_starts_at_row_ok_even_when_the_week_old_median_is_a_little_lower(self):
@@ -378,141 +375,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *a):
         pass
-
-
-class _LimitHandler(http.server.BaseHTTPRequestHandler):
-    """Refuses the tokens in `spent` for the rate limit (403, X-RateLimit-Remaining 0) and answers the rest."""
-    spent = set()
-    dead = set()
-    seen = []
-    flaky = 0  # answer this many requests with 502 first
-
-    def do_GET(self):
-        auth = self.headers.get("Authorization", "")
-        _LimitHandler.seen.append(auth)
-        if _LimitHandler.flaky > 0:
-            _LimitHandler.flaky -= 1
-            body = b'{"message": "Server Error"}'
-            self.send_response(502)
-        elif auth.removeprefix("Bearer ") in _LimitHandler.spent:
-            body = b'{"message": "API rate limit exceeded for installation"}'
-            self.send_response(403)
-            self.send_header("X-RateLimit-Remaining", "0")
-            self.send_header("X-RateLimit-Reset", str(int(__import__("time").time()) + 120))
-        elif auth.removeprefix("Bearer ") in _LimitHandler.dead:
-            body = b'{"message": "Bad credentials"}'
-            self.send_response(401)
-        elif self.path == "/forbidden":
-            body = b'{"message": "Resource not accessible by integration"}'
-            self.send_response(403)
-            self.send_header("X-RateLimit-Remaining", "4000")
-        else:
-            body = json.dumps({"ok": auth}).encode()
-            self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    do_PATCH = do_GET
-
-    def log_message(self, *a):
-        pass
-
-
-class TokenWalkTests(unittest.TestCase):
-    """cmux#24569, 2026-11-27: the repo's GITHUB_TOKEN hour was spent from 12:20Z, every tick's artifacts read got 403
-    and the cron read no state for hours while the CI pool Apps had their own hours."""
-
-    def setUp(self):
-        _LimitHandler.spent, _LimitHandler.dead, _LimitHandler.seen, _LimitHandler.flaky = set(), set(), [], 0
-        sleeps = mock.patch.object(cron, "GH_RETRY_PAUSES", (0, 0, 0))
-        sleeps.start()
-        self.addCleanup(sleeps.stop)
-        cron.SPENT_TOKENS.clear()
-        self.addCleanup(cron.SPENT_TOKENS.clear)
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _LimitHandler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.addCleanup(self.server.shutdown)
-        env = {"GH_TOKEN": "job", "PERF_CRON_POOL_TOKENS": "pool1 pool2",
-               "GITHUB_API_URL": f"http://127.0.0.1:{self.server.server_port}"}
-        patcher = mock.patch.dict(os.environ, env)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def test_a_spent_job_token_reads_with_the_next_pool_token_and_is_not_tried_again(self):
-        _LimitHandler.spent = {"job"}
-        self.assertEqual(cron.gh_request("/state"), {"ok": "Bearer pool1"})
-        self.assertEqual(cron.gh_request("/state"), {"ok": "Bearer pool1"})
-        self.assertEqual(_LimitHandler.seen, ["Bearer job", "Bearer pool1", "Bearer pool1"])
-
-    def test_every_token_spent_is_rate_limited_with_a_wait(self):
-        _LimitHandler.spent = {"job", "pool1", "pool2"}
-        with self.assertRaises(cron.RateLimited) as caught:
-            cron.gh_request("/state")
-        self.assertIn("each of 3 tokens", str(caught.exception))
-        self.assertIsNotNone(caught.exception.wait)
-        with self.assertRaises(cron.RateLimited):
-            cron.gh_request("/state")
-        self.assertEqual(len(_LimitHandler.seen), 3)
-
-    def test_a_pool_token_github_refuses_with_401_is_passed_over_for_the_next(self):
-        # cmux#24569, 2026-11-29 (run 46213130334's report): the job token's hour was spent, the first pool token
-        # answered 401 and the issue body was not checked, with the second pool token untried.
-        _LimitHandler.spent, _LimitHandler.dead = {"job"}, {"pool1"}
-        self.assertEqual(cron.gh_request("/state"), {"ok": "Bearer pool2"})
-        self.assertEqual(cron.gh_request("/state"), {"ok": "Bearer pool2"})
-        self.assertEqual(_LimitHandler.seen, ["Bearer job", "Bearer pool1", "Bearer pool2", "Bearer pool2"])
-
-    def test_the_limit_then_401_on_the_last_token_is_rate_limited_with_the_wait(self):
-        _LimitHandler.spent, _LimitHandler.dead = {"job"}, {"pool1", "pool2"}
-        with self.assertRaises(cron.RateLimited) as caught:
-            cron.gh_request("/state")
-        self.assertIn("each of 3 tokens", str(caught.exception))
-        self.assertIsNotNone(caught.exception.wait)
-
-    def test_401_with_every_token_raises_the_401(self):
-        _LimitHandler.dead = {"job", "pool1", "pool2"}
-        with self.assertRaises(cron.urllib.error.HTTPError) as caught:
-            cron.gh_request("/state")
-        self.assertEqual(caught.exception.code, 401)
-        self.assertEqual(len(_LimitHandler.seen), 3)
-
-    def test_a_refusal_that_is_not_the_limit_does_not_walk(self):
-        with self.assertRaises(cron.urllib.error.HTTPError):
-            cron.gh_request("/forbidden")
-        self.assertEqual(_LimitHandler.seen, ["Bearer job"])
-
-    def test_without_pool_tokens_a_spent_job_token_is_rate_limited_as_before(self):
-        _LimitHandler.spent = {"job"}
-        with mock.patch.dict(os.environ, {"PERF_CRON_POOL_TOKENS": ""}):
-            with self.assertRaises(cron.RateLimited) as caught:
-                cron.gh_request("/state")
-        self.assertNotIn("each of", str(caught.exception))
-
-    def test_a_github_502_on_a_read_is_read_again(self):
-        # 2026-11-29 run 46267584195: one 502 on a jobs read failed the perf cron plan tick.
-        _LimitHandler.flaky = 2
-        self.assertEqual(cron.gh_request("/state"), {"ok": "Bearer job"})
-        self.assertEqual(_LimitHandler.seen, ["Bearer job"] * 3)
-
-    def test_502_past_every_retry_raises_the_502(self):
-        _LimitHandler.flaky = 10
-        with self.assertRaises(cron.urllib.error.HTTPError) as caught:
-            cron.gh_request("/state")
-        self.assertEqual(caught.exception.code, 502)
-        self.assertEqual(len(_LimitHandler.seen), len(cron.GH_RETRY_PAUSES) + 1)
-
-    def test_a_write_is_not_retried_on_a_502(self):
-        _LimitHandler.flaky = 1
-        with self.assertRaises(cron.urllib.error.HTTPError):
-            cron.gh_request("/state", method="PATCH", body={})
-        self.assertEqual(len(_LimitHandler.seen), 1)
-
-    def test_a_write_stays_on_the_job_token(self):
-        _LimitHandler.spent = {"job"}
-        with self.assertRaises(cron.RateLimited):
-            cron.gh_request("/state", method="PATCH", body={})
-        self.assertEqual(_LimitHandler.seen, ["Bearer job"])
 
 
 class FetchStateTests(unittest.TestCase):

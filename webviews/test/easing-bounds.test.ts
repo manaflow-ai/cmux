@@ -29,41 +29,6 @@ let scanned: ReturnType<typeof scanEasings> | undefined;
 const allEasings = () => (scanned ??= scanEasings());
 const SCAN_TIMEOUT_MS = 60_000;
 
-// Overshoots Leo asked for by name, against the house rule above. Each is one curve (the file and how far
-// it goes), so a new bounce in the same file still fails. The motion scale's sendPop says the same:
-// "It overshoots and outlasts the large step on Leo's word".
-const ON_LEOS_WORD: readonly { file: RegExp; high: number; why: string }[] = [
-  {
-    file: /^(agent-session\/acpmux\/(composerStates\.css|conversation\/(conversation\.css|SendPop\.gallery\.tsx)|sendRise\.gallery\.ts)|motion\/scale\.generated\.ts|pages\/shared\/desktop\.css)$/,
-    high: 1.0299,
-    why: 'the sent prompt\'s pop, cubic-bezier(.34, 1.3, .64, 1) (Leo 2026-11-22: "it does a little pop and settle")',
-  },
-  {
-    file: /^agent-session\/acpmux\/conversation\/conversation\.css$/,
-    high: 1.04,
-    why: 'the send pop\'s spring variant (data-send-pop="spring"), the pop above as a spring',
-  },
-  {
-    file: /^agent-session\/acpmux\/newChatEntrance\.ts$/,
-    high: 1.0022,
-    why: "the new chat's entrance spring, the iOS new chat's (damping 0.82), within 2% of its end",
-  },
-  {
-    file: /^agent-session\/acpmux\/newChatEntrance\.ts$/,
-    high: 1.01,
-    why: "the new chat's entrance spring (SwiftUI .spring(response: 0.42, dampingFraction: 0.82)): passes its end by 1% at most",
-  },
-  {
-    file: /^agent-session\/acpmux\/subagents\/hatHeader\.css$/,
-    high: 1.066,
-    why: "the composer hat deck's mark pop (Leo 2026-11-20: \"there's a slight pop\")",
-  },
-];
-const onLeosWord = (easing: { file: string; samples: readonly number[] }) => {
-  const { high } = rangeOf(easing.samples as number[]);
-  return ON_LEOS_WORD.some((allowed) => allowed.file.test(easing.file) && Math.abs(allowed.high - high) < 5e-4);
-};
-
 const outOfBounds = (css: string) => easingFunctions(css).filter((easing) => !withinBounds(easing.samples));
 
 describe("no easing passes its end", () => {
@@ -71,7 +36,7 @@ describe("no easing passes its end", () => {
     "every easing the webviews declare stays between its start and its end",
     () => {
       // Each line names a curve that bounces: file:line, the curve, its lowest and highest value.
-      expect(describeOutOfBounds(allEasings().filter((easing) => !onLeosWord(easing)))).toEqual([]);
+      expect(describeOutOfBounds(allEasings())).toEqual([]);
       // And no CSS easing is written so that this test cannot sample it.
       expect(scanUnreadCss()).toEqual([]);
     },
@@ -143,15 +108,15 @@ describe("the easing scan", () => {
 
   test("a curve that passes its end, or dips under its start, is out of bounds", () => {
     // A control point over 1: the curve goes past its end and comes back.
-    expect(outOfBounds(".a { transition: transform 180ms cubic-bezier(0.3, 1.2, 0.6, 1); }").length).toBe(1); // motion-allow: scanner fixture, a raw literal
+    expect(outOfBounds(".a { transition: transform 180ms cubic-bezier(0.3, 1.2, 0.6, 1); }").length).toBe(1);
     // A control point under 0: it backs up before it leaves.
-    expect(outOfBounds(".a { transition: transform 180ms cubic-bezier(0.3, -0.2, 0.6, 1); }").length).toBe(1); // motion-allow: scanner fixture, a raw literal
+    expect(outOfBounds(".a { transition: transform 180ms cubic-bezier(0.3, -0.2, 0.6, 1); }").length).toBe(1);
     // A linear() easing with a stop over 1, however little, and one under 0.
     expect(outOfBounds(":root { --ease: linear(0, 0.9 40%, 1.001 60%, 1); }").length).toBe(1);
     expect(outOfBounds(":root { --ease: linear(0, -0.02 10%, 0.9 60%, 1); }").length).toBe(1);
     // Two layers of one declaration: both are read, the one that bounces is found.
     const layers = easingFunctions(
-      ".a {\n  transition:\n    opacity 80ms cubic-bezier(0, 0, 0.58, 1),\n    scale 80ms cubic-bezier(0.34, 1.56, 0.64, 1);\n}", // motion-allow: scanner fixture, a raw literal
+      ".a {\n  transition:\n    opacity 80ms cubic-bezier(0, 0, 0.58, 1),\n    scale 80ms cubic-bezier(0.34, 1.56, 0.64, 1);\n}",
     );
     expect(layers.map((easing) => [easing.line, withinBounds(easing.samples)])).toEqual([
       [3, true],
@@ -160,7 +125,7 @@ describe("the easing scan", () => {
   });
 
   test("curves that only rise are in bounds, and what is no easing is not read", () => {
-    expect(outOfBounds(".a { transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1); }")).toEqual([]); // motion-allow: scanner fixture, a raw literal
+    expect(outOfBounds(".a { transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1); }")).toEqual([]);
     expect(outOfBounds(":root { --ease: linear(0, 0.5 20%, 0.9 50%, 0.99 80%, 1); }")).toEqual([]);
     // Even stops with no percentages, as CSS spaces them.
     expect(easingFunctions(":root { --ease: linear(0, 0.25, 1); }")[0]!.samples.at(SAMPLES / 2)).toBeCloseTo(0.25, 6);
@@ -169,11 +134,9 @@ describe("the easing scan", () => {
     expect(easingFunctions("0.2126 * linear(r) + 0.7152 * linear(g)")).toEqual([]);
     expect(easingFunctions("cubic-bezier(x1, y1, x2, y2)")).toEqual([]);
     // In CSS, an easing function that cannot be sampled is reported, with its line.
-    // motion-allow: scanner fixture, a raw literal
     expect(unreadEasingFunctions(".a {\n  transition: scale 80ms cubic-bezier(0.3, var(--pop), 0.6, 1);\n}")).toEqual([
       "2 cubic-bezier(0.3, var(--pop), 0.6, 1);",
     ]);
-    // motion-allow: scanner fixture, a raw literal
     expect(unreadEasingFunctions(".a { transition: scale 80ms cubic-bezier(0.3, 1, 0.6, 1), top 1s linear; }")).toEqual(
       [],
     );
@@ -185,7 +148,7 @@ describe("the easing scan", () => {
       [
         'export const POP = "cubic-bezier(0.34, 1.4, 0.64, 1)";',
         "export const STEP_CURVE = [0.3, 1.3, 0, 1] as const;",
-        "glide(node, `transform 120ms linear(0, 1.02 50%, 1)`);", // motion-allow: scanner fixture, a raw literal
+        "glide(node, `transform 120ms linear(0, 1.02 50%, 1)`);",
         "animateScrollBy(node, 10, 120, [0.2, -0.1, 0.4, 1]);",
         "const released = [0.5, 3, 0.5, 4];",
         "// cubic-bezier(0.34, 1.9, 0.64, 1) in a comment is no easing",

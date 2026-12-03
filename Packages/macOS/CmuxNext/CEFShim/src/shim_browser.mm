@@ -7,7 +7,6 @@
 #include <string>
 
 #include "devtools_message_id.h"
-#include "page_call.h"
 #include "include/cef_parser.h"
 #include "include/cef_values.h"
 #include "shim_internal.h"
@@ -172,23 +171,6 @@ int cmux_shim_print(int browser_id) {
   return 1;
 }
 
-int cmux_shim_page_command(int browser_id, int command) {
-  int id = 0;
-  switch (command) {
-    case CMUX_SHIM_PAGE_SAVE_AS: id = 35004; break;    // IDC_SAVE_PAGE
-    case CMUX_SHIM_PAGE_CAST: id = 35011; break;       // IDC_ROUTE_MEDIA
-    case CMUX_SHIM_PAGE_QR_CODE: id = 35021; break;    // IDC_QRCODE_GENERATOR
-    case CMUX_SHIM_PAGE_TRANSLATE: id = 35009; break;  // IDC_SHOW_TRANSLATE
-    default: return 0;
-  }
-  CefRefPtr<CefBrowserHost> host = HostOf(browser_id);
-  // Chromium's commands act on the page's Browser (its active tab is the
-  // page: the host activates the shown tab), as DevTools' Console does.
-  if (!host || !host->CanExecuteChromeCommand(id)) return 0;
-  host->ExecuteChromeCommand(id, CEF_WOD_CURRENT_TAB);
-  return 1;
-}
-
 void cmux_shim_find(int browser_id, int find_id, const char* text, int forward, int match_case, int find_next) {
   // CEF reports its own identifier in OnFindResult; this build ignores the
   // caller's, so Swift matches results by browser and the latest request.
@@ -247,25 +229,6 @@ int cmux_shim_devtools_call(int browser_id, const char* method, const char* para
   // (ForwardDevToolsMessage passes ids below 2^30 on).
   const std::string message = DevToolsCallMessage(id, method, params_json, params_size);
   return host->SendDevToolsMessage(message.data(), message.size()) ? id : 0;
-}
-
-int cmux_shim_page_call(int browser_id, const char* declaration, const void* texts, size_t texts_size) {
-  CefRefPtr<CefBrowserHost> host = HostOf(browser_id);
-  if (!host || !declaration || (texts_size > 0 && !texts)) return 0;
-  CefRefPtr<CefFrame> frame = host->GetBrowser()->GetMainFrame();
-  if (!frame || !frame->IsValid()) return 0;
-  // Its done message comes back as this id's DEVTOOLS_RESULT (shim_client.mm), so a caller awaits
-  // it as any DevTools call, with its deadline and its browser's close.
-  const int id = NextInternalDevToolsId(browser_id);
-  if (!id) return 0;
-  CefRefPtr<CefProcessMessage> message = CefProcessMessage::Create(kPageCallMessage);
-  CefRefPtr<CefListValue> args = message->GetArgumentList();
-  args->SetInt(0, id);
-  args->SetString(1, declaration);
-  // One copy of the bytes; the renderer unpacks them (page_call.h).
-  args->SetBinary(2, CefBinaryValue::Create(texts_size > 0 ? texts : "", texts_size));
-  frame->SendProcessMessage(PID_RENDERER, message);
-  return id;
 }
 
 char* cmux_shim_ext_actions(int browser_id, int icon_px) {

@@ -1,5 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -13,10 +13,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use cmux_remote_protocol::{
-    CircuitId, LaneToken, ProtocolRange, RelayControl, RelayPermission, RelayRole,
+    CircuitId, LaneToken, REMOTE_PROTOCOL_VERSION, RelayControl, RelayPermission, RelayRole,
     RelayTicketClaims,
 };
-use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use futures_util::stream::{SplitSink, SplitStream};
+use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc, watch};
@@ -27,20 +28,6 @@ use crate::AdmissionListener;
 use crate::config::RelayConfig;
 use crate::ticket::{TicketAuthority, TicketExpectation, tickets_equal};
 
-#[path = "relay_inline.rs"]
-mod inline;
-#[path = "relay_wake.rs"]
-mod wake;
-
-#[path = "relay_mux.rs"]
-mod mux;
-
-use inline::{Allocation, InlineLimits, StandbyRegistration};
-
-#[cfg(test)]
-#[path = "relay_forward_bench.rs"]
-mod forward_bench;
-
 const MAX_SLOT_BYTES: usize = 256;
 const MAX_LANE_TOKEN_BYTES: usize = 256;
 const MAX_TICKET_BYTES: usize = 4 * 1024;
@@ -48,18 +35,6 @@ const WRITER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
 const ALLOCATION_RATE_WINDOW: Duration = Duration::from_secs(1);
 
 type ConnectionId = u64;
-
-/// What a relay connection reads: a WebSocket's read half, or one stream of a mux socket
-/// (`relay_mux.rs`), which yields the same messages.
-pub(crate) trait SocketReader:
-    Stream<Item = Result<Message, axum::Error>> + Unpin + Send
-{
-}
-impl<T> SocketReader for T where T: Stream<Item = Result<Message, axum::Error>> + Unpin + Send {}
-
-/// What a relay connection writes to: a WebSocket's write half, or one stream of a mux socket.
-pub(crate) trait SocketWriter: Sink<Message> + Unpin + Send + 'static {}
-impl<T> SocketWriter for T where T: Sink<Message> + Unpin + Send + 'static {}
 
 #[derive(Clone)]
 pub struct Relay {
@@ -72,13 +47,6 @@ struct RelayInner {
     state: Mutex<RelayState>,
     next_connection_id: AtomicU64,
     active_connections: AtomicUsize,
-    /// Asks the platform to resume a paused machine (`CMUX_RELAY_WAKE_URL`); None: never.
-    waker: Option<Arc<dyn wake::Waker>>,
-    /// Woken each time a daemon registers, for Connects waiting on a wake.
-    registered: tokio::sync::Notify,
-    /// Mux sockets open now, and the streams they carry (`relay_mux.rs`), for `/healthz`.
-    mux_sockets: AtomicUsize,
-    mux_streams: AtomicUsize,
 }
 
 struct UpgradedConnectionPermit {
@@ -97,33 +65,6 @@ struct RelayState {
     circuits: HashMap<CircuitId, Circuit>,
     attachments: HashMap<ConnectionId, Attachment>,
     slot_usage: HashMap<String, SlotUsage>,
-    /// Each slot's daemon standby sockets waiting for an inline Connect (`inline`).
-    standbys: HashMap<String, Vec<StandbyRegistration>>,
-    /// Slots whose daemon's registration ended because its ticket ran out while the daemon was
-    /// still answering (it kept pinging, and no renewal came): the daemon's relay credential is
-    /// unavailable, usually its ticket mint is down. Kept, with when it lapsed, until the slot
-    /// registers again or [`LAPSE_REMEMBERED`] passes, so a Connect to the slot says why it is
-    /// offline instead of a bare `slot-offline` (design `remote-cloud-durability.md`, F2).
-    lapsed: HashMap<String, Instant>,
-    /// Slots whose registration ended while not lapsed (the machine may be paused), and when.
-    /// Recorded only when wake is on; a Connect with `wake` may ask the platform to resume them.
-    gone: HashMap<String, Instant>,
-    /// When the relay last asked to wake each slot, so concurrent Connects send one request.
-    wake_sent: HashMap<String, Instant>,
-}
-
-/// How long a slot's lapsed registration is remembered (see [`RelayState::lapsed`]).
-const LAPSE_REMEMBERED: Duration = Duration::from_secs(60 * 60);
-
-/// The Connect refusal for a slot whose daemon's ticket ran out with no renewal. Retryable: the
-/// daemon registers again on its own once its mint answers. The code is the offline reason a
-/// client's link reports (`credential-unavailable`, with the action Reconnect).
-fn credential_unavailable() -> RelayError {
-    RelayError::policy(
-        "credential-unavailable",
-        "the machine's relay ticket expired and was not renewed",
-        true,
-    )
 }
 
 #[derive(Default)]
@@ -142,14 +83,6 @@ struct ControlRegistration {
     provider_expires_at_unix: Option<u64>,
 }
 
-impl ControlRegistration {
-    /// Whether this registration ends (at `deadline`) because its ticket runs out, not because
-    /// the daemon went silent: the ticket's expiry came before the lease its last ping renewed.
-    fn ends_with_its_ticket(&self) -> bool {
-        self.provider_expiry.is_some_and(|expiry| expiry <= self.deadline)
-    }
-}
-
 struct Circuit {
     slot: String,
     lane: LaneToken,
@@ -157,50 +90,10 @@ struct Circuit {
     client_join_ticket: String,
     daemon_join_ticket: String,
     created_at: Instant,
-    route: Arc<CircuitRoute>,
+    last_activity: Instant,
     client: Option<Peer>,
     daemon: Option<Peer>,
     ready: bool,
-}
-
-/// What a circuit's socket loops share with the relay so a binary frame does not take the
-/// relay-wide lock: whether the circuit still stands, and when it last carried a frame. The
-/// lock is taken once per socket to find the other end ([`CachedRoute`]); after that each frame
-/// is two atomics and a queue send, so 20 streaming chats do not queue on one mutex behind each
-/// other, the sweep, and 1,100 daemons' pings.
-struct CircuitRoute {
-    live: AtomicBool,
-    since: Instant,
-    /// Nanoseconds from `since` to the newest frame.
-    last_activity_nanos: AtomicU64,
-}
-
-impl CircuitRoute {
-    fn new(now: Instant) -> Self {
-        Self { live: AtomicBool::new(true), since: now, last_activity_nanos: AtomicU64::new(0) }
-    }
-
-    fn touch(&self, now: Instant) {
-        let nanos =
-            u64::try_from(now.saturating_duration_since(self.since).as_nanos()).unwrap_or(u64::MAX);
-        self.last_activity_nanos.fetch_max(nanos, Ordering::Relaxed);
-    }
-
-    fn last_activity(&self) -> Instant {
-        self.since + Duration::from_nanos(self.last_activity_nanos.load(Ordering::Relaxed))
-    }
-
-    fn is_live(&self) -> bool {
-        self.live.load(Ordering::Acquire)
-    }
-}
-
-/// A circuit socket's other end, found once under the lock and kept while the circuit stands.
-/// A ready circuit's two peers never change, and [`remove_circuit`] clears `live` before it
-/// detaches them, so a frame after removal falls back to the locked lookup and gets its refusal.
-struct CachedRoute {
-    recipient: Peer,
-    route: Arc<CircuitRoute>,
 }
 
 struct JoinRequest {
@@ -218,7 +111,6 @@ enum Attachment {
     Control { slot: String },
     ClientControl { slot: String },
     Circuit { circuit: CircuitId, role: RelayRole },
-    Standby { slot: String },
 }
 
 #[derive(Clone)]
@@ -311,30 +203,16 @@ enum ConnectionEnd {
 type ConnectionResult<T = ()> = Result<T, ConnectionEnd>;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(Default))]
 pub struct HealthSnapshot {
     pub status: &'static str,
     pub daemon_slots: usize,
     pub pending_circuits: usize,
     pub ready_circuits: usize,
-    /// Client sockets on `/v1/relay/mux`, each carrying many connections (`relay_mux.rs`).
-    pub mux_sockets: usize,
-    /// Connections carried as streams of those sockets. Each also counts toward the relay's
-    /// concurrent WebSocket limit, as the socket it replaces would.
-    pub mux_streams: usize,
 }
 
 impl Relay {
     pub fn new(config: RelayConfig) -> anyhow::Result<Self> {
         config.validate()?;
-        let waker = wake::build(&config)?;
-        Self::with_waker(config, waker)
-    }
-
-    fn with_waker(
-        config: RelayConfig,
-        waker: Option<Arc<dyn wake::Waker>>,
-    ) -> anyhow::Result<Self> {
         let tickets = TicketAuthority::from_optional_secret(
             config.ticket_secret.clone(),
             config.ticket_issuer.clone(),
@@ -346,10 +224,6 @@ impl Relay {
                 state: Mutex::new(RelayState::default()),
                 next_connection_id: AtomicU64::new(1),
                 active_connections: AtomicUsize::new(0),
-                waker,
-                registered: tokio::sync::Notify::new(),
-                mux_sockets: AtomicUsize::new(0),
-                mux_streams: AtomicUsize::new(0),
             }),
         })
     }
@@ -369,7 +243,6 @@ impl Relay {
             .route("/healthz", get(Self::health_handler))
             .route("/v1/relay", get(Self::websocket_handler))
             .route("/ws", get(Self::websocket_handler))
-            .route(mux::MUX_PATH, get(Self::mux_handler))
             .with_state(self.clone())
             .layer(middleware::from_fn(Self::close_non_upgraded_keepalive))
     }
@@ -397,8 +270,6 @@ impl Relay {
             daemon_slots: state.controls.len(),
             pending_circuits: state.circuits.len() - ready_circuits,
             ready_circuits,
-            mux_sockets: self.inner.mux_sockets.load(Ordering::Relaxed),
-            mux_streams: self.inner.mux_streams.load(Ordering::Relaxed),
         }
     }
 
@@ -452,14 +323,8 @@ impl Relay {
     }
 
     async fn handle_socket(&self, socket: WebSocket, _permit: UpgradedConnectionPermit) {
-        let (socket_writer, mut socket_reader) = socket.split();
-        self.serve(socket_writer, &mut socket_reader).await;
-    }
-
-    /// One relay connection, a WebSocket's or a mux stream's: its first control attaches it
-    /// (register, standby, connect, join), then it runs until either end closes.
-    async fn serve(&self, socket_writer: impl SocketWriter, socket_reader: &mut impl SocketReader) {
         let peer_id = self.inner.next_connection_id.fetch_add(1, Ordering::Relaxed);
+        let (socket_writer, mut socket_reader) = socket.split();
         let (outbound_sender, outbound_receiver) =
             mpsc::channel(self.inner.config.max_queue_frames);
         let (shutdown_sender, shutdown_receiver) = watch::channel(None);
@@ -475,9 +340,19 @@ impl Relay {
         let mut writer =
             tokio::spawn(Self::write_socket(socket_writer, outbound_receiver, shutdown_receiver));
 
-        let result = match self.read_attaching_control(socket_reader, &peer).await {
-            Ok(control) => self.dispatch_connection(control, socket_reader, &peer).await,
-            Err(end) => Err(end),
+        let handshake = tokio::time::timeout(
+            self.inner.config.handshake_timeout,
+            self.read_control(&mut socket_reader, &peer),
+        )
+        .await;
+        let result = match handshake {
+            Ok(Ok(control)) => self.dispatch_connection(control, &mut socket_reader, &peer).await,
+            Ok(Err(end)) => Err(end),
+            Err(_) => Err(ConnectionEnd::Failed(RelayError::policy(
+                "handshake-timeout",
+                "first relay control message was not received before the deadline",
+                true,
+            ))),
         };
 
         self.disconnect(peer.id).await;
@@ -501,7 +376,7 @@ impl Relay {
     async fn dispatch_connection(
         &self,
         control: RelayControl,
-        reader: &mut impl SocketReader,
+        reader: &mut SplitStream<WebSocket>,
         peer: &Peer,
     ) -> ConnectionResult {
         match control {
@@ -511,27 +386,11 @@ impl Relay {
                     .map_err(ConnectionEnd::Failed)?;
                 self.run_daemon_control(reader, peer, &slot).await
             }
-            RelayControl::Standby { protocol, slot, ticket } => {
-                self.hold_standby(reader, peer, protocol, slot, ticket).await
-            }
-            RelayControl::Connect {
-                protocol,
-                slot,
-                ticket,
-                lane,
-                generation,
-                inline,
-                wake,
-                ..
-            } => {
-                let allocation = self
-                    .allocate(peer, protocol, slot.clone(), ticket, lane, generation, inline, wake)
+            RelayControl::Connect { protocol, slot, ticket, lane, generation, .. } => {
+                self.allocate(peer, protocol, slot.clone(), ticket, lane, generation)
                     .await
                     .map_err(ConnectionEnd::Failed)?;
-                match allocation {
-                    Allocation::Classic => self.run_client_control(reader, peer, &slot).await,
-                    Allocation::Inline(circuit) => self.run_circuit(reader, peer, circuit).await,
-                }
+                self.run_client_control(reader, peer, &slot).await
             }
             RelayControl::Join { protocol, slot, circuit, lane, generation, ticket, role } => {
                 self.join(
@@ -566,7 +425,7 @@ impl Relay {
 
     async fn run_daemon_control(
         &self,
-        reader: &mut impl SocketReader,
+        reader: &mut SplitStream<WebSocket>,
         peer: &Peer,
         slot: &str,
     ) -> ConnectionResult {
@@ -593,25 +452,15 @@ impl Relay {
 
     async fn run_client_control(
         &self,
-        reader: &mut impl SocketReader,
+        reader: &mut SplitStream<WebSocket>,
         peer: &Peer,
         attached_slot: &str,
     ) -> ConnectionResult {
         loop {
             match self.read_authenticated_control(reader, peer).await? {
-                RelayControl::Connect {
-                    protocol,
-                    slot,
-                    ticket,
-                    lane,
-                    generation,
-                    inline,
-                    wake,
-                    ..
-                } => {
+                RelayControl::Connect { protocol, slot, ticket, lane, generation, .. } => {
                     let allocation = if slot == attached_slot {
-                        self.allocate(peer, protocol, slot, ticket, lane, generation, inline, wake)
-                            .await
+                        self.allocate(peer, protocol, slot, ticket, lane, generation).await
                     } else {
                         Err(RelayError::policy(
                             "control-slot-mismatch",
@@ -619,14 +468,8 @@ impl Relay {
                             false,
                         ))
                     };
-                    match allocation {
-                        Ok(Allocation::Classic) => {}
-                        Ok(Allocation::Inline(circuit)) => {
-                            return self.run_circuit(reader, peer, circuit).await;
-                        }
-                        Err(error) => {
-                            peer.send_control(error.control()).map_err(ConnectionEnd::Failed)?;
-                        }
+                    if let Err(error) = allocation {
+                        peer.send_control(error.control()).map_err(ConnectionEnd::Failed)?;
                     }
                 }
                 RelayControl::Ping { nonce } => {
@@ -649,7 +492,7 @@ impl Relay {
 
     async fn run_circuit(
         &self,
-        reader: &mut impl SocketReader,
+        reader: &mut SplitStream<WebSocket>,
         peer: &Peer,
         circuit: CircuitId,
     ) -> ConnectionResult {
@@ -657,7 +500,6 @@ impl Relay {
         if shutdown.borrow().is_some() {
             return Err(ConnectionEnd::Closed);
         }
-        let mut route = None;
         loop {
             tokio::select! {
                 changed = shutdown.changed() => {
@@ -680,7 +522,7 @@ impl Relay {
                                     close_code: 1009,
                                 }));
                             }
-                            self.forward_cached(&mut route, peer.id, &circuit, bytes)
+                            self.forward(peer.id, &circuit, bytes)
                                 .await
                                 .map_err(ConnectionEnd::Failed)?;
                         }
@@ -709,7 +551,7 @@ impl Relay {
 
     async fn read_control_or_shutdown(
         &self,
-        reader: &mut impl SocketReader,
+        reader: &mut SplitStream<WebSocket>,
         peer: &Peer,
     ) -> ConnectionResult<RelayControl> {
         let mut shutdown = peer.shutdown.subscribe();
@@ -725,43 +567,9 @@ impl Relay {
         }
     }
 
-    /// The socket's first attaching control (register, connect, join), each read bounded by
-    /// `handshake_timeout`. While `preattach_hold` lasts, a `Ping` before it is answered and
-    /// the socket keeps waiting: a dialer's standby socket, opened before it knows its
-    /// circuit. Past the hold, or with it off, a `Ping` is a first message like any other
-    /// (`missing-attachment`).
-    async fn read_attaching_control(
-        &self,
-        reader: &mut impl SocketReader,
-        peer: &Peer,
-    ) -> ConnectionResult<RelayControl> {
-        let hold_until = Instant::now() + self.inner.config.preattach_hold;
-        loop {
-            let control = tokio::time::timeout(
-                self.inner.config.handshake_timeout,
-                self.read_control(reader, peer),
-            )
-            .await
-            .map_err(|_| {
-                ConnectionEnd::Failed(RelayError::policy(
-                    "handshake-timeout",
-                    "first relay control message was not received before the deadline",
-                    true,
-                ))
-            })??;
-            match control {
-                RelayControl::Ping { nonce } if Instant::now() < hold_until => {
-                    peer.send_control(RelayControl::Pong { nonce })
-                        .map_err(ConnectionEnd::Failed)?;
-                }
-                control => return Ok(control),
-            }
-        }
-    }
-
     async fn read_authenticated_control(
         &self,
-        reader: &mut impl SocketReader,
+        reader: &mut SplitStream<WebSocket>,
         peer: &Peer,
     ) -> ConnectionResult<RelayControl> {
         tokio::time::timeout(
@@ -780,7 +588,7 @@ impl Relay {
 
     async fn read_control(
         &self,
-        reader: &mut impl SocketReader,
+        reader: &mut SplitStream<WebSocket>,
         peer: &Peer,
     ) -> ConnectionResult<RelayControl> {
         loop {
@@ -898,9 +706,6 @@ impl Relay {
                 }
                 usage.control_sockets += 1;
             }
-            state.lapsed.remove(&slot);
-            state.gone.remove(&slot);
-            state.wake_sent.remove(&slot);
             state.controls.insert(
                 slot.clone(),
                 ControlRegistration {
@@ -914,9 +719,6 @@ impl Relay {
             state.attachments.insert(peer.id, Attachment::Control { slot: slot.clone() });
         }
 
-        if self.inner.waker.is_some() {
-            self.inner.registered.notify_waiters();
-        }
         if let Some(replaced) = replaced {
             replaced.shutdown(CloseNotice::normal("daemon registration replaced"));
         }
@@ -928,43 +730,6 @@ impl Relay {
             return Err(error);
         }
         Ok(())
-    }
-
-    /// For a Connect that asked for a wake: when its slot is gone (registered here before, now
-    /// not), ask the platform to resume the machine (once per `wake_wait` across Connects) and
-    /// wait up to `wake_wait` for the slot to register again. Returns at once when wake is off,
-    /// the slot is online, or it never registered here; the allocation that follows refuses an
-    /// offline slot as before.
-    async fn wake_and_wait(&self, slot: &str, ticket: &str) {
-        let Some(waker) = self.inner.waker.as_ref() else {
-            return;
-        };
-        let wait = self.inner.config.wake_wait;
-        let deadline = tokio::time::Instant::now() + wait;
-        let decision = {
-            let mut state = self.inner.state.lock().await;
-            wake::claim_wake(&mut state, slot, Instant::now(), wait)
-        };
-        match decision {
-            wake::WakeDecision::Online | wake::WakeDecision::NotWakeable => return,
-            wake::WakeDecision::Send => waker.wake(slot, ticket),
-            wake::WakeDecision::Waiting => {}
-        }
-        loop {
-            let notified = self.inner.registered.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            {
-                let state = self.inner.state.lock().await;
-                let now = Instant::now();
-                if state.controls.get(slot).is_some_and(|control| control.deadline > now) {
-                    return;
-                }
-            }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                return;
-            }
-        }
     }
 
     async fn touch_control(&self, peer_id: ConnectionId, slot: &str) -> ConnectionResult {
@@ -981,7 +746,6 @@ impl Relay {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn allocate(
         &self,
         client_control: &Peer,
@@ -990,9 +754,7 @@ impl Relay {
         ticket: String,
         lane: LaneToken,
         generation: u64,
-        inline: bool,
-        wake: bool,
-    ) -> Result<Allocation, RelayError> {
+    ) -> Result<CircuitId, RelayError> {
         validate_protocol(protocol)?;
         validate_slot(&slot)?;
         validate_lane(&lane)?;
@@ -1021,25 +783,14 @@ impl Relay {
                 || RelayError::internal("ticket-expiry", "relay join ticket expiry overflowed"),
             )?;
         let client_expires_at_unix = provider_claims.as_ref().map(|claims| claims.expires_at_unix);
-        if wake {
-            self.wake_and_wait(&slot, &ticket).await;
-        }
 
         let (circuit, daemon, client_join_ticket, daemon_join_ticket) = {
             let mut state = self.inner.state.lock().await;
-            let Some((daemon, control_deadline, daemon_expires_at_unix, ticket_ran_out)) =
+            let Some((daemon, control_deadline, daemon_expires_at_unix)) =
                 state.controls.get(&slot).map(|control| {
-                    (
-                        control.peer.clone(),
-                        control.deadline,
-                        control.provider_expires_at_unix,
-                        control.ends_with_its_ticket(),
-                    )
+                    (control.peer.clone(), control.deadline, control.provider_expires_at_unix)
                 })
             else {
-                if state.lapsed.contains_key(&slot) {
-                    return Err(credential_unavailable());
-                }
                 return Err(RelayError::policy(
                     "slot-offline",
                     "no daemon is registered for the requested slot",
@@ -1048,37 +799,11 @@ impl Relay {
             };
             let now = Instant::now();
             if control_deadline <= now {
-                if ticket_ran_out {
-                    return Err(credential_unavailable());
-                }
                 return Err(RelayError::policy(
                     "slot-offline",
                     "daemon registration lease has expired",
                     true,
                 ));
-            }
-            if inline {
-                let limits = InlineLimits {
-                    signed: self.inner.tickets.uses_hmac(),
-                    max_circuits: self.inner.config.max_circuits,
-                    max_active_circuits: self.inner.config.max_active_circuits_per_slot,
-                    max_allocations_per_second: self
-                        .inner
-                        .config
-                        .max_allocations_per_second_per_slot,
-                };
-                if let Some(paired) = inline::pair_inline(
-                    &mut state,
-                    limits,
-                    client_control,
-                    &slot,
-                    &lane,
-                    generation,
-                    now,
-                )? {
-                    drop(state);
-                    return self.answer_inline(client_control, paired, lane, generation).await;
-                }
             }
             admit_client_control(
                 &mut state,
@@ -1151,7 +876,7 @@ impl Relay {
                     client_join_ticket: client_join_ticket.clone(),
                     daemon_join_ticket: daemon_join_ticket.clone(),
                     created_at: now,
-                    route: Arc::new(CircuitRoute::new(now)),
+                    last_activity: now,
                     client: None,
                     daemon: None,
                     ready: false,
@@ -1180,27 +905,7 @@ impl Relay {
             self.terminate_circuit(&circuit, error.clone()).await;
             return Err(error);
         }
-        Ok(Allocation::Classic)
-    }
-
-    /// `Ready` to the client, then to the standby it was paired with (`inline::pair_inline`).
-    async fn answer_inline(
-        &self,
-        client: &Peer,
-        (circuit, standby): (CircuitId, Peer),
-        lane: LaneToken,
-        generation: u64,
-    ) -> Result<Allocation, RelayError> {
-        let ready = RelayControl::Ready { circuit: circuit.clone(), lane, generation };
-        if let Err(error) = client.send_control(ready.clone()) {
-            self.terminate_circuit(&circuit, error.clone()).await;
-            return Err(error);
-        }
-        if let Err(error) = standby.send_control(ready) {
-            self.terminate_circuit(&circuit, error.clone()).await;
-            return Err(error);
-        }
-        Ok(Allocation::Inline(circuit))
+        Ok(circuit)
     }
 
     async fn join(&self, peer: Peer, request: JoinRequest) -> Result<(), RelayError> {
@@ -1356,92 +1061,48 @@ impl Relay {
         Ok(())
     }
 
-    /// Forwards one frame from a circuit socket, through `cached` once the first frame found the
-    /// other end ([`CachedRoute`]); the relay-wide lock is taken only for that first frame, or
-    /// again once the circuit is gone so the refusal matches the locked lookup's.
-    async fn forward_cached(
-        &self,
-        cached: &mut Option<CachedRoute>,
-        sender_id: ConnectionId,
-        circuit_id: &CircuitId,
-        bytes: Bytes,
-    ) -> Result<(), RelayError> {
-        if let Some(hit) = cached.as_ref().filter(|hit| hit.route.is_live()) {
-            hit.route.touch(Instant::now());
-            return self.deliver(&hit.recipient, circuit_id, bytes).await;
-        }
-        *cached = None;
-        let hit = self.route_locked(sender_id, circuit_id).await?;
-        let result = self.deliver(&hit.recipient, circuit_id, bytes).await;
-        *cached = Some(hit);
-        result
-    }
-
-    /// Forwards one frame with a lookup under the relay-wide lock (what every frame paid before
-    /// [`CachedRoute`]); the oracle `relay_forward_bench.rs` checks the cached path against.
-    #[cfg(test)]
     async fn forward(
         &self,
         sender_id: ConnectionId,
         circuit_id: &CircuitId,
         bytes: Bytes,
     ) -> Result<(), RelayError> {
-        let hit = self.route_locked(sender_id, circuit_id).await?;
-        self.deliver(&hit.recipient, circuit_id, bytes).await
-    }
-
-    async fn route_locked(
-        &self,
-        sender_id: ConnectionId,
-        circuit_id: &CircuitId,
-    ) -> Result<CachedRoute, RelayError> {
-        let mut state = self.inner.state.lock().await;
-        let Some(attachment) = state.attachments.get(&sender_id) else {
-            return Err(RelayError::policy(
-                "circuit-detached",
-                "socket is no longer attached",
-                true,
-            ));
+        let recipient = {
+            let mut state = self.inner.state.lock().await;
+            let attachment = state.attachments.get(&sender_id).cloned().ok_or_else(|| {
+                RelayError::policy("circuit-detached", "socket is no longer attached", true)
+            })?;
+            let Attachment::Circuit { circuit, role } = attachment else {
+                return Err(RelayError::protocol(
+                    "not-a-circuit",
+                    "only joined circuit sockets may forward binary frames",
+                ));
+            };
+            if &circuit != circuit_id {
+                return Err(RelayError::protocol(
+                    "circuit-mismatch",
+                    "socket attachment does not match its circuit handler",
+                ));
+            }
+            let circuit = state.circuits.get_mut(circuit_id).ok_or_else(|| {
+                RelayError::policy("circuit-not-found", "relay circuit no longer exists", true)
+            })?;
+            if !circuit.ready {
+                return Err(RelayError::protocol(
+                    "circuit-not-ready",
+                    "wait for ready before sending binary frames",
+                ));
+            }
+            circuit.last_activity = Instant::now();
+            match role {
+                RelayRole::Daemon => circuit.client.clone(),
+                RelayRole::Client => circuit.daemon.clone(),
+            }
+            .ok_or_else(|| {
+                RelayError::policy("peer-detached", "circuit peer is no longer attached", true)
+            })?
         };
-        let Attachment::Circuit { circuit, role } = attachment else {
-            return Err(RelayError::protocol(
-                "not-a-circuit",
-                "only joined circuit sockets may forward binary frames",
-            ));
-        };
-        if circuit != circuit_id {
-            return Err(RelayError::protocol(
-                "circuit-mismatch",
-                "socket attachment does not match its circuit handler",
-            ));
-        }
-        let role = *role;
-        let circuit = state.circuits.get_mut(circuit_id).ok_or_else(|| {
-            RelayError::policy("circuit-not-found", "relay circuit no longer exists", true)
-        })?;
-        if !circuit.ready {
-            return Err(RelayError::protocol(
-                "circuit-not-ready",
-                "wait for ready before sending binary frames",
-            ));
-        }
-        circuit.route.touch(Instant::now());
-        let recipient = match role {
-            RelayRole::Daemon => circuit.client.clone(),
-            RelayRole::Client => circuit.daemon.clone(),
-        }
-        .ok_or_else(|| {
-            RelayError::policy("peer-detached", "circuit peer is no longer attached", true)
-        })?;
-        Ok(CachedRoute { recipient, route: circuit.route.clone() })
-    }
 
-    async fn deliver(
-        &self,
-        recipient: &Peer,
-        circuit_id: &CircuitId,
-        bytes: Bytes,
-    ) -> Result<(), RelayError> {
         if let Err(error) = recipient.send_binary(bytes) {
             self.terminate_circuit(circuit_id, error.clone()).await;
             return Err(error);
@@ -1458,23 +1119,8 @@ impl Relay {
             match attachment {
                 Attachment::Control { slot } => {
                     if state.controls.get(&slot).is_some_and(|control| control.peer.id == peer_id) {
-                        // A daemon that closes its socket once its ticket ran out, before the
-                        // sweep saw it, lapsed all the same.
-                        let lapsed = state.controls.remove(&slot).is_some_and(|control| {
-                            control.ends_with_its_ticket() && control.deadline <= Instant::now()
-                        });
+                        state.controls.remove(&slot);
                         release_control_socket(&mut state, &slot);
-                        let max_slots = self.inner.config.max_slots;
-                        if lapsed {
-                            remember_lapse(&mut state, slot.clone(), Instant::now(), max_slots);
-                        } else if self.inner.waker.is_some() {
-                            wake::remember_gone(
-                                &mut state,
-                                slot.clone(),
-                                Instant::now(),
-                                max_slots,
-                            );
-                        }
                     }
                     let pending = state
                         .circuits
@@ -1491,10 +1137,6 @@ impl Relay {
                     Vec::new()
                 }
                 Attachment::Circuit { circuit, .. } => remove_circuit(&mut state, &circuit),
-                Attachment::Standby { slot } => {
-                    inline::remove_standby(&mut state, &slot, peer_id);
-                    Vec::new()
-                }
             }
         };
         for peer in peers {
@@ -1519,9 +1161,8 @@ impl Relay {
     }
 
     async fn cleanup_expired(&self, now: Instant) {
-        let (expired_controls, expired_circuits, expired_standbys) = {
+        let (expired_controls, expired_circuits) = {
             let mut state = self.inner.state.lock().await;
-            let expired_standbys = inline::expire_standbys(&mut state, now);
             let control_slots = state
                 .controls
                 .iter()
@@ -1533,23 +1174,16 @@ impl Relay {
                 if let Some(control) = state.controls.remove(&slot) {
                     state.attachments.remove(&control.peer.id);
                     release_control_socket(&mut state, &slot);
-                    if control.ends_with_its_ticket() {
-                        remember_lapse(&mut state, slot, now, self.inner.config.max_slots);
-                    } else if self.inner.waker.is_some() {
-                        wake::remember_gone(&mut state, slot, now, self.inner.config.max_slots);
-                    }
                     expired_controls.push(control.peer);
                 }
             }
-            state.lapsed.retain(|_, at| now.saturating_duration_since(*at) < LAPSE_REMEMBERED);
-            wake::expire(&mut state, now, self.inner.config.wake_wait);
 
             let circuit_ids = state
                 .circuits
                 .iter()
                 .filter(|(_, circuit)| {
                     if circuit.ready {
-                        now.saturating_duration_since(circuit.route.last_activity())
+                        now.saturating_duration_since(circuit.last_activity)
                             >= self.inner.config.idle_timeout
                     } else {
                         now.saturating_duration_since(circuit.created_at)
@@ -1563,9 +1197,8 @@ impl Relay {
                 .flat_map(|id| remove_circuit(&mut state, &id))
                 .collect::<Vec<_>>();
             prune_inactive_slot_usage(&mut state, now);
-            (expired_controls, expired_circuits, expired_standbys)
+            (expired_controls, expired_circuits)
         };
-        inline::close_expired_standbys(expired_standbys);
 
         for peer in expired_controls {
             peer.shutdown(CloseNotice::error(RelayError::policy(
@@ -1584,7 +1217,7 @@ impl Relay {
     }
 
     async fn write_socket(
-        mut socket: impl SocketWriter,
+        mut socket: SplitSink<WebSocket, Message>,
         mut outbound: mpsc::Receiver<Outbound>,
         mut shutdown: watch::Receiver<Option<CloseNotice>>,
     ) {
@@ -1634,7 +1267,7 @@ impl Relay {
         }
     }
 
-    async fn write_outbound(socket: &mut impl SocketWriter, message: Outbound) -> bool {
+    async fn write_outbound(socket: &mut SplitSink<WebSocket, Message>, message: Outbound) -> bool {
         match message {
             Outbound::Control(control) => match serde_json::to_string(&control) {
                 Ok(text) => socket.send(Message::Text(text.into())).await.is_ok(),
@@ -1721,8 +1354,6 @@ fn join_claims(
         generation: Some(generation),
         issued_at_unix: validity.0,
         expires_at_unix: validity.1,
-        grant: None,
-        region: None,
     }
 }
 
@@ -1805,19 +1436,6 @@ fn admit_slot_allocation(
     Ok(())
 }
 
-/// Records that `slot`'s registration lapsed at `now` ([`RelayState::lapsed`]), holding at most
-/// `max_slots` such records: the oldest goes first.
-fn remember_lapse(state: &mut RelayState, slot: String, now: Instant, max_slots: usize) {
-    if !state.lapsed.contains_key(&slot)
-        && state.lapsed.len() >= max_slots.max(1)
-        && let Some(oldest) =
-            state.lapsed.iter().min_by_key(|(_, at)| **at).map(|(slot, _)| slot.clone())
-    {
-        state.lapsed.remove(&oldest);
-    }
-    state.lapsed.insert(slot, now);
-}
-
 fn release_control_socket(state: &mut RelayState, slot: &str) {
     if let Some(usage) = state.slot_usage.get_mut(slot) {
         usage.control_sockets = usage.control_sockets.saturating_sub(1);
@@ -1854,7 +1472,6 @@ fn remove_circuit(state: &mut RelayState, circuit_id: &CircuitId) -> Vec<Peer> {
     let Some(circuit) = state.circuits.remove(circuit_id) else {
         return Vec::new();
     };
-    circuit.route.live.store(false, Ordering::Release);
     if let Some(usage) = state.slot_usage.get_mut(&circuit.slot) {
         let count =
             if circuit.ready { &mut usage.active_circuits } else { &mut usage.pending_circuits };
@@ -1873,12 +1490,15 @@ fn remove_circuit(state: &mut RelayState, circuit_id: &CircuitId) -> Vec<Peer> {
     peers
 }
 
-/// A peer names the one remote protocol it speaks; the relay serves any inside its range and
-/// refuses the rest with the typed `version.incompatible`, naming the side to update (hq RFD 0224).
 fn validate_protocol(protocol: u8) -> Result<(), RelayError> {
-    ProtocolRange::ours().negotiate(ProtocolRange::exactly(protocol)).map(|_| ()).map_err(
-        |refusal| RelayError::protocol(refusal.code(), refusal.message("the peer", "the relay")),
-    )
+    if protocol == REMOTE_PROTOCOL_VERSION {
+        Ok(())
+    } else {
+        Err(RelayError::protocol(
+            "unsupported-protocol",
+            format!("relay protocol {protocol} is unsupported, expected {REMOTE_PROTOCOL_VERSION}"),
+        ))
+    }
 }
 
 fn validate_slot(slot: &str) -> Result<(), RelayError> {
@@ -1924,5 +1544,763 @@ fn validate_ticket_size(ticket: &str) -> Result<(), RelayError> {
 }
 
 #[cfg(test)]
-#[path = "relay_tests.rs"]
-mod tests;
+mod tests {
+    use std::net::SocketAddr;
+
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+    use tokio::task::JoinHandle;
+    use tokio::time::timeout;
+    use tokio_tungstenite::tungstenite::Message as ClientMessage;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::http::{HeaderValue, header::ORIGIN};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+
+    use super::*;
+
+    const RELAY_CONTROL_CONFORMANCE: &str =
+        include_str!("../../cmux-remote-protocol/tests/fixtures/relay-control-v1.jsonl");
+
+    #[test]
+    fn relay_control_matches_shared_wire_fixture() {
+        for encoded in RELAY_CONTROL_CONFORMANCE.lines() {
+            let control: RelayControl = serde_json::from_str(encoded).unwrap();
+            assert_eq!(serde_json::to_string(&control).unwrap(), encoded);
+        }
+    }
+
+    type TestSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+    struct TestServer {
+        address: SocketAddr,
+        relay: Relay,
+        task: JoinHandle<()>,
+    }
+
+    impl TestServer {
+        async fn start(config: RelayConfig) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let relay = Relay::new(config).unwrap();
+            let (listener, router) = relay.server_parts(listener);
+            let task = tokio::spawn(async move {
+                axum::serve(listener, router).await.unwrap();
+            });
+            Self { address, relay, task }
+        }
+
+        async fn connect(&self) -> TestSocket {
+            let url = format!("ws://{}/v1/relay", self.address);
+            connect_async(url).await.unwrap().0
+        }
+    }
+
+    impl Drop for TestServer {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    async fn send_control(socket: &mut TestSocket, control: RelayControl) {
+        let text = serde_json::to_string(&control).unwrap();
+        socket.send(ClientMessage::Text(text.into())).await.unwrap();
+    }
+
+    async fn receive_control(socket: &mut TestSocket) -> RelayControl {
+        loop {
+            let message = timeout(Duration::from_secs(2), socket.next())
+                .await
+                .expect("timed out waiting for relay control")
+                .expect("relay closed before control response")
+                .unwrap();
+            match message {
+                ClientMessage::Text(text) => return serde_json::from_str(&text).unwrap(),
+                ClientMessage::Ping(bytes) => {
+                    socket.send(ClientMessage::Pong(bytes)).await.unwrap();
+                }
+                other => panic!("expected relay control text, got {other:?}"),
+            }
+        }
+    }
+
+    async fn receive_binary(socket: &mut TestSocket) -> Bytes {
+        loop {
+            let message = timeout(Duration::from_secs(2), socket.next())
+                .await
+                .expect("timed out waiting for relay binary frame")
+                .expect("relay closed before binary frame")
+                .unwrap();
+            match message {
+                ClientMessage::Binary(bytes) => return bytes,
+                ClientMessage::Ping(bytes) => {
+                    socket.send(ClientMessage::Pong(bytes)).await.unwrap();
+                }
+                other => panic!("expected opaque binary frame, got {other:?}"),
+            }
+        }
+    }
+
+    async fn register_open_daemon(server: &TestServer, slot: &str) -> TestSocket {
+        let mut daemon = server.connect().await;
+        send_control(
+            &mut daemon,
+            RelayControl::Register {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: slot.into(),
+                ticket: format!("{slot}-daemon-ticket"),
+            },
+        )
+        .await;
+        assert!(matches!(receive_control(&mut daemon).await, RelayControl::Registered { .. }));
+        daemon
+    }
+
+    async fn open_client_control(
+        server: &TestServer,
+        daemon: &mut TestSocket,
+        slot: &str,
+        lane: &str,
+        generation: u64,
+    ) -> TestSocket {
+        let mut client = server.connect().await;
+        send_control(
+            &mut client,
+            RelayControl::Connect {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: slot.into(),
+                ticket: format!("{slot}-client-ticket"),
+                lane: LaneToken(lane.into()),
+                generation,
+                accepts_parked: false,
+            },
+        )
+        .await;
+        assert!(matches!(receive_control(&mut client).await, RelayControl::Allocated { .. }));
+        assert!(matches!(receive_control(daemon).await, RelayControl::Incoming { .. }));
+        client
+    }
+
+    fn provider_ticket(
+        config: &RelayConfig,
+        permission: RelayPermission,
+        lane: Option<LaneToken>,
+        generation: Option<u64>,
+    ) -> String {
+        let issued_at_unix = unix_timestamp(SystemTime::now()).unwrap();
+        provider_ticket_expiring_at(config, permission, lane, generation, issued_at_unix + 60)
+    }
+
+    fn provider_ticket_expiring_at(
+        config: &RelayConfig,
+        permission: RelayPermission,
+        lane: Option<LaneToken>,
+        generation: Option<u64>,
+        expires_at_unix: u64,
+    ) -> String {
+        let role = match permission {
+            RelayPermission::Register => RelayRole::Daemon,
+            RelayPermission::Connect => RelayRole::Client,
+            RelayPermission::Join => panic!("join tickets are minted by the relay"),
+        };
+        let authority = TicketAuthority::hmac_with_issuer(
+            config.ticket_secret.clone().unwrap(),
+            config.ticket_issuer.clone(),
+        )
+        .unwrap();
+        let issued_at_unix = unix_timestamp(SystemTime::now()).unwrap();
+        authority
+            .issue(&RelayTicketClaims {
+                version: RelayTicketClaims::VERSION,
+                issuer: config.ticket_issuer.clone(),
+                permission,
+                role,
+                slot: "slot-a".into(),
+                circuit: None,
+                lane,
+                generation,
+                issued_at_unix,
+                expires_at_unix,
+            })
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn websocket_circuit_registers_pairs_and_forwards_opaque_binary() {
+        let server =
+            TestServer::start(RelayConfig { allow_open: true, ..RelayConfig::default() }).await;
+        let mut daemon_control = server.connect().await;
+        send_control(
+            &mut daemon_control,
+            RelayControl::Register {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                ticket: "daemon-ticket".into(),
+            },
+        )
+        .await;
+        assert!(matches!(
+            receive_control(&mut daemon_control).await,
+            RelayControl::Registered { .. }
+        ));
+
+        let mut client_control = server.connect().await;
+        send_control(
+            &mut client_control,
+            RelayControl::Connect {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                ticket: "client-ticket".into(),
+                lane: LaneToken("interactive".into()),
+                generation: 7,
+                accepts_parked: false,
+            },
+        )
+        .await;
+        let RelayControl::Allocated { circuit, lane, generation, join_ticket: client_join_ticket } =
+            receive_control(&mut client_control).await
+        else {
+            panic!("client did not receive circuit allocation");
+        };
+        assert_eq!(lane, LaneToken("interactive".into()));
+        assert_eq!(generation, 7);
+        let RelayControl::Incoming {
+            circuit: daemon_circuit_id,
+            lane: daemon_lane,
+            generation: daemon_generation,
+            join_ticket: daemon_join_ticket,
+        } = receive_control(&mut daemon_control).await
+        else {
+            panic!("daemon did not receive incoming circuit");
+        };
+        assert_eq!(daemon_circuit_id, circuit);
+        assert_eq!(daemon_lane, lane);
+        assert_eq!(daemon_generation, generation);
+        assert_ne!(client_join_ticket, daemon_join_ticket);
+        assert_ne!(client_join_ticket, "client-ticket");
+        assert_ne!(daemon_join_ticket, "daemon-ticket");
+        assert!(client_join_ticket.starts_with("o2."));
+        assert!(daemon_join_ticket.starts_with("o2."));
+
+        let mut client_circuit = server.connect().await;
+        send_control(
+            &mut client_circuit,
+            RelayControl::Join {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                circuit: circuit.clone(),
+                lane: lane.clone(),
+                generation,
+                ticket: client_join_ticket,
+                role: RelayRole::Client,
+            },
+        )
+        .await;
+        let mut daemon_circuit = server.connect().await;
+        send_control(
+            &mut daemon_circuit,
+            RelayControl::Join {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                circuit: circuit.clone(),
+                lane: lane.clone(),
+                generation,
+                ticket: daemon_join_ticket,
+                role: RelayRole::Daemon,
+            },
+        )
+        .await;
+        let ready =
+            RelayControl::Ready { circuit: circuit.clone(), lane: lane.clone(), generation };
+        assert_eq!(receive_control(&mut client_circuit).await, ready);
+        assert_eq!(
+            receive_control(&mut daemon_circuit).await,
+            RelayControl::Ready { circuit: circuit.clone(), lane, generation }
+        );
+
+        client_circuit
+            .send(ClientMessage::Binary(Bytes::from_static(b"client ciphertext")))
+            .await
+            .unwrap();
+        assert_eq!(
+            receive_binary(&mut daemon_circuit).await,
+            Bytes::from_static(b"client ciphertext")
+        );
+        daemon_circuit
+            .send(ClientMessage::Binary(Bytes::from_static(b"daemon ciphertext")))
+            .await
+            .unwrap();
+        assert_eq!(
+            receive_binary(&mut client_circuit).await,
+            Bytes::from_static(b"daemon ciphertext")
+        );
+
+        assert_eq!(
+            server.relay.health().await,
+            HealthSnapshot {
+                status: "ok",
+                daemon_slots: 1,
+                pending_circuits: 0,
+                ready_circuits: 1,
+            }
+        );
+
+        daemon_circuit
+            .feed(ClientMessage::Binary(Bytes::from_static(b"final authorization rejection")))
+            .await
+            .unwrap();
+        daemon_circuit.feed(ClientMessage::Close(None)).await.unwrap();
+        daemon_circuit.flush().await.unwrap();
+        assert_eq!(
+            receive_binary(&mut client_circuit).await,
+            Bytes::from_static(b"final authorization rejection"),
+            "the relay dropped data queued before its peer disconnected"
+        );
+        let error = receive_control(&mut client_circuit).await;
+        assert!(matches!(
+            error,
+            RelayControl::Error { code, retryable: true, .. } if code == "peer-disconnected"
+        ));
+    }
+
+    /// A register ticket signed with the relay's secret, with explicit times and claims version.
+    /// `signed_issued_at` is the issue time the signature covers; the payload carries
+    /// `issued_at_unix`, so a different value is a tampered ticket.
+    fn signed_register_ticket(
+        config: &RelayConfig,
+        version: u8,
+        issued_at_unix: u64,
+        signed_issued_at: u64,
+        expires_at_unix: u64,
+    ) -> String {
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        use hmac::{Hmac, Mac};
+        let claims = serde_json::json!({
+            "version": version,
+            "issuer": config.ticket_issuer,
+            "permission": "register",
+            "role": "daemon",
+            "slot": "slot-a",
+            "circuit": null,
+            "lane": null,
+            "generation": null,
+            "issued_at_unix": issued_at_unix,
+            "expires_at_unix": expires_at_unix,
+        });
+        let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap());
+        let signing = format!(
+            "cmux-relay-ticket-v2\n{version}\n{}\nregister\ndaemon\nslot-a\n\n\n\n{signed_issued_at}\n{expires_at_unix}",
+            config.ticket_issuer,
+        );
+        let mut mac =
+            Hmac::<sha2::Sha256>::new_from_slice(config.ticket_secret.as_ref().unwrap()).unwrap();
+        mac.update(signing.as_bytes());
+        let signature = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+        format!("v2.{payload}.{signature}")
+    }
+
+    /// A client of the relay socket cannot register with a ticket that lives longer than five
+    /// minutes, was issued more than five minutes ago, is issued in the future past the clock
+    /// skew, has a tampered issue time, or uses the legacy claims version. A ticket of exactly
+    /// five minutes registers.
+    #[tokio::test]
+    async fn register_tickets_outside_lifetime_skew_version_or_signature_are_refused_on_the_wire() {
+        let config = RelayConfig {
+            ticket_secret: Some(vec![9; 32]),
+            ticket_issuer: "relay.test".into(),
+            ..RelayConfig::default()
+        };
+        let server = TestServer::start(config.clone()).await;
+        let now = unix_timestamp(SystemTime::now()).unwrap();
+        let max = RelayTicketClaims::MAX_LIFETIME_SECONDS;
+        let refused = [
+            (
+                "lifetime over five minutes",
+                signed_register_ticket(&config, 2, now, now, now + max + 1),
+            ),
+            (
+                "issued over five minutes ago",
+                signed_register_ticket(&config, 2, now - max - 1, now - max - 1, now + 10),
+            ),
+            (
+                "issued past the clock skew",
+                signed_register_ticket(&config, 2, now + 120, now + 120, now + 200),
+            ),
+            ("tampered issue time", signed_register_ticket(&config, 2, now + 1, now, now + 60)),
+            ("legacy claims version", signed_register_ticket(&config, 1, now, now, now + 60)),
+        ];
+        for (case, ticket) in refused {
+            let mut socket = server.connect().await;
+            send_control(
+                &mut socket,
+                RelayControl::Register {
+                    protocol: REMOTE_PROTOCOL_VERSION,
+                    slot: "slot-a".into(),
+                    ticket,
+                },
+            )
+            .await;
+            let reply = receive_control(&mut socket).await;
+            assert!(
+                matches!(&reply, RelayControl::Error { code, retryable: false, .. } if code == "invalid-ticket"),
+                "{case}: {reply:?}"
+            );
+        }
+        let mut socket = server.connect().await;
+        send_control(
+            &mut socket,
+            RelayControl::Register {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                ticket: signed_register_ticket(&config, 2, now, now, now + max),
+            },
+        )
+        .await;
+        let reply = receive_control(&mut socket).await;
+        assert!(matches!(reply, RelayControl::Registered { .. }), "five-minute ticket: {reply:?}");
+    }
+
+    #[tokio::test]
+    async fn hmac_provider_and_join_tickets_enforce_permission_lane_and_generation() {
+        let config = RelayConfig {
+            ticket_secret: Some(vec![9; 32]),
+            ticket_issuer: "relay.test".into(),
+            ..RelayConfig::default()
+        };
+        let server = TestServer::start(config.clone()).await;
+        let connect_ticket = provider_ticket(
+            &config,
+            RelayPermission::Connect,
+            Some(LaneToken("interactive".into())),
+            Some(19),
+        );
+
+        let mut wrong_provider = server.connect().await;
+        send_control(
+            &mut wrong_provider,
+            RelayControl::Register {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                ticket: connect_ticket.clone(),
+            },
+        )
+        .await;
+        assert!(matches!(
+            receive_control(&mut wrong_provider).await,
+            RelayControl::Error { code, retryable: false, .. } if code == "invalid-ticket"
+        ));
+
+        let mut daemon_control = server.connect().await;
+        send_control(
+            &mut daemon_control,
+            RelayControl::Register {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                ticket: provider_ticket(&config, RelayPermission::Register, None, None),
+            },
+        )
+        .await;
+        assert!(matches!(
+            receive_control(&mut daemon_control).await,
+            RelayControl::Registered { .. }
+        ));
+
+        let lane = LaneToken("interactive".into());
+        let generation = 19;
+        let mut client_control = server.connect().await;
+        send_control(
+            &mut client_control,
+            RelayControl::Connect {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                ticket: connect_ticket,
+                lane: lane.clone(),
+                generation,
+                accepts_parked: false,
+            },
+        )
+        .await;
+        let RelayControl::Allocated { circuit, join_ticket: client_join_ticket, .. } =
+            receive_control(&mut client_control).await
+        else {
+            panic!("client did not receive allocation");
+        };
+        let RelayControl::Incoming { join_ticket: daemon_join_ticket, .. } =
+            receive_control(&mut daemon_control).await
+        else {
+            panic!("daemon did not receive incoming circuit");
+        };
+        assert!(client_join_ticket.starts_with("v2."));
+        assert!(daemon_join_ticket.starts_with("v2."));
+        assert_ne!(client_join_ticket, daemon_join_ticket);
+
+        let mut wrong_join = server.connect().await;
+        send_control(
+            &mut wrong_join,
+            RelayControl::Join {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                circuit: circuit.clone(),
+                lane: LaneToken("bulk".into()),
+                generation,
+                ticket: client_join_ticket.clone(),
+                role: RelayRole::Client,
+            },
+        )
+        .await;
+        assert!(matches!(
+            receive_control(&mut wrong_join).await,
+            RelayControl::Error { code, retryable: false, .. }
+                if code == "circuit-route-mismatch"
+        ));
+
+        let mut client_circuit = server.connect().await;
+        send_control(
+            &mut client_circuit,
+            RelayControl::Join {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                circuit: circuit.clone(),
+                lane: lane.clone(),
+                generation,
+                ticket: client_join_ticket,
+                role: RelayRole::Client,
+            },
+        )
+        .await;
+        let mut daemon_circuit = server.connect().await;
+        send_control(
+            &mut daemon_circuit,
+            RelayControl::Join {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                circuit: circuit.clone(),
+                lane: lane.clone(),
+                generation,
+                ticket: daemon_join_ticket,
+                role: RelayRole::Daemon,
+            },
+        )
+        .await;
+        let ready = RelayControl::Ready { circuit, lane, generation };
+        assert_eq!(receive_control(&mut client_circuit).await, ready);
+        assert_eq!(receive_control(&mut daemon_circuit).await, ready);
+    }
+
+    #[tokio::test]
+    async fn health_endpoint_is_available_without_a_websocket_upgrade() {
+        let server =
+            TestServer::start(RelayConfig { allow_open: true, ..RelayConfig::default() }).await;
+        let mut stream = TcpStream::connect(server.address).await.unwrap();
+        stream
+            .write_all(
+                format!("GET /healthz HTTP/1.1\r\nHost: {}\r\n\r\n", server.address).as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        timeout(Duration::from_secs(2), stream.read_to_end(&mut response)).await.unwrap().unwrap();
+        let response = String::from_utf8(response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.to_ascii_lowercase().contains("connection: close"));
+        assert!(response.contains("\"status\":\"ok\""));
+    }
+
+    #[tokio::test]
+    async fn concurrent_websocket_count_is_bounded() {
+        let config = RelayConfig {
+            max_connections: 1,
+            ..RelayConfig { allow_open: true, ..RelayConfig::default() }
+        };
+        let server = TestServer::start(config).await;
+        let mut first = server.connect().await;
+        send_control(
+            &mut first,
+            RelayControl::Register {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                ticket: "daemon-ticket".into(),
+            },
+        )
+        .await;
+        assert!(matches!(receive_control(&mut first).await, RelayControl::Registered { .. }));
+        let url = format!("ws://{}/v1/relay", server.address);
+        let error = connect_async(url).await.expect_err("second WebSocket upgrade was admitted");
+        assert!(matches!(
+            error,
+            tokio_tungstenite::tungstenite::Error::Http(response)
+                if response.status() == StatusCode::SERVICE_UNAVAILABLE
+        ));
+    }
+
+    #[tokio::test]
+    async fn browser_origin_is_rejected_before_relay_admission() {
+        let config = RelayConfig {
+            max_connections: 1,
+            ..RelayConfig { allow_open: true, ..RelayConfig::default() }
+        };
+        let server = TestServer::start(config).await;
+
+        for path in ["/v1/relay", "/ws"] {
+            let mut request =
+                format!("ws://{}{path}", server.address).into_client_request().unwrap();
+            request
+                .headers_mut()
+                .insert(ORIGIN, HeaderValue::from_static("https://attacker.invalid"));
+            let error =
+                connect_async(request).await.expect_err("browser-origin WebSocket was upgraded");
+            let tokio_tungstenite::tungstenite::Error::Http(response) = error else {
+                panic!("browser-origin rejection was not an HTTP response");
+            };
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert!(response.body().as_ref().is_none_or(Vec::is_empty));
+        }
+
+        let native = server.connect().await;
+        drop(native);
+    }
+
+    #[tokio::test]
+    async fn partial_http_headers_expire_and_raw_admission_remains_bounded() {
+        let config = RelayConfig {
+            http_header_timeout: Duration::from_millis(120),
+            max_http_connections: 1,
+            ..RelayConfig { allow_open: true, ..RelayConfig::default() }
+        };
+        let server = TestServer::start(config).await;
+        let mut slow = TcpStream::connect(server.address).await.unwrap();
+        slow.write_all(b"GET /healthz HTTP/1.1\r\nHost:").await.unwrap();
+
+        let mut queued = TcpStream::connect(server.address).await.unwrap();
+        queued
+            .write_all(
+                format!("GET /healthz HTTP/1.1\r\nHost: {}\r\n\r\n", server.address).as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut first_byte = [0_u8; 1];
+        assert!(timeout(Duration::from_millis(50), queued.read(&mut first_byte)).await.is_err());
+
+        let mut response = first_byte[..0].to_vec();
+        timeout(Duration::from_secs(2), queued.read_to_end(&mut response))
+            .await
+            .expect("queued connection was not admitted after the header deadline")
+            .unwrap();
+        assert!(String::from_utf8(response).unwrap().starts_with("HTTP/1.1 200 OK"));
+
+        let mut discarded = Vec::new();
+        let slow_result = timeout(Duration::from_secs(1), slow.read_to_end(&mut discarded))
+            .await
+            .expect("partial HTTP connection remained open past its deadline");
+        assert!(slow_result.is_ok() || discarded.is_empty());
+    }
+
+    #[tokio::test]
+    async fn per_slot_control_socket_quota_prevents_global_capacity_capture() {
+        let config = RelayConfig {
+            max_control_sockets_per_slot: 2,
+            max_pending_circuits_per_slot: 8,
+            max_allocations_per_second_per_slot: 8,
+            ..RelayConfig { allow_open: true, ..RelayConfig::default() }
+        };
+        let server = TestServer::start(config).await;
+        let mut daemon = register_open_daemon(&server, "slot-a").await;
+        let _first = open_client_control(&server, &mut daemon, "slot-a", "interactive", 1).await;
+
+        let mut second = server.connect().await;
+        send_control(
+            &mut second,
+            RelayControl::Connect {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                ticket: "slot-a-client-ticket".into(),
+                lane: LaneToken("bulk".into()),
+                generation: 1,
+                accepts_parked: false,
+            },
+        )
+        .await;
+        assert!(matches!(
+            receive_control(&mut second).await,
+            RelayControl::Error { code, retryable: true, .. } if code == "slot-control-limit"
+        ));
+        assert_eq!(server.relay.health().await.pending_circuits, 1);
+    }
+
+    #[tokio::test]
+    async fn per_slot_pending_circuit_quota_bounds_repeated_connect() {
+        let config = RelayConfig {
+            max_pending_circuits_per_slot: 1,
+            max_allocations_per_second_per_slot: 8,
+            ..RelayConfig { allow_open: true, ..RelayConfig::default() }
+        };
+        let server = TestServer::start(config).await;
+        let mut daemon = register_open_daemon(&server, "slot-a").await;
+        let mut client =
+            open_client_control(&server, &mut daemon, "slot-a", "interactive", 1).await;
+        send_control(
+            &mut client,
+            RelayControl::Connect {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                ticket: "slot-a-client-ticket".into(),
+                lane: LaneToken("bulk".into()),
+                generation: 1,
+                accepts_parked: false,
+            },
+        )
+        .await;
+        assert!(matches!(
+            receive_control(&mut client).await,
+            RelayControl::Error { code, retryable: true, .. }
+                if code == "slot-pending-circuit-limit"
+        ));
+        assert_eq!(server.relay.health().await.pending_circuits, 1);
+    }
+
+    #[tokio::test]
+    async fn per_slot_sliding_rate_limit_bounds_repeated_connect() {
+        let config = RelayConfig {
+            max_pending_circuits_per_slot: 8,
+            max_allocations_per_second_per_slot: 1,
+            ..RelayConfig { allow_open: true, ..RelayConfig::default() }
+        };
+        let server = TestServer::start(config).await;
+        let mut daemon = register_open_daemon(&server, "slot-a").await;
+        let mut client =
+            open_client_control(&server, &mut daemon, "slot-a", "interactive", 1).await;
+        send_control(
+            &mut client,
+            RelayControl::Connect {
+                protocol: REMOTE_PROTOCOL_VERSION,
+                slot: "slot-a".into(),
+                ticket: "slot-a-client-ticket".into(),
+                lane: LaneToken("bulk".into()),
+                generation: 1,
+                accepts_parked: false,
+            },
+        )
+        .await;
+        assert!(matches!(
+            receive_control(&mut client).await,
+            RelayControl::Error { code, retryable: true, .. }
+                if code == "slot-allocation-rate-limit"
+        ));
+        assert_eq!(server.relay.health().await.pending_circuits, 1);
+    }
+
+    #[tokio::test]
+    async fn authenticated_control_socket_has_an_idle_deadline() {
+        let config = RelayConfig {
+            lease_duration: Duration::from_secs(2),
+            control_idle_timeout: Duration::from_millis(50),
+            ..RelayConfig { allow_open: true, ..RelayConfig::default() }
+        };
+        let server = TestServer::start(config).await;
+        let mut daemon = register_open_daemon(&server, "slot-a").await;
+        assert!(matches!(
+            receive_control(&mut daemon).await,
+            RelayControl::Error { code, retryable: true, .. } if code == "control-idle-timeout"
+        ));
+    }
+}

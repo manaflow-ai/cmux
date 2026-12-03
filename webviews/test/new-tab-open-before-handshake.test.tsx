@@ -7,14 +7,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
+import { classicField } from "./support/classicNewTabField";
 import { until } from "./support/until";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
-const { classicField } = await importWithDom(() => import("./support/classicNewTabField"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -71,9 +68,12 @@ beforeAll(() => {
   host = window.document.getElementById("root")!;
 });
 
-afterAll(async () => {
+afterAll(() => {
   for (const key of added) delete scope[key];
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const noop = () => {};
@@ -144,7 +144,7 @@ test("a terminal from the New Tab page opens before the handshake, and a refusal
     expect(host.querySelector('[role="listbox"]')).not.toBeNull();
     await submit();
     expect(calls).toEqual([
-      { method: "tab.open", params: { kind: "terminal", text: "echo held", cwd: "/Users/you/src/app", pick: true } },
+      { method: "tab.open", params: { kind: "terminal", text: "echo held", cwd: "/Users/you/src/app" } },
     ]);
     expect(waiting).toHaveLength(0);
     // Plain words for what did not happen, Retry, and the host's own words under Details (2026-11-08).

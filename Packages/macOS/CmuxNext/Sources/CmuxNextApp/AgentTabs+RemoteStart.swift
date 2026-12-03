@@ -1,7 +1,4 @@
 import CmuxNextAgentPane
-import CmuxNextCloud
-import CmuxNextCloudUI
-import CmuxNextCompat
 import CmuxNextTabs
 import CmuxNextDaemon
 import Foundation
@@ -98,46 +95,14 @@ extension AgentTabStore {
         // A default model pick is omitted by the page. After a harness switch it must remain
         // that harness's default, rather than restoring the previous harness's seeded model.
         let model = chosenModel ?? (harness == seed?.harness ? seed?.model : nil)
-        // The owner's model credential its Cloud start chose, else Cloud first use's pick for the harness (read now; never sent to a machine that is not theirs).
-        let credential: CloudAgentCredential?
-        do {
-            credential = ownerLink == nil ? nil : try await cloudCredentials?.launchCredential(chat: key, machine: machine, harness: harness, model: model)
-        } catch let failure as CloudAgentCredentials.Failure {
-            let text = credentialRefusal(failure, harness: harness)
-            showCredentialNotice(text, tab: key, machine: machine, harness: harness)
-            await client.close()
-            throw AgentRemoteStartRefusal(code: "app.model_connection", machine: machineName ?? machine, detail: failure.namingSource(text))
-        } catch {
-            await client.close()
-            throw error
-        }
-        existingView(key, machine: machine)?.clearModelConnectionNotice()
-        let machineHarness = credential?.harness ?? harness
-        let machineModel = credential?.model ?? model
-        do {
-            result = .success(try await CloudSetup.startWithClaudeFallback(
-                cloudCredentials?.claudeAuth(chat: key, machine: machine, harness: harness), isSignedIn: {
-                    guard let ownerLink else { return false }
-                    return await AgentSessionAttachClient.isClaudeSignedIn(endpoint: endpoint, ownerLink: ownerLink)
-                }
-            ) { auth in
-                try await client.start(cwd: fallback, harness: machineHarness, homeConfirmed: home, personKey: personKey, ownerLink: ownerLink, model: machineModel, permissionMode: startPermissionMode(),
-                                       startMode: ownerLink != nil && harness == seed?.harness ? seed?.mode : nil,
-                                       credentials: credential?.env, launchEndpoint: credential?.endpoint,
-                                       credentialConnection: credential.map { cloudCredentials?.credentialBinding($0) ?? $0.connectionID }, claudeAuth: auth, hostedMcpServers: ownerLink != nil ? seed?.hostedMcpServers : nil)
-            })
-        } catch { result = .failure(error) }
+        do { result = .success(try await client.start(cwd: fallback, harness: harness, homeConfirmed: home, personKey: personKey, ownerLink: ownerLink, model: model)) } catch { result = .failure(error) }
         let phases = await client.startPhases
         await client.close()
         switch result {
         case .success(let session):
             // The daemon bound the session on its tab (it is the record's writer); this is the view mirror.
             if self.record(for: scopedKey) != nil { sessions[scopedKey] = session }
-            if let credential {
-                trackModelConnection(credential, tab: key, machine: machine, surface: surface, sessionID: session, harness: harness,
-                                     ownerLink: ownerLink, reconnect: reconnect, endpoint: endpoint)
-            }
-            onRemoteChatStarted?(record.host, session, fallback, machineHarness)
+            onRemoteChatStarted?(record.host, session, fallback, harness)
             return .init(surface: surface, session: session, phases: phases)
         case .failure(let error as AgentSessionAttachError):
             // A start whose answer was lost already bound the tab: show that chat.
@@ -145,62 +110,14 @@ extension AgentTabStore {
                 onRemoteChatStarted?(record.host, session, fallback, harness)
                 return .init(surface: surface, session: session)
             }
-            if error.code == AgentRemoteStartRefusal.connectionKeyRefusedCode,
-               let provider = error.details?["provider"]?.stringValue {
-                let text = String(format: String(localized: "cloud.modelConnection.keyRefused",
-                    defaultValue: "Your %@ key was refused. Replace it in Settings > Models.", bundle: .module.inAppLanguage), provider)
-                showCredentialNotice(text, tab: key, machine: machine, harness: harness)
-                throw AgentRemoteStartRefusal(code: AgentRemoteStartRefusal.connectionKeyRefusedCode,
-                                              machine: machineName ?? machine, detail: text)
-            }
-            if error.code == AgentSessionAttachClient.endpointCredentialsUnsupported {
-                throw AgentRemoteStartRefusal(code: error.code, machine: machineName ?? machine, detail: CloudMachineRoute.tooOld)
-            }
             // A link that came up as a teammate's while the start connected is refused as one.
             let code = AgentSessionAttachError.classified(error.code, teammate: await teammate?() ?? false)
-            throw AgentRemoteStartRefusal.refused(error, code: code, machine: machineName ?? machine, folder: fallback, harness: harness,
-                                                  name: \String.chiefHarnessName) // an agent not signed in there, by name (hq#11225)
+            throw AgentRemoteStartRefusal(code: code, machine: machineName ?? machine, folder: fallback, detail: error.message,
+                                          keyedRestartSafe: error.keyedRestartSafe)
         case .failure(let error):
             throw error
         }
     }
-    func restoreModelConnection(tab: String, machine: String, surface: UInt64, sessionID: String,
-                                ownerLink: @escaping AgentSessionAttachClient.OwnerLink,
-                                reconnect: AgentSessionAttachClient.Reconnect?,
-                                endpoint: @escaping AgentSessionAttachClient.EndpointProvider) async -> Bool {
-        await cloudCredentials?.restoreModelConnection(chat: tab, machine: machine, surface: surface, sessionID: sessionID, ownerLink: ownerLink,
-                                                       reconnect: reconnect, endpoint: endpoint, onDelivered: { [weak self] in
-            self?.existingView(tab, machine: machine)?.clearModelConnectionNotice()
-        }, onRefusal: { [weak self] failure, harness in
-            guard let self else { return }
-            showCredentialNotice(credentialRefusal(failure, harness: harness), tab: tab, machine: machine, harness: harness)
-        }) ?? false
-    }
-
-    private func trackModelConnection(_ credential: CloudAgentCredential, tab: String, machine: String, surface: UInt64, sessionID: String,
-                                      harness: String?, ownerLink: AgentSessionAttachClient.OwnerLink?,
-                                      reconnect: AgentSessionAttachClient.Reconnect?,
-                                      endpoint: @escaping AgentSessionAttachClient.EndpointProvider) {
-        cloudCredentials?.trackModelConnection(credential, chat: tab, machine: machine, surface: surface, sessionID: sessionID, ownerLink: ownerLink,
-                                               reconnect: reconnect, endpoint: endpoint) { [weak self] in
-            guard let self else { return }
-            let text = credentialRefusal(.refused(reason: "chatgpt.reauth_required"), harness: harness)
-            showCredentialNotice(text, tab: tab, machine: machine, harness: harness)
-        }
-    }
-
-    func showCredentialNotice(_ title: String, tab: String, machine: String, harness: String?) {
-        guard let view = existingView(tab, machine: machine) else { return }
-        view.showModelConnectionNotice(title,
-            button: String(localized: "cloud.modelConnection.settings", defaultValue: "Settings", bundle: .module.inAppLanguage)) { [weak self, session = view.model.sessionId] in
-                self?.cloudCredentials?.openModelConnectionSettings(machine: machine, harness: harness, session: session)
-            }
-    }
-
-    func credentialRefusal(_ failure: CloudAgentCredentials.Failure, harness: String?) -> String {
-        failure.modelConnectionNotice(harness: harness, bundle: .module.inAppLanguage)
-    }
-
 }
 
 /// The start of a new chat on another machine, as the remote pane host calls it.
@@ -208,6 +125,13 @@ nonisolated enum AgentTabRemoteStart {
     static let registryPrefix = MachineRegistry.registryHostPrefix
     /// Each request of the start's client but the start (`AgentSessionAttachClient.startTimeout`).
     static let timeout: Duration = .seconds(75)
+
+    /// The project list of a chat on another machine: its workspaces' folders, then the folders the
+    /// machine lists itself, each once, in that order.
+    static func folders(listed: [String], machine: [String]) -> [String] {
+        var seen = Set<String>()
+        return (listed + machine).filter { seen.insert($0).inserted }
+    }
 
     struct Started: Sendable, Equatable {
         let surface: UInt64
@@ -217,4 +141,4 @@ nonisolated enum AgentTabRemoteStart {
     }
 }
 
-extension AgentRemoteStartRefusal { static let folderNeededCode = "app.folder_needed" } // folderNeeded(machine:)'s code (defaults snapshot key)
+extension AgentRemoteStartRefusal { static let folderNeededCode = "app.folder_needed" } // folderNeeded(machine:)'s code (defaults guard key)

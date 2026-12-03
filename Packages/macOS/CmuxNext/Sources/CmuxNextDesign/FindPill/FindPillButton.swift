@@ -20,8 +20,7 @@ final class FindPillButton: ClickableButton {
         if toggle { setButtonType(.pushOnPushOff) }
         isBordered = false
         wantsLayer = true
-        // radius-allow: concentric with the capsule find pill (pill radius less the inset is half the button)
-        layer?.cornerRadius = FindPillMetrics.buttonSize / 2 // radius-allow: concentric in the capsule pill
+        layer?.cornerRadius = FindPillMetrics.buttonSize / 2
         layer?.cornerCurve = .continuous
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([

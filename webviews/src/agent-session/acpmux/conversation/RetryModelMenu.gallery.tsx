@@ -38,13 +38,13 @@ const open: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector('[role="menu"]') !== null);
 };
 
-// Failed replies retain the inline recovery model menu.
+// The chat's last turn (turns.ts marks it retryable and its retryTarget, with the prompt it sends again).
 const lastTurn = {
   id: "summary-2",
   version: 1,
   at: Date.UTC(2026, 9, 20, 21, 41),
   kind: "turnSummary" as const,
-  status: "failed",
+  status: "completed",
   text: "Added retry to the uploader.",
   retryable: true,
   retryTarget: true as const,

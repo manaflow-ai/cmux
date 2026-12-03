@@ -13,38 +13,20 @@ public struct StackAuthClient: AuthClient {
     let apiBaseURL: URL?
     /// Whether a sign-out leaves the server session of this refresh token alone (``revokeSession(accessToken:refreshToken:)``).
     let keepsServerSession: (@Sendable (_ refreshToken: String) async -> Bool)?
-    /// The token store's failed-read count (``AuthClient/tokenReadFailureCount()``),
-    /// when the store is one of ours that reports it.
-    let tokenReadFailures: (@Sendable () async -> UInt64)?
 
     /// Wrap a Stack client app.
-    /// - Parameters:
-    ///   - stack: The configured Stack client to delegate to.
-    ///   - tokenStore: The store `stack` was built over, when it is one of
-    ///     ours: its failed reads are reported so a keychain error is never
-    ///     read as a signed-out store.
-    public init(stack: StackClientApp, tokenStore: (any StackAuthTokenStoreProtocol)? = nil) {
-        self.init(stack: stack, apiBaseURL: nil, keepsServerSession: nil,
-                  tokenReadFailures: Self.failedReadCounter(of: tokenStore))
-    }
-
-    private static func failedReadCounter(
-        of store: (any StackAuthTokenStoreProtocol)?
-    ) -> (@Sendable () async -> UInt64)? {
-        guard let store else { return nil }
-        let reader: @Sendable () async -> UInt64 = {
-            await store.tokenReadFailureCount()
-        }
-        return reader
+    /// - Parameter stack: The configured Stack client to delegate to.
+    public init(stack: StackClientApp) {
+        self.stack = stack
+        self.apiBaseURL = nil
+        self.keepsServerSession = nil
     }
 
     private init(stack: StackClientApp, apiBaseURL: URL?,
-                 keepsServerSession: (@Sendable (_ refreshToken: String) async -> Bool)?,
-                 tokenReadFailures: (@Sendable () async -> UInt64)?) {
+                 keepsServerSession: (@Sendable (_ refreshToken: String) async -> Bool)?) {
         self.stack = stack
         self.apiBaseURL = apiBaseURL
         self.keepsServerSession = keepsServerSession
-        self.tokenReadFailures = tokenReadFailures
     }
 
     /// Build a Stack client from resolved config and a token-store choice.
@@ -78,18 +60,8 @@ public struct StackAuthClient: AuthClient {
                 oauthBrowserSessionPrivacy: oauthBrowserSessionPrivacy
             ),
             apiBaseURL: URL(string: config.apiBaseURL),
-            keepsServerSession: keepsServerSession,
-            tokenReadFailures: Self.failedReadCounter(ofStoreInit: tokenStore)
+            keepsServerSession: keepsServerSession
         )
-    }
-
-    private static func failedReadCounter(ofStoreInit tokenStore: TokenStoreInit) -> (@Sendable () async -> UInt64)? {
-        guard case .custom(let store) = tokenStore else { return nil }
-        return failedReadCounter(of: store as? any StackAuthTokenStoreProtocol)
-    }
-
-    public func tokenReadFailureCount() async -> UInt64 {
-        await tokenReadFailures?() ?? 0
     }
 
     public func accessToken() async -> String? {
@@ -136,8 +108,6 @@ public struct StackAuthClient: AuthClient {
         var summaries: [CMUXAuthTeam] = []
         summaries.reserveCapacity(teams.count)
         for team in teams {
-            // A cmux VM personal tenant is no team (CMUX-380): never listed, so never the selection either.
-            if await team.cmuxVmPersonalTenant { continue }
             summaries.append(CMUXAuthTeam(id: team.id, displayName: await team.displayName, plan: await team.cmuxPlan))
         }
         return summaries
@@ -182,11 +152,7 @@ public struct StackAuthClient: AuthClient {
     }
 
     public func signInWithOAuth(provider: String, anchor: any AuthPresentationAnchoring) async throws {
-#if canImport(AuthenticationServices)
         try await stack.signInWithOAuth(provider: provider, presentationContextProvider: anchor)
-#else
-        throw AuthClientError.unsupported
-#endif
     }
 
     /// The access token exactly as stored: a raw read, no freshness check,
@@ -258,10 +224,5 @@ extension Team {
     /// never crosses an isolation boundary (``CMUXAuthTeam/plan(fromClientReadOnlyMetadata:)``).
     var cmuxPlan: String? {
         CMUXAuthTeam.plan(fromClientReadOnlyMetadata: clientReadOnlyMetadata)
-    }
-
-    /// Whether this is a cmux VM personal tenant (``CMUXAuthTeam/isVmPersonalTenant(clientReadOnlyMetadata:)``).
-    var cmuxVmPersonalTenant: Bool {
-        CMUXAuthTeam.isVmPersonalTenant(clientReadOnlyMetadata: clientReadOnlyMetadata)
     }
 }

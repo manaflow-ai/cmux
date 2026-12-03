@@ -43,16 +43,6 @@ struct CloudNewMachineTests {
         let request = try CloudHandlers.newMachineRequest(Self.invocation(["size": .string("xlarge")]))
         #expect(request.memoryMb == 24576)
         #expect(CloudHandlers.newMachineFields(request, nil)["cpu"] == .int(12), "24 GiB is the 12 vCPU row, not resize's 16")
-        #expect(request.cpu == 12, "the create sends the vCPUs, not only the memory")
-    }
-
-    /// Leo, 2026-11-29: "a user woudl literally want an arbitarry vm at any size from 1 to 64 ... and just... use it for stuff".
-    @Test func anyShapeIsASizeTheCreateSendsAsAsked() throws {
-        let request = try CloudHandlers.newMachineRequest(Self.invocation(["size": .string("6x12")]))
-        #expect(request.cpu == 6)
-        #expect(request.memoryMb == 12 * 1024)
-        let floor = try CloudHandlers.newMachineRequest(Self.invocation(["size": .string("1x2")]))
-        #expect(floor.cpu == 2 && floor.memoryMb == 4096, "below the 2 vCPU floor is raised, not refused")
     }
 
     /// `cmux cloud start-chat --environment` (Leo, 2026-11-06: "Like with a ... environment"): the create takes an
@@ -111,17 +101,6 @@ struct CloudNewMachineTests {
 
     @Test func anUnknownSizeIsRefusedWithTheChoices() {
         #expect(throws: ActionFailure.self) { try CloudHandlers.newMachineRequest(Self.invocation(["size": .string("huge")])) }
-    }
-
-    @Test func pauseExperimentOnlyOptsInNonpersistentMachines() {
-        #expect(CloudMachineRequest().idlePauseMinutes(startedByPerson: false, pauseAgentMachines: false) == nil)
-        #expect(CloudMachineRequest().idlePauseMinutes(startedByPerson: false, pauseAgentMachines: true) == CloudMachineRequest.experimentIdlePauseMinutes)
-        #expect(CloudMachine.idlePauseChoices.contains(CloudMachineRequest.experimentIdlePauseMinutes))
-        // A person's own create keeps the server's idle pause; the toggle names agent machines.
-        #expect(CloudMachineRequest().idlePauseMinutes(startedByPerson: true, pauseAgentMachines: true) == nil)
-        // Persistent stays never-paused either way.
-        #expect(CloudMachineRequest(persistent: true).idlePauseMinutes(startedByPerson: false, pauseAgentMachines: true) == 0)
-        #expect(CloudMachineRequest(persistent: true).idlePauseMinutes(startedByPerson: true, pauseAgentMachines: false) == 0)
     }
 
     @Test func aLaneBootstrapNeedsItsScriptAndAName() {

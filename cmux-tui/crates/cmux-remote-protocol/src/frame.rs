@@ -39,16 +39,6 @@ impl Lane {
         !matches!(self, Self::Tunnel)
     }
 
-    /// The Braid class this lane's frames belong to (RFD 0164 B5).
-    pub const fn braid_class(self) -> cmux_braid_class::Class {
-        use cmux_braid_class::Class;
-        match self {
-            Self::Interactive => Class::Input,
-            Self::Control | Self::Tunnel => Class::Ordered,
-            Self::Bulk => Class::Bulk,
-        }
-    }
-
     fn from_wire(value: u8) -> Result<Self, FrameDecodeError> {
         match value {
             0 => Ok(Self::Interactive),
@@ -182,32 +172,15 @@ impl FrameFlags {
     /// Daemon response to a liveness probe on the control lane, stream zero.
     pub const HEARTBEAT_RESPONSE: Self = Self(1 << 8);
 
-    /// Every flag the decoder accepts, with its stable name for wire diagnostics.
-    pub const NAMED: &'static [(&'static str, Self)] = &[
-        ("reliable", Self::RELIABLE),
-        ("open", Self::OPEN),
-        ("fin", Self::FIN),
-        ("reset", Self::RESET),
-        ("ack-only", Self::ACK_ONLY),
-        ("replay", Self::REPLAY),
-        ("session-close", Self::SESSION_CLOSE),
-        ("heartbeat-request", Self::HEARTBEAT_REQUEST),
-        ("heartbeat-response", Self::HEARTBEAT_RESPONSE),
-    ];
-
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "const fn loop: i < NAMED.len() bounds the index, and iterators are not const"
-    )]
-    const KNOWN: u16 = {
-        let mut mask = 0;
-        let mut i = 0;
-        while i < Self::NAMED.len() {
-            mask |= Self::NAMED[i].1.0;
-            i += 1;
-        }
-        mask
-    };
+    const KNOWN: u16 = Self::RELIABLE.0
+        | Self::OPEN.0
+        | Self::FIN.0
+        | Self::RESET.0
+        | Self::ACK_ONLY.0
+        | Self::REPLAY.0
+        | Self::SESSION_CLOSE.0
+        | Self::HEARTBEAT_REQUEST.0
+        | Self::HEARTBEAT_RESPONSE.0;
 
     pub const fn empty() -> Self {
         Self(0)
@@ -246,17 +219,7 @@ pub struct WireFrame {
 }
 
 impl WireFrame {
-    /// Encodes at this build's newest version. A link that negotiated a version (hq RFD 0224)
-    /// encodes with [`WireFrame::encode_at`] instead.
     pub fn encode(&self) -> Result<Vec<u8>, FrameDecodeError> {
-        self.encode_at(REMOTE_PROTOCOL_VERSION)
-    }
-
-    /// Encodes at `version`, the one the link negotiated; any version this build speaks.
-    pub fn encode_at(&self, version: u8) -> Result<Vec<u8>, FrameDecodeError> {
-        if !crate::ProtocolRange::ours().contains(version) {
-            return Err(FrameDecodeError::UnsupportedVersion(version));
-        }
         if self.payload.len() > MAX_FRAME_PAYLOAD {
             return Err(FrameDecodeError::PayloadTooLarge(self.payload.len()));
         }
@@ -268,7 +231,7 @@ impl WireFrame {
 
         let mut encoded = Vec::with_capacity(HEADER_BYTES + self.payload.len());
         encoded.extend_from_slice(&MAGIC);
-        encoded.push(version);
+        encoded.push(REMOTE_PROTOCOL_VERSION);
         encoded.push(self.lane as u8);
         encoded.extend_from_slice(&self.flags.bits().to_be_bytes());
         encoded.extend_from_slice(&self.session.0);
@@ -294,7 +257,7 @@ impl WireFrame {
             return Err(FrameDecodeError::BadMagic);
         }
         let [version]: [u8; 1] = fields.take();
-        if !crate::ProtocolRange::ours().contains(version) {
+        if version != REMOTE_PROTOCOL_VERSION {
             return Err(FrameDecodeError::UnsupportedVersion(version));
         }
 
@@ -407,14 +370,6 @@ pub enum FrameDecodeError {
     InvalidHeartbeat,
 }
 
-impl FrameDecodeError {
-    /// The typed kind of a decode failure a peer should see: [`crate::VERSION_INCOMPATIBLE`] for a
-    /// frame whose version is outside this build's range, `None` for a malformed frame.
-    pub fn error_kind(&self) -> Option<&'static str> {
-        matches!(self, Self::UnsupportedVersion(_)).then_some(crate::VERSION_INCOMPATIBLE)
-    }
-}
-
 impl fmt::Display for FrameDecodeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -422,21 +377,9 @@ impl fmt::Display for FrameDecodeError {
                 write!(formatter, "frame needs at least {expected} bytes, got {actual}")
             }
             Self::BadMagic => formatter.write_str("frame has invalid magic"),
-            Self::UnsupportedVersion(version) => write!(
-                formatter,
-                "{}",
-                crate::ProtocolRange::ours()
-                    .negotiate(crate::ProtocolRange::exactly(*version))
-                    .err()
-                    .map_or_else(
-                        || format!("unsupported remote protocol version {version}"),
-                        |refusal| format!(
-                            "{}: {}",
-                            refusal.code(),
-                            refusal.message("the frame's sender", "this build")
-                        ),
-                    )
-            ),
+            Self::UnsupportedVersion(version) => {
+                write!(formatter, "unsupported remote protocol version {version}")
+            }
             Self::UnknownLane(lane) => write!(formatter, "frame has unknown lane {lane}"),
             Self::UnknownFlags(flags) => write!(formatter, "frame has unknown flags 0x{flags:04x}"),
             Self::PayloadTooLarge(size) => {
@@ -459,5 +402,48 @@ impl fmt::Display for FrameDecodeError {
 impl std::error::Error for FrameDecodeError {}
 
 #[cfg(test)]
-#[path = "frame_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_close_has_a_canonical_wire_shape() {
+        let frame = WireFrame {
+            session: SessionId([8; 16]),
+            generation: 2,
+            lane: Lane::Control,
+            flags: FrameFlags::RELIABLE.union(FrameFlags::SESSION_CLOSE),
+            sequence: 4,
+            acknowledgement: 3,
+            stream: 0,
+            payload: Vec::new(),
+        };
+        assert_eq!(WireFrame::decode(&frame.encode().unwrap()).unwrap(), frame);
+
+        let mut invalid = frame.clone();
+        invalid.stream = 1;
+        assert_eq!(invalid.encode(), Err(FrameDecodeError::InvalidSessionClose));
+
+        invalid = frame;
+        invalid.flags = FrameFlags::SESSION_CLOSE;
+        assert_eq!(invalid.encode(), Err(FrameDecodeError::InvalidSessionClose));
+    }
+
+    #[test]
+    fn heartbeat_has_a_canonical_wire_shape() {
+        let frame = WireFrame {
+            session: SessionId([8; 16]),
+            generation: 2,
+            lane: Lane::Control,
+            flags: FrameFlags::RELIABLE.union(FrameFlags::HEARTBEAT_REQUEST),
+            sequence: 4,
+            acknowledgement: 3,
+            stream: 0,
+            payload: Vec::new(),
+        };
+        assert_eq!(WireFrame::decode(&frame.encode().unwrap()).unwrap(), frame);
+
+        let mut invalid = frame;
+        invalid.flags = invalid.flags.union(FrameFlags::HEARTBEAT_RESPONSE);
+        assert_eq!(invalid.encode(), Err(FrameDecodeError::InvalidHeartbeat));
+    }
+}

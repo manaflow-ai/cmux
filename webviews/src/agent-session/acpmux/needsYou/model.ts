@@ -11,9 +11,8 @@
 // item with `cmux://needs-you/<permissionId>` (links.ts) instead of restating it.
 import { PrefixFlatCache } from "../conversation/prefixFlatMap";
 import type { AcpmuxAgentPair, AcpmuxPermission, AcpmuxRow, QueuedPrompt } from "../model";
-import { hasPreviews, questionSummary, type AgentQuestion } from "../question/model";
+import { questionSummary, type AgentQuestion } from "../question/model";
 import type { AcpmuxSessionEntry } from "../sessionList";
-import type { HarnessIconSpec } from "../../shared/harnessIcons";
 import { sessionIndex } from "../sessionIndex";
 import type { AttentionTab } from "./attentionTabs";
 
@@ -28,8 +27,7 @@ export type NeedsYouKind = "approval" | "decision" | "verify" | "held" | "input"
 export type NeedsYouAnswer = { id: string; label: string; tone: "allow" | "deny" | "choice" };
 
 /// Who asked: the chat's title and agent, whether it is the Chief, and the chat that started it.
-/// `icon`: the icon the chat set (acpmux `icon`), drawn over its harness mark.
-export type NeedsYouWho = { name: string; harness?: string; icon?: HarnessIconSpec; chief: boolean; via?: string };
+export type NeedsYouWho = { name: string; harness?: string; chief: boolean; via?: string };
 
 export type NeedsYouItem = {
   /// Stable while the ask is open: `acpmux:<permissionId>` (the Feed's key for the same prompt),
@@ -223,19 +221,11 @@ function permissionAnswers(permission: AcpmuxPermission): NeedsYouAnswer[] {
   ];
 }
 
-/// A one-pick question's choices, answered in place. A generic interactive ask (`acp`, whose answer
-/// is a permission option, not a question's reply) and a question with previews open the chat,
-/// where its card shows them.
-export function questionAnswers(question: AgentQuestion): NeedsYouAnswer[] {
+function questionAnswers(question: AgentQuestion): NeedsYouAnswer[] {
   const [item, ...more] = question.items;
-  if (!answersInPlace(question) || !item || more.length > 0 || item.multiSelect || hasPreviews(item)) return [];
-  if (item.options.length > QUICK_CHOICES) return [];
+  if (!item || more.length > 0 || item.multiSelect || item.options.length > QUICK_CHOICES) return [];
   return item.options.map((option) => ({ id: option.id, label: option.label, tone: "choice" as const }));
 }
-
-/// Whether the host can send this question's reply for another chat (`chat.asks.answer` with
-/// `answers`): a question's reply, so not the generic interactive ask, whose answer is an option.
-export const answersInPlace = (question: AgentQuestion) => question.source.harness !== "acp";
 
 const NO_PAIRS: readonly AcpmuxAgentPair[] = [];
 const pairReads = new PrefixFlatCache<AcpmuxRow, AcpmuxAgentPair>((row) =>
@@ -264,7 +254,6 @@ function who(
   return {
     name,
     ...(session?.harness ? { harness: session.harness } : {}),
-    ...(session?.icon ? { icon: session.icon } : {}),
     chief: isChief(session),
     ...(parent ? { via: parent.displayTitle ?? parent.name ?? parent.sessionId } : {}),
   };

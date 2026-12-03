@@ -12,8 +12,6 @@
 // controls sit at the row's place.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { teardownDom } from "./support/domTeardown";
-import { railFrame } from "./support/railFrame";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -109,8 +107,12 @@ const { keepTabOnScreen, tabStops } = await import("../src/ui/tabReach");
 afterEach(() => {
   win.document.getElementById("root")!.replaceChildren();
 });
-afterAll(async () => {
-  await teardownDom(saved, { window: win, scope });
+afterAll(() => {
+  win.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 function turn(n: number, at: number) {
@@ -144,7 +146,6 @@ async function renderPane() {
       </>,
     ),
   );
-  await railFrame();
   return root;
 }
 

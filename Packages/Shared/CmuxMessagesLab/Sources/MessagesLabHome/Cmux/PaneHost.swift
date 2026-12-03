@@ -131,8 +131,6 @@ final class HostView: NSView {
         // The field's clip, its scroll view and the text view (ComposeTextView, as Host.swift):
         // the text view is the scroll view's document, so the clip is what the pane holds.
         addSubview(demo.compose.textView.clip)
-        // cmux: the field's width waits through this pane's live resizes, the window's and its divider drags.
-        demo.compose.textView.liveResizing = { [weak self] in self?.isLiveResizing ?? false }
         // cmux: above the text view's clip (the text leaves its slot free).
         addSubview(sendButton)
         addSubview(listeningLine)
@@ -223,10 +221,8 @@ final class HostView: NSView {
         placeTopFadeView()
         updateTopFadeScrollEdge()
         controller?.placeSendButton(animated: false)
-        // A narrow pane drops the emoji button, then the "+" button, so the draft keeps its line (ComposeChromeLayout).
-        let chrome = ComposeChromeLayout(width: demo.compose.bounds.width)
-        fieldChrome.place(field: demo.compose.fieldRect, plus: chrome.showsPlus ? demo.compose.plusRect : nil,
-                          emoji: chrome.showsEmoji ? CGRect(x: chrome.emojiX, y: demo.compose.plusRect.minY, width: 31, height: 30) : nil)
+        fieldChrome.place(field: demo.compose.fieldRect, plus: demo.compose.plusRect,
+                          emoji: CGRect(x: bounds.width - Fixture.windowWidth + 586.5, y: demo.compose.plusRect.minY, width: 31, height: 30))
         placeQuoteCard(above: demo.compose.fieldRect)
         placeSlashMenu(above: demo.compose.fieldRect)
     }
@@ -242,101 +238,45 @@ final class HostView: NSView {
         super.viewDidMoveToWindow()
         controller?.windowChanged()
         observeWindowPlace()  // MessagesLab b6760b6: another window, another place (PaneHost+WindowPlace.swift)
-        // The view left its window (or came to another) during a live resize: no viewDidEndLiveResize comes from the
-        // old one. It follows the new window's live resize, and out of any window no divider drag's end may reach it
-        // (its layout can go first), as a terminal host's.
-        windowLiveResize = window?.inLiveResize == true
-        if window == nil { paneLiveResize = false }
-        syncLiveResize()
+        restoreClipMaskOutsideLiveResize()
     }
 
     // MARK: Live resize (MessagesLab c483761 resize-drops, Host.swift)
 
-    /// While the pane is resized live: the transcript clip has no mask (a divider drag keeps one that fades, below), and
-    /// the chrome's border is its nine-part image (ChromeView.liveResizing; Home hides the chrome), so no width makes
-    /// the render server draw the transcript offscreen to fit the mask. The clip's mask (WindowView placeMask) clips
-    /// nothing that the window view's own bounds do not, except a top fade (a bare top's, HeaderGlass.swift
-    /// `useBareTop`, or a top fade style's `topMaskStops`, HostView+TopFade.swift), which pauses during the window's
-    /// resize. The empty field keeps its text width (ComposeTextView `deferWidth`). All of it comes back when the resize
-    /// ends (the still pixels are the resting ones).
-    ///
-    /// cmux: the live resizes this pane follows: its window's (AppKit's `viewWillStartLiveResize` to
-    /// `viewDidEndLiveResize`) and a person's drag of the pane's divider or edge (`followPaneResize`, from the cmux
-    /// layout's resize gesture). Either resizes the pane on every display frame, and both take the same paths, except
-    /// that a divider drag keeps a mask that fades (`liveResizeBegan`).
-    private var windowLiveResize = false
-    private(set) var paneLiveResize = false
-    /// Whether a live resize, the window's or a divider drag, resizes this pane now.
-    var isLiveResizing: Bool { windowLiveResize || paneLiveResize }
-    /// Whether the live-resize paths are on (`liveResizeBegan` ran and `liveResizeEnded` has not).
-    private var liveApplied = false
+    /// While the window is resized live: the transcript clip has no mask, and the chrome's border is its nine-part
+    /// image (ChromeView.liveResizing; Home hides the chrome), so no width makes the render server draw the
+    /// transcript offscreen to fit the mask. The clip's mask (WindowView placeMask) clips nothing that the window
+    /// view's own bounds do not, except a bare top's fade (HeaderGlass.swift `useBareTop`), which pauses during the
+    /// drag. Both come back when the resize ends (the still pixels are the resting ones).
     private var restingClipMask: CALayer?
-
-    /// cmux: a divider or edge drag of this pane began (true) or ended and its layout landed (false).
-    func followPaneResize(_ active: Bool) {
-        paneLiveResize = active
-        syncLiveResize()
-    }
-
     override func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
-        windowLiveResize = true
-        syncLiveResize()
-    }
-
-    override func viewDidEndLiveResize() {
-        super.viewDidEndLiveResize()
-        windowLiveResize = false
-        // A divider drag still under way keeps the paths until its own end.
-        syncLiveResize()
-    }
-
-    private func syncLiveResize() {
-        if liveApplied != isLiveResizing {
-            if isLiveResizing { liveResizeBegan() } else { liveResizeEnded() }
-        }
-        // The window's own resize pauses a fade, whichever call turned the paths on first (the pane resize the layout
-        // tells before this view's `viewWillStartLiveResize`, or a move into a window mid-resize).
-        if liveApplied, windowLiveResize { takeClipMaskOff() }
-    }
-
-    /// A live resize began: the clip's mask comes off and the chrome draws its nine-part border. A divider drag alone
-    /// keeps a mask that fades the rows under the top (a see-through window's top fade, the soft mask, a bare top): only
-    /// the window's own live resize pauses a fade. A mask that fades nothing clips nothing the pane's bounds do not.
-    private func liveResizeBegan() {
-        // Recorded with no transcript yet too (Home installs it at the first data): a transcript that comes mid-resize
-        // defers the field's width, and the resize's end places it.
-        liveApplied = true
-        guard let demo else { return }
-        demo.chrome.liveResizing = true
-        let fades = demo.topFade > 0 || !demo.topMaskStops.isEmpty
-        if fades, !windowLiveResize, window?.inLiveResize != true { return }
-        takeClipMaskOff()
-    }
-
-    /// The transcript clip's mask comes off until the live resize ends (`liveResizeEnded` puts it back).
-    private func takeClipMaskOff() {
-        guard let demo, restingClipMask == nil, let m = demo.clip.layer.mask else { return }
+        guard let demo, restingClipMask == nil, let m = demo.clip.layer.mask else { demo?.chrome.liveResizing = true; return }
         restingClipMask = m
         CATransaction.begin(); CATransaction.setDisableActions(true)
         demo.clip.layer.mask = nil
         CATransaction.commit()
+        demo.chrome.liveResizing = true
     }
-
-    /// The live resize ended: the mask and the chrome's border come back, and the field takes the width that waited
-    /// (a window's own end also reaches the text view, `FieldTextView.viewDidEndLiveResize`; a divider drag's comes
-    /// only here).
-    private func liveResizeEnded() {
-        liveApplied = false
+    /// The view left its window (or came to another) during a live resize, so no viewDidEndLiveResize comes: the mask
+    /// is put back unless the new window is itself in a live resize (a pane closed or a tab moved during the drag).
+    private func restoreClipMaskOutsideLiveResize() {
+        guard let demo, let m = restingClipMask, window?.inLiveResize != true else { return }
+        restingClipMask = nil
+        demo.chrome.liveResizing = false
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        demo.clip.layer.mask = m
+        CATransaction.commit()
+    }
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
         guard let demo else { return }
         demo.chrome.liveResizing = false
-        demo.compose.textView.placeWaitingWidth()
-        if let m = restingClipMask {
-            restingClipMask = nil
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            demo.clip.layer.mask = m
-            CATransaction.commit()
-        }
+        guard let m = restingClipMask else { return }
+        restingClipMask = nil
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        demo.clip.layer.mask = m
+        CATransaction.commit()
     }
 
     /// A backing scale change (the window moved to a display with another scale or colour space): the transcript
@@ -354,7 +294,7 @@ final class HostView: NSView {
     private func point(_ e: NSEvent) -> CGPoint { convert(e.locationInWindow, from: nil) }
     override func mouseDown(with event: NSEvent) { controller?.mouseDown(at: point(event), event) }
     override func mouseUp(with event: NSEvent) { controller?.mouseUp(at: point(event), event) }
-    override func menu(for event: NSEvent) -> NSMenu? { NSMenu.systemFree(controller?.menu(at: point(event))) }
+    override func menu(for event: NSEvent) -> NSMenu? { controller?.menu(at: point(event)) }
 
     // Hover (MessagesLab 2a0805d): an attachment in the field shows its remove
     // button. The tracking area exists only while the field holds attachments,
@@ -386,10 +326,7 @@ extension FieldChrome {
     ///
     /// A light theme's glass is as pale as the page, so the field gets a hairline edge of
     /// `edge` (the palette's `composeStroke`: 3:1 on the page, WCAG 1.4.11); dark glass keeps its own rim.
-    /// `fill`: the field's tint over a see-through window (the web composer's surface there), so the
-    /// placeholder reads on it as on the web field; nil keeps the clear system glass.
-    func applyTheme(light: Bool, symbol: NSColor, edge: NSColor? = nil, fill: NSColor? = nil) {
-        if field.tintColor != fill { field.tintColor = fill }
+    func applyTheme(light: Bool, symbol: NSColor, edge: NSColor? = nil) {
         field.wantsLayer = true
         if let layer = field.layer {
             // NSGlassEffectView rounds its glass internally, independently of its backing
@@ -422,8 +359,6 @@ extension FieldChrome {
 final class ChatController: NSObject, NSTextViewDelegate {
     var window: NSWindow? { host.window }
     let host: HostView
-    /// cmux: the rows' scroll position changed (``MessagesLabHomeView/onScrolled``).
-    var onScrolled: (() -> Void)?
     /// The projection, nil until `install` (crash program: no longer an IUO that trapped
     /// when read early).
     private(set) var store: Store?
@@ -436,8 +371,6 @@ final class ChatController: NSObject, NSTextViewDelegate {
     var turnFailureAction: ((PartRef, HomeTurnFailureRowProvider.Action) -> Void)?
     /// cmux: a click on an app link (`URL.isCmuxAppLink`): the host runs it; nil opens nothing.
     var onAppLink: ((URL) -> Void)?
-    /// Each app.links line this transcript logs for a link press (tests; nil in the app).
-    var linkNotes: ((String) -> Void)?
     /// cmux: a click on an agent's pill in an agents row (``HomeAgentFoldRowProvider``): the host opens
     /// that agent (its id, and the pill's frame in window coordinates); nil: the click opens and closes the row.
     var onAgentPill: ((String, CGRect) -> Void)?
@@ -510,8 +443,6 @@ final class ChatController: NSObject, NSTextViewDelegate {
         self?.startAttachmentDrag(request, event)
     }
     private(set) lazy var selection = TranscriptSelection(controller: self)
-    /// cmux: Find in this chat (Cmd-F; TranscriptFind.swift).
-    private(set) lazy var find = TranscriptFind(controller: self)
     /// cmux: Reply to Selection's quote while the reply is written (ChatController+ReplyQuote.swift);
     /// nil: a reply answers the whole message.
     var replyQuote: ReplyQuote? { didSet { if replyQuote != oldValue { updateQuoteCard() } } }
@@ -555,10 +486,6 @@ final class ChatController: NSObject, NSTextViewDelegate {
     var pasteboardHasText: (NSPasteboard) -> Bool = { $0.availableType(from: [.string]) != nil }
     /// cmux: makes the pane's window key after a drop or a pick aimed at it
     /// (PaneHost+DropFocus.swift); tests stub it so no window comes forward.
-    /// cmux: the picture viewer open over the pane, nil once it starts closing (``ChatController/keyboardTarget``).
-    weak var shownPictureViewer: NSView?
-    /// cmux: a click on a picture in the message box waits out the double-click interval (DraftPictureClick.swift).
-    let draftPictureClick = DraftPictureClick()
     var bringWindowForward: (NSWindow) -> Void = { window in
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
@@ -615,7 +542,7 @@ final class ChatController: NSObject, NSTextViewDelegate {
         demo.drawsChrome = false
         // A stream's final message takes its rows' keys: a selection in them goes along (TranscriptSelection.renameRows).
         demo.onRowsRenamed = { [weak self] map in self?.selection.renameRows(map) }
-        demo.onCellDecorated = { [weak self] cell in self?.selection.draw(cell); self?.find.draw(cell) }
+        demo.onCellDecorated = { [weak self] cell in self?.selection.draw(cell) }
         // Flight recorder (HomeFlightRecorder's policy): every engine action, as Host.swift hooks it.
         let shared = store.onChange
         store.onChange = { a, t, o, n in shared?(a, t, o, n); FlightRecorder.shared.action(a) }
@@ -625,11 +552,7 @@ final class ChatController: NSObject, NSTextViewDelegate {
         followKeyState()  // its own window's key state (cx-95476)
         // A window on a display of another scale than the one the view was made at (MessagesLab 258b385).
         followWindowScale()
-        // cmux: the "+" opens the host's + menu above the button (Files, the recent clipboard).
-        host.fieldChrome.onPlus = { [weak self] in
-            guard let self else { return }
-            self.intents?.plusClicked(anchor: self.host.fieldChrome.plus)
-        }
+        host.fieldChrome.onPlus = { [weak self] in self?.intents?.pickAttachments() }
         host.fieldChrome.onEmoji = { [weak self] in self?.roundButtonClicked() }
         demo.compose.onFieldResize = { [weak self] old, new, el, begin in
             self?.host.fieldChrome.animateField(from: old, to: new, el, begin: begin)
@@ -676,16 +599,6 @@ final class ChatController: NSObject, NSTextViewDelegate {
         tv.view.acceptsPastePasteboard = { [weak self] pb in self?.intents?.acceptsAttachments(from: pb) ?? false }
         tv.view.pasteTextBesideAttachments = { [weak self] pb in self?.intents?.attachmentPasteText(from: pb) }
         tv.view.draftAttachmentFile = { [weak self] id in self?.intents?.draftAttachmentFile(id) }
-        // cmux: a click on a picture schedules its open; the field's next press (a double click's second) cancels it.
-        tv.view.onOpenDraftPicture = { [weak self, weak field = tv.view] id, rect, image in
-            guard let self else { return false }
-            self.draftPictureClick.schedule { [weak self, weak field] in
-                guard let self else { return }
-                let from = field.flatMap { f in image.map { (rect: f.convert(rect, to: self.host), image: $0) } }
-                self.openDraftPicture(id, from: from)
-            }
-            return true
-        }
         tv.view.onDropPasteboard = { [weak self] pb in self?.takeDrop(pb) ?? false }
         tv.view.acceptsDropPasteboard = { [weak self] pb in self?.intents?.acceptsDroppedAttachments(from: pb) ?? false }
         tv.view.onDropTargetChange = { [weak self] targeted in self?.intents?.attachmentDropTargeted(targeted) }
@@ -697,16 +610,11 @@ final class ChatController: NSObject, NSTextViewDelegate {
         demo.onScrollPosition = { [weak self] in
             ScaleKeeper.shared.setNeedsApply()
             self?.host.updateTopFadeScrollEdge()
-            self?.scrolledForSaveHover()
             self?.intents?.scrolled()
-            self?.onScrolled?()
         }
         if Self.args.contains("--inactive") { demo.setInactive(true) }
         scheduleWake()
-        // The thread view's outside-click and Esc close work in a chat that takes no replies too (a permalink opens
-        // a thread there); only the reply gestures need a host that takes replies.
-        if intents?.canReply == true { swipe.install() }
-        thread.install()
+        if intents?.canReply == true { swipe.install(); thread.install() }
         host.needsLayout = true
         onInstalled.forEach { $0(self) }
         return store
@@ -730,25 +638,22 @@ final class ChatController: NSObject, NSTextViewDelegate {
         // MessagesLab 7518134: the menu's glyphs and title icons are made before the first open (only
         // images; no view, window or event), on a later pass than this layout.
         RunLoop.main.perform(inModes: [.default]) { MenuGlyphs.warm(); MenuAction.warm() }
-        // TextKit 1, as the composer field (ComposeTextView).
-        let tv = FieldTextView(usingTextLayoutManager: false)
+        let tv = FieldTextView(usingTextLayoutManager: true)
         tv.frame = NSRect(x: 0, y: 0, width: 300, height: 40)
         tv.typingAttributes = ComposeView.typing
         tv.insertText("Warm", replacementRange: NSRange(location: 0, length: 0))
-        tv.textKit1LayOutAll()
+        if let tlm = tv.textLayoutManager { tlm.ensureLayout(for: tlm.documentRange) }
         let r = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 32))
         if let cg = r.image(actions: { ctx in
             TextDraw.line("Warm", font: Fixture.bodyFont, color: .white, x: 2, baseline: 20, in: ctx.cgContext)
         }).cgImage { _ = MorphBubble.boxBlur(cg, radiusPx: 9) }
     }
 
-    /// Gives the pane's keyboard target the keyboard: the compose field, or the picture viewer while it is open.
-    func focusCompose() { if !Self.noFocus { window?.makeFirstResponder(keyboardTarget) } }
+    func focusCompose() { if !Self.noFocus { window?.makeFirstResponder(demo?.compose.textView.view) } }
 
     func dispatch(_ a: Action) {
         guard let store else { return }
         if case .reply(let ref) = a, intents?.canInteract(with: ref.messageId) == false { return }
-        let field = demo.map { ($0.compose.fieldRect, $0.fieldTop) }
         thread.note(a)
         forgetQuote(for: a)
         // MessagesLab bd65bbf (Host.dispatch): a keystroke goes first. Engine jobs due now
@@ -783,16 +688,12 @@ final class ChatController: NSObject, NSTextViewDelegate {
             inKeystrokeFrame = true
             nextFrame { [weak self] in self?.inKeystrokeFrame = false }
         }
-        // A key that kept the field's frame changed only the compose layers (no engine job ran with it: a due one waits
-        // for the next frame, `ahead`), so the scale walk covers the compose tree alone.
-        let keyInField: Bool = { if case .setDraft = a, let demo, let field { return field == (demo.compose.fieldRect, demo.fieldTop) }; return false }()
-        afterEngine(composeOnly: keyInField)
+        afterEngine()
     }
 
-    /// After any engine change: the native views follow the shared geometry. `composeOnly`: only the compose layers
-    /// could have changed (ScaleKeeper walks that tree alone).
-    func afterEngine(composeOnly: Bool = false) {
-        if composeOnly { ScaleKeeper.shared.setNeedsComposeApply(host) } else { ScaleKeeper.shared.setNeedsApply() }
+    /// After any engine change: the native views follow the shared geometry.
+    func afterEngine() {
+        ScaleKeeper.shared.setNeedsApply()
         host.scrollView.syncFromModel()
         if !selection.isEmpty { selection.refresh() }
         if let demo { host.fieldChrome.follow(field: demo.compose.fieldRect) }
@@ -852,65 +753,20 @@ final class ChatController: NSObject, NSTextViewDelegate {
         let draft = store?.state.ui.draft.attachments ?? []
         // An edit can move the pictures: the remove button waits for the pointer to move again.
         demo.compose.inlineHover.hide()
-        // cmux: attachments are in the text (Draft+InlineMarks.swift); the field leads and the draft
-        // follows it (ComposeFieldUndo.swift).
-        let text = followField(tv, draft: draft, compose: demo.compose)
-        composerHistory.textChanged(to: text)
+        // cmux: attachments are in the text (Draft+InlineMarks.swift). An attachment character that
+        // stands for no draft attachment (a pasted U+FFFC, an undo of a removal) leaves the text.
+        if let storage = tv.textStorage {
+            let orphans = ComposeInlineText.orphanRanges(in: storage, keeping: Set(draft.map(\.id)))
+            for r in orphans { storage.replaceCharacters(in: r, with: "") }
+        }
+        composerHistory.textChanged(to: tv.string)
+        dispatch(.setDraft(tv.string))
+        // An attachment whose character the person deleted (Delete, a cut, the remove button) leaves the draft.
+        let shown = Set(tv.textStorage.map(ComposeInlineText.ids(in:)) ?? [])
+        let gone = draft.filter { !shown.contains($0.id) }
+        for a in gone { dispatch(.removeDraftAttachment(a.id)) }
         intents?.draftChanged()
         updateSlashMenu()  // cmux: the `/` menu follows the command
-    }
-
-    /// cmux: the draft takes the field's text and its attachments, in the field's order, and
-    /// returns the text. A picture the field shows that the draft does not have came back (Edit >
-    /// Undo of its deletion, Redo of its paste): the draft takes it in again when the host can
-    /// (`canRestoreDraftAttachment`). An attachment character that stands for no attachment that
-    /// can come back (a plain U+FFFC pasted as text) leaves the text, and with it the field's undo
-    /// entries, whose ranges no longer fit (cmux #48500).
-    private func followField(_ tv: FieldTextView, draft: [Attachment], compose: ComposeView) -> String {
-        let had = Set(draft.map(\.id))
-        var marks = tv.textStorage.map(ComposeInlineText.marks(in:)) ?? []
-        let orphans = marks.filter { m in
-            guard let a = m.attachment else { return true }
-            return !had.contains(a.attachmentID) && intents?.canRestoreDraftAttachment(a.attachmentID) == false
-        }
-        if !orphans.isEmpty, let storage = tv.textStorage {
-            for m in orphans.reversed() { storage.replaceCharacters(in: NSRange(location: m.offset, length: 1), with: "") }
-            tv.forgetUndo()
-            marks = ComposeInlineText.marks(in: storage)
-        }
-        // The draft is a native copy of the field's text (a bridged NSString): each key compares it.
-        let text = String(nativeCopyOf: tv.string)
-        let shown = marks.compactMap(\.attachment)
-        let shownIDs = shown.map(\.attachmentID)
-        // Every key: the same attachments, or some deleted (Delete, a cut, the remove button), in order.
-        if shownIDs.count <= draft.count, Self.isInOrder(shownIDs, in: draft.map(\.id)) {
-            dispatch(.setDraft(text))
-            let kept = Set(shownIDs)
-            for a in draft where !kept.contains(a.id) { dispatch(.removeDraftAttachment(a.id)) }
-            return text
-        }
-        // A picture came back, or the pictures moved: the draft's attachments again, in the field's
-        // order, each at its mark. The field already shows them, so the draft's render leaves it be.
-        compose.draftFollowsField = true
-        defer { compose.draftFollowsField = false }
-        dispatch(.setDraft(Draft.stripMarks(text)))
-        for a in draft { dispatch(.removeDraftAttachment(a.id)) }
-        for m in marks {
-            guard let inline = m.attachment else { continue }
-            let model = draft.first { $0.id == inline.attachmentID } ?? inline.model
-            dispatch(.attachAt(model, m.offset))
-        }
-        tv.typingAttributes = ComposeInlineText.attributes(inline: !shown.isEmpty)
-        return text
-    }
-
-    /// Whether IDS are PARENT's in its order, some left out.
-    private static func isInOrder(_ ids: [ID], in parent: [ID]) -> Bool {
-        var it = parent.makeIterator()
-        return ids.allSatisfy { id in
-            while let next = it.next() { if next == id { return true } }
-            return false
-        }
     }
 
     func escape() {
@@ -932,8 +788,6 @@ final class ChatController: NSObject, NSTextViewDelegate {
     var approvalPress: ApprovalTarget?
 
     func mouseDown(at p: CGPoint, _ e: NSEvent) {
-        // cmux: the hovered picture's save button (HomeMediaSaveHover) takes its own press.
-        if picker == nil, e.clickCount == 1, pressSaveHover(at: p) { return }
         approvalPress = picker == nil ? approvalTarget(at: p) : nil
         if approvalPress != nil { return }
         if let tv = demo?.compose.textView.view, demo?.compose.fieldRect.contains(p) == true { window?.makeFirstResponder(tv); return }
@@ -995,89 +849,65 @@ final class ChatController: NSObject, NSTextViewDelegate {
         if let pressed = approvalPress {
             approvalPress = nil
             if approvalTarget(at: p) == pressed { _ = approvalClicked(at: p) }
-            noteDroppedLinkClick(at: p, "an approval press")
             return
         }
         if linkDragTaken {
             linkDragTaken = false
             _ = selection.mouseUp()
-            noteDroppedLinkClick(at: p, "a link drag")
             return
         }
         if attachmentDragTaken {
             attachmentDragTaken = false
             _ = selection.mouseUp()
-            noteDroppedLinkClick(at: p, "an attachment drag")
             return
         }
         attachmentPress = nil
         let held = hold.fired
         hold.cancel()
-        if held || thread.swallowed(e) { noteDroppedLinkClick(at: p, held ? "a press-and-hold" : "the thread"); return }
-        if selection.mouseUp() { noteDroppedLinkClick(at: p, "a text selection"); return }
-        if e.clickCount == 2 { doubleClicked(p) } else if e.clickCount == 1 { clicked(p) } else { noteDroppedLinkClick(at: p, "click count \(e.clickCount)") }
+        if held || thread.swallowed(e) { return }
+        if selection.mouseUp() { return }
+        if e.clickCount == 2 { doubleClicked(p) } else if e.clickCount == 1 { clicked(p) }
     }
 
-    /// A single click at `p`. A click on a link that something before the link took logs what took it
-    /// (``clickTaker(_:)``, category app.links; goal agent-shortcut-found: run 45968907489's click on
-    /// "turn it on" opened nothing and logged nothing).
     func clicked(_ p: CGPoint) {
-        if let taker = clickTaker(p) { noteDroppedLinkClick(at: p, taker) }
-    }
-
-    /// Runs a single click at `p`; what took it when that ran before the link's turn (the picker, a
-    /// draft chip, the thread, the header or the field's edge, the status line, a long message's band,
-    /// an approval, a turn failure, a Not Delivered mark), nil when the link (or what is under the click
-    /// past the link's turn) took it. Only a click over a link logs the name (noteDroppedLinkClick).
-    func clickTaker(_ p: CGPoint) -> String? {
-        guard let demo else { return "no transcript" }
-        if picker != nil { closePicker(); return "the tapback picker" }
-        if let id = demo.compose.chip(at: p) { dispatch(.removeDraftAttachment(id)); intents?.draftChanged(); return "a draft chip" }
-        if thread.clicked(p) { return "the thread" }
+        guard let demo else { return }
+        if picker != nil { closePicker(); return }
+        if let id = demo.compose.chip(at: p) { dispatch(.removeDraftAttachment(id)); intents?.draftChanged(); return }
+        if thread.clicked(p) { return }
         // cmux: a click on the header strip or the field's edge gives the field the keyboard too.
-        guard p.y > host.titlebarHeight, !demo.compose.fieldRect.insetBy(dx: 0, dy: -2).contains(p) else {
-            focusCompose()
-            return p.y > host.titlebarHeight ? "the message field's edge" : "the header strip"
-        }
+        guard p.y > host.titlebarHeight, !demo.compose.fieldRect.insetBy(dx: 0, dy: -2).contains(p) else { focusCompose(); return }
         // cmux: the Chief's status line opens its turn's details.
-        if let line = demo.statusLineFrame(), line.contains(p) { intents?.statusLineClicked(line, in: host); return "the status line" }
+        if let line = demo.statusLineFrame(), line.contains(p) { intents?.statusLineClicked(line, in: host); return }
         // cmux: a long message's "Show all N lines" band expands it, "Show less" folds it again
         // (the vendored handler had no caller here: the band took no click, Lawrence 2026-10-21).
-        if demo.longTextBandHit(p) { return "a long message's band" }
-        if approvalClicked(at: p) { return "an approval" }
-        if turnFailureClicked(at: p) { return "a turn failure" }
-        // cmux: the red "!" of my Not Delivered message opens Try Again and Delete (Messages' pair).
-        if failedMarkClicked(at: p) { return "a Not Delivered mark" }
-        guard let hit = demo.hit(p) else {
-            // cmux: a click on empty transcript space gives the field the keyboard.
-            focusCompose()
-            return "no bubble under the click"
-        }
-        do {
+        if demo.longTextBandHit(p) { return }
+        if approvalClicked(at: p) { return }
+        if turnFailureClicked(at: p) { return }
+        if let hit = demo.hit(p) {
             // cmux: a link (re-checked at click time, MarkdownLinkPolicy) opens in PaneLinks.
-            if openLink(hit, at: p) { return nil }
+            if openLink(hit, at: p) { return }
             // cmux: a reply's quote shows its words in the original (ChatController+ReplyQuote.swift).
-            if quoteClicked(hit, at: p) { return nil }
+            if quoteClicked(hit, at: p) { return }
             // cmux: a click on an agent's pill opens its chat in the host's agent pane.
             if let onAgentPill, case let .custom(custom) = hit.row.part,
                let pill = HomeAgentFoldRowProvider.pill(custom, at: CGPoint(x: p.x - hit.body.minX, y: p.y - hit.body.minY),
                                                         width: hit.body.width) {
                 onAgentPill(pill.peer, host.convert(pill.rect.offsetBy(dx: hit.body.minX, dy: hit.body.minY), to: nil))
-                return nil
+                return
             }
             // cmux: a picture in a table card opens in the large picture viewer, with the table's other pictures
             // (the user, 2026-11-05: "i want to be able to expand and annotate").
             if case let .custom(custom) = hit.row.part, custom.kind == HomeTableRowProvider.kind,
                openTablePicture(custom, at: CGPoint(x: p.x - hit.body.minX, y: p.y - hit.body.minY), width: hit.body.width,
                                 body: hit.body.origin) {
-                return nil
+                return
             }
             // cmux: an agents row opens or closes (HomeStore.toggleAgentMessages).
-            if intents?.agentRowClicked(hit.row.ref.messageId) == true { return nil }
+            if intents?.agentRowClicked(hit.row.ref.messageId) == true { return }
             // cmux: a Feed row in the main Chief's transcript opens what it is about (HomeFeedRow.url).
             if let url = intents?.feedRowURL(hit.row.ref.messageId) {
                 if url.isCmuxAppLink || url.isHomePathLink { onAppLink?(url) } else { onOpenLink(url, false) }
-                return nil
+                return
             }
             switch hit.row.part {
             // cmux: the bytes come from HomeStore (Host.swift opened a fixture asset).
@@ -1097,8 +927,10 @@ final class ChatController: NSObject, NSTextViewDelegate {
             // (Lawrence 2026-10-18: Home focused means the message box has the keyboard).
             default: focusCompose()
             }
-            return nil
+            return
         }
+        // cmux: a click on empty transcript space gives the field the keyboard.
+        focusCompose()
     }
 
     /// Real Messages (MessagesLab 7f1a811): a double-click on a bubble selects

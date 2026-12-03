@@ -29,7 +29,7 @@ public nonisolated struct TooltipSurface: Hashable, Sendable {
     /// above it (about 0.7 dark, 0.6 light; Leo 2026-10-18: tooltips were too opaque at 0.86).
     public static let minimumTintAlpha: Double = 0.6
     /// The most tint alpha: above it the tooltip reads as a solid card, not glass (Leo: glass,
-    /// never opaque). A theme that needs more moves its tint and ink instead (`init(fill:ink:)`).
+    /// never opaque). A theme that needs more moves its tint and ink instead (`legible`).
     public static let maximumTintAlpha: Double = 0.9
     /// The shadow: elevation 1, small and tight (`--elevation-1` in pages).
     @MainActor public static var shadow: Elevation { PopupStyle.elevation1 }
@@ -44,34 +44,66 @@ public nonisolated struct TooltipSurface: Hashable, Sendable {
     /// laid on any backdrop.
     public var tint: ThemeRGB
 
-    /// The surface for `fill` and `ink`: Rust walks the ink and the tint until both read (`hover.tooltipSurface`).
-    /// The ink must keep 4.5:1 over `fill` itself, the opaque surface Reduce Transparency draws under the same ink
-    /// (Codex review of #23970: #839496 over #0A333E read 4.27:1 there), so an ink that misses is first walked toward
-    /// its own extreme (white or black), in 1% steps, until it reads. The tint is then `fill` at the least alpha from
-    /// `minimumTintAlpha` to `maximumTintAlpha` at which the ink keeps 4.5:1 over it laid on black and on white, as
-    /// drawn and as rounded for pages; else its color is walked away from the ink until it has one; at that extreme,
-    /// the ink is walked further toward its own. A fill no walked ink reads on (mid grey under white) takes the
-    /// extreme ink that reads best on it over the opposite extreme's tint, so the result is always translucent.
     public init(fill: ThemeRGB, ink: ThemeRGB) {
-        struct Color: Codable {
-            let red, green, blue, alpha: Double
-            init(_ c: ThemeRGB) { red = c.red; green = c.green; blue = c.blue; alpha = c.alpha }
-            var rgb: ThemeRGB { ThemeRGB(red: red, green: green, blue: blue, alpha: alpha) }
-        }
-        struct Request: Encodable { let fill, ink: Color }
-        struct Reply: Decodable { let fill, ink, tint: Color }
-        let opaque = Color(fill.withAlpha(1))
-        let reply = DesignCore.value(
-            "hover.tooltipSurface", Request(fill: Color(fill), ink: Color(ink)),
-            else: Reply(fill: opaque, ink: Color(ink.withAlpha(1)), tint: Color(fill.withAlpha(Self.maximumTintAlpha))))
-        self.fill = reply.fill.rgb
-        self.ink = reply.ink.rgb
-        tint = reply.tint.rgb
+        self.fill = fill.withAlpha(1)
+        let legible = Self.legible(fill: self.fill, ink: ink.withAlpha(1))
+        self.ink = legible.ink
+        tint = legible.tint
     }
 
     /// The surface for a theme.
     public init(_ tokens: ThemeTokens, lift: Double) {
         self.init(fill: tokens.opaqueOverlayFill(lift: lift), ink: tokens.textPrimary)
+    }
+
+    /// The ink and the tint for `fill` and `ink`. The ink must keep 4.5:1 over `fill` itself, the
+    /// opaque surface Reduce Transparency draws under the same ink (Codex review of #23970: #839496
+    /// over #0A333E read 4.27:1 there), so an ink that misses is first walked toward its own extreme
+    /// (white or black), in 1% steps, until it reads. The tint is then `fill` at `tintAlpha` when it
+    /// has one; else its color is walked away from the ink until it has one; at that extreme, the
+    /// ink is walked further toward its own. A fill no walked ink reads on (mid grey under white)
+    /// takes the extreme ink that reads best on it over the opposite extreme's tint, which reads at
+    /// `minimumTintAlpha` over any backdrop, so the result is always translucent.
+    public static func legible(fill: ThemeRGB, ink: ThemeRGB) -> (ink: ThemeRGB, tint: ThemeRGB) {
+        let lightInk = ink.relativeLuminance >= fill.relativeLuminance
+        let away: ThemeRGB = lightInk ? .black : .white
+        let inkPole: ThemeRGB = lightInk ? .white : .black
+        let opaque = (0...100).lazy.map { ink.mixed(toward: inkPole, Double($0) / 100) }.first { reads($0, over: fill) }
+        if let ink = opaque {
+            for step in 0...100 {
+                let color = fill.mixed(toward: away, Double(step) / 100)
+                if let alpha = tintAlpha(fill: color, ink: ink) { return (ink, color.withAlpha(alpha)) }
+            }
+            for step in 1...100 {
+                let moved = ink.mixed(toward: inkPole, Double(step) / 100)
+                if let alpha = tintAlpha(fill: away, ink: moved) { return (moved, away.withAlpha(alpha)) }
+            }
+        }
+        let pole: ThemeRGB = ThemeRGB.white.contrast(with: fill) >= ThemeRGB.black.contrast(with: fill) ? .white : .black
+        let under: ThemeRGB = pole == .white ? .black : .white
+        return (pole, under.withAlpha(tintAlpha(fill: under, ink: pole) ?? minimumTintAlpha))
+    }
+
+    /// `ink` keeps 4.5:1 over the opaque `fill`, as drawn and as rounded for pages.
+    static func reads(_ ink: ThemeRGB, over fill: ThemeRGB) -> Bool {
+        min(ink.contrast(with: fill), WebTheme.cssRounded(ink).contrast(with: WebTheme.cssRounded(fill)))
+            >= ThemeTokens.minimumTextContrast
+    }
+
+    /// The least alpha from `minimumTintAlpha` to `maximumTintAlpha` (in 1% steps) at which `ink`
+    /// keeps 4.5:1 over `fill` laid on black and on white, as the native panel draws them and as
+    /// pages get them (`WebTheme.cssRounded`: 8-bit channels; Codex review of #23970, Solarized
+    /// light read 4.500:1 native but 4.485:1 once rounded for pages); nil when none does.
+    public static func tintAlpha(fill: ThemeRGB, ink: ThemeRGB) -> Double? {
+        let least = Int((minimumTintAlpha * 100).rounded())
+        let most = Int((maximumTintAlpha * 100).rounded())
+        let pageInk = WebTheme.cssRounded(ink)
+        for percent in least...most {
+            let tint = fill.withAlpha(Double(percent) / 100)
+            if min(worstContrast(ink: ink, tint: tint), worstContrast(ink: pageInk, tint: WebTheme.cssRounded(tint)))
+                >= ThemeTokens.minimumTextContrast { return tint.alpha }
+        }
+        return nil
     }
 
     /// `ink`'s contrast over `tint` on the worst backdrop: pure black or pure white.

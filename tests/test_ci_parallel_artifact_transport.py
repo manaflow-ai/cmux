@@ -21,7 +21,6 @@ import zlib
 import yaml
 from unittest import mock
 from pathlib import Path
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -470,12 +469,11 @@ class EntryPointTests(unittest.TestCase):
 
 
 class RegistrationTests(unittest.TestCase):
-    def test_transport_files_run_in_the_artifact_transport_step(self):
-        step = (ROOT / "ci/steps.toml").read_text(encoding="utf-8").split("[step.ci-artifact-transport]", 1)[1]
-        step = step.split("\n[step.", 1)[0]
+    def test_transport_files_run_in_the_artifact_transport_workflow(self):
+        workflow = (ROOT / ".github/workflows/ci-artifact-transport.yml").read_text(encoding="utf-8")
         for path in ("scripts/ci/parallel_artifact_download.py", "tests/test_ci_parallel_artifact_transport.py"):
-            self.assertIn(f'"{path}"', step)
-        self.assertIn("python3 tests/test_ci_parallel_artifact_transport.py", step)
+            self.assertIn(f"- {path}\n", workflow)
+        self.assertIn("python3 tests/test_ci_parallel_artifact_transport.py", workflow)
 
     def test_test_is_registered_in_the_execution_registry(self):
         registry = "".join(path.read_text(encoding="utf-8")
@@ -636,89 +634,6 @@ class IOSProductTransportTests(unittest.TestCase):
             self.assertEqual(transport.main(), 0)
         self.assertEqual(output.read_text().strip(), "hit=false")
         self.assertEqual(list(self.root.iterdir()), [output])
-
-
-def make_multi_zip(members) -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as zipped:
-        for member, payload in members:
-            zipped.writestr(member, payload)
-    return buffer.getvalue()
-
-
-class LiveCodeOverlayTransportTests(IOSProductTransportTests):
-    """nightly.yml's live code overlay: two members, both required by name (run 46576744096 stalled 20 min)."""
-
-    MODULES = "live-code-modules-" + "a" * 40 + ".tar.gz"
-
-    def setUp(self):
-        super().setUp()
-        self.overlay = os.urandom(50_000)
-        self.modules = os.urandom(30_000)
-        self.payload = make_multi_zip([("overlay.tar.gz", self.overlay), (self.MODULES, self.modules)])
-
-    def test_overlay_and_modules_are_published_exactly(self):
-        self.restore(kind="live-code")
-        self.assertEqual((self.root / "product/overlay.tar.gz").read_bytes(), self.overlay)
-        self.assertEqual((self.root / f"product/{self.MODULES}").read_bytes(), self.modules)
-        self.assertGreaterEqual(self.max_active, 2)
-
-    def test_live_code_rejects_a_missing_extra_or_aliased_member(self):
-        for members in ([("overlay.tar.gz", b"x")],
-                        [("overlay.tar.gz", b"x"), (self.MODULES, b"y"), ("extra", b"z")],
-                        [("overlay.tar.gz", b"x"), ("../" + self.MODULES, b"y")],
-                        [("overlay.tar.gz", b"x"), ("overlay.tar.gz", b"y")],
-                        [("overlay.tar.gz", b"x"), ("live-code-modules-main.tar.gz", b"y")]):
-            with self.subTest(members=[m for m, _ in members]):
-                self.payload = make_multi_zip(members)
-                with self.assertRaisesRegex(transport.TransportError, "unexpected artifact contents"):
-                    self.restore(kind="live-code")
-                self.assertFalse((self.root / "product").exists())
-
-    def test_live_code_entrypoint_lands_in_runner_temp_live_code(self):
-        output = self.root / "output"
-        real_restore = transport.restore_aggregate
-
-        def restore(*args, **kwargs):
-            return real_restore(*args, **kwargs, metadata=self.metadata(), fetch_zip=self.fetch)
-
-        env = {"RUNNER_TEMP": str(self.root), "GITHUB_OUTPUT": str(output),
-               "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_RUN_ID": "9",
-               "ARTIFACT_ID": "77", "ARTIFACT_PROVIDER_DIGEST": hashlib.sha256(self.payload).hexdigest(),
-               "ARTIFACT_PRODUCT_KIND": "live-code", "GH_TOKEN": "must-not-reach-blob"}
-        with mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.object(transport, "restore_aggregate", side_effect=restore):
-            self.assertEqual(transport.main(), 0)
-        self.assertEqual((self.root / "live-code/overlay.tar.gz").read_bytes(), self.overlay)
-        self.assertIn("hit=true", output.read_text())
-
-    # The inherited iOS cases assume a single-member payload of a different kind.
-    test_ios_archive_is_downloaded_in_parallel_and_published_exactly = None
-    test_ios_member_is_rejected_by_unchanged_macos_default = None
-    test_ios_selector_rejects_macos_member_and_path_aliases = None
-    test_ios_bad_digest_or_size_never_publishes = None
-    test_ios_foreign_run_or_unpinned_digest_does_not_download = None
-    test_ios_entrypoint_uses_fixed_destination_and_reports_hit_only_after_verification = None
-    test_ios_entrypoint_integrity_miss_enables_canonical_fallback = None
-    test_unknown_kind_cannot_choose_a_destination = None
-
-
-class LiveCodeOverlayWiringTests(unittest.TestCase):
-    def test_sign_job_tries_parallel_ranges_then_the_unchanged_download(self):
-        jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
-        build, sign = jobs["build-live-code-variant"], jobs["sign-live-code-variant"]
-        self.assertIn("upload-live-code-retry", build["outputs"]["overlay_id"])
-        self.assertIn("artifact-digest", build["outputs"]["overlay_digest"])
-        self.assertEqual(sign["permissions"], {"contents": "read", "actions": "read"})
-        steps = {step.get("name"): step for step in sign["steps"] if isinstance(step, dict)}
-        fast = steps["Download the live code overlay (parallel ranges)"]
-        self.assertTrue(fast["continue-on-error"])
-        self.assertEqual(fast["env"]["ARTIFACT_PRODUCT_KIND"], "live-code")
-        self.assertIn("parallel_artifact_download.py", fast["run"])
-        slow = steps["Download the live code overlay"]
-        self.assertEqual(slow["if"], "steps.live-code-parallel.outputs.hit != 'true'")
-        self.assertEqual(slow["with"]["path"], "${{ runner.temp }}/live-code")
-        self.assertIn('"$RUNNER_TEMP/live-code"', steps["Graft the overlay into the published nightly's app"]["run"])
 
 
 if __name__ == "__main__":

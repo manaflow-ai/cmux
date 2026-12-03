@@ -5,7 +5,6 @@
 // (scripts/agent-pane/reactCompilerPlugin.mjs), draws a harness's mark before its icon is known,
 // then delivers the icon: the compiled mark must redraw.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { settleReact } from "../../../test/support/domTeardown";
 import { JSDOM } from "jsdom";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,8 +37,7 @@ beforeAll(() => {
   }
 });
 
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   for (const [key, value] of saved) {
     if (value === undefined) delete scope[key];
     else scope[key] = value;

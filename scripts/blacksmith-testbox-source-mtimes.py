@@ -44,7 +44,6 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
 import sys
 
 SKIP_DIRS = {".git", "target", ".zig-cache", "zig-cache", "zig-out", "node_modules", ".build", "DerivedData", "testbox-benchmark"}
@@ -204,51 +203,6 @@ def blob_id(path: str) -> str:
     return digest.hexdigest()
 
 
-# Attributes under which git's blob is not the checked-out bytes (a filter, an eol or encoding conversion,
-# $Id$ expansion): those files are hashed from disk, as every file used to be.
-CONVERTING_ATTRS = ("filter", "eol", "working-tree-encoding", "ident")
-
-
-def git_clean_blobs(repo: str) -> dict:
-    """{relative path: blob id} for the tracked regular files whose bytes git knows without reading them.
-
-    restore compared each file's sha1 with the manifest's by reading the whole checkout back: 85,000 files,
-    1.2 GB, read cold right after the seed's ~10 GB restore pushed them out of the page cache. Compile jobs
-    142203384937 and 142203935658 (2026-11-30) spent 136 s and 43 s in it, 2 s of it CPU. Git's index already
-    holds the same id (record hashes "blob <len>\\0<bytes>", git's object id) for every file the checkout wrote;
-    `git update-index --refresh` and `git diff-files` (stat, then content for a stat-dirty file) drop any file changed since, and files under
-    a converting attribute or core.autocrlf are left out. Anything not returned here is hashed from disk, so a
-    missing git, a bare tree or an odd index only costs time."""
-    def git(*args, stdin=None):
-        return subprocess.run(["git", "-C", repo, *args], input=stdin, capture_output=True, check=True).stdout
-    try:
-        if git("rev-parse", "--show-toplevel").decode().strip() != repo:
-            return {}
-        if git("config", "--bool", "--default", "false", "core.autocrlf").decode().strip() != "false":
-            return {}
-        # Stat-dirty entries (a touched but unchanged file) are rehashed and kept; changed ones stay dirty.
-        subprocess.run(["git", "-C", repo, "update-index", "-q", "--refresh"], capture_output=True, check=False)
-        staged = git("ls-files", "--stage", "-z").split(b"\0")
-        dirty = set(git("diff-files", "--name-only", "-z").split(b"\0"))
-        blobs = {}
-        for entry in staged:
-            meta, _, name = entry.partition(b"\t")
-            fields = meta.split()
-            if len(fields) != 3 or fields[0] not in (b"100644", b"100755") or fields[2] != b"0" or name in dirty:
-                continue
-            blobs[name] = fields[1].decode()
-        if not blobs:
-            return {}
-        # check-attr -z output: path NUL attribute NUL value NUL, per path and attribute.
-        attrs = git("check-attr", "-z", "--stdin", *CONVERTING_ATTRS, stdin=b"\0".join(blobs) + b"\0").split(b"\0")
-        for index in range(0, len(attrs) - 2, 3):
-            if attrs[index + 2] != b"unspecified":
-                blobs.pop(attrs[index], None)
-    except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
-        return {}
-    return {os.fsdecode(name): blob for name, blob in blobs.items()}
-
-
 def listing_id(path: str) -> str:
     """Hash of a directory's entry names and kinds: what its mtime tracks."""
     digest = hashlib.sha1()
@@ -314,8 +268,6 @@ def restore(repo: str, manifest: str) -> int:
         print("source-mtimes: no manifest; every source stays fresh (cold build)")
         return 0
     restored = changed = skipped = 0
-    known = git_clean_blobs(repo)
-    safe_dirs = {repo}
     with open(manifest, encoding="utf-8", errors="strict") as handle:
         if handle.readline().rstrip("\n") != MANIFEST_VERSION:
             print("source-mtimes: unknown manifest version; ignoring it")
@@ -339,27 +291,19 @@ def restore(repo: str, manifest: str) -> int:
             if not path.startswith(repo + os.sep) or relative != os.path.relpath(path, repo):
                 skipped += 1
                 continue
-            # Refuse any symlink on the way, so a path cannot leave the repo (each directory checked once).
+            # Refuse any symlink on the way, so a path cannot leave the repo.
             parent = repo
             safe = True
             for component in os.path.relpath(path, repo).split(os.sep):
                 parent = os.path.join(parent, component)
-                if parent in safe_dirs:
-                    continue
                 if os.path.islink(parent):
                     safe = False
                     break
-                if parent != path:
-                    safe_dirs.add(parent)
             exists = os.path.isfile(path) if kind == "F" else os.path.isdir(path)
             if not safe or not exists:
                 skipped += 1
                 continue
-            if kind == "F":
-                identity = known.get(os.path.relpath(path, repo)) or blob_id(path)
-            else:
-                identity = listing_id(path)
-            if identity != blob:
+            if (blob_id(path) if kind == "F" else listing_id(path)) != blob:
                 changed += 1
                 continue
             mtime = int(mtime_ns)

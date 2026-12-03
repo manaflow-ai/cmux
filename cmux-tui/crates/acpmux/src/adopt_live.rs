@@ -92,12 +92,11 @@ fn claude_holder(config: &Path, id: &str) -> Option<LiveUse> {
             return None;
         }
         let record: Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
-        if record.get("sessionId").and_then(Value::as_str) != Some(id) {
+        if record["sessionId"].as_str() != Some(id) {
             return None;
         }
-        let pid = u32::try_from(record.get("pid").and_then(Value::as_u64)?).ok()?;
-        registered_runs(pid, record.get("startedAt").and_then(Value::as_u64))
-            .then_some(LiveUse::Registered { pid })
+        let pid = u32::try_from(record["pid"].as_u64()?).ok()?;
+        registered_runs(pid, record["startedAt"].as_u64()).then_some(LiveUse::Registered { pid })
     })
 }
 
@@ -133,16 +132,16 @@ fn pid_exists(_pid: u32) -> bool {
 
 /// When `pid` started, in milliseconds since the epoch (macOS).
 #[cfg(target_os = "macos")]
-pub(crate) fn pid_start_ms(pid: u32) -> Option<u64> {
-    let (sec, usec) = crate::proc_start::start_time(libc::pid_t::try_from(pid).ok()?)?;
+fn pid_start_ms(pid: u32) -> Option<u64> {
+    let (sec, usec) = crate::cua_v2::start_time(libc::pid_t::try_from(pid).ok()?)?;
     Some(sec.saturating_mul(1000).saturating_add(usec / 1000))
 }
 
 /// When `pid` started, in milliseconds since the epoch (Linux): `/proc/<pid>/stat`'s `starttime`
 /// (clock ticks since boot) after `/proc/stat`'s `btime` (the boot, seconds since the epoch).
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub(crate) fn pid_start_ms(pid: u32) -> Option<u64> {
-    let ticks = crate::owner_exit::process_start(pid)?;
+fn pid_start_ms(pid: u32) -> Option<u64> {
+    let ticks = crate::daemon::owner_exit::process_start(pid)?;
     let stat = std::fs::read_to_string("/proc/stat").ok()?;
     let boot: u64 =
         stat.lines().find_map(|line| line.strip_prefix("btime "))?.trim().parse().ok()?;
@@ -154,7 +153,7 @@ pub(crate) fn pid_start_ms(pid: u32) -> Option<u64> {
 
 /// Elsewhere the registry's pid decides alone.
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
-pub(crate) fn pid_start_ms(_pid: u32) -> Option<u64> {
+fn pid_start_ms(_pid: u32) -> Option<u64> {
     None
 }
 
@@ -187,35 +186,31 @@ const START_SLACK_MS: u64 = 1_000;
 /// `flock` on the thread lock, released at once. No lock file: no writer.
 #[cfg(unix)]
 fn codex_holder(home: &Path, id: &str) -> Option<LiveUse> {
+    use std::os::fd::AsRawFd;
     let dir = home.join("thread-writer-locks");
     let thread = std::fs::File::open(dir.join(format!("{id}.lock"))).ok()?;
     let coordination = std::fs::File::open(dir.join(".coordination.lock")).ok();
-    writer_holds(coordination, &thread).then_some(LiveUse::WriterLock)
-}
-
-/// Whether a Codex writer holds the thread lock `thread`, probed under the home's `coordination`
-/// lock (when the home has one). Neither probe leaves a lock behind: each unlocks before its file
-/// closes ([`cmux_file_lock`]), so a child that another daemon thread forks meanwhile keeps no
-/// Codex lock held through its copy of the descriptor.
-#[cfg(unix)]
-fn writer_holds(coordination: Option<std::fs::File>, thread: &std::fs::File) -> bool {
-    use cmux_file_lock::{FileLock, Kind};
-    // A writer holds it only while it opens its thread lock; wait briefly (50 looks, 10 ms
-    // apart), never forever. Still held after that: a writer is taking the thread lock now, so
-    // the chat is busy.
-    let _coordination = match coordination.map(|file| {
-        FileLock::take_within(
-            file,
-            Kind::Exclusive,
-            std::time::Duration::from_millis(490),
-            std::time::Duration::from_millis(10),
-        )
-    }) {
-        Some(Err(_)) => return true,
-        Some(Ok(lock)) => Some(lock),
-        None => None,
-    };
-    FileLock::held_elsewhere(thread, Kind::Exclusive).unwrap_or(false)
+    if let Some(file) = &coordination {
+        // A writer holds it only while it opens its thread lock; wait briefly, never forever.
+        // Still held after that: a writer is taking the thread lock now, so the chat is busy.
+        let taken = (0..50).any(|attempt| {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            // SAFETY: flock on an open descriptor this function owns.
+            unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+        });
+        if !taken {
+            return Some(LiveUse::WriterLock);
+        }
+    }
+    // SAFETY: flock on the thread lock descriptor this function opened.
+    let held = unsafe { libc::flock(thread.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK);
+    // Closing both descriptors (end of scope) releases what was taken.
+    drop(thread);
+    drop(coordination);
+    held.then_some(LiveUse::WriterLock)
 }
 
 #[cfg(not(unix))]
@@ -332,6 +327,84 @@ fn acpmux_tree(procs: &[Proc]) -> HashSet<u32> {
     tree
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "adopt_live_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn procs(rows: &[(u32, u32, &str)]) -> Vec<Proc> {
+        rows.iter()
+            .map(|&(pid, ppid, command)| Proc { pid, ppid, command: command.to_owned() })
+            .collect()
+    }
+
+    fn host(session_id: &str, host_pid: u32, harness_pid: Option<u32>) -> OwnHost {
+        OwnHost { session_id: session_id.to_owned(), host_pid, harness_pid }
+    }
+
+    /// The machine this was seen on: the app's acpmux, Chief's acpmux and a dev build's
+    /// each run Claude Code under their own agent hosts, and all of them register in
+    /// one `~/.claude/sessions`. A registered `claude` under one of this home's hosts is
+    /// this acpmux's own chat; one under another home's host is open elsewhere.
+    fn machine() -> Vec<Proc> {
+        procs(&[
+            (30816, 1, "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux daemon run"),
+            (
+                70686,
+                30816,
+                "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux __agent-host",
+            ),
+            (70701, 70686, "/opt/homebrew/bin/claude -p --input-format stream-json --resume abc"),
+            // A host the previous daemon started: reparented to launchd, this home's still.
+            (1887, 1, "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux __agent-host"),
+            (1900, 1887, "/bin/sh -c claude"),
+            (1906, 1900, "/opt/homebrew/bin/claude -p --input-format stream-json"),
+            // Chief's acpmux: another home.
+            (50849, 1, "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux daemon run"),
+            (
+                38030,
+                50849,
+                "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux __agent-host",
+            ),
+            (38031, 38030, "/opt/homebrew/bin/claude -p --input-format stream-json"),
+            // A `claude` that chat-a's harness ran from its Bash tool.
+            (70800, 70701, "/bin/zsh -c claude -p --resume other"),
+            (70801, 70800, "/opt/homebrew/bin/claude -p --resume other"),
+            // A `claude` in a terminal.
+            (2523, 2400, "claude"),
+        ])
+    }
+
+    #[test]
+    fn own_host_session_finds_this_homes_harness_by_its_host() {
+        let hosts = [host("chat-a", 70686, None), host("chat-b", 1887, None)];
+        let procs = machine();
+        assert_eq!(own_host_session(70701, &hosts, &procs), Some("chat-a".to_owned()));
+        // Under a wrapper, under a host whose daemon restarted.
+        assert_eq!(own_host_session(1906, &hosts, &procs), Some("chat-b".to_owned()));
+    }
+
+    #[test]
+    fn own_host_session_matches_the_recorded_harness_pid_without_a_process_table() {
+        let hosts = [host("chat-a", 70686, Some(70701))];
+        assert_eq!(own_host_session(70701, &hosts, &[]), Some("chat-a".to_owned()));
+    }
+
+    #[test]
+    fn own_host_session_leaves_another_homes_harness_and_a_terminal_claude_live() {
+        let hosts = [host("chat-a", 70686, Some(70701)), host("chat-b", 1887, None)];
+        let procs = machine();
+        // Chief's acpmux runs it: open elsewhere, though an acpmux runs it.
+        assert_eq!(own_host_session(38031, &hosts, &procs), None);
+        assert_eq!(own_host_session(2523, &hosts, &procs), None);
+        // A `claude` that this home's harness started is not that host's harness.
+        assert_eq!(own_host_session(70801, &hosts, &procs), None);
+        // No host of this home at all.
+        assert_eq!(own_host_session(70701, &[], &procs), None);
+    }
+
+    #[test]
+    fn own_host_session_ends_on_a_parent_cycle() {
+        let procs = procs(&[(10, 11, "a"), (11, 10, "b")]);
+        assert_eq!(own_host_session(10, &[host("x", 99, None)], &procs), None);
+    }
+}

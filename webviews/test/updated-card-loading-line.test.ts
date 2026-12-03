@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import fs from "node:fs";
 import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType } from "playwright";
-import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
+import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("updated-card-loading-line.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -44,7 +44,7 @@ await requireBrowserLane("updated-card-loading-line.test.ts", async () => {
        flushSync(() => root.render(createElement(UpdatedCard, props)));
      };`,
   );
-  const built = await Bun.build({ entrypoints: [entry], format: "iife", target: "browser" });
+  const built = await Bun.build({ entrypoints: [entry], target: "browser" });
   fs.rmSync(dir, { recursive: true, force: true });
   if (!built.success) throw new Error(built.logs.join("\n"));
   const script = await built.outputs[0].text();
@@ -69,10 +69,7 @@ await requireBrowserLane("updated-card-loading-line.test.ts", async () => {
 
   const engines: [string, BrowserType][] = [
     ["chromium", chromium],
-    // WebKit runs where it launches; where it cannot and the lane is not required, it skips (probeEngineOrSkip).
-    ...((await probeEngineOrSkip("updated-card-loading-line webkit", "webkit", webkit))
-      ? [["webkit", webkit] as [string, BrowserType]]
-      : []),
+    ["webkit", webkit],
   ];
   for (const [name, engine] of engines) {
     describe(name, () => {

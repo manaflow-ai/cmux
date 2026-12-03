@@ -17,10 +17,7 @@ import Testing
 /// but keeps its ring until the pane is clicked or typed in.
 @MainActor
 struct WatchedDoneReadTests {
-    /// The pane the person is in: on screen and the focused content of the key window.
-    static let watched = TerminalVisibility(tabSelected: true, paneOnScreen: true, windowShown: true, appActive: true, focused: true)
-    /// A pane on screen beside the one the person is in (a split, Home's terminals beside its chat).
-    static let onScreen = TerminalVisibility(tabSelected: true, paneOnScreen: true, windowShown: true, appActive: true)
+    static let watched = TerminalVisibility(tabSelected: true, paneOnScreen: true, windowShown: true, appActive: true)
 
     struct Arrival {
         let service: NotificationCenterService
@@ -118,41 +115,6 @@ struct WatchedDoneReadTests {
         let marker = TabNotification(notification: NotificationID(rawValue: 4), unread: true, level: level, source: "agent")
         let arrival = try Self.arrive(source: "agent", level: "info", title: "Claude finished", marker: marker, visibility: Self.watched)
         #expect(!arrival.read, "reading the tab would read the \(level) the user has not seen")
-    }
-
-    /// https://github.com/manaflow-ai/cmux/issues/66250: a terminal agent (Claude Code's hook) that
-    /// finishes in a pane on screen but not focused keeps its dot and rings its pane until the
-    /// person goes in. Read on arrival, its ring went within ~80 ms, never seen, and Home's
-    /// terminals, always on screen beside the chat, never rang.
-    @Test func aTurnThatFinishesInAPaneOnlyOnScreenRingsItsPane() throws {
-        let arrival = try Self.arrive(source: "agent", level: "info", title: "Claude finished", visibility: Self.onScreen,
-                                      dismissal: NotificationPreferences().dismissal)
-        #expect(!arrival.read, "a pane the person was not in read its finish on arrival")
-        #expect(arrival.located.tab.showsUnread, "the tab lost its dot")
-        let marks = arrival.service.attentionMarks(for: arrival.located.workspace)
-        #expect(marks[LayoutPaneID(arrival.located.pane.id)] != nil, "the tab shows its dot but its pane draws no ring")
-        #expect(arrival.service.desktop.posted.isEmpty, "a finish on screen posted a banner")
-    }
-
-    /// The terminal's own OSC 7501 done (`claude-code is done`) for a pane only on screen does the same.
-    @Test func aProgramDoneInAPaneOnlyOnScreenRingsItsPane() throws {
-        let records = #"[{"id":"","state":"done","app":"claude-code","updated_seq":"4"}]"#
-        let arrival = try Self.arrive(source: "terminal", level: "info", title: "claude-code is done", records: records,
-                                      visibility: Self.onScreen, dismissal: NotificationPreferences().dismissal)
-        #expect(!arrival.read, "a pane the person was not in read its done on arrival")
-        let marks = arrival.service.attentionMarks(for: arrival.located.workspace)
-        #expect(marks[LayoutPaneID(arrival.located.pane.id)] != nil, "the done's pane draws no ring")
-        #expect(arrival.service.desktop.posted.isEmpty, "a done on screen posted a banner")
-    }
-
-    /// The dot and the ring then clear together when the person goes in (cmux#66105's invariant).
-    @Test func goingIntoThePaneClearsTheDotAndTheRingTogether() throws {
-        let arrival = try Self.arrive(source: "agent", level: "info", title: "Claude finished", visibility: Self.onScreen,
-                                      dismissal: NotificationPreferences().dismissal)
-        arrival.service.interacted(.focus, tab: arrival.located.tab)
-        #expect(arrival.read, "focusing the pane did not read it")
-        #expect(!arrival.located.tab.showsUnread, "the dot stayed after the read")
-        #expect(arrival.service.attentionMarks(for: arrival.located.workspace).isEmpty, "the ring stayed after the read")
     }
 
     @Test func aTurnThatFinishesUnwatchedStaysUnread() throws {

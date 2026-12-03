@@ -2,8 +2,7 @@
   "title": "Consent card of cmux apps install --deploy self-hosted",
   "settings": {
     "labs": {
-      "previewFeatures": true,
-      "appStore": true
+      "previewFeatures": true
     }
   },
   "launch_args": [],

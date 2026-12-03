@@ -37,7 +37,7 @@ const PANE = `
     <a data-expect="default" data-name="web link" class="cv-link cv-chip is-web" href="https://example.com"><span class="cv-chip__label">example.com</span></a>
     <button data-expect="default" data-name="path chip" type="button" class="cv-chip is-path"><span data-expect="default" data-name="path chip label" class="cv-chip__label">App.tsx</span></button>
     <a data-expect="default" data-name="app link" class="cv-link is-app" href="cmux://open">open</a>
-    <button data-expect="default" data-name="needs-you link" type="button" class="cv-link is-needs-you"><svg class="acpmux-needs-you-mark"></svg>Needs you</button>
+    <button data-expect="default" data-name="needs-you link" type="button" class="cv-link is-needs-you"><span class="acpmux-needs-you-dot"></span>Needs you</button>
     <button data-expect="default" data-name="started chat chip" type="button" class="acpmux-started-chip">a chat</button>
     <sup class="cv-fnref"><button data-expect="default" data-name="footnote mark" type="button">1</button></sup>
   </div>

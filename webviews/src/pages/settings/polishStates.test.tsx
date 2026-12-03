@@ -6,8 +6,7 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, click, renderCard, renderPage, rowElement } = await import("./testing");
-const { HarnessesCard } = await import("./components/HarnessesCard");
+const { changeValue, click, renderPage, rowElement } = await import("./testing");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -15,29 +14,19 @@ afterEach(() => {
   page = null;
 });
 
-test("Accounts with no teams says so instead of showing only its buttons", async () => {
+test("Accounts with no accounts says so instead of showing only its buttons", async () => {
   page = await renderPage({
     path: "/settings/accounts",
     setup: (provider) => {
-      provider.accounts = {
-        ...provider.accounts,
-        teamList: {
-          title: "Teams",
-          newTeam: { id: "newTeam", title: "New Team…", disabled: false, destructive: false, help: null },
-          notice: null,
-          received: null,
-          create: null,
-          rows: [],
-          empty: "No teams yet.",
-        },
-      };
+      provider.accounts = { ...provider.accounts, groups: [] };
     },
   });
-  expect(page.container.querySelector('[data-card="accounts"]')?.textContent).toContain("No teams yet.");
+  expect(page.container.querySelector('[data-card="accounts"]')?.textContent).toContain("No accounts found.");
 });
 
 test("Harnesses says it is checking while the first look finds nothing yet", async () => {
-  page = await renderCard(<HarnessesCard />, {
+  page = await renderPage({
+    path: "/settings/agents",
     setup: (provider) => {
       provider.harnesses = { loading: true, problem: null, harnesses: [] };
     },
@@ -46,15 +35,15 @@ test("Harnesses says it is checking while the first look finds nothing yet", asy
 });
 
 test("a theme search that matches nothing says so", async () => {
-  page = await renderPage({ path: "/settings/appearance" });
-  await click(page.container.querySelector('[data-row-key="appearance.appTheme"] [data-theme-picker]')!);
+  page = await renderPage({ path: "/settings/theme" });
+  await click(page.container.querySelector('[data-card="theme"] [data-theme-picker]')!);
   await changeValue(document.querySelector<HTMLInputElement>(".theme-search")!, "no such theme anywhere");
   expect(document.querySelector(".theme-popover")?.textContent).toContain("No themes match.");
 });
 
 test("a setting's summary and a folder's path show their text with no tooltip repeating it", async () => {
   page = await renderPage({
-    path: "/settings/chat?focus=agents.chats.roots",
+    path: "/settings/general",
     mock: {
       values: { "agents.chats.roots": ["/opt/user"] },
       chatFolders: [

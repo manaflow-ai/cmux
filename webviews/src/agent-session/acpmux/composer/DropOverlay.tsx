@@ -11,7 +11,7 @@ import { useLayoutEffect, useRef } from "react";
 import "./dropOverlay.css";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
-import { type DropOverlayState, landingDeadlineMs } from "./dropOverlayState";
+import type { DropOverlayState } from "./dropOverlayState";
 import { DROP_LABELS, dropHint } from "./dropOverlayModel";
 /// The overlay for `state`. `container`: the chat column it draws in (the closest `.acpmux-main`);
 /// unset, it draws in place. `landingTarget`: the composer's box, which the ring goes around (with
@@ -54,27 +54,17 @@ export function DropOverlay({
     if (radius && Number.parseFloat(radius) > 0) overlay.style.setProperty("--acpmux-drop-ring-radius", radius);
     else overlay.style.removeProperty("--acpmux-drop-ring-radius");
   }, [shown, landingTarget]);
-  // The landing ends on the ring's fade, or when the fade is cancelled; a fade that never ends (a
-  // webview too busy or hidden to run it) ends at its deadline, so the ring never stays.
+  // The landing ends on the ring's fade, never on a timer.
   useLayoutEffect(() => {
     const element = sheet.current;
     if (!landing || !element) return;
-    const view = element.ownerDocument.defaultView;
     const end = (event: Event) => {
       if (event.target === element) onLanded();
     };
     element.addEventListener("animationend", end);
-    element.addEventListener("animationcancel", end);
-    const style = view?.getComputedStyle(element);
-    const deadline = landingDeadlineMs(style?.animationName ?? "none", style?.animationDuration ?? "");
     // No animation runs (the app's animations off): nothing will end it, so it ends now.
-    if (deadline === null) onLanded();
-    const timer = deadline === null || !view ? undefined : view.setTimeout(onLanded, deadline);
-    return () => {
-      element.removeEventListener("animationend", end);
-      element.removeEventListener("animationcancel", end);
-      if (timer !== undefined) view?.clearTimeout(timer);
-    };
+    if (element.ownerDocument.defaultView?.getComputedStyle(element).animationName === "none") onLanded();
+    return () => element.removeEventListener("animationend", end);
   }, [landing, onLanded]);
   if (state.phase === "hidden") return null;
   const refused = state.phase === "refused";
@@ -96,7 +86,7 @@ export function DropOverlay({
         <div className="acpmux-drop-ring" />
       </div>
       {refused && (
-        <div className="acpmux-drop-refusal ui-glass ui-glass-floats ui-glass-transient">
+        <div className="acpmux-drop-refusal">
           <span className="acpmux-drop-mark">
             <RefusedMark />
           </span>

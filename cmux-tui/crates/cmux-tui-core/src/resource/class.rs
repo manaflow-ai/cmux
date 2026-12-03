@@ -51,7 +51,6 @@ impl ResourceOperation {
                 | Self::PairingRequestList
                 | Self::FrontendProjectionGet
                 | Self::ChiefEngineGet
-                | Self::ChiefAutomationList
                 | Self::ChiefProfileList
                 | Self::ChiefProfileGet
                 | Self::ChiefProfileAvatarGet
@@ -70,7 +69,6 @@ impl ResourceOperation {
                 | Self::DiffCommentsList
                 | Self::GitDiff
                 | Self::GitFilesList
-                | Self::GitFingerprint
                 | Self::GitFilesSearch
                 | Self::GitStatus
                 | Self::GitWorktreeSetup
@@ -101,7 +99,6 @@ impl ResourceOperation {
                 | Self::NotificationList
                 | Self::AgentList
                 | Self::AgentMessageList
-                | Self::ChatList
                 | Self::SidebarViewGet
                 | Self::ClosedList
                 | Self::WindowRecordList
@@ -109,25 +106,17 @@ impl ResourceOperation {
                 | Self::SettingsList
                 | Self::SettingsGet
                 | Self::SettingsSnapshot
-                | Self::SettingsHistory
                 | Self::KeybindingsGet
-                | Self::LanguagePacksEnsure
                 | Self::BrowserDevicesList
                 | Self::BrowserProfileList
                 | Self::SidebarLayoutGet
                 | Self::SidebarGet
                 | Self::ProjectList
-                | Self::ProjectActionsList
                 | Self::PaletteUsageGet
                 | Self::PaletteRank
-                | Self::ThemeSchemeConvert
-                | Self::ThemeSchemeExport
-                | Self::ThemeSchemeFromImage
-                | Self::ThemeSlotsResolve
                 | Self::StashList
                 | Self::ClassicImportPlan
                 | Self::ConductorImportPlan
-                | Self::BrowserImportRead
                 | Self::CloudVmFirewallList
                 | Self::CloudVmFirewallGet
                 | Self::CloudVmNetworks
@@ -139,11 +128,7 @@ impl ResourceOperation {
                 | Self::CloudOwnerHandoffs
                 | Self::CloudOwnerHarnessLoginCopy
                 | Self::CloudOwnerGithubApp
-                | Self::CloudOwnerGithubRepos
-                | Self::CloudOwnerGithubList
-                | Self::CloudMachineChatAccess
                 | Self::CloudOwnerTurns
-                | Self::CloudArtifactsRead
                 | Self::RoomList
                 | Self::SavedTabGroupList
                 | Self::ScreenGroupGet

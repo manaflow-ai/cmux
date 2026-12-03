@@ -1,5 +1,3 @@
-// The New Tab (web) area's `run` bench (docs/benches/relevance-map.toml): bench-baselines-nightly.yml records it, and a pull
-// request touching the area or this file compares 3 repeats with that baseline (bench-relevance-pr.yml).
 // Opening the new chat's Projects picker (FolderPopover) with many projects, on Chromium: a
 // production build (React Compiler, minified) of bench/project-picker/, the popover alone with N
 // synthetic folders and a stand-in host that answers each badge's `project.icon`. Each round is a
@@ -15,7 +13,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { chromium } from "./browsers";
+import { chromium } from "playwright";
 import { reactWithCompiler } from "../reactCompiler.mjs";
 
 const ROUNDS = Number(process.argv[2] ?? 5);
@@ -53,6 +51,9 @@ const statics = Bun.serve({
   },
 });
 const browser = await chromium.launch({
+  ...(process.env.CMUX_CHROME_HEADLESS_SHELL
+    ? { executablePath: process.env.CMUX_CHROME_HEADLESS_SHELL }
+    : { channel: "chrome" }),
   headless: true,
 });
 

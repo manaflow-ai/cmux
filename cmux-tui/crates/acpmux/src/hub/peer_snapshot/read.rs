@@ -78,72 +78,15 @@ impl Store {
         }
         events.reverse();
         let h = &c.head;
-        // A caller may cap more tightly than the store. Find the newest prompt before
-        // that page in the retained records, falling back to the one persisted before
-        // the run. Never inject a duplicate when the page itself starts a turn.
-        let opener = events
-            .first()
-            .filter(|r| !starts_turn(r))
-            .and_then(|first| {
-                let before = seq_of(first)?;
-                c.records
-                    .as_ref()
-                    .and_then(|records| {
-                        records.range(..before).rev().map(|(_, r)| r).find(|r| starts_turn(r))
-                    })
-                    .or_else(|| {
-                        h.turn_opener.as_ref().filter(|r| {
-                            starts_turn(r)
-                                && of_session(r, key)
-                                && seq_of(r).is_some_and(|s| s < before)
-                        })
-                    })
-            })
-            .filter(|r| {
-                bytes.saturating_add(usize::try_from(record_bytes(r)).unwrap_or(usize::MAX))
-                    <= max_bytes
-            });
         json!({
             "events": events, "lastSeq": h.last_seq, "generation": h.generation,
             "capturedAt": h.captured_at, "hostLastSeq": h.host_last_seq,
             "hasMore": !(h.from_start && events.len() == all), "summary": h.summary,
-            "turnOpener": opener,
         })
     }
 }
 
 impl Hub {
-    /// `_acpmux/history {sessionId, limit?}` of a peer chat whose peer did not answer: the turns
-    /// this daemon's copy holds, `stale`, with the times their `turn_result`s carry
-    /// (`history_timing.rs`), as the peer's own log would give them. None when it holds no turn.
-    /// One copy, at most [`SESSION_EVENTS`] records: no log is read.
-    pub(crate) fn peer_history_kept(&self, params: &Value) -> Option<Value> {
-        let key = params.get("sessionId").and_then(Value::as_str)?;
-        let (peer, mux, row) = self.resolve_remote(key)?;
-        let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(20);
-        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-        let copy = self.peer_snapshots.read(
-            (&peer.name, &mux),
-            (SESSION_EVENTS, usize::MAX),
-            created_at(&row),
-            None,
-        );
-        let events = copy.get("events").and_then(Value::as_array)?;
-        let kinds = crate::hub::history_fold::history_kinds();
-        let records = events
-            .iter()
-            .filter_map(|e| serde_json::from_value::<crate::store::EventRecord>(e.clone()).ok())
-            .filter(|e| kinds.contains(&e.kind.as_str()));
-        let turns = crate::hub::history_fold::history_turns(limit, records);
-        if turns.is_empty() {
-            return None;
-        }
-        Some(json!({
-            "sessionId": mux, "turns": turns, "peer": peer.name, "stale": true,
-            "capturedAt": copy["capturedAt"],
-        }))
-    }
-
     /// `_acpmux/peer_snapshot {sessionId, host?, limit?, maxBytes?}`: this daemon's copy of a peer
     /// session's events, answered whether or not the peer is reachable, always `stale`.
     /// `sessionId` is an id or `HOST/name`, or with `host` the peer's own id (a lease that ended).
@@ -185,6 +128,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "read_tests.rs"]
 mod tests;

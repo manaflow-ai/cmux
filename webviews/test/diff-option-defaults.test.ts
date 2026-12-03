@@ -6,7 +6,6 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import exported from "../../schemas/settings/settings-schema.json";
 import type { DiffViewerPayload } from "../src/types";
-import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -35,8 +34,11 @@ beforeAll(() => {
   });
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { scope });
+afterAll(() => {
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 /** What cmux NEXT's page host sends (DiffPageConfig.swift), and what the classic CLI embeds. */

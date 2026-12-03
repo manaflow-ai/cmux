@@ -22,9 +22,6 @@ Usage: webauthn-opaque-e2e.py --tag <tag> [--timeout 60]
 """
 import argparse, glob, http.server, json, os, re, signal, socket, subprocess, sys, tempfile, threading, time
 from urllib.parse import parse_qs, quote, urlparse
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -194,21 +191,17 @@ try:
            "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1100,720"}
     app = subprocess.Popen([BINARY], env=env, stdout=open(os.path.join(SCRATCH, "app.log"), "a"),
                            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-    safe_print(f"launched pid {app.pid}", flush=True)
+    print(f"launched pid {app.pid}", flush=True)
     if not wait(lambda: os.path.exists(SOCKET) and (rpc("debug.surfaces") or {}).get("windows"), 90):
         sys.exit("FAIL the tagged app did not come up")
     # `focus: true`: a socket run may not change the view by default
     # (ActionRunScope), so the new tab would stay unselected behind the
     # start tab, and Chromium never creates or loads an unshown tab.
     opened = rpc("action.run", {"action": "tab new-chromium", "focus": True, "args": {"url": url}})
-    safe_print(f"opened {url}: {json.dumps(opened)[:300]}", flush=True)
+    print(f"opened {url}: {json.dumps(opened)[:300]}", flush=True)
     expected = {"bench"} if opts.bench else {f"{frame}.{call}" for frame in FRAMES for call in [*CALLS, "locked"]} | {"parent"}
     done = wait(lambda: app.poll() is not None or set(RESULTS) >= expected, opts.timeout)
-    # An abort after the last report still fails the run: watch the app 3 s for an exit (returns at once if it ended).
-    try:
-        app.wait(timeout=3)
-    except subprocess.TimeoutExpired:
-        pass
+    time.sleep(3)  # test harness: an abort after the last report still fails the run
     if app.poll() is not None:
         failed = f"the app exited with {app.returncode} (signal {-app.returncode if app.returncode < 0 else 0})"
     elif not done or not set(RESULTS) >= expected:
@@ -226,23 +219,23 @@ try:
     if failed:
         page = rpc("debug.cef.devtools", {"method": "Runtime.evaluate", "params": {"returnByValue": True,
                    "expression": "location.href+' '+document.readyState+' secure='+isSecureContext"}})
-        safe_print(f"page: {json.dumps(page)[:400]}", flush=True)
+        print(f"page: {json.dumps(page)[:400]}", flush=True)
         sys.exit(f"FAIL {failed}; results {RESULTS}")
     if opts.bench:
-        safe_print(f"ok: {RESULTS['bench']} (ms per frame)")
+        print(f"ok: {RESULTS['bench']} (ms per frame)")
     else:
-        safe_print(f"ok: every WebAuthn call from {len(FRAMES)} opaque frames came back and the app is alive")
+        print(f"ok: every WebAuthn call from {len(FRAMES)} opaque frames came back and the app is alive")
 finally:
     server.shutdown()
     if app and app.poll() is not None and app.returncode != 0:
-        safe_print(open(os.path.join(SCRATCH, "app.log")).read()[-3000:])
+        print(open(os.path.join(SCRATCH, "app.log")).read()[-3000:])
     if app and app.poll() is None:
         rpc("debug.quit")
         try:
             app.wait(timeout=15)
         except subprocess.TimeoutExpired:
             app.send_signal(signal.SIGKILL)
-            safe_print(f"killed {app.pid}", flush=True)
+            print(f"killed {app.pid}", flush=True)
     # The tag's daemons: exact pids whose command line starts inside this
     # tag's app bundle (no pattern kill).
     bundle = os.path.join(APP, "Contents") + os.sep
@@ -251,4 +244,4 @@ finally:
         pid, _, args = line.strip().partition(" ")
         if args.startswith(bundle) and int(pid) != os.getpid():
             os.kill(int(pid), signal.SIGTERM)
-            safe_print(f"stopped {pid}", flush=True)
+            print(f"stopped {pid}", flush=True)

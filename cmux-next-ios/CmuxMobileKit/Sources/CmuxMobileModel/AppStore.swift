@@ -16,81 +16,16 @@ public final class AppStore {
             return workspaceStorage
         }
         set {
-            // One pass: equal lists change nothing; rows changed where they were are noted by
-            // id (`rowsChanged(since:)`), so what reads the list can update those rows alone.
-            var inPlace: Set<String>? = []
-            var attention = 0
-            if newValue.count == workspaceStorage.count {
-                let activeMacIDs = Set(activeTeam?.macs.map(\.id) ?? [])
-                for (new, old) in zip(newValue, workspaceStorage) where new != old {
-                    guard new.id == old.id, new.macID == old.macID else {
-                        inPlace = nil
-                        break
-                    }
-                    inPlace?.insert(new.id)
-                    if new.needsAttention != old.needsAttention, activeMacIDs.contains(new.macID) {
-                        attention += new.needsAttention ? 1 : -1
-                    }
-                }
-                if inPlace?.isEmpty == true { return }
-            } else {
-                inPlace = nil
-            }
+            guard newValue != workspaceStorage else { return }
             withMutation(keyPath: \.workspaces) { workspaceStorage = newValue }
             workspacesRevision &+= 1
-            noteRowChange(inPlace)
-            if inPlace != nil {
-                // Rows changed where they were: the badge moves by theirs alone.
-                if attention != 0 { attentionCount += attention }
-            } else {
-                refreshAttentionCount()
-            }
+            refreshAttentionCount()
         }
-    }
-
-    /// One change of `workspaces` that only changed rows where they were (no row came, went or
-    /// moved): the revision it made and the rows' ids.
-    public struct RowChange: Equatable, Sendable {
-        public var revision: Int
-        public var ids: Set<String>
-    }
-
-    /// The newest in-place changes, oldest first, with consecutive revisions; emptied by any
-    /// other change. A few frames' worth: a reader further behind rebuilds.
-    @ObservationIgnored public private(set) var rowChanges: [RowChange] = []
-
-    private func noteRowChange(_ ids: Set<String>?) {
-        guard let ids else {
-            rowChanges.removeAll()
-            return
-        }
-        rowChanges.append(RowChange(revision: workspacesRevision, ids: ids))
-        if rowChanges.count > 8 { rowChanges.removeFirst(rowChanges.count - 8) }
-    }
-
-    /// The rows changed in place since `revision` (`workspacesRevision` as a reader last saw
-    /// it), or nil when the list changed otherwise since (rows came, went or moved) or the
-    /// changes are older than the few kept.
-    public func rowsChanged(since revision: Int) -> Set<String>? {
-        if revision == workspacesRevision { return [] }
-        guard revision < workspacesRevision, let first = rowChanges.first, first.revision <= revision &+ 1,
-              rowChanges.last?.revision == workspacesRevision else { return nil }
-        var ids: Set<String> = []
-        for change in rowChanges where change.revision > revision { ids.formUnion(change.ids) }
-        return ids
     }
     @ObservationIgnored private var workspaceStorage: [Workspace]
     /// Moves on every change of `workspaces`: what reads them can key a memo
-    /// on it instead of comparing every workspace. Observed, so a view or an
-    /// `onChange` can follow the workspaces by this one integer (comparing every
-    /// workspace on each Mac update ran while the person scrolled).
-    public private(set) var workspacesRevision = 0
-    /// Where each workspace is in `workspaces`, by id, as of `workspaceIndexRevision`
-    /// (`updateWorkspaces` finds a changed row without scanning the list).
-    @ObservationIgnored private var workspaceIndex: [String: Int] = [:]
-    @ObservationIgnored private var workspaceIndexRevision = -1
-    /// Row writes by `updateWorkspaces` (tests: O(changed) per publication).
-    @ObservationIgnored public private(set) var rowWrites = 0
+    /// on it instead of comparing every workspace (read it with `workspaces`).
+    @ObservationIgnored public private(set) var workspacesRevision = 0
     /// The active team's workspaces that need attention (the Workspaces tab
     /// badge). Kept as a value that changes only with the count: the
     /// workspaces change on every Mac tree update while an agent works, and a
@@ -98,15 +33,8 @@ public final class AppStore {
     public private(set) var attentionCount = 0
 
     private func refreshAttentionCount() {
-        let macIDs = Set(activeTeam?.macs.map(\.id) ?? [])
-        var count = 0
-        var any = false
-        for workspace in workspaceStorage where macIDs.contains(workspace.macID) {
-            any = true
-            if workspace.needsAttention { count += 1 }
-        }
+        let count = activeWorkspaces.count(where: \.needsAttention)
         if count != attentionCount { attentionCount = count }
-        if any != hasActiveWorkspaces { hasActiveWorkspaces = any }
     }
     public var feed: [FeedEvent]
     /// The last tab the user had open per workspace on this device,
@@ -126,13 +54,8 @@ public final class AppStore {
     /// Live mode: where each Mac's workspaces came from (cached, live, ...).
     /// Empty states read this, never `workspaces` alone (`macDataPhase`).
     public var macData: [String: MacDataMachine] = [:]
-    /// Live mode: this phone's connection to each Mac it dials. A connected one marks its Mac
-    /// ``MacDevice/linked``, so every screen reads it as up.
-    public var macConnection: [String: MacConnection] = [:] { didSet { markLinkedMacs() } }
-    /// Live mode: why this phone's last try at each Mac failed (``MacReachability``); nil once it works.
-    public var macFailure: [String: MacLinkFailure] = [:]
-    /// Live mode: a Retry from a Mac's view, step by step (``MacRecoveryAttempt``).
-    public var macRecovery: [String: MacRecoveryAttempt] = [:]
+    /// Live mode: this phone's connection to each Mac it dials.
+    public var macConnection: [String: MacConnection] = [:]
     /// What each Mac's host said it does (`version` service `capabilities`), for
     /// Macs this phone has linked to. Absent: unknown (older host, or never linked).
     public var macCapabilities: [String: Set<String>] = [:]
@@ -247,40 +170,8 @@ public final class AppStore {
 
     /// Replaces a team's Macs (presence snapshot or update).
     public func setMacs(_ macs: [MacDevice], teamID: String) {
-        let macs = linkMarked(macs)
         guard let index = teams.firstIndex(where: { $0.id == teamID }), teams[index].macs != macs else { return }
         teams[index].macs = macs
-    }
-
-    /// The Macs with ``MacDevice/linked`` set from this phone's links: the service's presence
-    /// (``MacDevice/listedOnline``) arrives without it.
-    func linkMarked(_ macs: [MacDevice]) -> [MacDevice] {
-        macs.map { mac in
-            var mac = mac
-            mac.linked = macConnection[mac.id] == .connected
-            return mac
-        }
-    }
-
-    /// A link came up or went down: its Mac's ``MacDevice/linked`` follows, in one write.
-    private func markLinkedMacs() {
-        var next = teams
-        var changed = false
-        for team in next.indices {
-            for index in next[team].macs.indices {
-                let linked = macConnection[next[team].macs[index].id] == .connected
-                guard next[team].macs[index].linked != linked else { continue }
-                next[team].macs[index].linked = linked
-                changed = true
-            }
-        }
-        if changed { teams = next }
-    }
-
-    /// The team's picked Mac (``Team/pickedMacID``): the one this phone focuses.
-    public func setPickedMac(_ macID: String?, teamID: String) {
-        guard let index = teams.firstIndex(where: { $0.id == teamID }), teams[index].pickedMacID != macID else { return }
-        teams[index].pickedMacID = macID
     }
 
     /// Replaces one Mac's workspaces, keeping the others.
@@ -293,54 +184,15 @@ public final class AppStore {
 
     /// Reconciles metadata for existing rows without rebuilding or comparing
     /// every tab on the Mac. Topology changes still use `replaceWorkspaces`.
-    /// O(changed rows): each row is found by id (`workspaceIndex`), and every change of one
-    /// publication lands in one write, one notification and one revision, with the attention
-    /// count moved by the changed rows alone. A busy Mac publishes once a display frame
-    /// (`WorkspaceSync`), and each row written on its own copied, compared and recounted the
-    /// whole list per row.
     public func updateWorkspaces(macID: String, rows: [Workspace]) {
-        guard !rows.isEmpty else { return }
         var rows = rows
         groupEdits.apply(to: &rows, now: now())
-        var changes: [(index: Int, row: Workspace)] = []
         for row in rows {
-            guard !pendingWorkspaceIDs.contains(row.id), let index = index(ofWorkspace: row.id, macID: macID),
-                  workspaceStorage[index] != row else { continue }
-            changes.append((index, row))
+            guard !pendingWorkspaceIDs.contains(row.id),
+                  let index = workspaces.firstIndex(where: { $0.macID == macID && $0.id == row.id }),
+                  workspaces[index] != row else { continue }
+            workspaces[index] = row
         }
-        guard !changes.isEmpty else { return }
-        let activeMacIDs = Set(activeTeam?.macs.map(\.id) ?? [])
-        var attention = attentionCount
-        withMutation(keyPath: \.workspaces) {
-            for change in changes {
-                if activeMacIDs.contains(macID) {
-                    attention += (change.row.needsAttention ? 1 : 0) - (workspaceStorage[change.index].needsAttention ? 1 : 0)
-                }
-                workspaceStorage[change.index] = change.row
-            }
-        }
-        rowWrites += changes.count
-        let indexWasCurrent = workspaceIndexRevision == workspacesRevision
-        workspacesRevision &+= 1
-        noteRowChange(Set(changes.map(\.row.id)))
-        // Rows changed in place: every row is still where it was.
-        if indexWasCurrent { workspaceIndexRevision = workspacesRevision }
-        if attention != attentionCount { attentionCount = attention }
-    }
-
-    /// The position of workspace `id` of `macID`, from the id map (rebuilt only after the list
-    /// itself changed shape); a repeated id on another Mac falls back to a scan.
-    private func index(ofWorkspace id: String, macID: String) -> Int? {
-        if workspaceIndexRevision != workspacesRevision {
-            var map: [String: Int] = [:]
-            map.reserveCapacity(workspaceStorage.count)
-            for (offset, workspace) in workspaceStorage.enumerated() where map[workspace.id] == nil { map[workspace.id] = offset }
-            workspaceIndex = map
-            workspaceIndexRevision = workspacesRevision
-        }
-        guard let index = workspaceIndex[id] else { return nil }
-        if workspaceStorage[index].macID == macID { return index }
-        return workspaceStorage.firstIndex { $0.macID == macID && $0.id == id }
     }
 
     /// `current` with one Mac's rows replaced by `next` in place: the Mac's
@@ -368,7 +220,7 @@ public final class AppStore {
     }
 
     /// A Stack Auth team as the account reports it.
-    public struct AccountTeam: Hashable, Sendable, Codable {
+    public struct AccountTeam: Hashable, Sendable {
         public let id: String
         public let name: String
 
@@ -387,58 +239,21 @@ public final class AppStore {
     }
 
     /// Workspaces on the active team's Macs.
-    /// Whether the active space has a workspace. Kept with the attention count, so a view that
-    /// asks reads a flag that changes only when the space empties or fills, not the workspaces
-    /// (which change on every Mac update: the Workspaces page re-ran its whole body for each).
-    public private(set) var hasActiveWorkspaces = false
-
     public var activeWorkspaces: [Workspace] {
         let macIDs = Set(activeTeam?.macs.map(\.id) ?? [])
         return workspaces.filter { macIDs.contains($0.macID) }
     }
 
-    /// The tab a workspace opens to (`WorkspaceOpeningTab`): a tab an open asked for
-    /// (`requestOpen`: a notification, a needs-you row, a search result, the relaunch
-    /// restore), else the tab last on screen there in this launch (Leo 2026-11-14), else the
-    /// active tab of the leftmost, topmost pane of the Mac's layout (user 2026-11-11;
-    /// `WorkspaceLayout.topLeftTabID`), else the tab on screen on the Mac, else its first tab.
-    /// The tab saved across launches does not pick a plain open; the relaunch restore asks for it.
+    /// The tab a workspace opens to: the last one used on this device, else
+    /// the tab on screen on the Mac, else its first tab.
     public func openingTab(for workspace: Workspace) -> WorkspaceTab? {
-        WorkspaceOpeningTab(requested: requestedTabByWorkspace[workspace.id],
-                            lastActive: lastActiveTabByWorkspace[workspace.id]).tab(in: workspace)
-    }
-
-    /// The tab the person chose in `workspace`, listed or not: the one an open asked for, else the
-    /// one last on screen there in this launch. A tab missing from a list the Mac sent while its
-    /// link came back is still this.
-    public func chosenTab(for workspace: Workspace) -> String? {
-        requestedTabByWorkspace[workspace.id] ?? lastActiveTabByWorkspace[workspace.id]
-    }
-
-    /// The tab on screen in each workspace in this launch (`noteOpened`): back to the list and
-    /// into the workspace again, it opens there. Never saved, so after a relaunch a workspace
-    /// first opens at its layout's top-left. Not observed: it only decides where the next
-    /// screen of the workspace starts, and a tab switch must not rebuild the screen that is up.
-    @ObservationIgnored public internal(set) var lastActiveTabByWorkspace: [String: String] = [:]
-
-    /// Tabs an open asked for, per workspace, until the workspace's screen appears
-    /// (`takeRequestedTab`). Never saved.
-    public private(set) var requestedTabByWorkspace: [String: String] = [:]
-
-    /// Opens `workspaceID` on `tabID` the next time its screen appears, instead of
-    /// its layout's top-left tab; also remembers it as the tab on screen.
-    public func requestOpen(tabID: String, in workspaceID: String) {
-        let workspaceID = resolvedWorkspaceID(workspaceID)
-        if requestedTabByWorkspace[workspaceID] != tabID { requestedTabByWorkspace[workspaceID] = tabID }
-        noteOpened(tabID: tabID, in: workspaceID)
-    }
-
-    /// Consumes the request when the workspace's screen appears. Writes only when
-    /// there is one: an observed write that changes nothing still notifies.
-    public func takeRequestedTab(_ workspaceID: String) {
-        let workspaceID = resolvedWorkspaceID(workspaceID)
-        guard requestedTabByWorkspace[workspaceID] != nil else { return }
-        requestedTabByWorkspace[workspaceID] = nil
+        if let id = lastTabByWorkspace[workspace.id], let tab = workspace.tabs.first(where: { $0.id == id }) {
+            return tab
+        }
+        if let id = workspace.activeTabID, let tab = workspace.tabs.first(where: { $0.id == id }) {
+            return tab
+        }
+        return workspace.tabs.first
     }
 
     /// When this device last opened each workspace (this session): "Done"
@@ -452,7 +267,6 @@ public final class AppStore {
     /// Records the tab on screen in a workspace (every activation).
     public func noteOpened(tabID: String, in workspaceID: String) {
         let workspaceID = resolvedWorkspaceID(workspaceID)
-        lastActiveTabByWorkspace[workspaceID] = tabID
         guard lastTabByWorkspace[workspaceID] != tabID else { return }
         lastTabByWorkspace[workspaceID] = tabID
         tabMemory.save(lastTabByWorkspace)
@@ -462,12 +276,6 @@ public final class AppStore {
         let id = resolvedWorkspaceID(id)
         return workspaces.first { $0.id == id }
     }
-
-    /// The workspace as this phone last saved it (the live snapshot on disk), for a screen that
-    /// opens before `workspaces` lists it: a cold open from a notification while the list loads,
-    /// a workspace past the first screen of cached rows. Nil when the phone never saved it.
-    /// Live mode sets it (`LiveCoordinator`); it is never observed and reads no network.
-    @ObservationIgnored public var savedWorkspace: (String) -> Workspace? = { _ in nil }
 
     /// Follows a created placeholder to its real workspace id.
     public func resolvedWorkspaceID(_ id: String) -> String {
@@ -543,8 +351,6 @@ public final class AppStore {
         pendingWorkspaceIDs.remove(placeholderID)
         workspaces.removeAll { $0.id == placeholderID }
         if lastTabByWorkspace.removeValue(forKey: placeholderID) != nil { tabMemory.save(lastTabByWorkspace) }
-        lastActiveTabByWorkspace[placeholderID] = nil
-        if requestedTabByWorkspace[placeholderID] != nil { requestedTabByWorkspace[placeholderID] = nil }
     }
 
     /// Renames a workspace in place. Returns the previous title (for a
@@ -566,7 +372,6 @@ public final class AppStore {
         guard let index = workspaces.firstIndex(where: { $0.id == workspaceID }) else { return nil }
         let removed = workspaces.remove(at: index)
         if lastTabByWorkspace.removeValue(forKey: workspaceID) != nil { tabMemory.save(lastTabByWorkspace) }
-        lastActiveTabByWorkspace[workspaceID] = nil
         return (removed, index)
     }
 
@@ -617,13 +422,6 @@ public final class AppStore {
         return from
     }
 
-    /// Sets a workspace's pane layout (a drag on the Panes page, before the Mac lists it, or its rollback).
-    public func setLayout(_ layout: WorkspaceLayout?, in workspaceID: String) {
-        let workspaceID = resolvedWorkspaceID(workspaceID)
-        guard let index = workspaces.firstIndex(where: { $0.id == workspaceID }) else { return }
-        workspaces[index].layout = layout
-    }
-
     /// Puts back a tab whose close the Mac refused, at its old position.
     public func insertTab(_ tab: WorkspaceTab, at position: Int, in workspaceID: String) {
         let workspaceID = resolvedWorkspaceID(workspaceID)
@@ -642,12 +440,12 @@ public final class AppStore {
         workspaces[index].tabs.remove(at: position)
         let tabs = workspaces[index].tabs
         let next = tabs.isEmpty ? nil : tabs[min(position, tabs.count - 1)]
-        if lastTabByWorkspace[workspaceID] == tabID || lastActiveTabByWorkspace[workspaceID] == tabID {
+        if lastTabByWorkspace[workspaceID] == tabID {
             if let next {
                 noteOpened(tabID: next.id, in: workspaceID)
             } else {
-                lastActiveTabByWorkspace[workspaceID] = nil
-                if lastTabByWorkspace.removeValue(forKey: workspaceID) != nil { tabMemory.save(lastTabByWorkspace) }
+                lastTabByWorkspace[workspaceID] = nil
+                tabMemory.save(lastTabByWorkspace)
             }
         }
         return next

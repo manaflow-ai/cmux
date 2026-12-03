@@ -66,7 +66,7 @@ struct ImportSuggestionsCenterClassicTests {
         center.scanThisMac = { _ in [Self.classic] }
         center.host = ImportCardsHost(runImport: { _, _, _ in throw CancellationError() }, importedProfiles: { [] },
                                       openSettings: { _ in }, importClassic: { progress in try await runs.run(progress) },
-                                      importConductor: { _ in nil }, classicAvailability: { .unavailable })
+                                      importConductor: { _ in nil })
         await withCheckedContinuation { done in center.scan { done.resume() } }
         return center
     }
@@ -99,8 +99,7 @@ struct ImportSuggestionsCenterClassicTests {
         runs.end(.success(0))
         await center.settled(Self.id)
         #expect(runs.started == 2)
-        // A run that opens no workspace reads "Done" (ImportCardDeck.doneStatus, #53730).
-        #expect(Self.card(center)?.status == "Done")
+        #expect(Self.card(center)?.status == "Imported 0 sessions")
     }
 
     @Test func oneWorkspaceIsOneSession() async throws {

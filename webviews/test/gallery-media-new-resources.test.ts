@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { emulateMedia } = await importWithDom(() => import("../src/gallery/frame/media"));
+import { emulateMedia } from "../src/gallery/frame/media";
 
 const overrides = {
   "prefers-color-scheme": "dark",
@@ -24,8 +21,7 @@ beforeEach(() => {
   });
 });
 
-afterEach(async () => {
-  await settleReact();
+afterEach(() => {
   dom.window.close();
   keys.forEach((key, index) => {
     if (saved[index] === undefined) delete globals[key];

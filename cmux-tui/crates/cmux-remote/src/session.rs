@@ -13,29 +13,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::link::{FrameLink, LinkError};
 use crate::per_lane::PerLane;
-use crate::switch_duplicate::{DuplicatingLink, PumpedLink};
 
 const RECONNECT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// Unacknowledged frames one lane may have in flight by default.
-const DEFAULT_DELIVERY_FRAMES_PER_LANE: usize = 1_024;
-/// Unacknowledged encoded bytes one lane may have in flight by default.
-///
-/// This window caps one lane's throughput at window / RTT, so it must cover the
-/// bandwidth-delay product of a slow link: 256 KiB held `cmux remote cp` to
-/// about 1.6 MiB/s at 100 ms RTT, where kernel TCP did 26.6 MiB/s. 7 MiB
-/// allows about 50 MiB/s of base64 file data at 100 ms and 8 MiB/s at 600 ms.
-///
-/// The peer acknowledges a frame once it leaves the link's ingress queue, and
-/// that queue holds `INGRESS_BYTES_PER_LANE`, counting each frame as at least
-/// `INGRESS_ACCOUNTING_FLOOR_BYTES`. A full window therefore always fits, so one
-/// lane's window never makes the peer stop reading the shared transport.
-const DEFAULT_DELIVERY_BYTES_PER_LANE: usize = 7 * 1024 * 1024;
-const _: () = assert!(
-    DEFAULT_DELIVERY_BYTES_PER_LANE
-        + DEFAULT_DELIVERY_FRAMES_PER_LANE * crate::link::INGRESS_ACCOUNTING_FLOOR_BYTES
-        <= crate::link::INGRESS_BYTES_PER_LANE
-);
 
 #[derive(Debug, Clone, Copy)]
 pub struct SessionLimits {
@@ -52,8 +31,8 @@ impl Default for SessionLimits {
         Self {
             replay_frames_per_lane: 4_096,
             replay_bytes_per_lane: 16 * 1024 * 1024,
-            delivery_frames_per_lane: DEFAULT_DELIVERY_FRAMES_PER_LANE,
-            delivery_bytes_per_lane: DEFAULT_DELIVERY_BYTES_PER_LANE,
+            delivery_frames_per_lane: 64,
+            delivery_bytes_per_lane: 256 * 1024,
             queued_frames_per_lane: 256,
             queued_bytes_per_lane: 8 * 1024 * 1024,
         }
@@ -78,11 +57,6 @@ pub struct ReliableSession {
     ack_senders: PerLane<mpsc::Sender<()>>,
     closed: Arc<AtomicBool>,
     generation: u64,
-    /// RFD 0164 A5, only with `CMUX_REMOTE_DUPLICATE_MS`: this session's own carrier,
-    /// which a switch retires (stops reading) instead of closing at once.
-    pumped: Option<Arc<PumpedLink>>,
-    /// RFD 0164 A5: the carriers this session reads during its switch's window.
-    duplicate: Option<Arc<DuplicatingLink>>,
 }
 
 struct CloseUncommittedLink(Option<Arc<dyn FrameLink>>);
@@ -167,21 +141,10 @@ impl ReliableSession {
             outbound_progress: PerLane::from_fn(|_| tokio::sync::Notify::new()),
             state: Mutex::new(ReliabilityState::new()),
         });
-        let pumped = crate::switch_duplicate::window().map(|_| PumpedLink::new(link.clone()));
-        let link = match &pumped {
-            Some(pumped) => pumped.clone() as Arc<dyn FrameLink>,
-            None => link,
-        };
-        Self::from_parts(shared, link, 0, pumped, None)
+        Self::from_parts(shared, link, 0)
     }
 
-    fn from_parts(
-        shared: Arc<SharedState>,
-        link: Arc<dyn FrameLink>,
-        generation: u64,
-        pumped: Option<Arc<PumpedLink>>,
-        duplicate: Option<Arc<DuplicatingLink>>,
-    ) -> Self {
+    fn from_parts(shared: Arc<SharedState>, link: Arc<dyn FrameLink>, generation: u64) -> Self {
         let scheduler = ScheduledSender::spawn(link.clone(), shared.limits);
         let ack_senders = PerLane::from_fn(|lane| {
             let (sender, receiver) = mpsc::channel(1);
@@ -190,7 +153,6 @@ impl ReliableSession {
                 scheduler.clone(),
                 generation,
                 lane,
-                link.clone(),
                 receiver,
             ));
             sender
@@ -202,34 +164,6 @@ impl ReliableSession {
             ack_senders,
             closed: Arc::new(AtomicBool::new(false)),
             generation,
-            pumped,
-            duplicate,
-        }
-    }
-
-    /// RFD 0164 A5: stop this (replaced) session's reader without closing its carrier, which
-    /// its successor reads until the duplicate window ends. `false`: no duplication, close it.
-    pub(crate) fn retire_reader(&self) -> bool {
-        match &self.pumped {
-            Some(pumped) => {
-                pumped.retire();
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// RFD 0164 A5: how long this session still reads its predecessor's carrier too, which
-    /// stays open until then. `None`: the predecessor closes now.
-    pub(crate) fn duplicate_window_left(&self) -> Option<Duration> {
-        let until = self.duplicate.as_ref()?.until();
-        Some(until.saturating_duration_since(tokio::time::Instant::now()))
-    }
-
-    async fn receive_encoded(&self) -> Result<Option<(Bytes, bool)>, LinkError> {
-        match &self.duplicate {
-            Some(duplicate) => duplicate.receive_tagged().await,
-            None => Ok(self.link.receive().await?.map(|encoded| (encoded, false))),
         }
     }
 
@@ -254,31 +188,6 @@ impl ReliableSession {
                 (lane, cursor)
             })
             .collect()
-    }
-
-    /// The Control lane's unacknowledged frames as a reconnect at `generation` would replay
-    /// them, oldest first and at most `max_bytes` encoded: an IK link's early data
-    /// (`cmux_braid_session::may_send_early`). Encoding them leaves the session unchanged; the
-    /// reconnect's own replay sends the same frames again, and the peer's dedupe keeps one copy.
-    pub(crate) fn early_replay(&self, generation: u64, max_bytes: usize) -> Vec<Bytes> {
-        let lane = Lane::Control;
-        let state = self.shared.lock_state();
-        let acknowledgement = state.inbound(lane).contiguous;
-        let mut early = Vec::new();
-        let mut total = 0_usize;
-        for entry in &state.outbound(lane).replay {
-            let mut frame = entry.frame.clone();
-            frame.generation = generation;
-            frame.acknowledgement = acknowledgement;
-            frame.flags = frame.flags.union(FrameFlags::REPLAY);
-            let Ok(encoded) = frame.encode_at(self.link.frame_version()) else { break };
-            total = total.saturating_add(encoded.len());
-            if total > max_bytes {
-                break;
-            }
-            early.push(Bytes::from(encoded));
-        }
-        early
     }
 
     pub fn outstanding_reliable_frames(&self, lane: Lane) -> usize {
@@ -347,9 +256,7 @@ impl ReliableSession {
                 stream,
                 payload: payload.to_vec(),
             };
-            let encoded = Bytes::from(
-                frame.encode_at(self.link.frame_version()).map_err(SessionError::Frame)?,
-            );
+            let encoded = Bytes::from(frame.encode().map_err(SessionError::Frame)?);
             outbound.push(frame, encoded.len(), self.shared.limits)?;
             outbound.next_sequence = next_sequence;
             (sequence, encoded)
@@ -429,19 +336,7 @@ impl ReliableSession {
 
     pub async fn receive(&self) -> Result<Option<ReceivedFrame>, SessionError> {
         loop {
-            let received = match self.receive_encoded().await {
-                Ok(received) => received,
-                // A5: replaced, its carrier now read by the successor.
-                Err(LinkError::Closed) if self.pumped.as_ref().is_some_and(|p| p.is_retired()) => {
-                    let actual = self.shared.lock_state().generation;
-                    return Err(SessionError::StaleGeneration {
-                        expected: self.generation,
-                        actual,
-                    });
-                }
-                Err(error) => return Err(SessionError::Link(error)),
-            };
-            let Some((encoded, from_old_carrier)) = received else {
+            let Some(encoded) = self.link.receive().await.map_err(SessionError::Link)? else {
                 return Ok(None);
             };
             let frame = WireFrame::decode(&encoded).map_err(SessionError::Frame)?;
@@ -472,10 +367,6 @@ impl ReliableSession {
                     let expected = inbound.contiguous.saturating_add(1);
                     if frame.sequence < expected {
                         false
-                    } else if frame.sequence > expected && from_old_carrier {
-                        // A5: a copy on the old carrier overtook the new one's replay;
-                        // the new carrier brings it in order.
-                        continue;
                     } else if frame.sequence > expected {
                         return Err(SessionError::SequenceGap {
                             lane: frame.lane,
@@ -490,10 +381,6 @@ impl ReliableSession {
             };
 
             if frame.flags.contains(FrameFlags::ACK_ONLY) {
-                continue;
-            }
-            if !deliver && from_old_carrier {
-                // A5: the other carrier's copy was delivered and acknowledged.
                 continue;
             }
             if !deliver {
@@ -539,7 +426,7 @@ impl ReliableSession {
     }
 
     async fn send_ack(&self, lane: Lane) -> Result<(), SessionError> {
-        let encoded = encode_ack(&self.shared, self.generation, lane, self.link.frame_version())?;
+        let encoded = encode_ack(&self.shared, self.generation, lane)?;
         self.scheduler.send(lane, encoded).await.map_err(ScheduleError::into_session_error)
     }
 
@@ -567,8 +454,6 @@ impl ReliableSession {
         peer_resume: &BTreeMap<Lane, u64>,
         generation: u64,
     ) -> Result<PreparedReconnect, SessionError> {
-        // Replays go out on the new link, at the version its handshake chose.
-        let frame_version = link.frame_version();
         let transition = self.shared.transition.clone().write_owned().await;
         let (staged, replay) = {
             let state = self.shared.lock_state();
@@ -594,9 +479,7 @@ impl ReliableSession {
                     entry.frame.generation = generation;
                     entry.frame.acknowledgement = acknowledgement;
                     entry.frame.flags = entry.frame.flags.union(FrameFlags::REPLAY);
-                    let encoded = Bytes::from(
-                        entry.frame.encode_at(frame_version).map_err(SessionError::Frame)?,
-                    );
+                    let encoded = Bytes::from(entry.frame.encode().map_err(SessionError::Frame)?);
                     entry.bytes = encoded.len();
                     replay.push((lane, encoded));
                 }
@@ -606,22 +489,7 @@ impl ReliableSession {
         };
 
         let close_uncommitted = CloseUncommittedLink(Some(link.clone()));
-        let (link, pumped, duplicate) = match crate::switch_duplicate::window() {
-            None => (link, None, None),
-            Some(window) => {
-                let pumped = PumpedLink::new(link);
-                match &self.pumped {
-                    Some(old) => {
-                        let duplicate =
-                            DuplicatingLink::new(pumped.clone(), old.clone(), generation, window);
-                        (duplicate.clone() as Arc<dyn FrameLink>, Some(pumped), Some(duplicate))
-                    }
-                    None => (pumped.clone() as Arc<dyn FrameLink>, Some(pumped), None),
-                }
-            }
-        };
-        let reconnected =
-            Self::from_parts(self.shared.clone(), link, generation, pumped, duplicate);
+        let reconnected = Self::from_parts(self.shared.clone(), link, generation);
         for (lane, frame) in replay {
             reconnected
                 .scheduler
@@ -657,12 +525,7 @@ impl ReliableSession {
     }
 }
 
-fn encode_ack(
-    shared: &SharedState,
-    generation: u64,
-    lane: Lane,
-    frame_version: u8,
-) -> Result<Bytes, SessionError> {
+fn encode_ack(shared: &SharedState, generation: u64, lane: Lane) -> Result<Bytes, SessionError> {
     let acknowledgement = {
         let state = shared.lock_state();
         state.require_generation(generation)?;
@@ -678,7 +541,7 @@ fn encode_ack(
         stream: 0,
         payload: Vec::new(),
     };
-    Ok(Bytes::from(frame.encode_at(frame_version).map_err(SessionError::Frame)?))
+    Ok(Bytes::from(frame.encode().map_err(SessionError::Frame)?))
 }
 
 async fn run_ack_sender(
@@ -686,16 +549,11 @@ async fn run_ack_sender(
     scheduler: ScheduledSender,
     generation: u64,
     lane: Lane,
-    // Read per ACK: a pipelined link learns its version (hq RFD 0224) from the welcome, which
-    // can arrive after the session starts.
-    link: Arc<dyn FrameLink>,
     mut requested: mpsc::Receiver<()>,
 ) {
     while requested.recv().await.is_some() {
         while requested.try_recv().is_ok() {}
-        let Ok(encoded) = encode_ack(&shared, generation, lane, link.frame_version()) else {
-            return;
-        };
+        let Ok(encoded) = encode_ack(&shared, generation, lane) else { return };
         if scheduler.send(lane, encoded).await.is_err() {
             return;
         }
@@ -806,42 +664,6 @@ impl ReliabilityState {
         outbound.next_sequence = sequence;
         true
     }
-}
-
-/// The early frames (an IK link's first message, `ReliableSession::early_replay`) a daemon keeps
-/// for a reconnect's link group, to read ahead of the group's link once it commits: each must be a
-/// reliable Control frame of `session` at `generation`, or the link is refused. Frames the session
-/// already holds (at or below `contiguous`) and any after a gap are dropped, so what is kept
-/// always applies in order; the client's replay after the commit brings the rest.
-pub(crate) fn admit_early_frames(
-    frames: &[Bytes],
-    session: SessionId,
-    generation: u64,
-    contiguous: u64,
-) -> Result<Vec<Bytes>, String> {
-    let mut kept = Vec::new();
-    let mut expected = contiguous.saturating_add(1);
-    for encoded in frames {
-        let frame = WireFrame::decode(encoded).map_err(|error| format!("early frame: {error}"))?;
-        if frame.session != session || frame.generation != generation {
-            return Err("an early frame names another session or generation".into());
-        }
-        if frame.lane != Lane::Control
-            || frame.sequence == 0
-            || frame.flags.contains(FrameFlags::ACK_ONLY)
-        {
-            return Err("early data carries reliable Control frames only".into());
-        }
-        if frame.sequence < expected {
-            continue;
-        }
-        if frame.sequence > expected {
-            break;
-        }
-        kept.push(encoded.clone());
-        expected = expected.saturating_add(1);
-    }
-    Ok(kept)
 }
 
 #[derive(Clone)]
@@ -1127,7 +949,3 @@ impl fmt::Display for SessionError {
 }
 
 impl std::error::Error for SessionError {}
-
-#[cfg(test)]
-#[path = "session_window_tests.rs"]
-mod window_tests;

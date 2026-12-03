@@ -10,7 +10,7 @@ import { useContext, useEffect, type ReactNode } from "react";
 import { useT } from "../i18n";
 import { SubsessionContext } from "../subagents/subsessions";
 import { useTranscriptReadOnly } from "./readOnly";
-import { CodeBroken } from "./softBreaks";
+import { SoftBroken } from "./softBreaks";
 import { resolveSessionRef, sessionRefsResolve, whenIdle, type AgentRef, type SessionRefTarget } from "./sessionRefs";
 import { useSessionRef, agentLinkProps } from "./sessionRefModel";
 import { openSessionAttributes } from "./menuParts";
@@ -62,6 +62,7 @@ export function SessionRefCode({
           {...hover}
           type="button"
           className="acpmux-started-chip cv-session-ref"
+          title={carded ? undefined : title}
           aria-label={title}
           data-session-ref=""
           // The click opens it as a sender (`openSender`) where the page has one; the menu asks the same way.
@@ -69,7 +70,7 @@ export function SessionRefCode({
           onClick={() => open(target.sessionId)}
         >
           <code className="cv-code">
-            <CodeBroken text={text} />
+            <SoftBroken text={text} />
           </code>
         </button>
         {card}
@@ -84,6 +85,7 @@ export function SessionRefCode({
         className="cv-link cv-session-ref"
         href={agentRef.href}
         rel="noreferrer"
+        title={carded ? undefined : title}
         aria-label={carded ? title : undefined}
         {...hover}
         {...link}
@@ -97,7 +99,7 @@ export function SessionRefCode({
         }}
       >
         <code className="cv-code">
-          <CodeBroken text={text} />
+          <SoftBroken text={text} />
         </code>
       </a>
       {target && card}

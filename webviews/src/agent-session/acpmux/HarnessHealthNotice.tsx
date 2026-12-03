@@ -1,8 +1,6 @@
-import { memo, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { CloudSignIn } from "./conversation/CloudSignIn";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ErrorDetails } from "./conversation/ErrorDetails";
-import type { CloudSignIn as CloudSignInActions } from "./cloudAgentLogin";
-import { WaitSpinner } from "./conversation/WaitSpinner";
+import { Spinner } from "./conversation/icons";
 import { useT } from "./i18n";
 import { useNoticeTurn } from "./noticeSlotModel";
 import { type HarnessHealth, needsLogin, skip, type UpdateOffer, skipped } from "./harnessHealthNoticeModel";
@@ -32,18 +30,13 @@ const message = (error: unknown) => (error instanceof Error ? error.message.trim
 /// starts it, the host runs it in place (`harness.update`) while the line says so (the lowest
 /// tier, so it never covers an error), then Restart Chat (`harness.restart`) to use the new
 /// version. An update that needs sudo is left to Settings > Agents, which shows its command.
-/// Where this Mac's daemon runs the agent's own login (`signIn`, cloudAgentLogin.ts
-/// `localAgentLogin`), Log In is the sign-in card instead: the page beside the chat and the code in
-/// the card, no terminal tab (logins done right; Leo, 2026-11-22: "this is simply logins, done
-/// righr."). Without it the login runs in the terminal tab as before.
-function HarnessHealthNoticeView({
+export function HarnessHealthNotice({
   health,
   harness,
   name,
   cwd,
   open,
   native,
-  signIn,
   turnRunning = false,
   onUpdated,
   onOffer,
@@ -56,8 +49,6 @@ function HarnessHealthNoticeView({
   cwd?: string;
   open: Open;
   native: Native;
-  /// The agent's own login on this Mac, in the card; none: Log In runs the login in a terminal tab.
-  signIn?: CloudSignInActions;
   /// Whether the chat's turn is running: a restart the host holds for it happens when it ends.
   turnRunning?: boolean;
   /// The update is in use (or the restart is waiting on the turn): read the agent's health again.
@@ -99,7 +90,7 @@ function HarnessHealthNoticeView({
   // The offer (an outdated CLI nobody started updating) goes to the model chip, never this line.
   const offering = ours && kind === "outdated" && !state && key !== dismissed;
   const offerKey = offering ? key : undefined;
-  const actions = useRef<{ start(reply?: Promise<unknown>): void; skip(): void }>({ start: () => {}, skip: () => {} });
+  const actions = useRef({ start: () => {}, skip: () => {} });
   const offerOut = useRef(onOffer);
   offerOut.current = onOffer;
   const offerId = health?.id;
@@ -116,7 +107,6 @@ function HarnessHealthNoticeView({
       version: offerVersion,
       latest: offerLatest,
       update: () => actions.current.start(),
-      updateWith: (reply) => actions.current.start(reply),
       skip: () => actions.current.skip(),
     });
   }, [offerKey, offerId, offerVersion, offerLatest, name]);
@@ -135,10 +125,9 @@ function HarnessHealthNoticeView({
   const latest = health.latest ?? "";
   // The updater's own words are Details; none is no Details, never a stand-in sentence there.
   const failed = (error: string) => setProgress({ key, phase: "failed", error });
-  // `reply`: an update the model menus' Update all already asked of the host, for this agent.
-  const startUpdate = (reply?: Promise<unknown>) => {
+  const startUpdate = () => {
     setProgress({ key, phase: "updating" });
-    (reply ?? native("harness.update", { id })).then(
+    native("harness.update", { id }).then(
       (value) => {
         const reply = record(value);
         if (reply.ok === true)
@@ -193,13 +182,10 @@ function HarnessHealthNoticeView({
   // What failed, in the updater's or the host's own words, for Details.
   let detail: string | undefined;
   if (kind === "signedOut") {
-    // Names whose sign-in it is and the one fix, as the composer's notice does (sessionAuth.ts).
-    text = t(health.auth === "expired" ? "auth.login.expired" : "auth.login.signedOut", { agent: name });
-    buttons = signIn ? (
-      <CloudSignIn signIn={signIn} rowId={undefined} prompt={undefined} />
-    ) : (
+    text = health.auth === "expired" ? t("turn.authExpired") : t("harness.signedOut", { agent: name });
+    buttons = (
       <button type="button" data-notice-action="login" onClick={() => run(signedOut!)}>
-        {t("auth.fix.signInTo", { name })}
+        {t("harness.logIn")}
       </button>
     );
   } else if (state?.phase === "updated") {
@@ -232,8 +218,7 @@ function HarnessHealthNoticeView({
             {t("harness.updateInTerminal")}
           </button>
         )}
-        <button type="button" data-notice-action="retry" onClick={() => startUpdate()}>
-          {/* retry-prompt-ok: runs the agent's updater again (an install). */}
+        <button type="button" data-notice-action="retry" onClick={startUpdate}>
           {t("harness.tryAgain")}
         </button>
       </>
@@ -255,7 +240,7 @@ function HarnessHealthNoticeView({
         {/* The spinner trails the text, so starting or finishing work never moves the words. */}
         <p className="acpmux-host-error-message">
           {text}
-          {busy && <WaitSpinner size={12} className="acpmux-harness-spinner" loading />}
+          {busy && <Spinner size={12} className="acpmux-harness-spinner" loading />}
         </p>
         {/* Not Now leads, so Restart Chat or Try Again appearing or going never moves it. */}
         <div className="acpmux-host-error-actions">
@@ -267,7 +252,3 @@ function HarnessHealthNoticeView({
     </output>
   );
 }
-
-/// Drawn again only when its props change: the pane renders on every streamed token and hands it
-/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
-export const HarnessHealthNotice = memo(HarnessHealthNoticeView);

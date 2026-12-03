@@ -17,7 +17,6 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cmux_json::JsonSet as _;
 use serde_json::{Map, Value, json};
 
 use super::{GlobalArgs, OutputMode, UsageError};
@@ -35,43 +34,23 @@ pub(super) use run::{
 mod agent_open;
 mod batch;
 mod call;
-mod chat_memory;
-mod chat_perf;
 mod classic;
 mod events;
-mod fallback_socket;
 mod group_create;
-mod health;
-mod join;
 mod keybinding;
-mod launch_times;
 mod live;
-mod mac_screen_replay;
-mod machine_ports;
-mod move_wait;
 mod nightly;
 mod open;
 mod open_link;
 mod page;
-mod perf_doctor;
-mod phone;
-mod published;
-mod record;
 mod renderers;
 mod right;
 mod run;
 mod settings;
 mod skew;
 mod space;
-mod try_cmd;
 mod version;
 pub(super) mod wait;
-mod web_cas;
-mod web_pieces;
-pub(super) use try_cmd::cu_upgrade;
-pub(crate) use try_cmd::spawn_daemon_updates;
-pub(super) use web_cas::USAGE as WEB_CAS_USAGE;
-pub(super) use web_pieces::USAGE as WEB_PIECES_USAGE;
 
 /// Scopes that belong to the app, whatever follows.
 pub(super) const APP_SCOPES: &[&str] = &[
@@ -91,34 +70,40 @@ pub(super) const APP_SCOPES: &[&str] = &[
     "errors",
     "home",
     "team",
-    // `cmux space …` alias for `space create|delete` actions.
+    // Space aliases keep the intuitive `cmux space …` CLI alongside the
+    // app action catalog's historical `space create|delete` names.
     "space",
 ];
 
-/// App answers in 2 s; waiting runs (terminal 6 s, `resultDeadline` 40 s) get longer.
+/// Control-plane requests answer within the app's own 2 s deadline. A run
+/// that waits for its work may wait for a terminal to start (6 s) or for a
+/// network action the app bounds itself (`ActionDescriptor.resultDeadline`,
+/// 40 s, Connect to CodeRouter), so the CLI gives the app longer than that.
 pub(super) const READ_TIMEOUT: Duration = Duration::from_secs(5);
-/// `cmux app remote-views`; tested by RemoteViewTabsControl.releaseMethods.
+/// The app method `cmux app remote-views` reads; the app registers it in every
+/// build (RemoteViewTabsControl.releaseMethods, whose test reads this line).
 pub(super) const REMOTE_VIEWS_METHOD: &str = "remote_view.state";
-/// `cmux app mac-screens`; tested by MacScreenPages.releaseMethods.
-pub(super) const MAC_SCREENS_METHOD: &str = "mac_screen.state";
-/// `cmux app hangs`: read-only main-thread stalls (>100/250 ms, longest, busy share, newest
-/// by top frames); tested by AppHangsControl.method.
-pub(super) const APP_HANGS_METHOD: &str = "app.hangs";
-/// `cmux app clicks`; tested by ClickTrace.controlMethod.
-pub(super) const CLICKS_METHOD: &str = "input.clicks";
 pub(super) const WAITING_RUN_TIMEOUT: Duration = Duration::from_secs(45);
-/// `cmux app machines`/`join-line` (AppControl+Remote.swift); the app bounds them at 45 s
-/// (`AddDeviceCard.automationDeadline`).
+/// The app methods `cmux app machines` and `cmux app join-line` send; the app
+/// registers both in every build (AppControl+Remote.swift). A list read or a
+/// mint is one bundled CLI run after the account's token, which the app bounds
+/// at 45 s (`AddDeviceCard.automationDeadline`), so the CLI waits a little longer.
 pub(super) const MACHINES_METHOD: &str = "machine.list";
 pub(super) const JOIN_LINE_METHOD: &str = "device.join_line";
 const MACHINE_CALL_TIMEOUT: Duration = Duration::from_secs(50);
 /// `errors.list` reads the app's logs first (the app bounds it at 12 s).
 const ERRORS_TIMEOUT: Duration = Duration::from_secs(15);
-/// Runs awaiting a person (cookie consent, Invite to Team, Share Chat, #30263); the app
-/// bounds them at 200 s (`ActionDescriptor.personDeadline`).
+/// A run that waits for a person's answer in the app (an agent's cookie
+/// import shows a consent panel, then macOS asks for a password; Invite to
+/// Team waits for Send in its dialog; an agent's or script's Share Chat with
+/// Guest or Invite People waits for the owner's Make Link or Invite, #30263): the app
+/// bounds it at 200 s (`ActionDescriptor.personDeadline`).
 pub(super) const PERSON_RUN_TIMEOUT: Duration = Duration::from_secs(210);
-/// Names/ids of `waitsForPerson` actions (`personDeadline`). A missing one quits at
-/// 45 s: `cloud start-session` gave `mutation.outcome_unknown`, no chat opened.
+/// The CLI names and ids of the actions the app marks `waitsForPerson` (the
+/// control socket gives them `personDeadline`). One missing here makes the CLI
+/// give up at 45 s on a run the app still finishes: `cloud start-session`
+/// waits for a new Cloud machine to come up, and answered
+/// `mutation.outcome_unknown` with no chat opened.
 const PERSON_ACTIONS: &[&str] = &[
     "browser import-cookies",
     "browser.importCookies",
@@ -143,8 +128,10 @@ pub(in crate::cli) fn waiting_run_timeout(action: &str) -> Duration {
     if PERSON_ACTIONS.contains(&action) { PERSON_RUN_TIMEOUT } else { WAITING_RUN_TIMEOUT }
 }
 const MAX_RESPONSE_BYTES: u64 = 16 << 20;
-/// Not-reached requests (`busy`, early `timeout`, reconnecting daemon) retry after
-/// `retry_after_ms` or this, doubling, until `run::not_run_deadline`.
+/// An app that did not get to the request (`busy`, an early `timeout`, a
+/// reconnecting daemon; never a refusal the app decided) is asked again after the delay it names
+/// (`retry_after_ms`, else this default, doubled each time), until the
+/// request's deadline (`run::not_run_deadline`), never a fixed count of tries.
 const BUSY_RETRY_DELAY: Duration = Duration::from_millis(100);
 const MAX_BUSY_RETRY_DELAY: Duration = Duration::from_secs(1);
 
@@ -153,7 +140,8 @@ const MAX_BUSY_RETRY_DELAY: Duration = Duration::from_secs(1);
 pub(super) enum ActionName {
     /// `cmux action run`: any action id, alias or CLI name.
     Any,
-    /// `cmux <noun> <verb>`: CLI-marked names only, else `not_found`.
+    /// `cmux <noun> <verb>`: only a CLI name the app marks for the CLI; the
+    /// app answers `not_found` for anything else and runs nothing.
     Cli,
 }
 
@@ -168,7 +156,8 @@ pub(super) enum AppCommand {
     },
     Open {
         requests: Vec<OpenRequest>,
-        /// `open -`: stop at the first failed URL.
+        /// `open -`: the first failed request ends the command, so a refused
+        /// URL is never followed by the next one.
         stop_on_failure: bool,
     },
     /// `app call`: one method of a debug build (app/call.rs).
@@ -180,75 +169,35 @@ pub(super) enum AppCommand {
         params: Value,
         wait: events::EventsWait,
     },
-    /// `browser.page.screenshot` → `out` (`-` stdout, else tmp).
+    /// `browser.page.screenshot`, whose PNG goes to `out` (`-` is stdout,
+    /// none is a new file in the temporary directory).
     Screenshot {
         params: Value,
         out: Option<String>,
     },
-    /// `tab_…@phone`: the iPhone's tab, via link host (app/phone.rs).
-    Phone {
-        device: Option<String>,
-        then: Box<AppCommand>,
-    },
-    /// `renderers.list`, by pid (app/renderers.rs).
+    /// `app renderers`: `renderers.list`, joined into one row per renderer pid (app/renderers.rs).
     Renderers {
-        params: Value,
-    },
-    /// `app renderers profile`: `renderers.profile` on one page (app/renderers.rs).
-    RendererProfile {
-        params: Value,
-    },
-    /// `agent.chat.perf` frames/paint times (app/chat_perf.rs).
-    ChatPerf {
-        params: Value,
-        seconds: u64,
-    },
-    /// `app perf doctor`: the perf probes, stalls, layout work and per-process CPU and memory over one
-    /// window, in one report (app/perf_doctor.rs).
-    PerfDoctor(perf_doctor::Command),
-    /// `mac_screen.replay` + `.state` polls (app/mac_screen_replay.rs).
-    MacScreenReplay(mac_screen_replay::Replay),
-    /// `app chat memory`: `agent.chat.memory` pids, read here (app/chat_memory.rs).
-    ChatMemory {
-        empty: Value,
-    },
-    /// `page_source`: how each chat page got its page; no capture (app/chat_perf.rs).
-    ChatPageSource {
         params: Value,
     },
     /// Local settings completion/schema/validation (`app/settings.rs`).
     Settings(settings::Command),
-    /// `browser.page.right`'s tab, then `then` (app/right.rs).
+    /// `browser right <verb>` (app/right.rs): `browser.page.right` names the
+    /// tab right of the Home chat, then `then` runs on it.
     Right {
         params: Value,
         then: Box<AppCommand>,
     },
-    /// CLI, app, updater, helpers versions (app/version.rs).
+    /// `cmux version`: the CLI, the app behind the socket, its updater and
+    /// bundled helpers in one report (app/version.rs).
     Version,
     /// `cmux nightly list|install`: another recent nightly build (app/nightly.rs).
     Nightly(nightly::Command),
-    /// Edit the web UI live (app/live.rs).
+    /// `cmux live start|stop|status`: edit cmux's web UI while it runs (app/live.rs).
     Live(live::Command),
-    Try(try_cmd::Command), // `cmux app try <PR|branch|sha>|undo|status` (app/try_cmd.rs)
-    /// Build as a try line (try_cmd/share.rs).
-    Share(try_cmd::ShareCommand),
-    /// Versioned apps (app/published.rs).
-    Published(cmux_apps::cli::Parsed),
-    /// Recorded launches (app/launch_times.rs).
-    LaunchTimes(launch_times::Command),
-    /// Clip from app screenshots (app/record.rs).
-    Record(record::Request),
-    /// Chat/picker/terminal (app/health.rs).
-    Health(health::Command),
-    /// Remote ports (app/machine_ports.rs).
-    MachinePorts(machine_ports::Command),
-    /// Pieces served, per signed switch file (app/web_pieces.rs).
-    WebPieces(web_pieces::Command),
-    /// `cmux app web-cas fetch`: a web update by cas/1 Range GETs (app/web_cas.rs).
-    WebCas(web_cas::Command),
 }
 
-/// Classic `cmux identify`, answered by the pane (pane_identify.rs).
+/// Whether `args` (after the global options) is the classic `cmux identify`,
+/// which a cmux-tui pane answers from its own session (pane_identify.rs).
 pub(super) fn is_classic_identify(args: &[String]) -> bool {
     classic::classic_system_method(args) == Some("system.identify")
 }
@@ -263,12 +212,6 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
             timeout: Some(READ_TIMEOUT),
             pick: None,
         }));
-    }
-    if scope == "browser"
-        && let [_, target, phone_args @ ..] = args
-        && let Some(command) = phone::parse(target, phone_args)
-    {
-        return command.map(Some);
     }
     if scope == "browser"
         && let Some(target) = args.get(1)
@@ -292,14 +235,13 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         }
         return Ok(Some(AppCommand::Version));
     }
-    let tail = args.get(1..).unwrap_or_default();
-    match scope.as_str() {
-        "nightly" => return nightly::parse(tail).map(|command| Some(AppCommand::Nightly(command))),
-        "live" => return live::parse(tail).map(|command| Some(AppCommand::Live(command))),
-        _ => {}
+    if scope == "nightly" {
+        return nightly::parse(args.get(1..).unwrap_or_default())
+            .map(|command| Some(AppCommand::Nightly(command)));
     }
-    if let Some(command) = machine_ports::parse(args) {
-        return command.map(Some);
+    if scope == "live" {
+        return live::parse(args.get(1..).unwrap_or_default())
+            .map(|command| Some(AppCommand::Live(command)));
     }
     if !APP_SCOPES.contains(&scope.as_str()) {
         return Ok(None);
@@ -314,7 +256,8 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
             return Ok(None);
         }
     }
-    // Session host owns `history.*`, so it works with the app quit.
+    // The session host owns history reads and edits (`history.*`), so they
+    // work with the app quit; the other `history` words are app actions.
     if scope == "history"
         && rest
             .first()
@@ -352,34 +295,13 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("open", _) => parse_open(rest)?,
         ("keybinding", _) => keybinding::parse(rest)?,
         ("app", Some("call")) => call::parse(rest)?,
-        ("app", Some("try")) => AppCommand::Try(try_cmd::parse(rest.get(1..).unwrap_or_default())?),
-        ("app", Some(verb @ ("versions" | "use"))) => {
-            AppCommand::Nightly(nightly::parse_app(verb, rest.get(1..).unwrap_or_default())?)
-        }
-        ("app", Some("share")) => {
-            AppCommand::Share(try_cmd::parse_share(rest.get(1..).unwrap_or_default())?)
-        }
-        ("app", _) if published::owns(rest) => {
-            AppCommand::Published(published::parse(rest).map_err(UsageError::new)?)
-        }
         ("app", Some("ping")) => call("system.ping", json!({})),
         ("app", Some("identify")) => call("system.identify", json!({})),
         ("app", Some("capabilities")) => call("system.capabilities", json!({})),
         ("app", Some("renderers")) => renderers::parse(rest)?,
-        ("app", Some("launch-times")) => launch_times::parse(rest)?,
-        ("app", Some("health")) => health::parse(rest)?,
-        ("app", Some("web-pieces")) => web_pieces::parse(rest)?,
-        ("app", Some("web-cas")) => web_cas::parse(rest)?,
-        ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "perf") => {
-            chat_perf::parse(rest)?
-        }
-        ("app", Some("perf")) => perf_doctor::parse(rest)?,
-        // `mac_screen.replay`: a recording in a hostless tab, then Decode/Present.
-        ("app", Some("mac-screen-replay")) => mac_screen_replay::parse(rest)?,
-        ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "memory") => {
-            chat_memory::parse(rest)?
-        }
-        // `remote_view.state`: per tab viewer, link, control; no credential or pixel.
+        // The Cloud desktop tabs (`remote_view.state`, every build): per tab its
+        // viewer, whether it is connected and who has control; never a credential
+        // or a pixel of the screen.
         ("app", Some("remote-views")) => {
             let options = Options::parse(rest.get(1..).unwrap_or_default(), &["tab"], &[])?;
             let mut params = Map::new();
@@ -388,35 +310,9 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
             }
             call(REMOTE_VIEWS_METHOD, Value::Object(params))
         }
-        // `mac_screen.state`: per tab state (connecting, viewing, failed...), error, frame size,
-        // first frame, fps, RTT, drops. `--tab`: id or page key. No creds or pixels.
-        ("app", Some("mac-screens")) => {
-            let options = Options::parse(rest.get(1..).unwrap_or_default(), &["tab"], &[])?;
-            let mut params = Map::new();
-            if let Some(tab) = options.value("tab") {
-                params.insert("tab".into(), json!(tab));
-            }
-            call(MAC_SCREENS_METHOD, Value::Object(params))
-        }
-        // `app.hangs`: stalls over 100/250 ms, longest, busy share, top frames. Read-only.
-        ("app", Some("hangs")) => {
-            let options = Options::parse(rest.get(1..).unwrap_or_default(), &["limit"], &[])?;
-            let mut params = Map::new();
-            if let Some(limit) = options.value("limit") {
-                params.insert("limit".into(), json!(parse_limit(limit, "app")?));
-            }
-            call(APP_HANGS_METHOD, Value::Object(params))
-        }
-        // `input.clicks`: per press the window, overlay/divider handling, focus grants, key window.
-        ("app", Some("clicks")) => {
-            let options = Options::parse(rest.get(1..).unwrap_or_default(), &["limit"], &[])?;
-            let mut params = Map::new();
-            if let Some(limit) = options.value("limit") {
-                params.insert("limit".into(), json!(parse_limit(limit, "app clicks")?));
-            }
-            call(CLICKS_METHOD, Value::Object(params))
-        }
-        // `machine.list` with link state; refreshes via `cmux machine list` unless `--no-refresh`.
+        // The Machines section's machines (`machine.list`, every build): this Mac,
+        // Cloud, SSH, server and hub-joined machines with their link state. It reads
+        // `cmux machine list` once first unless `--no-refresh`.
         ("app", Some("machines")) => {
             let options = Options::parse(rest.get(1..).unwrap_or_default(), &[], &["no-refresh"])?;
             let params =
@@ -428,8 +324,9 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
                 pick: None,
             }
         }
-        // `device.join_line`: opens the card unless `--no-open`; `--mint` (+`--name`) makes
-        // and waits for a line.
+        // Add Device's join line (`device.join_line`, every build): opens the card on
+        // its "Any machine" way unless `--no-open`; `--mint` presses Make Line (with
+        // `--name`) and waits for the line. The reply carries the line the card holds.
         ("app", Some("join-line")) => {
             let options =
                 Options::parse(rest.get(1..).unwrap_or_default(), &["name"], &["mint", "no-open"])?;
@@ -450,7 +347,6 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
                 pick: None,
             }
         }
-        ("window", Some("record")) => record::parse(record::Noun::Window, rest)?,
         ("window", Some("list")) => AppCommand::Call {
             method: "snapshot.get",
             params: json!({}),
@@ -471,7 +367,8 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
             call("action.list", Value::Object(params))
         }
         ("action", Some("describe")) => {
-            // Names have spaces (`cloud exec`); unquoted words join.
+            // CLI names contain spaces (for example `cloud exec`), so the
+            // shell's natural unquoted spelling remains one action name.
             let words = rest.get(1..).unwrap_or_default();
             if words.is_empty() || words.iter().any(|word| word.starts_with('-')) {
                 return Err(UsageError::new(messages.action_describe_usage));
@@ -495,21 +392,24 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("settings" | "config", Some(verb)) if settings::VERBS.contains(&verb) => {
             settings::parse(rest)?
         }
-        // `accounts.list`: AI provider accounts, no secrets.
+        // The app's AI provider accounts, no secrets (`accounts.list`); the
+        // other `accounts` verbs are app actions.
         ("accounts", Some("list")) => {
             if rest.len() > 1 {
                 return Err(UsageError::new(messages.scope_usage.replace("{scope}", scope)));
             }
             call("accounts.list", json!({}))
         }
-        // Unapplied Ghostty keys/binds (R92), as Settings > Terminal.
+        // The Ghostty config keys and keybind actions cmux does not apply
+        // (R92 diagnostics): the same report as Settings > Terminal.
         ("ghostty", Some("diagnostics")) => {
             if rest.len() > 1 {
                 return Err(UsageError::new(messages.scope_usage.replace("{scope}", scope)));
             }
             call("ghostty.diagnostics", json!({}))
         }
-        // Deduped errors/crashes: log, consoles, acpmux, Chief, crash reports.
+        // The app's error journal: deduplicated warnings, errors, faults and
+        // crashes from its log, page consoles, acpmux, the Chief and crash reports.
         ("errors", None | Some("list")) => {
             let tail = if rest.len() > 1 { &rest[1..] } else { &[] };
             let options = Options::parse(
@@ -600,7 +500,7 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
             let wait = events::EventsWait { until, timeout };
             AppCommand::Events { params: Value::Object(params), wait }
         }
-        // Alias of `home invite-to-team`.
+        // `team invite` is Invite to Team's other name (`home invite-to-team`): one action, one dialog.
         ("team", Some("invite")) => {
             run_action("home invite-to-team", rest.get(1..).unwrap_or_default(), ActionName::Cli)?
         }
@@ -617,8 +517,11 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
     Ok(Some(command))
 }
 
-/// Relative `path`/`out`/`cwd`/`fromFolder` made absolute ([`caller_absolute`]); the app
-/// runs elsewhere. Absolute, `~/…`, `-`, non-strings pass as is.
+/// An action's `path`, `out`, `cwd` or `fromFolder` argument as the app must read it: a
+/// relative path names a folder or file of the caller's working directory, and the app
+/// runs elsewhere, so it is made absolute here ([`caller_absolute`]). An absolute path,
+/// `~/…`, `-` (stdout: `cmux window screenshot --out -`), or a non-string value is sent
+/// unchanged.
 fn caller_path(value: Value) -> Value {
     match value.as_str().and_then(caller_absolute) {
         Some(path) => json!(path),
@@ -626,8 +529,10 @@ fn caller_path(value: Value) -> Value {
     }
 }
 
-/// Relative path joined to the cwd (`.` dropped); `None` for absolute, `~/…`, `-`, empty, no
-/// cwd. Sole place: [`caller_path`], `cloud_start_chat::local_folder`.
+/// A relative path of the caller's, joined to this process's working directory (`.` parts
+/// dropped); `None` for an absolute path, `~/…`, `-`, the empty text, or no working directory.
+/// The one place a CLI path argument of this Mac becomes absolute: [`caller_path`] for app
+/// actions, and `cloud start-chat --from-folder` (`cloud_start_chat::local_folder`).
 pub(in crate::cli) fn caller_absolute(text: &str) -> Option<String> {
     let path = Path::new(text);
     if text == "-" || text.is_empty() || path.is_absolute() || text.starts_with('~') {
@@ -648,8 +553,9 @@ pub(super) fn action_origin() -> &'static str {
     if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() { "cli" } else { "script" }
 }
 
-/// Flag to camelCase (`--keep-sessions` → `keepSessions`).
-pub(in crate::cli) fn argument_name(flag: &str) -> String {
+/// An action argument's name from its flag: the catalog names arguments in
+/// camelCase (`--keep-sessions` is `keepSessions`).
+pub(super) fn argument_name(flag: &str) -> String {
     let mut name = String::with_capacity(flag.len());
     let mut upper = false;
     for character in flag.chars() {
@@ -665,7 +571,8 @@ pub(in crate::cli) fn argument_name(flag: &str) -> String {
     name
 }
 
-/// `search <text>`'s text, then options.
+/// The text of a `search <text>` read (none for `list`) and the options
+/// after it.
 fn read_text<'a>(
     verb: &str,
     args: &'a [String],
@@ -704,8 +611,9 @@ fn parse_limit(value: &str, scope: &str) -> Result<u64, UsageError> {
         .ok_or_else(|| UsageError::new(messages.scope_usage.replace("{scope}", scope)))
 }
 
-/// `action.run`: `--target ID`, `--no-wait`, `--interactive`, `--<arg> VALUE` or
-/// `--arg name=value`.
+/// `action.run` for an action id or CLI name: `--target ID`, `--no-wait`
+/// (`--wait` is the default), `--interactive`, and `--<argument> VALUE` for
+/// each schema argument (`--arg name=value` also works).
 pub(super) fn run_action(
     action: &str,
     args: &[String],
@@ -726,19 +634,15 @@ pub(super) fn run_action(
             return Err(UsageError::new(messages.unexpected_argument.replace("{value}", flag)));
         };
         match name {
-            "wait" | "no-wait" | "interactive" | "join-only" => {
-                if name == "join-only" {
-                    params.insert("join_only".into(), json!(true));
-                    index += 1;
-                    continue;
-                }
+            "wait" | "no-wait" | "interactive" => {
                 let key = if name == "interactive" { "interactive" } else { "wait" };
                 params.insert(key.into(), json!(name != "no-wait"));
                 index += 1;
                 continue;
             }
             "focus" => {
-                // `open-remote`-style `focus` arg: flag sets it, optional `true`/`false` next.
+                // An action with its own `focus` argument (`open-remote`) takes the flag as that argument too,
+                // with an optional `true`/`false` after it; the run's own focus follows it.
                 let mut value = true;
                 if super::action_hint::action_takes_argument(action, "focus") {
                     if let Some(word @ ("true" | "false")) = args.get(index + 1).map(String::as_str)
@@ -752,19 +656,10 @@ pub(super) fn run_action(
                 index += 1;
                 continue;
             }
-            // `--no-focus`: request `focus: false`, never an argument the action lacks. Agents'
-            // `cloud start-session` pass it (cloud_start_chat.rs).
-            "no-focus" => {
-                if super::action_hint::action_takes_argument(action, "focus") {
-                    arguments.insert("focus".into(), json!(false));
-                }
-                params.insert("focus".into(), json!(false));
-                index += 1;
-                continue;
-            }
             _ => {}
         }
-        // `--n v`, `--n=v`, or bare `--n` (true).
+        // `--name value`, `--name=value`, or a bare `--name` (true) when no
+        // value follows (`cmux app quit --keep-sessions`).
         let (name, value) = match name.split_once('=') {
             Some((name, value)) => (name.to_owned(), json!(value)),
             None => match args.get(index + 1) {
@@ -791,7 +686,8 @@ pub(super) fn run_action(
                     .ok_or_else(|| UsageError::new(messages.arg_shape.replace("{value}", text)))?;
                 arguments.insert(key.into(), json!(value));
             }
-            // `--focus=…` sets arg and run focus; non-boolean is a usage error.
+            // `--focus=false` for an action with a `focus` argument: the argument, and the run's own focus.
+            // Any other value is a usage error, never a silent `true`.
             "focus" if super::action_hint::action_takes_argument(action, "focus") => {
                 let on = match value.as_str() {
                     None | Some("true") => true,
@@ -808,21 +704,16 @@ pub(super) fn run_action(
                 params.insert("focus".into(), json!(on));
                 arguments.insert("focus".into(), json!(on));
             }
-            // `--yes` ("I confirm") becomes `confirm` (`settings set`, `cloud kill-machine`).
+            // `--yes` is the CLI's one word for "I confirm" (`device remove
+            // --yes`); an action whose argument is `confirm` (`settings set`,
+            // `cloud kill-machine`) takes it as `--confirm`.
             "yes" if super::action_hint::action_takes_argument(action, "confirm") => {
                 arguments.insert("confirm".into(), value);
             }
-            // File read here so contents stay out of argv/`ps` (`cmux migrate`).
-            "contents-file" if super::action_hint::action_takes_argument(action, "contents") => {
-                let path = caller_path(value);
-                let path = path.as_str().unwrap_or_default();
-                let text = std::fs::read_to_string(path)
-                    .map_err(|error| UsageError::new(format!("--contents-file {path}: {error}")))?;
-                arguments.insert("contents".into(), json!(text));
-            }
             _ => {
                 let key = argument_name(&name);
-                // Caller-relative paths; `fromFolder` is always a local folder.
+                // A file or folder of the caller's working directory, for an app that runs elsewhere.
+                // `fromFolder` (`cloud start-session`) is always a folder of this Mac to copy.
                 let file = matches!(
                     key.as_str(),
                     "path" | "out" | "bootstrapScript" | "machineConfig" | "fromFolder"
@@ -846,8 +737,11 @@ pub(super) fn run_action(
     })
 }
 
-/// Whether `cwd` is local; remote/cloud/agent `cwd` (`open-remote HOST --cwd .`) is
-/// sent as typed. `action`: CLI name or action id.
+/// Whether an action's `cwd` names a folder of the caller's machine. A remote,
+/// cloud or agent action's `cwd` is a folder on the machine it runs on
+/// (`cmux open-remote HOST --cwd .`, `cmux cloud start-session --cwd src`), so it
+/// is sent as typed. `action` is a CLI name (`open-remote`) or an action id
+/// (`remote.openRemote`).
 fn cwd_is_callers(action: &str) -> bool {
     let first = action.split([' ', '.']).next().unwrap_or_default();
     !(matches!(first, "remote" | "open-remote" | "cloud" | "agent")
@@ -876,7 +770,9 @@ pub(super) fn run(global: &GlobalArgs, command: AppCommand) -> i32 {
     }
 }
 
-/// `<noun> move-to-window --new` → `move-to-new-window`'s name and flags; else `None`.
+/// `cmux <noun> move-to-window --new [flags]` is the spelling of
+/// `cmux <noun> move-to-new-window [flags]`: the action name and flags to run.
+/// `None` for every other command.
 pub(super) fn new_window_spelling(name: &str, args: &[String]) -> Option<(String, Vec<String>)> {
     let noun = name.strip_suffix(" move-to-window")?;
     let is_new = |arg: &String| matches!(arg.as_str(), "--new" | "--new=true");
@@ -887,27 +783,19 @@ pub(super) fn new_window_spelling(name: &str, args: &[String]) -> Option<(String
     Some((format!("{noun} move-to-new-window"), rest))
 }
 
-/// `cmux pane record …` (`pane` isn't an app scope); else `None`.
-pub(super) fn run_pane_record(global: &GlobalArgs, args: &[String]) -> Option<i32> {
-    if args.first().map(String::as_str) != Some("pane")
-        || args.get(1).map(String::as_str) != Some("record")
-    {
-        return None;
-    }
-    Some(match record::parse(record::Noun::Pane, args.get(1..).unwrap_or_default()) {
-        Ok(command) => run(global, command),
-        Err(error) => failure("usage.invalid", &error.0, global.output, 2),
-    })
-}
-
-/// One `action.run` of a CLI action; `None` if no app/action (caller reports usage).
+/// Runs `<noun> <verb…> [--flags]` as the app action with that CLI name.
+/// `None` when no app answers or the app has no CLI action by that name, so
+/// the caller reports its own usage error. One connection, one `action.run`.
 pub(super) fn run_cli_action(global: &GlobalArgs, name: &str, args: &[String]) -> Option<i32> {
     let command = run_action(name, args, ActionName::Cli).ok()?;
     if let Some(refusal) = command_refusal(&command) {
         return Some(super::wire::print_operation_error(&refusal, global.output));
     }
-    // Missing/non-app socket: no CLI action. A catalog action says it needs the app; "unknown
-    // action" cost GPT 6.1 Sol 25 steps, 550k tokens (tests/tool-evals r13d).
+    // A named socket that is missing or not an app (a daemon's `--socket`)
+    // has no CLI action; the caller reports its own usage error. An action the
+    // app's catalog offers says it needs the app, where "unknown action" sent
+    // agents hunting for another way (tests/tool-evals r13d: `cmux pane screenshot`
+    // headless took GPT 6.1 Sol 25 steps and 550k tokens).
     let mut stream = match connect_command(global) {
         Ok(stream) => stream,
         Err(error) if super::action_hint::offered_app_action(name) => {
@@ -916,38 +804,16 @@ pub(super) fn run_cli_action(global: &GlobalArgs, name: &str, args: &[String]) -
         }
         Err(_) => return None,
     };
-    let terminal = {
-        use std::io::IsTerminal as _;
-        std::io::stderr().is_terminal()
-    };
-    if let Some(notice) = person_wait_notice(name, &command, terminal) {
-        eprintln!("{notice}");
-    }
     match call(global, &mut stream, command) {
         Ran::Done(code) => Some(code),
         Ran::NoSuchCliAction { .. } => None,
     }
 }
 
-/// Terminal note while a run awaits the person (`apps install` consent card); 200 s of
-/// silence read as a hang (ask-b6bc62ad66). `None` off a terminal or if not waiting.
-pub(super) fn person_wait_notice(
-    name: &str,
-    command: &AppCommand,
-    terminal: bool,
-) -> Option<String> {
-    let AppCommand::Call { timeout: Some(timeout), .. } = command else { return None };
-    (terminal && PERSON_ACTIONS.contains(&name) && *timeout == PERSON_RUN_TIMEOUT).then(|| {
-        format!(
-            "Waiting for you in cmux: confirm or decline `{name}` on its card there (up to {} s).",
-            PERSON_RUN_TIMEOUT.as_secs() - 10
-        )
-    })
-}
-
 enum Ran {
     Done(i32),
-    /// No CLI action by this name (`scope`: first word).
+    /// The app ran nothing: no action marked for the CLI has this name
+    /// (`scope` is its first word).
     NoSuchCliAction {
         scope: String,
         name: String,
@@ -961,28 +827,14 @@ fn run_command(global: &GlobalArgs, command: AppCommand) -> Ran {
     if let AppCommand::Settings(command) = command {
         return Ran::Done(command.run(global));
     }
-    match &command {
-        AppCommand::Version => return Ran::Done(version::run(global)),
-        AppCommand::Nightly(command) => return Ran::Done(nightly::run(global, command)),
-        AppCommand::Live(command) => {
-            let command =
-                live::routed(command, global.socket.as_deref(), global.session.as_deref());
-            return Ran::Done(live::run(global, &command));
-        }
-        AppCommand::Try(command) => return Ran::Done(try_cmd::run(global, command)),
-        AppCommand::Share(command) => return Ran::Done(try_cmd::run_share(global, command)),
-        AppCommand::Published(parsed) => return Ran::Done(published::run(global, parsed)),
-        AppCommand::LaunchTimes(command) => return Ran::Done(launch_times::run(global, command)),
-        // Its own connections, one per capture in flight.
-        AppCommand::Record(request) => return Ran::Done(record::run(global, request.clone())),
-        AppCommand::Health(command) => return Ran::Done(health::run(global, command)),
-        AppCommand::MachinePorts(command) => return Ran::Done(machine_ports::run(global, command)),
-        AppCommand::WebPieces(command) => return Ran::Done(web_pieces::run(global, command)),
-        AppCommand::Phone { device, then } => {
-            return Ran::Done(phone::run(global, device.as_deref(), then));
-        }
-        AppCommand::WebCas(command) => return Ran::Done(web_cas::run(global, command)),
-        _ => {}
+    if matches!(command, AppCommand::Version) {
+        return Ran::Done(version::run(global));
+    }
+    if let AppCommand::Nightly(command) = &command {
+        return Ran::Done(nightly::run(global, command));
+    }
+    if let AppCommand::Live(command) = &command {
+        return Ran::Done(live::run(command));
     }
     let mut stream = match connect_command(global) {
         Ok(stream) => stream,
@@ -991,13 +843,16 @@ fn run_command(global: &GlobalArgs, command: AppCommand) -> Ran {
     call(global, &mut stream, command)
 }
 
-/// App connection ([`command_socket`]); bad named socket: `socket.unreachable` or
-/// `socket.wrong_kind`, no fallback.
+/// The app control connection of an app command ([`command_socket`]). A
+/// named socket that is missing or refuses is `socket.unreachable`, and one
+/// that does not answer as the cmux app is `socket.wrong_kind`; neither
+/// tries another socket.
 pub(super) fn connect_command(global: &GlobalArgs) -> Result<UnixStream, Value> {
     connect_command_or_wait(global).map_err(|failure| failure.error)
 }
 
-/// [`connect_command`] error; `may_pass` if waiting can fix it (server restart), per this connect.
+/// A failed [`connect_command`]: the error to print, and whether it may pass by waiting (the app's
+/// control server restarting). Told from the connect's own failure, never from another connection.
 pub(super) struct ConnectFailure {
     pub error: Value,
     pub may_pass: bool,
@@ -1005,15 +860,6 @@ pub(super) struct ConnectFailure {
 
 /// [`connect_command`] that says whether its failure may pass by waiting.
 pub(super) fn connect_command_or_wait(global: &GlobalArgs) -> Result<UnixStream, ConnectFailure> {
-    let stream = connect_command_or_wait_unchecked(global)?;
-    // Warns, once, when the app on the other end is older than this installed CLI.
-    if let Ok(socket) = command_socket(global) {
-        super::stale_app::warn_if_stale(global, &socket.path);
-    }
-    Ok(stream)
-}
-
-fn connect_command_or_wait_unchecked(global: &GlobalArgs) -> Result<UnixStream, ConnectFailure> {
     let fixed = |error| ConnectFailure { error, may_pass: false };
     let socket = command_socket(global).map_err(fixed)?;
     let uid = cmux_tui_core::platform::effective_uid();
@@ -1037,14 +883,19 @@ fn connect_command_or_wait_unchecked(global: &GlobalArgs) -> Result<UnixStream, 
         may_pass: socket_gone(&error),
         error: unreachable(&error),
     })?;
-    // Only an app answers `system.ping` with `pong`; `--app-socket` names it directly.
+    // `--socket` may name a daemon's socket: the app answers `system.ping`
+    // with `pong`, anything else is another kind of socket, and no app
+    // request runs there. `--app-socket` names the app socket itself.
     if flag == "--socket" {
-        // App refusal: coded object (password mode, pre-`auth.login`); daemon's: a string.
+        // An app's refusal is an object with a code (a classic app in
+        // older password-mode app refuses ping before `auth.login`; a daemon's
+        // refusal of the unknown line is a plain string.
         let pong = exchange(&mut stream, "system.ping", json!({}), READ_TIMEOUT);
         let is_app = match &pong {
             Ok(Ok(result)) => result.get("pong") == Some(&Value::Bool(true)),
             Ok(Err(error)) => error.get("code").is_some_and(Value::is_string),
-            // Dropped or silent: an app restarting its control server, not another socket kind.
+            // A socket that took the connection and then closed it or did not answer is an app between a
+            // bind and its first answer (a control server restarting), not another kind of socket.
             Err(message)
                 if is_dropped(message) || *message == wait::timeout_message(READ_TIMEOUT) =>
             {
@@ -1072,7 +923,8 @@ fn typed(code: &str, message: String, socket: Option<&AppSocket>) -> Value {
     json!({ "code": code, "message": message, "details": details, "retryable": false })
 }
 
-/// Chief writes (cx-ebm.60.9 layer 1): refused for agents pre-connect.
+/// An app action that writes a Chief (cx-ebm.60.9 layer 1): refused for an
+/// agent caller like `cmux chief new|edit|delete`, before any connection.
 fn chief_action_refusal(method: &str, params: &Value) -> Option<Value> {
     if method != "action.run" {
         return None;
@@ -1104,47 +956,11 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         AppCommand::Renderers { params } => {
             return Ran::Done(renderers::run(global, stream, params));
         }
-        AppCommand::RendererProfile { params } => {
-            return Ran::Done(renderers::run_profile(global, stream, params));
-        }
-        AppCommand::ChatPerf { params, seconds } => {
-            return Ran::Done(chat_perf::run(global, stream, params, seconds));
-        }
-        AppCommand::PerfDoctor(command) => {
-            return Ran::Done(perf_doctor::run(global, stream, &command));
-        }
-        AppCommand::MacScreenReplay(replay) => {
-            return Ran::Done(mac_screen_replay::run(global, stream, replay));
-        }
-        AppCommand::ChatMemory { empty } => {
-            return Ran::Done(chat_memory::run(global, stream, &empty));
-        }
-        AppCommand::ChatPageSource { params } => {
-            return Ran::Done(chat_perf::run_page_source(global, stream, params));
-        }
-        AppCommand::Record(request) => return Ran::Done(record::run(global, request)),
         AppCommand::Settings(command) => return Ran::Done(command.run(global)),
         AppCommand::Right { params, then } => return right::run(global, stream, params, *then),
         AppCommand::Version => return Ran::Done(version::run(global)),
         AppCommand::Nightly(command) => return Ran::Done(nightly::run(global, &command)),
-        AppCommand::Live(command) => {
-            let command =
-                live::routed(&command, global.socket.as_deref(), global.session.as_deref());
-            return Ran::Done(live::run(global, &command));
-        }
-        AppCommand::Try(command) => return Ran::Done(try_cmd::run(global, &command)),
-        AppCommand::Share(command) => return Ran::Done(try_cmd::run_share(global, &command)),
-        AppCommand::Published(parsed) => return Ran::Done(published::run(global, &parsed)),
-        AppCommand::LaunchTimes(command) => return Ran::Done(launch_times::run(global, &command)),
-        AppCommand::Health(command) => return Ran::Done(health::run(global, &command)),
-        AppCommand::MachinePorts(command) => {
-            return Ran::Done(machine_ports::run(global, &command));
-        }
-        AppCommand::WebPieces(command) => return Ran::Done(web_pieces::run(global, &command)),
-        AppCommand::Phone { device, then } => {
-            return Ran::Done(phone::run(global, device.as_deref(), &then));
-        }
-        AppCommand::WebCas(command) => return Ran::Done(web_cas::run(global, &command)),
+        AppCommand::Live(command) => return Ran::Done(live::run(&command)),
         AppCommand::Open { requests, stop_on_failure } => {
             let mut status = 0;
             for request in requests {
@@ -1179,7 +995,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         return Ran::Done(super::wire::print_operation_error(&refusal, global.output));
     }
     let cli_name = params.get("cli") == Some(&Value::Bool(true));
-    // Keyed so a retry isn't a second run.
+    // Runs that may create or close something carry a key, so a retry is not a second run.
     let keyed = [
         "action.run",
         "action.batch",
@@ -1199,7 +1015,9 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         None
     };
     let report = super::wire::KeyReport::new(key.as_deref());
-    // Restore default SIGINT/TERM/HUP so Ctrl-C ends an open wait; flags miss a blocking read.
+    // An open-ended wait ends on Ctrl-C: the CLI's signal handlers would only
+    // set a flag that a blocking read never sees, so give SIGINT, SIGTERM and
+    // SIGHUP their default action back (the app's own deadline still ends it).
     #[cfg(unix)]
     if timeout.is_none() && crate::restore_default_termination_signals().is_err() {
         return Ran::Done(130);
@@ -1209,15 +1027,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
     {
         eprintln!("{note}");
     }
-    // Tabs before the run, so the new one is the absent one (mac_screen_view).
-    let mac_screens_before = super::mac_screen_view::opens_tab(method, &params)
-        .then(|| super::mac_screen_view::request_state(stream, None).ok())
-        .flatten()
-        .map(|state| super::mac_screen_view::keys(&state));
-    let response = match wait::request(global, stream, method, &params, timeout)
-        .and_then(|response| join_change(global, stream, method, &params, timeout, response))
-        .and_then(|response| settle_move(global, stream, method, &params, timeout, response))
-    {
+    let response = match wait::request(global, stream, method, &params, timeout) {
         Ok(response) => response,
         Err(error) => {
             let code = super::wire::print_local_error(&error, global.output, 3);
@@ -1235,14 +1045,6 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 None => None,
             }
             .unwrap_or(result);
-            let mut value = value;
-            if let Some(before) = &mac_screens_before
-                && let Ok(after) = super::mac_screen_view::request_state(stream, None)
-            {
-                let device = params.pointer("/args/device").and_then(Value::as_str);
-                let row = super::mac_screen_view::opened_row(before, &after, device);
-                super::mac_screen_view::with_opened(&mut value, row);
-            }
             warn_unstable_handles(method, &value, global.output);
             open_created(global, stream, &params, &value);
             if global.output == OutputMode::Human
@@ -1252,16 +1054,10 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 print!("{line}");
                 return Ran::Done(0);
             }
-            let code = super::wire::print_local_success(&value, global.output);
-            // Explain grey areas of a masked capture.
-            if global.output == OutputMode::Human
-                && let Some(note) = page::masked_note(&params, &value)
-            {
-                println!("{note}");
-            }
-            Ran::Done(code)
+            Ran::Done(super::wire::print_local_success(&value, global.output))
         }
-        // `not_found` sans `reason`: no CLI action; with one, a missing target (error).
+        // `not_found` with no `reason` is the app saying it has no such CLI action; with one, the
+        // action ran and its target names nothing, which goes to the caller as an error.
         Err(error)
             if cli_name && error_code(&error) == Some("not_found") && !names_a_target(&error) =>
         {
@@ -1286,66 +1082,11 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
     }
 }
 
-/// Cloud change awaiting Allow (join.rs): say `pending` now, re-ask with a new key
-/// (the old replays it) until done.
-fn join_change(
-    global: &GlobalArgs,
-    stream: &mut UnixStream,
-    method: &str,
-    params: &Value,
-    timeout: Option<Duration>,
-    response: Result<Value, Value>,
-) -> Result<Result<Value, Value>, Value> {
-    let first = match response {
-        Ok(first) if method == "action.run" && join::joins(&first) => first,
-        other => return Ok(other),
-    };
-    join::join(
-        first,
-        join::JOIN_LIMIT,
-        Instant::now,
-        |answer| match global.output {
-            OutputMode::Human => eprintln!("{}", join::note(answer)),
-            OutputMode::Json | OutputMode::JsonLines => eprintln!("{answer}"),
-            OutputMode::Quiet => {}
-        },
-        || {
-            let mut again = params.clone();
-            insert_run_key(&mut again, None).map_err(|error| json!({ "message": error }))?;
-            wait::request(global, stream, method, &again, timeout)
-        },
-    )
-}
-
-/// A Move to Cloud or Bring Back Local still going when the app's 40 s wait ended: joined under
-/// its own key until it ends (app/move_wait.rs), never run again.
-fn settle_move(
-    global: &GlobalArgs,
-    stream: &mut UnixStream,
-    method: &str,
-    params: &Value,
-    timeout: Option<Duration>,
-    response: Result<Value, Value>,
-) -> Result<Result<Value, Value>, Value> {
-    if !move_wait::waits(method, params) {
-        return Ok(response);
-    }
-    let again = move_wait::join_params(params);
-    move_wait::settle(
-        response,
-        move_wait::MOVE_LIMIT,
-        Instant::now,
-        || match global.output {
-            OutputMode::Human => eprintln!("{}", move_wait::note(params)),
-            OutputMode::Json | OutputMode::JsonLines | OutputMode::Quiet => {}
-        },
-        || wait::request(global, stream, method, &again, timeout),
-    )
-}
-
-/// After a person's `cloud new-machine`, show a workspace there (Leo, 2026-11-06: "the
-/// terminal I open on the top right button works thru that machine"). Not for JSON/quiet
-/// runs or a starting machine; a failed open is a note.
+/// After a person's `cloud new-machine` (`cmux machine new`) made a machine, the app opens it
+/// (`cloud open-machine`): a workspace on the machine is shown, so the window's new-terminal
+/// button opens there (Leo, 2026-11-06: "the terminal I open on the top right button works thru
+/// that machine"). A JSON or quiet run (a script, an agent) leaves the window as it was, and so
+/// does a machine still starting. A failed open is a note: the machine is made either way.
 fn open_created(global: &GlobalArgs, stream: &mut UnixStream, params: &Value, value: &Value) {
     let Some(target) = created_target(global.output, params, value) else { return };
     let Ok(AppCommand::Call { method, mut params, timeout, .. }) = open_created_command(target)
@@ -1361,20 +1102,16 @@ fn open_created(global: &GlobalArgs, stream: &mut UnixStream, params: &Value, va
     }
 }
 
-/// Opens the new machine's first workspace. Not `cloud open-machine` (GUI-only, "No CLI
-/// command"). `--focus`: needed for `allowsViewChange`.
+/// [`open_created`]'s `cloud open-machine` run. `--focus`: a CLI run changes the window only
+/// when it asks to (the app's `allowsViewChange`).
 fn open_created_command(target: String) -> Result<AppCommand, UsageError> {
     let args = ["--target".to_owned(), target, "--focus".to_owned()];
-    run_action("cloud new-terminal-on-machine", &args, ActionName::Cli)
+    run_action("cloud open-machine", &args, ActionName::Cli)
 }
 
-/// [`open_created`]'s target, else `None`.
+/// The machine a person's `cloud new-machine` made, for [`open_created`]; `None` otherwise.
 fn created_target(output: OutputMode, params: &Value, value: &Value) -> Option<String> {
     if output != OutputMode::Human || params.get("action")?.as_str()? != "cloud new-machine" {
-        return None;
-    }
-    // `--no-focus` leaves the view alone.
-    if params.get("focus").and_then(Value::as_bool) == Some(false) {
         return None;
     }
     let result = value.get("result")?;
@@ -1395,15 +1132,20 @@ fn error_code(error: &Value) -> Option<&str> {
     error.get("code").and_then(Value::as_str)
 }
 
-/// `not_found` with `reason`: missing target.
+/// Whether a `not_found` is an action's missing target (it gives a `reason`), not a missing action.
 fn names_a_target(error: &Value) -> bool {
     error.get("data").and_then(|data| data.get("reason")).is_some()
 }
 
-/// Retried silently: the app never reached it. `busy`/`timeout` with `not_run`, and
-/// `unavailable` only with `data.state: "not_run"` (reconnect barrier, #32724). Other
-/// `unavailable`s are decided refusals that repeat: report at once (`splitDown` on agent
-/// chat took 45 s). So is `in_progress`.
+/// A refusal the CLI asks again for instead of showing it: the app did not get to the request
+/// and the cause passes. A `busy` or a `timeout` before the work started (`not_run`) is one. An
+/// `unavailable` is one only when the app says so in `data.state: "not_run"`: the read barrier on
+/// a daemon connection that was reconnecting (#32724). Every other `unavailable` is a refusal the
+/// app decided (`state: "rejected"`, or no state from an app before it said one: a pane that
+/// cannot split, a person-only action, a window that is not ready). The same request gets the
+/// same answer, so it is reported at once, never held to the request's deadline
+/// (`cmux action run splitDown` on the agent chat took 45 s to say why); its text says when a
+/// new request can pass. One that may have started (`in_progress`) is reported too.
 fn retry_before_running(error: &Value) -> bool {
     match error_code(error) {
         Some("busy" | "timeout") => refused_before_running(error),
@@ -1414,8 +1156,11 @@ fn retry_before_running(error: &Value) -> bool {
     }
 }
 
-/// `data.not_run`: refused before any work, so nothing applied and no retry key. Refusals
-/// from the work (`unavailable` mid-run) keep the retry note.
+/// The app says nothing ran (`data.not_run`): it refused before the
+/// handler ran or before any of its work started, or a `busy` or `timeout`
+/// came before the start. No change may still apply and there is no key to
+/// retry. A refusal from the action's work (`unavailable` after a group was
+/// made, a send still resending) carries no mark and keeps the retry note.
 fn refused_before_running(error: &Value) -> bool {
     let data = error.get("data").unwrap_or(&Value::Null);
     data.get("not_run") == Some(&Value::Bool(true))
@@ -1431,11 +1176,18 @@ fn busy_retry_delay(error: &Value) -> Duration {
         .min(MAX_BUSY_RETRY_DELAY)
 }
 
-/// App socket for app-served commands (`cmux identify`, `cmux app …`, action verbs).
+/// The app control socket of a command the app serves (`cmux identify`,
+/// `cmux app …`, `cmux window list`, action verbs, `cmux coderouter …`).
 ///
-/// Sole owner of the explicit-socket rule (cx-siev): a named socket is the only one tried.
-/// Order: `--app-socket`; `--socket` (a daemon is `socket.wrong_kind`, [`connect_command`]);
-/// `--session`'s owning app; else `CMUX_SOCKET_PATH` (never replaced) or the bundle.
+/// This is the one owner of the explicit-socket rule for the app (cx-siev):
+/// a socket the caller names is the only socket tried, never a default
+/// path and never the app the inherited environment names. `--app-socket`
+/// names the app socket. Else `--socket` is the target, as in the classic
+/// CLI, where it names the app socket; a daemon there is
+/// `socket.wrong_kind` ([`connect_command`]). Else `--session` reaches only the
+/// app that owns that session. With no explicit route, the app the
+/// environment (`CMUX_SOCKET_PATH`, which is itself never replaced) or the
+/// bundle names.
 pub(super) fn command_socket(global: &GlobalArgs) -> Result<AppSocket, Value> {
     if let Some(path) = &global.app_socket {
         return Ok(AppSocket { path: path.clone(), named_by: Some("--app-socket") });
@@ -1458,8 +1210,12 @@ pub(super) struct AppSocket {
     pub named_by: Option<&'static str>,
 }
 
-/// App half of daemon commands (focus, tabs, snapshot, MCP). `--socket`/`--session`: only
-/// the owning app or `--app-socket` (cx-siev); else env's or bundle's app.
+/// The app half of a daemon command (focus follow, a browser tab the app
+/// renders, the agent snapshot, MCP app tools). With an explicit daemon
+/// route (`--socket`, `--session`) only the app that owns that daemon is
+/// reached, or `--app-socket` (cx-siev): never the app that the inherited
+/// environment names for some other session. With no explicit route, the
+/// app the environment or the bundle names.
 pub(super) fn socket_path(global: &GlobalArgs) -> Result<PathBuf, String> {
     let messages = &crate::localization::catalog().app_control;
     if let Some(path) = &global.app_socket {
@@ -1469,10 +1225,8 @@ pub(super) fn socket_path(global: &GlobalArgs) -> Result<PathBuf, String> {
     let identity = AppIdentity::detect(|key| std::env::var(key).ok(), exe.as_deref());
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let Some(flag) = explicit_daemon_route(global) else {
-        // No app here (ssh, copied `cmux`): the sole answering NIGHTLY.
         return identity
             .map(|identity| identity.control_socket(&home))
-            .or_else(|| fallback_socket::nightly(&home))
             .ok_or_else(|| messages.no_app.to_owned());
     };
     let no_app = || messages.explicit_no_app.replace("{flag}", flag);
@@ -1484,8 +1238,10 @@ pub(super) fn socket_path(global: &GlobalArgs) -> Result<PathBuf, String> {
     }
 }
 
-/// Daemon named, app not: `--socket`, `--session`, or `CMUX_TUI_SOCKET`/`CMUX_MUX_SOCKET`
-/// without `CMUX_SOCKET_PATH`.
+/// The route that names a daemon explicitly while nothing names the app:
+/// `--socket`, `--session`, or `CMUX_TUI_SOCKET`/`CMUX_MUX_SOCKET` without
+/// `CMUX_SOCKET_PATH` (an app terminal sets both, so its app stays named).
+/// `None`: the app the environment or the bundle names may serve.
 fn explicit_daemon_route(global: &GlobalArgs) -> Option<&'static str> {
     if global.socket.is_some() {
         return Some("--socket");
@@ -1500,7 +1256,8 @@ fn explicit_daemon_route(global: &GlobalArgs) -> Option<&'static str> {
     ["CMUX_TUI_SOCKET", "CMUX_MUX_SOCKET"].into_iter().find(|key| set(key))
 }
 
-/// `daemon` is `identity`'s session (macOS).
+/// Whether `daemon` is the own session socket of the app `identity` names
+/// (`DaemonLauncher`'s session, macOS only).
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 pub(super) fn app_owns_daemon(identity: &AppIdentity, daemon: &Path) -> bool {
     #[cfg(target_os = "macos")]
@@ -1513,7 +1270,8 @@ pub(super) fn app_owns_daemon(identity: &AppIdentity, daemon: &Path) -> bool {
     false
 }
 
-/// No app at `socket`: say so plainly for a Chief (E17).
+/// No app listens at `socket` (no file, or a stale one): the command needs
+/// the app, which a Chief without the app must hear plainly (E17).
 pub(super) fn connect(socket: &Path) -> Result<UnixStream, String> {
     connect_for_uid(socket, cmux_tui_core::platform::effective_uid())
         .map_err(|error| connect_message(socket, &error))
@@ -1525,22 +1283,29 @@ fn connect_message(socket: &Path, error: &std::io::Error) -> String {
     template.replace("{path}", &socket.display().to_string()).replace("{error}", &error.to_string())
 }
 
-/// Restarting or quit app; permission/uid failures are persistent, not this.
+/// Nothing at the socket's path, or nothing listening there: an app restarting its control server, or
+/// one that quit. A permission or peer-uid failure is not this: it fails the same way every time.
 fn socket_gone(error: &std::io::Error) -> bool {
     matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
 }
 
-/// Uid-checks the peer before writing: a shared-dir socket can't pose
-/// as the app.
+/// Connects to one app socket. The peer-uid check is on this connection,
+/// before any request bytes are written, so a shared-directory socket cannot
+/// impersonate the user's app.
 fn connect_for_uid(socket: &Path, expected_uid: u32) -> std::io::Result<UnixStream> {
     let stream = UnixStream::connect(socket)?;
     cmux_tui_core::platform::require_unix_peer_uid(&stream, expected_uid)?;
     Ok(stream)
 }
 
-/// Adds the read barrier (`after: "sync"`, one daemon round trip) so the
-/// app sees earlier `cmux` daemon writes (plans/cmux-next/state-ownership.md 4).
-/// Skipped for [`NO_DAEMON_STATE`]; a caller's own `after` wins (app_focus.rs).
+/// One request and its response. The outer error is transport; the inner
+/// one is the app's `{"ok":false,"error":…}`.
+/// Every app request first lets the app catch up with the daemon
+/// (`after: "sync"`, one daemon round trip), so it sees what an earlier
+/// `cmux` call wrote to the daemon (plans/cmux-next/state-ownership.md 4).
+/// [`NO_DAEMON_STATE`] skips it. A caller that passes its own
+/// `after` keeps it (the `focused` overlay reads the window with `after: 0`,
+/// app_focus.rs).
 fn with_read_barrier(method: &str, mut params: Value) -> Value {
     if NO_DAEMON_STATE.contains(&method) {
         return params;
@@ -1551,50 +1316,41 @@ fn with_read_barrier(method: &str, mut params: Value) -> Value {
     params
 }
 
-/// Methods reading nothing `cmux` writes to the daemon skip the read
-/// barrier: liveness probes (a busy daemon must not make a live app look
-/// dead), `action.list`/`action.describe` (app registry), `feed.list`
-/// (acpmux), `agent.acpmux` (asked before each `cmux agents chat new`;
-/// the barrier held new chats for seconds, cmux#59876). On a loaded app
-/// (2026-11-02) it hit the 2 s deadline ("timed out: identify (no reply
-/// within 2.0 seconds)"); the CLI's retry doubled the wait.
-const NO_DAEMON_STATE: [&str; 6] = [
-    "system.ping",
-    "system.capabilities",
-    "action.list",
-    "action.describe",
-    "feed.list",
-    "agent.acpmux",
-];
+/// The app methods that read nothing a `cmux` call writes to the daemon, so
+/// they skip the read barrier: the liveness probes (a busy daemon must not
+/// make a live app look dead), the action catalog (`action.list`,
+/// `action.describe`, built from the app's own registry), and the agent
+/// dialogs (`feed.list`, read from acpmux). The barrier is a round trip on
+/// the app's daemon connection and then a wait for the main actor to publish,
+/// inside the app's 2 s deadline; on a loaded app (2026-11-02, a Cloud
+/// `start-session` waiting on the person) it timed out `action describe` and
+/// `agents dialog list` ("timed out: identify (no reply within 2.0
+/// seconds)"), and the CLI's one retry doubled the wait.
+const NO_DAEMON_STATE: [&str; 5] =
+    ["system.ping", "system.capabilities", "action.list", "action.describe", "feed.list"];
 
-/// Methods that place a tab or report the caller: beside its chat
-/// (`beside_caller`), else its session's workspace. `browser.open_link`,
-/// `file.open`: agent shims run them terminal-less; without a caller they
-/// opened in Home (user, 2026-11-18).
-const CALLER_METHODS: [&str; 6] = [
-    "action.run",
-    "browser.open_link",
-    "browser.open_split",
-    "file.open",
-    "snapshot.get",
-    "system.identify",
-];
+/// The app methods that place a new tab or report where the caller is: the
+/// app opens an agent's tabs in the column right of its chat
+/// (`beside_caller`) and marks the caller in `snapshot.get` and
+/// `system.identify`.
+const CALLER_METHODS: [&str; 4] =
+    ["action.run", "browser.open_split", "snapshot.get", "system.identify"];
 
-/// Caller from env: agent session (`CMUX_AGENT_SESSION`) and workspace
-/// (`CMUX_WORKSPACE_ID`), else the terminal (`CMUX_TUI_TERMINAL_ID`).
+/// Who calls, from the environment: the acpmux agent session
+/// (`CMUX_AGENT_SESSION`, set by acpmux for the agent and its cmux MCP
+/// server), else the caller's own terminal (`CMUX_TUI_TERMINAL_ID`).
 pub(super) fn caller_from(env: impl Fn(&str) -> Option<String>) -> Option<Value> {
     let set = |key: &str| env(key).filter(|value| !value.is_empty());
-    // A Chief turn (`CMUX_CALLER_HOME_CHAT=1`) has no session the app
-    // knows: name Home chat for its tabs.
+    // A Chief turn (`CMUX_CALLER_HOME_CHAT=1`, set by the Chief host): the
+    // app does not know a turn's agent session, so it also names the Home
+    // chat, where the app places the turn's tabs when the session is unknown.
     let home_chat = set("CMUX_CALLER_HOME_CHAT").as_deref() == Some("1");
     if let Some(session) = set("CMUX_AGENT_SESSION") {
-        let mut caller = json!({ "agent_session": session });
-        if home_chat {
-            caller.set("home_chat", json!(true));
-        } else if let Some(workspace) = set("CMUX_WORKSPACE_ID") {
-            caller.set("workspace", json!(workspace));
-        }
-        return Some(caller);
+        return Some(if home_chat {
+            json!({ "agent_session": session, "home_chat": true })
+        } else {
+            json!({ "agent_session": session })
+        });
     }
     if home_chat {
         return Some(json!({ "home_chat": true }));
@@ -1602,9 +1358,11 @@ pub(super) fn caller_from(env: impl Fn(&str) -> Option<String>) -> Option<Value>
     set("CMUX_TUI_TERMINAL_ID").map(|terminal| json!({ "terminal_id": terminal }))
 }
 
-/// Adds a caller to [`CALLER_METHODS`] params lacking one (bool: added);
-/// `browser.open_split` gets only an agent one. `caller: null` means none
-/// (frontend_browser.rs).
+/// `params` with the caller added for a [`CALLER_METHODS`] method that names
+/// none, and whether it was added. `browser.open_split` names a terminal with
+/// its own `terminal_id`, so it gets only an agent caller. A `caller: null`
+/// means no caller (a request for another session than the caller's,
+/// frontend_browser.rs): it is removed and none is added.
 fn with_caller(method: &str, mut params: Value) -> (Value, bool) {
     if let Some(object) = params.as_object_mut()
         && object.get("caller").is_some_and(Value::is_null)
@@ -1629,8 +1387,9 @@ fn with_caller(method: &str, mut params: Value) -> (Value, bool) {
     (params, added)
 }
 
-/// Apps from before `caller` refuse it as an unknown param: resend without
-/// it. Newer daemons ignore unknown params; this is for older builds.
+/// An app from before `caller` refuses it as an unknown param (its
+/// `browser.open_split` takes no unknown params): the request is sent again
+/// without it, so a newer CLI still opens the tab there.
 fn refused_caller(response: &Result<Value, Value>) -> bool {
     let Err(error) = response else { return false };
     error_code(error) == Some("invalid_params")
@@ -1647,8 +1406,9 @@ pub(super) fn request(
     request_by(stream, method, params, timeout, None)
 }
 
-/// [`request`] stopped at `deadline` ([`deadline_passed`]) despite pings,
-/// no resend; `None`: no limit.
+/// [`request`] that gives up at `deadline`, however long the app keeps answering its liveness
+/// ping: past it the answer is a `timeout` refusal ([`deadline_passed`]) and nothing is resent.
+/// `None` waits as long as the app lives.
 pub(super) fn request_by(
     stream: &mut UnixStream,
     method: &str,
@@ -1660,8 +1420,9 @@ pub(super) fn request_by(
     let (with, added) = with_caller(method, params.clone());
     let mut response =
         exchange_by(stream, method, with_read_barrier(method, with.clone()), timeout, deadline)?;
-    // Under load the app's 2 s deadline can pass while healthy: retry a read
-    // once, never a mutation.
+    // On a loaded machine the app's 2 s request deadline (mostly its daemon
+    // read barrier) can pass while both are healthy. A read changes nothing,
+    // so it is asked once more; a mutation is never resent.
     if is_retryable_read(method) && timed_out(&response) && !passed(deadline) {
         response = exchange_by(stream, method, with_read_barrier(method, with), timeout, deadline)?;
     }
@@ -1675,7 +1436,8 @@ fn passed(deadline: Option<Instant>) -> bool {
     deadline.is_some_and(|deadline| Instant::now() >= deadline)
 }
 
-/// Caller's deadline passed: the same `timeout` the app's own deadline gives.
+/// The answer to a request whose caller's deadline passed before the app replied: the same
+/// `timeout` refusal the app gives when its own request deadline passes.
 fn deadline_passed(method: &str) -> Value {
     json!({ "code": "timeout", "message": format!("no reply to {method} before the deadline") })
 }
@@ -1716,10 +1478,13 @@ fn exchange_by(
     read_reply(stream, method, timeout, deadline, app_answers_ping)
 }
 
-/// Reads one reply line. `timeout` is when to check the app is alive, not a
-/// limit: a loaded app (load 300 on 15 cores, #32724) answers late. While it
-/// answers pings the read goes on (stderr note); else it fails. Nothing is
-/// resent. Past `deadline` the reply is [`deadline_passed`].
+/// Reads one reply line. `timeout` is how long to wait before asking whether the app is still
+/// there, not how long it may take: a loaded app (load 300 on 15 cores, #32724) answers late,
+/// and failing the request then shows the caller a timeout for an app that was only busy. While
+/// `alive` says the app answers, the read goes on, with a note on stderr for a person; an app
+/// that does not answer ends it as before. The same request keeps waiting: nothing is resent.
+/// A `deadline` ends the wait however the app answers pings: past it the reply is the
+/// [`deadline_passed`] refusal.
 fn read_reply(
     stream: &UnixStream,
     method: &str,
@@ -1730,16 +1495,17 @@ fn read_reply(
     let mut reader = BufReader::new(
         stream.try_clone().map_err(|error| io_message(&error))?.take(MAX_RESPONSE_BYTES),
     );
-    // Bytes: a cut read keeps half characters.
+    // Bytes, not a String: a read cut by the timeout keeps what it read, even half a character.
     let mut response = Vec::new();
     let started = Instant::now();
-    // Not `read_until`: it renews the window per chunk, past the deadline.
+    // Socket reads one at a time, not `read_until`: that keeps reading while bytes trickle in,
+    // each read with a fresh window, so a reply sent in chunks could run past the deadline.
     loop {
         // Each socket read waits one window, or less when the deadline is nearer.
         let Some(window) = window_before(timeout, deadline) else {
             return Ok(Err(deadline_passed(method)));
         };
-        // macOS EINVAL after peer close: dropped too.
+        // macOS refuses a socket option (EINVAL) once the peer closed: that is a dropped connection too.
         stream.set_read_timeout(window).map_err(|error| match error.kind() {
             // (A zero window is the other EINVAL, and not a dropped connection.)
             std::io::ErrorKind::InvalidInput if window != Some(Duration::ZERO) => {
@@ -1789,7 +1555,8 @@ fn read_reply(
     parse_response(&String::from_utf8_lossy(&response))
 }
 
-/// `timeout` cut to the deadline; `None` once past, `Some(None)`: no limit.
+/// How long the next wait may take: `timeout`, cut to what is left before `deadline`. `None` once
+/// the deadline has passed; `Some(None)` waits without a limit.
 fn window_before(timeout: Option<Duration>, deadline: Option<Instant>) -> Option<Option<Duration>> {
     let Some(deadline) = deadline else { return Some(timeout) };
     let left = deadline.saturating_duration_since(Instant::now());
@@ -1803,8 +1570,9 @@ fn is_read_timeout(error: &std::io::Error) -> bool {
     matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
 }
 
-/// A `ping` on a new connection (`PONG` before any request work): within
-/// one window, anything else is no.
+/// Whether the app at the other end of `stream` still answers: a plain `ping` on a new
+/// connection, which the app answers before any request work (`PONG`, no main actor, no daemon).
+/// It gets one read window; no answer, a refused connection or another answer is no.
 fn app_answers_ping(stream: &UnixStream, window: Duration) -> bool {
     let Some(path) =
         stream.peer_addr().ok().and_then(|address| address.as_pathname().map(Path::to_path_buf))
@@ -1819,7 +1587,8 @@ fn app_answers_ping(stream: &UnixStream, window: Duration) -> bool {
     BufReader::new(probe.take(64)).read_line(&mut answer).is_ok() && answer.trim() == "PONG"
 }
 
-/// Busy-app note on stderr, only to a terminal so piped output stays clean.
+/// A note for a person that the app is busy and the request still waits (stderr, only when it
+/// is a terminal, so piped and JSON output never mix it in).
 fn note_busy(method: &str, waited: Duration) {
     use std::io::IsTerminal as _;
     if std::io::stderr().is_terminal() {
@@ -1837,8 +1606,8 @@ pub(super) fn send_line(stream: &mut UnixStream, value: &Value) -> Result<(), St
     stream.write_all(&bytes).map_err(|error| io_message(&error))
 }
 
-/// An I/O error's text; a dropped connection reads as the app's `closed`
-/// ([`is_dropped`]).
+/// An I/O failure's text. A connection the app dropped (a restart of its control server, a close under load)
+/// reads as the app's `closed` message: the one transport failure a new connection may heal ([`is_dropped`]).
 fn io_message(error: &std::io::Error) -> String {
     use std::io::ErrorKind::{
         BrokenPipe, ConnectionAborted, ConnectionReset, NotConnected, UnexpectedEof,
@@ -1853,8 +1622,8 @@ fn io_message(error: &std::io::Error) -> String {
     }
 }
 
-/// A dropped connection, which reconnecting may heal; others fail every
-/// time.
+/// Whether a transport failure is a dropped connection, which a new connection may heal. Any other one
+/// (an answer this cmux cannot read, a socket that is not the app's) fails the same way every time.
 pub(super) fn is_dropped(message: &str) -> bool {
     message == crate::localization::catalog().app_control.closed
 }
@@ -1874,7 +1643,8 @@ pub(super) fn parse_response(line: &str) -> Result<Result<Value, Value>, String>
     if line.is_empty() {
         return Err(messages.closed.to_owned());
     }
-    // cmux-only mode: one plain-text line.
+    // A socket in cmux-only mode answers a process it did not start with
+    // one plain-text line.
     if !line.starts_with('{') {
         return Err(line.to_owned());
     }
@@ -1887,7 +1657,8 @@ pub(super) fn parse_response(line: &str) -> Result<Result<Value, Value>, String>
     }
 }
 
-/// `handles_stable: false`: `acct_…` handles last one launch.
+/// `accounts.list` with `handles_stable: false`: the Keychain salt failed,
+/// so the `acct_…` handles last only for this app launch.
 fn warn_unstable_handles(method: &str, value: &Value, output: OutputMode) {
     if method == "accounts.list"
         && output == OutputMode::Human

@@ -2,14 +2,16 @@
 // in the message's one body: the element and a snippet of its text, opening the whole report in place
 // with Collapse to fold it back (sentUIPickModel.ts). The text around each pick draws as `typed` does
 // (PromptText.tsx PromptTyped). Its own file, so the bubble's renderer changes by one line.
-import { Fragment, useContext, useLayoutEffect, type ReactNode } from "react";
-import { BrowserPickChip } from "../composer/BrowserPickChip";
-import { isBrowserPick } from "../composer/browserPickModel";
+import { createContext, Fragment, useContext, useLayoutEffect, type ReactNode } from "react";
 import { UIPickChip } from "../composer/UIPickChip";
 import { FindReveal, foldFind } from "./chatFind";
 import type { SentPromptSegment } from "./sentUIPickModel";
 import { useTranscriptDisclosure } from "./transcriptDisclosureModel";
-import { SentPromptFoldContext } from "./sentPromptFoldContext";
+
+/// The sent prompt a pick's chip is drawn in (PromptText.tsx): its row, whether its fold is shut, and
+/// how to open it. None outside a transcript's prompt (a gallery, a test of the chip alone).
+export type SentPromptFold = { rowId: string; collapsed: boolean; open: () => void };
+export const SentPromptFoldContext = createContext<SentPromptFold | undefined>(undefined);
 
 /// A pick's chip in a sent message, as the text file's chip it took the place of behaved
 /// (InlinePromptContent.tsx PromptTextFile): its open state is the row's disclosure
@@ -29,10 +31,8 @@ export function SentUIPickChip({ slot, name, text }: { slot: string; name: strin
     reveal?.repaint();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
   }, [hit, reveal]);
-  // A browser pick draws as the composer drew it: its number and comment (BrowserPickChip.tsx).
-  const Chip = isBrowserPick({ text }) ? BrowserPickChip : UIPickChip;
   return (
-    <Chip
+    <UIPickChip
       host="sent"
       name={name}
       text={text}

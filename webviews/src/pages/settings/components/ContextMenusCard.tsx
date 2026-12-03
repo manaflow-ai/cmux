@@ -6,24 +6,12 @@
 //   and hide or show it in place; a submenu of the person's renames and deletes.
 // - New Submenu makes one of the person's; Add Separator adds one; Reset brings back the app's menu.
 // Customize Menu… at the end of a menu opens this page on it (`?focus=<menu>`).
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type MouseEvent,
-  type PointerEvent,
-} from "react";
+import { useId, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { Button } from "../../../ui/Button";
-import { watchPress } from "../../../ui/pressRelease";
 import { Input } from "../../../ui/Input";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { nativeMenu, pickedId } from "../../../ui/nativeMenu";
 import { useSettingsRouter, useSettingsState, useStore } from "../context";
-import "../../../ui/motion/motion.css";
-import { revealControls } from "../../../ui/revealCover";
 import { Switch } from "../editors/ToggleEditor";
 import { Icon } from "../icons";
 import { DRAG_THRESHOLD, INDENT, block, dropTarget, rowBoxes, shifts, type DropTarget, type RowBox } from "../menuDrag";
@@ -53,10 +41,10 @@ import {
   type Path,
   type VisibleRow,
 } from "../menuLayouts";
-import { SETTINGS_SENTENCES, type ContextMenuState, type MenuLayout, type MenuNode, type MenuRow } from "../ops";
-import { userMessage } from "../../shared/userMessage";
+import type { ContextMenuState, MenuLayout, MenuNode, MenuRow } from "../ops";
 import { sectionHref } from "../router";
 import { t } from "../strings";
+import { ResetSpacer } from "./ResetButton";
 
 const AREAS = ["workspace", "tabs", "terminal", "browser", "other"] as const;
 
@@ -157,22 +145,12 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
   // before that move rendered drops where the pointer is, not where the last render had it.
   const drag = useRef<Dragging | null>(null);
   const renameDone = useRef(false);
-  // A grip's press, followed to its end wherever the page hears it (pressRelease.ts).
-  const stopPress = useRef<() => void>(undefined);
-  useEffect(() => () => stopPress.current?.(), []);
+  if (!state || state.menus.length === 0) return null;
 
   // The chosen menu is the route's focus: Customize Menu… opens `?focus=<menu>`, and picking a menu
   // here replaces it, so a later Customize Menu… always changes the route and selects its menu.
-  const menu = state?.menus.find((item) => item.id === focus) ?? state?.menus[0];
-  const layout = menu && (pending?.menu === menu.id ? pending.layout : menu.layout);
-  // The menu as last drawn, which a grip's pointerup drops into: kept once a render commits, so no
-  // ref is written in render. A render with no menus keeps the last one (it drew no grip).
-  const shownMenu = useRef(menu && layout ? { menu, layout } : null);
-  useLayoutEffect(() => {
-    if (menu && layout) shownMenu.current = { menu, layout };
-  });
-  if (!state || !menu || !layout) return null;
-
+  const menu = state.menus.find((item) => item.id === focus) ?? state.menus[0]!;
+  const layout = pending?.menu === menu.id ? pending.layout : menu.layout;
   const rowsByKey = new Map(menu.rows.map((row) => [row.key, row]));
   const shown = visibleRows(layout, open);
   const generated = isGenerated(menu, layout);
@@ -186,14 +164,13 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
   const siblingsOf = (path: Path): MenuNode[] =>
     path.length === 1 ? layout.items : (nodeAt(layout.items, path.slice(0, -1)) as Folder).items;
 
-  // Into `into`, this render's menu unless a drop names the one last drawn.
-  const save = (next: MenuLayout, into = menu) => {
-    const write = { menu: into.id, layout: next };
+  const save = (next: MenuLayout) => {
+    const write = { menu: menu.id, layout: next };
     setPending(write);
     setFailure(null);
     store
-      .setContextMenuLayout(into.id, isGenerated(into, next) ? null : next)
-      .catch((error: unknown) => setFailure(userMessage(error, SETTINGS_SENTENCES)))
+      .setContextMenuLayout(menu.id, isGenerated(menu, next) ? null : next)
+      .catch((error: unknown) => setFailure(error instanceof Error ? error.message : String(error)))
       .finally(() => setPending((current) => (current === write ? null : current)));
   };
   const openFolder = (key: string) => setOpen((current) => new Set([...current, key]));
@@ -261,37 +238,11 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
     const slide = shifts(rows, first, last, height, target ? target.slot : undefined);
     return { ...current, dy, active: true, rows, first, last, height, target, slide };
   };
-  /** A grip's pointerup at `at`: the drop, into the menu as last drawn (`shownMenu`). */
-  const dropRow = (path: Path, at: { clientX: number; clientY: number }) => {
-    const current = drag.current;
-    setDrag(null);
-    const drawn = shownMenu.current;
-    if (!current || !samePath(current.path, path) || !drawn) return;
-    // Where the release is, not where the last render was.
-    const done = follow(current, at.clientX, at.clientY);
-    // The menu changed mid-drag (another window, a cmux.json edit): the paths measured at the
-    // start may name other rows now, so nothing moves. An equal menu re-sent is no change.
-    if (!done.active || !done.target || !sameLayout(done.layout, drawn.layout)) return;
-    save(move(drawn.layout, done.path, done.target.parent, done.target.index), drawn.menu);
-    const into = done.target.into && nodeAt(drawn.layout.items, done.target.into);
-    if (into) openFolder(keyOf(into));
-  };
   const grip = (path: Path, depth: number) => ({
     onPointerDown: (event: PointerEvent<HTMLElement>) => {
       if (event.button !== 0) return;
       event.preventDefault();
       event.currentTarget.setPointerCapture?.(event.pointerId);
-      // Its pointerup drops the row; any other end (cancelled, the window's blur, a release the page
-      // never heard) puts it back, as a pointercancel did.
-      stopPress.current?.();
-      stopPress.current = watchPress(event.currentTarget.ownerDocument, {
-        pointerId: event.pointerId,
-        end: (how, last) => {
-          stopPress.current = undefined;
-          if (how === "up" && last) dropRow(path, last);
-          else setDrag(null);
-        },
-      });
       setDrag({
         path,
         depth,
@@ -314,6 +265,20 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
       const next = follow(current, event.clientX, event.clientY);
       if (next !== current) setDrag(next);
     },
+    onPointerUp: (event: PointerEvent<HTMLElement>) => {
+      const current = drag.current;
+      setDrag(null);
+      if (!current || !samePath(current.path, path)) return;
+      // Where the release is, not where the last render was.
+      const done = follow(current, event.clientX, event.clientY);
+      // The menu changed mid-drag (another window, a cmux.json edit): the paths measured at the
+      // start may name other rows now, so nothing moves. An equal menu re-sent is no change.
+      if (!done.active || !done.target || !sameLayout(done.layout, layout)) return;
+      save(move(layout, done.path, done.target.parent, done.target.index));
+      const into = done.target.into && nodeAt(layout.items, done.target.into);
+      if (into) openFolder(keyOf(into));
+    },
+    onPointerCancel: () => setDrag(null),
   });
   /** A dragged row (and what an open submenu shows under it) follows the pointer, moving sideways
    * to the depth it will land at; the rows it passes slide to open the gap. Transforms only. */
@@ -414,7 +379,7 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
     const dimmed = row.hidden || row.parentHidden;
     const style = { paddingInlineStart: `${2 + depth * INDENT}px`, ...lifted(row, flat) };
     const buttons = (
-      <span className="menu-row-actions" ref={revealControls}>
+      <span className="menu-row-actions">
         <ActionButton
           icon="chevron"
           iconClass="icon-up"
@@ -493,7 +458,7 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
       ) : folder ? (
         <button
           type="button"
-          className="menu-row-title ui-reveal-text menu-disclosure"
+          className="menu-row-title menu-disclosure"
           aria-expanded={expanded}
           onClick={() => toggleOpen(key)}
         >
@@ -501,13 +466,12 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
           {title}
         </button>
       ) : (
-        <span className="menu-row-title ui-reveal-text">{title}</span>
+        <span className="menu-row-title">{title}</span>
       );
     return (
       <li
         key={id}
-        className={node === SEPARATOR ? "menu-row menu-separator ui-reveal-host" : "menu-row ui-reveal-host"}
-        data-reveal-overlap=""
+        className={node === SEPARATOR ? "menu-row menu-separator" : "menu-row"}
         data-flat={flat}
         data-path={id}
         data-depth={depth}
@@ -536,16 +500,14 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
               )}
               {titleView}
               {info?.kind === "submenu" ? (
-                <span className="menu-row-chevron ui-reveal-under" aria-hidden="true">
+                <span className="menu-row-chevron" aria-hidden="true">
                   ›
                 </span>
               ) : null}
               {folder && node.items.length === 0 ? (
-                <span className="menu-row-badge ui-reveal-under">{t("settingsWindow.menus.emptyFolder")}</span>
+                <span className="menu-row-badge">{t("settingsWindow.menus.emptyFolder")}</span>
               ) : null}
-              {row.hidden ? (
-                <span className="menu-row-badge ui-reveal-under">{t("settingsWindow.menus.hidden")}</span>
-              ) : null}
+              {row.hidden ? <span className="menu-row-badge">{t("settingsWindow.menus.hidden")}</span> : null}
             </>
           )}
           {buttons}
@@ -577,9 +539,10 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
                     setFailure(null);
                     store
                       .setShowCustomizeMenuItem(next)
-                      .catch((error: unknown) => setFailure(userMessage(error, SETTINGS_SENTENCES)));
+                      .catch((error: unknown) => setFailure(error instanceof Error ? error.message : String(error)));
                   }}
                 />
+                <ResetSpacer />
               </div>
             </div>
           </div>
@@ -661,9 +624,7 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
             </p>
           ) : null}
           <ol
-            className="menu-preview ui-popup ui-menu ui-glass"
-            // A picture of the menu in the page, not a popup that opens (ui/popupSettle.ts).
-            data-popup-settle="own"
+            className="menu-preview"
             data-menu-preview=""
             data-reordering={dragging?.active ? "" : undefined}
             ref={list}
@@ -671,14 +632,7 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
             {shown.map((row, flat) => drawRow(row, flat))}
           </ol>
           {picker ? (
-            <div
-              className="menus-move-picker ui-popup ui-menu ui-glass"
-              // In the page's flow beside the preview, not a floating popup (ui/popupSettle.ts).
-              data-popup-settle="own"
-              role="menu"
-              aria-label={t("settingsWindow.menus.moveTo")}
-              data-picker=""
-            >
+            <div className="menus-move-picker" role="menu" aria-label={t("settingsWindow.menus.moveTo")} data-picker="">
               {moveChoices(picker.path).map((choice) => (
                 <button
                   key={choice.id}

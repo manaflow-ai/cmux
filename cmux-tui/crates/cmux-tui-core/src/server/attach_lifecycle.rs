@@ -30,36 +30,13 @@ pub(super) fn spawn_attach_notification_stream(
     lifecycle: AttachLifecycle,
     outbound_stream: OutboundStream,
 ) -> std::io::Result<()> {
-    spawn_attach_notification_stream_coalesced(
+    spawn_attach_notification_stream_gated(
         mux,
         surface_id,
         writer,
         lifecycle,
         outbound_stream,
         None,
-    )
-}
-
-/// ``spawn_attach_notification_stream`` for a byte attach with
-/// `attach-output-coalesce-v1`: `scroll-changed` goes out at most once per
-/// `scroll_interval` (the newest position; the first one after an idle
-/// interval at once), like its `output`. Notifications are never held.
-pub(super) fn spawn_attach_notification_stream_coalesced(
-    mux: Arc<Mux>,
-    surface_id: SurfaceId,
-    writer: MessageWriter,
-    lifecycle: AttachLifecycle,
-    outbound_stream: OutboundStream,
-    scroll_interval: Option<std::time::Duration>,
-) -> std::io::Result<()> {
-    spawn_notification_stream(
-        mux,
-        surface_id,
-        writer,
-        lifecycle,
-        outbound_stream,
-        None,
-        scroll_interval,
     )
 }
 
@@ -73,18 +50,6 @@ pub(super) fn spawn_attach_notification_stream_gated(
     lifecycle: AttachLifecycle,
     outbound_stream: OutboundStream,
     gate: Option<crate::surface::snapshot_attach::SnapshotRequestGate>,
-) -> std::io::Result<()> {
-    spawn_notification_stream(mux, surface_id, writer, lifecycle, outbound_stream, gate, None)
-}
-
-fn spawn_notification_stream(
-    mux: Arc<Mux>,
-    surface_id: SurfaceId,
-    writer: MessageWriter,
-    lifecycle: AttachLifecycle,
-    outbound_stream: OutboundStream,
-    gate: Option<crate::surface::snapshot_attach::SnapshotRequestGate>,
-    scroll_interval: Option<std::time::Duration>,
 ) -> std::io::Result<()> {
     let events = mux.subscribe_attached_surface(surface_id);
     if let Some(gate) = &gate {
@@ -100,34 +65,16 @@ fn spawn_notification_stream(
             events.wake_on(&interrupt);
             // The newest scroll position held while the viewer is hidden.
             let mut held_scroll: Option<Value> = None;
-            // `attach-output-coalesce-v1`: when the last `scroll-changed`
-            // went out; a newer one waits for `scroll_interval` after it.
-            let mut scroll_sent_at: Option<std::time::Instant> = None;
             while writer.is_open() && outbound_stream.is_open() && !lifecycle.is_canceled() {
                 let hidden = gate.as_ref().is_some_and(|gate| gate.is_hidden());
-                let now = std::time::Instant::now();
-                let scroll_due = match (scroll_interval, scroll_sent_at) {
-                    (Some(interval), Some(sent)) => now >= sent + interval,
-                    _ => true,
-                };
-                if !hidden && scroll_due && held_scroll.is_some() {
-                    if let Some(value) = held_scroll.take()
-                        && let Err(error) =
-                            writer.send_stream_backpressured(&value, &outbound_stream)
-                    {
-                        handle_attach_send_error(&lifecycle, &error);
-                        break;
-                    }
-                    if scroll_interval.is_some() {
-                        scroll_sent_at = Some(now);
-                    }
+                if !hidden
+                    && let Some(value) = held_scroll.take()
+                    && let Err(error) = writer.send_stream_backpressured(&value, &outbound_stream)
+                {
+                    handle_attach_send_error(&lifecycle, &error);
+                    break;
                 }
-                // Only a coalesced scroll waits on a clock; otherwise block.
-                let deadline = match (scroll_interval, scroll_sent_at, &held_scroll) {
-                    (Some(interval), Some(sent), Some(_)) if !hidden => Some(sent + interval),
-                    _ => None,
-                };
-                let event = match events.recv_until_interrupted_or(&interrupt, deadline) {
+                let event = match events.recv_until_interrupted(&interrupt) {
                     Ok(event) => event,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -157,18 +104,6 @@ fn spawn_notification_stream(
                         if gate.as_ref().is_some_and(|gate| gate.is_hidden()) {
                             held_scroll = Some(value);
                             continue;
-                        }
-                        if let Some(interval) = scroll_interval {
-                            let now = std::time::Instant::now();
-                            let idle = scroll_sent_at.is_none_or(|sent| now >= sent + interval);
-                            if held_scroll.is_some() || !idle {
-                                // Within an interval of the last one: the
-                                // newest position waits for its end.
-                                held_scroll = Some(value);
-                                continue;
-                            }
-                            // Leading edge: the first after an idle interval.
-                            scroll_sent_at = Some(now);
                         }
                         held_scroll = None;
                         value
@@ -225,13 +160,13 @@ fn mark_client_attached_with_lease_policy(
     require_lease: bool,
 ) -> anyhow::Result<MarkedClientAttach> {
     let lease = if require_lease {
-        Some(mux.control_clients().attach_surface_with_required_lease(
+        Some(mux.control_clients.attach_surface_with_required_lease(
             client,
             surface,
             stream.clone(),
         )?)
     } else {
-        mux.control_clients().attach_surface(client, surface, stream.clone())?
+        mux.control_clients.attach_surface(client, surface, stream.clone())?
     };
     if let Some((cols, rows)) = initial_size {
         let cols = cols.max(1);
@@ -241,7 +176,7 @@ fn mark_client_attached_with_lease_policy(
         let mut previous_view_size = None;
         let resize = if let Some(lease) = lease.as_deref() {
             let _lifecycle = mux.lock_client_sizing_lifecycle();
-            match mux.control_clients().prepare_view_resize(client, surface, lease, (cols, rows))? {
+            match mux.control_clients.prepare_view_resize(client, surface, lease, (cols, rows))? {
                 ViewResizePreparation::GeometryOwner { update, previous_view_size: previous } => {
                     previous_view_size = Some(previous);
                     mux.resize_surface_for_prepared_control_client_with_completion(
@@ -276,7 +211,7 @@ fn mark_client_attached_with_lease_policy(
         }
         .inspect_err(|_| {
             if let (Some(lease), Some(previous)) = (lease.as_deref(), previous_view_size) {
-                mux.control_clients().restore_view_size(client, surface, lease, previous);
+                mux.control_clients.restore_view_size(client, surface, lease, previous);
             }
             cleanup_failed_attach(mux, client, surface, stream.id);
         })?;
@@ -348,7 +283,7 @@ pub(super) fn wait_for_initial_browser_resize(
 }
 
 fn announce_client_attached(mux: &Mux, client: u64) -> anyhow::Result<bool> {
-    if let Some((transport, name, kind)) = mux.control_clients().announce_attached(client)? {
+    if let Some((transport, name, kind)) = mux.control_clients.announce_attached(client)? {
         mux.emit(MuxEvent::ClientAttached { client, transport, name, kind });
         return Ok(true);
     }
@@ -368,7 +303,7 @@ pub(super) fn attach_response(
     if let Some(lease) = lease {
         response.insert("lease", json!(lease));
     }
-    if mux.control_clients().supports_capability(client, SHARED_SIZING_CAPABILITY)
+    if mux.control_clients.supports_capability(client, SHARED_SIZING_CAPABILITY)
         && let Some(participant) = mux.terminal_view_participant_id(surface, client)
         && let Some(state) = mux.terminal_size_state(surface)
     {
@@ -386,7 +321,7 @@ pub(super) fn commit_client_attach(
     changed: Option<(Option<String>, Option<String>)>,
     rollback: Option<crate::mux::ClientSizeRollback>,
 ) -> anyhow::Result<()> {
-    mux.control_clients().commit_surface(client, surface, stream, rollback)?;
+    mux.control_clients.commit_surface(client, surface, stream, rollback)?;
     // Attaching is activity: the view joins the terminal's sizing engine and,
     // once it has a viewport, takes the grid under the default policy. The
     // attaching client reads the resulting state from the attach response.
@@ -429,7 +364,7 @@ pub(super) fn commit_client_attach_and_start_worker(
 
 pub(super) fn cleanup_failed_attach(mux: &Mux, client: u64, surface: SurfaceId, stream: u64) {
     let _lifecycle = mux.lock_client_sizing_lifecycle();
-    let detached = mux.control_clients().detach_surface(client, surface, stream);
+    let detached = mux.control_clients.detach_surface(client, surface, stream);
     if detached.final_stream {
         mux.remove_surface_size_client(surface, client);
     } else if let Some(replacement) = detached.geometry_replacement {
@@ -446,7 +381,7 @@ pub(super) fn rollback_failed_attach(
 ) {
     let detached = {
         let _lifecycle = mux.lock_client_sizing_lifecycle();
-        mux.control_clients().detach_surface(client, surface, stream)
+        mux.control_clients.detach_surface(client, surface, stream)
     };
     if detached.final_stream {
         // A failed first attach is one transaction: restore the geometry that
@@ -466,7 +401,7 @@ pub(super) fn rollback_failed_attach(
 
 pub(super) fn detach_committed_attach(mux: &Mux, client: u64, surface: SurfaceId, stream: u64) {
     let lifecycle = mux.lock_client_sizing_lifecycle();
-    let detached = mux.control_clients().detach_surface(client, surface, stream);
+    let detached = mux.control_clients.detach_surface(client, surface, stream);
     if detached.final_stream {
         mux.remove_surface_size_client(surface, client);
     } else if let Some(replacement) = detached.geometry_replacement {

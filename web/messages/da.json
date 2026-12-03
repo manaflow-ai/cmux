@@ -200,10 +200,7 @@
     "signupPendingBody": "Hvis du allerede har en konto, skal du logge ind med den metode, du brugte før. Hvis du lige har oprettet en konto, skal du bekræfte din e-mail, før du logger ind.",
     "genericTitle": "Login kunne ikke gennemføres",
     "genericBody": "Prøv igen. Kontakt support, hvis problemet fortsætter.",
-    "backToSignIn": "Tilbage til login",
-    "chatgptLinkTitle": "Log ind én gang for at forbinde ChatGPT",
-    "chatgptLinkBody": "Denne e-mail har allerede en cmux-konto. Log ind med den metode, du brugte før, så bliver ChatGPT forbundet til kontoen.",
-    "chatgptEmailUnverifiedBody": "E-mailen på din ChatGPT-konto er ikke bekræftet. Bekræft den hos OpenAI, eller log ind på en anden måde."
+    "backToSignIn": "Tilbage til login"
   },
   "cloudPublicationAccess": {
     "title": "Du har ikke adgang",
@@ -2507,7 +2504,7 @@
       "socketModeDesc": "Overskriv adgangstilstand (cmuxOnly, allowAll, off). Accepterer også cmux-only/cmux_only og allow-all/allow_all",
       "workspaceIdDesc": "Auto-sat: nuværende workspace-ID",
       "surfaceIdDesc": "Auto-sat: nuværende surface-ID",
-      "termProgramDesc": "Sat til cmux",
+      "termProgramDesc": "Sat til ghostty",
       "termDesc": "Sat til xterm-ghostty",
       "envCallout": "Legacy CMUX_SOCKET_MODE-værdier full og notifications accepteres stadig for kompatibilitet.",
       "detectingCmux": "Detektering af cmux",
@@ -3363,8 +3360,7 @@
       "darkArt": "Mørk kunst",
       "museumIcons": "Museumsikoner",
       "calm": "Rolig",
-      "dore": "Doré",
-      "eastAsian": "Østasiatisk maleri"
+      "dore": "Doré"
     }
   },
   "testimonials": {
@@ -5495,9 +5491,7 @@
     "errorInvalidTotp": "Totrinskoden er ikke gyldig.",
     "errorSignUpNotAllowed": "Der kan ikke oprettes nye konti lige nu.",
     "errorPasskey": "Login med adgangsnøgle blev ikke fuldført. Prøv igen, eller brug en anden metode.",
-    "errorGeneric": "Noget gik galt. Prøv igen.",
-    "errorRedirectNotAllowed": "Denne builds login-adresse er ikke tilladt på {backend}.",
-    "backendDevelopment": "udviklingsbackenden"
+    "errorGeneric": "Noget gik galt. Prøv igen."
   },
   "MobileRelease106": {
     "title": "Nyt i 1.0.6",
@@ -5533,15 +5527,5 @@
     "unavailableTitle": "Vi kunne ikke bekræfte dit login",
     "unavailableBody": "Vores login-tjeneste er optaget. Vent et par sekunder, og åbn invitationen igen. Du behøver ikke at logge ind igen.",
     "retry": "Prøv igen"
-  },
-  "connected": {
-    "title": "Du er logget ind på {app}",
-    "titleGeneric": "Du er logget ind",
-    "errorTitle": "Kunne ikke logge ind på {app}",
-    "errorTitleGeneric": "Login blev ikke fuldført",
-    "body": "Gå tilbage til cmux for at fortsætte.",
-    "errorBody": "Gå tilbage til cmux, og prøv igen.",
-    "button": "Tilbage til cmux",
-    "closeHint": "Du kan lukke denne fane."
   }
 }

@@ -40,7 +40,7 @@ import Testing
                     // What CloudApprovalAnswer answers when the create's own team's item is closed.
                     throw CloudApprovalAnswer.Failure.answered(request: request)
                 }
-                calls.approved.append(request); calls.pending = false; return nil
+                calls.approved.append(request); calls.pending = false
             },
             pause: { _ in })
     }
@@ -51,31 +51,7 @@ import Testing
         #expect(made == Self.machine)
         #expect(calls.prompts.isEmpty, "the person's own click is the confirmation")
         #expect(calls.approved == ["apr_1"])
-        #expect(calls.ops == ["cloud.machine.place", "cloud.machine.place"])
-    }
-
-    /// An app, Cloud app server or API with no `cloud.machine.place` (the bundled catalog before it, a downgrade):
-    /// the refusal ran nothing, so the same create goes as `cloud.machine.create`; any other refusal is the answer.
-    @Test func anUnknownPlaceFallsBackToCreateOnce() async throws {
-        let calls = Calls()
-        calls.pending = false
-        var create = flow(calls)
-        create.run = { op, _, _, _ in
-            await MainActor.run { calls.ops.append(op) }
-            if op == "cloud.machine.place" { throw CloudAppOpFailure(code: "apps.op.unknown", message: "cmux/cloud has no op cloud.machine.place") }
-            return .object(["machine": Self.machine])
-        }
-        #expect(try await create.create(name: nil, startedByPerson: true) == Self.machine)
-        #expect(calls.ops == ["cloud.machine.place", "cloud.machine.create"])
-
-        let refused = Calls()
-        var plan = flow(refused)
-        plan.run = { op, _, _, _ in
-            await MainActor.run { refused.ops.append(op) }
-            throw CloudAppOpFailure(code: CloudAppOpFailure.planRequired, message: "needs a plan")
-        }
-        await #expect(throws: CloudAppOpFailure.self) { try await plan.create(name: nil, startedByPerson: true) }
-        #expect(refused.ops == ["cloud.machine.place"])
+        #expect(calls.ops == ["cloud.machine.create", "cloud.machine.create"])
     }
 
     @Test func aBackendCapabilityRefusalSendsNoCreateOrApproval() async throws {
@@ -111,7 +87,7 @@ import Testing
                 return .object(["machine": Self.machine])
             },
             confirm: { _ in true },
-            approve: { _, _, params in answered.append(params); calls.pending = false; return nil },
+            approve: { _, _, params in answered.append(params); calls.pending = false },
             pause: { _ in })
         create.validateOptions = { checked.append($0) }
         var request = CloudMachineRequest(name: "box", size: "medium", memoryMb: 8192, persistent: true, repo: CloudMachineRepo(owner: "o", name: "r"))
@@ -152,7 +128,7 @@ import Testing
         #expect(made == Self.machine)
         #expect(calls.prompts.isEmpty)
         #expect(recorded.isEmpty, "nothing was answered here, so nothing is recorded as answered")
-        #expect(calls.ops == ["cloud.machine.place", "cloud.machine.place"])
+        #expect(calls.ops == ["cloud.machine.create", "cloud.machine.create"])
     }
 
     @Test func aClosedItemWhoseHoldStaysPendingEndsStillPending() async throws {
@@ -173,32 +149,5 @@ import Testing
         }
         #expect(calls.ops.isEmpty)
         #expect(calls.approved.isEmpty)
-    }
-
-    /// The one-call approve (cmux-api `integration.approval.approve`) carries the approved run's machine: the create
-    /// returns it with no same-key retry. A nil answer (an older backend, a run still going) retries as before.
-    @Test func anAnswerCarryingTheRunsMachineSkipsTheSameKeyRetry() async throws {
-        for carried in [true, false] {
-            let calls = Calls()
-            let flow = CloudMachineCreateFlow(
-                run: { op, args, _, _ in
-                    await MainActor.run { calls.ops.append(op); calls.sent.append(args) }
-                    if await MainActor.run(body: { calls.pending }) {
-                        throw CloudAppOpFailure(code: CloudAppOpFailure.approvalPending, message: "", details: .object(["request": .string("apr_1")]))
-                    }
-                    return .object(["machine": Self.machine])
-                },
-                confirm: { _ in true },
-                approve: { request, _, _ in
-                    calls.approved.append(request)
-                    calls.pending = false
-                    return carried ? .object(["machine": Self.machine]) : nil
-                },
-                pause: { _ in })
-            let machine = try await flow.create(name: "box", startedByPerson: true)
-            #expect(machine == Self.machine)
-            #expect(calls.approved == ["apr_1"])
-            #expect(calls.sent.count == (carried ? 1 : 2), "carried \(carried): \(calls.sent.count) creates")
-        }
     }
 }

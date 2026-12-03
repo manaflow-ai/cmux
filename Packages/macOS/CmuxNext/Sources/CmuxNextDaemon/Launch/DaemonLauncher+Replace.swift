@@ -55,20 +55,20 @@ extension DaemonLauncher {
                 stdin: configuration.installKey?.payload,
                 timeout: progress ? nil : Self.ensureRestoreCap + Self.replaceSilence,
                 progressIdle: progress ? Self.replaceSilence : nil,
-                // App health counts stdout restore lines, not stderr: a refused replace's JSON error is no start.
-                stdoutLine: reports.map { r in { @Sendable line in r.line(line); note?.progressed() } },
+                progressed: note.map { note in { @Sendable in note.progressed() } },
+                stdoutLine: reports?.line,
                 clock: clock
             )
             if result.status != 0, let failure = Self.ensureFailure(result), failure.code.hasPrefix("server.replace_") {
                 throw ReplaceRefusal(code: failure.code, message: failure.message)
             }
             let ensured = try Self.parseEnsure(result)
-            note?.end(.ready(pid: ensured.pid))
+            health?.note(.ready(pid: ensured.pid))
             ensureOutcome.note(nil, pid: ensured.pid)
             return ensured
         } catch {
             // A refused replace stopped nothing: the old owner (restoring, maybe) still runs.
-            note?.end(error is ReplaceRefusal ? nil : .exited)
+            if !(error is ReplaceRefusal) { health?.note(.exited) }
             throw error
         }
     }

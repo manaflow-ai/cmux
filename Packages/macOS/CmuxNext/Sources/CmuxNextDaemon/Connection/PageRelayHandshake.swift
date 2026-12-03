@@ -12,12 +12,14 @@ enum PageRelayHandshake {
     static func run(_ transport: LineTransport, configuration: DaemonConnectionConfiguration) async throws -> DaemonIdentity {
         let timeout = configuration.requestTimeout
         let first = await transport.pipeline([PipelinedLine(IdentifyRequest())], timeout: timeout)
-        let line = try first[0].get().line
-        let identity = try WireCoding.decodeResponse(IdentifyRequest.Response.self, from: line)
-        // Rust decides the app, the protocol window and `origin-claim-v1` (HandshakeVerdict).
-        if let refusal = HandshakeVerdict.pageRelayRefusal(identifyReply: line) {
+        let identity = try WireCoding.decodeResponse(IdentifyRequest.Response.self, from: first[0].get().line)
+        guard identity.app == "cmux-tui", identity.protocolVersion == 12 else {
             transport.close()
-            throw refusal
+            throw identity.app == "cmux-tui" ? DaemonError.unsupportedProtocol(identity.protocolVersion) : DaemonError.wrongApp(identity.app)
+        }
+        guard identity.supports(DaemonClientRole.originClaimCapability) else {
+            transport.close()
+            throw DaemonError.missingCapabilities([DaemonClientRole.originClaimCapability])
         }
         // The page this relay serves, only to a daemon that knows page ids (an older one would
         // refuse nothing but apply no page list).
@@ -88,14 +90,12 @@ public struct PageOperations: Sendable, Equatable {
     public static let spec: [String: PageOperations] = [
         "agent": PageOperations(read: ["agent_session.trust.get"],
                               gesture: ["agent_session.trust.set"], confirm: []),
-        "apps": PageOperations(read: ["apps.asset.get", "apps.catalog.get", "apps.catalog.list", "apps.catalog.sections", "apps.features.list", "apps.grants.get", "apps.installed.list", "apps.logs", "apps.updates.list"],
-                              gesture: ["apps.features.set", "apps.grant.revoke", "apps.hidden.set", "apps.install"], confirm: ["apps.grant.set", "apps.set", "apps.uninstall", "apps.update"]),
+        "apps": PageOperations(read: ["apps.asset.get", "apps.catalog.get", "apps.catalog.list", "apps.grants.get", "apps.installed.list", "apps.logs"],
+                              gesture: ["apps.grant.revoke", "apps.hidden.set"], confirm: ["apps.grant.set", "apps.install", "apps.set", "apps.uninstall"]),
         "bookmarks": PageOperations(read: ["bookmarks.list", "bookmarks.search"],
                               gesture: ["bookmarks.apply"], confirm: []),
         "feed": PageOperations(read: ["feed.github.find_work", "feed.item.get", "feed.items.list", "feed.reports.read", "feed.view.read"],
                               gesture: ["feed.github.refresh", "feed.intent", "feed.reports.reply"], confirm: []),
-        "forum": PageOperations(read: ["forum.snapshot", "forum.thread.get"],
-                              gesture: ["forum.thread.post", "forum.thread.reply"], confirm: []),
         "history": PageOperations(read: ["history.entries.list", "history.visit.summaries"],
                               gesture: ["history.clear", "history.entries.remove", "history.site.remove"], confirm: []),
         "home-channels": PageOperations(read: ["chief.profile.avatar.get", "chief.profile.avatar.set", "chief.profile.get", "chief.profile.history", "chief.profile.list", "chief.profile.update", "palette.rank", "participant.avatar.get"],

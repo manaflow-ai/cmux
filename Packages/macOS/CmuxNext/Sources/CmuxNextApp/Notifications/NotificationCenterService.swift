@@ -5,7 +5,6 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextFloating
-import CmuxNextKeys
 import CmuxNextMobileHost
 import CmuxNextNotifications
 import CmuxNextSettings
@@ -23,17 +22,17 @@ import CmuxNextFocus
 @Observable
 final class NotificationCenterService {
     /// `notifications.*` from cmux.json (the mute action updates it at once).
-    var preferences = NotificationPreferences() {
-        didSet { CmuxToastCenter.shared.styles.configure(preferences.toastStyle); soundGate.apply(preferences.sounds) }
-    }
+    var preferences = NotificationPreferences()
     /// A dismissal belongs to one daemon session, never another machine with the same IDs.
-    typealias HighlightKey = NotificationOwnerKey
+    struct HighlightKey: Hashable {
+        let machine: String
+        let session: String?
+        let id: String
+    }
 
     /// Newest notification / manual-mark generation dismissed for each owning resource.
     var dismissedHighlights: [HighlightKey: UInt64] = [:]
     var dismissedMarks: [HighlightKey: UInt64] = [:]
-    /// The agent requests whose ring the person hid (going in, Dismiss Highlight), kept by request, not tab model.
-    let ringHides = AttentionRingHides()
     /// The Needs you banners of tabs an agent marked (`AttentionBanners`; this service is its host).
     @ObservationIgnored private(set) lazy var attention = AttentionBanners(host: self)
     @ObservationIgnored weak var services: AppServices?
@@ -90,7 +89,7 @@ final class NotificationCenterService {
     @ObservationIgnored var soundGate = NotificationSoundGate()
     /// The Chief pet's notices (`NotificationCenterService+ChiefPet`); nil while it is off.
     @ObservationIgnored var chiefPet: ChiefPetController?
-    @ObservationIgnored let followers = DaemonNotificationFollowers() // this Mac's and each Cloud machine's notifications (cmux#66086)
+    @ObservationIgnored private var lastSeen: UInt64 = 0
     /// The Dock icon's unread badge (`notifications.dockBadge`), shown again when the icon returns.
     @ObservationIgnored let dockBadge = DockBadge(tile: AppDockTile())
     /// `notifications.dockBounce`: the running bounce, ended when nothing is unread.
@@ -124,7 +123,7 @@ final class NotificationCenterService {
     /// The deadline clock; tests inject their own.
     @ObservationIgnored var clock: any Clock<Duration> = ContinuousClock()
     /// The languages banner titles the app writes are in (OSC 7501 alerts, cx-6so.36.8); tests pick one.
-    @ObservationIgnored var localizations: [String] = Bundle.main.preferredLocalizations
+    @ObservationIgnored var localizations: [String] = Bundle.module.preferredLocalizations
     /// Ghostty's `desktop-notifications`: off reads terminal notifications
     /// at once, as Ghostty then posts none (read per arrival, so a config
     /// reload applies).
@@ -146,9 +145,7 @@ final class NotificationCenterService {
         ProgramStatusSeenStore.shared.persist(to: .standard)
         desktopPostingEnabled = !services.environment.showcase
         let feed = services.feed
-        let principal = FeedInstallPrincipal(identity: services.cloud.installIdentity, baseURL: feed.apiBaseURL,
-                                             configuration: services.cloud.auth.configuration,
-                                             machineIO: { [weak services] in services?.cloud.auth.machineIO })
+        let principal = FeedInstallPrincipal(identity: services.cloud.installIdentity, baseURL: feed.apiBaseURL)
         let driver = makeFeedDriver(services, principal: principal)
         feedDriver = driver
         // The install id comes with the first install token: at launch and at each sign-in.
@@ -168,24 +165,29 @@ final class NotificationCenterService {
         desktop.onOpen = { [weak self] id, surface in
             if id == IPhonePairNotices.id { try? self?.services?.settingsWindow.show(section: nil, route: IPhonePairNotices.settingsRoute); return }
             if let request = AppBrowserPasskeyHost.requestID(banner: id) { self?.onPasskeyBanner?(request); return }
-            if KeyRequests.isBanner(id) { try? self?.services?.settingsWindow.show(section: nil, route: KeyRequests.settingsRoute); return }
             if self?.services?.agentTabs.pageChats.openNotice(banner: id) == true { return }
             if self?.attention.show(banner: id) == true { return }
-            self?.open(surface: surface.map(SurfaceID.init(rawValue:)), banner: id)
+            self?.open(surface: surface.map(SurfaceID.init(rawValue:)))
             self?.webNotificationClicks.run(bannerID: id)
         }
-        desktop.onOpenTab = { [weak self] id, surface in self?.open(surface: surface.map(SurfaceID.init(rawValue:)), banner: id) }
         desktop.onReply = { [weak self] id, surface, text in
             self?.reply(banner: id, surface: surface.map(SurfaceID.init(rawValue:)), text: text)
         }
         desktop.onMarkRead = { [weak self] id, surface in
-            guard let self, let store = self.store(ofBanner: id) else { return }
+            guard let self, let store = self.services?.daemon.store else { return }
             self.markRead(banner: id, surface: surface.map(SurfaceID.init(rawValue:)), in: store)
         }
         followApprovals(services)
-        let store = services.daemon.store, arrived: @MainActor (DaemonNotification, DaemonService) -> Void = { [weak self] in self?.arrived($0, from: $1) }
-        // A Cloud chat's turn ends and `cmux notify` land in its machine's store: heard as this Mac's are (cmux#66086).
-        tasks.append(Task { [followers] in for await _ in ObservationStream({ services.machines.cloud.map { ObjectIdentifier($0.daemon) } }) { followers.sync([services.daemon] + services.machines.cloud.map(\.daemon), arrived: arrived) } })
+        let store = services.daemon.store
+        lastSeen = store.notifications.map(\.notification.rawValue).max() ?? 0
+        tasks.append(Task { [weak self] in
+            for await newest in ObservationStream({ store.notifications.last?.notification.rawValue ?? 0 }) {
+                guard let self, newest > self.lastSeen else { continue }
+                let fresh = store.notifications.filter { $0.notification.rawValue > self.lastSeen }
+                self.lastSeen = newest
+                for notification in fresh { self.arrived(notification) }
+            }
+        })
         tasks.append(followViewedProgramStatus(store))
         tasks.append(followStatusRuns(store))
         tasks.append(followNotificationLedger(services.daemon))
@@ -199,10 +201,10 @@ final class NotificationCenterService {
         tasks.append(Task { [dockBadge] in await dockBadge.follow(DockBadge.activationPolicies()) })
     }
 
-    /// Follows `notifications.*` as applied: each loaded snapshot and a Settings preview (a Volume drag, #66101).
+    /// Follows `notifications.*` in every loaded snapshot.
     func follow(_ settings: SettingsController) {
         tasks.append(Task { [weak self] in
-            for await prefs in ObservationStream({ settings.applied.notifications }) {
+            for await prefs in ObservationStream({ settings.snapshot.notifications }) {
                 guard let self else { return }
                 if self.preferences != prefs { self.preferences = prefs }
                 self.updateDockBadge(self.currentUnreadCount())
@@ -244,7 +246,7 @@ final class NotificationCenterService {
     /// another one, so a ring stays until its own pane is clicked. A click
     /// outside the panes (sidebar, titlebar, tab bar gaps) reads nothing. A
     /// left press on a pane's tab strip waits for its mouse-up (``noteMouseUp(in:at:)``):
-    /// it may start dragging the tab or the pane, and the ring goes with it. A ring the click reads blinks out at once (cmux#46908).
+    /// it may start dragging the tab or the pane, and the ring goes with it.
     /// `screen`: where it went down before dispatch (a titlebar press may have moved the window
     /// since); `synthetic`: the app's own input (`SyntheticInput`), whose button is no hardware's.
     func noteMouseDown(in window: NSWindow?, at location: NSPoint, left: Bool = true,
@@ -256,10 +258,9 @@ final class NotificationCenterService {
         endViewHolds()
         guard let press = clickedTab(in: window, at: location) else { return }
         if left, press.onStrip, let window {
-            beginStripPress(tab: press.tab, target: interactionTarget(tabID: press.tab, in: window), at: screen ?? window.convertPoint(toScreen: location), synthetic: synthetic, pane: press.pane, in: content(of: window))
+            beginStripPress(tab: press.tab, target: interactionTarget(tabID: press.tab, in: window), at: screen ?? window.convertPoint(toScreen: location), synthetic: synthetic)
             return
         }
-        if let pane = press.pane, content(of: window)?.layoutModel.enterAttention(pane, click: true) == true { return }
         interacted(.click, tabID: press.tab, in: window)
     }
 
@@ -269,11 +270,11 @@ final class NotificationCenterService {
     /// page, reads the tab that has the keyboard, which the click gave it.
     /// `onStrip`: the press is on the pane's tab strip, found from the pane's own
     /// strip rather than a window hit test (in the top row the titlebar takes that).
-    func clickedTab(in window: NSWindow?, at location: NSPoint) -> (tab: String, onStrip: Bool, pane: LayoutPaneID?)? {
+    func clickedTab(in window: NSWindow?, at location: NSPoint) -> (tab: String, onStrip: Bool)? {
         guard let services, let window else { return nil }
         let host = CmuxApplication.accessibilityWindow(for: window) ?? window
         guard let controller = services.windows.controllers.first(where: { $0.window === host }),
-              controller.state.page == nil, let content = controller.content else { return focusedTab(in: window).map { ($0, false, nil) } }
+              controller.state.page == nil, let content = controller.content else { return focusedTab(in: window).map { ($0, false) } }
         let inHost = host === window ? location : host.convertPoint(fromScreen: window.convertPoint(toScreen: location))
         let root = content.layoutView
         let point = root.convert(inHost, from: nil)
@@ -288,21 +289,23 @@ final class NotificationCenterService {
         let tab = (model.tabs.first { $0.id == shown } ?? model.tabs[min(max(model.defaultTabIndex, 0), model.tabs.count - 1)]).id
         let strip = content.panes[pane]?.view.stripView
         let onStrip = strip.map { $0.window === host && !$0.isHiddenOrHasHiddenAncestor && $0.bounds.contains($0.convert(inHost, from: nil)) } ?? false
-        return (tab, onStrip, pane)
+        return (tab, onStrip)
     }
 
-    /// A window's settled focus or key holder changed: the viewed-tab rules read it (one path for a focus and for an
-    /// unread mark that lands on a viewed tab); a tab is viewed while its window holds the keys and cmux is active.
+    /// A window's settled focus changed (window key, app active, workspace or
+    /// keyboard target): the viewed tab counts as focused while the window is
+    /// key and cmux is active. The viewed-tab rules read it (one path for a
+    /// focus and for an unread mark that lands on a viewed tab).
     func focusDidSettle(_ state: FocusState, in controller: WindowController) {
         viewedRevision &+= 1
     }
 
     /// Opens the tab of `surface` (banner click) and reads it per policy.
-    func open(surface: SurfaceID?, banner: String? = nil) {
-        guard let services, let surface, let store = store(ofBanner: banner) else { return } // a launch click can land before its tab loads: wait up to 15 s
-        desktop.whenFound(limit: .seconds(15), find: { [weak self] in _ = store.tabListRevision; return self?.locate(surface: surface, in: store) }, missed: { [weak self] in self?.note("open: surface \(surface.rawValue) not found after 15 s") }) { [weak self] located in
-            AppActionContext(services: services).reveal(located, front: true); services.agentTabs.existingView(located.tab.id)?.focusAsk(); self?.interacted(.open, tab: located.tab)
-        }
+    func open(surface: SurfaceID?) {
+        guard let services, let surface, let located = locate(surface: surface, in: services.daemon.store) else { return }
+        let context = AppActionContext(services: services)
+        context.reveal(located); services.agentTabs.existingView(located.tab.id)?.focusAsk()
+        interacted(.open, tabID: located.tab.id)
     }
 
     /// A reply banner's text (`notify --reply`) for the terminal of `surface`:
@@ -315,7 +318,7 @@ final class NotificationCenterService {
     func reply(banner: String, surface: SurfaceID?, text: String) {
         guard let services, let surface, !text.isEmpty, let located = locate(surface: surface, in: services.daemon.store),
               located.tab.kind == .pty, let marker = located.tab.notification, marker.unread,
-              banner == bannerID(of: marker.notification) else {
+              banner == "cmux-notification-\(marker.notification.rawValue)" else {
             note("reply refused: \(banner) is not the tab's unread notification")
             return
         }
@@ -362,7 +365,8 @@ final class NotificationCenterService {
     func owner(of tab: TabModel) -> DaemonService? { services?.machines.daemon(forTab: tab) }
 
     func interacted(_ trigger: NotificationTrigger, target: TabInteractionTarget) {
-        guard target.isCurrent else { return } // a closed tab or replaced store, or a newer request
+        // A closed tab or replaced store is no longer the object pressed, even if its id is reused.
+        guard target.store.tab(idOrResource: target.tab.id) === target.tab, target.attentionUnchanged else { return }
         interacted(trigger, tab: target.tab, owner: services?.machines.daemons.first { $0.store === target.store })
     }
 
@@ -394,9 +398,9 @@ final class NotificationCenterService {
         let owner = known ?? self.owner(of: tab), local = owner?.isLocal ?? true
         // Going into a tab a strip press held ends the hold: its focus is a look again.
         if [.click, .keystroke, .open].contains(trigger), !viewHolds.isEmpty { viewHolds.remove(tab.id) }
-        // Any look sees OSC 7501 done/error, a chat's done turn, its row's symbols (view state; owners keep facts).
+        // Any look at the tab sees its OSC 7501 done and error records and an
+        // agent chat's completed turn (client view state; the owners keep the facts).
         ProgramStatusSeenStore.shared.markSeen(tab)
-        if [.focus, .click, .open].contains(trigger), let store = (owner ?? services?.daemon)?.store { StatusMapping.shared.markSeen(workspaceOf: tab, in: store) }
         if local, agentFinished[tab.id] != nil, NotificationPolicy(prefs: preferences).clears(trigger, for: .agent) {
             note("\(trigger.rawValue) read agent turn \(tab.id)")
             agentFinished[tab.id] = nil
@@ -414,14 +418,14 @@ final class NotificationCenterService {
         acknowledge(tab, owner: owner)
     }
 
-    /// The person went into a tab an agent marked (a click, a key, opening it, or focus under the `focus` dismissal): its ring has done its job,
+    /// The person went into a tab an agent marked (a click, a key or opening it): its ring has done its job,
     /// the mark stays until the agent clears it or the page changes.
     func dismissAttention(_ trigger: NotificationTrigger, tab: TabModel) {
         // Hiding the ring is this client's view state, so a mark without a request id (an older
         // daemon's) hides it too, by its generation; only the owner's clear needs the id.
         // Opening it (jump to unread, a banner) goes into the tab as a click does.
-        guard tab.attention != nil, [.click, .keystroke, .open].contains(trigger) || trigger == .focus && NotificationPolicy(prefs: preferences).clears(.focus, for: .agent) else { return }
-        hideAttentionRing(of: tab)
+        guard tab.attention != nil, [.click, .keystroke, .open].contains(trigger) else { return }
+        tab.attentionRingHiddenThrough = tab.attentionGeneration
     }
 
     /// Going into a pane (a click or a key) reads its tab's Mark as Unread, as it reads an unread
@@ -460,7 +464,7 @@ final class NotificationCenterService {
             finishedBursts.read(tab: tab.id)
             chiefPet?.read(tab: tab.id)
             desktop.withdraw(banners.removeValue(forKey: tab.id) ?? [])
-        } else if let remote { desktop.withdraw(banners.removeValue(forKey: Self.bannerKey(tab.id, machine: remote.machineID)) ?? []) } // its own banners only
+        }
         let driver = remote == nil ? feedDriver : nil
         // Read now (dots, badges, Cmd-Opt-U) and kept while the daemon is down or restoring; the tree's echo settles
         // it, only the daemon's refusal rolls it back (DaemonService+TabReads).
@@ -477,29 +481,29 @@ final class NotificationCenterService {
     /// acpmux reads a turn that ends in a shown chat at once, as before #22678, and a turn that
     /// ends unseen rings through its unread notification like any tab (cmux#34447). A chat the person is looking at
     /// (the focused content of the key window) never rings, and a burst pulses once: a finish
-    /// within `burstWindow` of the last pulse rings at rest (cmuxterm-hq#2959). Only the chat's own tabs are read, from
-    /// the store's index by session id: a turn end of any chat on any machine never walks every tab of every workspace
-    /// (design audit 2026-11-18 finding 7).
+    /// within `burstWindow` of the last pulse rings at rest (cmuxterm-hq#2959).
     func agentTurnEnded(session: String) {
         guard let services else { return }
-        agentTurnEnded(session: session, in: services.daemon.store)
+        agentTurnEnded(session: session, in: services.daemon.store.workspaces)
     }
 
-    func agentTurnEnded(session: String, in store: DaemonStore,
+    func agentTurnEnded(session: String, in workspaces: [WorkspaceModel],
                         rings: Bool = DesignSettings.shared.attention.rings(agentChat: true),
                         viewed: ((String) -> Bool)? = nil, now: ContinuousClock.Instant = .now) {
         guard rings else { return }
-        for tab in store.tabs(agentSession: session)
-        where tab.agentSession?.session == session && !(viewed?(tab.id) ?? isViewed(tab.id)) {
-            agentFinishGeneration &+= 1
-            agentFinished[tab.id] = agentFinishGeneration
-            if let last = lastAgentPulse, now - last < Self.burstWindow {
-                quietAgentFinishes.insert(tab.id)
-            } else {
-                quietAgentFinishes.remove(tab.id)
-                lastAgentPulse = now
+        for workspace in workspaces {
+            for tab in workspace.screens.flatMap(\.panes).flatMap(\.tabs)
+            where tab.agentSession?.session == session && !(viewed?(tab.id) ?? isViewed(tab.id)) {
+                agentFinishGeneration &+= 1
+                agentFinished[tab.id] = agentFinishGeneration
+                if let last = lastAgentPulse, now - last < Self.burstWindow {
+                    quietAgentFinishes.insert(tab.id)
+                } else {
+                    quietAgentFinishes.remove(tab.id)
+                    lastAgentPulse = now
+                }
+                note("agent turn ended \(tab.id)")
             }
-            note("agent turn ended \(tab.id)")
         }
     }
 
@@ -508,21 +512,30 @@ final class NotificationCenterService {
 
     // MARK: Arrival
 
-    private func arrived(_ notification: DaemonNotification, from daemon: DaemonService) { // a banner of another machine's names it (`bannerMachine`)
-        let located = notification.surface.flatMap { locate(surface: $0, in: daemon.store) }, machine = daemon.isLocal ? nil : daemon.machineID
-        arrive(notification, located: located, workspace: located == nil ? daemon.store.workspace(namedBy: notification) : nil, machine: machine)
+    private func arrived(_ notification: DaemonNotification) {
+        guard let services else { return }
+        let store = services.daemon.store
+        let located = notification.surface.flatMap { locate(surface: $0, in: store) }
+        arrive(notification, located: located, workspace: located == nil ? Self.workspace(of: notification, in: store) : nil)
+    }
+
+    /// The workspace a terminal-less notification names (`cmux notify --workspace ws_…`), when
+    /// it is in `store`.
+    static func workspace(of notification: DaemonNotification, in store: DaemonStore) -> WorkspaceModel? {
+        guard notification.surface == nil, let id = notification.workspaceID else { return nil }
+        return store.workspace(resourceID: id)
     }
 
     /// One arrival on `located` (nil: its tab is not in the store). `workspace`: the workspace a
     /// notification with no tab belongs to (`notify --workspace`), else nil. `visibility` is where
     /// the tab is for the user now (`visibility(of:)` when nil); tests pass their own.
     func arrive(_ notification: DaemonNotification, located: LocatedTab?, workspace: WorkspaceModel? = nil,
-                visibility: TerminalVisibility? = nil, machine: String? = nil) {
+                visibility: TerminalVisibility? = nil) {
         let source = NotificationSource(wire: notification.source)
         if source == .terminal, !terminalNotificationsEnabled() {
             note("arrived \(notification.notification.rawValue) terminal off (desktop-notifications = false)")
             if let located { acknowledge(located.tab) }
-            return recordDelivery(notification, suppressed: .desktopNever)
+            return
         }
         var arrival = NotificationPolicy.Arrival(source: source)
         arrival.bannerAllowed = notification.desktop
@@ -533,12 +546,11 @@ final class NotificationCenterService {
                                                                      agent: located?.tab.agentSession?.harness ?? located?.tab.agent?.agent, workspace: keys?.soundRule)
         if let located {
             arrival.paneIsViewed = isViewed(located.tab.id)
-            arrival.typedAgo = typedAgo(tabID: located.tab.id, onMachine: machine ?? services?.machines.local.machineID ?? "local")
+            arrival.typedAgo = typedAgo(tabID: located.tab.id, onMachine: services?.machines.local.machineID ?? "local")
         }
         let components = Calendar.current.dateComponents([.hour, .minute], from: Date())
         arrival.minuteOfDay = (components.hour ?? 0) * 60 + (components.minute ?? 0)
         var decision = NotificationPolicy(prefs: preferences).decide(arrival)
-        let suppressed = NotificationPolicy(prefs: preferences).suppression(of: arrival, decision: decision)
         note("arrived \(notification.notification.rawValue) \(source.rawValue) tab=\(located?.tab.id ?? "-") \(decision)")
         guard let located else {
             guard desktopPostingEnabled else { return note("desktop posting suppressed") }
@@ -548,9 +560,8 @@ final class NotificationCenterService {
             if decision.desktop {
                 // A workspace's notification names its workspace in the title, as a terminal's does.
                 post(notification, tab: nil, workspace: workspace?.id, workspaceName: workspace?.displayName,
-                     sound: decision.sound, volume: decision.soundVolume, machine: machine)
+                     sound: decision.sound, volume: decision.soundVolume)
             }
-            recordDelivery(notification, suppressed: suppressed, incognito: workspace.map { services?.windows.isIncognito(workspace: $0.id) == true } ?? false)
             if !notification.desktop, let sound = decision.sound { soundGate.player.play(sound, volume: decision.soundVolume, banner: false) }
             if let mode = decision.bounce { dockAttention.bounce(untilActive: mode == .untilActive) }
             return
@@ -559,17 +570,17 @@ final class NotificationCenterService {
             // Read on sight: under `sounds.when = always` it still sounds (no banner shows for it).
             soundGate.playSeen(decision, sounds: preferences.sounds)
             acknowledge(located.tab)
-            return recordDelivery(notification, suppressed: suppressed ?? .viewed)
+            return
         }
-        // A turn that finished in front of the user posts no banner (cx-slk1h); it is read at once only in the pane they
-        // are in (`isWatched`) under `focus`. One only on screen (a split, Home's terminals beside its chat) keeps its dot
-        // and ring until gone into (cmux#66250), as does any under `click`. An ask or error, or an earlier one the tab
-        // still holds, stays unread even there (acknowledging reads the whole tab).
+        // A turn that finished in front of the user is already seen (cx-slk1h) when the dismissal
+        // reads a pane on sight (`focus`, the default): the history keeps it, read. Under `click`
+        // its ring stays until the pane is clicked or typed in. An agent that asks or
+        // fails stays unread even there, and so does an earlier ask or error the tab still holds
+        // (acknowledging reads the whole tab).
         let shown = visibility ?? self.visibility(of: located)
         if notification.isFinishedTurn, shown.isVisible, !located.tab.holdsUnreadAsk(besides: notification) {
-            recordDelivery(notification, suppressed: .viewed)
-            guard shown.isWatched, NotificationPolicy(prefs: preferences).clears(.focus, for: source) else {
-                // Seen finishing, so no banner; the ring waits for the person to go into the pane.
+            guard NotificationPolicy(prefs: preferences).clears(.focus, for: source) else {
+                // Seen finishing, so no banner; the ring waits for a click in the pane.
                 return keepSeenUnread(located, decision: decision, note: "finished turn visible: kept unread, no banner")
             }
             note("finished turn visible: read at once")
@@ -581,11 +592,11 @@ final class NotificationCenterService {
         if program == nil, source == .terminal,
            ProgramStatusNotification.looksLikeAlert(title: notification.title, level: notification.level) {
             holdUntilRecord(notification, located: located) { [weak self] found in
-                self?.deliver(notification, source: source, located: located, decision: decision, program: found, suppressed: suppressed, machine: machine)
+                self?.deliver(notification, source: source, located: located, decision: decision, program: found)
             }
             return
         }
-        deliver(notification, source: source, located: located, decision: decision, program: program, visibility: shown, suppressed: suppressed, machine: machine)
+        deliver(notification, source: source, located: located, decision: decision, program: program, visibility: shown)
     }
 
     /// An arrival the user saw land, kept unread for a click in its pane: it posts nothing, the
@@ -601,13 +612,13 @@ final class NotificationCenterService {
     /// The rest of an arrival once its OSC 7501 record (if any) is known.
     func deliver(_ notification: DaemonNotification, source: NotificationSource, located: LocatedTab,
                  decision held: NotificationPolicy.Decision, program: ProgramStatusNotification?,
-                 visibility: TerminalVisibility? = nil, suppressed: NotificationDeliveryReason? = nil, machine: String? = nil) {
+                 visibility: TerminalVisibility? = nil) {
         var decision = held
-        // An OSC 7501 done for a terminal the user can see posts nothing (cx-kxa2); read at once only in the pane they
-        // are in under `focus`, else it keeps its ring until gone into (cmux#66250).
-        if let program, case let shown = visibility ?? self.visibility(of: located), !program.notifies(visibility: shown) {
-            recordDelivery(notification, suppressed: .viewed)
-            guard shown.isWatched, NotificationPolicy(prefs: preferences).clears(.focus, for: source) else {
+        // An OSC 7501 done for a terminal the user can see posts nothing (cx-kxa2). It is read at
+        // once when the dismissal reads a pane on sight (`focus`); under `click` its ring stays
+        // until the pane is clicked or typed in.
+        if let program, !program.notifies(visibility: visibility ?? self.visibility(of: located)) {
+            guard NotificationPolicy(prefs: preferences).clears(.focus, for: source) else {
                 return keepSeenUnread(located, decision: decision, note: "program status \(program.reason.rawValue) visible: kept unread, no banner")
             }
             note("program status \(program.reason.rawValue) visible: read at once")
@@ -631,22 +642,16 @@ final class NotificationCenterService {
         soundGate.admit(&decision, cooldownSeconds: preferences.sounds.cooldownSeconds)
         if decision.desktop {
             // Agents finishing together in one workspace share one silent digest banner (FinishedBannerBursts).
-            let digest = program == nil ? finishedBursts.join(notification, banner: bannerID(of: notification.notification, machine: machine), workspace: located.workspace.id, tab: located.tab.id, clock: clock) : nil
+            let digest = program == nil ? finishedBursts.join(notification, workspace: located.workspace.id, tab: located.tab.id, clock: clock) : nil
             desktop.withdraw(digest?.replacing ?? [])
             // A digest names only its workspace: its agents sit in several tabs.
             post(notification, tab: digest == nil ? located.tab : nil, workspace: located.workspace.id,
                  workspaceName: located.workspace.displayName, sound: digest == nil ? decision.sound : nil, volume: decision.soundVolume,
                  program: program, headline: digest.map { String(localized: "notifications.finishedBurst.title", defaultValue: "\($0.count) agents finished",
-                                                                       table: "NotificationsPanel", bundle: .module.inAppLanguage) },
-                 owner: located.tab, machine: machine)
-            recordDelivery(notification, suppressed: nil, digest: digest != nil,
-                           incognito: services?.windows.isIncognito(workspace: located.workspace.id) == true)
-        } else {
-            recordDelivery(notification, suppressed: suppressed ?? .desktopNever)
+                                                                       table: "NotificationsPanel", bundle: .module) },
+                 owner: located.tab)
         }
         if !decision.desktop, let sound = decision.sound { soundGate.player.play(sound, volume: decision.soundVolume, banner: notification.desktop) }
-        if let kind = desktop.announce(notification, decision: decision, appActive: services?.appActiveSource() ?? false, paneIsViewed: isViewed(located.tab.id),
-                                       name: services?.windows.isIncognito(workspace: located.workspace.id) == true ? nil : shownName(of: located.tab)) { note("announced \(kind) tab=\(located.tab.id)") }
         if let seconds = decision.timeout { scheduleTimeout(seconds, tabID: located.tab.id) }
         if let mode = decision.bounce { dockAttention.bounce(untilActive: mode == .untilActive) }
     }
@@ -657,8 +662,8 @@ final class NotificationCenterService {
     /// cannot pose as another terminal; the poster's title is the subtitle.
     private func post(_ notification: DaemonNotification, tab: TabModel?, workspace: String?, workspaceName: String? = nil,
                       sound: String?, volume: Double = 1, program: ProgramStatusNotification? = nil, headline: String? = nil,
-                      owner: TabModel? = nil, machine: String? = nil) {
-        let id = bannerID(of: notification.notification, machine: machine) // ids are each daemon's
+                      owner: TabModel? = nil) {
+        let id = "cmux-notification-\(notification.notification.rawValue)"
         let owner = owner ?? tab
         // An OSC 7501 alert reads in the app's language; the daemon's English is the fallback.
         let headline = headline ?? program?.title(localizations: localizations) ?? notification.title
@@ -675,7 +680,7 @@ final class NotificationCenterService {
                               reply: notification.reply && owner?.kind == .pty, approval: approval != nil, alwaysAllow: approval?.alwaysOffered == true, incognito: incognito)
             if let sound, sound != "default" { self.soundGate.player.play(sound, volume: volume, banner: true) }
             if let owner {
-                self.banners[Self.bannerKey(owner.id, machine: machine), default: []].append(id)
+                self.banners[owner.id, default: []].append(id)
                 self.approvals.keep(id, approval: approval, tab: owner.id)
             }
         }
@@ -698,16 +703,9 @@ final class NotificationCenterService {
         }
     }
 
-    /// Tells the daemon what became of `notification`'s banner (`record-notification-delivery`), fire-and-forget off
-    /// the main actor; an older daemon without `notification-ack-v1` refuses it and `send` logs that.
-    func recordDelivery(_ notification: DaemonNotification, suppressed: NotificationDeliveryReason?, digest: Bool = false, incognito: Bool = false) {
-        let receipt = NotificationDeliveryReceipt(suppressed: suppressed, digest: digest, incognito: incognito, permissionDenied: desktop.authorization == "denied")
-        let id = notification.notification
-        services?.daemon.send("record-notification-delivery") { try await $0.recordNotificationDelivery(id, desktop: receipt.desktop, reason: receipt.reason?.rawValue) }
-    }
-
     func note(_ line: String) {
-        FileHandle.standardError.write(Data("notification note: \(line)\n".utf8)); log.append(line); if log.count > Self.logLimit { log.removeFirst(log.count - Self.logLimit) } // stderr: the probes read the app's output log
+        log.append(line)
+        if log.count > Self.logLimit { log.removeFirst(log.count - Self.logLimit) }
     }
 }
 
@@ -721,6 +719,9 @@ extension NotificationCenterService: AttentionBannerHost {
     /// active (``isViewed(_:)`` on that machine only).
     func isViewed(_ tabID: String, onMachine machine: String) -> Bool {
         guard let services, NSApp.isActive else { return false }
-        return services.windows.controllers.contains { ownsKey($0) && viewedTab($0) == tabID && $0.content?.daemon.machineID == machine }
+        return services.windows.controllers.contains { controller in
+            controller.focus.state.windowKey && Self.contentTab(controller.focus.state.resolved) == tabID
+                && controller.content?.daemon.machineID == machine
+        }
     }
 }

@@ -11,8 +11,6 @@ struct TabHoverCardLines: Equatable {
     var title: String
     var place: String?
     var status: String?
-    /// An agent chat's latest words (`TabHoverFacts.latest`), up to `latestLines` lines.
-    var latest: String?
     var detail: String?
     var memory: String?
 
@@ -32,7 +30,6 @@ struct TabHoverCardLines: Equatable {
             title: title(item),
             place: badges.compactMap(\.self).nilIfEmpty,
             status: status(facts, now: now) ?? exitStatus(item) ?? output(facts, now: now),
-            latest: facts.latest.flatMap(oneLine),
             detail: item.statusDetail.flatMap { $0.isEmpty ? nil : $0 },
             memory: memory(item, report: report)
         )
@@ -41,7 +38,6 @@ struct TabHoverCardLines: Equatable {
     /// The tab's title; a blank page's address is no title (Leo 2026-10-19: "about:blank").
     static func title(_ item: TabItem) -> String {
         if item.title.isEmpty || (item.hover.kind == .browser && isBlank(item.title)) { return Strings.untitled }
-        if let former = item.hover.formerName, !former.isEmpty, former != item.title { return Strings.formerlyKnownAs(item.title, former: former) }
         return item.title
     }
 
@@ -67,22 +63,7 @@ struct TabHoverCardLines: Equatable {
     }
 
     /// The card's rows below the title, in order.
-    var rows: [String] { [place, status, latest, detail, memory].compactMap(\.self) }
-
-    /// How many lines the latest words wrap to before they truncate.
-    static let latestLines = 2
-
-    /// `text` on one line (its runs of whitespace and line breaks as single spaces) and cut to `maxLatest`
-    /// characters, nil when nothing is left. A long prompt is a few lines on the card, never a page of text.
-    static func oneLine(_ text: String) -> String? {
-        let words = text.split(whereSeparator: \.isWhitespace)
-        guard !words.isEmpty else { return nil }
-        let line = words.joined(separator: " ")
-        return line.count <= maxLatest ? line : String(line.prefix(maxLatest - 1)) + "…"
-    }
-
-    /// The most of a chat's latest words the card keeps (two lines at the card's widest hold far fewer).
-    static let maxLatest = 240
+    var rows: [String] { [place, status, detail, memory].compactMap(\.self) }
 
     /// "Working · 3m · Opus 5.5", "Running · 12s" (the command is the title already); nil for
     /// a tab doing nothing it reports.
@@ -123,29 +104,23 @@ struct TabHoverCardLines: Equatable {
 
     /// "Memory 106 MB" (with the CPU when notable); for a hibernated page "Hibernated", with
     /// what it was using when a measured sample from before is known; a dash until the first
-    /// sample, and for a tab whose numbers cannot be had (a remote chat, a page still loading or
-    /// whose renderer was not matched or is shared with another tab, a terminal its daemon did not
-    /// report). nil only for a kind of tab that has no memory row (`TabHoverFacts.Kind.other`).
-    ///
-    /// Whether the row shows depends on the tab, never on a sample (user 2026-11-20, a recording of a
-    /// sweep across loading pages: "Memory –" showed for about 80 ms on each tab, then the first sample
-    /// measured nothing and the row went, so the card changed height on nearly every tab).
+    /// sample; nil when the tab's numbers cannot be had (a remote chat, a page whose renderer
+    /// was not matched or is shared with another tab, a terminal its daemon did not report).
     static func memory(_ item: TabItem, report: ResourceReport?) -> String? {
         let tab = report?.tabs.first { $0.id == item.id.rawValue }
         if item.isDormant {
             guard let tab, measured(tab), tab.usage.memoryBytes > 0 else { return Strings.hoverHibernated }
             return Strings.hoverHibernatedWasUsing(ResourceFormat.memory(tab.usage.memoryBytes))
         }
-        guard item.hover.kind != .other else { return nil }
-        // Nothing measured: the dash stays, never "Zero KB" or the app-side terminal estimate alone.
-        guard let tab, measured(tab), tab.usage.memoryBytes > 0 else { return Strings.hoverMemory("–") }
+        guard let tab else { return item.hover.kind == .other ? nil : Strings.hoverMemory("–") }
+        // Nothing measured: no row, never "Zero KB" or the app-side terminal estimate alone.
+        guard measured(tab) else { return nil }
         let memory = ResourceFormat.memory(tab.usage.memoryBytes)
         if let cpu = tab.usage.cpu, cpu >= notableCPU { return Strings.hoverMemoryCPU(memory, ResourceFormat.cpu(cpu)) }
         return Strings.hoverMemory(memory)
     }
 
-    /// Whether a sample measured the tab's own processes (not only an app-side estimate). A measured
-    /// tab with zero bytes (a remote daemon that could not read its tree) still reads as the dash.
+    /// Whether a sample measured the tab's own processes (not only an app-side estimate).
     static func measured(_ tab: TabResourceReport) -> Bool { tab.available && tab.processCount > 0 }
 
     /// A page address's host ("cmux.com"); a local file's path from home ("~/Docs/a.html");

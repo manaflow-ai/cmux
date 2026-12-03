@@ -68,7 +68,7 @@
             "step": 1,
             "unit": "count"
           },
-          "default": 3,
+          "default": 5,
           "keywords": [
             "edited",
             "files",

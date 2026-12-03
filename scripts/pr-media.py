@@ -471,13 +471,6 @@ def check_size(path: Path, kind: str) -> list[str]:
 # blob already on the branch is ever read or fetched, and pushes it without force; a push that lost a race
 # (the branch moved) fetches the new tip and builds the commit again. One flock per clone serializes the
 # runs on a host. PR_MEDIA_REMOTE_URL overrides the remote (tests point it at a local repository).
-#
-# An upload's own objects (its blobs, the trees and the commit built on them) are written to a scratch
-# object dir inside the clone (WRITE_OBJECTS), read alongside the clone's own as an alternate, and removed
-# once the push is done, so the clone keeps only the fetched trees however many uploads the host makes.
-# Writing them into the clone itself grew it by every upload's media, never pruned (gigabytes a day on a
-# busy agent host). A run killed mid-upload leaves its scratch dir; the next upload, under the same lock,
-# removes it first.
 PUSH_ATTEMPTS = 6
 CACHE_ENV = "PR_MEDIA_CACHE_DIR"
 REMOTE_ENV = "PR_MEDIA_REMOTE_URL"
@@ -491,7 +484,6 @@ PUSH_TRANSIENT = re.compile(r"HTTP 50[0234]|RPC failed|remote end hung up|early 
 # so this is final and never retried.
 PUSH_REFUSED = re.compile(r"\[remote rejected\]|hook declined")
 DEFAULT_IDENTITY = ("cmux pr-media", "pr-media@users.noreply.github.com")
-WRITE_OBJECTS = "upload-objects"
 
 
 def cache_root() -> Path:
@@ -628,11 +620,10 @@ class MediaBranch:
         return git_env(self.secret_url, self.url)
 
     def git(self, *args: str, input: str | None = None, cwd: Path | None = None, timeout: float = GIT_TIMEOUT,
-            check: bool = True, objects: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+            check: bool = True) -> subprocess.CompletedProcess:
         command = ["git", *credential_args(), "-C", str(cwd or self.dir), *args]
         try:
-            done = subprocess.run(command, input=input, capture_output=True, text=True,
-                                  env={**self.env(), **(objects or {})},
+            done = subprocess.run(command, input=input, capture_output=True, text=True, env=self.env(),
                                   timeout=timeout)
         except subprocess.TimeoutExpired as error:
             raise GitTransportError(f"git {args[0]} took longer than {timeout:.0f} s") from error
@@ -640,12 +631,12 @@ class MediaBranch:
             raise MediaError(redact(f"git {args[0]} failed: {(done.stderr or done.stdout).strip()}"))
         return done
 
-    def git_bytes(self, *args: str, input: bytes | None = None, objects: dict[str, str] | None = None) -> bytes:
+    def git_bytes(self, *args: str, input: bytes | None = None) -> bytes:
         """A local git command whose output is tree records: read and written as bytes, because text mode
         turns a `\r` in a name into `\n` and two names would become one."""
         try:
             done = subprocess.run(["git", "-C", str(self.dir), *args], input=input, capture_output=True,
-                                  env={**self.env(), **(objects or {})}, timeout=GIT_TIMEOUT)
+                                  env=self.env(), timeout=GIT_TIMEOUT)
         except subprocess.TimeoutExpired as error:
             raise MediaError(f"git {args[0]} took longer than {GIT_TIMEOUT:.0f} s") from error
         if done.returncode != 0:
@@ -723,13 +714,12 @@ class MediaBranch:
             return None
         return fields[2].decode("ascii")
 
-    def tree_with(self, base: str | None, changes: dict[str, str], objects: dict[str, str] | None = None) -> str:
+    def tree_with(self, base: str | None, changes: dict[str, str]) -> str:
         """The tree BASE with CHANGES (relative path -> blob) written in, built with `mktree --missing` so
-        nothing it leaves alone is read. Names stay bytes end to end, exactly as the branch has them.
-        OBJECTS is the git environment that sends the new trees to an upload's scratch object dir."""
+        nothing it leaves alone is read. Names stay bytes end to end, exactly as the branch has them."""
         entries: dict[bytes, tuple[bytes, bytes, bytes]] = {}
         if base:
-            for line in self.git_bytes("ls-tree", "-z", base, objects=objects).split(b"\0"):
+            for line in self.git_bytes("ls-tree", "-z", base).split(b"\0"):
                 if line:
                     meta, _, name = line.partition(b"\t")
                     mode, kind, sha = meta.split()
@@ -749,11 +739,10 @@ class MediaBranch:
             if old and old[1] != b"tree":
                 raise MediaError(f"{os.fsdecode(name)} is a file on {self.branch}, not a folder")
             entries[name] = (b"040000", b"tree",
-                             self.tree_with(old[2].decode("ascii") if old else None, inner,
-                                            objects).encode("ascii"))
+                             self.tree_with(old[2].decode("ascii") if old else None, inner).encode("ascii"))
         listing = b"".join(mode + b" " + kind + b" " + sha + b"\t" + name + b"\0"
                            for name, (mode, kind, sha) in entries.items())
-        return self.git_bytes("mktree", "-z", "--missing", input=listing, objects=objects).decode("ascii").strip()
+        return self.git_bytes("mktree", "-z", "--missing", input=listing).decode("ascii").strip()
 
     def identity(self) -> dict[str, str]:
         if self.git("config", "user.email", check=False).stdout.strip():
@@ -768,69 +757,50 @@ class MediaBranch:
         EXPECT (path -> the blob the caller saw there, None for absent) makes the write a compare-and-swap:
         every tip it builds on, the first and each one fetched after a lost race, must still hold exactly
         that, or nothing is written. Without it a run that saw a path free would silently replace a file
-        another uploader put there between its check and its push.
-
-        Everything this write makes goes to a scratch object dir that is gone when it returns (see
-        WRITE_OBJECTS), so the cache clone does not grow by the upload."""
+        another uploader put there between its check and its push."""
         for path in files:
             safe_remote_path(path)
         with self.locked():
             self.ensure_clone()
-            scratch = self.dir / WRITE_OBJECTS
-            shutil.rmtree(scratch, ignore_errors=True)  # a killed run's leftovers; we hold the lock
-            scratch.mkdir()
-            try:
-                return self._put(files, message, expect, scratch)
-            finally:
-                shutil.rmtree(scratch, ignore_errors=True)
-
-    def _put(self, files: dict[str, Path], message: str, expect: dict[str, str | None] | None,
-             scratch: Path) -> str:
-        objects = {"GIT_OBJECT_DIRECTORY": str(scratch),
-                   "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(self.dir / "objects")}
-        blobs = {path: self.git("hash-object", "-w", "--no-filters", "--", str(local.resolve()),
-                                objects=objects).stdout.strip()
-                 for path, local in files.items()}
-        for attempt in range(1, PUSH_ATTEMPTS + 1):
-            tip = self.fetch()
-            moved = sorted(path for path, seen in (expect or {}).items() if self.blob_sha(path) != seen)
-            if moved:
-                raise MediaConflict(f"{', '.join(moved)} changed on {self.branch} while this run was uploading "
-                                "(another upload got there first); nothing was written. Check what is "
-                                "there now, then rename the file or pass --force to replace it.")
-            tree = self.tree_with(f"{tip}^{{tree}}", blobs, objects)
-            env = {**self.env(), **self.identity(), **objects}
-            commit = subprocess.run(["git", "-C", str(self.dir), "commit-tree", tree, "-p", tip, "-m", message],
-                                    capture_output=True, text=True, env=env, timeout=60)
-            if commit.returncode != 0:
-                raise MediaError(f"git commit-tree failed: {(commit.stderr or commit.stdout).strip()}")
-            # --no-thin: a thin pack deltas against what the remote has, which means reading the blob a
-            # replaced file had, and this clone has none (and must not fetch one).
-            done = self.git("push", "-q", "--no-thin", "origin",
-                            f"{commit.stdout.strip()}:refs/heads/{self.branch}", check=False, objects=objects)
-            if done.returncode == 0:
-                # The push moved the tracking ref to the new commit, which lives only in the scratch dir
-                # about to go: point it back at the fetched tip, and let the next read fetch the new one.
-                self.git("update-ref", self.tracking, tip)
-                self.tip = None
-                return commit.stdout.strip()
-            said = redact((done.stderr or done.stdout).strip())
-            failed = f"upload of {', '.join(files)} failed: {said}"
-            if PUSH_REFUSED.search(said) and not PUSH_RACE.search(said):
-                raise MediaError(failed)
-            if PUSH_RACE.search(said):
-                if attempt == PUSH_ATTEMPTS:
+            blobs = {path: self.git("hash-object", "-w", "--no-filters", "--", str(local.resolve())).stdout.strip()
+                     for path, local in files.items()}
+            for attempt in range(1, PUSH_ATTEMPTS + 1):
+                tip = self.fetch()
+                moved = sorted(path for path, seen in (expect or {}).items() if self.blob_sha(path) != seen)
+                if moved:
+                    raise MediaConflict(f"{', '.join(moved)} changed on {self.branch} while this run was uploading "
+                                     "(another upload got there first); nothing was written. Check what is "
+                                     "there now, then rename the file or pass --force to replace it.")
+                tree = self.tree_with(f"{tip}^{{tree}}", blobs)
+                env = {**self.env(), **self.identity()}
+                commit = subprocess.run(["git", "-C", str(self.dir), "commit-tree", tree, "-p", tip, "-m", message],
+                                        capture_output=True, text=True, env=env, timeout=60)
+                if commit.returncode != 0:
+                    raise MediaError(f"git commit-tree failed: {(commit.stderr or commit.stdout).strip()}")
+                # --no-thin: a thin pack deltas against what the remote has, which means reading the blob a
+                # replaced file had, and this clone has none (and must not fetch one).
+                done = self.git("push", "-q", "--no-thin", "origin",
+                                f"{commit.stdout.strip()}:refs/heads/{self.branch}", check=False)
+                if done.returncode == 0:
+                    self.tip = commit.stdout.strip()
+                    return self.tip
+                said = redact((done.stderr or done.stdout).strip())
+                failed = f"upload of {', '.join(files)} failed: {said}"
+                if PUSH_REFUSED.search(said) and not PUSH_RACE.search(said):
                     raise MediaError(failed)
-            elif not PUSH_TRANSIENT.search(said) or attempt == PUSH_ATTEMPTS:
-                raise GitTransportError(failed)
-            retry_pause(0.5 * attempt + random.random())
+                if PUSH_RACE.search(said):
+                    if attempt == PUSH_ATTEMPTS:
+                        raise MediaError(failed)
+                elif not PUSH_TRANSIENT.search(said) or attempt == PUSH_ATTEMPTS:
+                    raise GitTransportError(failed)
+                retry_pause(0.5 * attempt + random.random())
         raise AssertionError("unreachable")
 
 
 def retry_pause(seconds: float) -> None:
     """The wait before a retried push or API write; its own function so a test can count retries without
     patching time.sleep for the whole interpreter (subprocess waits on a child with it)."""
-    time.sleep(seconds)  # sleep-ok: backoff between retries of a failed push or API write
+    time.sleep(seconds)
 
 
 # Where the API fallback runs `gh`; tests point it at a stand-in.
@@ -847,7 +817,6 @@ API_OBJECT_QUERY = """query($owner: String!, $name: String!, $expression: String
 API_PULL_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { number } }
 }"""
-API_OBJECTS_PER_QUERY = 50  # paths read in one query (entries); a batch past it takes more than one
 API_COMMIT_MUTATION = """mutation($input: CreateCommitOnBranchInput!) {
   createCommitOnBranch(input: $input) { commit { oid } }
 }"""
@@ -860,20 +829,12 @@ class ApiBranch:
     host's gh guard refuses, and none spends the REST quota. A write is one createCommitOnBranch with
     expectedHeadOid, so a batch is still one commit and a lost race is retried on the new tip, never forced.
     The ref read turns the broker's 60 s answer cache off (GLAEDA_GH_CACHE_TTL=0): a stale tip would only
-    lose every race. Object reads name a commit sha, so a cached answer is still the right one.
-
-    One instance per repository and branch in a process (api_branch), and it reads each thing once: the tip
-    once (a lost race reads it again), and every path of a batch at a commit in one query (entries), kept by
-    commit. A run is four requests (branch, pull request, the paths, the commit) whatever the number of files;
-    before it was three per file plus four: one lane's uploads of 12-46 files a run made 156 GraphQL requests
-    in 3 h (2026-12-01). Leo, 2026-12-01: "but why would you re-read unchanged data"."""
+    lose every race. Object reads name a commit sha, so a cached answer is still the right one."""
 
     def __init__(self, repo: str, branch: str, runner=None):
         self.repo, self.branch = repo, safe_branch(branch)
         self.owner, _, self.name = repo.partition("/")
         self.runner = runner
-        self._tip: str | None = None
-        self._entries: dict[tuple[str, str], tuple[str, str] | None] = {}
 
     def graphql(self, query: str, variables: dict, allow_missing: bool = False) -> dict:
         body = json.dumps({"query": query, "variables": variables})
@@ -898,24 +859,16 @@ class ApiBranch:
             raise MediaError(f"gh api graphql failed: {said}")
         return answer["data"]
 
-    def ref_tip(self, ref: str, fresh: bool = False) -> str | None:
-        if ref == f"refs/heads/{self.branch}" and self._tip is not None and not fresh:
-            return self._tip
+    def ref_tip(self, ref: str) -> str | None:
         data = self.graphql(API_REF_QUERY, {"owner": self.owner, "name": self.name, "ref": ref})
         found = (data.get("repository") or {}).get("ref")
-        tip = found["target"]["oid"] if found else None
-        if ref == f"refs/heads/{self.branch}":
-            self._tip = tip
-        return tip
+        return found["target"]["oid"] if found else None
 
-    def tip(self, fresh: bool = False) -> str:
-        if self._tip is not None and not fresh:
-            return self._tip
-        tip = self.ref_tip(f"refs/heads/{self.branch}", fresh=fresh)
+    def tip(self) -> str:
+        tip = self.ref_tip(f"refs/heads/{self.branch}")
         if tip is None:
             raise MediaError(f"no {self.branch} branch on {self.repo}. It holds PR media only; "
                              "create it before uploading.")
-        self._tip = tip
         return tip
 
     def has_pull_request(self, number: int) -> bool:
@@ -925,24 +878,10 @@ class ApiBranch:
 
     def entry(self, commit: str, path: str) -> tuple[str, str] | None:
         """(type, oid) of PATH at COMMIT, or None when nothing is there."""
-        return self.entries(commit, [path])[path]
-
-    def entries(self, commit: str, paths) -> dict[str, tuple[str, str] | None]:
-        """(type, oid) or None for each of PATHS at COMMIT: the ones not read yet, in one query."""
-        wanted = [path for path in dict.fromkeys(paths) if (commit, path) not in self._entries]
-        for start in range(0, len(wanted), API_OBJECTS_PER_QUERY):
-            chunk = wanted[start:start + API_OBJECTS_PER_QUERY]
-            fields = " ".join(f"e{i}: object(expression: $e{i}) {{ __typename oid }}" for i in range(len(chunk)))
-            params = "".join(f", $e{i}: String!" for i in range(len(chunk)))
-            query = (f"query($owner: String!, $name: String!{params}) {{\n"
-                     f"  repository(owner: $owner, name: $name) {{ {fields} }}\n}}")
-            variables = {"owner": self.owner, "name": self.name,
-                         **{f"e{i}": f"{commit}:{path}" for i, path in enumerate(chunk)}}
-            repository = self.graphql(query, variables, allow_missing=True).get("repository") or {}
-            for i, path in enumerate(chunk):
-                found = repository.get(f"e{i}")
-                self._entries[(commit, path)] = (found["__typename"], found["oid"]) if found else None
-        return {path: self._entries[(commit, path)] for path in paths}
+        data = self.graphql(API_OBJECT_QUERY, {"owner": self.owner, "name": self.name,
+                                               "expression": f"{commit}:{path}"}, allow_missing=True)
+        found = (data.get("repository") or {}).get("object")
+        return (found["__typename"], found["oid"]) if found else None
 
     def blob_sha(self, path: str, commit: str | None = None) -> str | None:
         safe_remote_path(path)
@@ -957,10 +896,9 @@ class ApiBranch:
                      for path, local in files.items()]
         headline, _, rest = message.partition("\n")
         for attempt in range(1, PUSH_ATTEMPTS + 1):
-            tip = self.tip(fresh=attempt > 1)
-            found_at = self.entries(tip, list(files))
+            tip = self.tip()
             for path in files:
-                found = found_at[path]
+                found = self.entry(tip, path)
                 if found and found[0] != "Blob":
                     raise MediaError(f"{path} is a folder on {self.branch}, not a file")
                 seen = found[1] if found else None
@@ -982,21 +920,11 @@ class ApiBranch:
                         from None
                 retry_pause(0.5 * attempt + random.random())
                 continue
-            self._tip = data["createCommitOnBranch"]["commit"]["oid"]
-            return self._tip
+            return data["createCommitOnBranch"]["commit"]["oid"]
         raise AssertionError("unreachable")
 
 
 _BRANCHES: dict[tuple[str, str], MediaBranch] = {}
-_API_BRANCHES: dict[tuple[str, str], ApiBranch] = {}
-
-
-def api_branch(repo: str, branch: str) -> ApiBranch:
-    """One ApiBranch per repository and branch in this process, so a run reads the tip and each path once."""
-    key = (repo, branch)
-    if key not in _API_BRANCHES:
-        _API_BRANCHES[key] = ApiBranch(repo, branch)
-    return _API_BRANCHES[key]
 # Repository and branch -> why git failed, for the rest of the process: once git can't reach the remote, every
 # later call goes to the API at once rather than waiting out another timeout.
 _GIT_FAILED: dict[tuple[str, str], GitTransportError] = {}
@@ -1021,23 +949,11 @@ def with_fallback(repo: str, branch: str, store: MediaBranch | None, by_git, by_
             _GIT_FAILED[key] = error
     failed = _GIT_FAILED[key]
     try:
-        return by_api(api_branch(repo, branch))
+        return by_api(ApiBranch(repo, branch))
     except MediaError as error:
         # A lost create-only race stays a MediaConflict, so its caller can keep the other copy and go on.
         kind = MediaConflict if isinstance(error, MediaConflict) else MediaError
         raise kind(f"{failed}; the GitHub API fallback failed too: {error}") from None
-
-
-def existing_shas(repo: str, branch: str, paths: list[str], store: MediaBranch | None = None) -> dict[str, str | None]:
-    """existing_sha of each of PATHS; through the API, one query for all of them."""
-    for path in paths:
-        safe_remote_path(path)
-
-    def by_api(api: ApiBranch) -> dict[str, str | None]:
-        found = api.entries(api.tip(), paths)
-        return {path: entry[1] if entry and entry[0] == "Blob" else None for path, entry in found.items()}
-
-    return with_fallback(repo, branch, store, lambda git: {path: git.blob_sha(path) for path in paths}, by_api)
 
 
 def existing_sha(repo: str, branch: str, path: str, store: MediaBranch | None = None) -> str | None:
@@ -1199,8 +1115,12 @@ def main(argv: list[str] | None = None, runner=None) -> int:
             # Exactly what will be uploaded, gifs included, before any of it is.
             check_privacy([(remote_path(args.pr, upload.name), path) for upload, path in ready], args.repo)
 
-            found = existing_shas(args.repo, args.branch, [remote_path(args.pr, upload.name) for upload, _ in ready])
-            replacing = {target: sha for target, sha in found.items() if sha}
+            replacing = {
+                target: sha
+                for upload, _ in ready
+                if (target := remote_path(args.pr, upload.name))
+                and (sha := existing_sha(args.repo, args.branch, target))
+            }
             if replacing and not args.force:
                 listed = ", ".join(sorted(replacing))
                 raise MediaError(

@@ -1,7 +1,6 @@
 //! Machine inventory stays on the trusted native owner connection. A fake
 //! acpmux records every call, including the handshake before any health view.
 
-use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 #[path = "agent_inventory_watch_admission_tests.rs"]
 mod admission;
 #[path = "agent_inventory_watch_tests.rs"]
@@ -149,7 +148,7 @@ impl Owner {
             self.current = Some(self.connections.recv_timeout(Duration::from_secs(5)).unwrap());
         }
         let stream = self.current.as_mut().unwrap();
-        cmux_tui_platform::read_timeout_or_ended(stream, Duration::from_millis(500)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
         assert_eq!(
             stream.read(&mut [0u8; 1]).expect("native cancellation did not close the link"),
             0
@@ -259,7 +258,7 @@ fn cmux_next_agent_inventory_is_refused_on_untrusted_and_remote_connections() {
     let mux = owner.mux("inventory-trust");
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let websocket = mux.control_clients().register(ClientTransport::WebSocket, writer.clone());
+    let websocket = mux.control_clients.register(ClientTransport::WebSocket, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     assert!(handle_connection_frame(
@@ -272,7 +271,7 @@ fn cmux_next_agent_inventory_is_refused_on_untrusted_and_remote_connections() {
     ));
     let reply: Value = serde_json::from_str(&outbound.try_pop().unwrap()).unwrap();
     assert_code(&reply, "agent_inventory.not_trusted");
-    let remote = mux.control_clients().register(ClientTransport::Remote, writer.clone());
+    let remote = mux.control_clients.register(ClientTransport::Remote, writer.clone());
     assert!(handle_connection_frame(
         &mux,
         remote,

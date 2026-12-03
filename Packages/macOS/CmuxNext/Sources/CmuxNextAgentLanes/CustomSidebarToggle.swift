@@ -57,10 +57,10 @@ public struct CustomSidebarToggle {
                         return .failure(ActionWorkFailure(CustomSidebarStrings.unreadable(folder.manifestURL.path(percentEncoded: false))))
                     }
                 } catch {
-                    return .failure(ActionWorkFailure(log: CustomSidebarStrings.couldNotCreate(String(describing: error)), reason: PlainErrorText.words(error)))
+                    return .failure(ActionWorkFailure(CustomSidebarStrings.couldNotCreate(error.localizedDescription)))
                 }
                 // The daemon watches the folder; a reload shows the new app without waiting for the watch.
-                client.remountLocalApps()
+                client.reloadLocalApps()
                 if let window = window() {
                     _ = CmuxToastCenter.shared.show(CmuxToast(id: "custom-sidebar-created", message: CustomSidebarStrings.created,
                                                               detail: folder.scriptURL.path(percentEncoded: false)), in: window)

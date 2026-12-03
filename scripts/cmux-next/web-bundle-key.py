@@ -11,15 +11,13 @@ another bun therefore makes it differ. `--verify-stamp` prints the first two
 fields only: the Xcode verify phase runs with a PATH that may lack bun.
 
 `--inputs` prints the pathspecs the source key hashes, one per line. `--routed` prints the
-pathspecs a change to which runs the web CI checks (routed_inputs below); `--checked` adds the paths a webviews
-file reads by name (checked_inputs).
+pathspecs a change to which runs the web CI checks (routed_inputs below).
 
-The source key includes the pinned Bun and Node toolchain identity: the bun
-webviews/package.json declares and the node ROOT/.node-version declares (CMUX_WEB_BUN_VERSION
-or CMUX_WEB_NODE_VERSION override them), so a toolchain change cannot reuse a published
-manifest for the same sources.
+The source key includes the pinned Bun and Node toolchain identity. Set CMUX_WEB_BUN_VERSION or
+CMUX_WEB_NODE_VERSION when a workflow computes the key so a toolchain change cannot reuse a
+published manifest for the same sources.
 
-Usage: web-bundle-key.py ROOT [--stamp | --verify-stamp | --source | --outputs | --inputs | --routed | --checked]
+Usage: web-bundle-key.py ROOT [--stamp | --verify-stamp | --source | --outputs | --inputs | --routed]
 """
 import hashlib
 import json
@@ -34,19 +32,10 @@ import sys
 # catalogs and the settings schema); schemas/settings is imported by the settings page and read
 # by gen-strings.mjs; the xcstrings catalogs feed gen-strings.mjs; the What's New highlights feed
 # gen-feature-tips.mjs (the agent pane's feature tips, build output gen-strings.mjs makes);
-# marked.min.js is inlined into the webviews app's agent-session.html; the design, type and motion
-# scales feed gen-design-scale.mjs (its Tailwind theme and token list, build output gen-strings.mjs
-# makes: motion-scale.json is imported by no source, so a change to it left this key unchanged, and a
-# sparse checkout given these inputs had no file for it, 2026-11-22); the acpmux protocol IR is what
-# webviews' postinstall and gen-strings.mjs generate the pane's protocol types from (#50853);
-# .node-version is the Node the builds run on (toolchain_identity keys its value too; listing it routes a pin-only bump).
+# marked.min.js is inlined into the webviews app's agent-session.html.
 INPUTS = [
     "webviews",
-    "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
     "schemas/settings",
-    "schemas/design-scale/design-scale.json",
-    "schemas/type-scale/type-scale.json",
-    "schemas/motion-scale/motion-scale.json",
     ":(glob)release-notes/next/highlights/*.md",
     "Resources/markdown-viewer/marked.min.js",
     "scripts/build-webviews-app.sh",
@@ -58,16 +47,13 @@ INPUTS = [
     "scripts/cmux-next/build-optchat-inspector-web.sh",
     "scripts/cmux-next/build-web-bundles.sh",
     "scripts/cmux-next/web-bundle-key.py",
-    ".node-version",
     ":(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
 ]
 # The key hashes every CmuxNext catalog (a superset is safe for a cache key); the web CI routing
 # narrows it to the catalogs gen-strings.mjs names (gen_strings_catalogs below).
 CATALOG_GLOB = ":(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings"
 GEN_STRINGS = "webviews/scripts/pages/gen-strings.mjs"
-# A catalog is a file or a one-file-per-key directory (`<Table>.xcstrings.d`, scripts/cmux-next/string_catalogs.py);
-# a directory is a pathspec of every file in it.
-GEN_STRINGS_FILE = re.compile(r"""\bfile:\s*["'`]([^"'`]+\.xcstrings(?:\.d)?)["'`]""")
+GEN_STRINGS_FILE = re.compile(r"""\bfile:\s*["'`]([^"'`]+\.xcstrings)["'`]""")
 GEN_STRINGS_CONST = re.compile(r"""^const (\w+) = ["']([^"'$]+)["'];""", re.M)
 
 # What the builders write (build-web-bundles.sh).
@@ -135,73 +121,9 @@ def git_files(root, pathspecs):
     return sorted({os.fsdecode(p) for p in listed if p})
 
 
-SPEC_PATH = re.compile(r"""\.{1,2}/[^"'`)\s]+""")
-# SPECIFIER's lead-ins, each without the \s* that separates it from the path. The \b ones need a non-word character
-# (or the start) before them.
-LEADS = (("from", True), ("import", True), ("@import", False), ("@source", False), ("url(", True))
-
-
-def lead_before(text, end, floor):
-    """True when TEXT[:END] ends in one of SPECIFIER's lead-ins and its \\s* (and optional quote) starting at or
-    after FLOOR, the end of the previous match, as finditer would find it."""
-    if end > floor and text[end - 1] in "\"'`":
-        end -= 1
-    while end > floor and text[end - 1].isspace():
-        end -= 1
-    if end > floor and text[end - 1] == "(":
-        # import\s*\( : the paren, any space, then the word.
-        word_end = end - 1
-        while word_end > floor and text[word_end - 1].isspace():
-            word_end -= 1
-        if bounded_word_ends(text, word_end, "import", floor):
-            return True
-        # new\s+URL\( : URL right before the paren, at least one space, then new.
-        start = end - 1 - len("URL")
-        if start > floor and text.startswith("URL", start) and text[start - 1].isspace():
-            new_end = start - 1
-            while new_end > floor and text[new_end - 1].isspace():
-                new_end -= 1
-            if bounded_word_ends(text, new_end, "new", floor):
-                return True
-    for word, bounded in LEADS:
-        if bounded:
-            if bounded_word_ends(text, end, word, floor):
-                return True
-        elif end - len(word) >= floor and text.startswith(word, end - len(word)):
-            return True
-    return False
-
-
-def bounded_word_ends(text, end, word, floor):
-    """\\bWORD ends at END, starting at or after FLOOR (the \\b looks at the character before, as re's does)."""
-    start = end - len(word)
-    return start >= floor and text.startswith(word, start) and not (start and is_word(text[start - 1]))
-
-
-def is_word(char):
-    return char.isalnum() or char == "_"
-
-
-def relative_specifiers(text):
-    """SPECIFIER.finditer(TEXT)'s group 1, found from each "./" back to its lead-in rather than by trying every lead-in
-    at every character: the regex took 9.5 s on webviews/ (33 MB, direct.ts alone 1 MB) on Python 3.9, most of a
-    `cmux app try`'s plan (team-dev-build-swap's retry: plan 3.5 s of a 5 s budget). Same matches, in order, with
-    finditer's no-overlap rule (tests/test_web_bundle_key_specifiers.py holds it to the regex)."""
-    floor = 0
-    at = text.find("./")
-    while at != -1:
-        start = at - 1 if at and text[at - 1] == "." else at
-        path = SPEC_PATH.match(text, start)
-        if path and lead_before(text, start, floor):
-            yield path.group(0)
-            floor = path.end()
-            at = text.find("./", floor)
-        else:
-            at = text.find("./", at + 1)
-
-
 def specifiers(text):
-    yield from relative_specifiers(text)
+    for m in SPECIFIER.finditer(text):
+        yield m.group(1)
     for m in GLOB_CALL.finditer(text):
         for g in GLOB_STRING.finditer(m.group(1)):
             yield g.group(1)
@@ -262,11 +184,6 @@ def gen_strings_catalogs(root):
             text = f.read()
     except OSError:
         return None
-    return gen_strings_catalogs_in(text)
-
-
-def gen_strings_catalogs_in(text):
-    """gen_strings_catalogs over gen-strings.mjs's TEXT (hot-apply.py reads it from a commit, not a checkout)."""
     consts = dict(GEN_STRINGS_CONST.findall(text))
     found = set()
     for m in GEN_STRINGS_FILE.finditer(text):
@@ -288,61 +205,6 @@ def routed_inputs(root):
     if catalogs is None:
         return inputs
     return [p for p in inputs if p != CATALOG_GLOB] + catalogs
-
-
-# A repository path a webviews file (a test included) names as a quoted literal: a test that reads a Swift source, a
-# fixture or a schema by its path, or an fs read relative to the file. Not a bundle input (the source key leaves it
-# out), but its change can turn such a test red: #64614 deleted a Swift file heldMessage.test.tsx read by path, no
-# web check ran, and the test sat red on feat-cmux-next. One segment per `[...]+` keeps the match linear.
-NAMED_PATH = re.compile(
-    r"""["'`]((?:\.{1,2}/)*[\w@+-][\w@+.-]*(?:/[\w@+.-]+)+\.(?:swift|rs|json|xcstrings|toml|ya?ml|md|py|sh|txt|css|"""
-    r"""plist|strings|html|js|mjs|ts|tsx))["'`]""")
-NAMED_PATH_SUFFIXES = SCANNED_SUFFIXES + (".json",)
-
-
-def named_paths(rel, text, tops):
-    """The paths outside webviews/ that webviews file REL's TEXT names (NAMED_PATH), as repository paths: a literal
-    starting with ./ or ../ against REL's folder, any other against the root; kept when its first segment is one of
-    TOPS (the root's entries), so a path need not exist (a test still naming a deleted file is the red to catch)."""
-    found = set()
-    for m in NAMED_PATH.finditer(text):
-        spec = m.group(1)
-        target = os.path.normpath(os.path.join(os.path.dirname(rel), spec) if spec.startswith(".") else spec)
-        if target.startswith("..") or target.startswith("webviews/") or target.split("/", 1)[0] not in tops:
-            continue
-        found.add(target)
-    return found
-
-
-def repo_tops(root):
-    """The root's entries, tracked (a sparse checkout has no folder for most) or on disk, less webviews/."""
-    listed = subprocess.run(["git", "-C", root, "ls-tree", "--name-only", "-z", "HEAD"], capture_output=True)
-    tracked = {os.fsdecode(p) for p in listed.stdout.split(b"\0") if p} if listed.returncode == 0 else set()
-    return (tracked | set(os.listdir(root))) - {"webviews", ".git", "node_modules"}
-
-
-def read_inputs(root):
-    """{path: the webviews files naming it} for every path outside webviews/ a webviews file names (named_paths)."""
-    tops = repo_tops(root)
-    out = {}
-    for rel in git_files(root, ["webviews"]):
-        if not rel.endswith(NAMED_PATH_SUFFIXES):
-            continue
-        try:
-            with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
-                text = f.read()
-        except OSError:
-            continue
-        for target in named_paths(rel, text, tops):
-            out.setdefault(target, set()).add(rel)
-    return out
-
-
-def checked_inputs(root):
-    """Pathspecs whose change runs the web checks that test webviews (the web area, react-apps-check): routed_inputs
-    and the paths a webviews file reads by name (read_inputs). Not compile_preflight's bundle check: a test-only read
-    rebuilds no bundle."""
-    return routed_inputs(root) + sorted(read_inputs(root))
 
 
 def _glob_regex(pattern):
@@ -400,30 +262,11 @@ def declared_bun_version(root):
         sys.exit(f"web-bundle-key: {error}")
 
 
-# The Node every tree from before .node-version existed was keyed and built with (the old
-# CMUX_WEB_NODE_VERSION default). A tree without the file keeps the key it always had; it is
-# history, not a pin: a tree that has .node-version is keyed on that file only.
-PRE_NODE_VERSION_FILE_NODE = "24.22.1"
-
-
-def declared_node_version(root):
-    # .node-version at ROOT is the one Node pin (every setup-node step reads it with
-    # node-version-file). A tree from before that file (a web bisect candidate, a fixture repo)
-    # keys as it did then.
-    try:
-        with open(os.path.join(root, ".node-version"), encoding="utf-8") as handle:
-            value = handle.read().strip()
-    except FileNotFoundError:
-        return PRE_NODE_VERSION_FILE_NODE
-    if not value:
-        sys.exit(f"web-bundle-key: {os.path.join(root, '.node-version')} is empty; it must hold one Node version")
-    return value
-
 def toolchain_identity(root):
-    # The pins are webviews/package.json devEngines (bun) and .node-version (node).
-    # CMUX_WEB_BUN_VERSION / CMUX_WEB_NODE_VERSION, when set, are used without reading the pins.
+    # Keep these defaults in one place: workflows export the same values before computing keys.
+    # CMUX_WEB_BUN_VERSION, when set, is used without reading the pin.
     bun = normalize_toolchain_version(os.environ.get("CMUX_WEB_BUN_VERSION") or declared_bun_version(root))
-    node = normalize_toolchain_version(os.environ.get("CMUX_WEB_NODE_VERSION") or declared_node_version(root))
+    node = normalize_toolchain_version(os.environ.get("CMUX_WEB_NODE_VERSION", "24.22.1"))
     return f"bun={bun}\nnode={node}\n"
 
 
@@ -490,8 +333,6 @@ def main(argv):
         print("\n".join(source_inputs(root)))
     elif mode == "--routed":
         print("\n".join(routed_inputs(root)))
-    elif mode == "--checked":
-        print("\n".join(checked_inputs(root)))
     elif mode == "--outputs":
         print(output_digest(root))
     elif mode == "--stamp":

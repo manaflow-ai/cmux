@@ -46,7 +46,7 @@ final class HomeAgentPillCard {
             let button = ThemedDefaultButton(title: HomeAgentPillStrings.startNow, target: nil, action: #selector(HomeAgentPillAction.run))
             button.controlSize = .small
             button.keyHint = .return
-            button.setAccessibilityHelp(HomeAgentPillStrings.startNowHelp) // titled: no tooltip (a1315's cut 2: a control that shows its own text has no tooltip)
+            button.themedToolTip = HomeAgentPillStrings.startNowHelp
             startNowButton = button
             rows.append(button)
         } else {
@@ -61,7 +61,7 @@ final class HomeAgentPillCard {
         content.widthAnchor.constraint(equalToConstant: Self.width).isActive = true
         name.widthAnchor.constraint(lessThanOrEqualToConstant: Self.width - 2 * Metrics.space3).isActive = true
         content.setAccessibilityIdentifier("cmux.home.agentPillCard")
-        card = Glass.makeMenuPanel(content: content)
+        card = Glass.makeOverlayPanel(content: content, cornerRadius: PopupStyle.standard.cornerRadius)
         popup.panel.adoptPopupStyle(card: card)
         let action = HomeAgentPillAction { [weak self] in self?.startNow() }
         startNowButton?.target = action

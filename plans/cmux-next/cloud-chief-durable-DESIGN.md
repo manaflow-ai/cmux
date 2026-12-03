@@ -202,7 +202,7 @@ Runner: `backend/scripts/chief-durable-evals.ts`; raw results:
 check). Each case ran 2 times per brain on a new Chief whose memory held the case history. Model: Workers
 AI `@cf/moonshotai/kimi-k2.7-code` for both brains, because staging's Claude route answered every call
 with Bedrock `403 The security token included in the request is invalid` (P and D alike). Judge: Claude
-Sonnet 5 through the Vercel AI Gateway, because the account gateway's Claude path answered "upstream request
+Sonnet 5 through the Vercel AI Gateway, because the subrouter's Claude path answered "upstream request
 failed".
 
 | | P (pi) | D (durable) |

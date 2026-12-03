@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileMarkdown
-import CmuxMobileModel
 import UIKit
 
 /// What a native transcript row is laid out for: its width, the text size and the
@@ -36,7 +35,7 @@ struct ChatNativeLayout: @unchecked Sendable {
         var frame: CGRect
         var fill: UIColor
         var radius: CGFloat
-        /// A 1 px border in the card level's line (`CmuxMobileContentSurface.line(.card)`).
+        /// A 0.5 pt border in the separator color at half opacity.
         var bordered = false
     }
 
@@ -67,8 +66,6 @@ struct ChatNativeLayout: @unchecked Sendable {
         var file: Int?
         /// The region is a disclosure ("collapsed" until opened).
         var isDisclosure = false
-        /// The identifier UI tests find the region by.
-        var identifier: String?
     }
 
     /// Text runs, SF symbols, boxes, separators and tap regions, positioned in the row.
@@ -209,20 +206,15 @@ struct ChatNativeLayout: @unchecked Sendable {
                 let markerFont = item.ordinal != nil ? UIFont.monospacedDigitSystemFont(ofSize: body.pointSize, weight: .regular) : body
                 let marker = NSAttributedString(string: item.ordinal.map { "\($0)." } ?? (item.depth == 0 ? "•" : "◦"),
                                                 attributes: [.font: markerFont, .foregroundColor: UIColor.secondaryLabel])
-                // As drawn (no leading), so its line sits where the item's first line does.
-                let size = measureDrawn(marker, width: .greatestFiniteMagnitude)
+                let size = measure(marker, width: .greatestFiniteMagnitude)
                 markerWidth = max(14, size.width)
                 drawn.texts.append(Text(text: marker, frame: CGRect(x: lead + markerWidth - size.width, y: y, width: size.width, height: size.height)))
             }
             let x = lead + markerWidth + 8
             let text = ChatInlineText.make(item.text, font: body, color: .label)
-            // The label hugs the text it draws: `measure` adds the font's leading to every line,
-            // which UILabel does not draw, and UILabel centers its text in a taller frame. That
-            // pushed an item's first line down by half a leading per line, below its marker. Items
-            // are 8 pt apart, as `MarkdownListView`, whatever their length.
-            let drawnHeight = measureDrawn(text, width: max(width - x, 20)).height
-            drawn.texts.append(Text(text: text, frame: CGRect(x: x, y: y, width: max(width - x, 20), height: drawnHeight)))
-            y += drawnHeight
+            let size = measure(text, width: max(width - x, 20))
+            drawn.texts.append(Text(text: text, frame: CGRect(x: x, y: y, width: max(width - x, 20), height: size.height)))
+            y += size.height
             if index < list.items.count - 1 { y += 8 }
         }
         return ChatNativeLayout(content: .drawn(drawn), height: y)
@@ -427,11 +419,7 @@ enum ChatInlineText {
                 if intent.contains(.code) {
                     mono = true
                     attributes[.backgroundColor] = UIColor.cmuxMobileFill
-                    if link == nil, let path = MarkdownFilePath(text)?.url {
-                        link = path
-                    } else if link == nil, let url = URL(string: text), CmuxLink(url: url) != nil {
-                        link = url
-                    }
+                    if link == nil, let path = MarkdownFilePath(text)?.url { link = path }
                 }
             }
             var runFont = font
@@ -503,11 +491,6 @@ final class ChatNativeLayouts {
     /// Rows laid out on the main thread / off it (tests and the rig's log).
     private(set) var madeNow = 0
     private(set) var madeOffMain = 0
-    /// Rows laid out off the main thread whether or not their layout was still wanted when it
-    /// landed (a newer environment or revision drops it): the work a resize spends.
-    private(set) var laidOffMain = 0
-    /// Rows with a layout on its way.
-    var pending: Int { queued.count }
 
     func reset() {
         entries = [:]
@@ -517,13 +500,6 @@ final class ChatNativeLayouts {
 
     func retain(_ ids: Set<String>) {
         entries = entries.filter { ids.contains($0.key) }
-    }
-
-    /// The row's entry and queue state (tests: why a row kept its estimate).
-    func state(_ id: String) -> String {
-        let entry = entries[id].map { "entry(rev \($0.revision), open \($0.expanded), layout \($0.layout.map { "\($0.height)" } ?? "nil"))" } ?? "no entry"
-        let wait = queued[id].map { "queued(gen \($0.generation)/\(generation), rev \($0.revision), open \($0.expanded))" } ?? "not queued"
-        return "\(entry) \(wait)"
     }
 
     func has(_ id: String, revision: Int, expanded: Bool) -> Bool {
@@ -552,17 +528,7 @@ final class ChatNativeLayouts {
         return layout
     }
 
-    /// Rows in the first off-main batch; each next one is twice the last, up to `batchLimit` (few
-    /// landings, so few reloads, on a long transcript). A batch is the most a superseded environment
-    /// still lays out: a width change (a rotation, a Split View or Stage Manager resize, each step of
-    /// a drag) stops the batches of the width before it, instead of laying the whole transcript out
-    /// again for a width already gone (`ResizeReflowTests`).
-    static let batch = 48
-    static let batchLimit = 384
-
-    /// Lays out `jobs` off the main thread, in order, one batch after another; `ready` gets the ids
-    /// of each batch that landed (still current). A batch landing after the environment changed
-    /// is dropped and the batches after it are not made.
+    /// Lays out `jobs` off the main thread; `ready` gets the ids that landed (still current).
     func prepare(_ jobs: [Job], urgent: Bool, ready: @escaping @MainActor ([String]) -> Void) {
         guard let environment else { return }
         let generation = generation
@@ -570,41 +536,21 @@ final class ChatNativeLayouts {
         guard !fresh.isEmpty else { return }
         for job in fresh { queued[job.id] = Queued(generation: generation, revision: job.revision, expanded: job.expanded) }
         Task { [weak self] in
-            var start = 0
-            var size = Self.batch
-            while start < fresh.count {
-                // A width already gone (a drag's next step came before this batch began).
-                guard self?.generation == generation else { return }
-                let chunk = Array(fresh[start..<min(start + size, fresh.count)])
-                start += chunk.count
-                size = min(size * 2, Self.batchLimit)
-                let made = await Task.detached(priority: urgent ? .userInitiated : .utility) {
-                    chunk.map { ($0, ChatNativeLayout.make($0.kind, id: $0.id, expanded: $0.expanded, environment: environment)) }
-                }.value
-                guard let self else { return }
-                self.laidOffMain += made.count
-                // A new environment emptied `queued`: nothing of this one is waited for any more.
-                guard self.generation == generation else { return }
-                for job in chunk where self.queued[job.id] == Queued(generation: generation, revision: job.revision, expanded: job.expanded) {
-                    self.queued[job.id] = nil
-                }
-                var landed: [String] = []
-                for (job, layout) in made {
-                    if self.entries[job.id].map({ $0.revision < job.revision || $0.expanded != job.expanded }) ?? true {
-                        self.entries[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: layout)
-                        self.madeOffMain += 1
-                        landed.append(job.id)
-                    } else if let entry = self.entries[job.id], entry.revision == job.revision, entry.expanded == job.expanded,
-                              entry.layout != nil {
-                        // Made on the main thread while this batch was out (its cell was shown,
-                        // `makeNow`): that made no reload, so its row still weighs its estimate. A
-                        // turn shown whole had every row made so and kept estimates for good. A
-                        // SwiftUI row (no layout) is not weighed again: it keeps the height its cell measured.
-                        landed.append(job.id)
-                    }
-                }
-                if !landed.isEmpty { ready(landed) }
+            let made = await Task.detached(priority: urgent ? .userInitiated : .utility) {
+                fresh.map { ($0, ChatNativeLayout.make($0.kind, id: $0.id, expanded: $0.expanded, environment: environment)) }
+            }.value
+            guard let self else { return }
+            for job in fresh where self.queued[job.id] == Queued(generation: generation, revision: job.revision, expanded: job.expanded) {
+                self.queued[job.id] = nil
             }
+            guard self.generation == generation else { return }
+            var landed: [String] = []
+            for (job, layout) in made where self.entries[job.id].map({ $0.revision < job.revision || $0.expanded != job.expanded }) ?? true {
+                self.entries[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: layout)
+                self.madeOffMain += 1
+                landed.append(job.id)
+            }
+            if !landed.isEmpty { ready(landed) }
         }
     }
 }

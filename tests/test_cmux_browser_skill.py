@@ -5,7 +5,7 @@ The repository guard tokenizes the shell examples and checks every
 ``cmux browser`` invocation against the Rust CLI's grammar. These tests keep
 the guard honest by proving that untargeted page verbs, the retired
 ``--surface``/``surface:N`` forms and unknown verbs fail validation while the
-``tab_…``, ``page``, ``right``, ``browser_…`` and UI-action forms pass. They do not depend
+``tab_…``, ``page``, ``browser_…`` and UI-action forms pass. They do not depend
 on a live browser or expose any user's browser state.
 """
 
@@ -72,10 +72,6 @@ def test_unknown_verbs_and_targets_are_rejected(validator: ModuleType) -> None:
         "cmux browser tab_01ab",
         "cmux browser profile delete --profile Work",
         "cmux browser tab tab_01ab close",
-        "cmux browser right",
-        'cmux browser right --agent "$NAME"',
-        "cmux browser right dialog accept",
-        "cmux browser page release",
     ]
     errors = validate(validator, fixture)
     if len(errors) != len(fixture):
@@ -111,11 +107,6 @@ def test_current_forms_are_accepted(validator: ModuleType) -> None:
         "cmux browser profile open https://x.test --profile Research --pane pane_01ab",
         "cmux browser devices list",
         'cmux --json browser tab "$TAB" set-profile --profile Research',
-        'cmux browser right navigate "$URL" --agent "$NAME"',
-        'cmux browser right --agent "$NAME" navigate "$URL"',
-        "cmux browser right click '#go' --take --agent Chief",
-        "cmux browser right passkey e11 --agent Chief",
-        "cmux browser right release --agent Chief",
     ]
     errors = validate(validator, fixture)
     if errors:

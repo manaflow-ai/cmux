@@ -5,9 +5,9 @@
 //! of that pane, as Chrome places a link's tab next to its opener
 //! (`frontend-browser-insert-after-v1`). A tab put after a grouped tab
 //! joins that tab group in its slot, as Chrome groups a link's tab with its
-//! opener (cx-d0d.55). `place` of the create request wins over `after`
-//! (`tab-create-place-v1`, [`tab_strip::tab_place`]).
+//! opener (cx-d0d.55).
 
+use super::tab_strip::StripRequest;
 use super::*;
 use crate::resource::BrowserPublicId;
 
@@ -31,31 +31,6 @@ pub(crate) const AFTER_FIELD: &str = "frontend_browser_after";
 /// (`conversation-tab-transaction-v1`), so a client sees one `tab-added` per
 /// tab and settles its provisional tab on it.
 pub(crate) const TRANSACTION_FIELD: &str = "frontend_browser_transaction";
-
-/// Public `tab.create_browser` field (`tab-create-browser-after-v1`): the id of a tab of
-/// the target pane the new tab goes right after, instead of the strip's end. An agent's
-/// `cmux browser open` names its own latest tab there, else the pane's selected tab, so
-/// the tab opens right after the agent's existing tab (Leo, ask-9a479b69cf: "it'd be nice
-/// if you could literally open the tab right after your existing tab").
-pub(crate) const PUBLIC_AFTER_FIELD: &str = "after";
-
-/// The surface of the public tab id `tab`, which must be a tab of `pane`.
-pub(crate) fn public_after_in_pane(
-    state: &State,
-    pane: PaneId,
-    tab: &str,
-) -> anyhow::Result<SurfaceId> {
-    let surface =
-        crate::state::tabs::resolve_tabs(state, &[tab.to_string()])?.first().copied().ok_or_else(
-            || anyhow::anyhow!("bad request: after names tab {tab}, which resolves to no tab"),
-        )?;
-    let in_pane = state.panes.get(&pane).is_some_and(|pane| pane.tabs.contains(&surface));
-    anyhow::ensure!(
-        in_pane,
-        "bad request: after names tab {tab}, which is not a tab of the target pane"
-    );
-    Ok(surface)
-}
 
 /// The client transaction of a `tab.create_browser` ([`TRANSACTION_FIELD`]).
 pub(crate) fn effect_transaction(fields: &Map<String, Value>) -> Option<Arc<str>> {
@@ -148,33 +123,26 @@ impl Mux {
             .and_then(Value::as_str)
             .context("bad request: tab.create_browser needs a url")?
             .to_string();
-        // `after` (public): the tab of this pane the new tab goes right after, as an
-        // agent's tab goes right after its own last tab there (Leo, ask-9a479b69cf).
-        let public_after = match fields.get(PUBLIC_AFTER_FIELD).and_then(Value::as_str) {
-            Some(tab) => Some(self.with_state(|state| public_after_in_pane(state, pane, tab))?),
-            None => None,
-        };
         let placement = FrontendTabPlacement {
             activate: fields.get(ACTIVATE_FIELD).and_then(Value::as_bool).unwrap_or(true),
-            after: public_after.or_else(|| fields.get(AFTER_FIELD).and_then(Value::as_u64)),
+            after: fields.get(AFTER_FIELD).and_then(Value::as_u64),
             index: tab_strip::tab_slot::effect_index(fields),
         };
-        let placed = tab_strip::tab_place::Placed::of(fields);
+        let transaction = effect_transaction(fields);
         // `pinned-dock-v1`: a pinned column that takes no tabs refuses
         // before the page starts, and again when the tab attaches.
         let operation = ResourceOperation::TabCreateBrowser.wire_name();
         self.with_state(|state| ensure_pane_takes_tabs(operation, state, pane))?;
-        self.new_browser_tab_reserved(url, Some(pane), size, identity, None, placement, placed)
+        self.new_browser_tab_reserved(url, Some(pane), size, identity, None, placement, transaction)
     }
 
     /// A browser tab under a reserved identity. With `activate` false
     /// (`frontend-browser-activate-v1`) a tab added to an existing pane does
     /// not become its active tab and does not bump the pane's focus order;
-    /// with `after` it lands right after that tab of the pane. The client
-    /// transaction of `placed` rides on the tab's one `tab-added`; a tab that
-    /// arrives inside a new workspace or screen delta gets a `tab-added`
-    /// carrying it after that delta. The `place` of `placed` is for a tab of
-    /// an existing pane.
+    /// with `after` it lands right after that tab of the pane. A client
+    /// `transaction` rides on the tab's one `tab-added`; a tab that arrives
+    /// inside a new workspace or screen delta gets a `tab-added` carrying it
+    /// after that delta.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_browser_tab_reserved(
         self: &Arc<Self>,
@@ -184,7 +152,7 @@ impl Mux {
         resource_identity: TabResourceIdentity,
         workspace_key: Option<String>,
         placement: FrontendTabPlacement,
-        placed: tab_strip::tab_place::Placed,
+        transaction: Option<Arc<str>>,
     ) -> anyhow::Result<Arc<Surface>> {
         self.new_browser_tab_with_resource_identity(
             url,
@@ -193,7 +161,7 @@ impl Mux {
             Some(resource_identity),
             workspace_key,
             placement,
-            placed,
+            transaction,
         )
     }
 
@@ -206,10 +174,9 @@ impl Mux {
         resource_identity: Option<TabResourceIdentity>,
         workspace_key: Option<String>,
         placement: FrontendTabPlacement,
-        placed: tab_strip::tab_place::Placed,
+        transaction: Option<Arc<str>>,
     ) -> anyhow::Result<Arc<Surface>> {
         let FrontendTabPlacement { activate, after, index: strip_index } = placement;
-        let transaction = placed.transaction.clone();
         let (target, empty_workspace) = {
             let state = self.state.lock().unwrap();
             let target = match pane {
@@ -265,14 +232,22 @@ impl Mux {
                     };
                     state.insert_pane(pane);
                     stamp_pane_focus(self, &mut state, pane_id);
-                    state.workspaces[workspace_index].screens.push(Screen::with_one_pane(
-                        screen_id,
-                        ScreenPublicId::random()?,
-                        None,
-                        pane_id,
-                    ));
+                    state.workspaces[workspace_index].screens.push(Screen {
+                        id: screen_id,
+                        public_id: ScreenPublicId::random()?,
+                        name: None,
+                        root: Node::Leaf(pane_id),
+                        active_pane: pane_id,
+                        zoomed_pane: None,
+                        creation_order_auto_layout: Some(vec![pane_id]),
+                        viewport_splits: Default::default(),
+                        viewport_base_width: None,
+                        layout_columns: Vec::new(),
+                        layout_revision: 0,
+                        layout_undo: Default::default(),
+                    });
                     state.workspaces[workspace_index].active_screen = 0;
-                    let entity = crate::tree_wire::tree_entity_json(
+                    let entity = crate::server::tree_entity_json(
                         &state,
                         &notifications,
                         TreeDeltaKind::ScreenAdded,
@@ -353,18 +328,26 @@ impl Mux {
                     name,
                     name_source: crate::resource_name::NameSource::Auto,
                     name_revision: 0,
-                    screens: vec![Screen::with_one_pane(
-                        screen_id,
-                        ScreenPublicId::random()?,
-                        None,
-                        pane_id,
-                    )],
+                    screens: vec![Screen {
+                        id: screen_id,
+                        public_id: ScreenPublicId::random()?,
+                        name: None,
+                        root: Node::Leaf(pane_id),
+                        active_pane: pane_id,
+                        zoomed_pane: None,
+                        creation_order_auto_layout: Some(vec![pane_id]),
+                        viewport_splits: Default::default(),
+                        viewport_base_width: None,
+                        layout_columns: Vec::new(),
+                        layout_revision: 0,
+                        layout_undo: Default::default(),
+                    }],
                     active_screen: 0,
                 });
                 state.active_workspace = state.workspaces.len() - 1;
                 state.workspace_revision = commit.revision;
                 let workspace_revision = commit.revision;
-                let entity = crate::tree_wire::tree_entity_json(
+                let entity = crate::server::tree_entity_json(
                     &state,
                     &notifications,
                     TreeDeltaKind::WorkspaceAdded,
@@ -399,9 +382,6 @@ impl Mux {
         let active_at = self.next_active_at();
         let notifications = self.tree_decorations();
         let mut active_index_moved = false;
-        // A tab that asks for the active tab does not take it from the tab
-        // of a create request that arrived after its own (`tab_place`).
-        let mut takes_active = activate;
         let joins;
         let attached = {
             let mut state = self.state.lock().unwrap();
@@ -413,30 +393,14 @@ impl Mux {
                 surface.kill();
                 return Err(error);
             }
-            let presentation = &notifications.presentation;
-            // With no `place`, the older `after` field places the tab, also
-            // when its creation took a slot (a `transaction`).
-            let by_after = after.is_some() && placed.place.is_none();
-            let landing = match strip_index {
-                None if !by_after => {
-                    placed.land(&state, presentation, target, surface.id, activate)
-                }
-                _ => None,
-            };
-            let slot = match (strip_index, landing) {
-                (Some(_), _) => {
+            let slot = match strip_index {
+                Some(_) => {
                     joins = None;
                     None
                 }
-                (None, Some(landing)) => {
-                    joins = landing.joins;
-                    takes_active = landing.active;
-                    Some(landing.index)
-                }
-                (None, None) => {
-                    takes_active = placed.takes_active(&state, target, activate);
-                    joins = joined_group(&state, presentation, target, after);
-                    insertion_index(&state, presentation, target, after)
+                None => {
+                    joins = joined_group(&state, &notifications.presentation, target, after);
+                    insertion_index(&state, &notifications.presentation, target, after)
                 }
             };
             match state.panes.get_mut(&target) {
@@ -444,16 +408,14 @@ impl Mux {
                     let end = pane.tabs.len();
                     let index = match strip_index {
                         Some(index) => tab_strip::tab_slot::slot(Some(index), end),
-                        None => slot.unwrap_or(end).min(end),
+                        None => slot.unwrap_or(end),
                     };
                     pane.tabs.insert(index, surface.id);
-                    if takes_active {
+                    if activate {
                         pane.active_tab = index;
                         pane.active_at = active_at;
-                    } else if end > 0 && pane.active_tab >= index {
+                    } else if pane.active_tab >= index {
                         // The active tab stays active one slot to the right.
-                        // A pane that had no tab has no active tab to move:
-                        // its index stays 0.
                         pane.active_tab += 1;
                         active_index_moved = true;
                     }
@@ -461,7 +423,7 @@ impl Mux {
                     let (wi, si) = state.screen_of(target).expect("live pane belongs to a screen");
                     let workspace = state.workspaces[wi].id;
                     let screen = state.workspaces[wi].screens[si].id;
-                    let entity = crate::tree_wire::tree_entity_json(
+                    let entity = crate::server::tree_entity_json(
                         &state,
                         &notifications,
                         TreeDeltaKind::TabAdded,
@@ -493,8 +455,18 @@ impl Mux {
         };
         // A background tab changes no pane's selection; one inserted before
         // the active tab moves its index, so index-based clients resync.
-        self.emit_tree_delta(delta, takes_active || active_index_moved);
-        self.join_new_tab(surface.id, joins);
+        self.emit_tree_delta(delta, activate || active_index_moved);
+        if let Some((group, index)) = joins {
+            let added = surface.id;
+            let request = StripRequest::local(&Actor::Daemon, "tab.group.add");
+            match self.tab_group_add(request, &group, move |_| Ok(vec![added]), Some(index)) {
+                Ok(_) => self.emit_tab_group_members(&[added], None),
+                // The tab stays, ungrouped after the group's run.
+                Err(error) => {
+                    eprintln!("cmux-tui: browser tab {added} did not join {group}: {error:#}");
+                }
+            }
+        }
         self.reap_if_dead(&surface);
         Ok(surface)
     }

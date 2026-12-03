@@ -18,32 +18,16 @@ public nonisolated enum SidebarGroupGlass: String, Sendable, CaseIterable, Hasha
     /// The opaque bar before (cx-qno.22).
     case solid
 
-    /// The share of the color over the role's veil, dark and light; 1 for the solid bar (`tokens.group_glass_tint`).
+    /// The share of the color over the role's veil, dark and light; 1 for the solid bar.
     public func tint(dark: Bool) -> Double {
-        (dark ? Self.darkTints : Self.lightTints)[self] ?? 1
+        switch self {
+        case .glass: dark ? 0.30 : 0.22
+        case .vivid: dark ? 0.44 : 0.34
+        case .frost: dark ? 0.16 : 0.12
+        case .solid: 1
+        }
     }
 
-    /// Every choice's share, dark and light, resolved once (1, the solid bar, when the op does not answer).
-    private nonisolated static let darkTints = tints(dark: true)
-    private nonisolated static let lightTints = tints(dark: false)
-
-    private nonisolated static func tints(dark: Bool) -> [SidebarGroupGlass: Double] {
-        Dictionary(uniqueKeysWithValues: allCases.map { glass in
-            (glass, DesignCore.value("tokens.group_glass_tint", Request(glass: glass.rawValue, dark: dark),
-                                     as: Reply.self, else: Reply(tint: 1)).tint)
-        })
-    }
-
-    private nonisolated struct Request: Encodable {
-        let glass: String
-        let dark: Bool
-    }
-
-    private nonisolated struct Reply: Decodable, Sendable {
-        let tint: Double
-    }
-
-    // The title stays here with every other tunable's (`TunableChoice`): it is the settings UI's text.
     public var tunableTitle: String {
         switch self {
         case .glass: "Tinted glass"

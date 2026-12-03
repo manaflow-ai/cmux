@@ -15,18 +15,14 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
 
     public func attach(_ page: AgentSessionPage, events handler: @escaping @Sendable (AgentSessionRemoteEvent) -> Void) async throws -> Data {
         try await mapped {
-            try await client.attach(afterSeq: page.afterSeq, beforeSeq: page.beforeSeq, limit: page.limit, kinds: page.kinds,
-                                    maxBytes: page.maxBytes) { event, line in
+            try await client.attach(afterSeq: page.afterSeq, beforeSeq: page.beforeSeq, limit: page.limit, kinds: page.kinds) { event, line in
                 handler(Self.event(event, line))
             }
         }
     }
 
     public func events(_ page: AgentSessionPage) async throws -> Data {
-        try await mapped {
-            try await client.events(afterSeq: page.afterSeq, beforeSeq: page.beforeSeq, limit: page.limit, kinds: page.kinds,
-                                    maxBytes: page.maxBytes)
-        }
+        try await mapped { try await client.events(afterSeq: page.afterSeq, beforeSeq: page.beforeSeq, limit: page.limit, kinds: page.kinds) }
     }
 
     public func prompt(id: String, text: String) async throws -> Data {
@@ -35,22 +31,6 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
 
     public func prompt(id: String, content: Data) async throws -> Data {
         try await mapped { try await client.prompt(id: id, content: content) }
-    }
-
-    public func prompt(id: String, text: String, steer: Bool) async throws -> Data {
-        try await mapped { try await client.prompt(id: id, text: text, steer: steer) }
-    }
-
-    public func prompt(id: String, content: Data, steer: Bool) async throws -> Data {
-        try await mapped { try await client.prompt(id: id, content: content, steer: steer) }
-    }
-
-    public func queueApprove(promptID: String, turnID: String, revision: UInt64) async throws -> Data {
-        try await mapped { try await client.queueApprove(promptID: promptID, turnID: turnID, revision: revision) }
-    }
-
-    public func queueDecline(promptID: String) async throws -> Data {
-        try await mapped { try await client.queueDecline(promptID: promptID) }
     }
 
     public func cancel() async throws { _ = try await mapped { try await client.cancel(); return Data() } }
@@ -78,10 +58,6 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
 
     public func view(_ visible: Bool) async throws { _ = try await mapped { try await client.view(visible); return Data() } }
 
-    public func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws {
-        _ = try await mapped { try await client.view(visible, attending: attending, seenSeq: seenSeq); return Data() }
-    }
-
     public func setModel(_ modelId: String) async throws -> Data { try await mapped { try await client.setModel(modelId) } }
 
     public func setMode(_ modeId: String) async throws -> Data { try await mapped { try await client.setMode(modeId) } }
@@ -108,21 +84,6 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
 
     public func btw(_ question: String) async throws -> Data { try await mapped { try await client.btw(question) } }
 
-    /// An observation never forks.
-    public func servesFork() async -> Bool {
-        guard mode != .observe else { return false }
-        return await client.servesFork()
-    }
-
-    public func servesLiveFork() async -> Bool {
-        guard mode != .observe else { return false }
-        return await client.servesLiveFork()
-    }
-
-    public func fork(throughSeq: Int?) async throws -> Data {
-        try await mapped { try await client.fork(throughSeq: throughSeq).data }
-    }
-
     /// An observation never opens a side chat.
     public func servesSide() async -> Bool {
         guard mode != .observe else { return false }
@@ -134,15 +95,6 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
     }
 
     public func close() async { await client.close() }
-
-    /// An observation hears no call (the daemon sends none to a read-only attachment) and answers none.
-    public func hostReply(callID: UInt64, result: Data?, errorCode: String?, errorMessage: String?) async throws {
-        guard mode != .observe else { return }
-        _ = try await mapped {
-            try await client.hostReply(callID: callID, result: result, errorCode: errorCode, errorMessage: errorMessage)
-            return Data()
-        }
-    }
 
     /// A daemon push as the pane's event: the record or request object, or the close reason.
     static func event(_ name: String, _ line: Data) -> AgentSessionRemoteEvent {
@@ -157,70 +109,16 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
         case "agent-session-permission": return .permission(member("request"))
         case "agent-session-changed": return .changed(member("change"))
         case "agent-session-presence": return .presence(member("presence"))
-        case "agent-session-host-call": return .hostCall(member("call"))
         default: return .closed(object["reason"] as? String ?? "closed")
         }
     }
 
     /// The daemon's refusal as the pane's error (its `agent_session.*` code reaches the page).
-    /// Transient link-down and timeout errors map to `native.not_connected` / `native.timed_out` so
-    /// the page keeps its drawn kept/saved tail instead of treating a paused machine as unsupported.
     public func mapped(_ work: () async throws -> Data) async throws -> Data {
         do {
             return try await work()
         } catch let error as AgentSessionAttachError {
             throw AgentSessionRemoteError(code: error.code, message: error.message)
-        } catch let error as DaemonError {
-            switch error {
-            case .notConnected, .connectionClosed, .daemonShutdown, .connectFailed:
-                throw AgentSessionRemoteError(code: "native.not_connected", message: error.description)
-            case .timedOut:
-                throw AgentSessionRemoteError(code: "native.timed_out", message: error.description)
-            default:
-                throw error
-            }
         }
-    }
-}
-
-extension AgentTabRemoteClient {
-    /// The tab's surface on its machine as that machine's store lists it now (a new chat's tab may
-    /// have been provisional when its host was made).
-    public typealias TabSurface = @Sendable () async throws -> UInt64
-
-    /// The folder trust question of the tab's machine (cx-1bhjj, ``RemoteAcpmuxWire/Trust``): one
-    /// `agent-session-trust` call on a fresh attachment to `tab()`, gated by `ownerLink` there.
-    public static func trust(tab: @escaping TabSurface, reconnect: AgentSessionAttachClient.Reconnect?,
-                             endpoint: @escaping AgentSessionAttachClient.EndpointProvider,
-                             ownerLink: AgentSessionAttachClient.OwnerLink?) -> RemoteAcpmuxWire.Trust {
-        { cwd, level, home in
-            try await once(tab: tab, reconnect: reconnect, endpoint: endpoint) { client in
-                try await client.trust(cwd: cwd, level: level, homeConfirmed: home, ownerLink: ownerLink)
-            }
-        }
-    }
-
-    /// A new chat's agent sign-in on the tab's machine before it has a session (hq#11225,
-    /// ``RemoteAcpmuxWire/MachineLogin``): one `agent-session-login` step on a fresh attachment to
-    /// `tab()`, gated there as its start is (the same owner answer, `vm_kind: "owner"`).
-    public static func machineLogin(tab: @escaping TabSurface, reconnect: AgentSessionAttachClient.Reconnect?,
-                                    endpoint: @escaping AgentSessionAttachClient.EndpointProvider,
-                                    ownerLink: AgentSessionAttachClient.OwnerLink?) -> RemoteAcpmuxWire.MachineLogin {
-        { op, fields in
-            try await once(tab: tab, reconnect: reconnect, endpoint: endpoint) { client in
-                try await client.machineLogin(op, fields, ownerLink: ownerLink)
-            }
-        }
-    }
-
-    /// `work` on a fresh attachment to `tab()`, closed after, with the daemon's refusal as the pane's.
-    private static func once(tab: TabSurface, reconnect: AgentSessionAttachClient.Reconnect?,
-                             endpoint: @escaping AgentSessionAttachClient.EndpointProvider,
-                             _ work: (AgentSessionAttachClient) async throws -> Data) async throws -> Data {
-        let client = AgentSessionAttachClient(surface: try await tab(), reconnect: reconnect, endpoint: endpoint)
-        let answer: Result<Data, any Error>
-        do { answer = .success(try await AgentTabRemoteClient(client: client, mode: .attach).mapped { try await work(client) }) } catch { answer = .failure(error) }
-        await client.close()
-        return try answer.get()
     }
 }

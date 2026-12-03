@@ -1,21 +1,10 @@
 import Darwin
 import Foundation
-@testable import CmuxNextDaemon
 
 /// Terminal host processes (one PTY each) that a daemon spawned: its
 /// children running `cmux-tui __terminal-host`. Teardown checks that none
 /// outlives the daemon, so test runs never leak PTYs (the Mac allows 511).
 enum TerminalHosts {
-    /// The daemon environment for suites that count host processes: every
-    /// terminal on a host process of its own (`CMUX_TUI_TERMINAL_HOST_MODEL=hosts`).
-    /// Since #54418 a macOS daemon runs new terminals on the one shared holder
-    /// by default, where no `__terminal-host` child exists, so every count here
-    /// read 0 (QuitSessionsTests, BranchTeardownTests, BranchTerminalLifetimeTests).
-    static func daemonEnvironment(base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
-        LoginEnvironment.shared.daemonEnvironment(login: nil, base: base,
-                                                  overrides: ["CMUX_TUI_TERMINAL_HOST_MODEL": "hosts"])
-    }
-
     static func of(daemon pid: Int32) -> Set<Int32> {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")

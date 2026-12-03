@@ -200,10 +200,7 @@
     "signupPendingBody": "Si ya tienes una cuenta, inicia sesión con el método que usaste antes. Si acabas de crear una cuenta, verifica tu correo antes de iniciar sesión.",
     "genericTitle": "No se pudo completar el inicio de sesión",
     "genericBody": "Inténtalo de nuevo. Si el problema continúa, contacta con soporte.",
-    "backToSignIn": "Volver a iniciar sesión",
-    "chatgptLinkTitle": "Inicia sesión una vez para conectar ChatGPT",
-    "chatgptLinkBody": "Este correo ya tiene una cuenta de cmux. Inicia sesión con el método que usaste antes y ChatGPT se conectará a esa cuenta.",
-    "chatgptEmailUnverifiedBody": "El correo de tu cuenta de ChatGPT no está verificado. Verifícalo con OpenAI o inicia sesión de otra forma."
+    "backToSignIn": "Volver a iniciar sesión"
   },
   "cloudPublicationAccess": {
     "title": "No tienes acceso",
@@ -2507,7 +2504,7 @@
       "socketModeDesc": "Sobrescribir el modo de acceso (cmuxOnly, allowAll, off). También acepta cmux-only/cmux_only y allow-all/allow_all",
       "workspaceIdDesc": "Establecido automáticamente: ID del workspace actual",
       "surfaceIdDesc": "Establecido automáticamente: ID de la superficie actual",
-      "termProgramDesc": "Establecido en cmux",
+      "termProgramDesc": "Establecido en ghostty",
       "termDesc": "Establecido en xterm-ghostty",
       "envCallout": "Los valores legacy de CMUX_SOCKET_MODE full y notifications siguen siendo aceptados por compatibilidad.",
       "detectingCmux": "Detectar cmux",
@@ -3365,8 +3362,7 @@
       "darkArt": "Arte oscuro",
       "museumIcons": "Iconos de museo",
       "calm": "Calma",
-      "dore": "Doré",
-      "eastAsian": "Pintura de Asia oriental"
+      "dore": "Doré"
     }
   },
   "testimonials": {
@@ -5497,9 +5493,7 @@
     "errorInvalidTotp": "Ese código de dos factores no es válido.",
     "errorSignUpNotAllowed": "No se pueden crear cuentas nuevas en este momento.",
     "errorPasskey": "El inicio de sesión con llave de acceso no terminó. Inténtalo de nuevo o usa otro método.",
-    "errorGeneric": "Algo salió mal. Inténtalo de nuevo.",
-    "errorRedirectNotAllowed": "La dirección de inicio de sesión de esta compilación no está permitida en {backend}.",
-    "backendDevelopment": "el backend de desarrollo"
+    "errorGeneric": "Algo salió mal. Inténtalo de nuevo."
   },
   "MobileRelease106": {
     "title": "Novedades de 1.0.6",
@@ -5535,15 +5529,5 @@
     "unavailableTitle": "No pudimos confirmar tu inicio de sesión",
     "unavailableBody": "Nuestro proveedor de inicio de sesión está ocupado. Espera unos segundos y vuelve a abrir la invitación. No necesitas iniciar sesión de nuevo.",
     "retry": "Reintentar"
-  },
-  "connected": {
-    "title": "Has iniciado sesión en {app}",
-    "titleGeneric": "Has iniciado sesión",
-    "errorTitle": "No se pudo iniciar sesión en {app}",
-    "errorTitleGeneric": "El inicio de sesión no terminó",
-    "body": "Vuelve a cmux para continuar.",
-    "errorBody": "Vuelve a cmux e inténtalo de nuevo.",
-    "button": "Volver a cmux",
-    "closeHint": "Puedes cerrar esta pestaña."
   }
 }

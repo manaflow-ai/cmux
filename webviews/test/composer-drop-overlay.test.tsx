@@ -10,15 +10,15 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { DropOverlayState } from "../src/agent-session/acpmux/composer/dropOverlayState";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { installFileDropLifecycle } = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
-const { DragMemo, HIDDEN_DROP, landDropOverlay, stepDropOverlay, summarizeDrag } = await importWithDom(
-  () => import("../src/agent-session/acpmux/composer/dropOverlayState"),
-);
-const { DropOverlay } = await importWithDom(() => import("../src/agent-session/acpmux/composer/DropOverlay"));
+import { installFileDropLifecycle } from "../src/agent-session/acpmux/attachments";
+import {
+  HIDDEN_DROP,
+  type DropOverlayState,
+  landDropOverlay,
+  stepDropOverlay,
+  summarizeDrag,
+} from "../src/agent-session/acpmux/composer/dropOverlayState";
+import { DropOverlay } from "../src/agent-session/acpmux/composer/DropOverlay";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -57,8 +57,7 @@ beforeAll(() => {
   });
 });
 
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   for (const [key, had, value] of saved) {
     if (had) scope[key] = value;
     else delete scope[key];
@@ -174,100 +173,6 @@ describe("the overlay through the pane's drop contract", () => {
     doc.body.dispatchEvent(dragEvent("drop", [pdf]).event);
     remove();
     expect(current().phase).toBe("landing");
-  });
-});
-
-// Leo 2026-11-29: "i wonder if similar things happen with drag and drop attachments. i feel like they
-// do." A drag fires about 20 `dragover`s a second; each one read the drag's items, the chat column's
-// box (a forced layout) and whether the composer was shown again. Per drag they are read once.
-describe("one drag's reads, however long it moves", () => {
-  function counted() {
-    const reads = { box: 0, items: 0, shown: 0 };
-    const main = dom.window.document.getElementById("main")!;
-    main.getBoundingClientRect = () => {
-      reads.box += 1;
-      return { left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 } as DOMRect;
-    };
-    const composer = dom.window.document.createElement("div");
-    dom.window.document.body.appendChild(composer);
-    (composer as unknown as { checkVisibility(): boolean }).checkVisibility = () => {
-      reads.shown += 1;
-      return true;
-    };
-    return { reads, main, composer };
-  }
-
-  function dragWithCountedItems(type: string, at: { x: number; y: number }, reads: { items: number }) {
-    const { event, data } = dragEvent(type, [photo, photo], at);
-    const items = data.items;
-    Object.defineProperty(data, "items", {
-      get() {
-        reads.items += 1;
-        return items;
-      },
-    });
-    return event;
-  }
-
-  test("80 moves at 1, 4 and 8 composers: each composer reads the box, items and shown once per drag", () => {
-    for (const composers of [1, 4, 8]) {
-      const { reads, main, composer } = counted();
-      const doc = dom.window.document;
-      const states: DropOverlayState[][] = [];
-      const removes = Array.from({ length: composers }, () => {
-        const memo = new DragMemo();
-        let state: DropOverlayState = HIDDEN_DROP;
-        const seen: DropOverlayState[] = [];
-        states.push(seen);
-        return installFileDropLifecycle(
-          () => {},
-          (active, event) => {
-            if (!memo.shown(composer)) return;
-            const next = stepDropOverlay(state, active, event, true, main, memo);
-            if (next !== state) seen.push(next);
-            state = next;
-          },
-          doc,
-          dom.window as unknown as Window,
-        );
-      });
-      for (let drag = 0; drag < 2; drag += 1) {
-        doc.body.dispatchEvent(dragWithCountedItems("dragenter", { x: 50, y: 50 }, reads));
-        for (let move = 0; move < 80; move += 1) {
-          const at = move < 40 ? { x: 10 + move, y: 50 } : { x: 900 + move, y: 50 };
-          doc.body.dispatchEvent(dragWithCountedItems("dragover", at, reads));
-        }
-        doc.body.dispatchEvent(dragWithCountedItems("dragleave", { x: 900, y: 50 }, reads));
-      }
-      for (const remove of removes) remove();
-      composer.remove();
-      // Two drags, each read once per composer: not once per move (before: 81 per drag per composer).
-      expect(reads).toEqual({ box: 2 * composers, items: 2 * composers, shown: 2 * composers });
-      // The overlay still follows the pointer: over the chat, armed past it, hidden on leave, twice.
-      for (const seen of states) {
-        expect(seen.map((state) => state.phase)).toEqual(["over", "armed", "hidden", "over", "armed", "hidden"]);
-      }
-    }
-  });
-
-  test("a drag after a drop reads the new drag's items, not the last one's", () => {
-    const memo = new DragMemo();
-    let state: DropOverlayState = HIDDEN_DROP;
-    const doc = dom.window.document;
-    const remove = installFileDropLifecycle(
-      () => memo.clear(),
-      (active, event) => {
-        state = stepDropOverlay(state, active, event, true, zone(), memo);
-      },
-      doc,
-      dom.window as unknown as Window,
-    );
-    doc.body.dispatchEvent(dragEvent("dragenter", [photo]).event);
-    doc.body.dispatchEvent(dragEvent("drop", [photo]).event);
-    doc.body.dispatchEvent(dragEvent("dragenter", [pdf, pdf]).event);
-    doc.body.dispatchEvent(dragEvent("dragover", [pdf, pdf]).event);
-    remove();
-    expect(state.phase !== "hidden" && state.summary).toEqual({ count: 2, kind: "pdfs", refused: false });
   });
 });
 

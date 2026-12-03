@@ -43,16 +43,6 @@ public struct WorkspaceSpawn: Sendable {
     /// the terminal; `WorkspaceHandlers.createAndShow`): a failure fails the create, which closes the
     /// workspace while it is still empty and releases its window's claim.
     public var onFirstTerminal: (@Sendable (DaemonConnection, CreateTerminalResult) async throws -> Void)?
-    /// The workspace's only tab is this browser tab, made by the create itself on a daemon that serves
-    /// `workspace-first-tab-v1` (one request, no terminal at any point); ``onBrowserTab`` then works on
-    /// the tab. An older daemon gets the terminal and ``onFirstTerminal``.
-    public var firstBrowser: WorkspaceFirstBrowserTab?
-    /// The browser tabs after ``firstBrowser``, in order, each sent to the new workspace itself (no terminal hosts them).
-    public var moreBrowsers: [WorkspaceFirstBrowserTab] = []
-    /// Whether the tabs of ``moreBrowsers`` stay in the background (`activate: false`); nil: the daemon has no such field.
-    public var moreBrowsersActivate: Bool?
-    /// Work on each browser tab the create made (its index: 0 is ``firstBrowser``); a failure is the create's.
-    public var onBrowserTab: (@Sendable (DaemonConnection, Int, NewFrontendBrowserTabRequest.Response) async throws -> Void)?
 
     public init(cwd: String? = nil, name: String? = nil, command: String? = nil, env: [String: String] = [:], keep: Bool = false,
                 profile: ProfileID? = nil, newTabPage: Bool = false, key: WorkspaceKey? = nil) {
@@ -70,23 +60,18 @@ public struct WorkspaceSpawn: Sendable {
         self.init(cwd: directory, name: directory.flatMap(Self.folderName))
     }
 
-    /// `newTab`'s arguments (`cmux new-workspace`): Rust reads them (`workspace_creation_spawn_from_invocation`): the
-    /// cwd with `~` expanded, the name (else the cwd's folder), the command, `keep`, the profile, the `env` JSON object's
-    /// strings, and the New Tab page for a person's press with no command. No answer: a spawn with nothing of its own.
     public init(_ invocation: ActionInvocation) {
-        let args = InvocationArgs(cwd: invocation["cwd"]?.stringValue, name: invocation["name"]?.stringValue,
-                                  command: invocation["command"]?.stringValue, keep: invocation["keep"]?.boolValue,
-                                  profileTarget: invocation["profile"]?.targetValue?.id, profile: invocation["profile"]?.stringValue,
-                                  env: invocation["env"]?.stringValue, origin: invocation.origin == .user ? "user" : nil,
-                                  home: NSHomeDirectory(), base: FileManager.default.currentDirectoryPath)
-        guard let answer = WorkspaceCreationFFI.call("spawn_from_invocation", args, as: SpawnFacts.self) else { return }
-        cwd = answer.cwd
-        name = answer.name
-        command = answer.command
-        keep = answer.keep
-        profile = answer.profile.map(ProfileID.init(rawValue:))
-        env = answer.env
-        opensNewTabPage = answer.opensNewTabPage
+        cwd = invocation["cwd"]?.stringValue.flatMap { $0.isEmpty ? nil : ($0 as NSString).expandingTildeInPath }
+        name = invocation["name"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? cwd.flatMap(Self.folderName)
+        command = invocation["command"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        keep = invocation["keep"]?.boolValue == true
+        profile = invocation["profile"]?.targetValue.map { ProfileID(rawValue: $0.id) }
+            ?? invocation["profile"]?.stringValue.flatMap { $0.isEmpty ? nil : ProfileID(rawValue: $0) }
+        if let text = invocation["env"]?.stringValue, let data = text.data(using: .utf8),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            env = object.compactMapValues { $0 as? String }
+        }
+        opensNewTabPage = invocation.origin == .user && command == nil
     }
 
     /// One read of the placement `setting` for the create of `key` into `window`: tells the close-selection `rule` of
@@ -112,24 +97,26 @@ public struct WorkspaceSpawn: Sendable {
 
     /// A plain Cmd-N: the New Tab page with nothing of its own (no key, chat, session, command, browser profile or
     /// folder), which may show the workspace reserved before the key (``DaemonStore/reservedWorkspaceUse(plain:home:)``).
-    /// Rust decides (`workspace_creation_spawn_facts`); no answer: not plain.
-    public var isPlainNewTabPage: Bool { facts(local: true)?.plainNewTabPage ?? false }
+    public var isPlainNewTabPage: Bool {
+        opensNewTabPage && key == nil && firstChat == nil && firstSession == nil && command == nil && browserProfile == nil && cwd == nil
+    }
 
     /// The folder the workspace starts in: its own, else (on this Mac) its room's default and then the folder it
-    /// inherited, else the daemon's default (`workspace_creation_start_folder`); no answer: its own.
+    /// inherited, else the daemon's default.
     public func startFolder(roomFolder: String?, local: Bool, daemonDefault: String?) -> String? {
-        let request = StartFolderRequest(spawn: SpawnFacts(self), roomFolder: roomFolder, local: local,
-                                         daemonDefault: daemonDefault, home: NSHomeDirectory())
-        guard let answer = WorkspaceCreationFFI.call("start_folder", request, as: CwdReply.self) else { return cwd }
-        return answer.cwd
+        cwd ?? (local ? roomFolder : nil).flatMap { $0.isEmpty ? nil : ($0 as NSString).expandingTildeInPath }
+            ?? (local ? inheritedCwd : nil) ?? daemonDefault
     }
 
     /// The first terminal's environment: `app` (this Mac's launch identity; empty on a Cloud machine), then the room's
     /// `room`, then the caller's ``env``, then the placement keys hooks read (`CMUX_WORKSPACE_ID`, `CMUX_SURFACE_ID`);
-    /// a later one wins (`workspace_creation_terminal_env`). No answer: the caller's keys.
+    /// a later one wins.
     public func terminalEnvironment(app: [String: String], room: [String: String]?, workspace: WorkspaceKey, terminal: TerminalID) -> [String: String] {
-        let request = TerminalEnvRequest(app: app, room: room, caller: env, workspace: workspace.rawValue, terminal: terminal.rawValue)
-        return WorkspaceCreationFFI.call("terminal_env", request, as: EnvReply.self)?.env ?? env
+        var vars = app
+        vars.merge(room ?? [:]) { _, profile in profile }
+        vars.merge(env) { _, caller in caller }
+        vars.merge(DaemonConnection.placementEnvironment(workspace: workspace, terminal: terminal)) { _, placement in placement }
+        return vars
     }
 
     /// The name this create's row shows from the press: its own, else (only for a create into a window, which shows a
@@ -140,212 +127,38 @@ public struct WorkspaceSpawn: Sendable {
 
     /// Whether the store can show this create's workspace before the daemon answers (`WorkspaceSpawner.shown`): the New
     /// Tab page, a chat or a session, with no command and no browser profile, and a folder of its own only on this Mac.
-    /// Rust decides (`workspace_creation_spawn_facts`); no answer: it waits for the daemon.
-    public func showsBeforeDaemon(local: Bool) -> Bool { facts(local: local)?.showsBeforeDaemon ?? false }
+    public func showsBeforeDaemon(local: Bool) -> Bool {
+        (opensNewTabPage || firstChat != nil || firstSession != nil) && command == nil && browserProfile == nil && (cwd == nil || local)
+    }
 
     /// The default slot of this create's sidebar row and the rule it is placed by, from the window's
     /// `workspaces.newPlacement` rule `setting`: a create that does not place itself from the window's current
     /// workspace loses that anchor (except `afterCurrent`), and only a create placed by the setting gets a rule. A
     /// create with a slot of its own shows its row there (no default row) and keeps the rule only as the fallback for
     /// a slot whose anchor closed during the create: never the daemon's place, which can be the sidebar's end (Leo
-    /// 2026-11-06). Rust decides (`workspace_creation_spawn_placement`) which slots there are and whether each keeps
-    /// the current anchor; the rest of `setting` (its machine, its gaps) stays as it is. No answer: neither (the
-    /// daemon's place).
-    @MainActor
+    /// 2026-11-06).
     public func placement(setting: NewWorkspaceDefaultSlot) -> (row: NewWorkspaceDefaultSlot?, rule: NewWorkspaceDefaultSlot?) {
-        let request = SpawnPlacementRequest(
-            setting: DefaultSlotFacts(placement: setting.placement.rawValue, current: setting.current,
-                                      currentMachine: setting.currentMachine, named: setting.named),
-            placing: SpawnPlacing(hasSlot: slot != nil, placesBySetting: placesBySetting, placesFromCurrent: placesFromCurrent))
-        guard let answer = WorkspaceCreationFFI.call("spawn_placement", request, as: SpawnPlacementReply.self) else { return (nil, nil) }
-        func kept(_ answered: AnchorReply?) -> NewWorkspaceDefaultSlot? {
-            guard let answered else { return nil }
-            var rule = setting
-            rule.current = answered.current
-            return rule
-        }
-        return (kept(answer.row), kept(answer.rule))
+        let anchored = setting.anchored(fromCurrent: placesFromCurrent && placesBySetting)
+        let row: NewWorkspaceDefaultSlot? = if case .none = slot { anchored } else { nil }
+        return (row, placesBySetting ? anchored : nil)
     }
 
     /// What a new workspace's first terminal starts with (``TerminalStart``). On this Mac (`local`) it gets the app's
     /// environment `app` and the room's defaults `room`; on another machine only the caller's keys and that machine's
     /// default folder. The environment goes only to a daemon that takes one (`sendsEnv`), and `keep` only to one that
-    /// reaps terminals (`reaps`). Rust decides (`workspace_creation_terminal_start`); no answer: its own folder only.
+    /// reaps terminals (`reaps`).
     public func terminalStart(app: [String: String], room: ProfileDefaults?, local: Bool, daemonDefault: String?,
                               workspace: WorkspaceKey, terminal: TerminalID, sendsEnv: Bool, reaps: Bool) -> TerminalStart {
-        let request = TerminalStartRequest(spawn: SpawnFacts(self), facts: TerminalStartFacts(
-            app: app, room: room, local: local, daemonDefault: daemonDefault, workspace: workspace.rawValue,
-            terminal: terminal.rawValue, sendsEnv: sendsEnv, reaps: reaps, home: NSHomeDirectory()))
-        guard let answer = WorkspaceCreationFFI.call("terminal_start", request, as: TerminalStartReply.self) else {
-            return TerminalStart(env: nil, keep: nil, cwd: cwd)
-        }
-        return TerminalStart(env: answer.env, keep: answer.keep, cwd: answer.cwd)
+        let room = local ? room : nil
+        return TerminalStart(env: sendsEnv ? terminalEnvironment(app: app, room: room?.env, workspace: workspace, terminal: terminal) : nil,
+                             keep: keep && reaps ? true : nil, cwd: startFolder(roomFolder: room?.cwd, local: local, daemonDefault: daemonDefault))
     }
 
-    /// The folder's name a workspace opened on `directory` shows (`workspace_creation_folder_name`: its last
-    /// component, standardized against this process's folder); nil for none (`/`, empty) or no answer.
     public static func folderName(_ directory: String) -> String? {
-        let request = FolderNameRequest(directory: directory, base: FileManager.default.currentDirectoryPath)
-        return WorkspaceCreationFFI.call("folder_name", request, as: NameReply.self)?.name
+        let name = URL(fileURLWithPath: directory).standardizedFileURL.lastPathComponent
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty || name == "/" ? nil : name
     }
-
-    private func facts(local: Bool) -> SpawnFactsReply? {
-        WorkspaceCreationFFI.call("spawn_facts", SpawnFactsRequest(spawn: SpawnFacts(self), local: local, tabs: AgentTabFacts()),
-                                  as: SpawnFactsReply.self)
-    }
-}
-
-/// A spawn as the `workspace_creation_*` ops read it (the crate's `Spawn`): its values, and only whether each closure
-/// or app object (a slot, a first chat, a first browser) is there.
-private struct SpawnFacts: Codable {
-    var cwd: String?
-    var key: String?
-    var inheritedCwd: String?
-    var name: String?
-    var command: String?
-    var env: [String: String] = [:]
-    var keep = false
-    var profile: String?
-    var browserProfile: String?
-    var hasSlot = false
-    var opensNewTabPage = false
-    var hasFirstChat = false
-    var firstSession: String?
-    var inputToken: String?
-    var hasFirstBrowser = false
-
-    init(_ spawn: WorkspaceSpawn) {
-        cwd = spawn.cwd
-        key = spawn.key?.rawValue
-        inheritedCwd = spawn.inheritedCwd
-        name = spawn.name
-        command = spawn.command
-        env = spawn.env
-        keep = spawn.keep
-        profile = spawn.profile?.rawValue
-        browserProfile = spawn.browserProfile
-        hasSlot = spawn.slot != nil
-        opensNewTabPage = spawn.opensNewTabPage
-        hasFirstChat = spawn.firstChat != nil
-        firstSession = spawn.firstSession
-        inputToken = spawn.inputToken
-        hasFirstBrowser = spawn.firstBrowser != nil
-    }
-}
-
-private struct InvocationArgs: Encodable {
-    var cwd: String?
-    var name: String?
-    var command: String?
-    var keep: Bool?
-    var profileTarget: String?
-    var profile: String?
-    var env: String?
-    var origin: String?
-    var home: String
-    var base: String?
-}
-
-private struct AgentTabFacts: Encodable {
-    var canHostChat = false
-    var hasLocalHost = false
-    var holdsTabs = false
-    var daemonIsLocal = false
-}
-
-private struct SpawnFactsRequest: Encodable {
-    var spawn: SpawnFacts
-    var local: Bool
-    var tabs: AgentTabFacts
-}
-
-private struct SpawnFactsReply: Decodable {
-    var plainNewTabPage: Bool
-    var showsBeforeDaemon: Bool
-}
-
-private struct StartFolderRequest: Encodable {
-    var spawn: SpawnFacts
-    var roomFolder: String?
-    var local: Bool
-    var daemonDefault: String?
-    var home: String
-}
-
-private struct CwdReply: Decodable {
-    var cwd: String?
-}
-
-private struct TerminalEnvRequest: Encodable {
-    var app: [String: String]
-    var room: [String: String]?
-    var caller: [String: String]
-    var workspace: String
-    var terminal: String
-}
-
-private struct EnvReply: Decodable {
-    var env: [String: String]
-}
-
-private struct DefaultSlotFacts: Encodable {
-    var placement: String
-    var current: String?
-    var currentMachine: String?
-    var named: Bool
-}
-
-private struct SpawnPlacing: Encodable {
-    var hasSlot: Bool
-    var placesBySetting: Bool
-    var placesFromCurrent: Bool
-}
-
-private struct SpawnPlacementRequest: Encodable {
-    var setting: DefaultSlotFacts
-    var placing: SpawnPlacing
-}
-
-/// A slot of the answer: only whether it keeps the current anchor.
-private struct AnchorReply: Decodable {
-    var current: String?
-}
-
-private struct SpawnPlacementReply: Decodable {
-    var row: AnchorReply?
-    var rule: AnchorReply?
-}
-
-private struct TerminalStartFacts: Encodable {
-    var app: [String: String]
-    var room: ProfileDefaults?
-    var local: Bool
-    var daemonDefault: String?
-    var workspace: String
-    var terminal: String
-    var sendsEnv: Bool
-    var reaps: Bool
-    var home: String
-}
-
-private struct TerminalStartRequest: Encodable {
-    var spawn: SpawnFacts
-    var facts: TerminalStartFacts
-}
-
-private struct TerminalStartReply: Decodable {
-    var env: [String: String]?
-    var keep: Bool?
-    var cwd: String?
-}
-
-private struct FolderNameRequest: Encodable {
-    var directory: String
-    var base: String?
-}
-
-private struct NameReply: Decodable {
-    var name: String?
 }
 
 /// What a new workspace's first terminal starts with (``WorkspaceSpawn/terminalStart(app:room:local:daemonDefault:workspace:terminal:sendsEnv:reaps:)``).

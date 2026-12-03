@@ -1,4 +1,3 @@
-import CmuxNextControl
 import CmuxNextCrashReporting
 import Darwin
 import Foundation
@@ -106,7 +105,7 @@ final class AppRunMarker {
         let previous = Self.readPrevious(marker: root.appending(path: "run.json"), signal: root.appending(path: "run.signal"),
                                          exception: root.appending(path: "run.exception"))
         recovery = LaunchRecovery.decide(previous: previous)
-        marker = PreviousRun(pid: getpid(), launched: now, recovery: recovery.watchesForLoop,
+        marker = PreviousRun(pid: getpid(), launched: now, recovery: LaunchRecovery.watchesForLoop(previous: previous),
                              survived: false, signal: nil, version: build.version, commit: build.commit)
         start()
     }
@@ -251,7 +250,7 @@ final class AppRunMarker {
            let number = Int32(first.trimmingCharacters(in: .whitespaces)), number > 0 {
             run.signal = number
         }
-        if let exception { run.exception = RecordedException.read(from: exception) }
+        if let exception { run.exception = UncaughtExceptionRecorder.read(exception) }
         return run
     }
 }

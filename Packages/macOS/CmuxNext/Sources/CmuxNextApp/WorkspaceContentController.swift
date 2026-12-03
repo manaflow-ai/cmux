@@ -6,7 +6,6 @@ import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
-import CmuxNextHomeEngine
 import CmuxNextLayout
 import CmuxNextPages
 import CmuxNextWakeups
@@ -64,9 +63,6 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// their surfaces pause and only the warm set's LRU may destroy one; it sends no focus events,
     /// because the window's focus follows the shown workspace.
     private(set) var isParked = false
-    /// Its window showed this workspace as a guest when it was built: another window owns it, so its terminals are
-    /// views of this window's own (`PaneController+SharedSpace`). The window builds it again when that changes.
-    let isGuestView: Bool
     #if DEBUG
     /// This controller's share of `DebugLayoutCounters.workspaceApplies` and `.topologySends`: the
     /// process-wide counters also count every other workspace (tests run side by side).
@@ -94,7 +90,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         parkedSerial = serial
         isParked = true
         isOffScreen = true
-        attentionObservation?.cancel(); layoutView.dropAttentionHold() // parked before it showed: its pending release does nothing
+        attentionObservation?.cancel()
         setDrawsNothing(true)
         paneSpare.isWanted = false // a spare made stays hidden in this hidden workspace: a switch moves no view out of the window
     }
@@ -105,7 +101,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// (`PaneController.resume`), and the attention rings are read now and followed again.
     func unpark() {
         isParked = false
-        layoutView.holdAttention(); AfterFrameCommit().run { [weak self] in self?.refillPaneSpare() } // its rings draw (and a read one blinks) once the window shows it (cmux#46908, cmux#59901)
+        AfterFrameCommit().run { [weak self] in self?.refillPaneSpare() } // after the switch's frame
         comeOnScreen()
         setDrawsNothing(false)
         observeAttention()
@@ -141,14 +137,12 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     func didShow() {
         sendTopology()
         layoutView.syncWithModel()
-        repairIfEmpty() // a new empty workspace opens its composer once a window shows it
     }
 
     /// `parked`: mounted beside the shown workspace (`sidebar.multiView`), so its first apply sends the window no topology.
-    init(workspace: WorkspaceModel, daemon: DaemonService, services: AppServices, state: WindowState, parked: Bool = false, parentThemeScope: ThemeScope? = nil) {
+    init(workspace: WorkspaceModel, daemon: DaemonService, services: AppServices, state: WindowState, parked: Bool = false) {
         self.workspace = workspace
         isParked = parked
-        isGuestView = services.windows.registry.value.isGuest(workspace.id, in: state.id)
         self.daemon = daemon
         self.services = services
         self.state = state
@@ -175,27 +169,28 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
             }
             return try await fallbackCreate(key)
         }
-        themeScope.root(contentView); if let parentThemeScope { themeScope.setParent(parentThemeScope) }; services.themes.contentDidShow(self)
+        emptyView = EmptyWorkspaceView(
+            onNew: { [weak self] in self?.newFromEmptyState() }
+        )
+        themeScope.root(contentView)
         contentView.backgroundMenu = { [weak services, weak self] in
             self.flatMap { services?.registry.makeContextMenu(for: .windowBackground, target: ActionTargetRef(kind: .workspace, id: $0.workspace.id)).themeRows(in: $0.themeScope.fullStrength) }
         }
         layoutView.dividerMenu = { [weak services, weak self] split in // the catalog's divider rows (DividerActions), on the split
             self.flatMap { services?.registry.makeContextMenu(for: .divider, target: ActionTargetRef(kind: .workspace, id: $0.workspace.id), arguments: ["split": .string(split.rawValue)], machineID: $0.daemon.machineID).themeRows(in: $0.themeScope.fullStrength) }
         }
-        layoutView.frameTiming = services.frameTiming
         contentView.showsBar = screenBar.isVisible
         screenBar.onVisibilityChange = { [weak self] visible in self?.contentView.showsBar = visible }
         // Observation applies the first snapshot synchronously, including the empty-state view.
         observe()
-        for pane in panes.values {
-            if case .agent(let view)? = pane.currentContent, view.model.newTab != nil, view.pageDrawsOverCovers { view.placeMovedChromiumPage(requiringFrame: true) }
+        // A Home with no pane yet is still being made (its dock, then the Chief conversation, over
+        // several daemon replies): it stays clear until its conversation is in, never in pieces.
+        if workspace.kind == "home", layoutModel.screens.allSatisfy({ $0.layout.panes.isEmpty }) {
+            services.launchReveal.hold(contentView, until: .home)
         }
-        // A Home with no pane yet stays clear until its page is in its dock (HomeDock.revealWhenDocked), never in pieces.
-        if workspace.kind == "home", layoutModel.screens.allSatisfy({ $0.panes.isEmpty }) { services.launchReveal.hold(contentView, until: .home) }
     }
 
     func teardown() {
-        if contentView.deferredPastPaintHold({ [self] in teardown() }) { return } // a closed workspace the window still shows: it goes with the swap
         observation?.cancel()
         connectionObservation?.cancel()
         attentionObservation?.cancel()
@@ -247,20 +242,22 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// Panes whose shown tab reads unread (a notification or Mark as Unread) draw the attention
     /// ring; this window's tab selection decides which tab a pane shows.
     private func observeAttention() {
-        layoutModel.readsAttentionOnEntry = { [weak self] pane, click in self.map { $0.services.notifications.readOnEntry(pane, click: click, in: $0) } ?? false }
-        layoutModel.setAttention(currentAttention(), readByEntry: [])
-        attentionObservation?.cancel(); attentionObservation = Task { [weak self] in
-            for await marks in ObservationStream({ [weak self] in self?.currentAttention() ?? [:] }) { guard let self else { return }; self.applyAttention(marks) }
+        let notifications = services.notifications, workspace = workspace
+        let shownTab: @MainActor @Sendable (PaneModel) -> String? = { [weak self] pane in self?.panes[LayoutPaneID(pane.id)]?.stripModel.selectedID?.rawValue }
+        let marks = notifications.attentionMarks(for: workspace, shownTab: shownTab)
+        if layoutModel.attention != marks { layoutModel.attention = marks }
+        attentionObservation?.cancel()
+        attentionObservation = Task { [weak self] in
+            for await marks in ObservationStream({ notifications.attentionMarks(for: workspace, shownTab: shownTab) }) {
+                guard let self else { return }
+                guard self.layoutModel.attention != marks else { continue }
+                // A ring read by going into its pane blinks out (classic's dismiss flash); one
+                // cleared any other way fades. Set first, so the change that removes it sees it.
+                let removed = Set(self.layoutModel.attention.keys).subtracting(marks.keys)
+                self.layoutModel.attentionReadByEntry = notifications.takeEntryReads(removed: removed, in: workspace)
+                self.layoutModel.attention = marks
+            }
         }
-    }
-    /// A tab click's mouse-up: the rings catch up with its press's selection now, not on the observation's next turn, so going in blinks one out (cmux#46908).
-    func refreshAttention() { if attentionObservation?.isCancelled == false { applyAttention(currentAttention()) } }
-    private func currentAttention() -> [LayoutPaneID: AttentionMark] { // a pane shows the tab this window's strip selects
-        services.notifications.attentionMarks(for: workspace) { [weak self] pane in self?.panes[LayoutPaneID(pane.id)]?.stripModel.selectedID?.rawValue }
-    }
-    private func applyAttention(_ marks: [LayoutPaneID: AttentionMark]) {
-        guard layoutModel.attentionMarks != marks else { return } // a ring read by going into its pane blinks out (classic's dismiss flash); one cleared any other way fades
-        layoutModel.setAttention(marks, readByEntry: services.notifications.takeEntryReads(removed: Set(layoutModel.attention.keys).subtracting(marks.keys), in: workspace))
     }
 
     /// Re-applies the current store state (after a command response that
@@ -294,8 +291,8 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
             }
             return
         }
-        DebugLayoutCounters.workspaceApplies &+= 1 // counted in every build (one add): `perf.layout_counters` reads it in Release
         #if DEBUG
+        DebugLayoutCounters.workspaceApplies &+= 1
         debugApplies &+= 1
         DebugLayoutCounters.note(force ? "apply(force)" : "apply", file, line)
         #endif
@@ -306,7 +303,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         if layoutModel.acceptsRowOps != appliedTree.rows { layoutModel.acceptsRowOps = appliedTree.rows } // no row op without rows-v1 (rows.md step 4)
         layoutModel.apply(screens: result.screens)
         #if DEBUG
-        DebugLayoutCounters.notePanes(layoutModel.screens.reduce(0) { $0 + $1.panes.count }, of: self)
+        DebugLayoutCounters.notePanes(layoutModel.screens.reduce(0) { $0 + $1.layout.panes.count }, of: self)
         #endif
         // The view mounts the panes in this turn: a workspace shown now
         // draws its first frame with them, not one blank frame.
@@ -319,7 +316,6 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         sendTopology()
         isApplying = true
         layoutView.syncWithModel() // focus the topology landed (a split's pane) rings in this frame
-        if HomeDock.revealWhenDocked(workspace, reveal: services.launchReveal) { DebugTimings.markLaunch("home.saved_page_shown") }
     }
 
     /// Takes the mapping's handles. A pane record a resync rebuilt under the same key keeps its
@@ -344,15 +340,16 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         return moved
     }
 
-    /// A workspace with no pane shows the blank empty page; Return creates the first tab and focuses it when the
-    /// daemon reports the surface. One that is settling (its first tab on the way, or closing) shows nothing, so
-    /// nothing flashes before the tab strip lands or the workspace closes.
+    /// A workspace with no pane shows its title; Return creates the first
+    /// terminal and focuses it when the daemon reports the surface. One that
+    /// is settling (its first terminal on the way, or closing) shows nothing
+    /// so the title does not flash before the tab strip and terminal land, or
+    /// before the workspace closes.
     private func updateEmptyState() {
-        let isEmpty = layoutModel.screens.allSatisfy { $0.panes.isEmpty }
-        let shows = isEmpty && !(workspace.key.map { emptyWorkspaceRepair.isSettling($0) } ?? false)
-        if shows, emptyView == nil { emptyView = EmptyWorkspaceView(onNew: { [weak self] in self?.newFromEmptyState() }) } // made the first time it shows
+        let isEmpty = layoutModel.screens.allSatisfy { $0.layout.panes.isEmpty }
+        let settling = workspace.key.map { emptyWorkspaceRepair.isSettling($0) } ?? false
         emptyView?.failure = workspace.key.flatMap { emptyWorkspaceRepair.failure($0) }
-        contentView.showEmpty(shows ? emptyView : nil)
+        contentView.showEmpty(isEmpty && !settling ? emptyView : nil)
     }
 
     private func newFromEmptyState() {
@@ -367,10 +364,9 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         }
     }
 
-    /// A lost terminal gets one replacement, focused when it lands. A new empty workspace a window shows opens the New
-    /// Tab composer on this Mac, what Return opens there; another machine's keeps the blank page (cx-k21v).
+    /// A lost terminal gets one replacement, focused when it lands.
     private func repairIfEmpty() {
-        emptyWorkspaceRepair.check(workspace, opensFirstTab: contentView.window != nil && !contentView.isHiddenOrHasHiddenAncestor && services.agentTabs.opensFirstPage(on: daemon)) { [weak self] surface in
+        emptyWorkspaceRepair.check(workspace) { [weak self] surface in
             guard let self else { return }
             self.expectFocus(on: surface)
             self.applyCurrent()
@@ -388,7 +384,10 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// (deterministic; never dictionary order).
     var focusedPane: PaneController? {
         if let id = focus.state.pane, let controller = panes[LayoutPaneID(id)] { return controller }
-        return layoutModel.screens.flatMap(\.panes).lazy.compactMap { self.panes[$0] }.first
+        for id in layoutModel.screens.flatMap(\.layout.panes) {
+            if let controller = panes[id] { return controller }
+        }
+        return nil
     }
 
     /// The controller of the pane with daemon id `key`.
@@ -405,7 +404,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         let spare = ProvisionalPane.isStandIn(handle) ? paneSpare.take() : nil // a stand-in pane (a key's create) adopts the views made ahead
         let controller = PaneController(pane: model, daemon: daemon, layoutPaneID: pane, services: services, state: state, workspace: self, spare: spare)
         AfterFrameCommit().run { [weak self] in self?.refillPaneSpare() } // after the key's frame; a motion that started refills when it lands
-        controller.view.toolbar = PaneToolbar(pane: controller, view: spare?.toolbarView) // the tab bar's pinned buttons and Exit Zoom
+        controller.view.toolbar = PaneToolbar(pane: controller) // the tab bar's hover "…" and pinned buttons
         controller.view.swapDrag = PaneSwapDrag(pane: controller)
         panes[pane] = controller
         services.themes.applyPaneBackground(controller) // its own background and tint, before the first frame
@@ -439,20 +438,13 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         return false
     }
 
-    /// The frame-timing log's `surface` and blank signal (`TransitionFrameLog`): the shown content's kind and whether it presented.
-    func transitionSurface(for pane: LayoutPaneID) -> (kind: String, presented: Bool)? {
-        guard let content = panes[pane]?.currentContent else { return nil }
-        if case .terminal(let entry) = content { return ("terminal", entry.session.showsContent) }
-        return (PaneController.kind(of: content), PaneController.pageVisibility(of: content)?.isVisible ?? true)
-    }
-
     func releaseContentView(_ view: NSView, for pane: LayoutPaneID) {
         (panes.removeValue(forKey: pane) ?? retiredPanes.removeValue(forKey: pane))?.teardown()
         services.paneMounts.changed()
     }
 
-    /// A close took `pane` out of the layout; its host goes after the frame that shows the close. It leaves `panes` (what the
-    /// window shows) in this update, so no key, focus or lookup finds a closed pane; only its teardown waits. Taken back, it shows again.
+    /// A springing close hid `pane` until its motion lands: it leaves `panes` (what the window shows) in this update, so
+    /// no key, focus or lookup finds a closed pane; only its teardown waits. Taken back, it shows again.
     func retainContentView(_ view: NSView, for pane: LayoutPaneID, retired: Bool) {
         if retired { retiredPanes[pane] = panes.removeValue(forKey: pane) } else if let back = retiredPanes.removeValue(forKey: pane) { panes[pane] = back; sendTopology() }
         services.paneMounts.changed()

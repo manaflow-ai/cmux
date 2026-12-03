@@ -87,7 +87,7 @@ maybe_update_checkout() {
     warn_checkout "helper checkout $checkout_root is not on main; not auto-updating"
     return 0
   fi
-  if ! git -C "$checkout_root" fetch --no-recurse-submodules --quiet origin main 2>/dev/null; then
+  if ! git -C "$checkout_root" fetch --quiet origin main 2>/dev/null; then
     warn_checkout "could not fetch origin/main for helper checkout $checkout_root; not auto-updating"
     return 0
   fi
@@ -293,10 +293,10 @@ fi
 # every reported exact-head check and status context must be completed successfully.
 workflow_response=''
 graphql_workflow_response() {
-  local file="$1" ref="${2:-$base}" owner="${repo%/*}" name="${repo#*/}" response text
+  local file="$1" owner="${repo%/*}" name="${repo#*/}" response text
   response=$(gh api graphql \
     -f query='query($owner:String!,$name:String!,$expr:String!){repository(owner:$owner,name:$name){object(expression:$expr){... on Blob{text}}}}' \
-    -f owner="$owner" -f name="$name" -f expr="$ref:.github/workflows/$file" 2>/dev/null) || return 2
+    -f owner="$owner" -f name="$name" -f expr="$base:.github/workflows/$file" 2>/dev/null) || return 2
   if jq -e '.errors? and (.errors | length > 0)' >/dev/null 2>&1 <<<"$response"; then
     return 2
   fi
@@ -305,7 +305,7 @@ graphql_workflow_response() {
     return 1
   fi
   workflow_response=$(jq -n --arg text "$text" '{content:($text|@base64),encoding:"base64"}') || return 2
-  echo "note: used GraphQL fallback to inspect $ref:.github/workflows/$file" >&2
+  echo "note: used GraphQL fallback to inspect $base:.github/workflows/$file" >&2
   return 0
 }
 graphql_check_runs_response() {
@@ -335,20 +335,19 @@ git_patches() {
   if ! git -C "$repo_dir" cat-file -e "$sha^{commit}" 2>/dev/null; then
     remote=$(git -C "$repo_dir" remote -v | awk '$2 ~ /github.com[/:]manaflow-ai\/cmux([.]git)?/ {print $1; exit}')
     [ -n "$remote" ] || return 1
-    timeout "${GH_MERGE_GREEN_GIT_TIMEOUT:-20}" git -C "$repo_dir" fetch --no-recurse-submodules -q "$remote" "refs/pull/$num/head" || return 1
+    timeout "${GH_MERGE_GREEN_GIT_TIMEOUT:-20}" git -C "$repo_dir" fetch -q "$remote" "refs/pull/$num/head" || return 1
     git -C "$repo_dir" cat-file -e "$sha^{commit}" 2>/dev/null || return 1
   fi
   git -C "$repo_dir" show --format= --find-renames "$sha"
 }
-# workflow_on_base FILE [REF]: REF defaults to the pull request's base branch.
 workflow_on_base() {
-  local file="$1" ref="${2:-$base}" response
+  local file="$1" response
   # A missing optional workflow is a normal negative result.  Disable the
   # global ERR trap just for this expected nonzero API response; otherwise
   # Bash fires the trap before the 404 branch below can classify it.
   local status
   trap - ERR
-  response=$(gh api --include "repos/$repo/contents/.github/workflows/$file" -X GET -f "ref=$ref" 2>/dev/null)
+  response=$(gh api --include "repos/$repo/contents/.github/workflows/$file" -X GET -f "ref=$base" 2>/dev/null)
   status=$?
   trap on_error ERR
   if [ "$status" -eq 0 ]; then
@@ -358,13 +357,13 @@ workflow_on_base() {
   if grep -qE '^HTTP/[^ ]+ 404([[:space:]]|$)' <<<"$response"; then
     return 1
   fi
-  graphql_workflow_response "$file" "$ref"
+  graphql_workflow_response "$file"
   case "$?" in
     0) return 0 ;;
     1) return 1 ;;
   esac
   refuse \
-    "not green: cannot probe $file on $repo at $ref" \
+    "not green: cannot probe $file on $repo base $base" \
     'restore GitHub contents API access; only HTTP 404 means the workflow is absent'
 }
 
@@ -466,18 +465,15 @@ fi
 # God-file, localization and concurrency lint fail only on the change itself, so
 # they are never waived: --override is for base-red or flaky lanes. Any such
 # check reported on the exact head must complete green, with or without it.
-# A finished red `risk evidence` (main's risk-tier.yml, for feat-cmux-next) refuses too: it grades the PR's
-# own diff and description, so it is never base-red. It is not waited for: since cmux#69412 every finding
-# of it (an unowned takeback, a missing sign-off, a BLOCK) is a warning and the job passes (Leo, 2026-11-30:
-# "dude stop having the risk evidence gate"), so a queued or running one has no verdict left to give.
-# This script is part of that gate, so a change to it grades high.
+# So must `risk evidence` (risk-tier.yml on feat-cmux-next): it grades the PR's
+# own diff and description, so it is never base-red. It goes red only on a
+# takeback no `Takes back #N:` line owns; a missing sign-off or a BLOCK on a high
+# head only warns (docs/ci/risk-tiers.md on feat-cmux-next). This script is part of that gate,
+# so a change to it grades high.
 while IFS=$'\t' read -r name st co; do
   [ -n "$name" ] || continue
   lowered=$(tr '[:upper:]' '[:lower:]' <<<"$name")
   [[ "$lowered" =~ god[\ -]?files?|l10n|locali[sz]ation|concurrency|^risk\ evidence$ ]] || continue
-  if [ "$lowered" = "risk evidence" ] && [ "$st" != completed ]; then
-    continue
-  fi
   if [ "$st" != completed ]; then
     refuse \
       "not green: '$name' is $st/$co on $sha; --override cannot bypass god-file, l10n or concurrency lint, or risk evidence" \
@@ -492,6 +488,66 @@ while IFS=$'\t' read -r name st co; do
       ;;
   esac
 done <<<"$runs"
+
+# `risk evidence` passes while advisory (before ENFORCE_FROM in the base's risk-tier.yml), and a
+# verdict from then stays green until the pull request is re-graded. After the cutover, only a
+# verdict whose job started after it counts (the evidence step decides advisory-or-not while the
+# job runs, so a job that started earlier may have graded as advisory), and a pull request with
+# no verdict at all is refused. GH_MERGE_GREEN_NOW overrides the clock for tests.
+# risk_enforce_from prints ENFORCE_FROM; exit 3 means the workflow is readable but has no
+# ENFORCE_FROM in the expected form, which refuses rather than skipping the gate. An unreadable
+# body (no content returned) prints nothing and exits 0.
+risk_enforce_from() {
+  python3 -c '
+import base64, json, re, sys
+raw = sys.stdin.read()
+try:
+    data = json.loads(raw)
+except Exception:
+    parts = re.split(r"\r?\n\r?\n", raw, maxsplit=1)
+    try:
+        data = json.loads(parts[1])
+    except Exception:
+        sys.exit(0)
+try:
+    text = base64.b64decode(data["content"]).decode() if data.get("encoding") == "base64" else ""
+except Exception:
+    sys.exit(0)
+if not text.strip():
+    sys.exit(0)
+match = re.search(r"ENFORCE_FROM:\s*[\x22\x27]?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)[\x22\x27]?\s*$", text, re.M)
+if not match:
+    sys.exit(3)
+print(match.group(1))
+' <<<"$workflow_response"
+}
+if [ "$base" = feat-cmux-next ] && workflow_on_base risk-tier.yml; then
+  enforce_status=0
+  enforce_from=$(risk_enforce_from) || enforce_status=$?
+  if [ "$enforce_status" -ne 0 ]; then
+    refuse \
+      "not green: cannot read ENFORCE_FROM (YYYY-MM-DDTHH:MM:SSZ) from $base:.github/workflows/risk-tier.yml" \
+      "restore ENFORCE_FROM in risk-tier.yml on $base, then retry"
+  fi
+  now=${GH_MERGE_GREEN_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
+  if [ -n "$enforce_from" ] && [[ ! "$now" < "$enforce_from" ]]; then
+    risk_started=$(jq -r '
+      (map(.check_runs) | add) | map(select(.name == "risk evidence"))
+      | sort_by(.id // 0) | last
+      | if . != null and .status == "completed" then (.started_at // "") else "" end
+      ' <<<"$check_runs_json" 2>/dev/null || true)
+    if [ -z "$risk_started" ] || [ "$risk_started" = null ]; then
+      refuse \
+        "not green: no finished 'risk evidence' check on $sha; it is required since $enforce_from" \
+        "edit the description or push to grade the pull request (docs/ci/risk-tiers.md), then retry"
+    fi
+    if [[ "$risk_started" < "$enforce_from" ]]; then
+      refuse \
+        "not green: 'risk evidence' on $sha started at $risk_started, while it was advisory (before $enforce_from)" \
+        "edit the description or push to re-grade the pull request (docs/ci/risk-tiers.md), then retry"
+    fi
+  fi
+fi
 
 # Pull requests into feat-cmux-next also run the branch's dedicated cmux-next
 # workflow. Its Release and native app checks are separate check runs, so the
@@ -565,8 +621,7 @@ def pull_request_paths(text):
                 if re.match(r"^\s+paths:\s*$", line):
                     in_paths = True
                     continue
-                # A YAML comment may follow an item (`- a/**  # why`); GitHub drops it, so does this.
-                item = re.match(r"^\s+-\s+(.+?)\s*(?:\s#.*)?$", line)
+                item = re.match(r"^\s+-\s+(.+?)\s*$", line)
                 if in_paths and item:
                     paths.append(item.group(1).strip("\"\x27"))
                 elif in_paths and not item:
@@ -638,7 +693,7 @@ fi
 
 if [ "$base" = main ] && [ "$has_app_compile" -eq 1 ] && grep -q '^macos / macOS compile admission'$'\t' <<<"$runs"; then
   has_admission=0
-  for required in ${must[@]+"${must[@]}"}; do
+  for required in "${must[@]}"; do
     [ "$required" = 'macos / macOS compile admission' ] && has_admission=1
   done
   [ "$has_admission" -eq 0 ] && must+=("macos / macOS compile admission")
@@ -776,7 +831,7 @@ if [ -z "$override_reason" ] && { [ "${#bad_required[@]}" -gt 0 ] || [ "${#excus
   printf '%s\n' "$excused" | sed 's/^/note: /' >&2
 fi
 failing=$(printf '%s\n' "$runs" | awk -F'\t' '$3=="failure"||$3=="timed_out"||$3=="cancelled"{print $1}' | sort -u)
-if [ -n "$failing" ]; then echo "note: other failing checks on $sha (${must[*]-} decides):" >&2; printf '%s\n' "$failing" | sed 's/^/  /' >&2; fi
+if [ -n "$failing" ]; then echo "note: other failing checks on $sha (${must[*]} decides):" >&2; printf '%s\n' "$failing" | sed 's/^/  /' >&2; fi
 if ! patches=$(gh_list "repos/$repo/pulls/$num/files" --field patch 2>/dev/null); then
   if ! patches=$(git_patches); then
     refuse "not green: cannot read the diff for $ref" 'restore GitHub API access or provide a verified cmux checkout for Git fallback'
@@ -866,7 +921,7 @@ merged_head_checks() {
       "review that code, then rerun with --trust-fork-head $sha; only teamleaderleo/cmux is owner-trusted"
   fi
   repo_dir="${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}"
-  if [ -z "$repo_dir" ] || ! git -C "$repo_dir" fetch --no-recurse-submodules --quiet origin \
+  if [ -z "$repo_dir" ] || ! git -C "$repo_dir" fetch --quiet origin \
       "+refs/heads/$base:refs/gh-merge-green/base" "+refs/pull/$num/head:refs/gh-merge-green/head" 2>/dev/null; then
     refuse \
       "not merged: cannot fetch $base and $ref to check the merged head" \

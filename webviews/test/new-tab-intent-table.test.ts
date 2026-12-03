@@ -32,13 +32,6 @@ test("go/gday opens http://go/gday first, with the web search and Ask still offe
   expect(list.some((row) => row.type === "ask")).toBe(true);
 });
 
-test("a pasted URL with an encoded query space opens by default", () => {
-  const text = "https://example.com/search?q=a b";
-  const rows = screenRows(text, { omnibar: EMPTY_OMNIBAR, ask });
-  expect(rows[0]).toEqual({ type: "open", url: "https://example.com/search?q=a%20b", text });
-  expect(defaultSelection(rows)).toBe(0);
-});
-
 test("a bare single word stays a prompt", () => {
   const list = screenRows("go", { omnibar: EMPTY_OMNIBAR, ask });
   expect(list.some((row) => row.type === "open")).toBe(false);
@@ -49,7 +42,7 @@ test("a bare single word stays a prompt", () => {
 // ask an agent with it or open it, and Return shows the address bar's refusal instead.
 test("a pairing link offers no web search, no Ask and no address", () => {
   const link = "cmux-vnc://pair?room=h7dummyroom0000&secret=h7dummysecret0000";
-  const list = screenRows(link, { omnibar: EMPTY_OMNIBAR, ask });
+  const list = screenRows(link, { omnibar: EMPTY_OMNIBAR, ask, create: ["terminal", "browser", "chat"] });
   // Not even New chat or New browser tab: both would carry the field's text.
   expect(list).toEqual([]);
   expect(isAddress(link)).toBe(false);

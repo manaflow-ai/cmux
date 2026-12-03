@@ -190,24 +190,18 @@ def main(argv: list[str] | None = None) -> int:
     for language in completed:
         print(f"{verb} {language}")
     # The page clients' copy of spec/page-router.json (page-router.md), and the
-    # Swift app's generated daemon request types (swift_app/__init__.py). Those are build output (the
-    # DaemonWireTypes plugin writes them), so both modes only check that they generate.
+    # Swift app's generated daemon request types (swift_app/__init__.py).
     if arguments.bindings_root == DEFAULT_BINDINGS_ROOT and not arguments.language:
         if __package__ in {None, ""}:
             from codegen import page_router
             from codegen.swift_app import generate as swift_app
-            from codegen.swift_ffi import generate as swift_ffi
         else:
             from . import page_router
             from .swift_app import generate as swift_app
-            from .swift_ffi import generate as swift_ffi
         page_router_status = page_router.main([f"--{mode}"])
         schema_arguments = [] if arguments.schema == DEFAULT_SCHEMA else ["--schema", str(arguments.schema)]
-        swift_app_status = swift_app.main(["--check", *schema_arguments])
-        # The app FFI's wire types, generated from the Rust rule crates (swift_ffi/generate.py) by
-        # WindowRulesWireTypesPlugin: a Rust type the emitter cannot express fails here.
-        swift_ffi_status = swift_ffi.main(["--check"])
-        return page_router_status or swift_app_status or swift_ffi_status
+        swift_app_status = swift_app.main([f"--{mode}", *schema_arguments])
+        return page_router_status or swift_app_status
     return 0
 
 

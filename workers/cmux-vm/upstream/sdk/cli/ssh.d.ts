@@ -1,15 +1,7 @@
 import type { Freestyle } from "../index.js";
-import { type LocalForward } from "./port-forward.js";
-interface SshOptions {
+/** Open a native SSH session using a temporary, VM-scoped identity. */
+export declare function gatewaySsh(freestyle: Freestyle, selector: string, options: {
     linuxUser?: string;
     exec?: string;
-    login?: {
-        accessToken: string;
-        teamId: string;
-    };
-    forwards?: LocalForward[];
-}
-/** Use CLI login directly, or a temporary VM-scoped identity for API-key callers. */
-export declare function gatewaySsh(freestyle: Freestyle, selector: string, options: SshOptions): Promise<void>;
-export {};
+}): Promise<void>;
 //# sourceMappingURL=ssh.d.ts.map

@@ -141,40 +141,10 @@ fn folder_beneath(root: &Path, rel: &str) -> Option<(std::os::fd::OwnedFd, std::
 #[cfg(unix)]
 const OWNER_ONLY: libc::c_uint = 0o600;
 
-/// The refusal of a read or replace of `rel` that found the file changing under it: nothing was
-/// written, so the caller reads and edits it again ([`is_changed_while`]), the person never.
-pub(crate) fn changed_while(rel: &str) -> String {
-    format!("{rel} kept changing while it was being edited (another program is writing it)")
-}
-
-/// Whether `error` is [`changed_while`]'s for `rel`.
-pub(crate) fn is_changed_while(error: &str, rel: &str) -> bool {
-    error == changed_while(rel)
-}
-
 /// What a file was when it was read: [`replace_beneath`] replaces it only while it still is.
 #[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Stamp {
-    meta: Meta,
-    /// The bytes read, hashed. An edit of the same size saved in place within one tick of the
-    /// file system's clock leaves every field of [`Meta`] as it was (Linux dates a write from a
-    /// coarse clock, a few milliseconds a tick), so only the bytes show it.
-    sha256: [u8; 32],
-}
-
-#[cfg(unix)]
-impl Stamp {
-    fn of(st: &libc::stat, bytes: &[u8]) -> Self {
-        use sha2::Digest as _;
-        Self { meta: Meta::of(st), sha256: sha2::Sha256::digest(bytes).into() }
-    }
-}
-
-/// A file's identity, size and modification time.
-#[cfg(unix)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Meta {
     dev: libc::dev_t,
     ino: libc::ino_t,
     size: libc::off_t,
@@ -183,7 +153,7 @@ struct Meta {
 }
 
 #[cfg(unix)]
-impl Meta {
+impl Stamp {
     fn of(st: &libc::stat) -> Self {
         Self {
             dev: st.st_dev,
@@ -248,10 +218,9 @@ pub(crate) fn read_whole_beneath(
     std::io::Read::read_to_end(&mut std::io::Read::take(&file, max.saturating_add(1)), &mut bytes)
         .map_err(|e| format!("{rel} could not be read: {e}"))?;
     if u64::try_from(bytes.len()).ok() != Some(size) {
-        return Err(changed_while(rel));
+        return Err(format!("{rel} changed while it was read; try again"));
     }
-    let stamp = Stamp::of(&st, &bytes);
-    Ok(Some((bytes, stamp)))
+    Ok(Some((bytes, Stamp::of(&st))))
 }
 
 /// Replaces `rel` beneath `root` with `bytes` all at once (`memory_inbox.rs`): written to a new
@@ -278,9 +247,9 @@ pub(crate) fn replace_beneath(
     let found = unsafe {
         libc::fstatat(dir.as_raw_fd(), name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW)
     } == 0;
-    let now = found.then(|| Meta::of(&st));
-    if now != read.map(|read| read.meta) {
-        return Err(changed_while(rel));
+    let now = found.then(|| Stamp::of(&st));
+    if now != read {
+        return Err(format!("{rel} changed while it was being edited; try again"));
     }
     let mode = if found {
         if st.st_mode & libc::S_IFMT != libc::S_IFREG {
@@ -332,10 +301,10 @@ pub(crate) fn replace_beneath(
         drop_tmp();
         return Err(format!("{rel}: {e}"));
     }
-    let ours = Meta::of(&st);
+    let ours = Stamp::of(&st);
     #[cfg(test)]
     swap_hook(&name, "before");
-    let changed = || changed_while(rel);
+    let changed = || format!("{rel} changed while it was being edited; try again");
     // A version someone saved meanwhile, left under the temporary name rather than removed.
     let kept = || {
         format!(
@@ -346,7 +315,7 @@ pub(crate) fn replace_beneath(
     let at_tmp = |st: &mut libc::stat| {
         // SAFETY: as above.
         (unsafe { libc::fstatat(dirfd, tmp.as_ptr(), st, libc::AT_SYMLINK_NOFOLLOW) } == 0)
-            .then(|| Meta::of(st))
+            .then(|| Stamp::of(st))
     };
     match read {
         // No file was read: made only while there is still none.
@@ -366,7 +335,7 @@ pub(crate) fn replace_beneath(
         // version saved over ours between the two swaps stays under the temporary name.
         Some(read) => match rename(dirfd, &tmp, &name, Rename::Exchange) {
             Ok(()) => {
-                if swapped_out_is(dirfd, &tmp, &read) {
+                if at_tmp(&mut st) == Some(read) {
                     drop_tmp();
                     return Ok(());
                 }
@@ -387,43 +356,6 @@ pub(crate) fn replace_beneath(
             }
         },
     }
-}
-
-/// Whether the file at `tmp` in `dir` (the one a replace swapped out) is still the file as `read`:
-/// the same file, size and time, and the same bytes. Anything it cannot read is not.
-#[cfg(unix)]
-fn swapped_out_is(dir: std::os::fd::RawFd, tmp: &std::ffi::CStr, read: &Stamp) -> bool {
-    use std::os::fd::{AsRawFd as _, FromRawFd as _};
-    // SAFETY: `dir` is open and `tmp` is NUL-terminated; O_NONBLOCK keeps a fifo from blocking.
-    let fd = unsafe {
-        libc::openat(
-            dir,
-            tmp.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-        )
-    };
-    if fd < 0 {
-        return false;
-    }
-    // SAFETY: `fd` was just opened and nothing else owns it.
-    let file = unsafe { std::fs::File::from_raw_fd(fd) };
-    // SAFETY: a zeroed `stat` is a valid out-parameter.
-    let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    // SAFETY: `file` is open and `st` is writable.
-    if unsafe { libc::fstat(file.as_raw_fd(), &mut st) } != 0 || Meta::of(&st) != read.meta {
-        return false;
-    }
-    let size = u64::try_from(st.st_size).unwrap_or(u64::MAX);
-    let mut bytes = Vec::new();
-    if std::io::Read::read_to_end(
-        &mut std::io::Read::take(&file, size.saturating_add(1)),
-        &mut bytes,
-    )
-    .is_err()
-    {
-        return false;
-    }
-    Stamp::of(&st, &bytes) == *read
 }
 
 /// How [`rename`] treats a file already at the new name.
@@ -477,74 +409,17 @@ fn rename(
     if done { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
 
-/// A test's hook: given the file's name and the window.
+/// A test's write into the windows of a replace: `before` the swap, and `after` a swap that
+/// found a change, before the swap back. Given the file's name and the window.
 #[cfg(test)]
-type SwapFn = Box<dyn FnMut(&str, &str)>;
-/// Each `(name, window)` a hook was reached in.
-#[cfg(test)]
-type Reached = std::rc::Rc<std::cell::RefCell<Vec<(String, String)>>>;
-
-#[cfg(test)]
-thread_local! {
-    /// A test's write into the windows of a replace: `before` the swap, and `after` a swap that
-    /// found a change, before the swap back. Given the file's name and the window.
-    ///
-    /// One per test thread, not per process: the harness runs tests on parallel threads, and a
-    /// process-wide hook let one test's hook replace or clear another's before its replace ran,
-    /// so the race it forced never happened. A replace on another thread never sees it, which a
-    /// test catches through [`SwapHook::reached`].
-    static SWAP_HOOK: std::cell::RefCell<Option<(SwapFn, Reached)>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// The hook [`on_swap`] put on this thread; dropping it takes it off.
-#[cfg(test)]
-pub(crate) struct SwapHook {
-    reached: Reached,
-}
-
-#[cfg(test)]
-impl SwapHook {
-    /// Each `(name, window)` the hook was reached in, in order.
-    pub(crate) fn reached(&self) -> Vec<(String, String)> {
-        self.reached.borrow().clone()
-    }
-}
-
-#[cfg(test)]
-impl Drop for SwapHook {
-    fn drop(&mut self) {
-        SWAP_HOOK.with(|slot| slot.borrow_mut().take());
-    }
-}
-
-/// Runs `hook` in the windows of every replace on this thread until the returned guard drops.
-#[cfg(test)]
-pub(crate) fn on_swap(hook: impl FnMut(&str, &str) + 'static) -> SwapHook {
-    let reached = Reached::default();
-    SWAP_HOOK.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        assert!(slot.is_none(), "a swap hook is already on this thread");
-        *slot = Some((Box::new(hook), std::rc::Rc::clone(&reached)));
-    });
-    SwapHook { reached }
-}
+pub(crate) static SWAP_HOOK: std::sync::Mutex<Option<Box<dyn Fn(&str, &str) + Send>>> =
+    std::sync::Mutex::new(None);
 
 #[cfg(test)]
 fn swap_hook(name: &std::ffi::CStr, window: &str) {
-    // Out of the slot while it runs, so the hook may itself replace a file.
-    let Some((mut hook, reached)) = SWAP_HOOK.with(|slot| slot.borrow_mut().take()) else {
-        return;
-    };
-    let name = name.to_string_lossy();
-    reached.borrow_mut().push((name.to_string(), window.to_owned()));
-    hook(&name, window);
-    SWAP_HOOK.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        if slot.is_none() {
-            *slot = Some((hook, reached));
-        }
-    });
+    if let Some(hook) = SWAP_HOOK.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        hook(&name.to_string_lossy(), window);
+    }
 }
 
 /// Elsewhere there is no link-safe open of each step, so no folder file is read.
@@ -576,7 +451,7 @@ pub(crate) fn read_whole_beneath(
 
 /// The start of `rel` beneath `cwd` (at most the cap and a few bytes) and its full size;
 /// `None` when it is not there as a regular file or holds only whitespace.
-pub(crate) fn readable(cwd: &Path, rel: &str) -> Option<(String, u64)> {
+fn readable(cwd: &Path, rel: &str) -> Option<(String, u64)> {
     let file = open_beneath(cwd, rel)?;
     let size = file.metadata().ok()?.len();
     // Never more than the cap and a little: a huge file must not fill memory.
@@ -608,7 +483,7 @@ pub fn moved(parts: Vec<ContextPart>, family: &str, cwd: &Path, from: &Path) -> 
         Some(part) => {
             let text = format!("{note}\n\n{}", part.text.as_deref().unwrap_or_default());
             part.tokens = estimated_tokens(&text);
-            part.text = Some(text.into());
+            part.text = Some(text);
         }
         None => parts.push(ContextPart {
             id: format!("{SOURCE}-moved"),
@@ -620,7 +495,7 @@ pub fn moved(parts: Vec<ContextPart>, family: &str, cwd: &Path, from: &Path) -> 
             measurement: "estimated".into(),
             source_bytes: None,
             channel: Some("user-context".into()),
-            text: Some(note.into()),
+            text: Some(note),
         }),
     }
     parts
@@ -663,10 +538,182 @@ pub fn part(family: &str, cwd: &Path) -> Option<ContextPart> {
         measurement: "estimated".into(),
         source_bytes: Some(bytes),
         channel: Some("user-context".into()),
-        text: Some(text.into()),
+        text: Some(text),
     })
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "folder_instructions_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in files {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn claude_gets_agents_md_when_the_folder_has_no_claude_md() {
+        let dir = folder(&[("AGENTS.md", "codeword KESTREL"), (".codex/config.toml", "")]);
+        let got = part("claude", dir.path()).unwrap();
+        assert_eq!(got.source, SOURCE);
+        assert_eq!(got.label, "Folder instructions (AGENTS.md)");
+        assert!(got.text.unwrap().contains("codeword KESTREL"));
+    }
+
+    #[test]
+    fn a_harness_with_its_own_file_gets_nothing() {
+        let dir = folder(&[("AGENTS.md", "a"), ("CLAUDE.md", "c")]);
+        assert!(part("claude", dir.path()).is_none());
+        assert!(part("codex", dir.path()).is_none());
+        let dir = folder(&[(".claude/CLAUDE.md", "c"), ("AGENTS.md", "a")]);
+        assert!(part("claude", dir.path()).is_none());
+    }
+
+    #[test]
+    fn codex_and_gemini_get_another_harness_file() {
+        let dir = folder(&[("CLAUDE.md", "from claude")]);
+        assert!(part("codex", dir.path()).unwrap().text.unwrap().contains("from claude"));
+        let dir = folder(&[(".cursorrules", "from cursor")]);
+        let got = part("gemini", dir.path()).unwrap();
+        assert_eq!(got.label, "Folder instructions (.cursorrules)");
+        let dir = folder(&[(".github/copilot-instructions.md", "from vscode")]);
+        assert!(part("claude", dir.path()).unwrap().text.unwrap().contains("from vscode"));
+    }
+
+    #[test]
+    fn agents_md_wins_over_the_others_and_an_empty_folder_gets_nothing() {
+        let dir = folder(&[("GEMINI.md", "g"), ("AGENTS.md", "a")]);
+        assert_eq!(part("claude", dir.path()).unwrap().label, "Folder instructions (AGENTS.md)");
+        assert!(part("claude", folder(&[]).path()).is_none());
+        assert!(part("claude", folder(&[("AGENTS.md", "  \n")]).path()).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_never_followed() {
+        let outside = folder(&[("secret.md", "outside")]);
+        let dir = folder(&[]);
+        std::os::unix::fs::symlink(outside.path().join("secret.md"), dir.path().join("AGENTS.md"))
+            .unwrap();
+        assert!(part("claude", dir.path()).is_none());
+    }
+
+    #[test]
+    fn a_claude_sessions_first_turn_carries_the_folders_agents_md_once_captured() {
+        let dir = folder(&[("AGENTS.md", "codeword KESTREL")]);
+        let meta: crate::store::SessionMeta = serde_json::from_value(serde_json::json!({
+            "schema": "acpmux.session.v1", "id": "s", "name": "s", "harness": "claude",
+            "cwd": dir.path(), "status": "idle", "createdAt": 0, "updatedAt": 0,
+        }))
+        .unwrap();
+        let parts =
+            crate::context_inventory::snapshot_session(&meta, &crate::config::Config::default());
+        // The file changing after the session began changes nothing it was given.
+        std::fs::write(dir.path().join("AGENTS.md"), "later").unwrap();
+        let mut blocks = Vec::new();
+        crate::context_inventory::append_snapshot(Some(&parts), &mut blocks);
+        let text: Vec<&str> = blocks.iter().filter_map(|b| b["text"].as_str()).collect();
+        let folder = text.iter().find(|t| t.starts_with("<cmux-folder-context>")).unwrap();
+        assert!(folder.contains("codeword KESTREL"));
+        assert!(!folder.contains("later"));
+    }
+
+    #[test]
+    fn a_native_fork_moved_elsewhere_says_the_old_folders_instructions_no_longer_apply() {
+        let from = folder(&[("AGENTS.md", "old words")]);
+        let to = folder(&[("AGENTS.md", "codeword OSPREY")]);
+        let parts = moved(
+            part("claude", from.path()).into_iter().collect(),
+            "claude",
+            to.path(),
+            from.path(),
+        );
+        let text: Vec<&str> = parts.iter().filter_map(|p| p.text.as_deref()).collect();
+        assert_eq!(text.len(), 1, "the parent's part is replaced, not kept beside the new one");
+        assert!(text[0].contains("no longer apply") && text[0].contains("codeword OSPREY"));
+        assert!(!text[0].contains("old words"));
+        // A folder with no instructions still says the earlier ones are gone.
+        let bare = folder(&[]);
+        let parts = moved(
+            part("claude", from.path()).into_iter().collect(),
+            "claude",
+            bare.path(),
+            from.path(),
+        );
+        assert_eq!(parts.len(), 1);
+        assert!(parts[0].text.as_deref().unwrap().contains("no longer apply"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_on_the_way_is_never_followed() {
+        let outside = folder(&[("copilot-instructions.md", "outside words")]);
+        let dir = folder(&[]);
+        std::os::unix::fs::symlink(outside.path(), dir.path().join(".github")).unwrap();
+        assert!(part("claude", dir.path()).is_none());
+        // A linked folder on the way to the harness's own file is not its own file either.
+        let claude = folder(&[("CLAUDE.md", "c")]);
+        let dir = folder(&[("AGENTS.md", "a")]);
+        std::os::unix::fs::symlink(claude.path(), dir.path().join(".claude")).unwrap();
+        assert_eq!(part("claude", dir.path()).unwrap().label, "Folder instructions (AGENTS.md)");
+    }
+
+    #[test]
+    fn an_empty_file_of_the_harnesses_own_still_counts_as_its_own() {
+        let dir = folder(&[("CLAUDE.md", ""), ("AGENTS.md", "a")]);
+        assert!(part("claude", dir.path()).is_none());
+    }
+
+    #[test]
+    fn a_huge_file_is_read_only_up_to_the_cap() {
+        let dir = folder(&[]);
+        let file = std::fs::File::create(dir.path().join("AGENTS.md")).unwrap();
+        file.set_len(1 << 30).unwrap();
+        // A sparse 1 GiB file of zeros: read whole, the test would take a gigabyte.
+        let got = part("claude", dir.path()).unwrap();
+        assert_eq!(got.source_bytes, Some(1 << 30));
+        assert!(got.text.unwrap().len() < 2 * MAX_BYTES);
+    }
+
+    #[test]
+    fn a_claude_code_profile_of_its_own_family_reads_claude_md() {
+        let mut cfg = crate::config::Config::default();
+        cfg.harnesses.insert(
+            "claude-sr2".into(),
+            serde_json::from_value(serde_json::json!({
+                "kind": "claude-stdio", "argv": ["sr2"], "family": "claude-sr2",
+            }))
+            .unwrap(),
+        );
+        let family = crate::context_inventory::family_for_folder(&cfg, "claude-sr2");
+        assert_eq!(family, "claude");
+        let dir = folder(&[("CLAUDE.md", "c"), ("AGENTS.md", "a")]);
+        assert!(part(&family, dir.path()).is_none());
+    }
+
+    #[test]
+    fn a_fork_into_another_folder_carries_that_folders_instructions() {
+        let parent = folder(&[("AGENTS.md", "parent words")]);
+        let child = folder(&[("GEMINI.md", "child words")]);
+        let parts =
+            retarget(part("claude", parent.path()).into_iter().collect(), "claude", child.path());
+        assert_eq!(parts.len(), 1);
+        assert!(parts[0].text.as_deref().unwrap().contains("child words"));
+        let none = retarget(parts, "claude", folder(&[]).path());
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn a_long_file_is_cut_on_a_character_boundary() {
+        let long = "é".repeat(MAX_BYTES);
+        let dir = folder(&[("AGENTS.md", &long)]);
+        let text = part("claude", dir.path()).unwrap().text.unwrap();
+        assert!(text.contains("[cut: AGENTS.md is"));
+        assert!(text.len() < long.len());
+    }
+}

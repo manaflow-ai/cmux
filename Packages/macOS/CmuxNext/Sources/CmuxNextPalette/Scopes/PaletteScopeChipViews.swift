@@ -83,8 +83,7 @@ final class PaletteScopeChipView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(PaletteStrings.chipAccessibility(chip.title))
-        // The chip shows its title: no tooltip (a1315's cut 2). VoiceOver hears where a click goes.
-        setAccessibilityHelp(isTop ? nil : PaletteStrings.backTo(chip.title))
+        themedToolTip = isTop ? PaletteStrings.chipAccessibility(chip.title) : PaletteStrings.backTo(chip.title)
         setAccessibilityIdentifier("palette.scopeChip.\(chip.scope.rawValue)")
     }
 
@@ -134,7 +133,7 @@ final class PaletteScopeChipView: NSView {
                 }
                 layer?.borderColor = Palette.separator.cgColor
                 layer?.borderWidth = ink.outlined ? Metrics.dividerThickness : 0
-                layer?.cornerRadius = Metrics.buttonCornerRadius(fitting: bounds.size)
+                layer?.cornerRadius = bounds.height / 2
             } else {
                 layer?.backgroundColor = nil
                 layer?.borderWidth = 0

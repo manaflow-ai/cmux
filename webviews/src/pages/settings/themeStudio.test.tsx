@@ -7,8 +7,7 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, click, fire, ops, renderCard, run, settle } = await import("./testing");
-const { ThemeStudio } = await import("./components/ThemeStudio");
+const { changeValue, click, fire, ops, renderPage, run, settle } = await import("./testing");
 const { act } = await import("react");
 
 let page: Rendered | null = null;
@@ -30,14 +29,14 @@ async function until(ready: () => boolean, what: string) {
 const theme = (page: Rendered) => page.container.querySelector<HTMLElement>('[data-card="theme"]')!;
 
 test("the preview shows the configured theme and its derived contrast", async () => {
-  page = await renderCard(<ThemeStudio />, { mock: { values: { "appearance.theme": "Dracula" } } });
+  page = await renderPage({ path: "/settings/theme", mock: { values: { "appearance.theme": "Dracula" } } });
   expect(theme(page).querySelector("[data-theme-preview]")?.getAttribute("data-theme-preview")).toBe("Dracula");
   expect(theme(page).querySelector("[data-contrast]")?.textContent).toMatch(/text \d+(\.\d)?:1/);
   expect(ops(page.provider, "cmux.settings.theme.colors").length).toBe(1);
 });
 
 test("an override in a narrower scope shows inline, and Reset clears that level", async () => {
-  page = await renderCard(<ThemeStudio />);
+  page = await renderPage({ path: "/settings/theme" });
   const note = theme(page).querySelector<HTMLElement>('[data-override="workspace"]')!;
   expect(note.textContent).toContain("Overridden in this workspace by Dracula");
   expect(page.container.querySelector('input[name="theme-level"]')).toBeNull();
@@ -47,7 +46,7 @@ test("an override in a narrower scope shows inline, and Reset clears that level"
 });
 
 test("picking a theme writes appearance.theme; Match System Appearance writes a pair", async () => {
-  page = await renderCard(<ThemeStudio />);
+  page = await renderPage({ path: "/settings/theme" });
   await run(() => page!.store.set("appearance.theme", "Tokyo Night"));
   expect(theme(page).querySelector("[data-theme-picker]")?.textContent).toContain("Tokyo Night");
   await click(theme(page).querySelector('[data-theme-row="match"] [role=switch]')!);
@@ -62,7 +61,7 @@ test("picking a theme writes appearance.theme; Match System Appearance writes a 
 });
 
 test("the app theme (appearance.appTheme) matches the terminal theme until it names one", async () => {
-  page = await renderCard(<ThemeStudio />);
+  page = await renderPage({ path: "/settings/theme" });
   const app = () => theme(page!).querySelector<HTMLElement>('[data-theme-row="app"]')!;
   expect(app().textContent).toContain("Match Terminal Theme");
   await run(() => page!.store.set("appearance.appTheme", "Gruvbox Dark"));
@@ -73,7 +72,7 @@ test("the app theme (appearance.appTheme) matches the terminal theme until it na
 });
 
 test("an unset theme previews the Ghostty config's own colors from the host", async () => {
-  page = await renderCard(<ThemeStudio />);
+  page = await renderPage({ path: "/settings/theme" });
   const preview = theme(page).querySelector("[data-theme-preview]")!;
   expect(preview.getAttribute("data-theme-preview")).toBe("Use Ghostty Config");
   // The mock's config is Apple System Colors (#1e1e1e); the preview draws its background.
@@ -81,7 +80,7 @@ test("an unset theme previews the Ghostty config's own colors from the host", as
 });
 
 test("a theme shows as a round ball: its background, its text color and its six hues, the accent hue largest", async () => {
-  page = await renderCard(<ThemeStudio />, { mock: { values: { "appearance.theme": "Dracula" } } });
+  page = await renderPage({ path: "/settings/theme", mock: { values: { "appearance.theme": "Dracula" } } });
   const ball = theme(page).querySelector<SVGElement>("[data-theme-picker] [data-theme-ball]")!;
   expect(ball.getAttribute("data-theme-ball")).toBe("Dracula");
   // Only circles: no rounded rectangles or pills.
@@ -108,7 +107,7 @@ test("a theme shows as a round ball: its background, its text color and its six 
 });
 
 test("a theme previews live in the app before it is picked: hover or arrows, right-click pins it, Escape reverts", async () => {
-  page = await renderCard(<ThemeStudio />);
+  page = await renderPage({ path: "/settings/theme" });
   await click(theme(page).querySelector('[data-theme-row="app"] [data-theme-picker]')!);
   const option = (name: string) => document.querySelector<HTMLElement>(`[data-theme-option="${name}"]`)!;
   const previews = () => ops(page!.provider, "cmux.settings.preview");
@@ -124,7 +123,7 @@ test("a theme previews live in the app before it is picked: hover or arrows, rig
 });
 
 test("a late theme save cannot end a newer preview after the picker reopens", async () => {
-  page = await renderCard(<ThemeStudio />);
+  page = await renderPage({ path: "/settings/theme" });
   let resolveSave!: () => void;
   page.store.set = (() =>
     new Promise<void>((resolve) => (resolveSave = resolve))) as unknown as Rendered["store"]["set"];
@@ -146,7 +145,7 @@ test("a late theme save cannot end a newer preview after the picker reopens", as
 });
 
 test("a late cleanup for one key cannot end the newer preview of another: the host holds one preview", async () => {
-  page = await renderCard(<ThemeStudio />);
+  page = await renderPage({ path: "/settings/theme" });
   const terminal = {};
   const app = {};
   page.store.preview("appearance.theme", "Dracula", terminal);
@@ -162,7 +161,7 @@ test("a late cleanup for one key cannot end the newer preview of another: the ho
 
 test("a late theme save leaves the pointer's pending preview in the reopened picker alone", async () => {
   const { DWELL_MS } = await import("./components/ThemePicker");
-  page = await renderCard(<ThemeStudio />);
+  page = await renderPage({ path: "/settings/theme" });
   let resolveSave!: () => void;
   page.store.set = (() =>
     new Promise<void>((resolve) => (resolveSave = resolve))) as unknown as Rendered["store"]["set"];
@@ -173,9 +172,7 @@ test("a late theme save leaves the pointer's pending preview in the reopened pic
   await fire(search, "keydown", { key: "ArrowDown" });
   await fire(search, "keydown", { key: "Enter" });
   await click(button);
-  // Past a menu's worth of themes the picker mounts only the rows in view, as divs, not li (#46242).
-  const row = (name: string) =>
-    document.querySelector<HTMLElement>(`[data-theme-option="${name}"]`)!.closest(".ui-combobox-item")!;
+  const row = (name: string) => document.querySelector<HTMLElement>(`[data-theme-option="${name}"]`)!.closest("li")!;
   const names = [...document.querySelectorAll<HTMLElement>("[data-theme-option]")].map((el) =>
     el.getAttribute("data-theme-option")!,
   );
@@ -197,11 +194,9 @@ test("a late theme save leaves the pointer's pending preview in the reopened pic
 
 test("a pointer passing over themes previews nothing until it rests; the arrow keys preview at once", async () => {
   const { DWELL_MS } = await import("./components/ThemePicker");
-  page = await renderCard(<ThemeStudio />);
+  page = await renderPage({ path: "/settings/theme" });
   await click(theme(page).querySelector('[data-theme-row="app"] [data-theme-picker]')!);
-  // Past a menu's worth of themes the picker mounts only the rows in view, as divs, not li (#46242).
-  const row = (name: string) =>
-    document.querySelector<HTMLElement>(`[data-theme-option="${name}"]`)!.closest(".ui-combobox-item")!;
+  const row = (name: string) => document.querySelector<HTMLElement>(`[data-theme-option="${name}"]`)!.closest("li")!;
   const previews = () => ops(page!.provider, "cmux.settings.preview");
   const pointer = (element: Element) =>
     act(async () => {
@@ -235,7 +230,8 @@ test("a pointer passing over themes previews nothing until it rests; the arrow k
 });
 
 test("a theme with color edits reads as custom and previews its edited colors", async () => {
-  page = await renderCard(<ThemeStudio />, {
+  page = await renderPage({
+    path: "/settings/theme",
     mock: {
       values: {
         "appearance.theme": "Dracula",
@@ -256,7 +252,8 @@ test("a theme with color edits reads as custom and previews its edited colors", 
 });
 
 test("each theme color is editable: sliders and snaps preview live, Done keeps the edit, Escape reverts", async () => {
-  page = await renderCard(<ThemeStudio />, {
+  page = await renderPage({
+    path: "/settings/theme",
     mock: { values: { "appearance.theme": "Dracula", "appearance.themeEdits": { "Dracula/1": "#ff0000" } } },
   });
   const token = (name: string) => theme(page!).querySelector<HTMLButtonElement>(`[data-token="${name}"]`)!;
@@ -303,7 +300,8 @@ test("each theme color is editable: sliders and snaps preview live, Done keeps t
 });
 
 test("a theme color below its contrast floor says so and Raise Contrast lifts it; Reset drops the edit", async () => {
-  page = await renderCard(<ThemeStudio />, {
+  page = await renderPage({
+    path: "/settings/theme",
     mock: { values: { "appearance.theme": "Dracula", "appearance.themeEdits": { "Dracula/1": "#ff0000" } } },
   });
   const tuner = () => document.querySelector<HTMLElement>("[data-token-tuner]");
@@ -336,7 +334,8 @@ test("a light/dark pair shows the side for the Mac's appearance, not the window'
       removeEventListener() {},
     }) as unknown as MediaQueryList) as typeof window.matchMedia;
   try {
-    page = await renderCard(<ThemeStudio />, {
+    page = await renderPage({
+      path: "/settings/theme",
       mock: { values: { "appearance.theme": "light:GitHub Light,dark:Dracula" } },
       setup: (provider) =>
         provider.setHost({ ...provider.host, theme: { ...provider.host.theme!, system_scheme: "light" } }),
@@ -353,99 +352,9 @@ test("a light/dark pair shows the side for the Mac's appearance, not the window'
 test("with an App Theme set, a space or workspace theme says it replaces the App Theme in its window too", async () => {
   // A workspace theme colors its window's chrome (the room shows its workspace's colors), App Theme
   // or not: the note must not read as if only the terminal theme gave way.
-  page = await renderCard(<ThemeStudio />, { mock: { values: { "appearance.appTheme": "GitHub Light" } } });
+  page = await renderPage({ path: "/settings/theme", mock: { values: { "appearance.appTheme": "GitHub Light" } } });
   const note = theme(page).querySelector<HTMLElement>('[data-override="workspace"]')!;
   expect(note.textContent).toContain("Overridden in this workspace by Dracula, App Theme included");
   await run(() => page!.store.reset("appearance.appTheme"));
   expect(theme(page).querySelector('[data-override="workspace"]')?.textContent).not.toContain("App Theme included");
-});
-
-// Leo, 2026-11-04: "theme previews, like for not just the terminal, but the app itself". With an
-// App Theme of its own, the app shows terminal theme previews only on the terminals; Preview on the
-// Whole App previews and picks the terminal theme with the App Theme matching it.
-test("Preview on the Whole App previews a terminal theme on the chrome too, and a pick makes the app match", async () => {
-  page = await renderCard(<ThemeStudio />, {
-    mock: { values: { "appearance.theme": "Nord", "appearance.appTheme": "Rose Pine" } },
-  });
-  const row = () => theme(page!).querySelector<HTMLElement>('[data-theme-row="whole-app"]');
-  expect(row()).not.toBeNull();
-  const option = (name: string) => document.querySelector<HTMLElement>(`[data-theme-option="${name}"]`)!;
-  const previews = () => ops(page!.provider, "cmux.settings.preview");
-  // Off: a terminal theme preview is the terminal's alone.
-  await click(theme(page).querySelector('[data-theme-row="single"] [data-theme-picker]')!);
-  await fire(option("Dracula"), "contextmenu");
-  expect(previews().at(-1)).toEqual({ key: "appearance.theme", value: "Dracula" });
-  await fire(document.querySelector<HTMLElement>(".theme-search")!, "keydown", { key: "Escape" });
-  // On: the same preview carries the App Theme matching the terminal, and the hero draws it.
-  await click(row()!.querySelector<HTMLElement>("[role=switch]")!);
-  await click(theme(page).querySelector('[data-theme-row="single"] [data-theme-picker]')!);
-  await fire(option("Dracula"), "contextmenu");
-  expect(previews().at(-1)).toEqual({
-    key: "appearance.theme",
-    value: "Dracula",
-    also: [{ key: "appearance.appTheme", value: "followTerminal" }],
-  });
-  expect(ops(page.provider, "cmux.settings.set")).toEqual([]);
-  // A pick writes the terminal theme and puts the App Theme back to matching it.
-  await fire(option("Dracula"), "mousedown");
-  await until(() => ops(page!.provider, "cmux.settings.set").length === 2, "the App Theme follow mode");
-  expect(ops(page.provider, "cmux.settings.set")).toEqual([
-    { key: "appearance.theme", value: "Dracula" },
-    { key: "appearance.appTheme", value: "followTerminal" },
-  ]);
-  expect(ops(page.provider, "cmux.settings.reset")).toEqual([]);
-});
-
-// A whole-app pick whose terminal write is refused keeps the App Theme: the follow mode waits for the write.
-test("Preview on the Whole App: a refused terminal pick leaves the App Theme as it was", async () => {
-  page = await renderCard(<ThemeStudio />, {
-    mock: {
-      values: { "appearance.theme": "Nord", "appearance.appTheme": "Rose Pine" },
-      failing: { "cmux.settings.set": "cmux.settings.invalid" },
-    },
-  });
-  const row = () => theme(page!).querySelector<HTMLElement>('[data-theme-row="whole-app"]');
-  const option = (name: string) => document.querySelector<HTMLElement>(`[data-theme-option="${name}"]`)!;
-  await click(row()!.querySelector<HTMLElement>("[role=switch]")!);
-  await click(theme(page).querySelector('[data-theme-row="single"] [data-theme-picker]')!);
-  await fire(option("Dracula"), "mousedown");
-  await until(() => ops(page!.provider, "cmux.settings.set").length > 0, "the terminal theme write");
-  // fixed-wait: proving the follow mode never goes out needs a quiet window after the refused write.
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(ops(page.provider, "cmux.settings.reset")).toEqual([]);
-  expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key: "appearance.theme", value: "Dracula" }]);
-});
-
-test("Open Theme File, below the Theme File row, asks the host to open the theme file", async () => {
-  page = await renderCard(<ThemeStudio />);
-  const row = theme(page).querySelector<HTMLElement>('[data-theme-row="themeFileOpen"]')!;
-  expect(row.previousElementSibling?.getAttribute("data-row-key")).toBe("appearance.themeFile");
-  await click(row.querySelector<HTMLButtonElement>('[data-theme-file-action="open"]')!);
-  expect(ops(page.provider, "cmux.settings.theme.file.open")).toEqual([{}]);
-});
-
-test("an Open Theme File the host could not make says so on the Theme File row, its reason as the detail", async () => {
-  page = await renderCard(<ThemeStudio />, {
-    setup: (provider) => {
-      provider.themeFileRefusal = "cmux theme export: cannot write themes/my-look.json";
-    },
-  });
-  const button = theme(page).querySelector<HTMLButtonElement>('[data-theme-file-action="open"]')!;
-  await click(button);
-  const row = theme(page).querySelector<HTMLElement>('[data-row-key="appearance.themeFile"]')!;
-  const error = row.querySelector<HTMLElement>(".row-error");
-  expect(error?.textContent).toBe("Could not open the theme file.");
-  expect(error?.title).toBe("cmux theme export: cannot write themes/my-look.json");
-  page.provider.themeFileRefusal = null;
-  await click(button);
-  expect(row.querySelector(".row-error")).toBeNull();
-});
-
-test("a second Open Theme File before the first answers sends nothing (both would race for one new name)", async () => {
-  page = await renderCard(<ThemeStudio />);
-  const store = page.store;
-  await run(() => Promise.all([store.openThemeFile(), store.openThemeFile()]));
-  expect(ops(page.provider, "cmux.settings.theme.file.open")).toEqual([{}]);
-  await run(() => store.openThemeFile());
-  expect(ops(page.provider, "cmux.settings.theme.file.open")).toEqual([{}, {}]);
 });

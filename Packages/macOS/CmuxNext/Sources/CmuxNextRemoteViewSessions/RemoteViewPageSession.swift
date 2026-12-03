@@ -102,7 +102,7 @@ public final class RemoteViewPageSession {
     /// control and Hand back in view (`RemoteModeControl.takeOver`).
     private init(record: RemoteViewTabRecord, first: RemoteRdStreamTransport,
                  make: @escaping @MainActor (_ control: Bool) -> RemoteRdStreamTransport?, closeTab: @escaping @MainActor () -> Void,
-                 displayName: String? = nil, personInput: (@MainActor () -> Void)? = nil) {
+                 displayName: String? = nil) {
         let rdSource = RemoteRdDebugSource(first)
         source = rdSource
         rd = (rdSource, make)
@@ -113,15 +113,14 @@ public final class RemoteViewPageSession {
         keepsSessionWhenHidden = record.cloudDesktop
         pane = RemoteDesktopPane(hostName: displayName ?? record.host, source: rdSource,
                                  inputSink: RemoteRdDebugInputSink(source: rdSource),
-                                 initialMode: Self.startsInControl(record) ? .control : .view, scaling: Self.scaling(record),
+                                 initialMode: Self.startsInControl(record) ? .control : .view,
                                  viaCloudTunnel: record.cloudDesktop, modeControl: record.cloudDesktop ? .takeOver : .toggle)
         pane.handlers.stop = { [weak self] in
             self?.rdStopped = true
-            rdSource.transport.stop(reason: "pane stop pressed")
+            rdSource.transport.stop()
         }
         pane.handlers.reconnect = { [weak self] in self?.reconnect() }
         pane.handlers.close = closeTab
-        if let personInput { pane.handlers.personInput = personInput }
         if record.cloudDesktop {
             pane.handlers.selectMode = { [weak self] mode in self?.switchMode(control: mode == .control) }
         }
@@ -147,7 +146,7 @@ public final class RemoteViewPageSession {
         guard visible, !rdStopped else {
             if liveWhileHidden {
                 hiddenStop?.cancel()
-                endHiddenSession(reason: "mode switched while hidden")
+                endHiddenSession()
             }
             return
         }
@@ -166,17 +165,6 @@ public final class RemoteViewPageSession {
         guard pane.state.modeControl == .takeOver else { return false }
         pane.selectMode(mode)
         return true
-    }
-
-    /// A quality preset for this session, as the toolbar's Quality menu sets it (`remote.setQuality`).
-    public func selectQuality(_ preset: RemoteQualityPreset) {
-        pane.selectQuality(preset)
-    }
-
-    /// What a row of the toolbar's Quality menu runs instead of applying itself (the App's `remote.setQuality`).
-    public var pickQuality: ((RemoteQualityPreset) -> Void)? {
-        get { pane.handlers.pickQuality }
-        set { pane.handlers.pickQuality = newValue }
     }
 
     /// The pane (tests).
@@ -225,8 +213,7 @@ public final class RemoteViewPageSession {
     public func useLoginKeychain(_ loginKeychain: LoginKeychain) {}
     #endif
 
-    /// A new session (the pane's retry of a lost path, or the person's Reconnect after an end
-    /// they chose to resume): a new transport, a new subscription.
+    /// Reconnect on an ended session: a new transport, a new subscription.
     private func reconnect() {
         rdStopped = false
         pane.stop()
@@ -290,7 +277,6 @@ public final class RemoteViewPageSession {
         if liveWhileHidden {
             liveWhileHidden = false
             pane.start()
-            pane.resumeInterruptedReconnect()
             return
         }
         #if DEBUG
@@ -323,42 +309,41 @@ public final class RemoteViewPageSession {
                 // wakeup-allow: one cancellable deadline per hide; showing the tab again cancels it.
                 try? await Task.sleep(for: Self.cloudHideGrace)
                 guard !Task.isCancelled else { return }
-                self?.endHiddenSession(reason: "cloud hide grace expired")
+                self?.endHiddenSession()
             }
             return
         }
-        endHiddenSession(reason: "tab hidden")
+        endHiddenSession()
     }
 
     /// The tab closed: drawing and the session end now, with no hide grace.
     public func end() {
         pause()
         hiddenStop?.cancel()
-        endHiddenSession(reason: "tab ended")
+        endHiddenSession()
     }
 
     /// Ends the session of a hidden tab: the host stops streaming to it.
-    private func endHiddenSession(reason: String) {
+    private func endHiddenSession() {
         hiddenStop = nil
         liveWhileHidden = false
         #if DEBUG
         vnc?.stop()
         #endif
         // A hidden or closed tab ends its rd session: the host stops streaming to it.
-        rd?.source.transport.stop(reason: reason)
+        rd?.source.transport.stop()
     }
 
     /// A session for `record`, or nil when this build cannot show it. `cloudTransport` makes the
     /// transports of a Cloud machine's desktop (`via=cloud`) over the app's Cloud tunnel; nil, or
-    /// nil for that machine (signed out, no address), shows "not available". `personInput` hears the
-    /// person's input to a Cloud machine's `cmux-rd` desktop (it keeps their hold on its computer).
+    /// nil for that machine (signed out, no address), shows "not available".
     public static func make(record: RemoteViewTabRecord, closeTab: @escaping @MainActor () -> Void,
                             cloudTransport: CloudDesktopTransport? = nil, cloudRd: CloudRdTransport? = nil,
-                            displayName: String? = nil, personInput: (@MainActor () -> Void)? = nil) -> RemoteViewPageSession? {
+                            displayName: String? = nil) -> RemoteViewPageSession? {
         if record.cloudRd {
             guard RemoteViewAvailability().isCloudRdAvailable, let make = cloudRd?(record.host),
                   let first = make(startsInControl(record)) else { return nil }
-            return RemoteViewPageSession(record: record, first: first, make: make, closeTab: closeTab, displayName: displayName, personInput: personInput)
+            return RemoteViewPageSession(record: record, first: first, make: make, closeTab: closeTab, displayName: displayName)
         }
         #if DEBUG
         guard RemoteViewAvailability().isAvailable else { return nil }

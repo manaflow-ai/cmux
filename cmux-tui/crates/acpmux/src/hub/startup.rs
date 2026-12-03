@@ -1,21 +1,15 @@
-//! The hub's startup: hold spawns until the login environment, the catalog,
-//! the launcher checks and the vault are ready (`prepare_spawns`), apart from the
-//! chats' logs and adoption, then finish the rest (`finish_startup`).
-//!
-//! Leo, 2026-11-12: "it took well over 90 seconds to start anything... everything waits on
-//! everything". A new chat waited for every agent host's adoption and every hosted chat's log;
-//! now it waits for what an agent start needs, and a chat's own start for its own adoption
-//! (cmuxterm-hq `docs/design/acpmux-per-chat-startup.md`).
+//! The hub's startup: hold spawns until the login environment and the
+//! catalog are ready, check launchers, then let agents start (moved from
+//! `hub/mod.rs` unchanged).
 
 use super::Hub;
 use crate::config::Config;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-/// How long a new session waits for an agent start to be ready ([`Hub::wait_spawn_ready_within`]):
-/// the login shell (at most two `login_env::TIMEOUT` reads, only with no cache), the launcher
-/// checks (at most 20 s each, at once) and a first vault pull. Not adoption, which no new session
-/// waits for; a preparation still not done by then is stuck, and the caller hears where.
+/// How long a new session waits for the daemon's startup ([`Hub::wait_startup_within`]). Long
+/// enough for a loaded machine's adoption (each host's first hello is bounded, eight at once) and
+/// its login shell; a startup still not done by then is stuck, and the caller hears where.
 // timeout: a create must answer; a wedged startup otherwise held every new session forever.
 pub(crate) const NEW_SESSION_STARTUP_WAIT: std::time::Duration =
     std::time::Duration::from_secs(180);
@@ -58,8 +52,6 @@ impl Hub {
     pub fn begin_startup(&self, login_env: bool) {
         self.login_env_requested.store(login_env, Ordering::SeqCst);
         self.startup_ready.send_replace(false);
-        self.kept_list_probes.send_replace(false);
-        self.spawn_ready.send_replace(false);
         self.catalog_ready.send_replace(false);
         self.model_caches_ready.send_replace(false);
     }
@@ -76,27 +68,28 @@ impl Hub {
         }
         // Startup's work is done here (`loading.startupDone`); the sync after it is not startup.
         self.end_startup_work();
-        let config = self.config.read().await.clone();
-        // The fleet memory mount (`memory_mount.rs`) runs beside it; each returns when off.
-        tokio::join!(
-            crate::artifacts_sync::run_background(config.clone(), &self.shutdown),
-            crate::memory_mount::run_background(config, &self.shutdown),
-        );
+        crate::artifacts_sync::run_background(self.clone()).await;
     }
 
-    /// What an agent start needs, run beside the chats' logs and adoption (`daemon.rs`): the
-    /// last model lists, the login environment (when requested), the catalog reloaded so PATH
-    /// discovery sees it, the launcher checks and the vault. Then agents may start
-    /// (`spawn_ready`). Returns whether the catalog was reloaded (its probes already started).
-    pub async fn prepare_spawns(self: &Arc<Self>) -> bool {
-        let gauges = crate::gauges::global();
+    /// Background startup: import the login environment (when requested),
+    /// reload the catalog so PATH discovery sees it, check launchers, then
+    /// let spawns through and probe models.
+    pub async fn finish_startup(self: &Arc<Self>) {
+        // deny-all or review as the default policy in config.json, a lockdown (`policy_mode.rs`):
+        // every chat without a policy of its own follows it. A stopped chat's saved mode is
+        // written now; an adopted agent is reached once startup is done (`child_for` waits for it).
+        if matches!(
+            self.config.read().await.permission_policy,
+            crate::config::PermissionPolicy::DenyAll | crate::config::PermissionPolicy::Review
+        ) {
+            let hub = self.clone();
+            tokio::spawn(async move { hub.follow_default_policy().await });
+        }
+        // Prompts queued under the previous daemon, after any adopted turn (`queue.rs`).
+        self.resume_queues();
         // The last live model lists and the ACP agents' last probed lists (OpenCode, Gemini),
         // before anything slow; `_acpmux/models` waits for them.
-        {
-            let _phase = gauges.phase("model caches");
-            self.load_model_caches().await;
-        }
-        let login_phase = gauges.phase("login environment");
+        self.load_model_caches().await;
         let login_env = self.login_env_requested.load(Ordering::SeqCst);
         let mut reloaded = false;
         if login_env {
@@ -112,80 +105,33 @@ impl Hub {
             if cached {
                 reloaded = self.after_login_env().await;
             }
-            // A read slower than `login_env::TIMEOUT` is read again in the background with
-            // longer limits (`login_env::settle`), never waited on by a spawn: the daemon caches
-            // the login environment even when no agent starts to ask for it.
-            if plan.run_shell && plan.wait && crate::login_env::import().await {
-                reloaded = self.after_login_env().await || reloaded;
-            }
-            if plan.run_shell {
-                // Awaited above, only `settle` runs here (free when that read answered).
-                let read = !plan.wait;
+            if plan.run_shell && plan.wait {
+                if crate::login_env::import().await {
+                    reloaded = self.after_login_env().await || reloaded;
+                }
+            } else if plan.run_shell {
                 let hub = self.clone();
                 tokio::spawn(async move {
-                    let changed = read && crate::login_env::import().await;
-                    if crate::login_env::settle().await || changed {
+                    if crate::login_env::import().await {
                         hub.after_login_env().await;
                     }
                 });
             }
         }
-        drop(login_phase);
         self.catalog_ready.send_replace(true);
-        {
-            let _phase = gauges.phase("verify launchers");
-            self.verify_launchers().await;
-        }
+        self.verify_launchers().await;
         // The person's vault (`crate::vault`): a joined machine with no vault
         // state pulls it before the first agent spawns (at most a few seconds),
         // then every 15 minutes; its env goes to every local agent.
-        {
-            let _phase = gauges.phase("vault");
-            crate::vault::start_worker().await;
-        }
-        self.spawn_ready.send_replace(true);
-        gauges.mark("agents may spawn");
-        tracing::info!("agents may start");
-        reloaded
-    }
-
-    /// The rest of startup, once the chats' logs, adoption and policy holds are done and
-    /// [`Self::prepare_spawns`] returned `reloaded`: queues resume, startup is marked done, the
-    /// warm pool and model probes start.
-    pub async fn finish_startup(self: &Arc<Self>) {
-        let reloaded = self.prepare_spawns().await;
-        self.finish_startup_after_prepare(reloaded).await;
-    }
-
-    /// Completes startup after the independent spawn preparation has finished. The daemon uses
-    /// this form so agent starts can proceed while chat logs and remote adoption continue.
-    pub async fn finish_startup_after_prepare(self: &Arc<Self>, reloaded: bool) {
-        // deny-all or review as the default policy in config.json, a lockdown (`policy_mode.rs`):
-        // every chat without a policy of its own follows it. A stopped chat's saved mode is
-        // written now; an adopted agent is reached once startup is done (`child_for` waits for it).
-        if matches!(
-            self.config.read().await.permission_policy,
-            crate::config::PermissionPolicy::DenyAll | crate::config::PermissionPolicy::Review
-        ) {
-            let hub = self.clone();
-            tokio::spawn(async move { hub.follow_default_policy().await });
-        }
-        // Prompts queued under the previous daemon, after any adopted turn (`queue.rs`).
-        {
-            let _phase = crate::gauges::global().phase("resume queues");
-            self.resume_queues();
-        }
+        crate::vault::start_worker().await;
         self.startup_ready.send_replace(true);
-        self.open_kept_list_probes_after(super::model_probe::KEPT_LIST_PROBE_DEFER);
         self.care_worker();
-        // Keeps a locked Mac from idle sleep while a turn runs (`lock_bridge.rs`): opt-in.
-        self.lock_bridge_worker();
         // A spare for each harness this machine used (`pool/spare.rs`).
         {
             let hub = self.clone();
             tokio::spawn(async move { hub.restore_spares().await });
         }
-        tracing::info!("startup complete");
+        tracing::info!("startup complete; agents may spawn");
         // Probes and one-shots of earlier runs left files behind: remove them.
         let _ = tokio::task::spawn_blocking(|| {
             crate::qos::background(crate::probe_cleanup::at_daemon_start)
@@ -220,21 +166,16 @@ impl Hub {
         let _ = rx.wait_for(|ready| *ready).await;
     }
 
-    /// Wait until an agent may start ([`Self::prepare_spawns`]; immediate outside a daemon). A
-    /// chat's own start waits for its own adoption too (`wait_adopted`), not for this.
-    pub(crate) async fn wait_spawn_ready(&self) {
-        let mut rx = self.spawn_ready.subscribe();
-        let _ = rx.wait_for(|ready| *ready).await;
-    }
-
-    /// [`Hub::wait_spawn_ready`] for a request that must answer: past `wait` it fails with a
-    /// retryable `deadline_exceeded` that names the startup phase it waited on.
-    pub(crate) async fn wait_spawn_ready_within(
+    /// [`Hub::wait_startup`] for a request that must answer: past `wait` it fails with a
+    /// retryable `deadline_exceeded` that names the startup phase it waited on
+    /// (`loading_status`). A startup that never ends (one agent host that never answers its
+    /// adoption hello) otherwise left every `session/new` with no reply at all.
+    pub(crate) async fn wait_startup_within(
         &self,
         wait: std::time::Duration,
         undone: &str,
     ) -> Result<(), crate::rpc::RpcError> {
-        if tokio::time::timeout(wait, self.wait_spawn_ready()).await.is_ok() {
+        if tokio::time::timeout(wait, self.wait_startup()).await.is_ok() {
             return Ok(());
         }
         let phase = self.loading_status()["phase"].as_str().unwrap_or("unknown").to_owned();

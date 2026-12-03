@@ -24,6 +24,7 @@ import "../../src/agent-session/acpmux/composerLocation.css";
 import "../../src/agent-session/acpmux/composerAttachments.css";
 import "../../src/agent-session/acpmux/markdownField.css";
 import "../../src/agent-session/acpmux/modelPicker.css";
+import "../../src/agent-session/acpmux/keys.css";
 import "../../src/agent-session/acpmux/newtab/screen.css";
 import "../../src/agent-session/acpmux/newtab/history.css";
 import "../../src/agent-session/acpmux/threadMinimap/threadMinimap.css";
@@ -43,6 +44,7 @@ const view = createRoot(root);
         <div className="acpmux-permission acpmux-asks-stack">
           <PermissionPanel
             state={state}
+            working
             onRespond={() => {}}
             onRetry={() => {}}
             onRevoke={() => {}}

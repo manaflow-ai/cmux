@@ -200,10 +200,7 @@
     "signupPendingBody": "ប្រសិនបើអ្នកមានគណនីរួចហើយ សូមចូលដោយប្រើវិធីដែលអ្នកបានប្រើពីមុន។ ប្រសិនបើអ្នកទើបបង្កើតគណនី សូមបញ្ជាក់អ៊ីមែលរបស់អ្នកមុនពេលចូល។",
     "genericTitle": "មិនអាចបញ្ចប់ការចូលបានទេ",
     "genericBody": "សូមព្យាយាមម្តងទៀត។ ប្រសិនបើបញ្ហានៅតែមាន សូមទាក់ទងជំនួយ។",
-    "backToSignIn": "ត្រឡប់ទៅការចូល",
-    "chatgptLinkTitle": "ចូលម្តងដើម្បីភ្ជាប់ ChatGPT",
-    "chatgptLinkBody": "អ៊ីមែលនេះមានគណនី cmux រួចហើយ។ ចូលដោយវិធីដែលអ្នកបានប្រើពីមុន ហើយ ChatGPT នឹងត្រូវបានភ្ជាប់ទៅគណនីនោះ។",
-    "chatgptEmailUnverifiedBody": "អ៊ីមែលនៃគណនី ChatGPT របស់អ្នកមិនទាន់បានផ្ទៀងផ្ទាត់ទេ។ សូមផ្ទៀងផ្ទាត់វាជាមួយ OpenAI ឬចូលដោយវិធីផ្សេង។"
+    "backToSignIn": "ត្រឡប់ទៅការចូល"
   },
   "cloudPublicationAccess": {
     "title": "អ្នកមិនមានសិទ្ធិចូលប្រើទេ",
@@ -2507,7 +2504,7 @@
       "socketModeDesc": "បដិសេធមុខងារចូលប្រើ (cmuxOnly, allowAll, off)។ ទទួលផងដែរ cmux-only/cmux_only និង allow-all/allow_all",
       "workspaceIdDesc": "កំណត់ស្វ័យប្រវត្តិ: ID workspace បច្ចុប្បន្ន",
       "surfaceIdDesc": "កំណត់ស្វ័យប្រវត្តិ: ID surface បច្ចុប្បន្ន",
-      "termProgramDesc": "កំណត់ទៅ cmux",
+      "termProgramDesc": "កំណត់ទៅ ghostty",
       "termDesc": "កំណត់ទៅ xterm-ghostty",
       "envCallout": "តម្លៃ CMUX_SOCKET_MODE ចាស់ full និង notifications នៅតែទទួលបានសម្រាប់ភាពឆបគ្នា។",
       "detectingCmux": "កំណត់ cmux",
@@ -3409,8 +3406,7 @@
       "darkArt": "សិល្បៈងងឹត",
       "museumIcons": "ស្នាដៃល្បីៗក្នុងសារមន្ទីរ",
       "calm": "ស្ងប់ស្ងាត់",
-      "dore": "ដូរេ",
-      "eastAsian": "គំនូរអាស៊ីបូព៌ា"
+      "dore": "ដូរេ"
     }
   },
   "deeplink": {
@@ -5496,9 +5492,7 @@
     "errorInvalidTotp": "លេខកូដផ្ទៀងផ្ទាត់ពីរជំហាននេះមិនត្រឹមត្រូវ។",
     "errorSignUpNotAllowed": "មិនអាចបង្កើតគណនីថ្មីបាននៅពេលនេះទេ។",
     "errorPasskey": "ការចូលដោយ passkey មិនបានបញ្ចប់ទេ។ សូមព្យាយាមម្តងទៀត ឬប្រើវិធីផ្សេង។",
-    "errorGeneric": "មានបញ្ហាកើតឡើង។ សូមព្យាយាមម្តងទៀត។",
-    "errorRedirectNotAllowed": "អាសយដ្ឋានចូលរបស់កំណែនេះមិនត្រូវបានអនុញ្ញាតនៅលើ {backend} ទេ។",
-    "backendDevelopment": "backend អភិវឌ្ឍន៍"
+    "errorGeneric": "មានបញ្ហាកើតឡើង។ សូមព្យាយាមម្តងទៀត។"
   },
   "MobileRelease106": {
     "title": "អ្វីដែលថ្មីក្នុង 1.0.6",
@@ -5534,15 +5528,5 @@
     "unavailableTitle": "មិនអាចបញ្ជាក់ការចូលគណនីរបស់អ្នកបានទេ",
     "unavailableBody": "សេវាចូលគណនីរបស់យើងកំពុងរវល់។ សូមរង់ចាំពីរបីវិនាទី រួចបើកការអញ្ជើញម្តងទៀត។ អ្នកមិនចាំបាច់ចូលគណនីម្តងទៀតទេ។",
     "retry": "ព្យាយាមម្តងទៀត"
-  },
-  "connected": {
-    "title": "អ្នកបានចូល {app} ហើយ",
-    "titleGeneric": "អ្នកបានចូលហើយ",
-    "errorTitle": "មិនអាចចូល {app} បានទេ",
-    "errorTitleGeneric": "ការចូលមិនទាន់បានបញ្ចប់",
-    "body": "ត្រឡប់ទៅ cmux វិញដើម្បីបន្ត។",
-    "errorBody": "ត្រឡប់ទៅ cmux វិញ ហើយព្យាយាមម្តងទៀត។",
-    "button": "ត្រឡប់ទៅ cmux",
-    "closeHint": "អ្នកអាចបិទផ្ទាំងនេះបាន។"
   }
 }

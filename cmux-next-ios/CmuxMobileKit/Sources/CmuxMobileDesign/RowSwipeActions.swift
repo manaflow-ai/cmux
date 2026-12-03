@@ -188,7 +188,7 @@ public struct RowSwipeActionButton: View {
             }
             .contentShape(.rect)
         }
-        .buttonStyle(.cmuxPressFill)
+        .buttonStyle(.plain)
         .accessibilityLabel(title)
     }
 }

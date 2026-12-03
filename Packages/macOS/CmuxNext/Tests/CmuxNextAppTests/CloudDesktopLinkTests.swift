@@ -1,4 +1,3 @@
-import AppKit
 @testable import CmuxNextApp
 import CmuxNextBrowser
 import CmuxNextCloud
@@ -44,13 +43,6 @@ import Testing
         #expect(json["token"] == nil)
     }
 
-    /// Settings > Customize "Sharper Text from Linux Machines" (`remoteDesktop.sharpLinuxText`): the hello
-    /// offers `video.sharp_text` only when it is on, so a Linux OpenH264 host codes in screen usage only then.
-    @Test func theHelloOffersSharpTextOnlyWhenAsked() {
-        #expect(!RemoteRdHello.cloudDesktop(install: "test").caps.contains("video.sharp_text"))
-        #expect(RemoteRdHello.cloudDesktop(install: "test", sharpText: true).caps.contains("video.sharp_text"))
-    }
-
     @Test(arguments: [false, true]) func theTransportSendsATokenlessHelloAndTheMode(control: Bool) async throws {
         let carrier = RecordingCarrier()
         let transport = try #require(RemoteRdStreamTransport(carrier: carrier, hello: RemoteRdHello.cloudDesktop(install: "test"),
@@ -83,6 +75,12 @@ import Testing
         #expect(throws: ActionFailure(message: CloudStrings.desktopUnavailable(session.machine.title))) {
             try CloudHandlers.openDesktop(session, context, viewer: "web")
         }
+    }
+
+    /// The phone is never offered a Cloud desktop: it has no carrier route to one yet.
+    @Test func thePhoneIsOfferedNoCloudDesktop() async {
+        let services = MachineIconTests.services()
+        #expect(await services.phoneCloudLinks().desktops == false)
     }
 
     /// Open Desktop has only the carrier viewer: a classic machine (no carrier route), or a cmux-next one
@@ -146,25 +144,6 @@ import Testing
         session.end()
     }
 
-    /// The person's input to a Cloud desktop reaches whoever the session was made with (it keeps
-    /// their hold on the Chief's computer).
-    @Test func theSessionReportsThePersonsInput() throws {
-        var reported = 0
-        let record = try #require(RemoteViewTabRecord(host: "vm-1", target: .virtual, mode: .view, cloudDesktop: true, cloudRd: true))
-        let maybeSession = RemoteViewPageSession.make(record: record, closeTab: {}, cloudRd: { _ in
-            { control in
-                RemoteRdStreamTransport(carrier: RecordingCarrier(), hello: RemoteRdHello.cloudDesktop(install: "test"),
-                                        startKey: "k", control: control)
-            }
-        }, personInput: { reported += 1 })
-        let session = try #require(maybeSession)
-        let controller = session.paneForTesting.view.capture.controller
-        controller.isActive = true
-        controller.pointer((x: 1, y: 1))
-        #expect(reported == 1)
-        session.end()
-    }
-
     /// `remote_view.mode` (release builds): Take over on a Cloud desktop tab's session, as the
     /// button does; a session without Take over refuses.
     @Test func theControlSurfaceSwitchesModeOnACloudDesktop() throws {
@@ -208,45 +187,6 @@ import Testing
         session.resume()
         #expect(made == [false, true], "shown again: a new session, in control")
         session.end()
-    }
-
-    /// The Chief computer's desktop fills the tab (https://github.com/manaflow-ai/cmux/issues/66865):
-    /// its `cmux-rd` host streams the VM's fixed 1920x1080 Xvfb and never resizes it, so the pane fits
-    /// the picture (aspect kept, centered) and follows the tab's size, instead of one stream pixel per
-    /// device pixel (a 960x540 pt box on Retina).
-    @Test func aCloudDesktopFillsThePaneAndFollowsItsSize() throws {
-        let record = try #require(RemoteViewTabRecord(host: "vm-1", target: .virtual, mode: .view, cloudDesktop: true, cloudRd: true))
-        let maybeSession = RemoteViewPageSession.make(record: record, closeTab: {}, cloudRd: { _ in
-            { control in
-                RemoteRdStreamTransport(carrier: RecordingCarrier(), hello: RemoteRdHello.cloudDesktop(install: "test"),
-                                        startKey: "k", control: control)
-            }
-        })
-        let session = try #require(maybeSession)
-        defer { session.end() }
-        let video = session.paneForTesting.view.video
-        #expect(video.scaling == .fit)
-
-        let frame = CGSize(width: 1920, height: 1080)
-        let tab = CGRect(x: 0, y: 0, width: 2400, height: 1400)
-        let fitted = RemoteViewGeometry(framePixels: frame, bounds: tab, backingScale: 2, scaling: video.scaling).imageRect
-        #expect(fitted.width == 2400, "the picture spans the tab's width")
-        #expect(abs(fitted.height - 1350) < 0.5)
-        #expect(abs(fitted.midY - tab.midY) < 0.5, "centered on the other axis")
-        let old = RemoteViewGeometry(framePixels: frame, bounds: tab, backingScale: 2, scaling: .native).imageRect
-        #expect(old.size == CGSize(width: 960, height: 540), "the bug: half size on Retina, padded in the middle")
-
-        let narrower = CGRect(x: 0, y: 0, width: 1200, height: 1400)
-        let resized = RemoteViewGeometry(framePixels: frame, bounds: narrower, backingScale: 2, scaling: video.scaling).imageRect
-        #expect(resized.width == 1200 && abs(resized.height - 675) < 0.5, "a resized tab refits the picture")
-
-        // Take over in a fitted pane: a click lands on the remote pixel under it.
-        let corner = RemoteViewGeometry(framePixels: frame, bounds: tab, backingScale: 2, scaling: video.scaling)
-        let pixel = try #require(corner.streamPixel(at: CGPoint(x: fitted.maxX - 0.1, y: fitted.maxY - 0.1)))
-        #expect(pixel.x == 1919 && pixel.y == 1079)
-
-        let plain = try #require(RemoteViewTabRecord(host: "localhost", target: .virtual, mode: .view))
-        #expect(RemoteViewPageSession.scaling(plain) == .native, "a host that sizes its frame to the pane stays 1:1")
     }
 
     /// A Cloud desktop tab opens watching whatever `mode=` its record carries.
@@ -319,30 +259,6 @@ import Testing
         #expect(try await row("tab_state_live")["control"]?.stringValue == "person")
         session.end()
         withExtendedLifetime(asking) {}
-    }
-
-    /// A Cloud machine's desktop tab is a plain pane, like a chat: its chrome shows no address bar row
-    /// (https://github.com/manaflow-ai/cmux/issues/66910). A remote view tab of another host keeps it.
-    @Test func aCloudDesktopTabShowsNoOmnibar() throws {
-        func chrome(_ record: RemoteViewTabRecord) -> (RemoteViewPageTab, BrowserChromeView) {
-            let tab = RemoteViewPageTab(id: BrowserTabID(rawValue: UUID().uuidString), engine: .webkit, profile: BrowserProfileID(rawValue: UUID()),
-                                        url: record.url, decision: .confirm(record), closeTab: {}, connect: { _ in }, loginKeychain: LoginKeychain())
-            let chrome = BrowserChromeView(tab: tab)
-            chrome.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
-            chrome.layoutSubtreeIfNeeded()
-            return (tab, chrome)
-        }
-        let cloud = try #require(RemoteViewTabRecord(host: "vm-1", target: .virtual, mode: .view, cloudDesktop: true, cloudRd: true))
-        let (cloudTab, cloudChrome) = chrome(cloud)
-        #expect(cloudTab.hidesToolbar)
-        #expect(!cloudChrome.showsToolbarRow, "the Cloud desktop drew a browser omnibar over the pane")
-        cloudChrome.toggleOmnibar()
-        #expect(!cloudChrome.showsToolbarRow, "Toggle Omnibar never brings an address bar onto the pane")
-
-        let plain = try #require(RemoteViewTabRecord(host: "localhost", target: .virtual, mode: .view))
-        let (plainTab, plainChrome) = chrome(plain)
-        #expect(!plainTab.hidesToolbar)
-        #expect(plainChrome.showsToolbarRow)
     }
 
     /// The method `cmux app remote-views` sends is one the app registers in every build.

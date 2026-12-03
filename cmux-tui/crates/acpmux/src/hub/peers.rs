@@ -2,44 +2,59 @@
 
 use super::*;
 use crate::session_identity::SessionReceipt;
-use acpmux_book::index::OriginState;
 use cmux_json::JsonSet as _;
-
-mod changes;
-mod resolve;
-pub(super) use changes::CHANGES_PER_HOLD;
-pub(super) use resolve::{RemoteName, remote_closed, remote_match};
-#[cfg(test)]
-pub(super) use resolve::{names_remote, remote_segment};
-#[cfg(all(test, acpmux_tests_hub))]
-mod rewound_tests;
-#[cfg(test)]
-mod test_hooks;
-#[cfg(test)]
-pub(crate) use test_hooks::PeerNoticeProjectionHook;
-
-pub(super) fn peer_origin_state(peer: &crate::peer::Peer) -> OriginState {
-    match peer.state() {
-        crate::peer_link::PeerState::Connected | crate::peer_link::PeerState::Degraded => {
-            OriginState::Connected
-        }
-        crate::peer_link::PeerState::Idle => OriginState::Stale,
-        _ if peer.outage_ended.load(std::sync::atomic::Ordering::Acquire)
-            || peer.link().down_since.is_some_and(|at| {
-                crate::store::now_ms().saturating_sub(at)
-                    >= super::peer_grace::DROP_GRACE.as_millis() as u64
-            }) =>
-        {
-            OriginState::Stale
-        }
-        _ => OriginState::Down,
-    }
-}
 
 // Shared-lock rule: `peers` may be held while taking the rows writer lock (`remote_sessions`
 // `write`/`fence`/`settled`; `peers` → rows), but never the reverse. A rows `read` takes no lock
 // (`remote_table.rs`). Look up an Arc briefly before taking `peer_leases` or a per-peer writer gate,
 // and no disk or JSON work runs under any shared lock.
+
+#[cfg(test)]
+pub(crate) struct PeerNoticeProjectionHook {
+    reached: (StdMutex<bool>, std::sync::Condvar),
+    released: (StdMutex<bool>, std::sync::Condvar),
+}
+
+#[cfg(test)]
+impl PeerNoticeProjectionHook {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            reached: (StdMutex::new(false), std::sync::Condvar::new()),
+            released: (StdMutex::new(false), std::sync::Condvar::new()),
+        })
+    }
+
+    pub(crate) fn wait_reached(&self) {
+        let mut reached = self.reached.0.lock().unwrap_or_else(|e| e.into_inner());
+        while !*reached {
+            reached = self.reached.1.wait(reached).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    pub(crate) fn wait_reached_timeout(&self, timeout: std::time::Duration) -> bool {
+        let reached = self.reached.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (reached, _) = self
+            .reached
+            .1
+            .wait_timeout_while(reached, timeout, |reached| !*reached)
+            .unwrap_or_else(|e| e.into_inner());
+        *reached
+    }
+
+    pub(crate) fn release(&self) {
+        *self.released.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.released.1.notify_all();
+    }
+
+    pub(crate) fn pause(&self) {
+        *self.reached.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.reached.1.notify_all();
+        let mut released = self.released.0.lock().unwrap_or_else(|e| e.into_inner());
+        while !*released {
+            released = self.released.1.wait(released).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
 
 pub(super) fn session_receipt(summary: &Value) -> Option<SessionReceipt> {
     summary.get("sessionReceipt").and_then(|value| serde_json::from_value(value.clone()).ok())
@@ -67,47 +82,15 @@ enum PeerAskRun {
 }
 
 /// The record kind of a peer's `_acpmux/permission_pending`, relayed to
-/// this daemon's watchers (`server/delivery.rs` `deliver`); never stored.
+/// this daemon's watchers (`server/mod.rs` `deliver`); never stored.
 pub(crate) const PEER_PERMISSION_PENDING: &str = "peer_permission_pending";
 /// A peer left events out of this daemon's link (`_acpmux/lagged`, `Conn::send`): each client
 /// reading one of that peer's chats here reads it again from its last record.
 pub(crate) const PEER_LAGGED: &str = "peer_lagged";
 
-/// The event that tells watchers one of `peer`'s rows appeared, changed (`status`) or left
-/// (`purged`); None for a summary with no `sessionId`.
-fn remote_row_event(peer: &str, summary: impl Into<PeerRow>, kind: &str) -> Option<HubEvent> {
-    let summary: PeerRow = summary.into();
-    let id = summary.session_id().map(str::to_owned)?;
-    Some(HubEvent {
-        session_id: id,
-        record: Arc::new(EventRecord {
-            seq: 0,
-            at: now_ms(),
-            dir: "peer".into(),
-            kind: kind.into(),
-            msg: Value::Null,
-            host_seq: None,
-        }),
-        remote: Some(RemoteRef { peer: peer.to_owned(), summary }),
-        update_line: Default::default(),
-        event_params: Default::default(),
-        row: Default::default(),
-        list_seq: 0,
-        peer_batch: false,
-    })
-}
-/// The record kind of the event that closes one peer's batch of row changes
-/// (`Events::send_remote_batch`): a watcher with `peerRowBatches` hears it as
-/// `_acpmux/peer_rows_changed`, every other connection not at all. Never stored, and no row.
-pub(crate) const PEER_ROWS_CHANGED: &str = "peer_rows_changed";
-/// More rows than this changed by one peer at once are sent as a batch. The god start (26 peers
-/// of 400 rows each, `tests/god_daemon.rs`) queued 10,400 `session_changed` ahead of a client's
-/// attach replies, 1.33 MB per peer list; a peer's few live changes stay one notice each.
-const PEER_ROW_BATCH_MIN: usize = 32;
-
 /// Removes peer `name`'s rows from `map`, answering their summaries (for the purge notices).
 fn take_peer_rows(map: &mut super::remote_rows::RemoteRows, name: &str) -> Vec<Value> {
-    map.take_peer(name).into_iter().map(|(_, r)| r.summary.value()).collect()
+    map.take_peer(name).into_iter().map(|(_, r)| Arc::unwrap_or_clone(r).summary).collect()
 }
 
 /// The mux ids of rows removed locally. A full-list projection that was already in progress
@@ -121,32 +104,13 @@ fn removed_mux_ids(rows: &[Value]) -> impl Iterator<Item = String> + '_ {
 }
 
 impl Hub {
-    /// Starts configured peer dials after the local socket has served its first client. The
-    /// daemon's deferred startup uses this gate; in-process hubs may start peers immediately.
-    pub(crate) async fn start_saved_peers(&self) {
-        let peers = self.config.read().await.peers.clone();
-        let mut started_all = true;
-        for (name, pc) in peers {
-            // A gate released during shutdown cannot start a new tunnel after the existing
-            // peers were stopped. Registration and the shutdown fence share this lock.
-            let start = || crate::peer::lazily(|| self.start_peer(&name, &pc));
-            if self.before_shutdown(start).is_none() {
-                started_all = false;
-                break;
-            }
+    #[cfg(test)]
+    fn pause_after_peer_session_projection_for_test(&self) {
+        let hook =
+            self.peer_notice_projection_hook.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(hook) = hook {
+            hook.pause();
         }
-        if started_all {
-            self.events.remote_tee_ready();
-        }
-    }
-
-    pub(crate) async fn wait_local_ready(&self) {
-        let mut ready = self.local_ready.subscribe();
-        let _ = ready.wait_for(|ready| *ready).await;
-    }
-
-    pub(crate) fn mark_local_ready(&self) {
-        self.local_ready.send_replace(true);
     }
 
     // ------------------------------------------------------------- peers
@@ -171,8 +135,7 @@ impl Hub {
             }
             return tokio::sync::watch::channel(1).1;
         }
-        // A saved peer closes its link once unused and waits for demand before dialing.
-        crate::peer::saved(|| self.spawn_peer(name, pc, true, false)).1
+        self.spawn_peer(name, pc, true).1
     }
 
     /// Run a peer under `name`, replacing any peer of that name; with
@@ -183,17 +146,14 @@ impl Hub {
         name: &str,
         pc: &crate::config::PeerConfig,
         cached: bool,
-        leased: bool,
     ) -> (u64, tokio::sync::watch::Receiver<u64>) {
-        let peer = crate::peer::Peer::new_with_lease(
+        let peer = crate::peer::Peer::new(
             name,
             &pc.url,
             pc.token.clone(),
             pc.peer_token.clone(),
             self.peer_notices.clone(),
-            leased,
         );
-        peer.coalesce_lists();
         if let Some(transport) = &self.wireguard
             && let Some(configured) = &pc.wireguard
             && let Some(address) = transport.route_for(name, configured)
@@ -216,24 +176,9 @@ impl Hub {
         // link as its backup path (`peer_overlay.rs`), before its first dial.
         peer.set_explicit_route(pc.names_route());
         peer.recall_overlay();
-        // A plain ssh machine that runs the transport too gets a WireGuard route found for it
-        // (`peer_wg_learn.rs`); the one kept from an earlier run comes back now.
-        if let Some(transport) = &self.wireguard
-            && pc.wireguard.is_none()
-        {
-            peer.set_wireguard_learner(transport.clone());
-        }
         peer.set_vm_boundary(pc.vm_boundary);
-        peer.set_group_override(pc.group.clone());
-        peer.set_wake_hook(self.peer_wake.clone());
         peer.set_github_broker(pc.github_broker);
         peer.set_github_app(self.github_app.clone());
-        peer.set_mirror(self.link_v2.clone());
-        // A quiet link an open chat or a pending delivery still needs stays (`peer_idle.rs`).
-        let hub = self.hub_ref.get().cloned();
-        peer.set_keeper(Box::new(move |peer| {
-            hub.as_ref().and_then(std::sync::Weak::upgrade).is_some_and(|hub| hub.keeps_peer(peer))
-        }));
         let settled = peer.settled();
         // Register under the peer lock and the rows writer lock (lock order: `peers`, then
         // `remote_sessions`): a purge or notice of the instance this replaces, checked current
@@ -246,7 +191,6 @@ impl Hub {
                 // Fence grace timers before the replacement becomes visible under this name.
                 old.remote_rows_epoch.fetch_add(1, std::sync::atomic::Ordering::Release);
             }
-            peer.activate_read_tokens();
             peers.insert(name.to_owned(), peer.clone());
             old
         };
@@ -257,13 +201,11 @@ impl Hub {
             // And the remote tokens it read, so its first connect is one ssh login.
             peer.carry_read_tokens(&old);
         }
-        peer.persist_read_tokens();
         if cached {
             self.load_peer_cache(&peer);
         }
         // Its first state now, and each change after it (`_acpmux/peer_state_changed`).
         peer.report_states(self.peer_states().clone());
-        self.events.origin_tee(&peer.name, peer_origin_state(&peer), crate::store::now_ms());
         let generation = peer.generation;
         tokio::spawn(peer.run());
         (generation, settled)
@@ -336,7 +278,6 @@ impl Hub {
                 peer_token,
                 vm_boundary,
                 github_broker,
-                group: same.and_then(|old| old.group.clone()),
             };
             cfg.peers.insert(name.to_owned(), pc.clone());
             if let Err(e) = cfg.save() {
@@ -357,12 +298,13 @@ impl Hub {
                 let leased = self.peers.lock().unwrap_or_else(|e| e.into_inner()).remove(name);
                 if let Some(leased) = leased {
                     leased.stop();
-                    crate::server::channels::link_lost(self, name, leased.generation);
                 }
                 // The lease lock is held here and this peer has no cache. Avoid taking the
                 // per-peer writer, whose workers take the lease lock while saving.
                 let gone = take_peer_rows(&mut self.remote_sessions.write(), name);
-                self.announce_remote_rows(name, gone.into_iter().map(|s| (s, "purged")));
+                for summary in gone {
+                    self.announce_remote(name, summary, "purged");
+                }
             }
             self.start_peer(name, &pc)
         };
@@ -435,14 +377,12 @@ impl Hub {
             let same = next.get(name).filter(|n| n.url == pc.url);
             pc.vm_boundary = same.is_some_and(|n| n.vm_boundary);
             pc.github_broker = same.is_some_and(|n| n.github_broker);
-            pc.group = same.and_then(|n| n.group.clone());
             if !leases.contains_key(name)
                 && let Some(peer) = peers.get(name)
                 && peer.url == pc.url
             {
                 peer.set_vm_boundary(pc.vm_boundary);
                 peer.set_github_broker(pc.github_broker);
-                peer.set_group_override(pc.group.clone());
             }
         }
     }
@@ -555,7 +495,9 @@ impl Hub {
         };
         self.peer_cache_writers.lock().unwrap_or_else(|e| e.into_inner()).remove(name);
         // A late notice of it finds it gone. Clients watching the list drop its rows.
-        self.announce_remote_rows(name, gone.into_iter().map(|s| (s, "purged")));
+        for summary in gone {
+            self.announce_remote(name, summary, "purged");
+        }
         cfg.peers.remove(name);
         if let Err(e) = cfg.save() {
             tracing::warn!("save config failed: {e}");
@@ -566,12 +508,7 @@ impl Hub {
     /// A peer left for good: watchers hear its last state, `offline` with error `removed`,
     /// unless another instance took its name meanwhile (`peer_states.rs`).
     pub(super) fn note_peer_removed(&self, peer: &crate::peer::Peer) {
-        // Its link's channels close for their local side now: the link's own `Disconnected`
-        // notice finds the peer gone (`server/channels.rs`).
-        crate::server::channels::link_lost(self, &peer.name, peer.generation);
-        self.presence.clear_remote(&peer.name);
         self.peer_states().removed(&peer.name, peer.generation, peer.link().last_seen);
-        self.events.origin_tee(&peer.name, OriginState::Removed, crate::store::now_ms());
     }
 
     /// Drop every row of peer `name` and tell watching clients they left.
@@ -600,7 +537,9 @@ impl Hub {
             (gone, generation)
         };
         // Clients watching the list drop these rows.
-        self.announce_remote_rows(name, gone.iter().map(|s| (s.clone(), "purged")));
+        for summary in &gone {
+            self.announce_remote(name, summary.clone(), "purged");
+        }
         if !gone.is_empty()
             && let Some(generation) = generation
         {
@@ -608,64 +547,15 @@ impl Hub {
         }
     }
 
-    /// The refusal for a second parent-less start on a provisioned VM (`agent_vm::one_parent_refusal`).
-    pub fn one_parent_check(
-        &self,
-        peer: &crate::peer::Peer,
-        asks_parent: bool,
-    ) -> Option<RpcError> {
-        if asks_parent {
-            return None;
-        }
-        let leased =
-            self.peer_leases.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&peer.name);
-        let group = super::agent_vm::refused_group(leased, peer.group_override().as_deref());
-        if group != "agent" {
-            return None;
-        }
-        let rows: Vec<Value> = self
-            .remote_sessions
-            .read()
-            .live_of_peer(&peer.name)
-            .map(|r| r.summary.value())
-            .collect();
-        super::agent_vm::one_parent_refusal(&peer.name, group, asks_parent, rows)
-    }
-
     pub fn peers(&self) -> Vec<Value> {
+        // Read before `peers` is locked (lock order: `peer_leases`, then `peers`).
+        let leased: std::collections::HashSet<String> =
+            self.peer_leases.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
         // Released before the rows are counted, so this read takes `peers` and
         // `remote_sessions` separately and never in the reverse nested order.
-        let registry = super::agent_vm::registry_now();
-        // Indexed once for every row: a walk of the registry per row was most of this call.
-        let names = registry.as_deref().map(super::agent_vm::RegistryNames::new);
         let (listed, brokers): (Vec<(String, Value)>, std::collections::HashSet<String>) = {
-            let peers = self.peers.load();
-            let listed = peers
-                .values()
-                .map(|p| {
-                    let mut s = p.summary();
-                    if p.leased {
-                        s.set("leased", Value::Bool(true));
-                        if let Some(id) = self.listed_cloud_registry_id(p) {
-                            s.set("cloudRegistryId", json!(id));
-                        }
-                    }
-                    // Which of the person's pickers lists it (`agent_vm::group_of`).
-                    let group = super::agent_vm::group_of(&super::agent_vm::GroupFacts {
-                        set: p.group_override(),
-                        vm_boundary: p.vm_boundary(),
-                        leased: p.leased,
-                        registry_agent_vm: names
-                            .as_ref()
-                            .is_some_and(|r| r.agent_vm(&p.name, &p.url)),
-                    });
-                    s.set("group", json!(group));
-                    if let Some(n) = s.pointer("/health/liveSessions").and_then(Value::as_u64) {
-                        s.set("liveSessions", json!(n));
-                    }
-                    (p.name.clone(), s)
-                })
-                .collect();
+            let peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            let listed = peers.values().map(|p| (p.name.clone(), p.summary())).collect();
             (listed, peers.values().filter(|p| p.github_broker()).map(|p| p.name.clone()).collect())
         };
         let counts = self.remote_sessions.read().peer_counts();
@@ -673,46 +563,18 @@ impl Hub {
             .into_iter()
             .map(|(name, mut s)| {
                 s.set("sessions", json!(counts.get(&name).copied().unwrap_or(0)));
+                if leased.contains(&name) {
+                    s.set("leased", Value::Bool(true));
+                }
                 if brokers.contains(&name) {
                     s.set("githubBroker", Value::Bool(true));
-                }
-                // What the device hub says of its screen, as for a mesh host below: a Linux
-                // desktop's row offers a share only when a screen host there is listed, and the
-                // row carries the hub id a viewer opens.
-                if let Some(hub) = crate::share_host::device_hub_of(&name) {
-                    s.set("deviceHub", hub);
                 }
                 s
             })
             .collect();
         // The machines only the mesh hub reaches (`mesh_book.rs`): never an ssh peer's name.
-        // Each with what the device hub says of its screen (`deviceHub`), the only record of
-        // its kind there: such a machine has no ssh health.
-        v.extend(self.mesh_book_hosts().into_iter().map(|mut row| {
-            let host = row.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
-            if let Some(hub) = crate::share_host::device_hub_of(&host) {
-                row.set("deviceHub", hub);
-            }
-            // Reached only through the hub: no config, no link of ours; the registry alone says.
-            let group = super::agent_vm::group_of(&super::agent_vm::GroupFacts {
-                set: None,
-                vm_boundary: false,
-                leased: false,
-                registry_agent_vm: names
-                    .as_ref()
-                    .is_some_and(|r| r.agent_vm(&host, &format!("ssh://{host}"))),
-            });
-            row.set("group", json!(group));
-            row
-        }));
+        v.extend(self.mesh_book_hosts());
         v.sort_by_key(|p| p.get("name").and_then(Value::as_str).unwrap_or("").to_owned());
-        // Each machine the fleet registry gives `lanes`: its elastic add/drain state
-        // (`fleet_elastic.rs`, version 1).
-        crate::fleet_elastic::annotate_with(
-            &mut v,
-            crate::fleet_elastic::registry().as_deref(),
-            crate::fleet_elastic::maker_states().as_deref(),
-        );
         v
     }
 
@@ -738,7 +600,8 @@ impl Hub {
 
     pub fn connected_peers(&self) -> Vec<Arc<crate::peer::Peer>> {
         self.peers
-            .load()
+            .lock()
+            .unwrap()
             .values()
             .filter(|p| p.connected.load(std::sync::atomic::Ordering::SeqCst))
             .cloned()
@@ -751,15 +614,8 @@ impl Hub {
         self.peer(name).map(|p| p.forget_session_messages_for_tests()).is_some()
     }
 
-    /// Agent byte channels on this daemon: (channels open, services listened on)
-    /// (`server/channels.rs`), for integration tests.
-    #[doc(hidden)]
-    pub fn channel_counts_for_tests(&self) -> (usize, usize) {
-        crate::server::channels::counts(self)
-    }
-
     pub(super) fn peer(&self, name: &str) -> Option<Arc<crate::peer::Peer>> {
-        self.peers.get(name)
+        self.peers.lock().unwrap().get(name).cloned()
     }
 
     /// Prefix a peer session's summary so it reads as `<peer>/<name>`. A display line the peer
@@ -805,92 +661,60 @@ impl Hub {
         if summary.get("indicator").is_none() || summary.get("lane").is_none() || old_lane {
             super::views::decide(&mut summary);
         }
-        // Decided again here, with `peer` (its machine fact), and for a peer from before it.
-        // Kept whole: the cache serves an attached chat's read with tools, and a census row
-        // cuts it as it goes out (`without_summary_tools`, `PeerRow::listed`).
-        super::views::set_composer_status(&mut summary, true);
         summary
     }
 
     /// Census notices intentionally omit tools. Keep an already captured inventory in the
     /// remote cache so `_acpmux/wait` and other per-session reads do not lose it on a change.
-    fn retain_summary_tools(mut summary: Value, previous: Option<&PeerRow>) -> Value {
+    fn retain_summary_tools(mut summary: Value, previous: Option<&Value>) -> Value {
         if summary.get("tools").is_none()
-            && let Some(previous) = previous.filter(|p| p.has_tools())
+            && let Some(previous) = previous
         {
-            // Only its tools are parsed, not the row.
-            for (key, value) in previous.tools() {
-                summary.set(key, value);
+            for key in ["tools", "toolsMutable"] {
+                if let Some(value) = previous.get(key) {
+                    summary[key] = value.clone();
+                }
             }
         }
         summary
     }
 
     /// Tell watching clients that a peer session appeared, changed or left.
-    pub(super) fn announce_remote(&self, peer: &str, summary: impl Into<PeerRow>, kind: &str) {
-        if let Some(event) = remote_row_event(peer, summary, kind) {
-            let _ = self.events.send_remote(event);
-        }
-    }
-
-    /// Tells watching clients that many of `peer`'s rows changed at once (`rows`: each summary
-    /// and its kind, `status` or `purged`). Up to [`PEER_ROW_BATCH_MIN`] rows, each is announced
-    /// on its own ([`Self::announce_remote`]). More are one batch (`Events::send_remote_batch`):
-    /// every row is still stamped and sent, so a client that did not ask for batches hears each
-    /// row's `session_changed` as before, byte for byte; one that did hears one
-    /// `_acpmux/peer_rows_changed` and follows the list from its cursor (`row_log.rs`).
-    pub(super) fn announce_remote_rows(
-        &self,
-        peer: &str,
-        rows: impl IntoIterator<Item = (impl Into<PeerRow>, &'static str)>,
-    ) {
-        let events: Vec<HubEvent> = rows
-            .into_iter()
-            .filter_map(|(summary, kind)| remote_row_event(peer, summary, kind))
-            .collect();
-        if events.len() <= PEER_ROW_BATCH_MIN {
-            for event in events {
-                let _ = self.events.send_remote(event);
-            }
+    pub(super) fn announce_remote(&self, peer: &str, summary: Value, kind: &str) {
+        let Some(id) = summary.get("sessionId").and_then(Value::as_str).map(str::to_owned) else {
             return;
-        }
-        self.events.send_remote_batch(peer, events);
+        };
+        let _ = self.events.send_remote(HubEvent {
+            session_id: id,
+            record: Arc::new(EventRecord {
+                seq: 0,
+                at: now_ms(),
+                dir: "peer".into(),
+                kind: kind.into(),
+                msg: Value::Null,
+                host_seq: None,
+            }),
+            remote: Some(RemoteRef { peer: peer.to_owned(), summary }),
+            update_line: Default::default(),
+            row: Default::default(),
+        });
     }
 
     /// The row transition after a continuous outage's grace has elapsed.
     pub(super) fn mark_peer_unreachable(&self, peer: &str, generation: u64) {
-        // Each row's mark (a parse, the mark and its text written again) is built before the
-        // rows writer lock, from the rows with the epoch they go with (read first, as the list
-        // path does); under the lock they go in only if no writer changed the peer's rows since,
-        // else they are built there, as before. Built under the lock, a peer's every idle close
-        // and drop held every other peer's notices for its whole list (cosmic-gray, 2026-11-27).
-        let Some(current) = self.peer(peer).filter(|p| p.generation == generation) else {
-            return;
-        };
-        let epoch = current.remote_rows_epoch.load(std::sync::atomic::Ordering::Acquire);
-        let last_seen = current.link().last_seen;
-        let marks = self.remote_sessions.settled().stale_marks(peer, last_seen);
-        // Every row already as marked, and no writer since: nothing to take the lock for.
-        if marks.is_empty()
-            && current.remote_rows_epoch.load(std::sync::atomic::Ordering::Acquire) == epoch
-        {
-            return;
-        }
-        drop(current);
         let changed = {
-            // The rows writer lock, then the registry with no lock (`peer_table.rs`).
-            let mut map = self.remote_sessions.write();
-            let Some(current) = self.peers.get(peer).filter(|p| p.generation == generation) else {
+            let peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(current) = peers.get(peer).filter(|p| p.generation == generation).cloned()
+            else {
                 return;
             };
-            let unchanged = current.remote_rows_epoch.load(std::sync::atomic::Ordering::Acquire)
-                == epoch
-                && current.link().last_seen == last_seen;
-            let built = if unchanged { map.put_stale_marks_built_from(marks) } else { None };
-            let changed = match built {
-                Some(changed) => changed,
-                None => map.mark_peer_stale(peer, current.link().last_seen),
-            };
+            let fence = current.remote_rows_epoch.load(std::sync::atomic::Ordering::Acquire);
+            let mut map = self.remote_sessions.write();
+            if current.remote_rows_epoch.load(std::sync::atomic::Ordering::Acquire) != fence {
+                return;
+            }
+            let last_seen = current.link().last_seen;
+            let changed = map.mark_peer_stale(peer, last_seen);
             if !changed.is_empty() {
                 current.remote_rows_epoch.fetch_add(1, std::sync::atomic::Ordering::Release);
             }
@@ -899,7 +723,9 @@ impl Hub {
         if !changed.is_empty() {
             self.save_peer_cache(peer, generation, true);
         }
-        self.announce_remote_rows(peer, changed.into_iter().map(|s| (s, "status")));
+        for summary in changed {
+            self.announce_remote(peer, summary, "status");
+        }
     }
 
     #[cfg(test)]
@@ -925,35 +751,12 @@ impl Hub {
         if !changed.is_empty() {
             self.save_peer_cache(peer, generation, true);
         }
-        self.announce_remote_rows(peer, changed.into_iter().map(|s| (s, "status")));
-    }
-
-    /// Peer `peer`'s whole list after a follow (`PeerNotice::SessionsPatch`), as the peer would
-    /// list it, each row as its text: each row it last listed, in its live form, unless `gone`
-    /// names it or `rows` holds it anew.
-    fn patched_peer_list(&self, peer: &str, rows: Vec<Arc<str>>, gone: &[String]) -> Vec<Arc<str>> {
-        #[derive(serde::Deserialize)]
-        struct Id {
-            #[serde(rename = "sessionId")]
-            session_id: Option<String>,
+        for summary in changed {
+            self.announce_remote(peer, summary, "status");
         }
-        let id = |row: &Arc<str>| serde_json::from_str::<Id>(row).ok()?.session_id;
-        let mut out: std::collections::HashSet<String> = gone.iter().cloned().collect();
-        out.extend(rows.iter().filter_map(id));
-        let held = self.remote_sessions.snapshot();
-        // The rows' own text: none is parsed or built.
-        let mut list: Vec<Arc<str>> = held
-            .live_of_peer(peer)
-            .filter(|row| !out.contains(&row.receipt.mux_session_id))
-            .map(|row| Arc::from(row.summary.text()))
-            .collect();
-        list.extend(rows);
-        list
     }
 
-    /// [`Self::apply_peer_notice`]'s work, without the closed-row bound's check
-    /// (`peer_closed_bound.rs`).
-    pub(super) fn apply_peer_notice_rows(
+    pub(super) fn apply_peer_notice(
         &self,
         peer: &str,
         generation: u64,
@@ -968,35 +771,17 @@ impl Hub {
         let peer = peer.to_owned();
         {
             match notice {
-                // Whether a name missing from its rows is final, and messages waiting for the
-                // peer go now (`hub/no_session.rs`).
-                PeerNotice::WaitingList(number) => {
-                    if let Some(p) = self.peer(&peer).filter(|p| p.generation == generation)
-                        && let Some(rows) = p.take_waiting_list(number)
-                    {
-                        self.apply_peer_notice(&peer, generation, PeerNotice::Sessions(rows));
-                    }
-                }
-                PeerNotice::Listed => self.peer_listed(&peer, generation),
-                PeerNotice::PresenceReset { link } => {
-                    if self
-                        .peer(&peer)
-                        .is_some_and(|p| p.generation == generation && p.link_epoch() == link)
-                    {
-                        self.presence.reset_remote(&peer);
-                    }
-                }
                 PeerNotice::Connected => {
                     tracing::info!(peer = %peer, "peer ready");
-                    self.peer_ready_rows(&peer, generation);
-                    self.events.origin_tee(&peer, OriginState::Connected, crate::store::now_ms());
+                    // Its list came before this notice and is applied: a name it lacks is no
+                    // session there (`hub/no_session.rs`).
+                    if let Some(p) = self.peer(&peer).filter(|p| p.generation == generation) {
+                        p.rows_ready.store(true, std::sync::atomic::Ordering::SeqCst);
+                        p.note_rows_applied();
+                    }
                     // The link takes requests again: messages waiting for a peer go now, not
                     // after the rest of their retry delay (`server/outbox.rs` `deliver`).
-                    self.outbox.note_peer_ready(&peer);
-                    self.presence.peer_connected();
-                    // Chat state edited on either side while the link was down crosses now
-                    // (`synced.rs`).
-                    self.synced_on_connect(&peer, generation);
+                    self.outbox.peer_ready.notify_waiters();
                     // Sessions can be saved before the handshake marks the link ready.
                     // Persist its cleared outage once, without rewriting an already-clear cache.
                     if self.peer(&peer).is_some_and(|p| {
@@ -1019,12 +804,8 @@ impl Hub {
                     self.peer_snapshots.flush(Some(&peer));
                     tracing::info!(peer = %peer, "peer restarting");
                 }
-                PeerNotice::Idle => self.peer_went_idle(&peer, generation),
                 PeerNotice::Disconnected(e) => {
-                    // Channels that rode the link end for their local side.
-                    crate::server::channels::link_lost(self, &peer, generation);
                     if let Some(p) = self.peer(&peer).filter(|p| p.generation == generation) {
-                        self.presence.clear_remote(&peer);
                         p.rows_ready.store(false, std::sync::atomic::Ordering::SeqCst);
                     }
                     // Called directly, with no grace: this drop is its outage's first
@@ -1034,24 +815,14 @@ impl Hub {
                     self.save_after_drop(&peer, generation, first);
                     self.mark_peer_unreachable(&peer, generation);
                 }
-                PeerNotice::SessionsPatch { rows, gone } => {
-                    // The peer's whole list: the rows it last listed (a stale row as it was
-                    // before its link dropped), with the patch's rows in place and its gone rows
-                    // out. Applied as any whole list is, so what differs is announced.
-                    let list = self.patched_peer_list(&peer, rows, &gone);
-                    self.apply_peer_notice(&peer, generation, PeerNotice::Sessions(list));
-                }
                 PeerNotice::Sessions(list) => {
                     // The list can land after clients took their snapshot (an
                     // ssh tunnel is slow to open), so tell watchers what changed.
                     // Read the old summaries once writers settled, then do all JSON projection and
                     // comparison work without it. The single-consumer notice loop keeps another
                     // notice for this peer from changing the baseline while this one is built.
-                    // Its closed rows past the bound are not taken, and go if held
-                    // (`peer_closed_bound.rs`).
-                    let past = super::peer_closed_bound::listed_past_bound(&list);
                     let (changed, gone) = loop {
-                        let (mut old, live, epoch, purged) = {
+                        let (mut old, epoch, purged) = {
                             let Some(current) =
                                 self.peer(&peer).filter(|p| p.generation == generation)
                             else {
@@ -1069,66 +840,61 @@ impl Hub {
                                     .iter()
                                     .cloned(),
                             );
-                            // The rows themselves, shared with the table: no summary is copied.
                             let map = self.remote_sessions.settled();
                             (
                                 map.of_peer(&peer)
-                                    .map(|(id, r)| (id.clone(), Arc::clone(r)))
-                                    .collect::<HashMap<_, _>>(),
-                                map.stale_of_peer(&peer)
-                                    .map(|(id, r)| (id.clone(), Arc::clone(r)))
+                                    .map(|(id, r)| (id.clone(), r.summary.clone()))
                                     .collect::<HashMap<_, _>>(),
                                 epoch,
                                 purged,
                             )
                         };
-                        // Each row is parsed from its text here, one at a time, and kept packed
-                        // (`peer_row.rs`), so a list is never held parsed. A row that is not an
-                        // object is skipped.
-                        let mut listed = Vec::new();
+                        let mut listed_rows = Vec::new();
+                        let mut updates = Vec::new();
                         let mut changed = Vec::new();
-                        for (n, text) in list.iter().enumerate() {
-                            if past.contains(&n) {
-                                continue;
-                            }
-                            let Ok(s) = serde_json::from_str::<Value>(text) else { continue };
-                            let summary = Self::remote_summary(&peer, s);
+                        for s in &list {
+                            let summary = Self::remote_summary(&peer, s.clone());
                             let Some(receipt) = session_receipt(&summary) else { continue };
                             if purged.contains(&receipt.mux_session_id) {
                                 continue;
                             }
                             let id = receipt.qualified_id();
                             let previous = old.remove(&id);
-                            let previous = previous.as_ref().map(|r| &r.summary);
-                            let summary =
-                                PeerRow::new(&Self::retain_summary_tools(summary, previous))
-                                    .keeping_time_breakdown(previous);
-                            // A row back as it was before its link dropped keeps that row's
-                            // text, which its outage's announcements share too.
-                            let summary = match live.get(&id) {
-                                Some(live) if live.summary == summary => live.summary.clone(),
-                                _ => summary,
-                            };
-                            listed.push((receipt.mux_session_id.clone(), summary.created_at()));
-                            // Compared as text.
-                            if previous != Some(&summary) {
-                                // One row for the table and the announcement both.
-                                let row = RemoteSession { peer: peer.clone(), summary, receipt };
-                                changed.push((id, Arc::new(row)));
+                            let summary = Self::retain_summary_tools(summary, previous.as_ref());
+                            if previous.as_ref() != Some(&summary) {
+                                changed.push(summary.clone());
+                                updates.push((
+                                    id.clone(),
+                                    RemoteSession {
+                                        peer: peer.clone(),
+                                        summary: summary.clone(),
+                                        receipt: receipt.clone(),
+                                    },
+                                ));
                             }
+                            listed_rows
+                                .push((id, RemoteSession { peer: peer.clone(), summary, receipt }));
                         }
                         let gone_ids = old.keys().cloned().collect::<Vec<_>>();
                         let gone = old.into_values().collect::<Vec<_>>();
+                        let listed = listed_rows
+                            .iter()
+                            .map(|(_, r)| {
+                                (
+                                    r.receipt.mux_session_id.clone(),
+                                    r.summary.get("createdAt").and_then(Value::as_u64),
+                                )
+                            })
+                            .collect::<Vec<_>>();
                         #[cfg(test)]
                         self.pause_after_peer_session_projection_for_test();
-                        // The rows writer lock, then the registry with no lock: a replacement or
-                        // removal publishes under (or before) this lock (`peer_table.rs`).
-                        let mut map = self.remote_sessions.write();
+                        let peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
                         let Some(current) =
-                            self.peers.get(&peer).filter(|p| p.generation == generation)
+                            peers.get(&peer).filter(|p| p.generation == generation).cloned()
                         else {
                             return;
                         };
+                        let mut map = self.remote_sessions.write();
                         if current.remote_rows_epoch.load(std::sync::atomic::Ordering::Acquire)
                             != epoch
                         {
@@ -1137,8 +903,8 @@ impl Hub {
                         for id in gone_ids {
                             map.remove(&id);
                         }
-                        for (id, row) in &changed {
-                            map.insert_shared(id.clone(), Arc::clone(row));
+                        for (id, row) in updates {
+                            map.insert(id, row);
                         }
                         if !changed.is_empty() || !gone.is_empty() {
                             current
@@ -1165,12 +931,12 @@ impl Hub {
                     // notice. The throttle admits one snapshot per interval; disconnect/drop
                     // paths still call with `now = true` for the final state.
                     self.save_peer_cache(&peer, generation, false);
-                    // A list that changed many rows (a first list: every row) is one batch for the
-                    // watchers that asked for batches (`announce_remote_rows`).
-                    let changed =
-                        changed.into_iter().map(|(_, row)| (row.summary.clone(), "status"));
-                    let gone = gone.into_iter().map(|row| (row.summary.clone(), "purged"));
-                    self.announce_remote_rows(&peer, changed.chain(gone));
+                    for summary in changed {
+                        self.announce_remote(&peer, summary, "status");
+                    }
+                    for summary in gone {
+                        self.announce_remote(&peer, summary, "purged");
+                    }
                     // Its live asks that came before this list.
                     self.release_held_peer_asks(&peer, generation);
                 }
@@ -1184,22 +950,21 @@ impl Hub {
                         let removed = {
                             #[cfg(test)]
                             self.pause_after_peer_session_projection_for_test();
-                            let mut map = self.remote_sessions.write();
+                            let peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
                             let Some(current) =
-                                self.peers.get(&peer).filter(|p| p.generation == generation)
+                                peers.get(&peer).filter(|p| p.generation == generation).cloned()
                             else {
                                 return;
                             };
+                            let mut map = self.remote_sessions.write();
                             // An older list of this link must not bring it back.
                             current.purge_tombstones.purged(&mux_id);
                             let key = map.find_mux(&peer, &mux_id).map(|(key, _)| key.clone());
-                            let removed =
-                                key.and_then(|key| map.take(&key).map(|r| r.summary.clone()));
+                            let removed = key.and_then(|key| map.remove(&key).map(|r| r.summary));
                             // The generation the purge names (else the row's) goes from the
                             // snapshots too (`peer_snapshot.rs`), before the lock does.
                             let created = |s: &Value| s.get("createdAt").and_then(Value::as_u64);
-                            let purged = created(&session)
-                                .or(removed.as_ref().and_then(PeerRow::created_at));
+                            let purged = created(&session).or(removed.as_ref().and_then(created));
                             self.peer_snapshots.gone(&peer, &mux_id, purged);
                             current
                                 .remote_rows_epoch
@@ -1219,40 +984,76 @@ impl Hub {
                             }),
                             remote: Some(RemoteRef {
                                 peer: peer.clone(),
-                                summary: removed
-                                    .unwrap_or_else(|| PeerRow::new(&json!({"sessionId": mux_id}))),
+                                summary: removed.unwrap_or_else(|| json!({"sessionId": mux_id})),
                             }),
                             update_line: Default::default(),
-                            event_params: Default::default(),
                             row: Default::default(),
-                            list_seq: 0,
-                            peer_batch: false,
                         });
                         return;
                     }
-                    // Built before the locks, put in the table under them, announced after
-                    // (`peers/changes.rs`); a shard puts a run of them under one hold.
-                    let Some(mut change) =
-                        self.session_change_build(&peer, generation, mux_id, session, kind, seq)
-                    else {
-                        return;
-                    };
+                    let mut summary = Self::remote_summary(&peer, session);
+                    let Some(receipt) = session_receipt(&summary) else { return };
+                    let id = receipt.qualified_id();
                     {
                         #[cfg(test)]
                         self.pause_after_peer_session_projection_for_test();
-                        let mut map = self.remote_sessions.write();
-                        if !self.session_change_apply(&mut map, &mut change) {
+                        let peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+                        let Some(current) =
+                            peers.get(&peer).filter(|p| p.generation == generation).cloned()
+                        else {
                             return;
+                        };
+                        let mut map = self.remote_sessions.write();
+                        current.purge_tombstones.changed(&mux_id);
+                        let old_id = map.find_mux(&peer, &mux_id).map(|(key, _)| key.clone());
+                        let previous = old_id.as_ref().and_then(|key| map.take(key));
+                        summary = Self::retain_summary_tools(
+                            summary,
+                            previous.as_ref().map(|r| &r.summary),
+                        );
+                        map.insert(
+                            id.clone(),
+                            RemoteSession { peer: peer.clone(), summary: summary.clone(), receipt },
+                        );
+                        let created = summary.get("createdAt").and_then(Value::as_u64);
+                        if self.peer_snapshots.allows(generation) {
+                            self.peer_snapshots.listed(
+                                &peer,
+                                vec![(mux_id.clone(), created)],
+                                false,
+                            );
                         }
+                        current
+                            .remote_purge_fences
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&mux_id);
+                        current
+                            .remote_rows_epoch
+                            .fetch_add(1, std::sync::atomic::Ordering::Release);
                     }
-                    self.session_change_announce(change);
-                }
-                // A channel this daemon opened on the peer: its bytes and its end
-                // (`server/channels.rs`).
-                PeerNotice::Notification { method: m, params, .. }
-                    if crate::server::channels::from_peer_method(&m) =>
-                {
-                    crate::server::channels::from_peer(self, &peer, generation, &m, &params);
+                    // An ask decided there before the session was listed here never comes back.
+                    if matches!(kind.as_str(), "permission_decision" | "permission_resolved") {
+                        self.held_peer_asks.forget(&peer, &mux_id, None);
+                    }
+                    self.save_peer_cache(&peer, generation, false);
+                    let _ = self.events.send_remote(HubEvent {
+                        session_id: mux_id,
+                        record: Arc::new(EventRecord {
+                            seq,
+                            at: now_ms(),
+                            dir: "peer".into(),
+                            kind,
+                            msg: Value::Null,
+                            host_seq: None,
+                        }),
+                        remote: Some(RemoteRef { peer: peer.clone(), summary: summary.clone() }),
+                        update_line: Default::default(),
+                        row: Default::default(),
+                    });
+                    // The rest of its live asks that came before the session was listed, after
+                    // the row.
+                    self.release_held_peer_asks(&peer, generation);
                 }
                 // A prompt this daemon forwarded was taken (`outbox.rs` `PeerAccepts`).
                 PeerNotice::Notification { method: m, params, .. }
@@ -1278,15 +1079,9 @@ impl Hub {
                             msg: json!({"sessionIds": [id], "reason": "peer_reattached"}),
                             host_seq: None,
                         }),
-                        remote: Some(RemoteRef {
-                            peer: peer.clone(),
-                            summary: PeerRow::new(&Value::Null),
-                        }),
+                        remote: Some(RemoteRef { peer: peer.clone(), summary: Value::Null }),
                         update_line: Default::default(),
-                        event_params: Default::default(),
                         row: Default::default(),
-                        list_seq: 0,
-                        peer_batch: false,
                     });
                 }
                 PeerNotice::Notification { method: m, params, link } if m == "_acpmux/lagged" => {
@@ -1310,66 +1105,10 @@ impl Hub {
                                 msg: params.clone(),
                                 host_seq: None,
                             }),
-                            remote: Some(RemoteRef {
-                                peer: peer.clone(),
-                                summary: PeerRow::new(&Value::Null),
-                            }),
+                            remote: Some(RemoteRef { peer: peer.clone(), summary: Value::Null }),
                             update_line: Default::default(),
-                            event_params: Default::default(),
                             row: Default::default(),
-                            list_seq: 0,
-                            peer_batch: false,
                         });
-                    }
-                }
-                PeerNotice::Notification { method: m, params, .. } if m == method::MUX_REWOUND => {
-                    let Some(id) = params.get("sessionId").and_then(Value::as_str) else { return };
-                    let Some(last) = params.get("lastSeq").and_then(Value::as_u64) else { return };
-                    let _ = self.events.send_remote(HubEvent {
-                        session_id: id.to_owned(),
-                        record: Arc::new(EventRecord {
-                            seq: 0,
-                            at: now_ms(),
-                            dir: "peer".into(),
-                            kind: crate::peer::PEER_REWOUND.into(),
-                            msg: json!({"sessionId": id, "lastSeq": last}),
-                            host_seq: None,
-                        }),
-                        remote: Some(RemoteRef {
-                            peer: peer.clone(),
-                            summary: PeerRow::new(&Value::Null),
-                        }),
-                        update_line: Default::default(),
-                        event_params: Default::default(),
-                        row: Default::default(),
-                        list_seq: 0,
-                        peer_batch: false,
-                    });
-                }
-                // A record of the peer's session its link is not sent live: the copy continues
-                // past its seq (`peer_snapshot.rs` `take_unsent`).
-                PeerNotice::Notification { method: m, params, link } if m == method::MUX_UNSENT => {
-                    if let (Some(id), Some(seq)) = (
-                        params.get("sessionId").and_then(Value::as_str),
-                        params.get("seq").and_then(Value::as_u64),
-                    ) {
-                        self.capture_peer_unsent((&peer, generation, link), id, seq);
-                    }
-                }
-                PeerNotice::Notification { method: m, params, link }
-                    if m == method::MUX_PRESENCE =>
-                {
-                    if self
-                        .peer(&peer)
-                        .is_some_and(|p| p.generation == generation && p.link_epoch() == link)
-                    {
-                        if params.get(crate::hub::presence::BASELINE_MARKER)
-                            == Some(&Value::Bool(true))
-                        {
-                            self.presence.publish_remote_baseline(&params, &peer);
-                        } else {
-                            self.presence.publish_remote(&params, &peer);
-                        }
                     }
                 }
                 PeerNotice::Notification { method: m, mut params, link } => {
@@ -1380,16 +1119,12 @@ impl Hub {
                     };
                     // No display line of the peer's own reaches a client (`drop_display_lines`).
                     super::drop_display_lines(&mut params);
-                    // The row is not parsed for each record: a streamed one's watchers read only
-                    // its id (`server/wait.rs` `concerns`), and its harness is kept hot. A
-                    // record of the peer's own (`peer`) carries the whole row, as a notice does
-                    // (`server/delivery.rs` `deliver`).
-                    let row = self
+                    let summary = self
                         .remote_sessions
                         .read()
                         .find_mux(&peer, &id)
-                        .map(|(_, r)| Arc::clone(r));
-                    let harness = row.as_ref().and_then(|r| r.summary.harness()).unwrap_or("");
+                        .map(|(_, r)| r.summary.clone())
+                        .unwrap_or(Value::Null);
                     let mut record = match m.as_str() {
                         method::SESSION_UPDATE => EventRecord {
                             seq: params
@@ -1411,16 +1146,8 @@ impl Hub {
                         },
                         // A record of the peer's session; an ask in it reaches
                         // an attached client as `_acpmux/permission_pending`
-                        // (`server/delivery.rs` `deliver`), so the same rule.
+                        // (`server/mod.rs` `deliver`), so the same rule.
                         method::MUX_EVENT => {
-                            let kind = params.get("kind").and_then(Value::as_str).unwrap_or("");
-                            // An ask can be held with its params whole (`hold_peer_ask`); any
-                            // other record's `msg` is taken out of them, not copied.
-                            let msg = if is_permission_ask(kind) {
-                                params.get("msg").cloned()
-                            } else {
-                                params.get_mut("msg").map(Value::take)
-                            };
                             let record = EventRecord {
                                 seq: params.get("seq").and_then(Value::as_u64).unwrap_or(0),
                                 at: params.get("at").and_then(Value::as_u64).unwrap_or_else(now_ms),
@@ -1434,7 +1161,7 @@ impl Hub {
                                     .and_then(Value::as_str)
                                     .unwrap_or("")
                                     .to_owned(),
-                                msg: msg.unwrap_or(Value::Null),
+                                msg: params.get("msg").cloned().unwrap_or(Value::Null),
                                 host_seq: None,
                             };
                             // An ask held for this session that was answered meanwhile is not
@@ -1502,6 +1229,7 @@ impl Hub {
                         && record.kind == "prompt_suggestion"
                         && let Some(update) = record.msg.pointer_mut("/params/update")
                     {
+                        let harness = summary.get("harness").and_then(Value::as_str).unwrap_or("");
                         crate::suggestion_gate::regate_relayed(
                             &self.suggestion_gate,
                             &peer,
@@ -1511,27 +1239,13 @@ impl Hub {
                             crate::claude_stdio::prompt_suggestions::enabled_in_settings(),
                         );
                     }
-                    // The row's text is shared, never parsed here (`RemoteRef::summary`).
-                    let summary = match &row {
-                        None => PeerRow::new(&Value::Null),
-                        Some(row) if record.dir == "peer" => row.summary.clone(),
-                        Some(row) => PeerRow::new(&json!({"sessionId": row.summary.session_id()})),
-                    };
-                    self.capture_peer_record(
-                        (&peer, generation, link),
-                        &id,
-                        row.is_some(),
-                        &record,
-                    );
+                    self.capture_peer_record((&peer, generation, link), &id, &summary, &record);
                     let _ = self.events.send_remote(HubEvent {
                         session_id: id,
                         record: Arc::new(record),
                         remote: Some(RemoteRef { peer: peer.clone(), summary }),
                         update_line: Default::default(),
-                        event_params: Default::default(),
                         row: Default::default(),
-                        list_seq: 0,
-                        peer_batch: false,
                     });
                 }
             }
@@ -1575,7 +1289,8 @@ impl Hub {
         if instance == self.person.instance() {
             return PeerAskRun::Forged;
         }
-        let peers: Vec<_> = self.peers.load().values().cloned().collect();
+        let peers: Vec<_> =
+            self.peers.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
         let named = |p: &crate::peer::Peer| p.person_instance().as_deref() == Some(instance);
         if peers.iter().any(|p| p.name != peer && named(p)) {
             return PeerAskRun::Forged;
@@ -1639,6 +1354,116 @@ impl Hub {
         !is_permission_ask(kind) || self.peer_ask_counts(peer, id, msg)
     }
 
+    /// How many sessions the peers list that `key` names, as [`Hub::resolve_remote`] matches
+    /// them: 0 none, 1 the one it resolves, more when it is ambiguous.
+    pub fn remote_matches(&self, key: &str) -> usize {
+        let map = self.remote_sessions.read();
+        if map.get(key).is_some() {
+            return 1;
+        }
+        // One pass: whole names and prefixes, else short names (closed ones only when no live
+        // one has it, as `resolve_remote` matches them).
+        let (mut strict, mut live, mut closed) = (0, 0, 0);
+        for (id, r) in map.iter() {
+            if names_remote(id, r, key) {
+                strict += 1;
+            } else if strict == 0 && remote_segment(r, key) {
+                if remote_closed(r) { closed += 1 } else { live += 1 }
+            }
+        }
+        match (strict, live) {
+            (0, 0) => closed,
+            (0, live) => live,
+            (strict, _) => strict,
+        }
+    }
+
+    /// [`Self::remote_matches`] without short names: how many peer sessions `key` names by id,
+    /// id prefix, whole name or `PEER/NAME`. A local short name gives way to any of them
+    /// (`Hub::resolve_here`).
+    pub(super) fn remote_strict_matches(&self, key: &str) -> usize {
+        let map = self.remote_sessions.read();
+        if map.get(key).is_some() {
+            return 1;
+        }
+        map.iter().filter(|(id, r)| names_remote(id, r, key)).count()
+    }
+
+    /// The names (with their ids) of the peer sessions whose short name is `key`
+    /// ([`remote_segment`]), each with whether it is closed, for `Hub::resolve_here`'s tie.
+    pub(super) fn remote_segment_names(&self, key: &str) -> Vec<(String, bool)> {
+        let map = self.remote_sessions.read();
+        map.values()
+            .filter(|r| remote_segment(r, key))
+            .map(|r| {
+                let name = r.summary.get("name").and_then(Value::as_str).unwrap_or("");
+                (format!("{name} ({}/{})", r.peer, r.receipt.mux_session_id), remote_closed(r))
+            })
+            .collect()
+    }
+
+    /// Look a key up among peer sessions: exact id, `peer/name`, or a unique name or id prefix;
+    /// failing those, the one peer session whose short name `key` is ([`remote_segment`]):
+    /// `mac-ci-3` for `claude-sr2/mac-ci-3` when `key` names no session here in any way
+    /// (`Hub::local_match_counts`), or `PEER/mac-ci-3` on that peer only.
+    pub fn resolve_remote(&self, key: &str) -> Option<(Arc<crate::peer::Peer>, String, Value)> {
+        let map = self.remote_sessions.read();
+        let row = |r: &RemoteSession| {
+            (r.peer.clone(), r.receipt.mux_session_id.clone(), r.summary.clone())
+        };
+        let (hit, by_short_name) = if let Some(r) = map.get(key) {
+            (Some(row(r)), false)
+        } else {
+            // One pass over the rows, as before short names: whole names and prefixes, and the
+            // short-name candidates beside them as references (kept only while no whole name or
+            // prefix matched). Only the one row picked is cloned, never a candidate dropped later.
+            let (mut strict, mut shorts) = (Vec::new(), Vec::new());
+            for (id, r) in map.iter() {
+                if names_remote(id, r, key) {
+                    strict.push(&**r);
+                } else if strict.is_empty() && remote_segment(r, key) {
+                    shorts.push(&**r);
+                }
+            }
+            let short = strict.is_empty();
+            let mut matches: Vec<&RemoteSession> = if short {
+                // Closed ones count only when no live one has the short name (`hub/key_route.rs`).
+                let live = shorts.iter().any(|r| !remote_closed(r));
+                shorts.into_iter().filter(|r| !live || !remote_closed(r)).collect()
+            } else {
+                strict
+            };
+            (if matches.len() == 1 { matches.pop().map(row) } else { None }, short)
+        };
+        drop(map);
+        let (peer_name, id, summary) = hit?;
+        // A bare short name gives way to any session here `key` names by id, name or prefix, to
+        // a live one here with the short name, and, when this one is closed, to a closed one
+        // here too (`Hub::resolve_here` refuses those ties). Read only now, with the peers' rows
+        // unlocked and a candidate in hand, so no other lookup scans this daemon's sessions a
+        // second time.
+        if by_short_name && !key.contains('/') {
+            let [other, live_here, closed_here] = self.local_match_counts(key);
+            let closed = summary.get("status").and_then(Value::as_str) == Some("closed");
+            if other > 0 || live_here > 0 || (closed && closed_here > 0) {
+                return None;
+            }
+        }
+        let peer = self.peer(&peer_name)?;
+        Some((peer, id, summary))
+    }
+
+    /// The names of the peer sessions whose name contains `lower` (any case), for a refusal's
+    /// list (`Hub::unknown_session`).
+    pub(super) fn remote_names_containing(&self, lower: &str) -> Vec<String> {
+        let map = self.remote_sessions.read();
+        map.values()
+            .filter_map(|r| r.summary.get("name").and_then(Value::as_str))
+            .filter(|n| crate::session_name::contains_ignore_case(n, lower))
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Peer `peer`'s session `mux` was deleted through us: drop it now rather than at the next
     /// reconnect. `generation` is the one the row named when the purge was asked: a session
     /// recreated since keeps its row, and only that generation's event snapshot goes. None (a row
@@ -1651,11 +1476,13 @@ impl Hub {
         let writer = self.peer_cache_writer(peer);
         let removed = {
             let _writer = writer.lock().unwrap_or_else(|e| e.into_inner());
-            let mut map = self.remote_sessions.write();
-            let Some(current) = self.peers.get(peer).filter(|p| p.generation == instance) else {
+            let peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(current) = peers.get(peer).filter(|p| p.generation == instance).cloned()
+            else {
                 return;
             };
-            let created = |r: &RemoteSession| r.summary.created_at();
+            let mut map = self.remote_sessions.write();
+            let created = |r: &RemoteSession| r.summary.get("createdAt").and_then(Value::as_u64);
             let key = map
                 .find_mux(peer, mux)
                 .filter(|(_, r)| created(r) == generation)
@@ -1691,7 +1518,7 @@ impl Hub {
     }
 
     /// [`Self::remote_sessions`] of the rows `keep` takes, cloning no other.
-    fn remote_rows(&self, keep: impl Fn(&PeerRow) -> bool) -> Vec<Value> {
+    fn remote_rows(&self, keep: impl Fn(&Value) -> bool) -> Vec<Value> {
         let mut rows = Vec::new();
         self.visit_remote_rows(keep, |row| rows.push(row));
         rows
@@ -1701,7 +1528,7 @@ impl Hub {
     /// held, so a visitor as slow as it likes never holds up a peer notice.
     pub(super) fn visit_remote_rows(
         &self,
-        keep: impl Fn(&PeerRow) -> bool,
+        keep: impl Fn(&Value) -> bool,
         visit: impl FnMut(Value),
     ) {
         self.visit_remote_sessions(|r| keep(&r.summary), visit);
@@ -1714,11 +1541,20 @@ impl Hub {
         keep: impl Fn(&RemoteSession) -> bool,
         mut visit: impl FnMut(Value),
     ) {
-        let states = self.peer_link_states();
+        let states: HashMap<String, &'static str> = self
+            .peers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .map(|p| (p.name.clone(), p.state().as_str()))
+            .collect();
         let mut emit = |r: &RemoteSession| {
-            #[cfg(test)]
-            self.remote_rows_copied.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            visit(listed_remote_row(r, &states));
+            let mut summary = r.summary.clone();
+            summary.set("stale", Value::Bool(summary["stale"] == true));
+            if let Some(state) = states.get(&r.peer) {
+                summary.set("peerState", Value::String((*state).to_owned()));
+            }
+            visit(summary);
         };
         // One snapshot, held through the walk: no row is copied first, and a write meanwhile
         // (even one the visitor makes) leaves what this walk sees unchanged.
@@ -1733,15 +1569,9 @@ impl Hub {
         }
     }
 
-    /// Each peer's link state by its name: what a listed peer row says as `peerState`
-    /// ([`listed_remote_row`]).
-    pub(super) fn peer_link_states(&self) -> HashMap<String, &'static str> {
-        self.peers.load().values().map(|p| (p.name.clone(), p.state().as_str())).collect()
-    }
-
     /// This daemon's own sessions' summaries, without retaining the JSON trees: each closed row
     /// parsed back from its bytes. Tests compare with it; a list copies the bytes in their kept
-    /// order instead (`Hub::own_row_text`).
+    /// order instead (`Hub::own_rows_in_order`).
     #[cfg(test)]
     pub(super) fn visit_own_session_summaries(
         &self,
@@ -1779,7 +1609,7 @@ impl Hub {
             });
         }
         self.visit_remote_rows(
-            |row| !row.closed(),
+            |row| row.get("status").and_then(Value::as_str) != Some("closed"),
             |row| {
                 visit(if with_tools { row } else { super::views::without_summary_tools(row) });
             },
@@ -1789,8 +1619,8 @@ impl Hub {
     /// The sessions with a pending permission or question, local and remote, newest first and
     /// without tools, summarizing no other chat: `_acpmux/sessions {pendingOnly}`
     /// (`server/list_reply.rs`). A local one is a live chat with an ask; a peer's is a row whose
-    /// `pendingPermissions` is above zero. It builds no other row: when list pages were paced, a
-    /// host mirroring 8,500 chats paced its pages 4-9 s each, and the app's dialog list
+    /// `pendingPermissions` is above zero. It reads no list snapshot, so no list pace holds it:
+    /// a host mirroring 8,500 chats paced its list pages 4-9 s each, and the app's dialog list
     /// (`cmux agents dialog list`) read every page before it found one ask.
     pub(crate) fn pending_session_summaries(&self) -> Vec<Value> {
         let mut rows: Vec<Value> = self
@@ -1800,7 +1630,7 @@ impl Hub {
             .map(|session| self.session_list_summary(session))
             .collect();
         self.visit_remote_rows(
-            |row| row.pending_permissions() > 0,
+            |row| row.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) > 0,
             |row| rows.push(super::views::without_summary_tools(row)),
         );
         super::session_pages::sort_session_summaries(&mut rows);
@@ -1838,9 +1668,9 @@ impl Hub {
             ids.iter().filter_map(|id| sessions.get(id).cloned()).collect()
         };
         let mut rows: Vec<Value> = local.iter().map(|s| self.session_summary(s)).collect();
-        rows.extend(
-            self.remote_rows(|v| v.session_id().is_some_and(|id| ids.iter().any(|w| w == id))),
-        );
+        rows.extend(self.remote_rows(|v| {
+            v.get("sessionId").and_then(Value::as_str).is_some_and(|id| ids.iter().any(|w| w == id))
+        }));
         // The same stable sort over the same relative order as the full list, so a local
         // chat and a peer's (or two peers') that share a bare id resolve to the same row.
         super::session_pages::sort_session_summaries(&mut rows);
@@ -1854,37 +1684,42 @@ impl Hub {
     }
 }
 
-/// A peer's mirrored row as a session list lists it: `stale` always set, and `peerState` its
-/// link's state (`states`, [`Hub::peer_link_states`]), parsed for a reader that needs its tree.
-pub(super) fn listed_remote_row(
-    r: &RemoteSession,
-    states: &HashMap<String, &'static str>,
-) -> Value {
-    serde_json::from_str(&listed_remote_text(r, states, true)).unwrap_or(Value::Null)
+/// Whether peer session `r` is closed (its row's `status`).
+pub(super) fn remote_closed(r: &RemoteSession) -> bool {
+    r.summary.get("status").and_then(Value::as_str) == Some("closed")
 }
 
-/// [`listed_remote_row`] as JSON text, with tools when `tools` (else as
-/// `views::without_summary_tools` leaves it): the row's own text, written with no parse.
-pub(super) fn listed_remote_text(
-    r: &RemoteSession,
-    states: &HashMap<String, &'static str>,
-    tools: bool,
-) -> String {
-    r.summary.listed(states.get(&r.peer).copied(), tools)
+/// Whether `key` is peer session `r`'s short name, its name's last segment: a bare
+/// `mac-ci-3` for `PEER/claude-sr2/mac-ci-3` on any peer, or `PEER/mac-ci-3` on that peer only.
+fn remote_segment(r: &RemoteSession, key: &str) -> bool {
+    let name = r.summary.get("name").and_then(Value::as_str).unwrap_or("");
+    if !key.contains('/') {
+        return crate::session_name::ends_with_segments(name, key);
+    }
+    let peer = format!("{}/", r.peer);
+    key.strip_prefix(&peer).is_some_and(|rest| {
+        !rest.contains('/')
+            && crate::session_name::ends_with_segments(
+                name.strip_prefix(&peer).unwrap_or(name),
+                rest,
+            )
+    })
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+/// Whether `key` names the peer's session `r` (listed under `id`): its name, a prefix of its id,
+/// or `PEER/NAME`.
+fn names_remote(id: &str, r: &RemoteSession, key: &str) -> bool {
+    let name = r.summary.get("name").and_then(Value::as_str).unwrap_or("");
+    name == key
+        || r.receipt.mux_session_id.starts_with(key)
+        || id.starts_with(key)
+        || name.strip_prefix(&format!("{}/", r.peer)) == Some(key)
+}
+
+#[cfg(test)]
 #[path = "peers_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "peer_changes_tests.rs"]
-mod peer_changes_tests;
-
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "restart_notice_tests.rs"]
 mod restart_notice_tests;
-
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "resolve_cost_bench.rs"]
-mod resolve_cost_bench;

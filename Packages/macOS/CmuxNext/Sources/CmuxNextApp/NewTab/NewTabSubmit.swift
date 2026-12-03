@@ -56,7 +56,7 @@ extension NewTabSubmit {
     /// searches and typo fixes. Explicit Terminal picks keep their Run intent.
     static func nativeRequest(text: String, kind: AgentPaneTabKind, search: Bool, cwd: String?, resolver: OmniboxResolver) -> AgentPaneOpenTab? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        var request = AgentPaneOpenTab(kind: kind, text: trimmed, cwd: cwd, search: search, run: kind == .terminal, picked: true)
+        var request = AgentPaneOpenTab(kind: kind, text: trimmed, cwd: cwd, search: search, run: kind == .terminal)
         guard kind == .browser, !trimmed.isEmpty else { return request }
         switch plan(text: trimmed, search: search, agent: nil, resolver: resolver, fixesHostTypos: true) {
         case .terminal(let command): request.kind = .terminal; request.text = command
@@ -86,8 +86,10 @@ extension NewTabSubmit {
     /// Chromium's own pages, CLI/MCP/script tabs are agent-driven) covers
     /// this action too.
     static func browserInvocation(_ url: URL, from invocation: ActionInvocation) -> ActionInvocation? {
-        ActionInvocation(target: invocation.target, arguments: ["url": .string(url.absoluteString)],
-                         origin: invocation.origin, focusRequested: invocation.focusRequested, keyContext: invocation.keyContext)
+        var open = ActionInvocation(target: invocation.target, arguments: ["url": .string(url.absoluteString)],
+                                    origin: invocation.origin, focusRequested: invocation.focusRequested)
+        open.keyContext = invocation.keyContext
+        return open
     }
 
     /// Runs the action in the invocation's pane.
@@ -116,7 +118,7 @@ extension NewTabSubmit {
                 pane.newTerminalTab(cwd: cwd, typing: command.isEmpty ? nil : command)
                 return
             }
-            services.linkOpener.open(from: pane, kind: .terminal, opening: .tool) { target, placed in
+            services.linkOpener.open(from: pane, kind: .terminal) { target, placed in
                 target.newTerminalTab(cwd: cwd, typing: command.isEmpty ? nil : command, placementOwner: placed != nil) { surface in placed?(surface) }
                 return true
             }

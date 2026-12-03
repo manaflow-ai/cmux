@@ -1,86 +1,59 @@
-// The agent pane's native context menu (CmuxNextAgentPane AgentPaneContextMenu) acts on the message under the pointer.
-// On `contextmenu`, before WebKit asks for its menu, the page reports to the host's `cmuxAgentContextMenu` handler
-// the message (text, reply Markdown, fork point, Retry, links) and any selected transcript text, or null.
-// An image that opens on click (`data-open-image`) adds `openImage` (`openReportedImage`).
-// A code block, command, path or link adds its `part` (menuParts.ts), even in a tool row; with a selection, only a link.
+// The agent pane's native context menu (CmuxNextAgentPane AgentPaneContextMenu) acts on the
+// message under the pointer: on `contextmenu`, before WebKit asks the host for its menu, the page
+// reports that message (its text, an agent reply's Markdown, its turn's fork point, Retry and its
+// links) and the selected transcript text under the pointer to the host's `cmuxAgentContextMenu`
+// handler, or null when there is neither. On an image that opens on click (`data-open-image`) the
+// report adds `openImage`, and the menu's Open Image clicks it (`openReportedImage`). The host uses
+// one report for one menu. On a code block, a command, a path or a link the report adds that
+// `part` (menuParts.ts), even outside a prompt or reply (a tool row); with a selection, only a link.
 import { Lexer, lexer, type Token, walkTokens } from "marked";
 import { turnRows } from "../diff";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
-import { findSession } from "../sessionIndex";
 import { menuPartAt, type MenuPart } from "./menuParts";
 import { retryHelps, sendCause } from "../sendFailure";
 import { withoutSkillDollars } from "../slashCommands";
-import { currentLanguage, type Translate } from "../i18n";
+import { currentLanguage } from "../i18n";
 import { replyMenuTime } from "./relativeTime";
 import { selectionText } from "./chipCopy";
-import { onVisualViewport } from "../../../ui/visualViewportBox";
-import { composerSettingsSnapshot } from "../composerSettings";
-import { markPopupWithin } from "../../../ui/popupWithin";
-import {
-  sendPromptAgainMenu,
-  sendPromptAgainTarget,
-  type SendPromptAgainMenu,
-  type SendPromptAgainState,
-} from "./sendPromptAgain";
 
 export const MESSAGE_MENU_HANDLER = "cmuxAgentContextMenu";
 
 export type MessageMenuTarget = {
-  /// The transcript row id, for the native menu's Pin as chapter seam.
+  /// The transcript row id, used by the native menu's Pin as chapter seam.
   rowId?: string;
-  /// The session owning the row; native actions reject a stale menu after a chat switch.
+  /// The session that owns the transcript row. Native actions reject a stale menu after a chat switch.
   sessionId?: string;
   text: string;
   markdown?: string;
-  /// A reply's localized date and time, the menu's non-interactive header.
+  /// A reply's localized date and time, shown as its menu's non-interactive header.
   replyTime?: string;
   forkSeq?: number;
-  /// The chat opens a side chat through `forkSeq` (New side chat, from this turn).
+  /// The chat opens a side chat through `forkSeq` (the chat menu's New side chat, from this turn).
   sideChat?: true;
-  /// An unsent prompt's row, for Retry (`chat.retryPrompt`).
+  /// A prompt that was not sent: its row, for Retry (`chat.retryPrompt`).
   retryRowId?: string;
-  /// The latest successful turn can resend its prompt, optionally on another model.
-  sendPromptAgain?: SendPromptAgainMenu;
   /// The message's web links and images, each once, for Open Link.
   links?: string[];
-  /// Where `agentPane.attachmentView` draws a sent prompt's attachments, for the menu's Attachments Inline / at Top pair
-  /// (Leo, 2026-11-27: "it should be toggleable one or the other"). Same setting as Settings and the composer's right-click.
-  attachmentView?: "inline" | "strip";
 };
 
-/// Whether a sent prompt carries an attachment: image, recorded non-text part, or file.
-export function promptHasAttachments(row: AcpmuxRow): boolean {
-  return Boolean(
-    row.images?.length || row.retryAttachments?.length || row.inlineParts?.some((part) => part.kind !== "text"),
-  );
-}
-
-/// What the page reports on `contextmenu`: the message under the pointer, plus the selected
-/// transcript text if the pointer is inside it.
+/// What the page reports on `contextmenu`: the message under the pointer, and the selected
+/// transcript text when the pointer is inside it (Quote in Reply, Search the Web...).
 export type MessageMenuReport = Partial<MessageMenuTarget> & {
   selection?: string;
   openImage?: true;
-  /// The pointer is on an image: Copy Image, Save Image As…, Quick Look and Show in Finder act on it (imageMenuActions.ts).
+  /// The pointer is on an image (a reply's, one I sent, the gallery's): the menu's Copy Image,
+  /// Save Image As…, Quick Look and Show in Finder act on it (imageMenuActions.ts).
   image?: true;
   part?: MenuPart;
-  /// The message's More button (MessageActions.tsx MessageMore), in CSS px: the host opens the right-click menu under it now.
+  /// The message's More button (MessageActions.tsx MessageMore), in CSS px: the host opens the
+  /// menu a right-click on the message opens under it, now (the report is the right-click's).
   popUp?: { left: number; top: number; right: number; bottom: number };
   /// Identifies the native popup until the host reports its dismissal.
   popupId?: string;
 };
 
-export function withSendPromptAgain(
-  target: MessageMenuTarget | undefined,
-  rowId: string,
-  state: SendPromptAgainState,
-  t: Translate,
-): MessageMenuTarget | undefined {
-  if (sendPromptAgainTarget(state)?.messageId !== rowId) return target;
-  const again = sendPromptAgainMenu(state, t);
-  return again ? { ...(target ?? { text: "" }), sessionId: again.sessionId, sendPromptAgain: again } : target;
-}
-
-/// A native action may run after its page report: require the selected and drawn sessions to still match the report.
+/// A native menu action may run after its page report. Require the selected and drawn sessions to
+/// still agree with that report before applying an action to a transcript row.
 export function messageMenuSessionMatches(
   requestedSessionId: string,
   selectedSessionId: string | undefined,
@@ -91,65 +64,47 @@ export function messageMenuSessionMatches(
   );
 }
 
-/// Whether acpmux can fork the chat here: it serves forks and the pane is connected. A chat on another computer
-/// is forwarded there (`fork_through.rs`).
+/// Whether acpmux can fork the chat at all here: it serves forks, the pane is connected and the
+/// chat is on this computer (acpmux refuses the rest).
 const forkServed = (snapshot: AcpmuxSnapshot) =>
-  Boolean(snapshot.canFork) && snapshot.connection !== "disconnected" && !snapshot.connection.startsWith("connecting");
+  Boolean(snapshot.canFork) &&
+  !snapshot.summary?.peer &&
+  snapshot.connection !== "disconnected" &&
+  !snapshot.connection.startsWith("connecting");
 
-/// Whether picking another harness's model can fork the chat onto it in place (forkHold.ts, App.tsx `chat.switchModel`):
-/// acpmux serves forks and handoff (`canHandoff`, as Continue In…), including peer and Cloud chats, forwarded to that daemon.
-/// A brief disconnect keeps the pick; the send then fails and the composer keeps the message.
-export const switchForks = (snapshot: AcpmuxSnapshot) => Boolean(snapshot.canFork && snapshot.canHandoff);
-
-/// Whether a turn can be forked now: `forkServed` and no turn running. The turn footer's Fork uses the same rule.
+/// Whether a turn can be forked now: acpmux serves the fork (`forkServed`) and no turn is running.
+/// The turn footer's Fork shows on the same rule. The whole chat forks while it works too
+/// (`forkToTarget`).
 export const canFork = (snapshot: AcpmuxSnapshot) => forkServed(snapshot) && !snapshot.isWorking;
 
-/// Whether the Fork under a finished turn or prompt can show. Claude and Codex fork through any finished turn
-/// (`forksAnyTurn`), even while a later one runs (Leo, 2026-11-21: "inconsistent forking button appearing that is
-/// somehow dependent on future tool calls?"). Other agents fork only at a chat's end, so wait for idle.
-export const canForkTurn = (snapshot: AcpmuxSnapshot) =>
-  forkServed(snapshot) && (!snapshot.isWorking || forksAnyTurn(snapshot));
-
-/// Why Fork Conversation (`chat.forkTo`: palette, chat menu, shortcut) cannot fork now, else undefined: "unavailable" when
-/// acpmux, the connection or the chat's machine does not serve it; "nothingYet" before the first turn.
-/// A working chat forks as it is (2026-10-21).
+/// Why Fork Conversation from the app (the palette's step, the chat's right-click menu, its
+/// shortcut: `chat.forkTo`) cannot fork the chat now, or undefined when it can: "unavailable" when
+/// acpmux, the connection or the chat's machine does not serve the fork, "nothingYet" before the
+/// chat's first turn (a Claude chat with none has no conversation to copy). A working chat forks
+/// now, as it is: the person never waits for its turn to end (2026-10-21).
 export function forkRefusal(snapshot: AcpmuxSnapshot): "unavailable" | "nothingYet" | undefined {
   if (!forkServed(snapshot)) return "unavailable";
   if (!snapshot.isWorking && latestForkSeq(snapshot.rows) === undefined) return "nothingYet";
   return undefined;
 }
 
-/// What Fork Conversation forks: a working chat as it is (`live`: acpmux copies the running turn cut off there),
-/// else the chat through its latest finished turn; undefined if nothing yet.
+/// What Fork Conversation forks: a working chat as it is now (`live`: acpmux copies its running
+/// turn cut off there and leaves the chat's turn running), else the chat through its latest
+/// finished turn. Undefined when there is nothing to fork yet.
 export function forkToTarget(snapshot: AcpmuxSnapshot): { live: true } | { throughSeq: number } | undefined {
   if (snapshot.isWorking) return { live: true };
   const throughSeq = latestForkSeq(snapshot.rows);
   return throughSeq === undefined ? undefined : { throughSeq };
 }
 
-/// Whether every completed turn can be forked: Claude and Codex through any turn (`hub/fork_at.rs`, cx-yqiv, cx-a7r);
-/// others only at the end. acpmux reports it per chat (`forksAnyTurn` on the session row, by kind, so `claude-sr2` works);
-/// only an older acpmux is read by family. A row without the field is unknown: the chat's last known answer stands, else the family's, never false.
-export function forksAnyTurn(snapshot: Pick<AcpmuxSnapshot, "summary" | "sessions" | "sessionId">): boolean {
-  const id = snapshot.summary?.sessionId ?? snapshot.sessionId;
-  const listed = id ? findSession(snapshot.sessions ?? [], id)?.forksAnyTurn : undefined;
-  if (id && listed !== undefined) knownForksAnyTurn.set(id, listed);
-  return listed ?? (id ? knownForksAnyTurn.get(id) : undefined) ?? familyForksAnyTurn(snapshot.summary?.family);
-}
+/// Whether every completed turn can be forked: acpmux forks a Claude or Codex chat through any of
+/// them (`hub/fork_at.rs`, cx-yqiv, cx-a7r); other agents fork only at a chat's end.
+export const forksAnyTurn = (family: string | undefined) => family === "claude" || family === "codex";
 
-/// Each chat's last `forksAnyTurn` from acpmux, for later rows that omit it; one boolean per chat opened in this page.
-const knownForksAnyTurn = new Map<string, boolean>();
-
-/// Tests: forget every remembered answer.
-export function resetKnownForksAnyTurnForTests(): void {
-  knownForksAnyTurn.clear();
-}
-
-/// An older acpmux's answer: only `claude` and `codex` fork through any turn.
-export const familyForksAnyTurn = (family: string | undefined) => family === "claude" || family === "codex";
-
-/// Every turn a fork can start from, newest first: seq and the one-line prompt that began it. Failed or pending prompts,
-/// later steers, and text-less turns (image only) are left out.
+/// Every turn a fork can start from, newest first: its seq and the prompt that began it (on one
+/// line). A steer later in the turn does not rename it, nor does a prompt that failed or is still
+/// pending; a turn begun without text (an image only) is left out rather than shown under another
+/// turn's prompt.
 export function forkablePrompts(
   rows: readonly { kind: string; seq?: number; text?: string; failed?: boolean; pending?: boolean }[],
 ) {
@@ -166,8 +121,9 @@ export function forkablePrompts(
   return prompts.reverse();
 }
 
-/// The chat menu's Fork submenu's earlier turns: up to eight, newest first, after From here. The latest turn is excluded
-/// by seq, not position, since an image-only latest turn is not in `forkablePrompts`.
+/// The chat menu's Fork submenu's earlier turns: up to eight, newest first, after From here (the
+/// latest turn). The latest turn is left out by its seq, not by position: an image-only latest turn
+/// is not in `forkablePrompts`, so the first entry is then an earlier turn.
 export function earlierForkPrompts(
   rows: readonly { kind: string; seq?: number; text?: string; failed?: boolean; pending?: boolean }[],
 ) {
@@ -187,9 +143,11 @@ export function latestForkSeq(rows: readonly { kind: string; seq?: number }[]): 
   return undefined;
 }
 
-/// The message a transcript row shows (`data-row-id`; a copy folded into "Worked for" ends in `:fold`), undefined if not a
-/// prompt or reply. `sideChat`: the chat opens side chats, so a turn fork does too. `shown`: subagent-view rows
-/// (App.tsx `childRows`); its messages offer no Fork or rail mark.
+/// The message a transcript row shows (`data-row-id`; a copy folded into "Worked for" ends in
+/// `:fold`), or undefined for a row that is not a prompt or a reply. `sideChat`: the chat opens a
+/// side chat (the chat menu shows New side chat), so a turn that forks opens one too. `shown`: the
+/// rows of the subagent view the pane shows instead of the chat (App.tsx `childRows`), where its
+/// footer's More finds the subagent's reply; a subagent's message offers no Fork and no rail mark.
 export function messageMenuTarget(
   snapshot: AcpmuxSnapshot,
   rowId: string,
@@ -200,13 +158,14 @@ export function messageMenuTarget(
   const row = (shown ?? snapshot.rows).find((candidate) => candidate.id === id);
   if (!row?.text || (row.kind !== "user" && row.kind !== "assistant")) return undefined;
   if (shown) return childMenuTarget(snapshot, row);
-  // Pinning stays valid for an older completed turn while a later one works; Fork does not. The completed summary
+  // Pinning remains valid for an older completed turn while a later one works. Fork eligibility
+  // is a separate concern: a working chat cannot offer Fork from here, but its completed summary
   // still owns the rail chapter marker shown by PinButton.
   const completedTurnSeq = turnRows(snapshot.rows, id).find((candidate) => candidate.kind === "turnSummary")?.seq;
   const forkSeq =
-    canForkTurn(snapshot) &&
+    canFork(snapshot) &&
     completedTurnSeq !== undefined &&
-    (forksAnyTurn(snapshot) || completedTurnSeq === latestForkSeq(snapshot.rows))
+    (forksAnyTurn(snapshot.summary?.family) || completedTurnSeq === latestForkSeq(snapshot.rows))
       ? completedTurnSeq
       : undefined;
   // Assistant bodies mark the turn's summary row in the rail. Prompts keep their own user row.
@@ -214,7 +173,7 @@ export function messageMenuTarget(
     row.kind === "user" ? id : completedTurnSeq !== undefined ? `summary-${completedTurnSeq}` : undefined;
   const sessionId = snapshot.sessionId ?? snapshot.summary?.sessionId;
   const target: MessageMenuTarget =
-    // A prompt copies as its bubble reads: Codex skill `/name`, not `/$name`.
+    // A prompt copies as its bubble reads: a Codex skill `/name`, not `/$name` as sent.
     row.kind === "user"
       ? { rowId: id, ...(sessionId ? { sessionId } : {}), text: withoutSkillDollars(row.text, snapshot.commands) }
       : {
@@ -226,22 +185,20 @@ export function messageMenuTarget(
         };
   if (forkSeq !== undefined) target.forkSeq = forkSeq;
   if (forkSeq !== undefined && sideChat) target.sideChat = true;
-  // A prompt too large to send fails the same way again: no Retry; Edit removes an attachment.
+  // A prompt too large to send is refused the same way again: no Retry, Edit takes an attachment out.
   if (row.kind === "user" && row.failed && retryHelps(sendCause(row.delivery))) target.retryRowId = row.id;
-  if (row.kind === "user" && promptHasAttachments(row))
-    target.attachmentView = composerSettingsSnapshot().attachmentView === "inline" ? "inline" : "strip";
   const links = webLinks(row.text);
   if (links.length > 0) target.links = links;
   return target;
 }
 
-/// A subagent-view message: its text to copy, read aloud or reply to, and its links.
+/// A message of a subagent's view: its text to copy, read aloud or reply to, and its links.
 function childMenuTarget(snapshot: AcpmuxSnapshot, row: AcpmuxRow): MessageMenuTarget {
   const sessionId = snapshot.sessionId ?? snapshot.summary?.sessionId;
   const text = row.text ?? "";
   const target: MessageMenuTarget = {
     ...(sessionId ? { sessionId } : {}),
-    // A prompt copies as written; a reply as plain text, with its Markdown beside it.
+    // A prompt copies and resends as written; a reply copies as plain text, its Markdown beside it.
     text: row.kind === "user" ? text : plainText(text),
     ...(row.kind === "assistant" && {
       markdown: text,
@@ -253,8 +210,8 @@ function childMenuTarget(snapshot: AcpmuxSnapshot, row: AcpmuxRow): MessageMenuT
   return target;
 }
 
-/// The http(s) links and images in a message's Markdown (bare URLs too), each once, in reading order.
-/// Other schemes and relative paths are not offered.
+/// The http(s) links and images in a message's Markdown (bare URLs too), each once, in reading
+/// order. Anything else (javascript:, file:, relative paths) is not offered.
 export function webLinks(markdown: string): string[] {
   const links: string[] = [];
   void walkTokens(lexer(markdown), (token) => {
@@ -265,7 +222,8 @@ export function webLinks(markdown: string): string[] {
   return links;
 }
 
-/// Markdown as read: words, code and link text without syntax, one block per paragraph, list items per line.
+/// Markdown as a person reads it: the words, code and links' text without the syntax, one block
+/// per paragraph, list items on their own lines.
 export function plainText(markdown: string): string {
   return blocks(lexer(markdown)).join("\n\n").trim();
 }
@@ -303,7 +261,7 @@ function blocks(tokens: Token[]): string[] {
   });
 }
 
-/// One line of inline Markdown (a table cell) as read; `---` or `# x` stay text.
+/// One line of inline Markdown (a table cell) as a person reads it; `---` or `# x` stay text.
 export function inlinePlainText(markdown: string): string {
   return inline(Lexer.lexInline(markdown));
 }
@@ -343,41 +301,29 @@ const webkitHandler = () =>
     ?.messageHandlers?.[MESSAGE_MENU_HANDLER];
 /// Where reports go: the handler `installMessageMenuReporter` was given.
 let menuHandler: () => Handler | undefined = () => undefined;
-/// The open menu's opener: lit (`data-popup-open`), its row marked (ui/popupWithin.ts) until the host reports the close.
-let openPopup: { id: string; anchor: Element; unmark: () => void } | undefined;
+let openPopup: { id: string; anchor: Element } | undefined;
 
 function clearMessagePopup() {
   openPopup?.anchor.removeAttribute("data-popup-open");
-  openPopup?.unmark();
   openPopup = undefined;
 }
 
-/// A ref for a message menu's opener (More, Fork): if it unmounts while its menu is open, its row releases the mark
-/// at once, as the old `:has([data-popup-open])` did. Stable, so React calls it only at mount and unmount.
-export function releaseMessagePopupOnUnmount(anchor: Element | null) {
-  if (!anchor) return;
-  return () => {
-    if (openPopup?.anchor === anchor) clearMessagePopup();
-  };
-}
-
-/// Whether a host shows this page's message menu (More does nothing without one).
+/// Whether a host shows this page's message menu (its More button would do nothing without one).
 export const hasMessageMenuHost = () => menuHandler() !== undefined;
 
-/// More (…) on row `rowId`'s action row: asks the host for the right-click menu of that message, with the same
-/// report, under `anchor`. False when the row is not a message or no host shows the menu.
+/// More (…) on row `rowId`'s action row: asks the host for the menu a right-click on that message
+/// opens, with the same report, shown under `anchor`. False when the row is not a message or no
+/// host shows the menu.
 export function openForkMenu(throughSeq: number, anchor?: Element): boolean {
   const handler = menuHandler();
   if (!handler) return false;
-  const at = anchor ?? document.body;
-  // The anchor's position under a trackpad pinch, so the App's menu opens under it.
-  const { left, top, right, bottom } = onVisualViewport(at.getBoundingClientRect(), at.ownerDocument.defaultView);
-  // Its opener stays lit while the menu is open, as More's does; the host reports the close.
+  const { left, top, right, bottom } = (anchor ?? document.body).getBoundingClientRect();
+  // Its opener stays lit while the destination menu is open, as More's does; the host reports the close.
   clearMessagePopup();
   const popupId = anchor ? crypto.randomUUID() : undefined;
   if (anchor && popupId) {
+    openPopup = { id: popupId, anchor };
     anchor.setAttribute("data-popup-open", "");
-    openPopup = { id: popupId, anchor, unmark: markPopupWithin(anchor) };
   }
   try {
     handler.postMessage({
@@ -399,14 +345,11 @@ export function openMessageMenu(rowId: string, anchor: Element): boolean {
   if (!message || !handler) return false;
   reportedImage = undefined;
   reportedPicture = undefined;
-  const { left, top, right, bottom } = onVisualViewport(
-    anchor.getBoundingClientRect(),
-    anchor.ownerDocument.defaultView,
-  );
+  const { left, top, right, bottom } = anchor.getBoundingClientRect();
   clearMessagePopup();
   const popupId = crypto.randomUUID();
+  openPopup = { id: popupId, anchor };
   anchor.setAttribute("data-popup-open", "");
-  openPopup = { id: popupId, anchor, unmark: markPopupWithin(anchor) };
   try {
     handler.postMessage({ ...message, popUp: { left, top, right, bottom }, popupId } satisfies MessageMenuReport);
   } catch {
@@ -419,8 +362,8 @@ export function openMessageMenu(rowId: string, anchor: Element): boolean {
 let reportedImage: HTMLElement | undefined;
 let reportedPicture: HTMLImageElement | undefined;
 
-/// The image the last report named, for one image action: source, name (alt text) and the reply's file
-/// (`data-image-path`). Undefined if none; it is used up.
+/// The image the last report named, for one image action: its source, its name (alt text) and the
+/// file a reply read it from (`data-image-path`). Undefined when the report named none; it is used up.
 export function takeReportedPicture(): { src: string; name: string; path?: string } | undefined {
   const picture = reportedPicture;
   reportedPicture = undefined;
@@ -430,7 +373,7 @@ export function takeReportedPicture(): { src: string; name: string; path?: strin
   return { src, name: picture.getAttribute("alt") ?? "", ...(path ? { path } : {}) };
 }
 
-/// Open Image: opens the image the last report named as its click does; false if none.
+/// Open Image: opens the image the last report named as its click does; false when it named none.
 export function openReportedImage(): boolean {
   const image = reportedImage;
   reportedImage = undefined;
@@ -447,7 +390,7 @@ export function installMessageMenuReporter(
   menuHandler = handler;
   const report = (event: Event) => {
     const target = event.target as Element | null;
-    // A read-only transcript (a guest's) has no owner menu: report nothing from inside it.
+    // A read-only transcript (a guest's) has no owner menu: nothing is reported from inside it.
     if (target?.closest?.("[data-read-only-transcript]")) return;
     const rowId = target?.closest?.("[data-row-id]")?.getAttribute("data-row-id");
     const message = (rowId && source?.(rowId)) || undefined;
@@ -455,8 +398,8 @@ export function installMessageMenuReporter(
     const picture = reportedImage?.querySelector("img") ?? target?.closest?.("img") ?? undefined;
     reportedPicture = picture && (picture.currentSrc || picture.getAttribute("src")) ? picture : undefined;
     const selection = selectionAt(doc, target);
-    // A selection stands for the part under it, except a link: WebKit selects on right-click, and a link keeps Open Link
-    // and Copy Link (Leo, 2026-11-09: "feel like this should have a copy link button").
+    // A selection stands for the part under it, except a link: WebKit selects on right-click, and a
+    // link keeps Open Link and Copy Link (Leo, 2026-11-09: "feel like this should have a copy link button").
     const pointed = menuPartAt(target);
     const part = !selection ? pointed : pointed?.link ? { link: pointed.link } : undefined;
     const body: MessageMenuReport | null =
@@ -486,16 +429,18 @@ export function installMessageMenuReporter(
   };
 }
 
-/// The selected transcript text when the right-click is inside it; nothing for a collapsed or blank selection, a
-/// right-click elsewhere, or composer text (an editable field keeps its own Cut, Copy, Paste).
+/// The selected transcript text when the right-click is inside the selection; nothing for a
+/// collapsed or blank selection, a right-click elsewhere, or text in the composer (an editable
+/// field, whose own Cut, Copy and Paste the menu keeps).
 function selectionAt(doc: Document, target: Element | null): string | undefined {
   const selection = doc.getSelection();
   if (!target || !selection || selection.isCollapsed || selection.rangeCount === 0) return undefined;
   const editable = '[contenteditable]:not([contenteditable="false"]), textarea, input';
   if (target.closest?.(editable)) return undefined;
   const range = selection.getRangeAt(0);
-  // A range can cross from transcript into composer; reject any selection with an editable endpoint, as a right-click
-  // there, so Quote in Reply / Ask About This never gets text not selected from the message.
+  // A range can cross from the transcript into the composer. Reporting it would offer Quote in
+  // Reply / Ask About This with text the user did not select from the message, so reject any
+  // selection whose endpoint is in an editable field just like a right-click in that field.
   const endpointIsEditable = (node: Node | null) => {
     const element = node?.nodeType === 1 ? (node as Element) : node?.parentElement;
     return Boolean(element?.closest?.(editable));

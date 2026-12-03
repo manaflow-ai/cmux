@@ -12,7 +12,6 @@ import { minutesAgo } from "../../../gallery/clock";
 import { activity, assistant, chat, row, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../../gallery/play";
 import { SUBAGENTS, type Subagent } from "./subagentFold";
-import { SESSION_INFO_TOGGLE, SESSION_INFO_TOGGLE_OFF } from "../session-info/sessionInfoSelectors";
 
 export const SPLIT_ENTRY = "agent-pane.subagent-split";
 const REVIEW = "agent-review-october";
@@ -71,8 +70,8 @@ async function parent(ctx: PlayContext) {
   // A pane too narrow for a readable chat beside the panel (the left half of the pair,
   // subagentSplitPair.gallery.tsx) keeps a saved open state closed until the toggle opens it
   // (session-info/SessionInfoNarrowPane.gallery.tsx); a wide one has it open already.
-  const closed = SESSION_INFO_TOGGLE_OFF;
-  await ctx.waitFor(() => ctx.document.querySelector(SESSION_INFO_TOGGLE));
+  const closed = 'button.acpmux-session-info-toggle[aria-pressed="false"]';
+  await ctx.waitFor(() => ctx.document.querySelector("button.acpmux-session-info-toggle"));
   if (!ctx.document.querySelector(shownPanel) && ctx.document.querySelector(closed))
     await ctx.click({ selector: closed });
   await ctx.waitFor(() => ctx.document.querySelector(shownPanel));
@@ -81,24 +80,16 @@ async function parent(ctx: PlayContext) {
   await ctx.waitFor(() => ctx.document.querySelector(".cv-subagent-done"));
 }
 
-/// The right pane: the app opened it on the subagent. Its task names its tab, its own rows show from
-/// the top as a chat's do, with no line naming the chat it came from (Leo, 2026-11-22), and Session
-/// Info stays closed though the parent's is open.
+/// The right pane: the app opened it on the subagent. Its task names it, its own rows show, and
+/// Session Info stays closed though the parent's is open.
 async function child(ctx: PlayContext) {
-  const page = ctx.document.defaultView as unknown as {
-    cmuxAcpmuxBridge?: { revealTurn?(id: string): void };
-    cmuxGalleryLog?: { method: string; params?: { title?: string } }[];
-  };
+  const page = ctx.document.defaultView as unknown as { cmuxAcpmuxBridge?: { revealTurn?(id: string): void } };
   page.cmuxAcpmuxBridge?.revealTurn?.(`subagent:${REVIEW}`);
-  await ctx.waitFor(() => ctx.document.body.textContent?.includes("Forty-two pull requests merged"));
-  const shown = () => page.cmuxGalleryLog?.filter((call) => call.method === "chat.subagentShown").at(-1)?.params?.title;
-  await ctx.waitFor(() => Boolean(shown()));
-  const title = shown() ?? "";
+  await ctx.waitFor(() => ctx.document.querySelector(".cv-subagent-of__task"));
+  const title = ctx.find({ selector: ".cv-subagent-of" }).textContent ?? "";
   if (!title.includes("Review October engineering work")) throw new Error(`the child pane is not titled: ${title}`);
   if (UUID.test(title) || title.includes(REVIEW)) throw new Error(`the child pane shows a raw id: ${title}`);
-  const text = ctx.document.querySelector(".acpmux-scroll")?.textContent ?? "";
-  if (text.includes("Subagent of") || text.includes("October engineering review"))
-    throw new Error("the child pane names the chat it came from");
+  await ctx.waitFor(() => ctx.document.body.textContent?.includes("Forty-two pull requests merged"));
   await ctx.waitFor(() => !ctx.document.querySelector(shownPanel));
 }
 
@@ -109,7 +100,10 @@ export default agentPaneEntry({
   title: "Subagent opened in the right split",
   area: "Agent pane",
   height: 640,
-  covers: ["agent-session/acpmux/subagents/SubagentViewCorner.tsx#SubagentViewCorner"],
+  covers: [
+    "agent-session/acpmux/subagents/SubagentGroup.tsx#SubagentOfRow",
+    "agent-session/acpmux/subagents/SubagentComposer.tsx#SubagentComposer",
+  ],
   keywords: ["subagent", "split", "right", "task", "session info"],
   variants: {
     parent: {

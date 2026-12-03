@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use super::start_apps_when_ready;
 use super::{
-    ACCEPT_RETRY_INITIAL, ACCEPT_RETRY_MAX, RenderService, cleanup, handle_connection_with_permit,
+    ACCEPT_RETRY_INITIAL, ACCEPT_RETRY_MAX, RenderService, claim_watched_connection,
+    claim_watched_terminal_connection, cleanup, handle_connection_with_permit,
     try_default_socket_path,
 };
 use crate::mux::Mux;
@@ -35,7 +36,6 @@ impl PendingServer {
         self.mux.mark_server_lifecycle_ready();
         #[cfg(unix)]
         start_apps_when_ready(&self.mux);
-        super::start_scheduled_sender(&self.mux);
         self.path.take().ok_or_else(|| anyhow::anyhow!("pending server path was already taken"))
     }
 
@@ -228,17 +228,9 @@ fn verify_private_socket_directory(dir: &Path) -> std::io::Result<()> {
 /// the path (it was unlinked or replaced after the starter opened it) opens
 /// the path again, so an unlink never lets two starters in at once. The OS
 /// releases the lock when the holder exits, so a crashed starter never wedges
-/// the session. The drop unlocks before the file closes: a child another
-/// daemon thread forked meanwhile shares the open file until it execs, and a
-/// close alone would leave the lock held in that copy.
+/// the session.
 pub struct SocketStartLock {
-    file: std::fs::File,
-}
-
-impl Drop for SocketStartLock {
-    fn drop(&mut self) {
-        let _ = fs4::FileExt::unlock(&self.file);
-    }
+    _file: std::fs::File,
 }
 
 const SOCKET_START_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(25);
@@ -278,11 +270,10 @@ impl SocketStartLock {
                 before_lock();
                 Self::lock(&file, deadline)?;
                 if at_path(&file, path) {
-                    return Ok(Self { file });
+                    return Ok(Self { _file: file });
                 }
-                // Unlinked or replaced while this start waited: let go of that file's
-                // lock, then lock the file at the path.
-                let _ = fs4::FileExt::unlock(&file);
+                // Unlinked or replaced while this start waited: drop that file (and its
+                // lock), then lock the file at the path.
             }
             reopens += 1;
             reopen_pause(reopens, deadline)?;
@@ -449,8 +440,6 @@ pub struct BoundSocket {
     // Declared first: the listener closes before the file is removed.
     listener: transport::Listener,
     file: SocketFile,
-    /// The session it serves, named by `identify` while the owner restores.
-    session: String,
 }
 
 /// Removes the socket file on drop unless ownership moved on (`release`).
@@ -479,11 +468,10 @@ impl BoundSocket {
         &self.file.path
     }
 
-    /// The listener, the socket path (whose cleanup the caller takes) and
-    /// the session.
-    pub(super) fn into_parts(self) -> (PathBuf, transport::Listener, String) {
-        let Self { listener, file, session } = self;
-        (file.release(), listener, session)
+    /// The listener and the socket path, whose cleanup the caller takes.
+    pub(super) fn into_parts(self) -> (PathBuf, transport::Listener) {
+        let Self { listener, file } = self;
+        (file.release(), listener)
     }
 }
 
@@ -517,11 +505,7 @@ pub fn bind_session_socket(session: &str, path: Option<PathBuf>) -> anyhow::Resu
     }
     let listener = transport::listen(&path)?;
     drop(start_lock);
-    let bound = BoundSocket {
-        listener,
-        file: SocketFile { path, owned: true },
-        session: session.to_owned(),
-    };
+    let bound = BoundSocket { listener, file: SocketFile { path, owned: true } };
     platform::restrict_file(bound.path())?;
     Ok(bound)
 }
@@ -532,6 +516,7 @@ pub fn bind_session_socket(session: &str, path: Option<PathBuf>) -> anyhow::Resu
 pub(super) struct ServedSession {
     pub(super) mux: Arc<Mux>,
     pub(super) render_service: Arc<RenderService>,
+    pub(super) terminal_sessions: Arc<super::terminal_sessions::TerminalSessions>,
 }
 
 impl ServedSession {
@@ -541,18 +526,26 @@ impl ServedSession {
         // A process in one of the session's terminals (an agent, its hooks,
         // `cmux` run in a pane) may hold only its share of the connections, so
         // a burst of agents cannot lock the app out of its own daemon (#27698).
-        // Decided here, before the connection's thread, from the terminals'
-        // seats alone: the session state is never read (`terminal_admission`).
+        // Decided here, before the connection's thread, without waiting on the
+        // state lock (`TerminalSessions`).
+        let key = stream.peer_process_key();
         let connections = self.mux.connection_stats();
-        let permit = match super::terminal_admission::admit(connections, &*stream) {
-            Ok(permit) => permit,
-            Err(lane) => {
-                // Refused at the connection limit, before any line: counted by the
-                // lane it asked for (`server-stats` section `commands`).
-                connections.commands().connection_refused(lane);
-                refuse_busy(stream);
-                return;
-            }
+        let terminal = self.terminal_sessions.terminal_of_peer(&self.mux, key.as_deref());
+        let permit = if let Some(terminal) = terminal {
+            claim_watched_terminal_connection(connections, &*stream, Some(terminal))
+        } else {
+            claim_watched_connection(connections, &*stream)
+        };
+        let Some(permit) = permit else {
+            // Refused at the connection limit, before any line: counted by the lane it
+            // asked for (`server-stats` section `commands`).
+            connections.commands().connection_refused(if terminal.is_some() {
+                crate::diagnostics::ClientKind::Terminal
+            } else {
+                crate::diagnostics::ClientKind::Local
+            });
+            refuse_busy(stream);
+            return;
         };
         let mux = self.mux.clone();
         let render_service = self.render_service.clone();
@@ -567,7 +560,7 @@ impl ServedSession {
 /// pipe or a closed transport. The CLI reads `type: "refused"`.
 pub(super) const REFUSED_BUSY_LINE: &str = concat!(
     r#"{"protocol":"cmux.protocol/2","type":"refused","code":"server.busy","#,
-    r#""message":"the session is at its connection limit"}"#,
+    r#""message":"the session is at its connection limit; retry"}"#,
     "\n"
 );
 
@@ -656,27 +649,5 @@ mod refuse_busy_tests {
         assert_eq!(reply["code"], "server.busy");
         line.clear();
         assert_eq!(reader.read_line(&mut line).unwrap(), 0, "the refused stream closes");
-    }
-}
-
-#[cfg(all(test, unix))]
-mod start_lock_tests {
-    use super::*;
-
-    /// A server start lets go of the start lock, also while a child another daemon thread forked
-    /// meanwhile has the descriptor: else the next start or CLI `ensure_owner` waits for that
-    /// child, and past `START_LOCK_DEADLINE` fails with a timeout.
-    #[test]
-    fn a_dropped_start_lock_is_free_while_a_forked_child_keeps_its_descriptor() {
-        let dir = crate::fork_tests::Scratch::new("socket_start_lock");
-        let path = dir.path().join("server.sock.start.lock");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let lock =
-            SocketStartLock::acquire_with(&path, deadline, &mut || {}, &|_, _| true).unwrap();
-        let keeper = crate::fork_tests::Keeper::fork();
-        drop(lock);
-        let free = crate::fork_tests::free(&path);
-        drop(keeper);
-        assert!(free, "a dropped start lock stayed held through a forked child's copy");
     }
 }

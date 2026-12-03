@@ -26,7 +26,6 @@ import { useT } from "../i18n";
 import type { AcpmuxActivity } from "../model";
 import type { AcpmuxSendCallPart, SendState } from "./acpmuxSends";
 import { AgentMessageRow } from "./AgentMessageRow";
-import { tagWord } from "./tagWord";
 import { messagePreview } from "./agentMessageRowModel";
 import { messageDelivery } from "./agentMessages";
 import { activityText, FindReveal, foldFind, useFindReveal } from "./chatFind";
@@ -42,15 +41,14 @@ import { isFailed, isRunning, type SentEntry } from "./toolGroups";
 import { acpmuxMcpSendCall } from "./acpmuxMcpSends";
 import { McpCallDetails } from "./McpCallRows";
 import { mcpCall, mcpRawName } from "./mcpCalls";
-import { sendDisclosureKey, useTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { useTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { ToolRow } from "./ToolRow";
 import { useMessageLineLook } from "./messageLineLook";
 import { sentMessageLook } from "./sentMessageLook.experiment";
 import { SubsessionContext, SubsessionStore } from "../subagents/subsessions";
 import "./AgentMessageRow.css";
 import "./SubsessionCallCard.css";
-import { look, listeners, recipientPlace, targetChat } from "./sentMessageLineModel";
-import { sentPageMatches } from "./sentPageMatches";
+import { look, listeners, recipientPlace, targetChat, sendKey } from "./sentMessageLineModel";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
@@ -81,7 +79,6 @@ const MARK = "\u0001";
 
 export function SentMessageLine({
   tool,
-  messageAt,
   state,
   target,
   targetSession,
@@ -95,7 +92,6 @@ export function SentMessageLine({
 }: {
   /// The call: Find in Chat opens the row when its match is in it.
   tool: Tool;
-  messageAt?: number;
   state: SendState;
   /// Who it went to, by name.
   target: string;
@@ -264,11 +260,10 @@ export function SentMessageLine({
       meta={
         detail ? (
           <span className="cv-command__meta cv-agentmsg__status cv-sent__status">
-            <span className="cv-row-status">{typeof detail === "string" ? tagWord(detail) : detail}</span>
+            <span className="cv-row-status">{detail}</span>
           </span>
         ) : undefined
       }
-      bare={!text}
       body={
         text ? (
           <>
@@ -276,7 +271,7 @@ export function SentMessageLine({
                 copies the words, as a received message's does. */}
             <CardCopy text={text} />
             <div className="cv-received__text selectable">
-              <AgentMessageBody text={text} commits="quiet" messageAt={tool.startedAt ?? messageAt} />
+              <AgentMessageBody text={text} commits="quiet" />
             </div>
           </>
         ) : (
@@ -395,12 +390,10 @@ export function RawToggle({
 /// request and response.
 export function AcpmuxSendLine({
   tool,
-  messageAt,
   send,
   grouped = false,
 }: {
   tool: Tool;
-  messageAt?: number;
   send: AcpmuxSendCallPart;
   /// Inside a group of sends (`SentMessageGroup`): the group's line says what else the call ran.
   grouped?: boolean;
@@ -425,13 +418,12 @@ export function AcpmuxSendLine({
   return (
     <SentMessageLine
       tool={tool}
-      messageAt={messageAt}
       state={send.state}
       target={send.target}
       text={send.text}
       file={send.file}
       detail={detail}
-      disclosureKey={sendDisclosureKey(tool.id, send.index)}
+      disclosureKey={`send:${sendKey(tool.id, send.index)}`}
       others={grouped ? 0 : send.others}
       rawOpen={send.state === "failed"}
       raw={(reveal) => <SendRaw tool={tool} reveal={reveal} />}
@@ -516,7 +508,7 @@ export function SentMessageGroup({
           : entry.type === "subsession"
             ? shortId(entry.call.sessionId)
             : entry.message.to
-              ? (recipientName(entry.message.to, names) ?? entry.message.toName ?? shortId(entry.message.to))
+              ? (recipientName(entry.message.to, names) ?? shortId(entry.message.to))
               : t("message.unknown"),
       ),
     ),
@@ -555,7 +547,34 @@ function SentPages({ entries, children }: { entries: readonly SentEntry[]; child
   const rows = Children.toArray(children);
   const [page, setPage] = useState(0);
   const reveal = useContext(FindReveal);
-  const matches = useMemo((): number[] => (reveal ? sentPageMatches(entries, reveal) : []), [reveal, entries]);
+  const matches = useMemo((): number[] => {
+    if (!reveal) return [];
+    const firsts = new Map<AcpmuxActivity, number>();
+    for (const [at, { item }] of entries.entries()) if (!firsts.has(item)) firsts.set(item, at);
+    if (reveal.toolId !== undefined)
+      return [...firsts].filter(([item]) => item.tool?.id === reveal.toolId).map(([, at]) => at);
+    const own = (entry: SentEntry) =>
+      entry.type === "send" &&
+      [entry.send.target, entry.send.text, entry.send.file].some(
+        (value) => value !== undefined && foldFind(value).includes(reveal.needle),
+      );
+    // Every message of a batch shares its call: each call's text is folded once, not per message.
+    const calls = new Map<AcpmuxActivity, boolean>();
+    const inCall = (item: AcpmuxActivity) => {
+      let hit = calls.get(item);
+      if (hit === undefined) calls.set(item, (hit = foldFind(activityText(item)).includes(reveal.needle)));
+      return hit;
+    };
+    const out = new Set<number>();
+    const reached = new Set<AcpmuxActivity>();
+    for (const [at, entry] of entries.entries())
+      if (own(entry) || (entry.type !== "send" && inCall(entry.item))) {
+        out.add(at);
+        reached.add(entry.item);
+      }
+    for (const [item, at] of firsts) if (!reached.has(item) && inCall(item)) out.add(at);
+    return [...out].sort((x, y) => x - y);
+  }, [reveal, entries]);
   if (matches.length)
     return (
       <>

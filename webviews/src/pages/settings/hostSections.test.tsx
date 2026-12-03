@@ -2,29 +2,18 @@
 // (`cmux.settings.host.lists`, live through `cmux.settings.host.changed`), not an "open in
 // window" link, and every browser profile edit runs its `browserProfile.*` action with the
 // profile as the target.
-import { act, type ReactNode } from "react";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, renderPage, settle, ops } = await import("./testing");
-const { useStore } = await import("./context");
-const { SpacesSection, MachinesSection } = await import("./components/HostSections");
-const { SectionActions } = await import("./components/SectionActions");
+const { renderPage, settle, ops } = await import("./testing");
 
-function WithQuery({ children }: { children: ReactNode }) {
-  const store = useStore();
-  return <QueryClientProvider client={store.queryClient}>{children}</QueryClientProvider>;
-}
-
-test("SpacesSection lists the spaces and Browser the browser profiles, with no open-in-window link", async () => {
-  // The old section route (`#/settings/rooms`, `app settings rooms`) opens Sidebar.
-  const route = await renderPage({ path: "/settings/rooms" });
-  expect(route.container.querySelector("[data-section]")?.getAttribute("data-section")).toBe("sidebar");
-  route.unmount();
-  const page = await renderCard(<SpacesSection />);
+test("General lists the spaces and Browser the browser profiles, with no open-in-window link", async () => {
+  // The old section route (`#/settings/rooms`, `app settings rooms`) opens General.
+  const page = await renderPage({ path: "/settings/rooms" });
+  expect(page.container.querySelector("[data-section]")?.getAttribute("data-section")).toBe("general");
   expect(page.container.textContent).toContain("Work");
   expect(page.container.querySelectorAll('[data-card="rooms"] [data-host-row]').length).toBe(2);
   page.unmount();
@@ -36,71 +25,8 @@ test("SpacesSection lists the spaces and Browser the browser profiles, with no o
   browser.unmount();
 });
 
-test("with one space SpacesSection draws no Spaces card; a second space brings it back", async () => {
-  // Hide Spaces (a1283, a1315 2026-11-20): with one space no part of cmux names spaces, Settings neither.
-  const page = await renderCard(<SpacesSection />);
-  const card = () => page.container.querySelector('[data-card="rooms"]');
-  const rooms = page.provider.host.rooms!;
-  expect(card()).not.toBeNull();
-  await act(async () => {
-    page.provider.setHost({ ...page.provider.host, rooms: rooms.slice(0, 1) });
-  });
-  await settle();
-  expect(card()).toBeNull();
-  await act(async () => {
-    page.provider.setHost({ ...page.provider.host, rooms: null });
-  });
-  await settle();
-  expect(card()).toBeNull();
-  await act(async () => {
-    page.provider.setHost({ ...page.provider.host, rooms });
-  });
-  await settle();
-  expect(page.container.querySelectorAll('[data-card="rooms"] [data-host-row]').length).toBe(2);
-  page.unmount();
-});
-
-test("with one space SectionActions hides space buttons; a second space brings them back", async () => {
-  // Hide Spaces (a1283, 2026-11-21): SectionActions hides New Space and Set Space Theme… when one space exists.
-  const sidebar = await renderCard(
-    <WithQuery>
-      <SectionActions section="rooms" />
-    </WithQuery>,
-  );
-  const rooms = sidebar.provider.host.rooms!;
-  const buttons = (page: typeof sidebar) =>
-    [...page.container.querySelectorAll("[data-action]")]
-      .map((button) => button.getAttribute("data-action")!)
-      .filter((id) => id.startsWith("space."));
-  expect(buttons(sidebar)).toEqual(["space.new"]);
-  await act(async () => {
-    sidebar.provider.setHost({ ...sidebar.provider.host, rooms: rooms.slice(0, 1) });
-  });
-  await settle();
-  expect(buttons(sidebar)).toEqual([]);
-  await act(async () => {
-    sidebar.provider.setHost({ ...sidebar.provider.host, rooms });
-  });
-  await settle();
-  expect(buttons(sidebar)).toEqual(["space.new"]);
-  sidebar.unmount();
-
-  const appearance = await renderCard(
-    <WithQuery>
-      <SectionActions section="appearance" />
-    </WithQuery>,
-  );
-  await act(async () => {
-    appearance.provider.setHost({ ...appearance.provider.host, rooms: rooms.slice(0, 1) });
-  });
-  await settle();
-  expect(buttons(appearance)).toEqual([]);
-  expect(appearance.container.querySelector('[data-action="workspace.setTheme"]')).not.toBeNull();
-  appearance.unmount();
-});
-
 test("Machines lists the saved machines; a host change updates the list without a reload", async () => {
-  const page = await renderCard(<MachinesSection title="Machines" />);
+  const page = await renderPage({ path: "/settings/machines" });
   expect(page.container.textContent).toContain("build-mac");
   await act(async () => {
     page.provider.setHost({ ...page.provider.host, machines: [] });
@@ -114,7 +40,7 @@ test("a machine row draws its icon in the row's mark: an emoji, a stored image, 
   // cx-qno.11.4: a machine's icon (the home session registry's) shows on its Settings row as a
   // space's does; an SF Symbol is not drawable here, so a plain machine shows its initial.
   const asset = `svg:sha256-${"a".repeat(64)}`;
-  const page = await renderCard(<MachinesSection title="Machines" />);
+  const page = await renderPage({ path: "/settings/machines" });
   const mark = () => page.container.querySelector('[data-card="machines"] [data-host-row] .host-avatar');
   expect(mark()?.textContent).toBe("B");
   await act(async () => {
@@ -165,34 +91,31 @@ test("name-derived Settings marks keep their first grapheme and existing whitesp
     ["", "?"],
   ] as const;
   for (const surface of ["rooms", "machines", "browser"] as const) {
-    const setup = (provider: Parameters<NonNullable<Parameters<typeof renderPage>[0]>["setup"] & {}>[0]) => {
-      const rows = examples.map(([name], index) => ({
-        id: `initial-${index}`,
-        title: name,
-        subtitle: null,
-        icon: null,
-        active: false,
-      }));
-      provider.setHost({
-        ...provider.host,
-        rooms: rows,
-        machines: rows,
-        browser_profiles: rows.map((row) => ({
-          id: row.id,
-          name: row.title,
-          color: null,
+    const page = await renderPage({
+      path: `/settings/${surface}`,
+      setup: (provider) => {
+        const rows = examples.map(([name], index) => ({
+          id: `initial-${index}`,
+          title: name,
+          subtitle: null,
           icon: null,
-          is_default: false,
-          source: null,
-        })),
-      });
-    };
-    const page =
-      surface === "rooms"
-        ? await renderCard(<SpacesSection />, { setup })
-        : surface === "machines"
-          ? await renderCard(<MachinesSection title="Machines" />, { setup })
-          : await renderPage({ path: "/settings/browser", setup });
+          active: false,
+        }));
+        provider.setHost({
+          ...provider.host,
+          rooms: rows,
+          machines: rows,
+          browser_profiles: rows.map((row) => ({
+            id: row.id,
+            name: row.title,
+            color: null,
+            icon: null,
+            is_default: false,
+            source: null,
+          })),
+        });
+      },
+    });
     const card = surface === "browser" ? "browserProfiles" : surface;
     expect(
       Array.from(page.container.querySelectorAll(`[data-card="${card}"] .host-avatar`), (mark) => mark.textContent),
@@ -206,7 +129,7 @@ test("a space and a browser profile with a stored image or SVG icon draw it from
   // as the ref's text.
   const asset = `svg:sha256-${"b".repeat(64)}`;
   const src = `icon/${encodeURIComponent(asset)}`;
-  const general = await renderCard(<SpacesSection />);
+  const general = await renderPage({ path: "/settings/rooms" });
   await act(async () => {
     const rooms = general.provider.host.rooms!.map((room, index) => (index === 0 ? { ...room, icon: asset } : room));
     general.provider.setHost({ ...general.provider.host, rooms });
@@ -235,6 +158,7 @@ test("Development shows only when the host is a DEV build, however it is reached
   const dev = await renderPage({ path: "/settings/development" });
   expect(dev.container.querySelector("[data-section]")?.getAttribute("data-section")).toBe("development");
   expect(dev.container.querySelector('[data-row-key="macScreen.debug.relayOnly"]')).not.toBeNull();
+  expect(dev.container.querySelector('[data-section-link="development"]')).not.toBeNull();
   dev.unmount();
   // NIGHTLY and Release: the deep link (and the relay key's focus link) open the default page.
   for (const path of ["/settings/development", "/settings/development?focus=macScreen.debug.relayOnly"]) {
@@ -265,7 +189,7 @@ test("Devices shows in NIGHTLY and Release builds too, from the sidebar and its 
 test("Machines offers Add Device…, which opens the one Add Device card through the palette's action", async () => {
   // add-device-DESIGN.md 2.2: one entry for every new device. The page passes no way, so it only
   // opens the card; the card hands off to Add Machine or Add Server and never approves by itself.
-  const page = await renderCard(<MachinesSection title="Machines" />);
+  const page = await renderPage({ path: "/settings/machines" });
   const button = page.container.querySelector<HTMLButtonElement>('[data-card="machines"] [data-add-device]');
   expect(button).not.toBeNull();
   expect(button!.textContent).toBe("Add Device…");
@@ -278,7 +202,7 @@ test("Machines offers Add Device…, which opens the one Add Device card through
 });
 
 test("Devices lists every device with its role and state, and the recent activity", async () => {
-  const page = await renderCard(<MachinesSection title="Machines" />);
+  const page = await renderPage({ path: "/settings/machines" });
   const rows = page.container.querySelectorAll('[data-card="devices"] [data-device-row]');
   expect(Array.from(rows).map((row) => row.getAttribute("data-device-row"))).toEqual([
     "peer:mini-7",
@@ -291,7 +215,7 @@ test("Devices lists every device with its role and state, and the recent activit
 });
 
 test("Remove asks once more, then removes the device everywhere and the list updates", async () => {
-  const page = await renderCard(<MachinesSection title="Machines" />);
+  const page = await renderPage({ path: "/settings/machines" });
   const remove = () => page.container.querySelector<HTMLButtonElement>('[data-remove-device="peer:mini-7"]');
   await act(async () => remove()!.click());
   await settle();
@@ -306,7 +230,7 @@ test("Remove asks once more, then removes the device everywhere and the list upd
 });
 
 test("only a paired client machine or phone has a Full access switch, off until turned on, saying what it allows", async () => {
-  const page = await renderCard(<MachinesSection title="Machines" />);
+  const page = await renderPage({ path: "/settings/machines" });
   const card = page.container.querySelector('[data-card="devices"]')!;
   const lines = card.querySelectorAll("[data-device-full-access]");
   expect(Array.from(lines).map((line) => line.getAttribute("data-device-full-access"))).toEqual([
@@ -342,7 +266,7 @@ test("only a paired client machine or phone has a Full access switch, off until 
 test("each Full access switch stays disabled for its own in-flight request, whichever row settles first", async () => {
   // One scalar "setting" id let the second row's click re-enable the first row, and let either
   // completion clear the other's guard, so a third click sent a duplicate request.
-  const page = await renderCard(<MachinesSection title="Machines" />);
+  const page = await renderPage({ path: "/settings/machines" });
   const calls: { id: string; settle: () => void; reject: () => void }[] = [];
   const original = page.store.setDeviceFullAccess.bind(page.store);
   page.store.setDeviceFullAccess = (id, on) => {
@@ -381,7 +305,8 @@ test("each Full access switch stays disabled for its own in-flight request, whic
 // back. The map is keyed by the machine's color key (its name trimmed and lowercased, as the app
 // keys it), and a write keeps every other machine's pick.
 test("a machine row picks its color and Automatic takes the pick back", async () => {
-  const page = await renderCard(<MachinesSection title="Machines" />, {
+  const page = await renderPage({
+    path: "/settings/machines",
     mock: { values: { "appearance.machineColors": { "big-red": "cyan" } } },
   });
   const row = () => page.container.querySelector<HTMLElement>('[data-card="machines"] [data-host-row="ssh:build"]')!;
@@ -412,7 +337,7 @@ test("a machine row picks its color and Automatic takes the pick back", async ()
 });
 
 test("a Cloud machine cmux made has its Dedicated agent machine switch; other machines have none", async () => {
-  const page = await renderCard(<MachinesSection title="Machines" />);
+  const page = await renderPage({ path: "/settings/machines" });
   const cloud = {
     id: "cloud:vm_1",
     title: "sample-vm",

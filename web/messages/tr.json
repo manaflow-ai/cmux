@@ -200,10 +200,7 @@
     "signupPendingBody": "Zaten bir hesabınız varsa, daha önce kullandığınız yöntemle giriş yapın. Yeni bir hesap oluşturduysanız giriş yapmadan önce e-postanızı doğrulayın.",
     "genericTitle": "Giriş tamamlanamadı",
     "genericBody": "Lütfen tekrar deneyin. Sorun devam ederse destek ekibiyle iletişime geçin.",
-    "backToSignIn": "Girişe dön",
-    "chatgptLinkTitle": "ChatGPT’yi bağlamak için bir kez giriş yapın",
-    "chatgptLinkBody": "Bu e-postanın zaten bir cmux hesabı var. Daha önce kullandığınız yöntemle giriş yapın, ChatGPT bu hesaba bağlanacak.",
-    "chatgptEmailUnverifiedBody": "ChatGPT hesabınızdaki e-posta doğrulanmamış. OpenAI’da doğrulayın veya başka bir yolla giriş yapın."
+    "backToSignIn": "Girişe dön"
   },
   "cloudPublicationAccess": {
     "title": "Erişim izniniz yok",
@@ -2507,7 +2504,7 @@
       "socketModeDesc": "Erişim modunu geçersiz kılın (cmuxOnly, allowAll, off). Ayrıca cmux-only/cmux_only ve allow-all/allow_all kabul eder",
       "workspaceIdDesc": "Otomatik ayarlı: geçerli çalışma alanı ID",
       "surfaceIdDesc": "Otomatik ayarlı: geçerli yüzey ID",
-      "termProgramDesc": "cmux olarak ayarlı",
+      "termProgramDesc": "ghostty olarak ayarlı",
       "termDesc": "xterm-ghostty olarak ayarlı",
       "envCallout": "Eski CMUX_SOCKET_MODE değerleri full ve notifications uyumluluk için hâlâ kabul edilir.",
       "detectingCmux": "cmux'u algılama",
@@ -3364,8 +3361,7 @@
       "darkArt": "Karanlık Sanat",
       "museumIcons": "Müze İkonları",
       "calm": "Sakin",
-      "dore": "Doré",
-      "eastAsian": "Doğu Asya Resmi"
+      "dore": "Doré"
     }
   },
   "testimonials": {
@@ -5496,9 +5492,7 @@
     "errorInvalidTotp": "Bu iki adımlı doğrulama kodu geçersiz.",
     "errorSignUpNotAllowed": "Şu anda yeni hesap oluşturulamıyor.",
     "errorPasskey": "Geçiş anahtarıyla giriş tamamlanmadı. Tekrar dene veya başka bir yöntem kullan.",
-    "errorGeneric": "Bir sorun oluştu. Tekrar dene.",
-    "errorRedirectNotAllowed": "Bu derlemenin giriş adresine {backend} üzerinde izin verilmiyor.",
-    "backendDevelopment": "geliştirme arka ucu"
+    "errorGeneric": "Bir sorun oluştu. Tekrar dene."
   },
   "MobileRelease106": {
     "title": "1.0.6 sürümündeki yenilikler",
@@ -5534,15 +5528,5 @@
     "unavailableTitle": "Oturum açmanız doğrulanamadı",
     "unavailableBody": "Oturum açma sağlayıcımız yoğun. Birkaç saniye bekleyin, ardından daveti yeniden açın. Yeniden oturum açmanız gerekmez.",
     "retry": "Tekrar dene"
-  },
-  "connected": {
-    "title": "{app} hesabına giriş yaptın",
-    "titleGeneric": "Giriş yaptın",
-    "errorTitle": "{app} hesabına giriş yapılamadı",
-    "errorTitleGeneric": "Giriş tamamlanmadı",
-    "body": "Devam etmek için cmux'a dön.",
-    "errorBody": "cmux'a dön ve tekrar dene.",
-    "button": "cmux'a dön",
-    "closeHint": "Bu sekmeyi kapatabilirsin."
   }
 }

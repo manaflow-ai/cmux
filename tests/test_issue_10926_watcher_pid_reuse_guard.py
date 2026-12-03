@@ -19,7 +19,6 @@ it builds its own scratch HOME, its own unix socket, and unique panel ids.
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import select
 import shutil
@@ -33,26 +32,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ZSH_INTEGRATION = ROOT / "Resources" / "shell-integration" / "cmux-zsh-integration.zsh"
-# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
-_process_gone_spec = importlib.util.spec_from_file_location("process_gone", ROOT / "tests" / "process_gone.py")
-process_gone = importlib.util.module_from_spec(_process_gone_spec)
-_process_gone_spec.loader.exec_module(process_gone)
 
 # Start identities are epoch seconds from both Darwin providers.
 FAKE_START_TIME = "1000000000"
 
 FAILURES: list[str] = []
-
-
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def fail(msg: str) -> None:
@@ -89,13 +73,22 @@ def run_shell(
 
 
 def pid_alive(pid: int) -> bool:
-    """PID is live now: not gone and not a zombie."""
-    return process_gone.running(pid)
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
 
 
 def wait_pid_gone(pid: int, deadline_s: float) -> bool:
-    """PID has exited (a zombie not reaped yet counts) within DEADLINE_S seconds."""
-    return process_gone.died(pid, within=deadline_s)
+    deadline = time.time() + deadline_s
+    while time.time() < deadline:
+        if not pid_alive(pid):
+            return True
+        time.sleep(0.2)
+    return not pid_alive(pid)
 
 
 def wait_ready(read_fd: int, expected: int = 1, timeout_s: float = 5.0) -> bool:
@@ -106,7 +99,7 @@ def wait_ready(read_fd: int, expected: int = 1, timeout_s: float = 5.0) -> bool:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False
-        readable = _readable([read_fd], remaining)
+        readable, _, _ = select.select([read_fd], [], [], remaining)
         if not readable:
             return False
         chunk = os.read(read_fd, 4096)
@@ -464,7 +457,7 @@ exec sleep 300
         line = ""
         while time.monotonic() < deadline:
             remaining = deadline - time.monotonic()
-            readable = _readable([parent.stdout], remaining)
+            readable, _, _ = select.select([parent.stdout], [], [], remaining)
             if not readable:
                 break
             line = parent.stdout.readline()

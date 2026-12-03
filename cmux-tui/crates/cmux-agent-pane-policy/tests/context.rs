@@ -1,6 +1,6 @@
 //! Context reads and persistent edits through the full pane transport gate.
 use cmux_agent_pane_policy::gesture::PermissionOptions;
-use cmux_agent_pane_policy::{Checked, FrameState, Gesture, PaneSessions, Refusal, check_frame};
+use cmux_agent_pane_policy::{Checked, FrameState, PaneSessions, Refusal, check_frame};
 use serde_json::{Value, json};
 
 fn check(method: &str, params: Value, first: bool) -> Checked {
@@ -13,7 +13,6 @@ fn check(method: &str, params: Value, first: bool) -> Checked {
         mode_fields: None,
         // A Cloud chat's pane: the relayed wire this command serves.
         remote_wire: true,
-        gesture: Gesture::None,
         scope: &sessions,
         options: &options,
     };
@@ -72,22 +71,14 @@ fn context_requires_the_panes_session() {
     }
 }
 
-/// A forged key never reaches the daemon: one the method does not take is dropped (P0, so a newer
-/// page keeps its chats), and `_meta` that is not an object is refused.
 #[test]
-fn context_drops_forged_params_and_refuses_forged_metadata() {
+fn context_rejects_forged_params_and_metadata() {
     for method in ["_acpmux/context", "_acpmux/context_override"] {
-        for key in ["cwd", "host", "unknown"] {
+        for key in ["cwd", "host", "unknown", "_meta"] {
             let mut params = json!({"sessionId":"own"});
             params[key] = json!("/other/project");
-            let Checked::Frame { frame, facts } = check(method, params, false) else {
-                panic!("{method} refused a frame whose forged {key} the strip drops")
-            };
-            assert_eq!(frame["params"], json!({"sessionId":"own"}), "{method} {key}");
-            assert_eq!(facts.dropped, [key]);
+            expect_refusal(method, params, false, Refusal::IntentInvalid);
         }
-        let params = json!({"sessionId":"own", "_meta":"/other/project"});
-        expect_refusal(method, params, false, Refusal::IntentInvalid);
     }
 }
 

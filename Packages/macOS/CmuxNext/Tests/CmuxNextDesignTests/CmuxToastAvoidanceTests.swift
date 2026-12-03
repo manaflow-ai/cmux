@@ -80,14 +80,18 @@ struct CmuxToastAvoidanceTests {
         CmuxToastAvoidance.unregister(host, from: window)
     }
 
-    /// A toast's floor is above every shown avoided view in the window, a gap clear; a hidden one or
-    /// none leaves it at the bottom.
-    @Test func theFloorClearsTheAvoidedViews() throws {
+    /// A toast's floor is above every shown avoided view under it, a gap clear; a view beside it,
+    /// a hidden one or none leaves it at the bottom.
+    @Test func theFloorClearsTheAvoidedViewsUnderTheToast() throws {
         let window = Self.window()
         defer { window.closeAfterTest() }
         let content = try #require(window.contentView)
         let bounds = content.bounds
         #expect(CmuxToastAvoidance.floor(width: 200, in: bounds, window: window) == bounds.minY)
+
+        let beside = AvoidedView(frame: NSRect(x: 0, y: 0, width: 80, height: 300))
+        content.addSubview(beside)
+        #expect(CmuxToastAvoidance.floor(width: 200, in: bounds, window: window) == bounds.minY, "a view beside the toast lifted it")
 
         let composer = AvoidedView(frame: NSRect(x: 100, y: 0, width: 400, height: 60))
         content.addSubview(composer)
@@ -95,94 +99,6 @@ struct CmuxToastAvoidanceTests {
 
         composer.isHidden = true
         #expect(CmuxToastAvoidance.floor(width: 200, in: bounds, window: window) == bounds.minY, "a hidden view lifted the toast")
-    }
-
-    /// The floor does not follow the layout across the window (Leo 2026-11-21: "it's also affected by
-    /// layout. which makes it shift"): a chat's composer that a divider drag or a sidebar toggle slides
-    /// from under the toast to beside it, or to the window's other edge, leaves the toast where it was.
-    @Test func theFloorStaysWhenTheLayoutMovesAnAvoidedViewAcross() throws {
-        let window = Self.window()
-        defer { window.closeAfterTest() }
-        let content = try #require(window.contentView)
-        let bounds = content.bounds
-        let composer = AvoidedView(frame: NSRect(x: bounds.midX - 150, y: 0, width: 300, height: 90))
-        content.addSubview(composer)
-        let under = CmuxToastAvoidance.floor(width: 300, in: bounds, window: window)
-        #expect(under == 90 + CmuxToastAvoidance.avoidanceGap)
-
-        for x in [bounds.minX, bounds.maxX - 120, bounds.midX + 40] {
-            composer.frame = NSRect(x: x, y: 0, width: 120, height: 90)
-            #expect(CmuxToastAvoidance.floor(width: 300, in: bounds, window: window) == under, "the toast moved when the composer slid to x \(x)")
-        }
-        for width in [120.0, 300, 640] {
-            #expect(CmuxToastAvoidance.floor(width: width, in: bounds, window: window) == under, "a toast's width changed where it rests")
-        }
-    }
-
-    /// Toasts are app-level, bottom-center of the window at one height (Leo 2026-12-01: "didnt we say we wanted
-    /// it in teh center of the app at the bottom? or did we want it specifically per pane?"): a box that starts
-    /// above the toast's band at the window's foot (a New Tab composer card centered in its pane, a chat split
-    /// into the top half) never lifts it; a chat's composer at the window's foot under the center still does.
-    @Test func onlyAvoidedViewsOnTheWindowsFootLiftTheToasts() throws {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720), styleMask: [.borderless],
-                              backing: .buffered, defer: true)
-        defer { window.closeAfterTest() }
-        let content = try #require(window.contentView)
-        let bounds = content.bounds
-        let gap = CmuxToastAvoidance.avoidanceGap
-
-        // A New Tab composer card centered in a pane on the right: mid-window, off the foot.
-        let newTabCard = AvoidedView(frame: NSRect(x: 680, y: 300, width: 160, height: 130))
-        content.addSubview(newTabCard)
-        #expect(CmuxToastAvoidance.floor(width: 380, in: bounds, window: window) == bounds.minY, "a mid-pane card lifted the toast")
-
-        // A chat split into the top half: its composer sits at the top pane's foot, mid-window.
-        let topChat = AvoidedView(frame: NSRect(x: 230, y: 372, width: 430, height: 110))
-        content.addSubview(topChat)
-        #expect(CmuxToastAvoidance.floor(width: 380, in: bounds, window: window) == bounds.minY, "a split chat's composer mid-window lifted the toast")
-
-        // A chat's composer at the window's foot, under the center: the toast still clears it.
-        let composer = AvoidedView(frame: NSRect(x: 440, y: 12, width: 260, height: 70))
-        content.addSubview(composer)
-        #expect(CmuxToastAvoidance.floor(width: 380, in: bounds, window: window) == 82 + gap, "the toast covered the composer under it")
-
-        let read = CmuxToastAvoidance.avoided(in: window)
-        #expect(read.count == 3)
-        #expect(read.filter(\.counts).map(\.rect) == [composer.frame], "the readback names the wrong view as lifting the toast")
-    }
-
-    /// The hint rests window-centered at one bottom inset whatever the panes split into or how wide the
-    /// sidebar is: neither a pane's split nor the sidebar's width moves it, and a mid-window card never lifts it.
-    @Test func theHintRestsWindowCenteredAtOneInsetWhateverThePanesAndSidebar() throws {
-        let host = CmuxToastOverlayHost()
-        let center = CmuxToastCenter(host: host)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720), styleMask: [.borderless],
-                              backing: .buffered, defer: false)
-        defer {
-            let panel = WindowOverlayHost.existingHost(for: window)?.panel
-            window.closeAfterTest()
-            panel?.close()
-        }
-        let content = try #require(window.contentView)
-        let handle = center.show(CmuxToast(id: "terminal.selectionHint", message: "Option or Shift + drag selects text",
-                                           duration: CmuxToast.untilClosed), in: window)
-        defer { handle.dismiss() }
-        let card = AvoidedView(frame: .zero)
-        content.addSubview(card)
-        var rests: [NSRect] = []
-        // Sidebar widths (0: hidden) and the right pane's split point; the New Tab card is centered in the right pane.
-        for sidebar in [CGFloat(0), 228, 320] {
-            for split in [0.5, 0.3, 0.7] {
-                let paneMinX = sidebar + (1100 - sidebar) * split
-                card.frame = NSRect(x: paneMinX + (1100 - paneMinX - 160) / 2, y: 300, width: 160, height: 130)
-                host.reanchor(in: window)
-                rests.append(try #require(host.toastFrames(in: window).last))
-            }
-        }
-        for rest in rests {
-            #expect(abs(rest.midX - content.bounds.midX) < 0.5, "the hint was not window-centered: \(rest)")
-            #expect(abs(rest.minY - CmuxToastOverlayHost.overlayLift) < 0.5, "the hint left its bottom inset: \(rest)")
-        }
     }
 
     /// Every reserving view in the window is found, a hidden one too (it still hears the toasts went).

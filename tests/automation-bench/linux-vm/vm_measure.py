@@ -29,17 +29,6 @@ import subprocess
 import time
 
 
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
-
-
 class Mcp:
     """A stdio MCP client for one server."""
 
@@ -69,7 +58,7 @@ class Mcp:
                     continue
                 if msg.get("id") == ident:
                     return msg
-            ready = _readable([self.p.stdout], 1)
+            ready, _, _ = select.select([self.p.stdout], [], [], 1)
             if ready:
                 chunk = os.read(self.p.stdout.fileno(), 1 << 22)
                 if not chunk:
@@ -155,15 +144,10 @@ def cua(bin_dir: str, work: str) -> list[dict]:
     target = {"element_index": view["element_index"]} if view else {"x": 300, "y": 300}
     ok_click, click_text, _ = mcp.call("click", {"pid": pid, "window_id": wid, **target})
     ok_type, type_text, _ = mcp.call("type_text", {"pid": pid, "window_id": wid, "text": "hello cmux 42"})
-    # Until gedit shows the typed text (it marks a changed document with "*" in its title), 10 s at most;
-    # the row records a miss.
-    deadline = time.monotonic() + 10
-    while True:
-        _, text, sc = mcp.call("get_window_state", {"pid": pid, "window_id": wid, "screenshot_out_file": f"{work}/gedit-typed.png"})
-        typed = "*Untitled" in text or "hello cmux 42" in json.dumps(sc)
-        if typed or time.monotonic() >= deadline:
-            break
-        time.sleep(0.25)
+    time.sleep(1)
+    _, text, sc = mcp.call("get_window_state", {"pid": pid, "window_id": wid, "screenshot_out_file": f"{work}/gedit-typed.png"})
+    # gedit marks a changed document with "*" in its title.
+    typed = "*Untitled" in text or "hello cmux 42" in json.dumps(sc)
     row("click-type", ok_click and ok_type and typed, f"{click_text} | {type_text}")
     mcp.close()
     for r in rows:

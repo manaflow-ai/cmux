@@ -85,17 +85,7 @@ pub(super) struct JobParams {
     pub job: String,
     #[serde(default)]
     pub ok: Option<bool>,
-    /// With `ok: false`: why the copy ended short when its source went away
-    /// (`source_missing`). A hold past its head then keeps what landed and reads ready
-    /// with that note ([`Barrier::complete_partial`]); one short of its head fails as before.
-    /// An older machine ignores it and fails the folder.
-    #[serde(default)]
-    pub partial: Option<String>,
 }
-
-/// The reasons a copy may end a hold partial with: a fixed set, since the note is read back
-/// by tools and people.
-pub(super) const PARTIAL_REASONS: [&str; 1] = ["source_missing"];
 
 /// Whether the hold still runs: a copy's write ([`super::GitSeedService::under_hold`]) reads it
 /// for as long as it writes, and the owner thread sets it false before the barrier goes. So a
@@ -107,23 +97,7 @@ pub(super) enum Op {
     /// Any op on the job: the lease starts again.
     Renew,
     Head(mpsc::Sender<bool>),
-    /// `ok`, the partial reason ([`JobParams::partial`]), the reply.
-    End(bool, Option<String>, mpsc::Sender<Result<(), Failed>>),
-    /// One lease of a hold that waits for ticks instead of the clock ([`Lease::Ticks`], tests):
-    /// a tick with no other op since the one before ends the hold as the clock's lease would.
-    #[cfg(test)]
-    LeaseTick,
-}
-
-/// How a hold's lease runs out.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Lease {
-    /// No op for this long ends the hold.
-    Wall(Duration),
-    /// Two [`Op::LeaseTick`]s with no other op between end it (tests: a lease with no clock, so
-    /// a loaded machine never ends a hold the test keeps).
-    #[cfg(test)]
-    Ticks,
+    End(bool, mpsc::Sender<Result<(), Failed>>),
 }
 
 /// Whether `folder` may take a hold: absent, an empty folder (the copy goes to a new folder of
@@ -133,12 +107,7 @@ pub(super) enum Lease {
 /// leave it failed.
 pub(super) fn fresh(folder: &Path) -> Result<(), SeedRefusal> {
     use cmux_git::sync_barrier::{Probe, probe};
-    // A partial folder (its source went away mid-copy) resumes the same way: the copy sends
-    // what the folder lacks, and the hold's end takes the note away.
-    let failed = || {
-        matches!(probe(folder), Ok(Probe::Incomplete))
-            || cmux_git::sync_barrier::partial(folder).is_some()
-    };
+    let failed = || matches!(probe(folder), Ok(Probe::Incomplete));
     if std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some()) && !failed() {
         return Err(SeedRefusal {
             code: "seed.folder_not_empty",
@@ -154,7 +123,7 @@ pub(super) fn spawn(
     job: std::sync::Arc<Job>,
     folder: PathBuf,
     head: HeadFirst,
-    lease: Lease,
+    lease: Duration,
     barrier: Barrier,
     alive: Alive,
     done: impl FnOnce() + Send + 'static,
@@ -176,35 +145,15 @@ fn own(
     job: &Job,
     folder: &Path,
     head: &HeadFirst,
-    lease: Lease,
+    lease: Duration,
     mut barrier: Barrier,
     alive: &Alive,
     ops: &mpsc::Receiver<Op>,
 ) {
     // Waits out a write in flight; none lands after.
     let stop_writes = || *alive.write().unwrap_or_else(std::sync::PoisonError::into_inner) = false;
-    // Ticks only: whether an op came since the last tick.
-    #[cfg(test)]
-    let mut renewed = true;
     loop {
-        let next = match lease {
-            Lease::Wall(lease) => ops.recv_timeout(lease),
-            #[cfg(test)]
-            Lease::Ticks => match ops.recv() {
-                Ok(Op::LeaseTick) if !std::mem::take(&mut renewed) => {
-                    Err(mpsc::RecvTimeoutError::Timeout)
-                }
-                Ok(Op::LeaseTick) => continue,
-                Ok(op) => {
-                    renewed = true;
-                    Ok(op)
-                }
-                Err(mpsc::RecvError) => Err(mpsc::RecvTimeoutError::Disconnected),
-            },
-        };
-        match next {
-            #[cfg(test)]
-            Ok(Op::LeaseTick) => {}
+        match ops.recv_timeout(lease) {
             Ok(Op::Renew) => {}
             Ok(Op::Head(reply)) => {
                 let folders = head.folders();
@@ -222,24 +171,9 @@ fn own(
                 }
                 let _ = reply.send(marked);
             }
-            Ok(Op::End(ok, partial, reply)) => {
+            Ok(Op::End(ok, reply)) => {
                 stop_writes();
-                let partial = partial.filter(|_| !ok && job.status_head_ready());
-                let result = if let Some(reason) = partial {
-                    // The chat opened at the head and plays on with what landed; the job
-                    // reads why it is not whole, and the next copy resumes the folder.
-                    match barrier.complete_partial(&reason) {
-                        Ok(()) => Err(Failed {
-                            code: "seed.partial",
-                            error: format!(
-                                "the copy ended short ({reason}); the folder keeps what landed \
-                                 and copying it again resumes it"
-                            ),
-                            install_url: None,
-                        }),
-                        Err(error) => Err(failed(format!("cannot keep the partial copy: {error}"))),
-                    }
-                } else if ok {
+                let result = if ok {
                     barrier
                         .complete()
                         .map_err(|error| failed(format!("cannot finish the sync: {error}")))
@@ -261,23 +195,12 @@ fn own(
                     code: "seed.hold_expired",
                     error: format!(
                         "the copy sent nothing for {} s; its folder is left incomplete",
-                        lease.secs()
+                        lease.as_secs()
                     ),
                     install_url: None,
                 }));
                 return;
             }
-        }
-    }
-}
-
-impl Lease {
-    /// Whole seconds of a clock lease, for the expiry message.
-    fn secs(self) -> u64 {
-        match self {
-            Self::Wall(lease) => lease.as_secs(),
-            #[cfg(test)]
-            Self::Ticks => 0,
         }
     }
 }

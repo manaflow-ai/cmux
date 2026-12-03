@@ -13,10 +13,10 @@ use super::conversations::decode;
 use crate::conversation_live::LiveFrame;
 
 pub(super) use crate::conversation_live::CHIEF_LIVE_CAPABILITY;
-use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// `conversation-live-publish`: one frame of the bound agent's own running run.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct PublishParams {
     conversation: String,
     frame: Value,
@@ -25,13 +25,14 @@ pub(super) struct PublishParams {
 /// `conversation-live`: the `run.live` snapshot of a conversation (the same
 /// answer as the Cloud owner's `run.live.get`).
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct LiveParams {
     conversation: String,
 }
 
 fn require_local(mux: &Mux, client: u64) -> anyhow::Result<()> {
     anyhow::ensure!(
-        mux.control_clients().is_owner_client(client) && !mux.is_remote_client(client),
+        mux.control_clients.is_owner_client(client) && !mux.is_remote_client(client),
         "live runs require a trusted local connection"
     );
     Ok(())

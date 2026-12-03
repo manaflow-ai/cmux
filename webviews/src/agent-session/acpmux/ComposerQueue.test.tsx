@@ -1,7 +1,7 @@
 // A queued prompt's row shows ChatGPT's and Codex's actions, in their order (Leo, 2026-10-21: "I
 // thought we had a trash can"): Steer (its text beside its glyph), a trash can that deletes it, and
 // a ⋯ menu with Edit message and Turn off queueing. Steer sends the prompt now through
-// `_acpmux/queue_edit` steer (a stop for an agent that cannot steer); Delete withdraws it. Steer is a click only: no key sends it.
+// `_acpmux/queue_edit` send_now; Delete withdraws it. Steer is a click only: no key sends it.
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -11,8 +11,6 @@ import { shownText } from "./composerQueueModel";
 import { queuedRowsState } from "./queuedRowsState";
 import type { QueueEdit } from "./model";
 import { queueingOn, setQueueing } from "./queueing";
-import { settleReact } from "../../../test/support/domTeardown";
-import { actTurn, until } from "../../../test/support/until";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -61,7 +59,6 @@ afterEach(async () => {
     });
   root = undefined;
   await new Promise((resolve) => setTimeout(resolve, 0));
-  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -110,14 +107,10 @@ const itemLabel = (item: Element) =>
     .join("")
     .trim();
 
-/** Opens a row's right-click menu, as a right-click on its text lands; resolves with its items' labels. */
-async function openMenu(container: HTMLElement, id: string) {
-  const target = container.querySelector<HTMLElement>(`[data-prompt-id="${id}"] .acpmux-queued-menu`)!;
-  await act(async () => {
-    target.dispatchEvent(
-      new dom!.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }),
-    );
-  });
+/** Opens a row's ⋯ menu; resolves with its items' labels. */
+async function openMore(container: HTMLElement, id: string) {
+  const more = actions(container, id).find((button) => button.dataset.menu === "queued-more")!;
+  await act(async () => more.click());
   await settle();
   return [...dom!.window.document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(itemLabel);
 }
@@ -128,26 +121,7 @@ function menuItem(label: string) {
   )!;
 }
 
-/** A row's right-click menu: the ⋯ menu's items (side chat, queueing) sit after Edit message. */
-const MENU_P1 = (queueing: string) => [
-  "composer.queueSteer",
-  "composer.queueEditMessage",
-  queueing,
-  "composer.queueMoveUp",
-  "composer.queueMoveDown",
-  "composer.queueDelete",
-];
-const MENU_P2_SIDE = [
-  "composer.queueSteer",
-  "composer.queueEditMessage",
-  "composer.queueSideChat",
-  "composer.queueingOff",
-  "composer.queueMoveUp",
-  "composer.queueMoveDown",
-  "composer.queueDelete",
-];
-
-/** Return on a row edits it in place, as the right-click menu's Edit message does. */
+/** Return on a row edits it in place, as the ⋯ menu's Edit message does. */
 async function startEdit(container: HTMLElement, id: string) {
   const row = container.querySelector<HTMLElement>(`[data-prompt-id="${id}"]`)!;
   row.focus();
@@ -156,15 +130,19 @@ async function startEdit(container: HTMLElement, id: string) {
   });
 }
 
-test("every queued row shows Steer and Delete, in that order, each named, and no ⋯ menu", async () => {
+test("every queued row shows Steer, Delete and More, in that order, each named", async () => {
   const container = await render(
     async () => true,
     async () => true,
   );
   for (const entry of queue) {
     const buttons = actions(container, entry.id);
-    expect(buttons.map((b) => b.dataset.action ?? b.dataset.menu)).toEqual(["steer", "delete"]);
-    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["composer.queueSteer", "composer.queueDelete"]);
+    expect(buttons.map((b) => b.dataset.action ?? b.dataset.menu)).toEqual(["steer", "delete", "queued-more"]);
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "composer.queueSteer",
+      "composer.queueDelete",
+      "composer.queueActions",
+    ]);
     // Steer is a text button: its word shows beside its glyph. Delete is the trash can.
     expect(buttons[0]!.textContent?.trim()).toBe("composer.queueSteer");
     expect(buttons[1]!.querySelector("svg")?.dataset.icon).toBe("action.delete");
@@ -189,42 +167,9 @@ test("Steer sends the prompt now through the queue's steer path; Delete withdraw
   await act(async () => steer!.click());
   const [, remove] = actions(container, "p-1");
   await act(async () => remove!.click());
-  // `steer`: acpmux stops a turn its agent cannot steer, so a Steer never only waits for the turn to
-  // end (Lucas, 2026-11-28: Antigravity ran it 85 s later). An agent that steers takes the steer.
-  expect(edits).toEqual([["p-2", { op: "steer" }]]);
+  expect(edits).toEqual([["p-2", { op: "send_now" }]]);
   expect(removed).toEqual(["p-1"]);
   expect(container.querySelector('[data-prompt-id="p-1"]')).toBeNull();
-});
-
-test("Steer falls back to send_now when acpmux refuses the steer op (an older acpmux)", async () => {
-  const edits: QueueEdit[] = [];
-  const container = await render(
-    async (_id, edit) => {
-      edits.push(edit);
-      if (edit.op === "steer") throw Object.assign(new Error("op must be ..."), { code: "rpc.invalid_params" });
-      return true;
-    },
-    async () => true,
-  );
-  const [steer] = actions(container, "p-2");
-  await act(async () => steer!.click());
-  await settle();
-  expect(edits).toEqual([{ op: "steer" }, { op: "send_now" }]);
-});
-
-test("a Steer whose answer was lost is not sent again as send_now", async () => {
-  const edits: QueueEdit[] = [];
-  const container = await render(
-    async (_id, edit) => {
-      edits.push(edit);
-      throw Object.assign(new Error("timed out"), { code: "native.timed_out" });
-    },
-    async () => true,
-  );
-  const [steer] = actions(container, "p-2");
-  await act(async () => steer!.click());
-  await settle();
-  expect(edits).toEqual([{ op: "steer" }]);
 });
 
 test("a successful Steer hides its action before the next queue snapshot", async () => {
@@ -236,6 +181,7 @@ test("a successful Steer hides its action before the next queue snapshot", async
   expect(actions(container, "p-2").map((button) => button.dataset.action ?? button.dataset.menu)).toEqual([
     "steer",
     "delete",
+    "queued-more",
   ]);
   await act(async () => {
     actions(container, "p-2")[0]!.click();
@@ -243,20 +189,24 @@ test("a successful Steer hides its action before the next queue snapshot", async
   expect(actions(container, "p-2").map((button) => button.dataset.action ?? button.dataset.menu)).toEqual([
     "steer",
     "delete",
+    "queued-more",
   ]);
   await act(async () => {
     resolve!(true);
     await Promise.resolve();
   });
-  expect(actions(container, "p-2").map((button) => button.dataset.action ?? button.dataset.menu)).toEqual(["delete"]);
+  expect(actions(container, "p-2").map((button) => button.dataset.action ?? button.dataset.menu)).toEqual([
+    "delete",
+    "queued-more",
+  ]);
 });
 
-test("the right-click menu holds Edit message and Turn off queueing; Edit message opens the text in its row", async () => {
+test("the ⋯ menu holds Edit message and Turn off queueing; Edit message opens the text in its row", async () => {
   const container = await render(
     async () => true,
     async () => true,
   );
-  expect(await openMenu(container, "p-1")).toEqual(MENU_P1("composer.queueingOff"));
+  expect(await openMore(container, "p-1")).toEqual(["composer.queueEditMessage", "composer.queueingOff"]);
   await act(async () => menuItem("composer.queueEditMessage").click());
   await settle();
   const field = container.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-1"] textarea');
@@ -269,14 +219,14 @@ test("Turn off queueing turns queueing off, and the menu then offers to turn it 
     async () => true,
   );
   expect(queueingOn()).toBe(true);
-  await openMenu(container, "p-1");
+  await openMore(container, "p-1");
   await act(async () => menuItem("composer.queueingOff").click());
   await settle();
   expect(queueingOn()).toBe(false);
-  expect(await openMenu(container, "p-1")).toEqual(MENU_P1("composer.queueingOn"));
+  expect(await openMore(container, "p-1")).toEqual(["composer.queueEditMessage", "composer.queueingOn"]);
 });
 
-test("where the chat opens side chats, the right-click menu's Open in side chat asks the prompt there and withdraws it", async () => {
+test("where the chat opens side chats, the ⋯ menu's Open in side chat asks the prompt there and withdraws it", async () => {
   const container = installDom();
   const asked: [string, string][] = [];
   await act(async () => {
@@ -295,66 +245,15 @@ test("where the chat opens side chats, the right-click menu's Open in side chat 
       />,
     );
   });
-  expect(await openMenu(container, "p-2")).toEqual(MENU_P2_SIDE);
+  expect(await openMore(container, "p-2")).toEqual([
+    "composer.queueEditMessage",
+    "composer.queueSideChat",
+    "composer.queueingOff",
+  ]);
   await act(async () => menuItem("composer.queueSideChat").click());
   await settle();
   expect(asked).toEqual([["p-2", "second"]]);
   expect(container.querySelector('[data-prompt-id="p-2"]')).toBeNull();
-});
-
-// The app's right-click menu is a native one (ui/nativeMenu.ts): it keeps the actions it opened
-// with. Open in side chat asks the row as it is at the pick, so an edit made meanwhile goes too.
-test("Open in side chat picked from a native menu after the prompt changed asks its new text", async () => {
-  const { installNativeMenu } = await import("../../ui/nativeMenu");
-  const container = installDom();
-  const asked: [string, string][] = [];
-  let answer: (reply: unknown) => void = () => {};
-  installNativeMenu(() => new Promise((resolve) => (answer = resolve)));
-  const draw = (rows: typeof queue) =>
-    root!.render(
-      <ComposerQueue
-        queue={rows}
-        chat="c"
-        t={t}
-        onChange={async () => true}
-        onRemove={async () => true}
-        onSideChat={async (id, prompt) => {
-          asked.push([id, prompt]);
-          return true;
-        }}
-      />,
-    );
-  try {
-    await act(async () => {
-      root = createRoot(container);
-      draw(queue);
-    });
-    await openMenu(container, "p-2");
-    await act(async () => draw([queue[0]!, { ...queue[1]!, prompt: "second, edited" }]));
-    await act(async () => answer({ picked: "side-chat" }));
-    await settle();
-    expect(asked).toEqual([["p-2", "second, edited"]]);
-  } finally {
-    installNativeMenu(null);
-  }
-});
-
-// With no ⋯ button, the right-click menu is the only home of Open in side chat and Turn off
-// queueing: a row reached by the arrows opens it from the keyboard too.
-test("Shift-F10 on a focused row opens its menu", async () => {
-  const container = await render(
-    async () => true,
-    async () => true,
-  );
-  const row = container.querySelector<HTMLElement>('[data-prompt-id="p-1"]')!;
-  row.focus();
-  await act(async () => {
-    row.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }));
-  });
-  await settle();
-  expect([...dom!.window.document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(itemLabel)).toEqual(
-    MENU_P1("composer.queueingOff"),
-  );
 });
 
 test("⌘↩ on a row, held or not, sends nothing and keeps focus on it", async () => {
@@ -434,8 +333,7 @@ test("cancel and edit withdraws a queued prompt and restores its text and images
     );
   });
   const cancel = container.querySelector<HTMLButtonElement>('[data-prompt-id="p-1"] [data-action="cancel-edit"]');
-  // A pencil: the prompt goes back into the composer to be edited.
-  expect(cancel?.querySelector("svg")?.dataset.icon).toBe("action.edit");
+  expect(cancel?.querySelector("svg")?.dataset.icon).toBe("action.close");
   await act(async () => cancel!.click());
   await settle();
   expect(restored).toEqual([
@@ -710,7 +608,11 @@ test("a teammate's queued prompt shows their name and offers no action", async (
   expect(edits).toEqual([]);
   expect(removed).toEqual([]);
   // The person's own rows keep their actions.
-  expect(actions(container, "p-1").map((b) => b.dataset.action ?? b.dataset.menu)).toEqual(["steer", "delete"]);
+  expect(actions(container, "p-1").map((b) => b.dataset.action ?? b.dataset.menu)).toEqual([
+    "steer",
+    "delete",
+    "queued-more",
+  ]);
 });
 
 // Every other path to a queue change stays shut on a teammate's row: its right-click opens no menu
@@ -1246,86 +1148,52 @@ test("an edit pulled back while its images load, from a row that turned out a te
   expect(touched).toEqual([]);
 });
 
-test("messages held by the account's rate limit say when they go in, in the person's own clock", async () => {
-  // Leo, 2026-11-27: "oh it prob steered bc error? idk if we should do that tho": what was sent while
-  // the chat was held says exactly that, never "Steering".
-  const seen: [string, unknown][] = [];
-  const say = ((key: string, values?: unknown) => (seen.push([key, values]), key)) as typeof t;
-  const until = Date.now() + 29 * 60_000;
-  const container = installDom();
-  await act(async () => {
-    root = createRoot(container);
-    root.render(
-      <ComposerQueue
-        queue={queue}
-        chat="c"
-        t={say}
-        heldUntil={until}
-        onChange={async () => true}
-        onRemove={async () => true}
-      />,
-    );
-  });
-  const note = container.querySelector('[data-held-for="rate-limit"]');
-  expect(note?.textContent).toBe("composer.queueHeldUntil");
-  const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(until));
-  expect(
-    seen.some(([key, values]) => key === "composer.queueHeldUntil" && (values as { time: string }).time.length > 0),
-  ).toBe(true);
-  expect(seen.find(([key]) => key === "composer.queueHeldUntil")![1]).toEqual({ time });
-  expect(container.textContent).not.toContain("composer.steering");
-  // A reset already past says nothing.
-  await act(async () => {
-    root!.render(
-      <ComposerQueue
-        queue={queue}
-        chat="c"
-        t={say}
-        heldUntil={Date.now() - 1000}
-        onChange={async () => true}
-        onRemove={async () => true}
-      />,
-    );
-  });
-  expect(container.querySelector('[data-held-for="rate-limit"]')).toBeNull();
-});
-
-test("a prompt sent now that acpmux has not taken yet is an ordinary queued row: no Steering label, no Steer button", async () => {
-  // Leo, 2026-11-27: "this just shouldnt exist tho i think i just said that like it should just be
-  // steered if steered".
-  const container = await render(
-    async () => true,
-    async () => true,
-    [
-      { id: "n-1", prompt: "fix the space thing first", next: true },
-      { id: "n-2", prompt: "then the other one" },
-    ],
-  );
-  expect(container.querySelector(".acpmux-queued-kind")).toBeNull();
-  expect(container.textContent).not.toContain("composer.steering");
-  expect(container.querySelector('[data-prompt-id="n-1"] .acpmux-queued-text')?.textContent).toBe(
-    "fix the space thing first",
-  );
-  expect(actions(container, "n-1").some((b) => b.dataset.action === "steer")).toBe(false);
-  expect(actions(container, "n-2").some((b) => b.dataset.action === "steer")).toBe(true);
-});
-
-test("acpmux's ask to resume a subagent never draws in the composer's queue", async () => {
-  // Leo, 2026-11-24: "why would a user steer or whatever on these? they should be separated out from
-  // the user visible steer ui area." It lists in Session Info's Background tasks (agentSide.ts).
+test("acpmux's ask to resume a subagent is a labelled row with the subagent's name, never its raw text", async () => {
+  // Leo, 2026-10-30: "this looks weird and unrendered idk where it came from".
   const raw =
     'Your subagent "Cap context cost" (agent id af0cbece62b15d0e1) failed on a transient upstream error (529). Resume it';
   const container = await render(
     async () => true,
     async () => true,
-    [
-      { id: "r-1", prompt: raw, retry: { name: "Cap context cost", agentId: "af0cbece62b15d0e1", error: "529" } },
-      { id: "p-1", prompt: "mine" },
-    ],
+    [{ id: "r-1", prompt: raw, retry: { name: "Cap context cost", agentId: "af0cbece62b15d0e1", error: "529" } }],
   );
-  expect(container.querySelector('[data-prompt-id="r-1"]')).toBeNull();
-  expect(container.querySelector('[data-prompt-id="p-1"]')).not.toBeNull();
-  expect(container.textContent).not.toContain("agent id");
+  const text = container.querySelector<HTMLButtonElement>('[data-prompt-id="r-1"] .acpmux-queued-text')!;
+  expect(text.querySelector('.acpmux-queued-kind[data-kind="retry"]')?.textContent).toBe(
+    "composer.queuedSubagentRetry",
+  );
+  expect(text.textContent).toBe("composer.queuedSubagentRetryCap context cost");
+  expect(text.textContent).not.toContain("agent id");
+  // Opened, the error follows on its own line; the row keeps its actions.
+  await act(async () => text.click());
+  expect(text.querySelector(".acpmux-queued-detail")?.textContent).toBe("529");
+  expect(actions(container, "r-1").length).toBe(3);
+});
+
+test("a truncated resume row's tooltip is the row's own text, never the raw prompt or its agent id", async () => {
+  // Review (Codex astra) at 10ee1f0: a long name or a narrow pane showed acpmux's raw prompt on hover.
+  const raw =
+    'Your subagent "Cap context cost" (agent id af0cbece62b15d0e1) failed on a transient upstream error (529). ' +
+    'Resume it with SendMessage to "af0cbece62b15d0e1": it picks up from its transcript.';
+  const container = await render(
+    async () => true,
+    async () => true,
+    [{ id: "r-1", prompt: raw, retry: { name: "Cap context cost", agentId: "af0cbece62b15d0e1", error: "529" } }],
+  );
+  const button = container.querySelector<HTMLButtonElement>('[data-prompt-id="r-1"] .acpmux-queued-text')!;
+  // The clamp cuts its one line (a test DOM has no layout).
+  const clamp = button.firstElementChild as HTMLElement;
+  Object.defineProperty(clamp, "scrollWidth", { configurable: true, value: 400 });
+  Object.defineProperty(clamp, "clientWidth", { configurable: true, value: 200 });
+  // React makes onPointerEnter from a pointerover whose relatedTarget is outside the root.
+  const Pointer =
+    (dom!.window as unknown as { PointerEvent?: typeof MouseEvent }).PointerEvent ?? dom!.window.MouseEvent;
+  await act(async () => {
+    button.dispatchEvent(new Pointer("pointerover", { bubbles: true, relatedTarget: dom!.window.document.body }));
+  });
+  expect(button.title).toBe("composer.queuedSubagentRetry Cap context cost\n529");
+  expect(button.title).not.toContain("agent id");
+  expect(button.title).not.toContain("af0cbece62b15d0e1");
+  expect(button.title).not.toContain("SendMessage");
 });
 
 test("shownText is the prompt for the person's rows, and the resume's label, name and error for acpmux's", () => {
@@ -1429,139 +1297,4 @@ test("a Save begun and answered while cancel and edit reads the row's images kee
   expect(run.taken).toEqual([]);
   expect(run.editor()).toBe("first, reworded");
   expect(run.lost).toEqual([]);
-});
-
-// A press in the list gives its row focus without scrolling it in whole; the next keyboard focus
-// does scroll it in. A press released where the page never hears it (over another window) ends on the
-// next move with no button down, so keyboard focus scrolls rows in again.
-for (const release of ["none", "a move with no button down"] as const)
-  test(`a row's focus after a press ${release === "none" ? "still held does not scroll the list" : `ended by ${release} scrolls it in whole`}`, async () => {
-    const container = await render(
-      async () => true,
-      async () => true,
-    );
-    // An AbortSignal the page's own window takes (listeners may be added with one).
-    saved.set("AbortController", scope.AbortController);
-    scope.AbortController = dom!.window.AbortController;
-    const list = container.querySelector<HTMLElement>(".acpmux-composer-queue")!;
-    const row = container.querySelector<HTMLElement>('[data-prompt-id="p-2"]')!;
-    // A list 40px tall, the second row 60px down it: below the fold.
-    let scrollTop = 0;
-    Object.defineProperty(list, "clientHeight", { configurable: true, get: () => 40 });
-    Object.defineProperty(list, "scrollTop", {
-      configurable: true,
-      get: () => scrollTop,
-      set: (to) => (scrollTop = to),
-    });
-    const box = { top: 60, bottom: 100, left: 0, right: 100, width: 100, height: 40, x: 0, y: 60 };
-    row.getBoundingClientRect = () => ({ ...box, toJSON: () => box }) as DOMRect;
-    await act(async () => {
-      row.dispatchEvent(new dom!.window.MouseEvent("pointerdown", { bubbles: true, button: 0, buttons: 1 }));
-      if (release !== "none")
-        dom!.window.document.body.dispatchEvent(
-          new dom!.window.MouseEvent("pointermove", { bubbles: true, buttons: 0 }),
-        );
-      row.dispatchEvent(new dom!.window.FocusEvent("focusin", { bubbles: true }));
-    });
-    expect(scrollTop).toBe(release === "none" ? 0 : 60);
-  });
-
-test("a prompt listed twice draws one row, and the list carries no summary tooltip", async () => {
-  const container = await render(
-    async () => true,
-    async () => true,
-    [
-      { id: "p-1", prompt: "first" },
-      { id: "p-2", prompt: "second" },
-      { id: "p-1", prompt: "first" },
-    ],
-  );
-  expect(container.querySelectorAll('[data-prompt-id="p-1"]').length).toBe(1);
-  expect(container.querySelectorAll(".acpmux-queued").length).toBe(2);
-  expect(container.querySelector("ol")?.hasAttribute("title")).toBe(false);
-});
-
-test("a thumbnail whose first read failed is read again, not left blank", async () => {
-  let reads = 0;
-  const container = installDom();
-  const first = { ...pictured[0]!, images: [{ ...pictured[0]!.images![0]!, src: undefined }] };
-  await act(async () => {
-    root = createRoot(container);
-    root.render(
-      <ComposerQueue
-        queue={[first]}
-        chat="c"
-        t={t}
-        readImage={async () => {
-          reads += 1;
-          // The first read misses (acpmux paused or slow); the next one answers.
-          return reads === 1 ? undefined : "data:image/png;base64,QQ==";
-        }}
-      />,
-    );
-  });
-  await settle();
-  const slot = () => container.querySelector(".acpmux-queued-image-slot");
-  expect(slot()?.getAttribute("data-thumbnail")).toBe("missing");
-  // The retry's backoff is a real timer: turn the event loop until the second read has answered.
-  await until(() => reads === 2 && !!slot()?.querySelector("img"), actTurn);
-  expect(reads).toBe(2);
-  expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,QQ==");
-});
-
-test("when the harness cannot steer mid-turn, the row action says Stop & send while running and Send now while idle", async () => {
-  const edits: [string, QueueEdit][] = [];
-  const container = installDom();
-  const draw = (opts: { running: boolean; canSteer: boolean; hasRunningSubagents: boolean }) =>
-    act(async () => {
-      root = root ?? createRoot(container);
-      root.render(
-        <ComposerQueue
-          queue={queue}
-          chat="c"
-          running={opts.running}
-          canSteer={opts.canSteer}
-          hasRunningSubagents={opts.hasRunningSubagents}
-          t={t}
-          onChange={async (id, edit) => {
-            edits.push([id, edit]);
-            return true;
-          }}
-          onRemove={async () => true}
-        />,
-      );
-    });
-
-  await draw({ running: true, canSteer: false, hasRunningSubagents: false });
-  const [btn] = actions(container, "p-1");
-  expect(btn!.dataset.action).toBe("steer");
-  expect(btn!.dataset.interrupt).toBe("true");
-  expect(btn!.getAttribute("aria-label")).toBe("composer.queueStopAndSend");
-  expect(btn!.textContent?.trim()).toBe("composer.queueStopAndSend");
-  expect(btn!.title).toBe("composer.queueStopAndSendTooltip");
-  const menuItems = await openMenu(container, "p-1");
-  expect(menuItems[0]).toBe("composer.queueStopAndSend");
-
-  await draw({ running: true, canSteer: false, hasRunningSubagents: true });
-  const [btnWithSubagents] = actions(container, "p-1");
-  expect(btnWithSubagents!.title).toBe("composer.queueStopAndSendSubagentsTooltip");
-
-  // While idle (e.g. queue paused after an error or stop), no turn is running to stop or steer.
-  await draw({ running: false, canSteer: false, hasRunningSubagents: true });
-  const [idleNonSteerBtn] = actions(container, "p-1");
-  expect(idleNonSteerBtn!.dataset.interrupt).toBeUndefined();
-  expect(idleNonSteerBtn!.getAttribute("aria-label")).toBe("steer.sendNow");
-  expect(idleNonSteerBtn!.textContent?.trim()).toBe("steer.sendNow");
-  expect(idleNonSteerBtn!.title).toBe("");
-  const idleMenuItems = await openMenu(container, "p-1");
-  expect(idleMenuItems[0]).toBe("steer.sendNow");
-
-  await draw({ running: false, canSteer: true, hasRunningSubagents: false });
-  const [idleSteerBtn] = actions(container, "p-1");
-  expect(idleSteerBtn!.dataset.interrupt).toBeUndefined();
-  expect(idleSteerBtn!.getAttribute("aria-label")).toBe("steer.sendNow");
-  expect(idleSteerBtn!.title).toBe("");
-
-  await act(async () => idleSteerBtn!.click());
-  expect(edits).toEqual([["p-1", { op: "steer" }]]);
 });

@@ -4,9 +4,9 @@ package import Foundation
 package nonisolated struct ScreenStrings {
     package nonisolated init() {}
     /// The bundle that holds `Resources/Screens.xcstrings` (this module's), for tests.
-    package static var bundle: Bundle { .localizedModule }
+    package static var bundle: Bundle { .module }
     private static func text(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, table: "Screens", bundle: .localizedModule)
+        String(localized: key, defaultValue: value, table: "Screens", bundle: .module)
     }
 
     /// Title of the n-th (1-based) screen that has no name.
@@ -17,8 +17,6 @@ package nonisolated struct ScreenStrings {
     package static var barAccessibility: String { text("screens.bar.accessibility", "Screens") }
     /// A screen group with no name, in pickers.
     package static var untitledGroup: String { text("screens.group.untitled", "Unnamed Group") }
-    /// A group's name, or ``untitledGroup`` for an unnamed one.
-    package static func groupName(_ name: String) -> String { name.isEmpty ? untitledGroup : name }
 
     // Refusals.
     package static func noScreenGroup(_ id: String) -> String { text("screens.refusal.groupGone", "That screen group no longer exists.") }

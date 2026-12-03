@@ -2,67 +2,60 @@ import AppKit
 import CmuxNextDesign
 import QuartzCore
 
-/// The "+" after the last tab: the window's standard + (``PlusButtonLook``), which every other + copies. Mouse
-/// handling lives in the strip.
+/// The "+" after the last tab. Mouse handling lives in the strip.
 final class NewTabButtonView: NSView {
     var showsChevron = false {
         didSet {
             setAccessibilityRole(showsChevron ? .popUpButton : .button)
-            look.showsChevron = showsChevron
+            needsLayout = true
         }
     }
     var isHovered = false {
         didSet {
             guard oldValue != isHovered else { return }
-            applyState(animated: true)
-            onHoverChange?(isHovered)
+            updateColors(animated: true)
             if isHovered {
                 if themedToolTip != nil { themedToolTipShortcut = shortcut?() }
             }
         }
     }
-    var isPressed = false { didSet { if oldValue != isPressed { applyState(animated: false) } } }
+    var isPressed = false { didSet { if oldValue != isPressed { updateColors(animated: false) } } }
     /// Held only by this button's menu, including accessibility invocation without hover.
-    var isMenuOpen = false { didSet { if oldValue != isMenuOpen { applyState(animated: false) } } }
+    var isMenuOpen = false { didSet { if oldValue != isMenuOpen { updateColors(animated: false) } } }
     var onPress: (() -> Void)?
-    /// The trailing controls' shared hover look (``TabTrailingButtons/hoverStyle``).
-    var hoverStyle: ChromeHoverStyle {
-        get { look.hoverStyle }
-        set { look.hoverStyle = newValue }
+    /// The trailing controls' shared hover look (``TabTrailingButtons/hoverStyle``): a circle under the + in
+    /// `circle`; the glyph's ink alone otherwise (the + never drew a plate).
+    var hoverStyle: ChromeHoverStyle = .glyph {
+        didSet { if oldValue != hoverStyle { needsLayout = true; updateColors(animated: false) } }
     }
-    /// The + is the leading segment of the split look's `+ ⌄` (``TabTrailingButtons/split``): its fill spans its
-    /// frame with the group's leading corners rounded, and shows softly while the ⌄ is hovered.
-    var splitSegment: Bool {
-        get { look.segment == .leading }
-        set { look.segment = newValue ? .leading : .alone }
-    }
-    /// The ⌄ beside it is under the pointer (the split look's shared hover).
-    var siblingHovered = false {
-        didSet { if oldValue != siblingHovered { applyState(animated: true) } }
-    }
-    /// The pointer came onto (true) or left (false) the +.
-    var onHoverChange: ((Bool) -> Void)?
     /// The new tab action's shortcut as the person sees it ("⌘T"), read on hover so a rebinding
     /// shows at once; the tooltip draws it after its text.
     var shortcut: (() -> String?)?
     /// VoiceOver moved its focus onto (true) or off (false) the plus.
     var onAccessibilityFocus: ((Bool) -> Void)?
 
-    private(set) lazy var look = PlusButtonLook(host: self)
+    private let fillLayer = CALayer()
+    private let glyphLayer = CAShapeLayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
-        // The tab bar's +: a tab's corner, as the tabs and the pane's ⋮ beside it (Lawrence 2026-11-20).
-        look.roundsAsTabBarControl = true
+        fillLayer.cornerRadius = Metrics.tabCornerRadius
+        fillLayer.cornerCurve = .circular // Helium's tab: a circular-arc SkRRect, not a squircle
+        fillLayer.actions = ["bounds": NSNull(), "position": NSNull()]
+        glyphLayer.fillColor = nil
+        glyphLayer.lineWidth = Metrics.addGlyphLineWidth
+        glyphLayer.lineCap = .round
+        glyphLayer.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull()]
+        layer?.addSublayer(fillLayer)
+        layer?.addSublayer(glyphLayer)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(Strings.axNewTab)
         setAccessibilityIdentifier("cmux.tabs.newTab")
-        // The plus names what it does, with its shortcut (a1315: a tooltip is the name and the shortcut; holding it
-        // for the new tab menu, `TabNewTabHold`, is no tooltip's to explain).
-        themedToolTip = Strings.axNewTab
+        // The plus says what it does and that holding it opens the new tab menu (`TabNewTabHold`).
+        themedToolTip = Strings.newTabHoldHint
     }
 
     @available(*, unavailable)
@@ -81,11 +74,34 @@ final class NewTabButtonView: NSView {
 
     override func layout() {
         super.layout()
-        look.layout(in: bounds, scale: window?.backingScaleFactor ?? 2)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let side = min(bounds.width, bounds.height)
+        let square = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
+        fillLayer.frame = showsChevron ? bounds.insetBy(dx: Metrics.space1, dy: (bounds.height - side) / 2) : square
+        // A circle in the circles look, one diameter with the ⌄ and the ⋮; else the tabs' shape.
+        fillLayer.cornerRadius = hoverStyle == .circle && !showsChevron ? side / 2 : Metrics.tabCornerRadius
+        glyphLayer.frame = bounds
+        // The add buttons' one + (`Metrics.addGlyphExtent`), the sidebar's New Workspace size.
+        let arm = Metrics.addGlyphExtent / 2
+        let scale = window?.backingScaleFactor ?? 2
+        glyphLayer.contentsScale = scale
+        let center = CGPoint(x: ((square.midX - (showsChevron ? Metrics.space2 : 0)) * scale).rounded() / scale, y: (square.midY * scale).rounded() / scale)
+        let path = CGMutablePath()
+        path.addPath(CGPath.addGlyph(center: center, scale: scale))
+        if showsChevron {
+            let x = center.x + arm + Metrics.space3
+            let half = Self.chevronHalfWidth, rise = Self.chevronRise
+            path.move(to: CGPoint(x: x - half, y: center.y - rise / 2))
+            path.addLine(to: CGPoint(x: x, y: center.y + rise / 2))
+            path.addLine(to: CGPoint(x: x + half, y: center.y - rise / 2))
+        }
+        glyphLayer.path = path
+        CATransaction.commit()
     }
 
     override func updateLayer() {
-        look.refresh()
+        updateColors(animated: false)
     }
 
     override func viewDidChangeBackingProperties() {
@@ -95,11 +111,25 @@ final class NewTabButtonView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        look.refresh()
+        updateColors(animated: false)
     }
 
-    private func applyState(animated: Bool) {
-        look.apply(.init(hovering: isHovered, pressed: isPressed, menuOpen: isMenuOpen, siblingHovered: siblingHovered), animated: animated)
+    private func updateColors(animated: Bool) {
+        let hovering = isHovered || isMenuOpen
+        let pressed = isPressed || isMenuOpen
+        let token = animated ? ChromeHover.fade(showing: hovering || pressed, pressed: pressed) : nil
+        // An instant change also ends a fill still easing in.
+        if (token.map(Motion.tabs.duration) ?? 0) == 0 { fillLayer.removeAnimation(forKey: "backgroundColor") }
+        Motion.tabs.transaction(token) {
+            performWithTheme {
+                // New-tab is a plain glyph action. Its hover/press state is carried by the glyph,
+                // never by a rounded plate behind the +; the circles look adds one circle. Its own menu holds the pressed state.
+                fillLayer.backgroundColor = hoverStyle == .circle
+                    ? ChromeHover.fillColor(.init(hovering: hovering, pressed: pressed))?.cgColor : nil
+                glyphLayer.strokeColor = Self.glyphInk(hovering: hovering, pressed: pressed).cgColor
+                glyphLayer.lineWidth = Self.glyphLineWidth(pressed: pressed)
+            }
+        }
     }
 
     override func accessibilityPerformShowMenu() -> Bool {
@@ -113,13 +143,22 @@ final class NewTabButtonView: NSView {
         return true
     }
 
-    /// The split control's corner: a tab pill's (``PlusButtonLook/splitCornerRadius``), as the ⋮ beside it rounds.
-    static var splitCornerRadius: CGFloat { PlusButtonLook.splitCornerRadius }
+    /// The trailing controls' glyph ink: secondary at rest, primary on hover, the lit ink while pressed or while its
+    /// menu is open. The ⌄ beside the + draws with it too. Call inside the view's theme scope.
+    static func glyphInk(hovering: Bool, pressed: Bool) -> NSColor {
+        pressed ? Palette.litGlyph : (hovering ? Palette.textPrimary : Palette.textSecondary)
+    }
 
-    /// The + button's height in the tab strip, in every look: a tab's height (``Metrics/tabBarControlSide``), on the
-    /// tabs' line, so the +, its ⌄ and the pane's ⋮ are one tab-tall size at every density (Lawrence 2026-11-20: "size of
-    /// plus button must be same as size of these buttons"; 2026-11-23: "as tall as the tabs themselves").
-    static var frameHeight: CGFloat { Metrics.tabBarControlSide }
+    /// The trailing controls' stroke: the +'s, and the ⌄'s so the two read as one weight. Neutral themes can use
+    /// the same ink for hover and selection; a heavier stroke keeps a held press visible there too, without a fill.
+    static func glyphLineWidth(pressed: Bool) -> CGFloat { pressed ? Metrics.addGlyphPressedLineWidth : Metrics.addGlyphLineWidth }
+
+    /// Half the ⌄'s width: three quarters of the +'s arm (`Metrics.addGlyphExtent`), so it reads as the +'s companion,
+    /// not its peer. The ⌄ is half as tall as it is wide (``chevronRise``), the SF Symbol chevron's proportion.
+    static var chevronHalfWidth: CGFloat { Metrics.addGlyphExtent / 2 * 0.75 }
+
+    /// The ⌄'s height: its half width, so it is twice as wide as it is tall.
+    static var chevronRise: CGFloat { chevronHalfWidth }
 }
 
 /// Flipped container with no event handling of its own.

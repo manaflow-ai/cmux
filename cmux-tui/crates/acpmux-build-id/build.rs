@@ -41,53 +41,7 @@ fn git(args: &[&str]) -> Option<String> {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
 }
 
-fn git_path(path: &str) -> Option<PathBuf> {
-    git(&["rev-parse", "--path-format=absolute", "--git-path", path]).map(PathBuf::from)
-}
-
-/// What to watch for the branch `reference` (`refs/heads/...`): its loose ref
-/// file, or, when the ref is packed and has no loose file, the nearest
-/// existing directory under refs/ that the file will be created in, so the
-/// first commit on a packed branch (which writes the loose file) still reruns
-/// this script.
-fn branch_ref_watch_path(reference: &str) -> Option<PathBuf> {
-    let loose = git_path(reference)?;
-    if loose.exists() {
-        return Some(loose);
-    }
-    let refs = git_path("refs")?;
-    loose
-        .ancestors()
-        .skip(1)
-        .take_while(|dir| dir.starts_with(&refs))
-        .find(|dir| dir.is_dir())
-        .map(Path::to_owned)
-}
-
 fn main() {
-    // ACPMUX_BUILD_OVERRIDE: a fixed build id for builds that never ship, as
-    // cmux-build-identity's CMUX_TUI_BUILD_COMMIT is. The PR compile check
-    // (cmux-next-fast-gates.yml) and the clippy seed it reads
-    // (cmux-tui-clippy-seed.yml) set it: with git's stamp this script reran on
-    // every commit, so every PR rechecked acpmux (~4.5 min, 9 GiB at -j1)
-    // and its dependents over a seed where they were fresh (job 141746468213:
-    // a change to two leaf crates spent 10.5 min on acpmux). No git call and
-    // no git path is tracked then; the commit time is 0 (unknown).
-    println!("cargo:rerun-if-env-changed=ACPMUX_BUILD_OVERRIDE");
-    match std::env::var("ACPMUX_BUILD_OVERRIDE") {
-        Ok(build) if !build.is_empty() => {
-            if build.bytes().any(|b| b.is_ascii_control()) {
-                panic!("acpmux build: ACPMUX_BUILD_OVERRIDE contains a control character");
-            }
-            println!("cargo:rustc-env=ACPMUX_BUILD={build}");
-            println!("cargo:rustc-env=ACPMUX_COMMIT_TIME=0");
-            return;
-        }
-        Err(std::env::VarError::NotUnicode(raw)) => {
-            panic!("acpmux build: ACPMUX_BUILD_OVERRIDE={raw:?} is not valid Unicode")
-        }
-        _ => {}
-    }
     // Git counts only when it tracks this crate, so an archive unpacked inside
     // some other repository does not take that repository's commit.
     let git_hash = git(&["ls-files", "--error-unmatch", "--", "Cargo.toml"])
@@ -144,33 +98,9 @@ fn main() {
             .unwrap_or_default(),
     };
     println!("cargo:rustc-env=ACPMUX_BUILD={hash}{dirty_tag} {date}");
-    // The commit's committer time (Unix seconds), which a host's install
-    // script compares so a push never replaces a binary of a newer commit
-    // with one of an older one (acpmux `cli/hosts.rs`, `DOWNGRADE_CHECK`):
-    // git's, else SOURCE_DATE_EPOCH (reproducible builds pin it to the
-    // commit), else 0 (unknown). A dirty build keeps its commit's time.
-    let commit_time = git_hash
-        .as_ref()
-        .and_then(|_| git(&["log", "-1", "--format=%ct", "HEAD"]))
-        .and_then(|t| t.parse::<u64>().ok())
-        .or_else(|| {
-            std::env::var("SOURCE_DATE_EPOCH")
-                .ok()
-                .and_then(|raw| source_date_epoch::parse(&raw).ok())
-        })
-        .unwrap_or(0);
-    println!("cargo:rustc-env=ACPMUX_COMMIT_TIME={commit_time}");
-    // The commit: HEAD (a checkout, or a commit on a detached HEAD, rewrites
-    // it), packed-refs, and the branch ref HEAD names (a commit, amend, reset
-    // or rebase on the branch rewrites its loose file). Only files whose bytes
-    // are the ref state: a fresh clone of the same commit has the same bytes,
-    // so a cache that serves mtimes by content (hq build-fleet/cache-bench)
-    // leaves this script fresh. Not logs/HEAD, though every ref move appends
-    // to it: its lines carry wall-clock times, so every clone differs, and a
-    // target/ restored under a fresh clone relinked acpmux (133 s, not ~1 s).
-    // The case it covered, a commit on a branch whose ref is packed (no loose
-    // file to watch yet), is covered by `branch_ref_watch_path`; a clone
-    // writes its branch loose, so that case never meets a cache. Not
+    // The commit: HEAD, the branch ref it names, packed-refs, and logs/HEAD
+    // (every commit, amend, reset, rebase and checkout appends to it, also
+    // when the branch ref is packed and no loose ref file exists yet). Not
     // .git/index: `git status` and `git diff HEAD` rewrite it on a stat
     // refresh, including the calls in this script and cmux-remote's, so
     // tracking it reran both scripts on an unchanged tree (bin no-op 6.2-6.4 s,
@@ -180,20 +110,21 @@ fn main() {
     // same. Only paths that exist: Cargo reruns a script on every build for a
     // missing path.
     // reftable/tables.list is the ref store of a reftable repository.
-    // cmux-build-identity's tests/git_watch_lint.rs keeps every cmux-tui
-    // build script off logs/, index, FETCH_HEAD and ORIG_HEAD; its
-    // tests/acpmux_build_id_git_watch.rs checks this script's watches.
-    for path in ["HEAD", "packed-refs", "reftable/tables.list"] {
-        if let Some(p) = git_path(path)
-            && p.exists()
-        {
-            println!("cargo:rerun-if-changed={}", p.display());
-        }
+    let mut git_paths = vec![
+        "HEAD".to_owned(),
+        "packed-refs".to_owned(),
+        "logs/HEAD".to_owned(),
+        "reftable/tables.list".to_owned(),
+    ];
+    if let Some(reference) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        git_paths.push(reference);
     }
-    if let Some(reference) = git(&["symbolic-ref", "-q", "HEAD"])
-        && let Some(p) = branch_ref_watch_path(&reference)
-    {
-        println!("cargo:rerun-if-changed={}", p.display());
+    for path in &git_paths {
+        if let Some(p) = git(&["rev-parse", "--path-format=absolute", "--git-path", path])
+            && Path::new(&p).exists()
+        {
+            println!("cargo:rerun-if-changed={p}");
+        }
     }
     // Everything the binary embeds, so the dirty check reruns for each.
     for dir in

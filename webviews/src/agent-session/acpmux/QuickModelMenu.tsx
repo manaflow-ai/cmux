@@ -1,12 +1,11 @@
 import { authLoginText, authText, canSessionLogin } from "./sessionAuth";
 import React, { Fragment, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "../shared/AgentMark";
-import { signInName, type ChatAccountList } from "./chatAccounts";
+import type { ChatAccountList } from "./chatAccounts";
 import { AddAccountDialog } from "./AddAccountDialog";
-import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { isModelRouterKind } from "./routerKinds";
 import { SearchIcon } from "./ComposerPickers";
-import { carriedEffortForModel, reasoningChoices } from "./composerPickerModel";
+import { reasoningChoices } from "./composerPickerModel";
 import { isDefaultChoice } from "./defaultChoice";
 import { EffortTrack } from "./EffortTrack";
 import { useComposerSettings } from "./composerSettings";
@@ -15,7 +14,6 @@ import { useT } from "./i18n";
 import { useChatDisplay } from "./chatDisplay";
 import { resolveHarnessPlacement } from "../../ui/harnessPlacement";
 import { CHAT_COLUMN } from "./modelPickerLayout";
-import { HarnessUpdatesSection } from "./HarnessUpdates";
 import { useOpenSide } from "../../ui/openSide";
 import { OnNewTab } from "./newTabComposer";
 import { useScrollEdges } from "../../ui/scrollEdges";
@@ -39,7 +37,6 @@ import {
   groupKey,
   familyTabs,
   leadRoute,
-  otherTabRoutes,
   searchGroups,
   twinRows,
   runsOffers,
@@ -47,25 +44,24 @@ import {
   heldTab,
   type UsedLook,
 } from "./quickModelMenuModel";
-import { droppedOrder, orderTabs, setModelPickerOrder, useModelPickerOrder } from "./modelPickerOrder";
-import { startRailDrag } from "./railReorder";
-/// Model count (tab rows plus More models) at which the `long` look shows its search field.
+/// How many models (the tab's rows and More models) make a list long enough for the `long`
+/// version's search field.
 const LONG_LIST = 8;
 
-/// Keys 1 to 9 pick a tab's first rows; the visible list is not limited.
+/// Keys 1 to 9 pick a tab's first rows; this does not limit the visible model list.
 const FILTER_ROWS = 9;
 const EFFORT_SLIDER_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
 
 const rowValue = (model: Pick<QuickModel, "family" | "id">) => `${model.family}\u0000${model.id}`;
 
-/// What the composer passes the picker for its compact menu; the picker adds the models.
+/// What the composer hands the model picker for its compact menu; the picker adds the models.
 export type QuickMenuExtras = Pick<
   QuickMenu,
-  "effort" | "account" | "signIn" | "auth" | "fast" | "searchField" | "providers" | "searchGroups" | "harnessPlacement"
+  "effort" | "account" | "auth" | "fast" | "searchField" | "providers" | "searchGroups" | "harnessPlacement"
 >;
 
-/// Compact model menu: numbered rows, Effort and Account flyouts, Fast mode. Its search
-/// filters in place using the full picker's matching.
+/// The compact model menu keeps numbered rows, Effort and Account flyouts, and Fast mode.
+/// Its search field filters models in place using the full picker's matching.
 export function QuickModelMenu({
   open,
   onOpenChange,
@@ -77,12 +73,11 @@ export function QuickModelMenu({
 }: {
   open: boolean;
   onOpenChange(open: boolean): void;
-  /// The chip (menu button); the full picker anchors here.
+  /// Holds the chip (the menu's button), where the full picker anchors.
   trigger: React.RefObject<HTMLButtonElement | null>;
-  /// `data-tooltip-shortcut`: Switch Model's keycaps, shown after the title (shortcuts.ts).
-  chip: { "data-menu": string; label: string; title: string; "data-tooltip-shortcut"?: string | undefined };
+  chip: { "data-menu": string; label: string; title: string };
   menu: QuickMenu;
-  /// Opens the full picker, searching `query` if typed.
+  /// Opens the full picker, searching for `query` when one was typed.
   onMore(query?: string): void;
   /// The chip's face.
   children: React.ReactNode;
@@ -95,7 +90,8 @@ export function QuickModelMenu({
     resolveHarnessPlacement(display.harnessPlacement, settings.harnessPlacement, display.managedHarnessPlacement);
   // On New Tab the menu opens down, shows no key hints and opens More models in place (newTabComposer.ts).
   const newTab = useContext(OnNewTab);
-  // Side is chosen once for the menu's maximum height so shorter tabs stay on the same chip edge; the surface still fits its content.
+  // Choose once for the compact menu's possible height; shorter tabs then stay by the same edge
+  // of the chip. This is only a side decision: the surface still fits its visible content.
   const { open: sideOpen, setOpen: setSideOpen, side } = useOpenSide(trigger, newTab ? "bottom" : "top", 320);
   if (sideOpen !== open) setSideOpen(open);
   const { models, current, effort, auth, fast, ownModel } = menu;
@@ -106,52 +102,44 @@ export function QuickModelMenu({
   const currentModel = currentModels
     .flatMap((model) => [model, ...(model.offers ?? [])])
     .find((model) => model.id === current);
-  // Explicitly unsupported effort overrides session options, including the standalone fallback; an absent capability lets the live session supply choices.
+  // Explicitly unsupported effort overrides session options, including the standalone fallback.
+  // An absent capability still permits the live session to supply its own choices.
   const levels =
     currentModel?.efforts?.length === 0 ? [] : (effort?.levels.filter((choice) => !isDefaultChoice(choice)) ?? []);
   const level = levels.find((choice) => choice.id === effort?.current);
   const accounts = useAccountList(open, account);
   const [addingAccount, setAddingAccount] = useState(false);
-  // Rail tab and filter reset on each opening.
+  // The rail's tab and the typed filter start over with each opening.
   const [tab, setTab] = useState(families?.current);
   const [query, setQuery] = useState("");
-  // On New Tab, More models is a row showing the tab's other models in place (as T3 Code's menu does), not a submenu: the rail tab it opened on.
+  // On New Tab, More models is a row that shows the tab's other models in place, as T3 Code's
+  // model menu does, not a submenu: the rail tab it was opened on.
   const [moreFor, setMoreFor] = useState<string | undefined>();
   // Fast mode for a tab other than the chat's (Leo 2026-10-31: "WHY THE FUCK IS THERE NO FUCKING
-  // FAST MODE FOR FUCKIGN CODEX"): nothing runs there yet, so the row holds the choice for models picked from that family tab. Off on each open; the chat's own tab keeps the session's option.
+  // FAST MODE FOR FUCKIGN CODEX"): nothing runs there yet, so the row holds the choice and a model
+  // picked from that tab lands with it. Off each time the menu opens; the chat's own tab keeps the
+  // session's option. It holds the family tab it was turned on for: only that tab's picks take it.
   const [heldFast, setHeldFast] = useState<string | undefined>();
   const moreListId = useId();
-  // Reset on open, in render: the composer re-renders while open (streaming), and an effect on families would discard the tab and filter.
+  // Reset as the menu opens, in render: the composer re-renders while it is open (a streaming
+  // reply), and an effect on the families would throw away the tab and the typed filter.
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
       // A held pick of another harness opens on its tab: the menu shows what the next message runs.
-      const currentTab = families
-        ? familyTabs(families.list).find((tab) => tab.routes.some((route) => route.id === families.current))
-        : undefined;
-      setTab(
-        heldTab(families) ??
-          (currentTab ? leadRoute(currentTab, families?.current).id : families?.current) ??
-          families?.list.find((family) => !family.starred)?.id,
-      );
+      setTab(heldTab(families) ?? families?.current ?? families?.list.find((family) => !family.starred)?.id);
       setQuery("");
       setMoreFor(undefined);
       setHeldFast(undefined);
     }
   }
-  // The chat's harness changing under an open menu moves it to that tab, as the columns menu does (QuickModelColumns.tsx, cmux#55750).
-  const [seenCurrent, setSeenCurrent] = useState(families?.current);
-  if (families?.current !== seenCurrent) {
-    setSeenCurrent(families?.current);
-    if (open && families?.current) {
-      setTab(heldTab(families) ?? families.current);
-      setMoreFor(undefined);
-      setHeldFast(undefined);
-    }
-  }
-  // Typing can unmount the focused row (Effort, Account, a filtered-out model); focus moves to the first remaining row so keys still reach the menu. A re-render with the same filter (streaming) keeps the keyboard's row so Enter picks it.
-  // With a search field, focus stays in it from open, and a key typed on a row returns to it.
+  // Typing can unmount the focused row (Effort, Account, a model it filters out); keyboard focus
+  // goes to the first row left, so the next key, Enter and Escape still reach the menu. A
+  // re-render with the same filter (a streaming reply hands over new families) keeps the row the
+  // keyboard moved to, so Enter picks it.
+  // With a search field the keyboard sits in it from the moment the menu opens, and a key typed
+  // on a row goes back to it.
   const popup = useRef<HTMLDivElement | null>(null);
   // A changed tab or filter starts with its first model in view.
   const body = useRef<HTMLDivElement | null>(null);
@@ -169,7 +157,10 @@ export function QuickModelMenu({
     const selected = rail.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
     selected?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [open, tab]);
-  // Compact width never narrows while open: a tab switch keeps width and rail place (#25796) though each tab's rows (Account, Effort only on the chat's tab) differ. The floor is the widest width since opening; the observer goes with the rail.
+  // A compact width never narrows while the menu is open: a tab switch keeps the
+  // menu's width and the rail's place (#25796), though each tab's rows (Account and Effort show only
+  // on the chat's tab) want their own. The floor is the widest the menu has been since it opened;
+  // the observer goes with the rail, so it ends when the menu closes.
   const railWidth = useRef<ResizeObserver | null>(null);
   const holdsWidth = menu.widthLook !== "wide";
   const railRef = useCallback(
@@ -186,7 +177,8 @@ export function QuickModelMenu({
         const width = popupNode.getBoundingClientRect().width;
         if (width <= widest) return;
         widest = width;
-        // Capped by the pane's room (min-width beats max-width), so a narrowing pane or a first reading before the boundary applies stays inside.
+        // Never past the room the pane gives (min-width beats max-width): a pane that narrows while
+        // the menu is open, or a first reading before the boundary applies, keeps it inside.
         popupNode.style.minWidth = `min(${width}px, var(--available-width, calc(100vw - 24px)))`;
       });
       observer.observe(popupNode);
@@ -202,7 +194,7 @@ export function QuickModelMenu({
   const field = useRef<HTMLInputElement | null>(null);
   const shown = families?.list.find((family) => family.id === tab);
   const look = menu.searchField ?? "always";
-  // Models in the list, More models included (an empty query finds every one).
+  // How many models the list holds, More models included (an empty query finds every one).
   const listed =
     look !== "long"
       ? 0
@@ -223,7 +215,8 @@ export function QuickModelMenu({
     const typed = query !== focusedFor.current;
     focusedFor.current = query;
     if (input) {
-      // Search rows can arrive a render after the text: a row the arrows reached meanwhile is replaced, and focus stays in the list on its first row, not back in the field.
+      // A search's rows can arrive a render after its text: a row the arrows reached in between
+      // is replaced, and the keyboard stays in the list, on its first row, not back in the field.
       const row =
         query && !typed && !node.contains(active)
           ? node.querySelector<HTMLElement>('.acpmux-quick-item[role="menuitemradio"]:not([data-disabled])')
@@ -239,7 +232,7 @@ export function QuickModelMenu({
     }
   }, [query, open, families, search, showField, tab, moreFor]);
   const onChatTab = !families || tab === families.current;
-  // Another tab whose models honor Fast mode draws the same Fast row as the chat's tab.
+  // Another tab whose models honor Fast mode draws the same Fast mode row the chat's tab does.
   const tabFast =
     !query &&
     !onChatTab &&
@@ -248,7 +241,8 @@ export function QuickModelMenu({
     !shown.starred &&
     [...shown.models, ...shown.more].some((model) => model.canFast && !model.disabled);
   const inlineMore = newTab && families !== undefined;
-  // The symbols layout labels a harness's other models Legacy models with a count, as the reference picker does (Leo 2026-10-30, "like this, but symbols at the top").
+  // The symbols layout names a harness's other models Legacy models with their count, as the
+  // reference picker does (Leo 2026-10-30, "like this, but symbols at the top").
   const moreLabel = (count: number) =>
     placement === "symbols" ? (
       <span className="acpmux-quick-label acpmux-quick-legacy">
@@ -259,8 +253,9 @@ export function QuickModelMenu({
       <span className="acpmux-menu-label">{t("picker.moreModels")}</span>
     );
   const moreShown = inlineMore && !query && moreFor !== undefined && moreFor === tab;
-  // The list draws search matches, else the tab's top models. With a rail, matches sit under their harness name in rail order (Lawrence, via Leo 2026-10-28: "search feels
-  // confusing here in the model picker"); rows keep that order so Enter picks the top one.
+  // What the list draws: the search's matches, else the tab's top models. With a rail, the matches
+  // sit under their harness's name, in rail order (Lawrence, via Leo 2026-10-28: "search feels
+  // confusing here in the model picker"), and the rows keep that order, so Enter picks the top one.
   const found = useMemo(() => (query && search ? search.find(query) : undefined), [query, search]);
   const groupLook = menu.searchGroups ?? "harness";
   const groups = useMemo(
@@ -271,44 +266,18 @@ export function QuickModelMenu({
   const rows: QuickModel[] = groups
     ? groups.flatMap((group) => group.rows)
     : (found ?? (!families ? models.map((model) => ({ ...model, family: "" })) : (shown?.models ?? [])));
-  // During search the rail keeps only harnesses with matches (all if none, so a harness is a click away).
+  // While a search shows, the rail keeps only the harnesses it found models in (all of them when it
+  // found none, so a harness is a click away).
   const railTabs = useMemo(() => {
     if (!families || !groups?.length) return families?.list ?? [];
     const matched = new Set(groups.map((group) => group.id));
     return families.list.filter((family) => matched.has(groupKey(family)));
   }, [families, groups]);
-  // One tab per model family; its routes are Account choices, not tabs.
-  // Tab order is the person's (modelPickerOrder.ts): Starred first, then theirs, then the rest.
-  const order = useModelPickerOrder();
-  const tabs = useMemo(
-    () =>
-      orderTabs(
-        familyTabs(railTabs).map((tab) => ({ ...tab, starred: tab.routes.some((route) => route.starred) })),
-        order,
-      ),
-    [railTabs, order],
-  );
-  /// A drag dropped tab `key` at `to` among the movable tabs; that is the new order.
-  const dropTab = (key: string, to: number) =>
-    setModelPickerOrder(
-      droppedOrder(
-        order,
-        tabs.filter((tab) => !tab.starred).map((tab) => tab.key),
-        key,
-        to,
-      ),
-    );
-  // The rail runs left to right for symbols or top strip, else top to bottom.
-  const railAxis = placement === "symbols" || placement === "top" ? "x" : "y";
+  // One tab per model family; its routes are an Account choice, never tabs of their own.
+  const tabs = useMemo(() => familyTabs(railTabs), [railTabs]);
   const shownTab = tabs.find((entry) => entry.routes.some((route) => route.id === tab));
-  const otherRouteIds = new Set(
-    shownTab && !shownTab.routes[0]?.starred ? otherTabRoutes(shownTab, shown?.id).map((route) => route.id) : [],
-  );
-  const routes =
-    shownTab && !shownTab.routes[0]?.starred
-      ? shownTab.routes.filter((route) => route.id === shown?.id || otherRouteIds.has(route.id))
-      : [];
-  // Rows in one harness whose name and detail match also show their model id.
+  const routes = shownTab && !shownTab.routes[0]?.starred ? shownTab.routes : [];
+  // Rows whose name and detail read the same within one harness also show their model id.
   const twins = useMemo(() => twinRows(groups ?? (found ? [{ id: "", name: "", rows: found }] : [])), [groups, found]);
   const providerLook = menu.providers ?? "row";
   // The running model's row when several providers serve it: the Provider row switches among them.
@@ -337,7 +306,7 @@ export function QuickModelMenu({
     if (picked.disabled) return;
     onOpenChange(false);
     // Another tab's model lands with the Fast mode its tab's row holds.
-    const withFast =
+    const row =
       heldFast !== undefined &&
       !query &&
       families &&
@@ -349,11 +318,7 @@ export function QuickModelMenu({
       !picked.fast
         ? { ...picked, fast: true }
         : picked;
-    const running = (!families || withFast.family === families.current) && withFast.id === current;
-    // Switching to another model carries the chat's thinking level (clamped to the nearest level
-    // the new model offers, or its default), matching the columns and list pickers.
-    const carried = !running && !withFast.effort ? carriedEffortForModel(effort?.current, withFast) : undefined;
-    const row = carried ? { ...withFast, effort: carried } : withFast;
+    const running = (!families || row.family === families.current) && row.id === current;
     // With another harness's model held, the running row is a pick again: it drops the hold.
     if (running && !row.effort && !row.fast && !families?.held) return;
     if (query && search) search.pick(row);
@@ -363,9 +328,11 @@ export function QuickModelMenu({
   };
   const effortChoices = (model: QuickModel) => {
     const running = (!families || model.family === families.current) && model.id === current;
-    // Inline effort is opt-in. Other compact-menu callers may pass a combined callback for the full picker and keep the standalone Effort submenu.
+    // Inline effort controls are opt-in. Other compact-menu callers may expose a combined
+    // callback for the full picker while retaining the standalone Effort submenu here.
     if (menu.inlineEffort !== true || (!families && !menu.onModelEffort)) return [];
-    // The opt-in slider owns the running model's effort control; skip a duplicate segmented control while the Effort row is openable.
+    // The opt-in slider owns the running model's effort control; do not render a duplicate
+    // segmented control beside it while its standalone Effort row is openable below.
     if (running && effort?.slider) return [];
     // An explicit empty list must not inherit session choices, including Ultracode.
     if (model.efforts?.length === 0) return [];
@@ -381,7 +348,9 @@ export function QuickModelMenu({
             t,
           )
         : [];
-    // Ultracode is session-specific and may be reported on the harness effort option though the catalog model's list predates it; keep it in the inline row and the Effort submenu.
+    // Ultracode is a session-specific option. It may be reported on the harness effort
+    // option even when the catalog model's own list predates it; keep it in the inline
+    // row as well as in the Effort submenu so the combined picker does not remove it.
     const ultracode = effort?.levels.find((choice) => choice.id === "ultracode");
     if (running && ultracode && !advertised.some((choice) => choice.id === "ultracode")) {
       return [...advertised, ultracode];
@@ -391,7 +360,9 @@ export function QuickModelMenu({
   const withEffort = (model: QuickModel, name: React.ReactNode) => {
     const choices = effortChoices(model);
     const stars = families?.stars;
-    // A row's star beside its effort column: a plain button, not a menu item, so Up/Down skip it and a click never picks the model. No key: ⌘D is Split Right, and the open menu takes no app shortcut it does not show on a row.
+    // A row's star, beside its effort column: a plain button, not a menu item, so it is no stop for
+    // Up and Down and a click on it never picks the model. It has no key: ⌘D is Split Right, and the
+    // open menu never takes an app shortcut it does not show on a row.
     const starred = stars?.has(model) ?? false;
     const star = stars ? (
       <button
@@ -421,23 +392,32 @@ export function QuickModelMenu({
       );
     const running = (!families || model.family === families.current) && model.id === current;
     const pickEffort = (value: string) => {
-      // The current model is already selected: apply its effort via the reported option so the harness updates the same config as the Effort submenu. A different model uses the combo path, which waits for that model to be reported.
+      // The current model is already selected. Apply its effort through the reported
+      // option so the harness updates the same config as the Effort submenu. A different
+      // model still uses the combo path, which waits for that model to be reported first.
       if (running && effort?.onPick) {
         onOpenChange(false);
         effort.onPick(value);
-        // A searched combo may also ask for Fast. It uses the combo path, mapping "fast" to the option's plain tier (the Fast toggle would restore a remembered higher one); effort went through the reported option above, so session-only levels (Ultracode) land.
+        // A searched combo can also ask for Fast. It goes through the combo path, which maps "fast"
+        // onto the option's plain tier (the Fast toggle would restore a remembered higher one); the
+        // effort went through the reported option above, so a session-only level (Ultracode) lands too.
         if (model.fast) pickRow({ ...model, effort: undefined });
         return;
       }
       pickRow({ ...model, effort: value });
     };
     const look = menu.effortLook ?? "list";
-    // A non-running row names the level a pick lands (the model's recommended one), as the running row does, on every tab: a blank column until hover hid that models have effort choices (https://github.com/manaflow-ai/cmux/issues/29915).
+    // A row that does not run names the level a pick lands (the model's recommended one), as the
+    // running row names its own, on every tab: a blank column until pointed at hid that each model
+    // has an effort choice at all (https://github.com/manaflow-ai/cmux/issues/29915).
     const shown = running
       ? choices.find((choice) => choice.id === effort?.current)
       : choices.find((choice) => choice.recommended);
     const held = !running && !!shown;
-    // One-line row: model, then effort item at the trailing edge (running level and chevron). Hover or ArrowRight opens levels as a side dropdown in its own popup (not clipped by the list's scroll, not over the next row); a level lands model and effort together.
+    // The row stays one line: the model, then its effort item at the trailing edge (the running
+    // model's level and a chevron). Pointing at it or ArrowRight opens the model's levels as a side
+    // dropdown beside the row, a vertical list in its own popup (never clipped by the list's scroll,
+    // never over the next row), and a level lands the model and its effort together.
     return (
       <div
         className="acpmux-quick-model-effort"
@@ -499,7 +479,8 @@ export function QuickModelMenu({
       </div>
     );
   };
-  /// Editing keys stay in the field: Base UI typeahead and the menu's keys never see them. Digits on an empty field still pick a row; Left/Right move along the rail.
+  /// The field's editing keys stay in it: Base UI's typeahead and the menu's own keys never see
+  /// them. Digits on an empty field still pick a row, and Left and Right move along the rail.
   const fieldKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.nativeEvent.isComposing || event.keyCode === 229) {
@@ -507,7 +488,9 @@ export function QuickModelMenu({
       return;
     }
     const { key } = event;
-    // Down lands on the first model row at once, before the menu's keys: otherwise a Down after typing could stay in the field and the next hit the row's effort item, so a keyboard pick from search never reached a model.
+    // Down lands on the first model row at once, before the menu's own keys see it: left to the
+    // menu, a Down right after typing could stay in the field and the next went to the row's
+    // effort item, so a keyboard pick from a search never reached a model.
     if (key === "ArrowDown" && !event.shiftKey) {
       const first = event.currentTarget
         .closest(".acpmux-quick-menu")
@@ -524,18 +507,14 @@ export function QuickModelMenu({
       event.stopPropagation();
   };
   const activeAccount = accounts.list?.accounts.find((choice) => choice.id === accounts.list?.active);
-  // No route bound: the sign-in acpmux reports for the chat, else the harness's own login (cmux#63167). Only on the chat's default: a bound route's sign-in is its own, and one picked here isn't reported until the agent restarts.
-  const login = t("picker.harnessLogin");
-  const defaultSignIn = (!accounts.list?.active && !accounts.picked && signInName(menu.signIn)) || login;
   const accountValue = accounts.switchFailed
     ? t("picker.accountSwitchFailed")
     : accounts.list
-      ? (activeAccount?.name ?? defaultSignIn)
+      ? (activeAccount?.name ?? t("picker.harnessLogin"))
       : undefined;
   const routeRows = account && (
     <AccountRows
       list={accounts.list}
-      defaultName={defaultSignIn}
       failed={accounts.failed}
       switchFailed={accounts.switchFailed}
       grouped={menu.routeLayout !== "inline"}
@@ -553,7 +532,7 @@ export function QuickModelMenu({
       }}
     />
   );
-  // Account row: the family's routes if several, and the running route's accounts.
+  // The Account row: the family's routes when it has several, and the running route's accounts.
   const chatRouteAccounts = onChatTab && !!account;
   const accountShown = routes.length > 1 || chatRouteAccounts;
   const routeName = routes.length > 1 ? shown?.name : undefined;
@@ -598,7 +577,7 @@ export function QuickModelMenu({
     </>
   ) : null;
   const keyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    // ⌘1 to ⌘9 pick a row like 1 to 9, also during search (where a bare digit is text).
+    // ⌘1 to ⌘9 pick a row as 1 to 9 do, also while a search shows (where a bare digit is text).
     const commandDigit = event.metaKey && !event.ctrlKey && !event.altKey && /^[1-9]$/.test(event.key);
     if (
       (event.metaKey && !commandDigit) ||
@@ -608,10 +587,11 @@ export function QuickModelMenu({
       event.keyCode === 229
     )
       return;
-    // Only the menu's own keys, not a submenu's (React bubbles those through the portal).
+    // Only the menu's own keys, not a submenu's (React carries those up through the portal).
     if (!event.currentTarget.contains(event.target as Node)) return;
     popup.current = event.currentTarget;
-    // Left/Right move along the rail (tabs aren't rows, so Up/Down stay in the list); in the search field only while empty (fieldKeyDown).
+    // Left and Right move along the rail (its tabs are not rows, so Up and Down stay in the list).
+    // In the search field they move along the rail only while it is empty (fieldKeyDown).
     if (families && !query && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
       const stops = tabs;
       const add = rail.current?.querySelector<HTMLButtonElement>(".acpmux-quick-rail-add");
@@ -638,7 +618,7 @@ export function QuickModelMenu({
       (event.key === "Enter" || event.key === " ")
     )
       return;
-    // While filtering a digit is name text ("gpt 5"); Enter picks the highlighted match.
+    // While filtering, a digit is part of the name ("gpt 5"); Enter picks the highlighted match.
     const filters = !!(families || search);
     if (/^[1-9]$/.test(event.key) && (commandDigit || !(filters && query))) {
       const choice = rows[Number(event.key) - 1];
@@ -646,7 +626,8 @@ export function QuickModelMenu({
       event.preventDefault();
       pickRow(choice);
     } else if (event.target === field.current) {
-      // The field edits its own text (fieldKeyDown). Enter picks the highlighted row (pointer's or arrows'), else the first match.
+      // The field edits its own text (fieldKeyDown). Enter there picks the highlighted row (the
+      // pointer's or the arrows'), else the first match.
       if (event.key !== "Enter") return;
       if (!query && shown?.launch && !shown.note) {
         event.preventDefault();
@@ -668,7 +649,7 @@ export function QuickModelMenu({
       toTop();
     } else if (event.key.length === 1 && (/\S/.test(event.key) || (filters && query))) {
       event.preventDefault();
-      // Typing filters in place, Claude Code style; without a rail it searches the full picker.
+      // Typing filters the list in place, Claude Code style; without a rail it searches the full picker.
       if (filters) {
         setQuery(query + event.key);
         toTop();
@@ -678,48 +659,18 @@ export function QuickModelMenu({
       }
     }
   };
-  // The checked row is what the next message runs: a held other-harness pick, else the chat's model.
+  // The checked row is what the next message runs: a held pick of another harness, else the model
+  // the chat runs.
   const currentValue = families
     ? families.held
       ? rowValue({ family: families.held.family, id: families.held.id ?? "" })
       : rowValue({ family: families.current ?? "", id: current ?? "" })
     : (current ?? "");
-  // Keep the normal state a compact list. A typed query stays labelled; the static "Model · this session" caption is omitted as redundant with the trigger.
+  // Keep the model menu's normal state as a compact list. A typed query remains labelled so the
+  // filtered context is visible, while the static "Model · this session" caption adds no
+  // information beyond the trigger and is intentionally omitted.
   const modelRows = (
     <>
-      {rows.length === 0 && (query || !shown?.cloudSoon) ? (
-        <MenuItem disabled className="acpmux-quick-item acpmux-quick-note">
-          {query
-            ? t(families ? "picker.noMatchesFor" : "picker.noMatchesForQuery", { query })
-            : shown?.setUp
-              ? t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })
-              : (shown?.note ?? (ownModel ? t("picker.chiefOwnModel") : t("picker.noModels")))}
-        </MenuItem>
-      ) : (
-        // A harness not installed says why its models can't start, with its Install row, above the models where the eye lands first.
-        !query &&
-        shown?.note &&
-        shown.setUp && (
-          <MenuItem disabled className="acpmux-quick-item acpmux-quick-note">
-            {t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })}
-          </MenuItem>
-        )
-      )}
-      {!query && shown?.logIn && (
-        <MenuItem className="acpmux-quick-item" onSelect={() => shown.logIn?.()}>
-          <span className="acpmux-menu-label">{shown.logInLabel ?? t("harness.logIn")}</span>
-        </MenuItem>
-      )}
-      {!query && shown?.cloudSoon && (
-        <MenuItem disabled className="acpmux-quick-item acpmux-quick-note" data-cloud-coming-soon="">
-          {t("picker.cloud.comingSoon")}
-        </MenuItem>
-      )}
-      {!query && shown?.note && shown.setUp && (
-        <MenuItem className="acpmux-quick-item" onSelect={() => shown.setUp?.()}>
-          <span className="acpmux-menu-label">{t("harnesses.install")}</span>
-        </MenuItem>
-      )}
       <MenuRadioGroup
         value={currentValue}
         onValueChange={(value) => {
@@ -734,7 +685,8 @@ export function QuickModelMenu({
           const items = group.rows.map((choice, offset) => {
             const index = before + offset;
             const value = valueOf(choice);
-            // The provider the row lands, at the trailing edge; a searched row with no harness heading also names its harness.
+            // The provider the row lands, at its trailing edge. A searched row with no harness heading
+            // over it names its harness there too.
             const detail =
               [groups ? undefined : choice.harness, choice.hint ?? choice.provider].filter(Boolean).join(" · ") ||
               undefined;
@@ -756,7 +708,7 @@ export function QuickModelMenu({
                 {ran && used && <UsedMark look={used} />}
               </>
             );
-            // A searched row names itself whole on hover: model, harness, provider and id.
+            // A searched row names itself whole on hover: its model, harness, provider and id.
             const fullName = query
               ? [choice.name, choice.harness, choice.hint ?? choice.provider, choice.id].filter(Boolean).join(" · ")
               : newTab
@@ -805,7 +757,7 @@ export function QuickModelMenu({
                 closeOnClick
                 disabled={choice.disabled}
                 className={`acpmux-quick-item${query ? " acpmux-quick-found" : ""}`}
-                // tooltip-allow: New Tab's menu keeps its width so long names end in "…"; the tooltip gives the whole name (searched rows add harness, provider, id).
+                // tooltip-allow: New Tab's menu keeps its width, so a long model name ends in "…"; the tooltip names it whole, and a searched row's names its harness, provider and id.
                 {...(fullName ? { title: fullName } : {})}
                 shortcut={
                   !newTab && !query && index < FILTER_ROWS && value !== currentValue
@@ -829,6 +781,32 @@ export function QuickModelMenu({
           );
         })}
       </MenuRadioGroup>
+      {rows.length === 0 ? (
+        <MenuItem disabled className="acpmux-quick-item acpmux-quick-note">
+          {query
+            ? t(families ? "picker.noMatchesFor" : "picker.noMatchesForQuery", { query })
+            : (shown?.note ?? (ownModel ? t("picker.chiefOwnModel") : t("picker.noModels")))}
+        </MenuItem>
+      ) : (
+        // A harness that is not installed lists its models and says why none can start.
+        !query &&
+        shown?.note &&
+        shown.setUp && (
+          <MenuItem disabled className="acpmux-quick-item acpmux-quick-note">
+            {shown.note}
+          </MenuItem>
+        )
+      )}
+      {!query && shown?.note && shown.logIn && (
+        <MenuItem className="acpmux-quick-item" onSelect={() => shown.logIn?.()}>
+          <span className="acpmux-menu-label">{t("harness.logIn")}</span>
+        </MenuItem>
+      )}
+      {!query && shown?.note && shown.setUp && (
+        <MenuItem className="acpmux-quick-item" onSelect={() => shown.setUp?.()}>
+          <span className="acpmux-menu-label">{t("harnesses.install")}</span>
+        </MenuItem>
+      )}
     </>
   );
   const list = (
@@ -839,20 +817,6 @@ export function QuickModelMenu({
         modelRows
       ) : (
         <>
-          {shown?.connect && (
-            // The Claude section's Connect row (ClaudeConnectRow.tsx): the whole row opens the dialog.
-            <MenuItem
-              className="acpmux-quick-item acpmux-quick-connect"
-              disabled={shown.connect.connected}
-              onSelect={() => shown.connect?.onConnect()}
-            >
-              <ClaudeConnectRow
-                name={shown.name}
-                {...(shown.mark ? { mark: shown.mark } : {})}
-                connected={shown.connect.connected}
-              />
-            </MenuItem>
-          )}
           {modelRows}
           {inlineMore && shown && shown.more.length > 0 && (
             <MenuItem
@@ -911,7 +875,8 @@ export function QuickModelMenu({
             (row) =>
               row.id === current &&
               effortChoices(row).length > 0 &&
-              // Provider submenus and expanded provider rows bypass withEffort; keep the standalone Effort row unless the row visibly has segments.
+              // Provider submenus and expanded provider rows bypass withEffort; keep the
+              // standalone Effort row unless the current row visibly has segments.
               (!row.offers || providerLook === "row"),
           )) && (
           <>
@@ -1034,7 +999,9 @@ export function QuickModelMenu({
           </MenuGroup>
         ) : (
           // The composer's account switcher (Leo, 2026-10-29: "Why the fuck did you remove the
-          // fucking account switcher?"; 2026-10-31: "WHERE IS THE FUCKING ACCOUNTS"); #27151 renamed it Provider. Lists the family's routes (transports, logins, launch setups), then the running route's accounts.
+          // fucking account switcher?"; 2026-10-31: "WHERE IS THE FUCKING ACCOUNTS"); #27151 had
+          // renamed it Provider. It lists the family's routes (the transports, logins and launch
+          // setups that run its models), then the running route's own accounts.
           <Submenu
             className="acpmux-quick-item acpmux-quick-sub acpmux-quick-account"
             popupClassName="acpmux-quick-menu acpmux-quick-submenu"
@@ -1061,7 +1028,10 @@ export function QuickModelMenu({
       )}
     </>
   );
-  // Keeps the compact surface's width stable across harness tabs. The hidden zero-height probe's widest model plus inline effort segments still counts in the popup's max-content measure, so a tab change doesn't move the rail or push segments past the narrow chat boundary.
+  // Keep the compact surface's intrinsic width stable while switching harness tabs. The probe is
+  // zero-height and hidden, but its widest model plus inline effort segments still participates in
+  // the popup's max-content measurement. This prevents a tab change from moving the rail or
+  // pushing the segments past the narrow chat boundary.
   const widthProbe = families ? (
     <div className="acpmux-quick-width-probe" aria-hidden="true">
       {((menu.widthLook ?? "fit") !== "fit" || !shownTab ? families.list : shownTab.routes)
@@ -1088,46 +1058,22 @@ export function QuickModelMenu({
           {children}
         </MenuButton>
         <MenuPopup
-          // The columns menu sizes itself (QuickModelColumns). The compact menu uses the shared rule; its rail hold (railRef) only raises the same floor, so they never disagree.
-          popupSettle={families ? "own" : undefined}
-          scroll={families === undefined}
-          footer={
-            menu.updates ? (
-              <HarnessUpdatesSection updates={menu.updates} onOwnUpdate={() => onOpenChange(false)} />
-            ) : (
-              menu.update && (
-                <div className="acpmux-quick-update">
-                  <span>{menu.update.text}</span>
-                  <MenuItem
-                    className="acpmux-quick-update-action"
-                    onSelect={() => {
-                      menu.update?.run();
-                      onOpenChange(false);
-                    }}
-                  >
-                    {t("harness.update")}
-                  </MenuItem>
-                </div>
-              )
-            )
-          }
           side={side}
           flip={false}
           align="start"
           label={t("picker.model")}
           className={`acpmux-quick-menu acpmux-quick-placement-${placement} acpmux-quick-width-${menu.widthLook ?? "fit"}${families ? " acpmux-quick-railed" : ""}${newTab ? " acpmux-quick-newtab" : ""}`}
           boundary={CHAT_COLUMN}
-          // A native menu panel can't draw the harness strip or More models scroll area; keep this surface inside the window both ways.
+          // A native menu panel cannot draw the harness strip or the More models scroll area.
+          // Keep this combined surface inside the window in both directions.
           escapes={!families}
-          // The fallback list (no columns) resizes as the columns do (cmux#51745).
-          resize={{ id: "composer.modelList" }}
           // ui-allow: 1 to 9 pick a row in place and typing filters the list, as in Claude Code's model menu.
           onKeyDown={keyDown}
         >
           {widthProbe}
           {showField && (
             <div className="acpmux-quick-search">
-              <SearchIcon size={12} />
+              <SearchIcon size={14} />
               <input
                 ref={field}
                 type="search"
@@ -1155,26 +1101,23 @@ export function QuickModelMenu({
                 {tabs.map((entry) => {
                   const family = entry === shownTab ? shown! : leadRoute(entry, families.current);
                   const name = entry.name;
-                  // A started chat's own tab draws the "used here" mark (UsedMark).
+                  // A started chat's own tab: the "used here" mark (UsedMark), drawn by the tab.
                   const ownTab = !!used && entry.routes.some((route) => route.id === families.current);
                   return (
                     <button
                       key={entry.key}
                       type="button"
                       aria-label={name}
-                      // During search no tab is the list's: matches span every harness.
+                      // While a search shows, no tab is the list's: the matches are every harness's.
                       aria-pressed={!query && entry === shownTab}
                       data-used={ownTab ? used : undefined}
-                      // The rail tab draws only the harness's mark (symbol, else name initial), never a machine or session initial; its name and title give the harness and whether this chat ran it.
-                      // tooltip-allow: the rail tab shows only the harness's mark.
+                      // tooltip-allow: the rail tab draws only the harness's mark (its symbol, else its
+                      // name's initial), never a machine or session initial; its accessible name and
+                      // title identify the harness and whether this chat ran it.
                       title={[name, family.note, ownTab ? t("picker.usedHere") : undefined].filter(Boolean).join(" · ")}
-                      className={`acpmux-quick-rail-tab${family.note && family.logInLabel ? " opacity-50" : ""}`}
-                      // ui-allow: the rail isn't a menu row; ArrowLeft/Right move along it so Up/Down stay in the list.
+                      className="acpmux-quick-rail-tab"
+                      // ui-allow: the rail is no row of the menu; ArrowLeft and ArrowRight move along it, so Up and Down stay in the list.
                       tabIndex={-1}
-                      // Every harness tab moves along the rail; Starred stays first (railReorder.ts).
-                      data-tab-key={entry.key}
-                      data-movable={entry.starred ? undefined : ""}
-                      onPointerDown={entry.starred ? undefined : (event) => startRailDrag(event, railAxis, dropTab)}
                       onClick={() => {
                         if (entry.routes.length === 1 && family.launch && !family.note) {
                           onOpenChange(false);
@@ -1188,8 +1131,8 @@ export function QuickModelMenu({
                     >
                       {family.starred ? (
                         <StarIcon />
-                      ) : symbolOf({ mark: entry.mark ?? family.mark }) ? (
-                        <AgentMark agent={entry.mark ?? family.mark} size={16} />
+                      ) : symbolOf(family) ? (
+                        <AgentMark agent={family.mark} size={16} tint={placement === "symbols"} />
                       ) : placement === "symbols" ? (
                         <span className="acpmux-quick-rail-initial" aria-hidden="true">
                           {initialOf(name)}
@@ -1231,6 +1174,20 @@ export function QuickModelMenu({
           ) : (
             list
           )}
+          {menu.update && (
+            <div className="acpmux-quick-update">
+              <span>{menu.update.text}</span>
+              <MenuItem
+                className="acpmux-quick-update-action"
+                onSelect={() => {
+                  menu.update?.run();
+                  onOpenChange(false);
+                }}
+              >
+                {t("harness.update")}
+              </MenuItem>
+            </div>
+          )}
         </MenuPopup>
       </Menu>
       {addingAccount && account?.accounts.add && accounts.list?.family && (
@@ -1266,8 +1223,11 @@ export function StarIcon({ filled = false }: { filled?: boolean }) {
 
 /// What a started chat ran (Leo 2026-11-06: "you can have, like, I don't know what other symbol we
 /// want to depict, like, oh okay, you previously had this model, this model family, this model
-/// provider"): a quiet secondary-ink mark on the chat's own model row, provider row and rail tab, shown only while another harness's model is held (ModelPicker), so it never sits beside the check.
-/// `glyph` (history glyph) ships: it says "before" where a dot reads as unread/status; tooltip "In this chat". A rail tab draws it as a hairline ring (modelPicker.css).
+/// provider"): a quiet mark in secondary ink on the chat's own model row, provider row and rail tab,
+/// shown only while another harness's model is held (ModelPicker), so it never sits beside the check.
+/// `glyph` (the history glyph) ships: it says "before" where a dot would read as unread or as status,
+/// and adds no word to a row; its tooltip names it, "In this chat". A rail tab draws `glyph` as a
+/// hairline ring (modelPicker.css), so the rail keeps one mark per tab.
 export function UsedMark({ look }: { look: UsedLook }) {
   const t = useT();
   const text = t("picker.usedHere");
@@ -1280,7 +1240,8 @@ export function UsedMark({ look }: { look: UsedLook }) {
   );
 }
 
-/// Submenu row: name, then current value in secondary text before the chevron. More models row: name, tag, and trailing provider.
+/// A submenu row: its name, then the current value in secondary text before the chevron.
+/// A More models row: the model's name, its tag, and the provider it lands at the trailing edge.
 function QuickModelLabel({ model, used }: { model: Pick<QuickModel, "name" | "tag" | "provider">; used?: UsedLook }) {
   return (
     <span className="acpmux-quick-label">
@@ -1301,7 +1262,11 @@ function QuickRowLabel({ label, value }: { label: string; value?: string }) {
   );
 }
 
-/// Account submenu: the harness's own login (the chat's default binding), then each route for a direct account serving this chat, plus its current binding if a transport or older kindless route. A chat bound by workspace or family checks that route and disables CLI login, since unbinding would leave it there. With no routes it lists CLI login alone, with no route-file note (Leo 2026-10-28: "add accounts as route files in whatever.
+/// The Account submenu: the harness's own login (the chat's default binding), then each route
+/// for a direct account serving this chat, plus its current binding when that is a transport or
+/// an older route without a kind. A chat bound by its workspace or family checks that route, and CLI login
+/// is disabled: unbinding the chat would leave it on that route. With no routes it lists CLI login
+/// alone, with no note about route files (Leo 2026-10-28: "add accounts as route files in whatever.
 /// I feel like that's just weird"); a switch acpmux refused says so first.
 function AccountRows({
   list,
@@ -1310,10 +1275,8 @@ function AccountRows({
   onPick,
   grouped = false,
   onAdd,
-  defaultName,
 }: {
   list?: ChatAccountList;
-  defaultName?: string;
   failed: boolean;
   switchFailed: boolean;
   onPick(routeId: string | null): void;
@@ -1333,9 +1296,10 @@ function AccountRows({
         <MenuItem disabled>{failed ? t("picker.accountFailed") : "…"}</MenuItem>
       </>
     );
-  // "" is the harness login: follow the default binding, or none.
+  // "" is the harness login: the chat follows its default binding, or none.
   const value = list.active ?? "";
-  // The session-scoped list already dropped other harness families. Cmux is a provider choice here, never a harness tab. Keep the current binding even for older route kinds.
+  // The session-scoped list has already removed other harness families. Cmux is a provider
+  // choice here, never a harness tab. Preserve the current binding even for older route kinds.
   const choices = list.accounts.filter(
     (choice) =>
       choice.kind === "direct-subscription" ||
@@ -1361,7 +1325,7 @@ function AccountRows({
           className="acpmux-quick-item"
           disabled={list.scope !== "chat" && !!list.active}
         >
-          <span className="acpmux-menu-label">{defaultName ?? t("picker.harnessLogin")}</span>
+          <span className="acpmux-menu-label">{t("picker.harnessLogin")}</span>
         </MenuRadioItem>
         {grouped ? (
           <>

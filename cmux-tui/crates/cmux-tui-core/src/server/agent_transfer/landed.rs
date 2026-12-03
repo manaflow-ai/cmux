@@ -17,16 +17,30 @@
 //! copy of a chat that left.
 
 use std::path::Path;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
 
 use super::state_file::{self, now_ms, read_trusted, save};
 use super::{is_plain_id, lock};
-use crate::agent_transfer_state::LandedChat;
 use crate::mux::Mux;
 
 /// The landed chats file in the session state directory.
 pub(super) const LANDED_FILE: &str = "agent-transfer-landed.json";
 /// Landed chats remembered (the oldest goes first).
 const MAX_LANDED: usize = 16;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct LandedChat {
+    session: String,
+    landed_at_ms: u64,
+}
+
+/// The landed chats, read from the file on first use (`None` until then).
+#[derive(Default)]
+pub(super) struct Landed {
+    chats: Mutex<Option<Vec<LandedChat>>>,
+}
 
 fn fresh(chat: &LandedChat, now: u64) -> bool {
     state_file::fresh(chat.landed_at_ms, now)
@@ -50,20 +64,11 @@ fn load(directory: Option<&Path>) -> Vec<LandedChat> {
     chats
 }
 
-/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
-pub(crate) trait MuxLandedExt {
+impl Mux {
     /// True when this daemon itself landed acpmux chat `session` through a
     /// guarded `agent-transfer-finish` (within the last 24 h, the 16 most
     /// recent).
-    fn landed_agent_session(&self, session: &str) -> bool;
-    /// Remembers `session`, the id acpmux's finish answered, as landed here.
-    fn remember_landed_agent_session(&self, session: &str);
-    /// Forgets `session` (this daemon is moving it away again).
-    fn forget_landed_agent_session(&self, session: &str);
-}
-
-impl MuxLandedExt for Mux {
-    fn landed_agent_session(&self, session: &str) -> bool {
+    pub(crate) fn landed_agent_session(&self, session: &str) -> bool {
         let directory = self.session_state_directory();
         let mut chats = lock(&self.agent_transfers.landed.chats);
         let chats = chats.get_or_insert_with(|| load(directory.as_deref()));
@@ -71,7 +76,8 @@ impl MuxLandedExt for Mux {
         chats.iter().any(|chat| chat.session == session && fresh(chat, now))
     }
 
-    fn remember_landed_agent_session(&self, session: &str) {
+    /// Remembers `session`, the id acpmux's finish answered, as landed here.
+    pub(super) fn remember_landed_agent_session(&self, session: &str) {
         if !is_plain_id(session) {
             return;
         }
@@ -91,7 +97,8 @@ impl MuxLandedExt for Mux {
         }
     }
 
-    fn forget_landed_agent_session(&self, session: &str) {
+    /// Forgets `session` (this daemon is moving it away again).
+    pub(super) fn forget_landed_agent_session(&self, session: &str) {
         let directory = self.session_state_directory();
         let mut chats = lock(&self.agent_transfers.landed.chats);
         let chats = chats.get_or_insert_with(|| load(directory.as_deref()));

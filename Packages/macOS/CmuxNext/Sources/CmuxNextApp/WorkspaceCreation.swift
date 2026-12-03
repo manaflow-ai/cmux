@@ -1,19 +1,26 @@
 import CmuxNextAgentPane
 import CmuxNextDaemon
-import CmuxNextTabs
 import CmuxNextWorkspaceRepair
 import Foundation
 
-/// Creates a workspace and its first terminal: one request (`create-terminal-workspace-v1`), or two on an older daemon
-/// (create-workspace, then create-terminal). It never leaves a half-created workspace: when a step fails (a timed-out
-/// create may still commit later, cx-tzlqb; not a refused one), the key is closed.
+/// Creates a workspace and its first terminal with two daemon requests
+/// (create-workspace, then create-terminal), and never leaves a
+/// half-created workspace: when a step fails (a timed-out create may still
+/// commit later, cx-tzlqb; not a refused one), the key is closed. The
+/// daemon's single atomic `workspace.create` cannot take a caller key, cwd,
+/// env, terminal id or keep yet (plans: the workspace.create extension).
 enum WorkspaceCreation {
-    /// Closes a workspace whose first terminal failed; when the close fails too, the repair keeps it
-    /// (``EmptyWorkspaceRepair/withTerminal(_:createWorkspace:createTerminal:closeWorkspace:)``: it stays,
-    /// empty, with the terminal error). Only while it is empty: a first tab the daemon made after its
-    /// reply's deadline is the person's workspace, never closed with it.
-    @MainActor private static func closeHalfCreated(_ key: WorkspaceKey, on connection: DaemonConnection) async throws {
-        try await WorkspaceClose.close(key, terminals: [], on: connection, reason: .sessionEnd, ifEmpty: true)
+    /// Closes a workspace whose first terminal failed; when the close fails
+    /// too, `repair` releases it (it stays, empty, with the terminal error).
+    /// Only while it is empty: a first tab the daemon made after its reply's
+    /// deadline is the person's workspace, never closed with it.
+    @MainActor private static func closeHalfCreated(_ key: WorkspaceKey, on connection: DaemonConnection, repair: EmptyWorkspaceRepair) async throws {
+        do {
+            try await WorkspaceClose.close(key, terminals: [], on: connection, reason: .sessionEnd, ifEmpty: true)
+        } catch {
+            repair.closeFailed(key)
+            throw error
+        }
     }
 
     /// Creates workspace `key` (named `name`) with its first terminal
@@ -24,18 +31,17 @@ enum WorkspaceCreation {
         _ key: WorkspaceKey,
         name: String?,
         on connection: DaemonConnection,
-        repair: EmptyWorkspaceRepair, terminalFirst: Bool = true, // false: `terminal` needs the workspace before its terminal
+        repair: EmptyWorkspaceRepair,
         terminal: (WorkspaceKey) async throws -> T
     ) async throws -> T {
-        // A workspace with a terminal is a new terminal (Cmd-N, R3): its create waits through late replies under its mutation id, so only the daemon's answer or the
-        // connection's end can take it back, never a clock. The first terminal is the caller's (`createTerminalWaitingForStart`); a later step of `terminal` is the caller's own work.
-        let one = terminalFirst ? await connection.makesWorkspace(with: NewTerminalWorkspace(key: key, name: name)) : false
-        let sends = Self.sendsCreateWorkspace(terminalFirst: terminalFirst, makesWorkspaceWithTerminal: one)
-        return try await repair.populating(key) {
+        // A workspace with a terminal is a new terminal (Cmd-N, R3): its create waits through late replies under its
+        // mutation id, so only the daemon's answer or the connection's end can take it back, never a clock. The first
+        // terminal is the caller's (`createTerminalWaitingForStart`); a later step of `terminal` is the caller's own work.
+        try await repair.populating(key) {
             try await repair.withTerminal(
-                key, createWorkspace: { if sends { _ = try await connection.createWorkspaceWaitingForReply(name: name, key: key) } },
+                key, createWorkspace: { _ = try await connection.createWorkspaceWaitingForReply(name: name, key: key) },
                 createTerminal: terminal,
-                closeWorkspace: { try await closeHalfCreated($0, on: connection) }
+                closeWorkspace: { try await closeHalfCreated($0, on: connection, repair: repair) }
             )
         }
     }
@@ -54,7 +60,7 @@ enum WorkspaceCreation {
     /// (``DaemonConnection/retryingLateReplies(_:until:_:)``).
     @MainActor static func createWithFirstTab<T>(
         _ key: WorkspaceKey,
-        name: String?, nameSource: WorkspaceNameSource? = nil,
+        name: String?,
         on connection: DaemonConnection,
         repair: EmptyWorkspaceRepair,
         giveUp: ContinuousClock.Instant? = nil,
@@ -63,12 +69,12 @@ enum WorkspaceCreation {
         try await repair.populating(key) {
             var created: WorkspaceMutationResult?
             return try await repair.withTerminal(
-                key, createWorkspace: { created = try await connection.createWorkspaceRetryingLateReplies(name: name, nameSource: nameSource, key: key, until: giveUp) },
+                key, createWorkspace: { created = try await connection.createWorkspaceRetryingLateReplies(name: name, key: key, until: giveUp) },
                 createTerminal: { _ in
                     guard let created else { throw DaemonError.notConnected }
                     return try await firstTab(created)
                 },
-                closeWorkspace: { try await closeHalfCreated($0, on: connection) }
+                closeWorkspace: { try await closeHalfCreated($0, on: connection, repair: repair) }
             )
         }
     }
@@ -96,15 +102,11 @@ enum WorkspaceCreation {
         }
     }
 
-    /// The refusal ``sessionTab(_:in:host:linked:mutationID:until:on:tabs:)`` would give, known before any workspace is made,
-    /// asked of Rust (`workspace_creation_session_tab_refusal`): a daemon that holds no tabs, another machine's daemon
-    /// (never another machine's workspace, cx-k21v), else the host's refusal on this Mac.
+    /// The refusal ``sessionTab(_:in:host:linked:mutationID:until:on:tabs:)`` would give, known before any workspace is made.
     @MainActor static func sessionTabRefusal(host: String?, on daemon: DaemonService, tabs: AgentTabStore) -> String? {
-        let facts = SessionTabFacts(host: host, daemon: daemon, tabs: tabs)
-        guard let reply = WorkspaceCreationFFI.call("session_tab_refusal", facts, as: RefusalReply.self) else {
-            return tabs.holdsTabs(daemon) ? nil : RefusalStrings.agentTabsUnsupported // no answer: the plain refusal
-        }
-        return reply.refusal?.text
+        guard tabs.holdsTabs(daemon) else { return RefusalStrings.agentTabsUnsupported }
+        guard daemon.isLocal else { return RefusalStrings.agentTabMachineMismatch } // never another machine's workspace (cx-k21v)
+        return AgentTabStore.hostRefusal(host, localHost: tabs.localHost, chiefHost: tabs.chiefHost, daemonIsLocal: true)
     }
 
     /// `session`'s chat as the first tab of `created` (the New Tab page's first chat, and
@@ -115,25 +117,17 @@ enum WorkspaceCreation {
     @MainActor static func sessionTab(_ session: String, in created: WorkspaceMutationResult, host: String? = nil, linked: Bool = false,
                            mutationID: String? = nil, until giveUp: ContinuousClock.Instant? = nil, on daemon: DaemonService,
                            tabs: AgentTabStore) async throws -> String {
-        // Rust's `workspace_creation_session_tab_start`: a connection and this Mac's host, then no refusal; the record's host and origin.
-        let start = WorkspaceCreationFFI.call("session_tab_start", SessionTabStartRequest(
-            connected: daemon.connection != nil, facts: SessionTabFacts(host: host, daemon: daemon, tabs: tabs)), as: SessionTabStart.self)
-        guard let connection = daemon.connection, let start else { throw DaemonError.notConnected }
-        let recordHost: String, origin: String
-        switch start {
-        case .notConnected: throw DaemonError.notConnected
-        case let .refused(refusal, _): throw AgentTabRefusal(message: refusal.text)
-        case let .send(host, sendOrigin): (recordHost, origin) = (host, sendOrigin)
-        }
+        guard let connection = daemon.connection, let localHost = tabs.localHost else { throw DaemonError.notConnected }
+        if let refusal = sessionTabRefusal(host: host, on: daemon, tabs: tabs) { throw AgentTabRefusal(message: refusal) }
         // A chat of that acpmux: its tab shows it as soon as the tree lists it.
-        let record = AgentSessionRef(host: recordHost, hostName: tabs.localHostName, session: session)
+        let record = AgentSessionRef(host: host ?? localHost, hostName: tabs.localHostName, session: session)
         let request = NewConversationTabRequest(agentSession: record, workspace: created.workspace,
-                                                origin: origin, mutationID: mutationID ?? UUID().uuidString)
+                                                origin: AgentTabStore.createOrigin, mutationID: mutationID ?? UUID().uuidString)
         // One mutation id for every send: a tab the daemon made after the deadline replays.
         let response = try await DaemonConnection.retryingLateReplies(NewConversationTabRequest.command, until: giveUp) {
             try await connection.request(request)
         }
-        let key = Self.tabKey(tabResourceID: response.tabResourceID?.rawValue, surface: "\(response.surface.rawValue)")
+        let key = response.tabResourceID?.rawValue ?? "surface:\(response.surface.rawValue)"
         if linked {
             let scoped = AgentTabKey(machine: daemon.machineID, key: key)
             tabs.sessions[scoped] = session
@@ -142,41 +136,5 @@ enum WorkspaceCreation {
         }
         return key
     }
-
-    /// Whether ``create(_:name:on:repair:terminalFirst:terminal:)`` sends `create-workspace` first (Rust's
-    /// `workspace_creation_create_plan`): not when the first terminal's request makes the workspace.
-    private static func sendsCreateWorkspace(terminalFirst: Bool, makesWorkspaceWithTerminal one: Bool) -> Bool {
-        WorkspaceCreationFFI.call("create_plan", CreatePlanRequest(terminalFirst: terminalFirst, makesWorkspaceWithTerminal: one),
-                                  as: CreatePlan.self)?.sendsCreateWorkspace ?? !one
-    }
-
-    /// A new chat tab's key (Rust's `workspace_creation_tab_key`): its resource id, else `surface:<handle>`.
-    private static func tabKey(tabResourceID: String?, surface: String) -> String {
-        WorkspaceCreationFFI.call("tab_key", TabKeyRequest(tabResourceId: tabResourceID, surface: surface), as: TabKeyReply.self)?.key
-            ?? tabResourceID ?? "surface:\(surface)"
-    }
 }
-
-// The requests and replies of the `workspace_creation_*` ops are Rust's (cmux-app-workspace-creation), generated at
-// build time from cmux-tui/bindings/codegen/swift_ffi/workspace_creation.json; the two inline replies stay here.
-private nonisolated struct TabKeyReply: Decodable { var key: String }
-private nonisolated struct RefusalReply: Decodable { var refusal: WorkspaceCreation.SessionTabRefusal? }
-
-extension WorkspaceCreation.SessionTabFacts {
-    /// What a first chat tab's refusal reads of the daemon and the agent tab store.
-    @MainActor init(host: String?, daemon: DaemonService, tabs: AgentTabStore) {
-        self.init(host: host, holdsTabs: tabs.holdsTabs(daemon), daemonIsLocal: daemon.isLocal,
-                  localHost: tabs.localHost, chiefHost: tabs.chiefHost)
-    }
-}
-
-extension WorkspaceCreation.SessionTabRefusal {
-    /// The app's localized text for the refusal.
-    @MainActor var text: String {
-        switch self {
-        case .agentTabsUnsupported: RefusalStrings.agentTabsUnsupported
-        case .machineMismatch: RefusalStrings.agentTabMachineMismatch
-        case let .runsOnHost(host): RefusalStrings.agentTabRunsOnHost(host)
-        }
-    }
-}
+import CmuxNextTabs

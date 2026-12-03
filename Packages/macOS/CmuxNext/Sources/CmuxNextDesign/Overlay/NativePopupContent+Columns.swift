@@ -157,116 +157,64 @@ extension NativePopupContent {
         for line in columnsLines.dropFirst(rects.count) { line.isHidden = true }
     }
 
-    /// A row's height in the columns layout and the rail: a slider's own height, else
-    /// cmux-design-core's `overlay.rowHeight` for its kind, read once per kind.
-    static func height(of row: NativePopupRow, view: NSView) -> CGFloat {
-        if let slider = view as? NativePopupSliderView { return slider.preferredHeight }
-        return rowHeights[RowHeightKey(kind: row.kind, hasCaption: row.caption != nil)] ?? PopupStyle.standard.rowHeight
+    private static func height(of row: NativePopupRow, view: NSView) -> CGFloat {
+        (view as? NativePopupSliderView)?.preferredHeight
+            ?? (row.kind == .separator ? 9 : row.kind == .textField ? 32 : row.description?.isEmpty == false ? 44 : PopupStyle.standard.rowHeight)
     }
-
-    private struct RowHeightKey: Hashable {
-        let kind: NativePopupRowKind
-        let hasCaption: Bool
-    }
-
-    /// Every kind's height with and without a caption, resolved once (the inputs are a closed set).
-    private static let rowHeights: [RowHeightKey: CGFloat] = {
-        let kinds: [NativePopupRowKind] = [.action, .toggle, .choice, .section, .separator, .text, .slider, .submenu, .textField]
-        var table: [RowHeightKey: CGFloat] = [:]
-        for kind in kinds {
-            for hasCaption in [false, true] {
-                let request = RowHeightRequest(kind: kind.rawValue, hasCaption: hasCaption,
-                                               standardRowHeight: PopupStyle.standard.rowHeight)
-                table[RowHeightKey(kind: kind, hasCaption: hasCaption)] =
-                    DesignCore.value("overlay.rowHeight", request, as: Double.self, else: request.standardRowHeight)
-            }
-        }
-        return table
-    }()
 
     // MARK: Keys
 
+    /// The column each row sits in, by the row's id.
+    private func columnIndex(of id: String?) -> Int? {
+        guard let id else { return nil }
+        return model?.columns?.firstIndex { $0.rows.contains { $0.id == id } }
+    }
+
+    private func columnRows(_ index: Int) -> [(NativePopupRow, NSView)] {
+        guard let column = model?.columns?[safe: index] else { return [] }
+        let ids = Set(column.rows.map(\.id))
+        return enabledRows.filter { ids.contains($0.0.id) }
+    }
+
     var firstListColumnRowID: String? {
-        guard let columns = keyColumns else { return nil }
-        return DesignCore.value("overlay.firstListColumnRow", ColumnKeyRequest(columns: columns, key: 0),
-                                as: String?.self, else: nil)
+        guard let columns = model?.columns else { return nil }
+        let start = columns.firstIndex { $0.rail != true } ?? 0
+        return columnRows(start).first?.0.id
     }
 
     /// Up and Down stay in the highlighted row's column and stop at its ends; Left and Right move
-    /// to the next column's checked row (else its first). Other keys fall through (nil). The rule
-    /// is cmux-design-core's `overlay.columnKey`, over the rows the keys can reach.
+    /// to the next column's checked row (else its first). Other keys fall through (nil).
     func handleColumnKey(_ key: UInt16) -> Bool? {
-        guard let columns = keyColumns else { return nil }
-        let reply = DesignCore.value("overlay.columnKey",
-                                     ColumnKeyRequest(columns: columns, selected: selected, key: key),
-                                     as: ColumnKeyReply.self, else: ColumnKeyReply(outcome: .unhandled, id: nil))
-        switch reply.outcome {
-        case .unhandled: return nil
-        case .stays: return true
-        case .moves:
-            guard let next = reply.id, next != selected else { return true }
-            selected = next
-            selectionReason = "keyboard"
-            paintSelection()
-            emit(.highlight, next, nil)
-            return true
+        guard let columns = model?.columns, [123, 124, 125, 126].contains(key) else { return nil }
+        let home = columns.firstIndex { $0.rail != true } ?? 0
+        let current = columnIndex(of: selected) ?? home
+        let next: String?
+        if key == 123 || key == 124 {
+            // The nearest column that way with a row the keys can reach.
+            let toward = key == 124 ? Array(columns.indices.filter { $0 > current })
+                : Array(columns.indices.filter { $0 < current }.reversed())
+            guard let target = toward.first(where: { !columnRows($0).isEmpty }) else { return true }
+            let rows = columnRows(target)
+            next = (rows.first { $0.0.checked == true } ?? rows.first)?.0.id
+        } else {
+            let rows = columnRows(current)
+            guard !rows.isEmpty else { return true }
+            let at = rows.firstIndex { $0.0.id == selected }
+            let index = at.map { min(rows.count - 1, max(0, $0 + (key == 125 ? 1 : -1))) } ?? (key == 125 ? 0 : rows.count - 1)
+            next = rows[index].0.id
         }
+        guard let next, next != selected else { return true }
+        selected = next
+        selectionReason = "keyboard"
+        paintSelection()
+        emit(.highlight, next, nil)
+        return true
     }
-
-    /// The model's columns as the key ops read them: first each column's rows the keys can reach
-    /// (``listRows``, in their drawn order), then its other rows as disabled, so a highlight
-    /// on one still names its column.
-    private var keyColumns: [KeyColumn]? {
-        guard let columns = model?.columns else { return nil }
-        let enabled = listRows
-        return columns.map { column in
-            let ids = Set(column.rows.map(\.id))
-            let reachable = enabled.filter { ids.contains($0.id) }.map { row in
-                KeyRow(id: row.id, kind: "action", disabled: false, checked: row.checked == true)
-            }
-            let reached = Set(reachable.map(\.id))
-            let others = column.rows.filter { !reached.contains($0.id) }.map {
-                KeyRow(id: $0.id, kind: "action", disabled: true, checked: false)
-            }
-            return KeyColumn(rail: column.rail == true, rows: reachable + others)
-        }
-    }
-}
-
-private nonisolated struct RowHeightRequest: Encodable {
-    /// The `NativePopupRowKind` raw value.
-    let kind: String
-    let hasCaption: Bool
-    let standardRowHeight: Double
-}
-
-private nonisolated struct KeyRow: Encodable {
-    let id: String
-    let kind: String
-    let disabled: Bool
-    let checked: Bool
-}
-
-private nonisolated struct KeyColumn: Encodable {
-    let rail: Bool
-    let rows: [KeyRow]
-}
-
-private nonisolated struct ColumnKeyRequest: Encodable {
-    let columns: [KeyColumn]
-    var selected: String?
-    let key: UInt16
-}
-
-private nonisolated struct ColumnKeyReply: Decodable {
-    nonisolated enum Outcome: String, Decodable { case unhandled, stays, moves }
-    let outcome: Outcome
-    let id: String?
 }
 
 /// One column: a vertical scroll view with a flipped document that holds its rows.
 @MainActor
-final class NativePopupColumnView: OverlayScrollView {
+final class NativePopupColumnView: NSScrollView {
     let column: NativePopupColumn
     let document = NativePopupRailStripDocument()
 
@@ -287,4 +235,8 @@ final class NativePopupColumnView: OverlayScrollView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
+
+private extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }

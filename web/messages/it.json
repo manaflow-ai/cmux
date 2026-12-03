@@ -200,10 +200,7 @@
     "signupPendingBody": "Se hai già un account, accedi con il metodo usato in precedenza. Se hai appena creato un account, verifica la tua email prima di accedere.",
     "genericTitle": "Accesso non completato",
     "genericBody": "Riprova. Se il problema persiste, contatta l'assistenza.",
-    "backToSignIn": "Torna all'accesso",
-    "chatgptLinkTitle": "Accedi una volta per collegare ChatGPT",
-    "chatgptLinkBody": "Questa email ha già un account cmux. Accedi con il metodo usato in precedenza e ChatGPT verrà collegato a quell’account.",
-    "chatgptEmailUnverifiedBody": "L’email del tuo account ChatGPT non è verificata. Verificala con OpenAI o accedi in un altro modo."
+    "backToSignIn": "Torna all'accesso"
   },
   "cloudPublicationAccess": {
     "title": "Non hai accesso",
@@ -2507,7 +2504,7 @@
       "socketModeDesc": "Sovrascrivi la modalità di accesso (cmuxOnly, allowAll, off). Accetta anche cmux-only/cmux_only e allow-all/allow_all",
       "workspaceIdDesc": "Auto-impostato: ID del workspace attuale",
       "surfaceIdDesc": "Auto-impostato: ID della superficie attuale",
-      "termProgramDesc": "Impostato a cmux",
+      "termProgramDesc": "Impostato a ghostty",
       "termDesc": "Impostato a xterm-ghostty",
       "envCallout": "I vecchi valori CMUX_SOCKET_MODE full e notifications sono ancora accettati per compatibilità.",
       "detectingCmux": "Rilevare cmux",
@@ -3366,8 +3363,7 @@
       "darkArt": "Arte oscura",
       "museumIcons": "Icone dei musei",
       "calm": "Calma",
-      "dore": "Doré",
-      "eastAsian": "Pittura dell'Asia orientale"
+      "dore": "Doré"
     }
   },
   "testimonials": {
@@ -5498,9 +5494,7 @@
     "errorInvalidTotp": "Il codice a due fattori non è valido.",
     "errorSignUpNotAllowed": "Al momento non è possibile creare nuovi account.",
     "errorPasskey": "L'accesso con passkey non è stato completato. Riprova o usa un altro metodo.",
-    "errorGeneric": "Si è verificato un errore. Riprova.",
-    "errorRedirectNotAllowed": "L'indirizzo di accesso di questa build non è consentito su {backend}.",
-    "backendDevelopment": "il backend di sviluppo"
+    "errorGeneric": "Si è verificato un errore. Riprova."
   },
   "MobileRelease106": {
     "title": "Novità di 1.0.6",
@@ -5536,15 +5530,5 @@
     "unavailableTitle": "Impossibile confermare l'accesso",
     "unavailableBody": "Il nostro servizio di accesso è occupato. Attendi qualche secondo, poi riapri l'invito. Non devi accedere di nuovo.",
     "retry": "Riprova"
-  },
-  "connected": {
-    "title": "Hai effettuato l'accesso a {app}",
-    "titleGeneric": "Hai effettuato l'accesso",
-    "errorTitle": "Impossibile accedere a {app}",
-    "errorTitleGeneric": "L'accesso non è stato completato",
-    "body": "Torna a cmux per continuare.",
-    "errorBody": "Torna a cmux e riprova.",
-    "button": "Torna a cmux",
-    "closeHint": "Puoi chiudere questa scheda."
   }
 }

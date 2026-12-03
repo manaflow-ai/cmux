@@ -5,12 +5,6 @@
 //! that must outlive a hibernated agent runs here instead: the daemon starts this runner in a
 //! session of its own, never under the harness, and it outlives the harness and the daemon.
 //!
-//! Where it runs: a daemon that can reach its build's `__bg-supervisor` starts the task there
-//! (`bg_supervisor.rs`): one process and one event loop for every task of that build, so a task
-//! costs no process of its own. `__bg-run` is the fallback (no socket, `ACPMUX_BG_SUPERVISOR=0`,
-//! an older daemon) and runs the same engine for its one task. Everything below holds for both;
-//! "the runner" is whichever holds the task.
-//!
 //! The runner reads its [`Spec`] as one JSON line on stdin. Before the task starts it holds
 //! `<id>.lock` (the lock, not a pid, says it runs), opens its stop FIFO `<id>.ctl` and creates the
 //! task's first output segment. Then it starts `bash -c COMMAND` (`/bin/sh` where there is no
@@ -29,16 +23,11 @@
 //! runner whose FIFO landed in a later folder of the same chat id (a purge moved its folder aside
 //! while it started) ignores that folder's stops, so a chat never stops another chat's task. Before
 //! the task starts, SIGTERM or SIGINT ends the runner; after, it stops the task like a stop line
-//! does: SIGTERM to the task's whole tree, then SIGKILL to it after [`GRACE`]. The tree is the
-//! task's own group and every process that left it: what still runs under this runner, and what
-//! carries the task's [`TASK_MARK`] in its environment, so a process whose parent exited is found
-//! too. GNU `timeout` (setpgid) and a shell with job control move their children out of the group,
-//! and a group signal alone left those running (a `glaeda-gh wait; gh ...` loop polled GitHub
-//! after its bg_stop). Each such process is known by pid and start time, so a reused pid is
-//! never signalled. Only the runner signals the group, and only before it reaps the leader, so the
-//! group id is still the task's. SIGHUP is ignored. The runner learns the leader's exit with
-//! `waitid(WNOWAIT)` and reaps it only once the pipe ends, so output a child it left writes later
-//! is kept and a stop still reaches that child. Once a stop began, the reap also waits for its SIGKILL: a member that
+//! does: SIGTERM to the task's own group, then SIGKILL to the group after [`GRACE`]. Only the
+//! runner signals that group, and only before it reaps the leader, so the group id is still the
+//! task's. SIGHUP is ignored. The runner learns the leader's exit with `waitid(WNOWAIT)` and reaps
+//! it only once the pipe ends, so output a child it left writes later is kept and a stop still
+//! reaches that child. Once a stop began, the reap also waits for its SIGKILL: a member that
 //! ignores SIGTERM and holds no pipe (its output sent elsewhere) is killed too, never left once
 //! the pipe ends. A stop whose SIGKILL leaves the pipe open (a process that left the group holds
 //! it) ends the wait after one more grace. Then the runner writes the exit and exits.
@@ -55,37 +44,8 @@ use std::path::{Path, PathBuf};
 pub const RUN_ARG: &str = "__bg-run";
 /// The default segment: two of them, 8 MiB, are the most a task keeps.
 pub const SEGMENT: u64 = 4 << 20;
-/// The variable each task runs with, valued with its own mark (`<runner pid>-<start ms>`): a stop
-/// finds by it the processes that left the task's group and whose parent exited.
-pub const TASK_MARK: &str = "ACPMUX_BG_TASK";
 /// From SIGTERM to SIGKILL on a stop.
 pub const GRACE: std::time::Duration = std::time::Duration::from_secs(5);
-/// Whether child `pid` exited, without reaping it (its pid keeps the group id the task's);
-/// `Err` when it cannot be waited for.
-#[cfg(unix)]
-pub(crate) fn leader_state(pid: u32) -> Result<bool, ()> {
-    loop {
-        // SAFETY: waitid into a zeroed siginfo this function owns; WNOWAIT leaves the child
-        // unreaped.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let r = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                pid as libc::id_t,
-                &mut info,
-                libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
-            )
-        };
-        if r != 0 {
-            if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
-                continue;
-            }
-            return Err(());
-        }
-        // SAFETY: si_pid is set by waitid when a child changed state, else left zero.
-        return Ok(unsafe { info.si_pid() } != 0);
-    }
-}
 
 /// What the daemon hands the runner.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,14 +80,6 @@ pub struct Spec {
     /// its end goes to that subagent while it runs (`hub/bg_notify.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent: Option<serde_json::Value>,
-    /// The harness tool call that started it (Claude Code's Bash call the hook rewrote,
-    /// `bg_hook.rs`): the process registry lists the task under that call (`hub/bg_registry.rs`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_call_id: Option<String>,
-    /// The task's shell waits for the daemon's `go` before it runs the command
-    /// (`bg_supervisor.rs`): the daemon places its pid in its scope first.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub gate: bool,
 }
 
 /// `<id>.json`, written whole (to a temporary file, then renamed) each time it changes.
@@ -164,9 +116,6 @@ pub struct Record {
     /// [`Spec::subagent`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent: Option<serde_json::Value>,
-    /// [`Spec::tool_call_id`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_call_id: Option<String>,
 }
 
 fn file(dir: &Path, id: &str, ext: &str) -> PathBuf {
@@ -184,15 +133,15 @@ pub fn ctl_path(dir: &Path, id: &str) -> PathBuf {
 pub fn notified_path(dir: &Path, id: &str) -> PathBuf {
     file(dir, id, "notified")
 }
-pub(crate) fn segment_path(dir: &Path, id: &str, start: u64) -> PathBuf {
+fn segment_path(dir: &Path, id: &str, start: u64) -> PathBuf {
     file(dir, id, &format!("out.{start}"))
 }
 
 /// One writer at a time: the runner writes its record from one lock (`main`).
 pub fn write_record(dir: &Path, record: &Record) -> std::io::Result<()> {
     let tmp = file(dir, &record.id, "json.tmp");
-    crate::home_fs::write(&tmp, serde_json::to_vec(record)?)?;
-    crate::home_fs::rename(&tmp, file(dir, &record.id, "json"))
+    std::fs::write(&tmp, serde_json::to_vec(record)?)?;
+    std::fs::rename(&tmp, file(dir, &record.id, "json"))
 }
 
 pub fn read_record(dir: &Path, id: &str) -> Option<Record> {
@@ -241,7 +190,7 @@ impl Spool {
         segment: u64,
         retain_all: bool,
     ) -> std::io::Result<Self> {
-        let file = crate::home_fs::create_file(segment_path(dir, id, 0))?;
+        let file = std::fs::File::create(segment_path(dir, id, 0))?;
         let (dir, id) = (dir.to_owned(), id.to_owned());
         Ok(Self {
             dir,
@@ -265,11 +214,11 @@ impl Spool {
         while !data.is_empty() {
             if self.len >= self.segment {
                 let start = self.start + self.len;
-                self.file = crate::home_fs::create_file(segment_path(&self.dir, &self.id, start))?;
+                self.file = std::fs::File::create(segment_path(&self.dir, &self.id, start))?;
                 // A segment that will not go is an error: the spool stops (`outputError`)
                 // rather than keep more than two.
                 if let Some(old) = self.prev.replace(self.start) {
-                    match crate::home_fs::remove_file(segment_path(&self.dir, &self.id, old)) {
+                    match std::fs::remove_file(segment_path(&self.dir, &self.id, old)) {
                         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
                         _ => {}
                     }
@@ -302,28 +251,12 @@ pub struct Output {
 /// oldest kept byte reads from it. A spool that rotated under every try is an error, never an
 /// empty read (a reader would take it for no output and start again from 0).
 pub fn read_output(dir: &Path, id: &str, from: Option<u64>, max: u64) -> std::io::Result<Output> {
-    read_output_at(dir, id, from, max, None)
-}
-
-/// [`read_output`], first trying the segment starts a listing of the folder found (`known`), so
-/// a list of many tasks lists their folder once, not once per task. A segment gone since then
-/// lists the folder as before.
-pub fn read_output_at(
-    dir: &Path,
-    id: &str,
-    from: Option<u64>,
-    max: u64,
-    known: Option<&[u64]>,
-) -> std::io::Result<Output> {
     use std::io::{Read, Seek, SeekFrom};
     // The newest two segments, opened before anything is measured: a rotation meanwhile deletes
     // a name but not an open file, and every segment but the newest no longer grows.
     let mut open = None;
-    for attempt in 0..3 {
-        let starts = match known {
-            Some(known) if attempt == 0 => known.to_vec(),
-            _ => segments(dir, id)?,
-        };
+    for _ in 0..3 {
+        let starts = segments(dir, id)?;
         let opened: std::io::Result<Vec<_>> = starts
             .get(starts.len().saturating_sub(2)..)
             .unwrap_or_default()
@@ -420,25 +353,6 @@ pub fn not_found_command(text: &str) -> Option<String> {
     })
 }
 
-/// The output a task that exited 127 is searched for its shell's "not found" line.
-const NOT_FOUND_TAIL: u64 = 4 << 10;
-
-/// The command a task that exited [`NOT_FOUND_EXIT`] did not find, from its output's last
-/// bytes (`commandNotFound` in its view); none for any other exit. `segments`: as
-/// [`read_output_at`].
-pub fn exit_not_found(
-    dir: &Path,
-    id: &str,
-    exit_code: Option<i32>,
-    segments: Option<&[u64]>,
-) -> Option<String> {
-    if exit_code != Some(NOT_FOUND_EXIT) {
-        return None;
-    }
-    let end = read_output_at(dir, id, None, NOT_FOUND_TAIL, segments).ok()?;
-    not_found_command(&String::from_utf8_lossy(&end.data))
-}
-
 /// Why a task's exit may not be its command's own (`bg_exit_masking`), e.g. `last stage is
 /// echo`; never for a task that prints its own outcome last (`resultLine`, `run_wait`).
 pub fn exit_warning(view: &serde_json::Value) -> Option<String> {
@@ -506,19 +420,19 @@ pub fn outcome(view: &serde_json::Value) -> (String, &'static str) {
 }
 
 /// The longest stop line a runner reads; a longer one is dropped, never kept growing.
-pub(crate) const STOP_LINE_MAX: usize = 128;
+const STOP_LINE_MAX: usize = 128;
 
 /// Asks the task's runner to stop it, for the folder's `generation` (a runner of another
 /// generation ignores it); false when no runner holds its FIFO (the task ended).
 #[cfg(unix)]
 pub fn request_stop(dir: &Path, id: &str, generation: &str) -> bool {
     use std::io::Write;
-    use std::os::unix::fs::FileTypeExt;
+    use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
     let path = ctl_path(dir, id);
     if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_fifo()) {
         return false;
     }
-    let opened = crate::home_fs::OpenOptions::new()
+    let opened = std::fs::OpenOptions::new()
         .write(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(&path);
@@ -534,11 +448,284 @@ pub fn request_stop(_dir: &Path, _id: &str, _generation: &str) -> bool {
     false
 }
 
-/// The runner process: one task, on the same loop as the supervisor's (`bg_supervisor.rs`);
-/// never returns while the task runs.
+/// The runner process: never returns while the task runs.
 #[cfg(unix)]
 pub fn main() -> anyhow::Result<()> {
-    crate::bg_supervisor::run_one()
+    use std::io::{BufRead, Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::sync::{Arc, Mutex};
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line)?;
+    let spec: Spec = serde_json::from_str(&line)?;
+    // SAFETY: plain signal-mask calls before any thread starts; the signal thread takes them.
+    let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::sigemptyset(&mut set);
+        for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::sigaddset(&mut set, s);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+    }
+    // A closed pipe is an error to see, never a death (the task gets SIGPIPE back, `setup`).
+    // SIGCHLD at its default, whatever the runner inherited: an ignored SIGCHLD would reap the
+    // leader by itself and free its group id while this runner still signals it.
+    // SAFETY: setting signal dispositions before any thread starts.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        libc::signal(libc::SIGCHLD, libc::SIG_DFL);
+    }
+    let (dir, id) = (spec.dir.clone(), spec.id.clone());
+    /// The task's pid once it runs, whether it was reaped (from then on its group id may be
+    /// another's), and its record: one lock, so a stop never interleaves with the start, the
+    /// reap or a record write.
+    struct Task {
+        pid: Option<u32>,
+        reaped: bool,
+        stopping: bool,
+        record: Record,
+    }
+    let task = Arc::new(Mutex::new(Task {
+        pid: None,
+        reaped: false,
+        stopping: false,
+        record: Record::default(),
+    }));
+    // What a stop that SIGKILLed the group sends when the pipe still has not ended.
+    // Made before any stop can run, so a stop never finds it missing.
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let give_up = Arc::new(Mutex::new(Some(done_tx.clone())));
+    // Set once a stop sent its SIGKILL: the reap waits for it, so the group id stays the task's
+    // until then.
+    let killed = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let stop = {
+        let (task, dir, give_up, killed) =
+            (task.clone(), dir.clone(), give_up.clone(), killed.clone());
+        let held_id = id.clone();
+        move || {
+            let mut held = task.lock().unwrap_or_else(|e| e.into_inner());
+            // Not started yet: nothing to stop, and nothing of the start stays.
+            let Some(pid) = held.pid else {
+                let _ = std::fs::remove_file(ctl_path(&dir, &held_id));
+                let _ = std::fs::remove_file(segment_path(&dir, &held_id, 0));
+                // crash-allow: the runner is its own process; a stop before the task starts ends it with nothing to keep
+                std::process::exit(1)
+            };
+            // Ended (or its group unknown): a stop changes nothing, its record included.
+            if held.reaped || std::mem::replace(&mut held.stopping, true) {
+                return;
+            }
+            held.record.stopped = true;
+            let _ = write_record(&dir, &held.record);
+            drop(held);
+            let (task, give_up, killed) = (task.clone(), give_up.clone(), killed.clone());
+            std::thread::spawn(move || {
+                let sent = || {
+                    *killed.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                    killed.1.notify_all();
+                };
+                for signal in [libc::SIGTERM, libc::SIGKILL] {
+                    let held = task.lock().unwrap_or_else(|e| e.into_inner());
+                    if held.reaped {
+                        break;
+                    }
+                    // SAFETY: the leader is unreaped (checked under the lock, and the reap waits
+                    // for the SIGKILL below), so the group is the task's.
+                    unsafe { libc::killpg(pid as i32, signal) };
+                    drop(held);
+                    if signal == libc::SIGKILL {
+                        sent();
+                    }
+                    std::thread::sleep(GRACE);
+                }
+                // Every way out lets the reap go on, and ends the wait for a pipe a process
+                // outside the group (or one this runner cannot signal) still holds.
+                sent();
+                if let Some(done) = give_up.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                    let _ = done.send(());
+                }
+            });
+        }
+    };
+    {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            loop {
+                let mut sig = 0;
+                // SAFETY: waits for a signal of the set every thread blocks.
+                if unsafe { libc::sigwait(&set, &mut sig) } == 0 && sig != libc::SIGHUP {
+                    stop();
+                }
+            }
+        });
+    }
+    let lock = std::fs::File::create(lock_path(&dir, &id))?;
+    // SAFETY: flock on a descriptor this process owns (close-on-exec: the task never holds it).
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        anyhow::bail!("task {id} already runs");
+    }
+    let ctl = ctl_path(&dir, &id);
+    // A start that fails leaves nothing behind but the lock it held.
+    let undo = || {
+        let _ = std::fs::remove_file(&ctl);
+        let _ = std::fs::remove_file(segment_path(&dir, &id, 0));
+    };
+    let setup = || -> anyhow::Result<_> {
+        let _ = std::fs::remove_file(&ctl);
+        let c = std::ffi::CString::new(ctl.as_os_str().as_encoded_bytes())?;
+        // SAFETY: mkfifo on a path this function owns.
+        if unsafe { libc::mkfifo(c.as_ptr(), 0o600) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        // Read and write: the FIFO never reads as closed, and a stop's open finds a reader.
+        let control = std::fs::OpenOptions::new().read(true).write(true).open(&ctl)?;
+        let spool = Spool::create_with_retention(&dir, &id, spec.segment, spec.retain_all)?;
+        let (reader, writer) = std::io::pipe()?;
+        let shell = ["/bin/bash", "/bin/sh"].into_iter().find(|s| Path::new(s).exists());
+        let mut cmd = std::process::Command::new(shell.unwrap_or("/bin/sh"));
+        // Exactly the env the daemon built (the agent's), never this runner's own on top of it.
+        cmd.arg("-c").arg(&spec.command).current_dir(&spec.cwd).env_clear().envs(&spec.env);
+        cmd.stdin(std::process::Stdio::null()).stdout(writer.try_clone()?).stderr(writer);
+        // SAFETY: setsid, signal and sigprocmask are async-signal-safe. The task leads its own
+        // session and group, with SIGPIPE back to its default and no signal blocked.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+                let empty: libc::sigset_t = std::mem::zeroed();
+                libc::sigprocmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut());
+                Ok(())
+            });
+        }
+        let mut held = task.lock().unwrap_or_else(|e| e.into_inner());
+        let child = cmd.spawn()?;
+        let pid = child.id();
+        held.pid = Some(pid);
+        held.record = Record {
+            id: id.clone(),
+            session_id: spec.session_id.clone(),
+            command: spec.command.clone(),
+            cwd: spec.cwd.to_string_lossy().into_owned(),
+            pid,
+            started_at: crate::store::now_ms(),
+            generation: spec.generation.clone(),
+            description: spec.description.clone(),
+            notify: spec.notify,
+            result_line: spec.result_line,
+            subagent: spec.subagent.clone(),
+            ..Record::default()
+        };
+        // A closed answer pipe is an error here, never a SIGPIPE (ignored since the start).
+        let answered = write_record(&dir, &held.record).and_then(|()| {
+            let mut out = std::io::stdout().lock();
+            writeln!(out, "{}", serde_json::json!({"pid": pid}))?;
+            out.flush()
+        });
+        Ok((control, spool, reader, child, answered))
+    };
+    let (mut control, mut spool, mut reader, mut child, answered) = match setup() {
+        Ok(started) => started,
+        Err(e) => {
+            undo();
+            return Err(e);
+        }
+    };
+    // Unrecorded or unanswered, the task is stopped: nothing could find it.
+    if answered.is_err() {
+        stop();
+    }
+    let own = spec.generation.clone();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 256];
+        let mut line: Vec<u8> = Vec::new();
+        loop {
+            let n = match control.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            };
+            for &b in buf.get(..n).unwrap_or_default() {
+                if b != b'\n' {
+                    // Bounded: an overlong line is dropped whole.
+                    if line.len() <= STOP_LINE_MAX {
+                        line.push(b);
+                    }
+                    continue;
+                }
+                // Only a stop for this runner's own folder generation stops it.
+                if !own.is_empty() && line == own.as_bytes() {
+                    stop();
+                }
+                line.clear();
+            }
+        }
+    });
+    {
+        let (task, dir) = (task.clone(), dir.clone());
+        std::thread::spawn(move || {
+            let mut buf = vec![0u8; 64 << 10];
+            let mut failed = false;
+            loop {
+                let n = match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                };
+                // A spool that fails is said in the record; the pipe is still read, so the
+                // task never blocks on it.
+                if !failed && let Err(e) = spool.write(buf.get(..n).unwrap_or_default()) {
+                    failed = true;
+                    let mut held = task.lock().unwrap_or_else(|e| e.into_inner());
+                    held.record.output_error = Some(e.to_string());
+                    let _ = write_record(&dir, &held.record);
+                }
+            }
+            let _ = done_tx.send(());
+        });
+    }
+    let pid = child.id();
+    // The leader's exit, learned without reaping it: until the reap its pid keeps the group id
+    // the task's, so a stop still reaches what it left behind.
+    // SAFETY: waitid into a zeroed siginfo this function owns; WNOWAIT leaves the leader unreaped.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    while unsafe { libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT) } != 0 {
+        if std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+            // The leader cannot be waited for, so its group id is not known to be the task's:
+            // nothing signals it from here on.
+            task.lock().unwrap_or_else(|e| e.into_inner()).reaped = true;
+            break;
+        }
+    }
+    // Then every byte: the pipe's EOF, when the last process holding it (a child the leader left)
+    // is gone, or a stop's end (its SIGKILL and grace) when one left the group and holds it.
+    let _ = done_rx.recv();
+    {
+        let mut held = task.lock().unwrap_or_else(|e| e.into_inner());
+        // A stop that began finishes first: its SIGKILL reaches what ignored SIGTERM.
+        if held.stopping {
+            drop(held);
+            let mut sent = killed.0.lock().unwrap_or_else(|e| e.into_inner());
+            while !*sent {
+                sent = killed.1.wait(sent).unwrap_or_else(|e| e.into_inner());
+            }
+            drop(sent);
+            held = task.lock().unwrap_or_else(|e| e.into_inner());
+        }
+        held.reaped = true;
+        let status = child.wait().ok();
+        held.record.ended_at = Some(crate::store::now_ms());
+        held.record.exit_code = status.and_then(|s| s.code());
+        held.record.signal = status.and_then(|s| s.signal());
+        let _ = write_record(&dir, &held.record);
+    }
+    let _ = std::fs::remove_file(&ctl);
+    drop(lock);
+    // crash-allow: the runner process ends with its task; its stop and spool threads may still block in reads
+    std::process::exit(0)
 }
 
 #[cfg(not(unix))]
@@ -546,6 +733,133 @@ pub fn main() -> anyhow::Result<()> {
     Err(crate::platform::unsupported("background tasks"))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "bg_run_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workflow_spool_retains_more_than_the_normal_two_segments() {
+        let dir = cmux_unix_socket::short_test_dir("bg-workflow-spool");
+        let mut spool = Spool::create_with_retention(dir.path(), "t", SEGMENT, true).unwrap();
+        let data: Vec<u8> = (0..(2 * SEGMENT + 123) as usize).map(|i| (i % 251) as u8).collect();
+        for chunk in data.chunks(64 << 10) {
+            spool.write(chunk).unwrap();
+        }
+        drop(spool);
+        assert_eq!(segments(dir.path(), "t").unwrap(), [0]);
+        let complete = read_output(dir.path(), "t", Some(0), u64::MAX).unwrap();
+        assert_eq!(complete.kept_from, 0);
+        assert_eq!(complete.total, data.len() as u64);
+        assert_eq!(complete.data, data);
+    }
+
+    #[test]
+    fn legacy_bg_specs_keep_bounded_retention() {
+        let spec: Spec = serde_json::from_value(serde_json::json!({
+            "dir":"/tmp", "id":"task", "sessionId":"owner", "command":"true",
+            "cwd":"/tmp", "segment":10
+        }))
+        .unwrap();
+        assert!(!spec.retain_all);
+    }
+
+    /// A summary line names the task by its description (else its command) on one line, says
+    /// how it ended, and its status is `ok` only for exit 0.
+    #[test]
+    fn a_tasks_outcome_is_one_line_and_a_status() {
+        use serde_json::json;
+        let view = |v: serde_json::Value| outcome(&v);
+        let ran = view(json!({"state": "running", "command": "make\n  test", "description": " "}));
+        assert_eq!(ran, ("Background command running: make test".to_owned(), "running"));
+        let ok =
+            view(json!({"state": "exited", "exitCode": 0, "command": "x", "description": "build"}));
+        assert_eq!(ok, ("Background command finished: build (exit 0)".to_owned(), "ok"));
+        let bad = view(json!({"state": "exited", "exitCode": 2, "command": "x"}));
+        assert_eq!(bad, ("Background command finished: x (exit 2)".to_owned(), "failed"));
+        // Exit 127 is a command the shell did not find, named when the output names it.
+        let missing = view(json!({"state": "exited", "exitCode": 127, "command": "cmux-ci test",
+            "commandNotFound": "cmux-ci"}));
+        assert_eq!(
+            missing,
+            (
+                "Background command finished: cmux-ci test (exit 127: command not found: cmux-ci)"
+                    .to_owned(),
+                "failed"
+            )
+        );
+        let unnamed = view(json!({"state": "exited", "exitCode": 127, "command": "x"}));
+        assert_eq!(unnamed.0, "Background command finished: x (exit 127: a command was not found)");
+        let killed = view(json!({"state": "killed", "signal": 9, "command": "x"}));
+        assert_eq!(killed, ("Background command killed: x (signal 9)".to_owned(), "failed"));
+        assert_eq!(view(json!({"state": "stopped", "command": "x"})).1, "failed");
+        assert_eq!(view(json!({"state": "lost", "command": "x"})).1, "failed");
+        // An exit 0 whose last stage is an echo says its exit may not be the command's own.
+        let masked = view(json!({"state": "exited", "exitCode": 0,
+            "command": "cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log"}));
+        assert_eq!(
+            masked.0,
+            "Background command finished: cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log (exit 0; this command's exit may not be its own: last stage is echo)"
+        );
+        assert_eq!(masked.1, "ok");
+        // A failed exit is already a failure; a resultLine task prints its own outcome.
+        let failed = view(json!({"state": "exited", "exitCode": 1, "command": "make || true"}));
+        assert_eq!(failed.0, "Background command finished: make || true (exit 1)");
+        assert_eq!(exit_warning(&json!({"command": "make || true", "resultLine": true})), None);
+        let long = label(None, &"a".repeat(500));
+        assert_eq!(long.chars().count(), LABEL_MAX);
+        assert!(long.ends_with('…'));
+    }
+
+    /// A shell's "not found" line names its command, the last one when there are several:
+    /// bash (with and without a line number), zsh and dash; other lines name none.
+    #[test]
+    fn a_not_found_line_names_its_command() {
+        let named = |text: &str| not_found_command(text);
+        assert_eq!(named("bash: line 1: cmux-ci: command not found").as_deref(), Some("cmux-ci"));
+        assert_eq!(named("bash: glaeda-gh: command not found\n").as_deref(), Some("glaeda-gh"));
+        assert_eq!(named("zsh: command not found: lane-gh").as_deref(), Some("lane-gh"));
+        assert_eq!(named("sh: 1: router-review: not found").as_deref(), Some("router-review"));
+        let two = "bash: line 1: a: command not found\nok\nbash: line 2: b: command not found\n";
+        assert_eq!(named(two).as_deref(), Some("b"));
+        assert_eq!(named("bash: line 1: `bun: command not found").as_deref(), Some("bun"));
+        assert_eq!(named("test 3 failed: file not found"), None);
+        assert_eq!(named("error: config: not found"), None);
+        assert_eq!(named("FAILED tests/x.py\nexit 127"), None);
+    }
+
+    /// Rotation keeps the newest two segments, named by their start, and a read by whole-output
+    /// offset crosses them; one before the oldest kept byte starts at it.
+    #[test]
+    fn the_spool_keeps_two_segments_and_reads_across_them() {
+        let dir = cmux_unix_socket::short_test_dir("bg-spool");
+        let mut spool = Spool::create(dir.path(), "t", 10).unwrap();
+        let data: Vec<u8> = (0..35u8).map(|i| b'a' + i % 26).collect();
+        for chunk in data.chunks(4) {
+            spool.write(chunk).unwrap();
+        }
+        assert_eq!(segments(dir.path(), "t").unwrap(), [20, 30]);
+        let tail = read_output(dir.path(), "t", None, 8).unwrap();
+        assert_eq!((tail.start, tail.total, tail.kept_from), (27, 35, 20));
+        assert_eq!(tail.data, data[27..]);
+        let across = read_output(dir.path(), "t", Some(0), 12).unwrap();
+        assert_eq!((across.start, across.data.as_slice()), (20, &data[20..32]));
+    }
+
+    /// A segment that is listed but gone at every open (here a dangling link, as a rotation
+    /// between the listing and the open leaves it) is an error, not an empty output; a spool
+    /// with no segment at all is empty.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_that_loses_every_race_with_rotation_is_an_error() {
+        let dir = cmux_unix_socket::short_test_dir("bg-spool-race");
+        let none = read_output(dir.path(), "t", None, 8).unwrap();
+        assert_eq!((none.data.len(), none.total), (0, 0));
+        let mut spool = Spool::create(dir.path(), "t", 10).unwrap();
+        spool.write(b"0123456789abc").unwrap();
+        let gone = segment_path(dir.path(), "t", 0);
+        std::fs::remove_file(&gone).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), &gone).unwrap();
+        let err = read_output(dir.path(), "t", None, 8).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Interrupted, "{err}");
+    }
+}

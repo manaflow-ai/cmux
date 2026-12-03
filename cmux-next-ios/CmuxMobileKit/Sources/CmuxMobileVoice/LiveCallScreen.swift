@@ -103,7 +103,7 @@ public struct LiveCallScreen: View {
                 LiveCallAvatar(text: avatarText, speaking: session.chiefSpeaking, listening: session.userSpeaking,
                                reduceMotion: reduceMotion)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.plain)
             .disabled(!session.chiefSpeaking)
             .accessibilityLabel(chiefName)
             .accessibilityHint(session.chiefSpeaking ? LiveCallText.interruptHint : "")
@@ -193,7 +193,11 @@ public struct LiveCallScreen: View {
                 .font(.headline)
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
-            InPlaceSelectionLabel(failure.detail, textStyle: .callout, color: .secondaryLabel, alignment: .center)
+            Text(failure.detail)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
                 .accessibilityIdentifier("chief.call.failure")
             Spacer()
         }
@@ -217,7 +221,7 @@ public struct LiveCallScreen: View {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.title)
                     .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, draft.isEmpty ? Color.gray.opacity(0.5) : CmuxMobileTheme.standard.colors.success.color)
+                    .foregroundStyle(.white, draft.isEmpty ? Color.gray.opacity(0.5) : Color.green)
             }
             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityLabel(LiveCallText.send)
@@ -394,7 +398,7 @@ private struct LiveCallControl: View {
             .frame(maxWidth: .infinity)
             .contentShape(.rect)
         }
-        .buttonStyle(.cmuxPressFill)
+        .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityValue(tint == nil ? (on ? Text(LiveCallText.on) : Text(LiveCallText.off)) : Text(verbatim: ""))
         .accessibilityIdentifier(identifier)
@@ -439,10 +443,10 @@ public struct LiveCallPill: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
-            .cmuxMobilePressBackground(CmuxMobileTheme.standard.colors.success.color, in: .capsule)
-            .shadow(color: CmuxMobileTheme.standard.colors.scrim.color, radius: 8, y: 2)
+            .background(Color.green, in: .capsule)
+            .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
         }
-        .buttonStyle(.cmuxPressFillInLabel)
+        .buttonStyle(.plain)
         .accessibilityLabel(LiveCallText.pillAccessibility)
         .accessibilityIdentifier("chief.call.pill")
     }
@@ -478,8 +482,8 @@ extension VoiceCallFailure {
         case .keyMissing, .keyRejected: LiveCallText.failKeyDetail
         case let .quota(message), let .modelUnavailable(message), let .refused(message), let .network(message): message
         case .dropped: LiveCallText.failDroppedDetail
-        case let .server(_, requestID):
-            [LiveCallText.failServerDetail, requestID.map(LiveCallText.requestID)]
+        case let .server(status, requestID):
+            [LiveCallText.failServerDetail(status: status), requestID.map(LiveCallText.requestID)]
                 .compactMap { $0 }.joined(separator: "\n")
         }
     }

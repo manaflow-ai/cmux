@@ -26,8 +26,7 @@ impl Reader {
         // SAFETY: live reader, writable line.
         let rc = unsafe { cmux_rd_line_reader_next(self.0, &mut line) };
         assert!(rc == 0 || rc == 1, "rc {rc}");
-        // SAFETY: `line` was just filled by a successful next on this live reader.
-        (rc == 1).then(|| unsafe { json_of(&line) })
+        (rc == 1).then(|| json_of(&line))
     }
 }
 
@@ -38,32 +37,21 @@ impl Drop for Reader {
     }
 }
 
-/// # Safety
-/// `ptr..ptr+len` is readable (NULL only when `len` is 0) for this call.
-unsafe fn text(ptr: *const u8, len: usize) -> serde_json::Value {
-    // SAFETY: guaranteed by this function's contract.
+fn text(ptr: *const u8, len: usize) -> serde_json::Value {
+    // SAFETY: the reader's bytes, valid until the next call on it.
     let bytes = unsafe { bytes_in(ptr, len) }.expect("text");
     serde_json::Value::String(String::from_utf8(bytes.to_vec()).expect("utf-8"))
 }
 
 /// A `CmuxRdLine` in the vectors' `want` JSON shape (what a C caller sees).
-///
-/// # Safety
-/// `line` was filled by `cmux_rd_line_reader_next` on a live reader with no call on it
-/// since, so each field its bits name points to that many readable items.
-unsafe fn json_of(line: &CmuxRdLine) -> serde_json::Value {
+fn json_of(line: &CmuxRdLine) -> serde_json::Value {
     let has = |bit: u32| line.fields & bit != 0;
     let mut out = serde_json::Map::new();
-    if has(CMUX_RD_LINE_FALLBACK_WEBRTC) {
-        out.insert("fallback_webrtc".into(), true.into());
-    }
     if has(CMUX_RD_LINE_KEY) {
-        // SAFETY: `key` holds `key_len` bytes, by this function's contract.
-        out.insert("key".into(), unsafe { text(line.key, line.key_len) });
+        out.insert("key".into(), text(line.key, line.key_len));
     }
     if has(CMUX_RD_LINE_CANDIDATE) {
-        // SAFETY: `candidate` holds `candidate_len` bytes, by this function's contract.
-        out.insert("candidate".into(), unsafe { text(line.candidate, line.candidate_len) });
+        out.insert("candidate".into(), text(line.candidate, line.candidate_len));
     }
     for (bit, name) in [
         (CMUX_RD_LINE_CANDIDATES_DONE, "candidates_done"),
@@ -75,13 +63,11 @@ unsafe fn json_of(line: &CmuxRdLine) -> serde_json::Value {
         }
     }
     if has(CMUX_RD_LINE_ENDED) {
-        // SAFETY: `ended` holds `ended_len` bytes, by this function's contract.
-        out.insert("ended".into(), unsafe { text(line.ended, line.ended_len) });
+        out.insert("ended".into(), text(line.ended, line.ended_len));
     }
     if has(CMUX_RD_LINE_PATH) {
         let kind = if has(CMUX_RD_LINE_PATH_KIND) {
-            // SAFETY: `path_kind` holds `path_kind_len` bytes, by this function's contract.
-            unsafe { text(line.path_kind, line.path_kind_len) }
+            text(line.path_kind, line.path_kind_len)
         } else {
             serde_json::Value::Null
         };
@@ -107,8 +93,7 @@ unsafe fn json_of(line: &CmuxRdLine) -> serde_json::Value {
         out.insert("current".into(), line.current.into());
     }
     if has(CMUX_RD_LINE_ERROR) {
-        // SAFETY: `error` holds `error_len` bytes, by this function's contract.
-        out.insert("error".into(), unsafe { text(line.error, line.error_len) });
+        out.insert("error".into(), text(line.error, line.error_len));
     }
     out.into()
 }
@@ -157,25 +142,6 @@ fn a_line_without_its_newline_waits() {
 }
 
 #[test]
-fn fallback_bit_is_typed_and_does_not_leak_across_lines() {
-    let reader = Reader::new();
-    assert_eq!(reader.push(b"{\"fallback\":{\"carrier\":\"rd_wg\",\"reason\":\"timeout\",\"retry\":\"web_rtc\"}}\n{\"ended\":\"revoked\"}\n"), 2);
-    assert_eq!(reader.next(), Some(serde_json::json!({"fallback_webrtc": true})));
-    assert_eq!(reader.next(), Some(serde_json::json!({"ended": "revoked"})));
-    assert_eq!(reader.next(), None);
-    assert_eq!(reader.push(b"{\"fallback\":{\"carrier\":\"rd_wg\",\"reason\":\"revoked\",\"retry\":\"web_rtc\"}}\n"), 0);
-    assert_eq!(reader.push(b"{\"fallback\":true}\n"), 0);
-    for state in [r#""ended":"revoked""#, r#""error":"denied""#, r#""connected":true"#] {
-        let line = format!(
-            "{{{state},\"fallback\":{{\"carrier\":\"rd_wg\",\"reason\":\"timeout\",\"retry\":\"web_rtc\"}}}}\n"
-        );
-        assert_eq!(reader.push(line.as_bytes()), 1);
-        let value = reader.next().expect("valid non-fallback fields remain visible");
-        assert!(value.get("fallback_webrtc").is_none());
-    }
-}
-
-#[test]
 fn null_arguments_and_a_null_reader_are_refused() {
     let mut line = CmuxRdLine::default();
     // SAFETY: NULL reader with a valid out pointer.
@@ -204,8 +170,7 @@ fn a_panic_poisons_only_that_reader() {
     let other = Reader::new();
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
-    // SAFETY: a live reader from cmux_rd_line_reader_new; this test is its only user.
-    let rc = unsafe { with_reader(reader.0, |_| panic!("boom")) };
+    let rc = with_reader(reader.0, |_| panic!("boom"));
     std::panic::set_hook(hook);
     assert_eq!(rc, CMUX_RD_ERR_PANIC);
     assert_eq!(reader.push(b"{}\n"), CMUX_RD_ERR_PANIC);

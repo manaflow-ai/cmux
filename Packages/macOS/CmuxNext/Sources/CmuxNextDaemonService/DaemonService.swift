@@ -36,11 +36,6 @@ public final class DaemonService {
     #endif
     /// Set while an administrator turned this machine's feature off: no endpoint, no re-attach.
     public let policyBlock = PolicyBlock()
-    /// startup-tti: the first connection's socket, set off the main actor once the prestart's handshake ended with
-    /// the bundled build's daemon (no version handoff), and cleared when the main actor takes that connection over
-    /// (`didConnect`). Terminal attachments read it (``attachEndpoint()``), so a restored terminal attaches while the
-    /// launch window is still being built instead of after it (the main-actor hop waited 300+ ms behind it).
-    nonisolated let launchEndpoint = LaunchEndpointSlot()
     /// The last ordered send to each terminal surface (``sendInOrder(_:to:_:)``): the next one waits for it.
     @ObservationIgnored var orderedSends: [SurfaceID: (serial: UInt64, work: ActionWork)] = [:]
     @ObservationIgnored var orderedSendSerial: UInt64 = 0
@@ -52,15 +47,7 @@ public final class DaemonService {
     public let recovery = DaemonRecovery()
     /// The person's reads of this daemon's tabs, sent until answered (DaemonService+TabReads).
     public let reads = TabReads()
-    /// The person's language downloaded on first use, asked of this daemon when it is the home one
-    /// (the app starts it for `machines.local`; CMUX-570).
-    @ObservationIgnored public private(set) lazy var languagePacks = LanguagePackService(daemon: self)
     public private(set) var connection: DaemonConnection?
-    /// The connection for Cloud API calls off the main actor (no `cmux cloud api` child per call); set at connect.
-    public nonisolated let cloudAPILink = CloudAPIDaemonLink()
-    /// The app's `client-hello` proof, as the control connection sends it: a side connection that
-    /// carries only the person's own actions proves itself with it (`AgentPaneGitLink.userMutate`).
-    public private(set) var clientHello: ClientHelloIdentity?
     public private(set) var windowState: WindowStateStore?
     /// The colors this app paints the daemon's terminals with, sent at every
     /// connect and on every change so the daemon answers OSC 10/11/12 queries
@@ -71,12 +58,10 @@ public final class DaemonService {
     /// The running push of `terminalDefaultColors`, and whether a newer value waits for it.
     @ObservationIgnored var terminalColorsPush: Task<Void, Never>?
     @ObservationIgnored var terminalColorsPending = false
-    @ObservationIgnored var compatibilityMemo = DaemonCompatibilityMemo() // `compatibility(notNeeded:)`
-    /// The generation of the local daemon the launch check is replacing with the bundled build (an
-    /// older build's, after an update): the app attaches to it while the bundled build premigrates,
-    /// then hands it off. Its server-update toast is not shown, since the app restarts it already.
-    /// Cleared when that handoff fails, so a daemon that stays gets its toast back.
-    public private(set) var replacingDaemon: DaemonGeneration?
+    /// The current (or last) daemon's identity. The store owns it and
+    /// replaces it on every handshake, so capabilities follow a daemon that
+    /// restarted or was handed off to a newer build after the first connect.
+    public var identity: DaemonIdentity? { store.identity }
     @ObservationIgnored private var runTask: Task<Void, Never>?
     /// The running relaunch of kept tabs (`relaunchKeptLayoutIfNeeded`).
     @ObservationIgnored var keptLayoutRelaunch: Task<Void, Never>?
@@ -97,9 +82,6 @@ public final class DaemonService {
     /// The window records of the daemon's launch snapshot, drawn before the
     /// first connection (`LaunchSnapshotWindow`); nil without one.
     @ObservationIgnored public var launchSnapshotWindows: WindowStateDocument?
-    /// The registry id (session) of the tree the launch snapshot drew, kept past the live tree that replaces the
-    /// store's: the launch compares it with the daemon's (`LaunchSnapshotStaleness`). Nil without a snapshot.
-    @ObservationIgnored public var launchSnapshotRegistryID: String?
     /// The sidebar document the launch snapshot saved (`LaunchSnapshot.sidebarDoc`), shown before the handshake.
     @ObservationIgnored public var launchSnapshotSidebarDoc: Data?
     /// Takes the launch snapshot's sidebar document when the snapshot is applied after the sidebar document
@@ -109,9 +91,6 @@ public final class DaemonService {
     /// The local session whose launch snapshot path each handshake records.
     @ObservationIgnored var launchSnapshotSession: String?
     @ObservationIgnored var launchSnapshotLocation = LaunchSnapshotLocation()
-    /// The registry id this home's record holds (`LaunchSnapshot.knownRegistryID`): a handshake that reports another
-    /// records it (`rememberLaunchSnapshot`), so a relaunch never draws another session's snapshot.
-    @ObservationIgnored var launchRecordedRegistryID: String?
     /// Callers of `endpoint()` waiting for the first connection (terminals
     /// drawn from the launch snapshot attach as soon as it exists).
     @ObservationIgnored var connectionWaiters: [CheckedContinuation<Void, Never>] = []
@@ -127,7 +106,6 @@ public final class DaemonService {
         self.echoesPlacementShift = echoesPlacementShift
         // Each batch is a recorded frame task of `daemon.store.drain` (main-thread-scheduling.md G4).
         drainScheduler = FrameBatcher(owner: "daemon.store.drain", frameOn: mainWork)
-        // retry-prompt-ok: a wakeup ledger owner name, not user-facing
         retryWake = RetryWake(owner: "DaemonService.retry \(machineID)")
         // The local daemon's kept tabs restart at its first connect (`relaunchKeptLayoutIfNeeded`).
         keptTabRestarts = isLocal ? .expected : .none
@@ -254,11 +232,17 @@ public final class DaemonService {
         requestLatency.set(latency)
         // An owner the handshake refuses (an older protocol, a missing capability) is handed off to
         // the bundled build like one of another build; only a failed handoff shows the refusal.
-        clientHello = ClientHelloIdentity(installKey: launcher.configuration.installKey)
         let configuration = launcher.handingOffIncompatibleOwners(Self.localConfiguration(
             terminalEnvironment: terminalEnvironmentProvider, resolvesShellIntegration: resolvesShellIntegration,
             installKey: launcher.configuration.installKey, echoesPlacementShift: echoesPlacementShift, retryWake: retryWake,
             requestLatency: latency, slowRequestLog: slowLog, health: health))
+        var first: (@Sendable () async -> DaemonPrestart.Outcome)?
+        if let prestart {
+            // Cancelling the startup (shutdown) cancels the attempt too.
+            first = { @Sendable in
+                await withTaskCancellationHandler { await prestart.outcome() } onCancel: { prestart.cancel() }
+            }
+        }
         // After an update the daemon may still be the previous build's: hand
         // it off to the bundled build before attaching; terminals survive
         // (their hosts are adopted by the new daemon). The bundled build
@@ -266,34 +250,11 @@ public final class DaemonService {
         let logger = logger
         // task-owner: one `--version --json` run per start; the handoff check awaits it
         let bundledBuild = prestart?.bundledBuild ?? Task { try? await launcher.bundledBuild() }
-        var first: (@Sendable () async -> DaemonPrestart.Outcome)?
-        if let prestart {
-            let early = launchEndpoint
-            // Cancelling the startup (shutdown) cancels the attempt too.
-            first = { @Sendable in
-                let outcome = await withTaskCancellationHandler { await prestart.outcome() } onCancel: { prestart.cancel() }
-                // The handoff check below keeps this daemon: its socket is the attachments' now, off the main actor.
-                if case .success(let (connection, identity)) = outcome,
-                   case .keep = DaemonService.launchVersionCheck(identity: identity, bundled: await bundledBuild.value),
-                   let endpoint = await connection.endpoint {
-                    early.set(endpoint)
-                }
-                return outcome
-            }
-        }
-        weak let weakSelf = self
         let handOff: @Sendable (DaemonConnection, DaemonIdentity) async -> Bool = { connection, identity in
             let bundled = await bundledBuild.value
             var decision = DaemonService.launchVersionCheck(identity: identity, bundled: bundled)
             if case .restart = decision {
-                decision = await launcher.handOffIfStale(identity: identity, using: connection, bundled: bundled,
-                                                         onHandoffEnd: { handedOff in
-                    if !handedOff { await weakSelf?.noteReplacementFailed(identity.generation) }
-                })
-            }
-            // Set before the app attaches, so the attach's handshake never offers a Restart.
-            if case .handOffAfterPremigrate = decision {
-                await weakSelf?.noteReplacing(identity.generation)
+                decision = await launcher.handOffIfStale(identity: identity, using: connection, bundled: bundled)
             }
             guard case .restart(let running, let target) = decision else {
                 if case .keep(let reason) = decision, reason != "same build" {
@@ -399,7 +360,7 @@ public final class DaemonService {
         guard runTask == nil, !policyBlock.isBlocked else { return }
         if let handshake { startupDeadline = max(startupDeadline, handshake) }
         let streamEndpoint = stream ?? endpoint
-        remoteEndpoint = { DaemonEndpoint(socketPath: try await streamEndpoint(), isRemote: true) }
+        remoteEndpoint = { DaemonEndpoint(socketPath: try await streamEndpoint()) }
         let store = store
         if let onEnd { store.onDisconnected = onEnd }
         let machineID = machineID
@@ -439,7 +400,7 @@ public final class DaemonService {
                     DaemonConnection(configuration: configuration) {
                         // Each attempt, first or reconnect, consumes the explicit reconnects made before it.
                         requests.consume()
-                        return DaemonEndpoint(socketPath: try await endpoint(), bridge: bridge, isRemote: true)
+                        return DaemonEndpoint(socketPath: try await endpoint(), bridge: bridge)
                     }
                 } onFailure: { error in
                     logger.error("\(machineID, privacy: .public): daemon unavailable: \(error.description, privacy: .public)")
@@ -515,7 +476,7 @@ public final class DaemonService {
     /// incompatible daemon answers the same until someone updates it.
     nonisolated static func needsExplicitReconnect(_ failure: DaemonError?) -> Bool {
         switch failure {
-        case .unsupportedProtocol?, .appTooOld?, .missingCapabilities?: true
+        case .unsupportedProtocol?, .missingCapabilities?: true
         default: false
         }
     }
@@ -558,8 +519,7 @@ public final class DaemonService {
 
     private func didConnect(_ connection: DaemonConnection, identity: DaemonIdentity) {
         Self.launchMark("daemon_connected")
-        launchEndpoint.set(nil)
-        self.connection = connection; if isLocal { cloudAPILink.set(connection) }
+        self.connection = connection
         let recovery = recovery
         connection.observeAnswering { [weak connection] answering in
             // task-owner: one hop to main per heartbeat edge or unanswered ask; nothing to cancel. On main it reads the
@@ -596,16 +556,6 @@ public final class DaemonService {
 
     /// The handshake handed an incompatible owner off to the bundled build
     /// (`DaemonLauncher.handOffIncompatible`); the next connect reaches its successor.
-    /// The launch check is handing the daemon of `generation` off to the bundled build (``replacingDaemon``).
-    func noteReplacing(_ generation: DaemonGeneration) {
-        replacingDaemon = generation
-    }
-
-    /// That handoff failed or was refused: the daemon stays, so its update notice shows again.
-    func noteReplacementFailed(_ generation: DaemonGeneration) {
-        if replacingDaemon == generation { replacingDaemon = nil }
-    }
-
     /// The handoff can come after the first deadline already showed a failure, so the
     /// successor gets a fresh `.connecting` window and the old failure is dropped.
     func noteIncompatibleOwnerHandoff() {
@@ -654,7 +604,7 @@ public final class DaemonService {
     func runReportingTimeout(_ label: String, _ body: DaemonCommandBody) async -> CommandOutcome {
         let ticket = openTicket(label)
         guard let connection else {
-            logCommandFailure(label, error: DaemonError.notConnected)
+            logger.error("\(label, privacy: .public): not connected")
             await closeTicket(ticket, label: label, error: DaemonError.notConnected)
             return .failed(code: nil)
         }
@@ -663,11 +613,11 @@ public final class DaemonService {
             await closeTicket(ticket, label: label, error: nil, replying: connection)
             return .succeeded
         } catch DaemonError.timedOut(let what) {
-            logger.info("\(CommandFailureDiagnostic(label: label, error: DaemonError.timedOut(what)).message, privacy: .public)")
+            logger.info("\(label, privacy: .public) outcome unknown: \(what, privacy: .public)")
             await closeTicket(ticket, label: label, error: DaemonError.timedOut(what))
             return .unknown
         } catch {
-            logCommandFailure(label, error: error)
+            logger.error("\(label, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             await closeTicket(ticket, label: label, error: error)
             if case DaemonError.command(_, _, let code, _, _) = error { return .failed(code: code) }
             return .failed(code: nil)
@@ -706,7 +656,7 @@ public final class DaemonService {
     func failure(_ label: String, ticket: CommandTicket?,
                          _ body: DaemonCommandBody) async -> ActionWorkFailure? {
         guard let connection else {
-            logCommandFailure(label, error: DaemonError.notConnected)
+            logger.error("\(label, privacy: .public): not connected")
             await closeTicket(ticket, label: label, error: DaemonError.notConnected)
             var failure = ActionWorkFailure("\(label): \(notConnectedReason ?? DaemonError.notConnected.description)")
             failure.cause = .connection
@@ -717,7 +667,7 @@ public final class DaemonService {
             await closeTicket(ticket, label: label, error: nil, replying: connection)
             return nil
         } catch {
-            logCommandFailure(label, error: error)
+            logger.error("\(label, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             await closeTicket(ticket, label: label, error: error)
             return workFailure(label, error)
         }
@@ -744,7 +694,7 @@ public final class DaemonService {
         return { notReady in batcher.scheduleFrame { show(notReady) } }
     }
 
-    func showPaneNotReady(_ notReady: PaneNotReady) {
+    private func showPaneNotReady(_ notReady: PaneNotReady) {
         #if DEBUG || CMUX_BENCH_HOOKS
         paneNotReadyCauses = Array((paneNotReadyCauses + [notReady.description]).suffix(100)) // as RefusalHUD.history
         #endif
@@ -810,7 +760,7 @@ public final class DaemonService {
         keptLayoutRelaunch?.cancel()
         keptLayoutRelaunch = nil
         let connected = connection
-        connection = nil; cloudAPILink.set(nil)
+        connection = nil
         // No first connection follows a teardown: whoever waits for one goes on without it.
         resumeConnectionWaiters()
         return connected

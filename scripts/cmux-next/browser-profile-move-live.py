@@ -27,11 +27,9 @@ Every read is printed and every step leaves a page screenshot in --out. GUI host
 when a check fails.
 """
 import argparse, glob, http.server, json, os, plistlib, socket, subprocess, sys, tempfile, threading, time
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
-from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -307,7 +305,7 @@ app = subprocess.Popen([BINARY], env={
     "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": CONFIG,
     "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1300,860"},
     stdout=open(os.path.join(opts.out, "app.log"), "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-safe_print(f"app pid {app.pid}, page {URL}, out {opts.out}", flush=True)
+print(f"app pid {app.pid}, page {URL}, out {opts.out}", flush=True)
 try:
     ready = quiet_wait(lambda: os.path.exists(SOCKET) and (rpc("debug.windows") or {}).get("windows"), 180)
     check(bool(ready), "the app opened a window")
@@ -315,7 +313,7 @@ try:
         for engine in opts.engines.split(","):
             run_engine(engine.strip(), URL)
 finally:
-    safe_print("quit:", json.dumps(rpc("debug.quit", {"fixture_quit": "end-sessions"}, timeout=15))[:200], flush=True)
+    print("quit:", json.dumps(rpc("debug.quit", {"fixture_quit": "end-sessions"}, timeout=15))[:200], flush=True)
     try:
         app.wait(timeout=30)
     except subprocess.TimeoutExpired:

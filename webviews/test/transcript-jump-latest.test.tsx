@@ -3,8 +3,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 import { installJsdomScroller, scrollerEnd } from "./support/jsdomScroller";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -42,8 +42,6 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
-const { JUMP_LATEST } = await import("../src/agent-session/acpmux/transcriptSelectors");
 
 // jsdom has no layout: a 600 px viewport (the transcript's first height) over a long conversation,
 // and a scroll offset the test moves as the reader would.
@@ -62,16 +60,16 @@ const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { FOLLOW_BOTTOM_DEADBAND_PX } = await import("../src/agent-session/acpmux/virtualTranscriptModel");
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const row = (id: string, kind: string, text?: string): AcpmuxRow => ({ id, kind, text, version: 1, at: 1 });
-// 14 turns, with t1's tall answer: a cold open lays a chat this long out whole on its first frame (VirtualTranscript.tsx
-// `coldOpenRoughAbove`; a longer one opens its history at rough heights, laid out whole a frame later).
-// Each reply-only turn draws its Worked for line (turns.ts `holdsHeader`, #51896), so 30 turns crossed that
-// line, and these tests read the chat's end and place the reader on its first frame.
-const turns = Array.from({ length: 14 }, (_, index) => [
+const turns = Array.from({ length: 30 }, (_, index) => [
   row(`t${index}-user`, "user", `Question ${index}`),
   row(`t${index}-answer`, "assistant", `Answer ${index}.\n\nWith a second paragraph so the turn has height.`),
   { ...row(`t${index}-end`, "turnSummary"), status: "completed", durationMs: 1_000 },
@@ -202,7 +200,8 @@ test("scrolled up, a static button above the composer jumps to the latest messag
     const scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
     const latest = scrollerEnd(scroller);
     expect(latest).toBeGreaterThan(VIEWPORT);
-    const button = () => dom.window.document.querySelector<HTMLButtonElement>(JUMP_LATEST);
+    const button = () =>
+      dom.window.document.querySelector<HTMLButtonElement>(".acpmux-jump-latest:not(.acpmux-jump-up)");
     // It opens at the latest message: no button to show.
     expect(scroller.scrollTop).toBe(latest);
     expect(button()?.dataset.shown).toBeUndefined();
@@ -273,7 +272,8 @@ test("once shown, the button stays shown back inside its distance and hides only
     );
     const scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
     const latest = scrollerEnd(scroller);
-    const button = () => dom.window.document.querySelector<HTMLButtonElement>(JUMP_LATEST);
+    const button = () =>
+      dom.window.document.querySelector<HTMLButtonElement>(".acpmux-jump-latest:not(.acpmux-jump-up)");
     const scrollTo = async (top: number) => {
       scroller.scrollTop = top;
       await act(async () => {
@@ -324,7 +324,8 @@ test("the transcript tells its pane when Jump to latest shows and hides, so the 
     );
     const scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
     const latest = scrollerEnd(scroller);
-    const button = () => dom.window.document.querySelector<HTMLButtonElement>(JUMP_LATEST);
+    const button = () =>
+      dom.window.document.querySelector<HTMLButtonElement>(".acpmux-jump-latest:not(.acpmux-jump-up)");
     const scrollTo = async (top: number) => {
       scroller.scrollTop = top;
       await act(async () => {
@@ -368,7 +369,7 @@ test("a keyboard jump hands focus to the composer instead of losing it with the 
       ),
     );
     const scroller = doc.querySelector<HTMLElement>(".acpmux-scroll")!;
-    const button = doc.querySelector<HTMLButtonElement>(JUMP_LATEST)!;
+    const button = doc.querySelector<HTMLButtonElement>(".acpmux-jump-latest:not(.acpmux-jump-up)")!;
     scroller.scrollTop = 0;
     await act(async () => {
       scroller.dispatchEvent(new dom.window.Event("scroll"));
@@ -406,36 +407,4 @@ test("a keyboard jump hands focus to the composer instead of losing it with the 
     await act(async () => root.unmount());
     composer.remove();
   }
-});
-
-// Jump up (jumpUp.experiment.ts): off by default, Jump to latest stands alone (two up arrows read as
-// one too many); its `on` arm stacks Jump up on it as before (#40326).
-test("Jump up draws only under its on arm; off, Jump to latest stands alone", async () => {
-  const draw = async (arm: "on" | "off" | undefined) => {
-    // The pair look: `single`, the default, draws no Jump up under either arm.
-    if (arm) globalThis.cmuxExperiments = { "jump-up": arm, "jump-pair-look": "frosted" };
-    const root = createRoot(dom.window.document.getElementById("root")!);
-    try {
-      await act(async () =>
-        root.render(
-          <VirtualTranscript
-            rows={turnView(turns, new Set())}
-            jumpButton
-            onToggleActivity={() => {}}
-            expanded={new Set()}
-          />,
-        ),
-      );
-      return {
-        up: dom.window.document.querySelector(".acpmux-jump-up") !== null,
-        latest: dom.window.document.querySelector(JUMP_LATEST) !== null,
-      };
-    } finally {
-      await act(async () => root.unmount());
-      delete globalThis.cmuxExperiments;
-    }
-  };
-  expect(await draw(undefined)).toEqual({ up: false, latest: true });
-  expect(await draw("off")).toEqual({ up: false, latest: true });
-  expect(await draw("on")).toEqual({ up: true, latest: true });
 });

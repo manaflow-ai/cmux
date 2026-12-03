@@ -1,8 +1,6 @@
 public import AppKit
-import CCmuxScreenshots
 public import CmuxNextFileGrid
 public import CmuxNextFiles
-import CmuxNextCompat
 
 /// Saves what is dropped on the pane into a folder through CmuxNextFiles:
 /// dropped files are copied in with ``FileOperating/transfer(_:to:mode:resolve:)``
@@ -46,9 +44,7 @@ public struct ScreenshotDropSaver {
     public func save(_ drop: any FileGridDropContents, into folder: URL) async throws -> [URL] {
         let urls = drop.droppedFileURLs
         if !urls.isEmpty { return try await copy(urls, into: folder) }
-        // The image is read here (an NSImage stays on the main actor) and encoded off it (hang-watch 3cbda935f7).
-        guard let image = drop.droppedImage?.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              let png = await image.pngDataOffMain() else { return [] }
+        guard let image = drop.droppedImage, let png = Self.pngData(image) else { return [] }
         return [try await Self.write(png, named: Self.droppedName(at: now()), in: folder, namer: namer)]
     }
 
@@ -56,12 +52,10 @@ public struct ScreenshotDropSaver {
     ///
     /// - Parameter date: when it was dropped.
     public nonisolated static func droppedName(at date: Date) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
-        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
-        let name = cmux_screenshots_dropped_name(Int32(parts.year ?? 0), UInt32(parts.month ?? 0), UInt32(parts.day ?? 0),
-                                                 UInt32(parts.hour ?? 0), UInt32(parts.minute ?? 0), UInt32(parts.second ?? 0))
-        return ScreenshotsFFI.take(name) ?? ""
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        return "Dropped Image \(formatter.string(from: date)).png"
     }
 
     private func copy(_ urls: [URL], into folder: URL) async throws -> [URL] {
@@ -73,6 +67,11 @@ public struct ScreenshotDropSaver {
             if case .finished(let done, _) = event { placed = done }
         }
         return sources.compactMap { placed[$0] }
+    }
+
+    private static func pngData(_ image: NSImage) -> Data? {
+        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
     }
 
     /// Writes `data` under the first free name from `name`: file system work, off the main actor.

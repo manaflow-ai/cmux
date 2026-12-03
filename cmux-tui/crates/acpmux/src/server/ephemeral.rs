@@ -45,40 +45,19 @@ pub(super) fn keep(conn: &Conn, id: &str) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// The connection closed: purge every ephemeral session it created, except one the daemon's own
-/// restart hands to the next daemon ([`kept_for_next_daemon`]).
+/// The connection closed: purge every ephemeral session it created.
 pub(super) async fn release_all(hub: &Hub, conn: &Conn) {
     let ids = conn.ephemeral.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
     for id in ids {
         // Already purged by the client's own kill: nothing to do.
         if let Ok(session) = hub.resolve(&id) {
-            if kept_for_next_daemon(hub, &session) {
-                continue;
-            }
             purge(hub, &session).await;
         }
     }
 }
 
-/// Whether a connection ended by the daemon's own restart leaves its ephemeral session, turn and
-/// all, to the next daemon. The stop closes every connection, and the client did not leave: its
-/// `acpmux run` dials the next daemon, sends its prompt id again and purges the session after
-/// the reply (`cli/output.rs` `collect_reply`). Purged here, the kill wrote the turn's
-/// `turn_stop_requested` and ended its agent, so the next daemon neither adopted the turn nor
-/// continued it (`restart_resume.rs`), and the run got the cut turn's failure instead of its
-/// reply (a lane host, 2026-12-01 07:19Z: a self-update cut the two `run --ephemeral` turns of
-/// the 21 in flight, both left idle). A shutdown that ends agents (Quit Everything) still purges.
-fn kept_for_next_daemon(hub: &Hub, session: &Session) -> bool {
-    let kept = hub.hands_off(session);
-    if kept {
-        tracing::info!(session = %session.id, "an ephemeral session's connection ended with this daemon's restart: the next daemon keeps it and its turn");
-    }
-    kept
-}
-
 async fn purge(hub: &Hub, session: &Arc<Session>) {
-    let why = crate::close_why::CloseWhy::by("ttl", "its ephemeral connection ended");
-    if let Err(e) = hub.kill_why(session, true, why).await {
+    if let Err(e) = hub.kill(session, true).await {
         tracing::warn!(session = %session.id, "purge of an ephemeral session failed: {}", e.message);
     }
 }

@@ -127,10 +127,7 @@ impl CliError {
     /// reached the server before the connection failed), says how to retry
     /// without creating a second VM.
     pub fn with_idempotency_hint(mut self, key: &str) -> Self {
-        // A 502, 503 or 504 is a gateway or provider that may have acted before it failed to
-        // answer, as a dropped connection may: "try again" with no key could make a second VM.
-        let unconfirmed = matches!(self.status, Some(502..=504));
-        if self.code == exit::NETWORK || unconfirmed {
+        if self.code == exit::NETWORK {
             self.message = format!(
                 "{}; the operation may have succeeded: rerun with --idempotency-key {key} to retry it safely",
                 self.message
@@ -421,24 +418,6 @@ mod tests {
             }
             assert!(!error.message.contains("cmux-vm ls"));
         }
-    }
-
-    #[test]
-    fn a_create_the_provider_did_not_answer_names_its_key() {
-        for status in [502, 503, 504] {
-            let body = serde_json::to_vec(&json!({ "error": "unavailable",
-                "message": "the VM provider is not answering; try again in a minute" }))
-            .unwrap();
-            let error = CliError::from_status(status, &body).with_idempotency_hint("k-503");
-            assert_eq!(error.exit_code(), exit::for_status(status));
-            assert!(
-                error.message.contains("--idempotency-key k-503"),
-                "{status}: {}",
-                error.message
-            );
-        }
-        let refused = CliError::from_status(400, b"{}").with_idempotency_hint("k-400");
-        assert!(!refused.message.contains("k-400"), "{}", refused.message);
     }
 
     #[test]

@@ -11,37 +11,21 @@
 @MainActor public final class ObservedItems<Model: AnyObject & Sendable, Item: Sendable> {
     /// One item's change: its place in the items ``items(for:id:refresh:)`` handed out last, the item handed out
     /// before and the item now. The place is right only while each listed model has its own id, as the workspaces
-    /// of a store do: of two listed models under one id, the later one replaces the observation of the earlier one
-    /// (``listsEachIDOnce`` tells an owner when that is so).
+    /// of a store do: of two listed models under one id, the later one replaces the observation of the earlier one.
     public struct Change: Sendable {
         public let position: Int
         public let old: Item
         public let new: Item
     }
 
-    /// A class, so a look-up copies a reference: as a struct, each look-up and write-back copied its generic `Item`
-    /// through value witnesses (this generic class is not specialized for its callers), twice per model on each
-    /// pass over a session-sized list: 167 ms on the main thread in Leo's NIGHTLY a4a8e83.
-    private final class Watch {
+    private struct Watch {
         weak var model: Model?
         var item: Item
         let task: Task<Void, Never>
         /// The item's index in the items handed out last.
         var position: Int
-        init(model: Model, item: Item, task: Task<Void, Never>, position: Int) {
-            self.model = model
-            self.item = item
-            self.task = task
-            self.position = position
-        }
-        // Generic by context: an isolated deinit crashes the Release inliner (as ObservedItems' own, below).
-        nonisolated deinit {}
     }
     private var watches: [String: Watch] = [:]
-    /// True while each id of the models listed last has one place in the list. False while 2 listed models have
-    /// one id, or one model is at 2 places: then the place of a ``Change`` is not the only place of its item, and
-    /// an owner that keeps the items passes over its list again.
-    public private(set) var listsEachIDOnce = true
     private let item: @MainActor @Sendable (Model) -> Item?
     private let same: (Item, Item) -> Bool
     private let changed: (Change) -> Void
@@ -58,7 +42,8 @@
     /// list does not grow with the session (one strip's tabs): it reads ``items(for:id:refresh:)`` again after a
     /// change. An owner that joins the items of every workspace takes ``init(item:same:changedItem:fileID:line:)``.
     /// Two owners of a session-sized list still take this one and so still pass over their list after one
-    /// change: `SidebarSessionTreeFeed` and `AgentPaneLinkPlaces`. Do not add one.
+    /// change (2026-11-10): `SidebarSessionTreeFeed` and `AgentPaneLinkPlaces`, and `ObservedItemsFeed` does it
+    /// for its callers. Do not add one.
     public convenience init(item: @escaping @MainActor @Sendable (Model) -> Item?, same: @escaping (Item, Item) -> Bool,
                             changed: @escaping () -> Void, fileID: StaticString = #fileID, line: UInt = #line) {
         self.init(item: item, same: same, changedItem: { _ in changed() }, fileID: fileID, line: line)
@@ -87,18 +72,21 @@
         let items = models.compactMap { model -> Item? in
             let key = id(model)
             listed.insert(key)
-            guard let watch = watches[key], watch.model === model else {
+            guard var watch = watches[key], watch.model === model else {
                 guard let first = start(model, key: key, position: position) else { return nil }
                 position += 1
                 return first
             }
-            if refresh, let fresh = item(model) { watch.item = fresh }
-            if watch.position != position { watch.position = position }
+            let fresh = refresh ? item(model) : nil
+            if fresh != nil || watch.position != position {
+                if let fresh { watch.item = fresh }
+                watch.position = position
+                watches[key] = watch
+            }
             position += 1
             return watch.item
         }
         for key in watches.keys.filter({ !listed.contains($0) }) { watches.removeValue(forKey: key)?.task.cancel() }
-        listsEachIDOnce = listed.count == models.count
         return items
     }
 
@@ -122,9 +110,10 @@
         let task = Task { [weak self] in
             for await next in later {
                 guard let self, let value = next.value else { return }
-                guard let watch = self.watches[key], !self.same(watch.item, value) else { continue }
+                guard var watch = self.watches[key], !self.same(watch.item, value) else { continue }
                 let old = watch.item
                 watch.item = value
+                self.watches[key] = watch
                 self.changed(Change(position: watch.position, old: old, new: value))
             }
         }

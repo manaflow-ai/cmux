@@ -1,16 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { receiveTransportEvent } = await importWithDom(() => import("../src/agent-session/acpmux/bridgeSocket"));
+import { receiveTransportEvent } from "../src/agent-session/acpmux/bridgeSocket";
 
 let dom: JSDOM | undefined;
 const scope = globalThis as Record<string, unknown>;
 let savedWindow: unknown;
 
-afterEach(async () => {
-  await settleReact();
+afterEach(() => {
   dom?.window.close();
   dom = undefined;
   if (savedWindow === undefined) delete scope.window;

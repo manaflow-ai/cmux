@@ -155,14 +155,6 @@ pub(super) fn handle_resource_connection_message(
         operation if super::cloud_api::handles(operation) => {
             super::cloud_api::handle(mux, client, request, writer)
         }
-        // A download and an unpack: never on this reader thread (server/language_packs_op.rs).
-        ResourceOperation::LanguagePacksEnsure => {
-            super::language_packs_op::handle(mux, client, request, writer)
-        }
-        // Git runs a child process: never on this reader thread (server/git_lane.rs).
-        operation if crate::git_ops::handles(operation) => {
-            super::git_lane::submit(mux, client, request, writer)
-        }
         ResourceOperation::SessionShutdown => {
             handle_resource_session_shutdown(mux, client, request, id, writer)
         }
@@ -253,8 +245,7 @@ pub(super) fn handle_resource_connection_message(
             match prepare_session_event_stream(mux, client, writer, &request) {
                 Ok((result, start)) => {
                     if !send_resource_response(writer, id, operation, Ok(result)) {
-                        let _ =
-                            mux.control_clients().take_resource_stream(client, &start.stream_id);
+                        let _ = mux.control_clients.take_resource_stream(client, &start.stream_id);
                         return false;
                     }
                     start_session_event_stream(mux.clone(), client, writer.clone(), start);
@@ -282,8 +273,7 @@ pub(super) fn handle_resource_connection_message(
             match prepared {
                 Ok((result, start)) => {
                     if !send_resource_response(writer, id, operation, Ok(result)) {
-                        let _ =
-                            mux.control_clients().take_resource_stream(client, &start.stream_id);
+                        let _ = mux.control_clients.take_resource_stream(client, &start.stream_id);
                         return false;
                     }
                     start_session_journal_stream(mux.clone(), client, writer.clone(), start);
@@ -432,7 +422,7 @@ fn cancel_resource_stream(
         .as_deref()
         .ok_or_else(|| ResourceError::not_found("stream", "<missing>"))
         .and_then(|stream| StreamPublicId::parse(stream.to_string()))?;
-    if let Some(stream) = mux.control_clients().take_resource_stream(client, &stream_id) {
+    if let Some(stream) = mux.control_clients.take_resource_stream(client, &stream_id) {
         stream.canceled.store(true, Ordering::Release);
         let end = resource_stream_end(&stream_id, "canceled", None, None, None);
         writer
@@ -452,7 +442,7 @@ fn cancel_resource_request(
         &request.fields,
         "request_id",
     )?)?;
-    let canceled = match mux.control_clients().cancel_resource_wait(client, &request_id) {
+    let canceled = match mux.control_clients.cancel_resource_wait(client, &request_id) {
         ResourceWaitCancel::Missing => false,
         ResourceWaitCancel::Canceled(lifecycle) => {
             lifecycle.wait_for_worker_finish();

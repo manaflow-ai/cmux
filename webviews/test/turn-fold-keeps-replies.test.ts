@@ -7,7 +7,7 @@
 // each reply stays under Worked for, as chatgpt.com draws it (turn-fold-hides-every-call.test.ts), and
 // no count reads a reply as a call.
 // Gallery: agent-pane.turn-fold-replies.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { MESSAGE_RUN, type AcpmuxActivity, type AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { incomingPrompt } from "../src/agent-session/acpmux/conversation/incomingMessage";
 import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
@@ -91,14 +91,8 @@ const FAMILIES = ["claude", "codex", "gemini", "muse", undefined];
 const closed = (agentFamily: string | undefined, rows = turn) =>
   turnView(rows, new Set(), { agentFamily, now: START + 200_000 });
 
-// These tests cover the arms that keep the replies in sight; `replies` was their default until the
-// Codex `answer` arm (tested at the end of this file) took its place on 2026-11-11.
-beforeEach(() => {
-  globalThis.cmuxExperiments = { "turn-fold-replies": "replies" };
-});
-
 afterEach(() => {
-  delete (globalThis as { cmuxExperiments?: unknown }).cmuxExperiments;
+  globalThis.cmuxExperiments = undefined;
 });
 
 /// The rows of `view` that draw a reply or a run of calls, in order: a reply by its id, a run as
@@ -229,9 +223,9 @@ test("a closed fold's line around a reply never shows a draft call as a finished
   }
 });
 
-test("the runs arm groups adjacent work after hiding its short note and draft call", () => {
-  // The closed runs arm hides short narration and draft-only calls. Its remaining adjacent calls
-  // join one run; the opened fold keeps the note between its groups.
+test("the runs arm splits the work after a reply where the open fold does, a draft call between them", () => {
+  // A short note joins the runs on either side of it (mergeShortNotes); a draft-only row beside it still
+  // ends a run there, as the opened fold draws it, so closing the fold never redraws its runs.
   const draft = row("t-draft", "activity", 27, {
     items: [{ kind: "tool", text: "", tool: { id: "draft-0", title: "Bash", kind: "execute", status: "in_progress" } }],
   });
@@ -249,24 +243,5 @@ test("the runs arm groups adjacent work after hiding its short note and draft ca
   globalThis.cmuxExperiments = { "turn-fold-replies": "runs" };
   const opened = turnView(rows, new Set([`${WORKED}-u-0`]), { agentFamily: "claude", now: START + 60_000 });
   const after = (view: AcpmuxRow[]) => outline(view).slice(outline(view).indexOf("a-middle") + 1, -1);
-  expect(after(closed("claude", rows))).toEqual(["run:5"]);
-  expect(after(opened)).toEqual(["run:2", "note", "run:3"]);
-});
-
-// Lawrence, 2026-11-19: "in collapsed, literally everything but final assistant message should be
-// collapsed". The default `answer` arm keeps only the final answer beside the closed fold.
-test("by default a closed fold keeps only the final answer in sight", () => {
-  delete (globalThis as { cmuxExperiments?: unknown }).cmuxExperiments;
-  for (const family of FAMILIES) {
-    const view = closed(family);
-    const worked = view.find((shown) => shown.kind === WORKED);
-    expect(worked?.foldOpen).toBe(false);
-    expect(outline(view)).toEqual(["a-final"]);
-    // Opened, every earlier reply reads in order among the work.
-    const opened = turnView(turn, new Set([`${WORKED}-u-0`]), { agentFamily: family, now: START + 200_000 });
-    const order = outline(opened).filter((entry) => REPLY_IDS.includes(entry));
-    expect(order).toEqual(REPLY_IDS);
-    for (const id of ["a-start", "a-middle", "a-notice"])
-      expect(opened.find((shown) => shown.id === id)?.foldedReply).toBe(true);
-  }
+  expect(after(closed("claude", rows))).toEqual(after(opened));
 });

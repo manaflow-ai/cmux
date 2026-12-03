@@ -75,8 +75,7 @@
         "method": "debug.mouse",
         "params": {
           "action": "drag",
-          "x": 290,
-          "y": 380,
+          "pane": "focused",
           "by_x": 320,
           "by_y": 0,
           "steps": 24
@@ -91,8 +90,7 @@
         "method": "debug.mouse",
         "params": {
           "action": "drag",
-          "x": 290,
-          "y": 380,
+          "pane": "focused",
           "by_x": 320,
           "by_y": 0,
           "steps": 24,

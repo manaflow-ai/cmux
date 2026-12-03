@@ -15,7 +15,6 @@ use super::Mux;
 use crate::conversation_store::attachments::{
     DerivedDeclaration, MAX_CHUNK_BYTES, Piece, UploadDeclaration,
 };
-use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// Attachment uploads, reads and download links on an authenticated
 /// WebSocket connection (a page that presented the daemon's credential or
@@ -120,7 +119,7 @@ pub(super) struct LinkParams {
 /// WebSocket connection (never a relayed remote device).
 fn require_owner_client(mux: &Mux, client: u64) -> anyhow::Result<()> {
     anyhow::ensure!(
-        mux.control_clients().is_owner_client(client),
+        mux.control_clients.is_owner_client(client),
         "local attachments require a trusted local or authenticated WebSocket connection"
     );
     Ok(())

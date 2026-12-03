@@ -32,7 +32,7 @@ extension AgentHandlers {
             if let pane { open(pane) }
             return
         case .overTopPage?:
-            if !openChatWorkspace(invocation, context: context, seed: AgentPaneSeedSource(seed)) { context.refuse(MiscHandlerStrings.noPane) }
+            if !openChatWorkspaceOverTopPage(invocation, context: context, seed: seed) { context.refuse(MiscHandlerStrings.noPane) }
             return
         case .refuse?, nil:
             return context.refuse(MiscHandlerStrings.noPane)
@@ -99,7 +99,7 @@ extension AgentHandlers {
         case .pending: .pending
         }
         let targetLocal = invocation.target.map { AgentChatPlacement.resolve($0, services: context.services)?.daemon.isLocal == true } ?? false
-        let facts = WindowRules.ChatHostFacts(route: route, ready: destination.opens, cancelled: Task.isCancelled,
+        let facts = WindowRules.ChatHostFacts(route: route, ready: destination.isReady, cancelled: Task.isCancelled,
                                               targeted: invocation.target != nil, targetLocal: targetLocal,
                                               activeLocal: context.services.activeDaemon.isLocal)
         guard let plan = WindowRules().chatHostPlan(facts) else {
@@ -159,13 +159,14 @@ extension AgentHandlers {
                 let account = services.cloud.account
                 await session.refreshIfMaybePaused() // the idle auto-pause may have parked it behind the app's record
                 if session.daemon.connection == nil { session.machine.status == .paused ? session.attach(origin: CloudHandlers.connectOrigin(for: invocation)) : session.connect(origin: CloudHandlers.connectOrigin(for: invocation)) }
-                let connected = await session.linkUp(within: CloudStartSession.connectWait) // ends on a refused link, which says why below
+                let connected = await CloudWait.holds(within: CloudStartSession.connectWait) {
+                    session.resumeFailure != nil || (session.daemon.connection != nil && AgentTabStore.registryHost(of: session.daemon) != nil)
+                }
                 guard connected, session.resumeFailure == nil, services.cloud.account == account,
                       services.cloud.isSignedIn, services.cloud.hasLoadedCurrentMachines,
                       services.machines.session(machine) === session else {
                     return .failure(ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected))
                 }
-                if session.linkRefusal.refused, let ended = session.linkEnded { return .failure(ActionWorkFailure(ended)) }
                 let anchor: (id: String, pane: PaneModel)
                 if let target = invocation.target {
                     guard let placement = AgentChatPlacement.resolve(target, services: services),
@@ -190,7 +191,9 @@ extension AgentHandlers {
                 return .failure(ActionWorkFailure(failure.message))
             } catch is CancellationError {
                 return .failure(ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected))
-            } catch { services.daemon.logger.error("new-conversation-tab (agent, cloud) failed: \(String(describing: error), privacy: .public)"); return .failure(ActionWorkFailure(RefusalStrings.agentTabCreateFailed)) }
+            } catch {
+                return .failure(ActionWorkFailure(RefusalStrings.agentTabCreateFailed))
+            }
         }
         context.registry.track(result: task)
     }
@@ -237,26 +240,30 @@ extension AgentHandlers {
             services.registry.track(result: try place.openTab(seed: seed, selects: selects, services: services))
         } catch let failure as ActionFailure {
             services.registry.refuse(failure.message)
-        } catch { place.daemon.logger.error("new-conversation-tab (agent, targeted) failed: \(String(describing: error), privacy: .public)"); services.registry.refuse(RefusalStrings.agentTabCreateFailed) }
+        } catch {
+            services.registry.refuse(RefusalStrings.agentTabCreateFailed)
+        }
         return true
     }
 
-    /// A new workspace in the active window with the chat as its only tab, when that window shows a top page (its panes never mount for a
-    /// chat), or for a person's New Cloud Chat (`cloud`, cmux#45947): this Mac's, its row the Cloud chat's from the click, taken on its machine.
-    static func openChatWorkspace(_ invocation: ActionInvocation, context: AppActionContext, seed source: AgentPaneSeedSource, cloud: Bool = false) -> Bool {
+    /// A new workspace in the active window with the chat as its only tab, when that window shows
+    /// a top page: the workspace under the page stays parked, and its panes never mount for a
+    /// chat to open in. False when the daemon cannot hold a chat.
+    private static func openChatWorkspaceOverTopPage(_ invocation: ActionInvocation, context: AppActionContext,
+                                                     seed: AgentPaneSeed) -> Bool {
         let services = context.services
-        let daemon = cloud ? services.machines.local : services.activeDaemon
-        guard let windowID = context.activeWindow?.state.id, services.agentTabs.canHost(on: daemon) else { return false }
+        let daemon = services.activeDaemon
+        guard let window = context.activeWindow, services.agentTabs.canHost(on: daemon) else { return false }
+        let windowID = window.state.id
         context.registry.track(Task { @MainActor in
-            let seed = await source.peek() ?? AgentPaneSeed()
             var spawn = WorkspaceSpawn(cwd: seed.cwd)
             spawn.firstChat = seed
             do {
-                let id = try await services.windows.createWorkspace(spawn, on: daemon, into: windowID); if cloud { services.cloudStartTitles.beginWorkspace(id) }
+                _ = try await services.windows.createWorkspace(spawn, on: daemon, into: windowID)
                 return nil
             } catch {
                 daemon.logger.error("agent chat workspace over a top page failed: \(String(describing: error), privacy: .public)")
-                return ActionWorkFailure(log: "new agent chat: \(error)")
+                return ActionWorkFailure("new agent chat: \(error)")
             }
         })
         return true

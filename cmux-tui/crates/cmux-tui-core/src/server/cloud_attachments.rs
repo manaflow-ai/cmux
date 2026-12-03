@@ -31,7 +31,6 @@ use crate::conversation_store::attachments::{
 };
 
 pub(super) use crate::cloud_conversations::CLOUD_ATTACHMENTS_CAPABILITY as CAPABILITY;
-use crate::server::remote_relay::MuxRemoteRelayExt;
 
 fn variant_name(piece: Piece) -> Option<&'static str> {
     match piece {

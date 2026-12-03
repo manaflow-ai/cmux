@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 import { retireAllTeamHubs } from "../src/index.ts"
 import { memoryStore } from "../src/store.ts"
 import { userHubName, uuidToBytes, type TeamHub } from "../src/team-hub.ts"
-import { call, connect, DEV_PROJECT, PROD_PROJECT, register, token, worker, type Sock, waitDeadline } from "./helpers.ts"
+import { call, connect, DEV_PROJECT, PROD_PROJECT, register, token, worker, type Sock } from "./helpers.ts"
 
 /**
  * The hub is per user (PROTOCOL.md "Signaling WebSocket"): uma and vic are both members of team-u, and
@@ -111,7 +111,7 @@ describe("per-user hub isolation (two users on one team)", () => {
     await um.until((s) => s.frames.some((f) => f.type === "signal"))
 
     // Vic's phone to uma's online Mac: refused as not_owner (never "offline", which would tell it exists).
-    for (const kind of ["webrtc-offer", "wg-init", "wg-endpoints", "webrtc-ice", "tailnet-init", "bye"]) vp.send(offer(vicPhone, umaMac, crypto.randomUUID(), kind))
+    for (const kind of ["webrtc-offer", "wg-init", "wg-endpoints", "webrtc-ice", "bye"]) vp.send(offer(vicPhone, umaMac, crypto.randomUUID(), kind))
     // Riding uma's session, in either direction, from vic's phone and vic's Mac.
     vp.send(offer(vicPhone, umaMac, sessionId, "wg-endpoints"))
     vm.send(offer(vicMac, umaPhone, sessionId, "wg-resp"))
@@ -119,17 +119,17 @@ describe("per-user hub isolation (two users on one team)", () => {
     vm.send(offer(vicMac, umaPhone))
     // A spoofed from.
     vp.send(offer(umaPhone, umaMac))
-    await vp.until((s) => errors(s).length === 8)
+    await vp.until((s) => errors(s).length === 7)
     await vm.until((s) => errors(s).length === 2)
-    expect(errors(vp).slice(0, 7).every((e) => e.code === "not_owner")).toBe(true)
-    expect(errors(vp)[7]).toMatchObject({ code: "bad_request" })
+    expect(errors(vp).slice(0, 6).every((e) => e.code === "not_owner")).toBe(true)
+    expect(errors(vp)[6]).toMatchObject({ code: "bad_request" })
     expect(errors(vm).every((e) => e.code === "not_owner")).toBe(true)
     // Uma's own Mac (also offline) is equally unknown to vic: same refusal.
     um.ws.close(1000, "done")
     await up.until((s) => s.frames.some((f) => f.type === "presence" && f.mac.deviceId === umaMac && !f.mac.online))
     vp.send(offer(vicPhone, umaMac))
-    await vp.until((s) => errors(s).length === 9)
-    expect(errors(vp)[8]).toMatchObject({ code: "not_owner" })
+    await vp.until((s) => errors(s).length === 8)
+    expect(errors(vp)[7]).toMatchObject({ code: "not_owner" })
 
     // Retired relay frames addressed to uma's devices are never forwarded either.
     const frame = new Uint8Array(36)
@@ -232,13 +232,13 @@ describe("per-user hub: one user's own devices", () => {
     const owner = "wes"
     const mac = crypto.randomUUID()
     // A Mac registered before per-user hubs: in the database only, never announced to this hub.
-    const r = await memoryStore().upsertDevice({ deviceId: mac, space: "", ownerUserId: owner, teamId: `personal-${owner}`, kind: "mac", name: "Old Mac", wgPublicKey: null })
+    const r = await memoryStore().upsertDevice({ deviceId: mac, ownerUserId: owner, teamId: `personal-${owner}`, kind: "mac", name: "Old Mac", wgPublicKey: null })
     expect(r).not.toBe("not_owner")
     const wes = await token(owner)
     const phone = await register(wes, "phone", `personal-${owner}`)
     const p = await connect(wes, `personal-${owner}`, phone)
     await hello(p)
-    expect(p.frames[0].macs).toEqual([{ deviceId: mac, name: "Old Mac", online: false, lastSeenAt: null, ownerUserId: owner, kind: null }])
+    expect(p.frames[0].macs).toEqual([{ deviceId: mac, name: "Old Mac", online: false, lastSeenAt: null, ownerUserId: owner }])
     // And the phone can dial it once it connects.
     const m = await connect(wes, `personal-${owner}`, mac)
     p.send(offer(phone, mac))
@@ -281,7 +281,7 @@ describe("migration from team hubs", () => {
         macs: state.storage.sql.exec(`SELECT count(*) AS n FROM macs`).one().n as number,
         open: state.getWebSockets().filter((w) => !(w.deserializeAttachment() as { replaced?: boolean }).replaced).length
       }))
-    const deadline = waitDeadline()
+    const deadline = Date.now() + 3000
     let t = await tables()
     while ((t.macs || t.open) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 50))
@@ -359,7 +359,7 @@ describe("migration from team hubs", () => {
     await runInDurableObject(legacy, (hub) => {
       delete (hub as unknown as { retireTeamHub?: unknown }).retireTeamHub
     })
-    const deadline = waitDeadline()
+    const deadline = Date.now() + 3000
     while ((await open()) > 0 && Date.now() < deadline) {
       // The phone keeps polling, as the app does every 4 s while its Mac looks offline.
       await call("GET", "/v1/teams/team-legacy-3/macs", uma)
@@ -388,7 +388,7 @@ describe("migration from team hubs", () => {
       }
     })
     const open = () => runInDurableObject(legacy, (_hub, state) => state.getWebSockets().filter((w) => w.readyState === WebSocket.OPEN).length)
-    const deadline = waitDeadline()
+    const deadline = Date.now() + 3000
     do {
       expect((await call("GET", "/v1/me/macs", uma)).status).toBe(200)
       await new Promise((r) => setTimeout(r, 50))
@@ -415,8 +415,8 @@ describe("migration from team hubs", () => {
     // A primary-project Mac in a Stack team and a non-primary one in a personal space, as the database has them.
     const dev = crypto.randomUUID()
     const prod = crypto.randomUUID()
-    await memoryStore().upsertDevice({ deviceId: dev, space: "", ownerUserId: "zed", teamId: "team-sweep", kind: "mac", name: "Zed", wgPublicKey: null })
-    await memoryStore().upsertDevice({ deviceId: prod, space: "", ownerUserId: `${PROD_PROJECT}:zed`, teamId: "personal-zed", kind: "mac", name: "Zed prod", wgPublicKey: null })
+    await memoryStore().upsertDevice({ deviceId: dev, ownerUserId: "zed", teamId: "team-sweep", kind: "mac", name: "Zed", wgPublicKey: null })
+    await memoryStore().upsertDevice({ deviceId: prod, ownerUserId: `${PROD_PROJECT}:zed`, teamId: "personal-zed", kind: "mac", name: "Zed prod", wgPublicKey: null })
     const openDev = await parkIn("team-sweep", dev)
     const openProd = await parkIn(`${PROD_PROJECT}:personal-zed`, prod)
     const r = await retireAllTeamHubs(env as never)

@@ -6,7 +6,6 @@
 use super::super::*;
 use super::events::{Step, step};
 use crate::conversation_store::ConversationEvent;
-use crate::server::remote_relay::MuxRemoteRelayExt;
 
 struct Conn {
     id: u64,
@@ -16,7 +15,7 @@ struct Conn {
 
 fn conn(mux: &Arc<Mux>) -> Conn {
     let (writer, outbound) = tests::captured_writer();
-    let id = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let id = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     Conn { id, writer, outbound }
 }
 

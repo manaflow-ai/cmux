@@ -1,14 +1,14 @@
-// Debug-only perf measurement for the agent pane, driven by the DEBUG `debug.agent_pane` socket method via `window.cmuxAcpmuxDebug`.
-// Inert until the first debug call sets `acpmuxPerf.enabled`; the render path pays one boolean check.
-
-import { type KeyPresentation, KeyPresentationMarks } from "./keyPresentation";
+// Debug-only performance measurement for the agent pane, driven by the
+// DEBUG `debug.agent_pane` socket method through `window.cmuxAcpmuxDebug`.
+// Everything here is inert until the first debug call sets `acpmuxPerf.enabled`:
+// the render path then pays one boolean check per render.
 
 /** Rounds to hundredths, as the native pane's stats do. */
 export function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-/** Value at fraction `p` of ascending `sorted`, index round((n-1)*p); 0 if empty. */
+/** The value at fraction `p` of `sorted` (ascending), index round((n-1)*p); 0 when empty. */
 export function percentile(sorted: ArrayLike<number>, p: number): number {
   if (sorted.length === 0) return 0;
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.round((sorted.length - 1) * p)))];
@@ -47,7 +47,7 @@ export type FrameStats = {
   dropped_frames: number;
 };
 
-/** Frame timing from display-frame timestamps, shaped like the native pane's `fling_stats`. */
+/** Frame timing from display-frame timestamps, the shape of the native pane's `fling_stats`. */
 export function frameStats(timestamps: number[], nominal: number): FrameStats {
   const intervals = intervalsOf(timestamps).sort((a, b) => a - b);
   return {
@@ -62,13 +62,11 @@ export function frameStats(timestamps: number[], nominal: number): FrameStats {
 }
 
 /** p50/p95/max of `values` (unsorted), rounded. */
-export function summary(values: number[]): { p50_ms: number; p95_ms: number; p99_ms: number; max_ms: number } {
+export function summary(values: number[]): { p50_ms: number; p95_ms: number; max_ms: number } {
   const sorted = [...values].sort((a, b) => a - b);
   return {
     p50_ms: round2(percentile(sorted, 0.5)),
     p95_ms: round2(percentile(sorted, 0.95)),
-    // The tail the under-load harnesses report beside p95 (cmuxterm-hq docs/design/chat-instant-under-load.md, "The bench": "key to frame p50, p95, p99 and max").
-    p99_ms: round2(percentile(sorted, 0.99)),
     max_ms: round2(sorted.at(-1) ?? 0),
   };
 }
@@ -76,7 +74,7 @@ export function summary(values: number[]): { p50_ms: number; p95_ms: number; p99
 /** Pixel extent [top, bottom) of one run of mounted rows. */
 export type MountedSpan = readonly [top: number, bottom: number];
 
-/** True when the mounted runs (as a fast scroll mounts them) leave part of the viewport empty. */
+/** True when the mounted rows (separate runs, as a fast scroll mounts them) leave part of the viewport empty. */
 export function isBlank(
   mounted: readonly MountedSpan[],
   scrollTop: number,
@@ -86,11 +84,11 @@ export function isBlank(
   const viewTop = Math.max(0, scrollTop);
   const viewBottom = Math.min(contentHeight, scrollTop + viewportHeight);
   if (viewBottom <= viewTop) return false;
-  // Runs are split by unmounted rows, so one run must cover the whole view.
+  // Runs are separated by rows that are not mounted, so one run has to hold the whole view.
   return !mounted.some(([top, bottom]) => top <= viewTop + 0.5 && bottom >= viewBottom - 0.5);
 }
 
-/** Fixed-capacity ring of per-frame samples; the oldest is overwritten. */
+/** A fixed-capacity ring of per-frame samples; the oldest is overwritten. */
 export class FrameRing {
   readonly capacity: number;
   private readonly interval: Float64Array;
@@ -126,15 +124,9 @@ export class FrameRing {
     this.count = Math.min(this.capacity, this.count + 1);
   }
 
-  /** Samples oldest first. `other` is interval time not in layout or React. */
+  /** Samples oldest first. `other` is the interval not spent in layout or React. */
   samples(): { interval: number; layout: number; react: number; other: number; blank: boolean }[] {
-    const out: {
-      interval: number;
-      layout: number;
-      react: number;
-      other: number;
-      blank: boolean;
-    }[] = [];
+    const out: { interval: number; layout: number; react: number; other: number; blank: boolean }[] = [];
     const start = (this.next - this.count + this.capacity) % this.capacity;
     for (let offset = 0; offset < this.count; offset += 1) {
       const index = (start + offset) % this.capacity;
@@ -150,175 +142,33 @@ export class FrameRing {
   }
 }
 
-/// One key, ms from its keydown event time: `listener` when the page's first keydown listener ran, `work` when
-/// its edit and render finished (task queued from `input`, after ProseMirror/React microtasks), `frame` the next
-/// frame's start, `paint` after it, `submitted` when Chromium presented the frame drawing it, `submittedFloor`
-/// the earliest that can be under Chromium's 4 ms rounding (keyPresentation.ts).
-export type TypingSample = {
-  frame: number;
-  paint: number;
-  listener?: number;
-  /** The key's `beforeinput` reached the window (capture): its keydown and keypress handlers are done. */
-  before_input?: number;
-  /** Its `input` reached the window (capture): the engine's DOM edit is done, the editor's flush not yet. */
-  edited?: number;
-  work?: number;
-  key?: string;
-  /** Same-host epoch clock, to join the native bench's dispatch to this after-frame callback. */
-  paint_epoch_ms?: number;
-  /** Shared rAF timestamp: keys delivered in the same frame callback batch. */
-  frame_timestamp_ms?: number;
-  /** Prompt length in characters once the key painted (a key into a 5,000-character draft is its own row). */
-  chars?: number;
-  /** The key's frame to the next frame: a long one means the key's work dropped a frame. */
-  next_frame_ms?: number;
-  /** Key to the start of the frame that draws it (the rAF's frame time): the wait for the display's tick. */
-  tick?: number;
-  /** That frame's start to the key's own rAF callback: the frame callbacks that ran ahead of it. */
-  ahead?: number;
-} & Partial<KeyPresentation>;
-
-/// The display's frame interval as the keys show it: the fastest tenth of `next_frame_ms`, capped at a 60 Hz frame
-/// (under CPU load even the fastest tenth stretches, and a stretched interval would hide dropped frames).
-export function typingFrameInterval(samples: readonly TypingSample[]): number {
-  const intervals = samples.flatMap((sample) =>
-    sample.next_frame_ms !== undefined && sample.next_frame_ms > 1 ? [sample.next_frame_ms] : [],
-  );
-  if (!intervals.length) return 1000 / 60;
-  return Math.min(
-    1000 / 60,
-    percentile(
-      intervals.sort((a, b) => a - b),
-      0.1,
-    ),
-  );
-}
-
-/// Frames one key dropped against `nominal`: vsyncs between keydown and the frame drawing it (`frame`), plus those its own frame ran over (`next_frame_ms`).
-export function keyDroppedFrames(sample: TypingSample, nominal: number): number {
-  if (!(nominal > 0)) return 0;
-  const waited = Math.max(0, Math.floor(sample.frame / nominal));
-  const ranOver = sample.next_frame_ms === undefined ? 0 : Math.max(0, Math.round(sample.next_frame_ms / nominal) - 1);
-  return waited + ranOver;
-}
-/// Where a chat runs: this Mac, Cloud, or another machine (peer, remote acpmux).
-export type PerfTransport = "local" | "cloud" | "remote";
-/// One send as direct.ts starts it (its optimistic row), for the perf watch's per-send span (perfReporter.ts).
-export type PerfSendMark = {
-  /** `performance.now()` of the send: its composer Enter keydown if within SEND_KEY_WINDOW_MS, else the send call. */
-  start: number;
-  /** Whether `start` is the Enter keydown's event time. */
-  fromKey: boolean;
-  /** The optimistic row's id (`local-<promptId>`), its `data-row-id`. */
-  rowId: string;
-  transport: PerfTransport;
-  freshChat: boolean;
-  rows: number;
-};
-/// A composer Enter this recent, with no key after it, starts a send: a new chat's row draws only once its session exists, and that wait counts too.
-export const SEND_KEY_WINDOW_MS = 30_000;
-/// `promptSent`: the first prompt sent since the handshake (direct.ts, as `session/prompt` goes out).
-export type AgentMark =
-  | "handshakeStart"
-  | "handshakeReady"
-  | "composerReady"
-  | "snapshotPaint"
-  | "promptSent"
-  | "firstToken";
+export type TypingSample = { frame: number; paint: number };
+type AgentMark = "handshakeStart" | "handshakeReady" | "composerReady" | "snapshotPaint" | "firstToken";
 /**
- * Connect-path marks on the wall clock (`Date.now()`), first of each per page load; the relaunch-reconnect bench
- * (scripts/cmux-next/bench_relaunch_reconnect.py) lines them up with the app's launch marks.
- * `handshakeStart` is the first ask (retries keep it); `connectStart`/`connected` bracket the client connect
- * (transport open, `initialize`, first read); `firstEvent` is the shown chat's first event; `liveEvent` the first
- * within LIVE_EVENT_LAG_MS of acpmux recording it (live, past backlog); `painted` is the first `pane.painted`;
- * `transcriptMount` the transcript root's first mount (perf watch page-load span, perfReporter.ts).
+ * The page's connect path on the wall clock (`Date.now()`), the first time of each since the page
+ * loaded: the relaunch-reconnect bench lines them up with the app's launch marks
+ * (scripts/cmux-next/bench_relaunch_reconnect.py). `handshakeStart` is the first ask (a retry
+ * keeps it), `connectStart` and `connected` bracket the client's connect (transport open,
+ * `initialize`, the first read), `firstEvent` is the first event of the shown chat to arrive, and
+ * `liveEvent` the first that arrives within LIVE_EVENT_LAG_MS of when acpmux recorded it: the chat
+ * is live, past any backlog.
  */
-export type LaunchMark =
-  | "handshakeStart"
-  | "handshakeReady"
-  | "connectStart"
-  | "connected"
-  | "firstEvent"
-  | "liveEvent"
-  | "painted"
-  | "transcriptMount"
-  /// The page's first paint report of a chat (App.tsx `pane.painted`): its rows are on screen.
-  | "rowsDrawn"
-  /// The frame that drew acpmux's settled view of the chat was reported (`pane.painted` `settled`).
-  | "settledDrawn"
-  // The connect's steps, for where a restart's time goes (bench/first-load-after-restart.bench.ts WIRE_TRACE=1): the
-  // socket open, `initialize` answered and taken, the open's attach sent and answered, the kept tail drawn.
-  | "socketOpen"
-  | "initialized"
-  | "attachSent"
-  | "attachAnswered"
-  | "restoredTailDrawn"
-  | "tailWhileConnecting";
-/** An event arriving this soon after acpmux recorded it is live, not backlog. */
+type LaunchMark = "handshakeStart" | "handshakeReady" | "connectStart" | "connected" | "firstEvent" | "liveEvent";
+/** An event that arrives this soon after acpmux recorded it is live, not backlog. */
 export const LIVE_EVENT_LAG_MS = 1000;
-/// How many of the newest start states `startStateTrail` keeps.
-const START_TRAIL = 8;
 
-/** Typing latency: keydown time to the next frame and to after it paints. */
+/** Typing latency: keydown event time to the next frame and to after that frame paints. */
 export function typingSummary(samples: TypingSample[]) {
-  const stages = (values: number[]) => ({
-    ...summary(values),
-    p99_ms: round2(
-      percentile(
-        [...values].sort((a, b) => a - b),
-        0.99,
-      ),
-    ),
-  });
-  const nominal = typingFrameInterval(samples);
-  const dropped = samples.map((sample) => keyDroppedFrames(sample, nominal));
   return {
     keys: samples.length,
-    to_frame: stages(samples.map((sample) => sample.frame)),
-    to_paint: stages(samples.map((sample) => sample.paint)),
-    to_submitted: stages(samples.flatMap((sample) => (sample.submitted === undefined ? [] : [sample.submitted]))),
-    to_submitted_floor: stages(
-      samples.flatMap((sample) => (sample.submittedFloor === undefined ? [] : [sample.submittedFloor])),
-    ),
-    submitted_keys: samples.filter((sample) => sample.submitted !== undefined).length,
-    to_listener: stages(samples.flatMap((sample) => (sample.listener === undefined ? [] : [sample.listener]))),
-    to_work: stages(samples.flatMap((sample) => (sample.work === undefined ? [] : [sample.work]))),
-    to_before_input: stages(
-      samples.flatMap((sample) => (sample.before_input === undefined ? [] : [sample.before_input])),
-    ),
-    to_edited: stages(samples.flatMap((sample) => (sample.edited === undefined ? [] : [sample.edited]))),
-    to_tick: stages(samples.flatMap((sample) => (sample.tick === undefined ? [] : [sample.tick]))),
-    tick_to_callback: stages(samples.flatMap((sample) => (sample.ahead === undefined ? [] : [sample.ahead]))),
-    frame_interval_ms: round2(nominal),
-    dropped_frames: dropped.reduce((total, frames) => total + frames, 0),
-    keys_with_drops: dropped.filter((frames) => frames > 0).length,
-    max_chars: samples.reduce((most, sample) => Math.max(most, sample.chars ?? 0), 0),
-    samples: samples.map((sample) => ({ ...sample })),
+    to_frame: summary(samples.map((sample) => sample.frame)),
+    to_paint: summary(samples.map((sample) => sample.paint)),
   };
-}
-
-/// The first task after the frame a key's rAF ran in (style, layout, paint done): `scheduler.postTask` at
-/// user-blocking priority where available. A posted message is default priority: under a stream it ran 35 ms (p50)
-/// to 133 ms (p95) after its key on composer-typing L1, behind ~100 tasks, while the rAF ran at 17 ms (p95).
-/// WebKit lacks `scheduler.postTask` and keeps the posted message.
-export function afterFrame(done: () => void): void {
-  const scheduler = (
-    globalThis as { scheduler?: { postTask?: (task: () => void, options: { priority: string }) => unknown } }
-  ).scheduler;
-  if (typeof scheduler?.postTask === "function") {
-    void scheduler.postTask(done, { priority: "user-blocking" });
-    return;
-  }
-  const channel = new MessageChannel();
-  channel.port1.onmessage = () => {
-    channel.port1.close();
-    done();
-  };
-  channel.port2.postMessage(0);
 }
 
 /**
- * Process-wide recorder. VirtualTranscript reports layout, render time and mounted range; the fling marks each frame.
+ * Process-wide recorder. VirtualTranscript reports layout and render time and
+ * the mounted range; the fling marks one frame per display frame.
  */
 export class AcpmuxPerf {
   enabled = false;
@@ -330,140 +180,59 @@ export class AcpmuxPerf {
   private spansSinceMark = new Map<string, number>();
   private spanFrames: Map<string, number>[] = [];
   private lastMark: number | undefined;
-  /** Pixel extent of each mounted run at the last commit. */
+  /** Pixel extent of each run of mounted rows at the last commit. */
   mounted: MountedSpan[] = [];
   private commitWaiters: ((now: number) => void)[] = [];
   readonly typing: TypingSample[] = [];
-  /** Typing samples pushed since page load (`typing` keeps the newest 4,096); the perf watch reads past its last count. */
-  typingPushed = 0;
   private agentMarks: Partial<Record<AgentMark, number>> = {};
-  /// A new chat's start state as frames show it (New Tab chip folder, hero project, its Do not work in a project check): first one drawn, and when it last changed.
-  private startState: { shown: string; first: number; final: number; changes: number; trail: string[] } | undefined;
+  /// A new chat's start state as its frames show it (the New Tab chip's folder, the hero's project
+  /// and its Do not work in a project check): the first one drawn, and when it last changed.
+  private startState: { shown: string; first: number; final: number; changes: number } | undefined;
   private launchMarks: Partial<Record<LaunchMark, number>> = {};
   private handshakeAttempts = 0;
   private keyListener: ((event: KeyboardEvent) => void) | undefined;
-  private keyTarget: Pick<Document, "addEventListener" | "removeEventListener"> | undefined;
-  /// Told each agent mark as kept (perf watch new-chat span, perfReporter.ts); unset while off.
-  markListener: ((stage: AgentMark, at: number) => void) | undefined;
-  /// Told each launch mark as kept (ms since 1970; action trace, actionTrace.ts); unset while off.
-  launchListener: ((stage: LaunchMark, at: number) => void) | undefined;
-  /// Perf watch per-send, token and chat-switch hooks (perfReporter.ts); unset while off.
-  sendListener: ((send: PerfSendMark) => void) | undefined;
-  tokenListener: ((at: number) => void) | undefined;
-  switchListener: ((sessionId: string, at: number, transport: () => PerfTransport) => void) | undefined;
-  /// Last composer Enter keydown time (`event.timeStamp`), while measuring.
-  private lastEnterAt: number | undefined;
 
-  /** Typing samples pushed after the first `count` (`typingPushed`) that `typing` still holds, oldest first. */
-  typingAfter(count: number): TypingSample[] {
-    const fresh = Math.min(this.typing.length, Math.max(0, this.typingPushed - count));
-    return fresh ? this.typing.slice(this.typing.length - fresh) : [];
-  }
-
-  /** Turns measurement on; installs the composer key listener once (chat and New Tab). */
+  /** Turns measurement on; installs the composer key listener once. */
   enable(
-    target: Pick<Document, "addEventListener" | "removeEventListener"> | undefined = typeof document === "undefined"
-      ? undefined
-      : document,
+    target: Pick<Document, "addEventListener"> | undefined = typeof document === "undefined" ? undefined : document,
   ): void {
     this.enabled = true;
     if (this.keyListener || !target) return;
-    const page = target;
-    // The frame-presented mark needs a real document (tests pass a bare target).
-    const presented =
-      typeof Document !== "undefined" && target instanceof Document ? new KeyPresentationMarks(target) : undefined;
     this.keyListener = (event) => {
       const element = event.target as Element | null;
-      // Chat composer and New Tab omnibar keys (Lawrence 2026-11-13).
-      if (!element?.closest?.(".acpmux-composer, .nt-composer")) return;
+      if (!element?.closest?.(".acpmux-composer")) return;
       const start = event.timeStamp;
-      // Any other composer key clears it: Enter starts a send only if nothing was typed after.
-      this.lastEnterAt = event.key === "Enter" && !event.shiftKey && !event.isComposing ? start : undefined;
-      const sample: TypingSample = {
-        frame: 0,
-        paint: 0,
-        listener: performance.now() - start,
-        key: event.key,
-      };
-      presented?.mark(start, (presentation) => Object.assign(sample, presentation));
-      // The key's edit finishes in its own task: `input` reaches the document last (bubbling), after the field's and React's handlers and their microtasks (editor flush, React sync render/commit). A microtask from here ends the key's work. A later point (posted message) also counted earlier work: on Mac WebKit the next frame ran first on nearly every key, so `to_work` read the frame wait (goal typing-latency). `to_frame` keeps the frame.
-      const input = () => queueMicrotask(() => (sample.work ??= performance.now() - start));
-      page.addEventListener("input", input, { once: true });
-      // For `to_work` (goal typing-latency): window capture listeners run first, so `before_input` ends the keydown/keypress handlers and `edited` the engine's edit (WebKit insert, style, layout), before the editor's flush after the first `input` handler.
-      const view = (page as Partial<Document>).defaultView;
-      const beforeInput = () => (sample.before_input ??= performance.now() - start);
-      const edited = () => (sample.edited ??= performance.now() - start);
-      view?.addEventListener("beforeinput", beforeInput, { once: true, capture: true });
-      view?.addEventListener("input", edited, { once: true, capture: true });
-      requestAnimationFrame((timestamp) => {
+      requestAnimationFrame(() => {
         const frame = performance.now();
-        // Handle for traces on the key's frame callback and paint (bench/keyFrameTrace.ts).
-        performance.mark?.("acpmux:key-frame");
-        sample.frame_timestamp_ms = timestamp;
-        sample.tick = timestamp - start;
-        sample.ahead = frame - timestamp;
-        page.removeEventListener("input", input);
-        view?.removeEventListener("beforeinput", beforeInput, true);
-        view?.removeEventListener("input", edited, true);
-        afterFrame(() => {
-          performance.mark?.("acpmux:key-paint");
-          sample.frame = frame - start;
-          const painted = performance.now();
-          sample.paint = painted - start;
-          sample.paint_epoch_ms = performance.timeOrigin + painted;
-          // Read after the paint mark, so it is not in the key's time.
-          const field = element.closest?.('[contenteditable="true"], textarea, input') ?? element;
-          const value = (field as { value?: unknown }).value;
-          sample.chars = typeof value === "string" ? value.length : (field.textContent?.length ?? 0);
-          this.typing.push(sample);
-          this.typingPushed += 1;
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          this.typing.push({ frame: frame - start, paint: performance.now() - start });
           if (this.typing.length > 4096) this.typing.shift();
-          // One more frame, then none: did the key's own frame run long.
-          requestAnimationFrame((next) => {
-            sample.next_frame_ms = next - timestamp;
-          });
-        });
+          channel.port1.close();
+        };
+        channel.port2.postMessage(0);
       });
     };
-    this.keyTarget = target;
     target.addEventListener("keydown", this.keyListener as EventListener, true);
   }
 
-  /** Turns measurement off and removes the composer key listener. */
-  disable(): void {
-    this.enabled = false;
-    if (this.keyListener && this.keyTarget)
-      this.keyTarget.removeEventListener("keydown", this.keyListener as EventListener, true);
-    this.keyListener = undefined;
-    this.keyTarget = undefined;
-  }
-
-  /** Lifecycle marks for the warm-chat before/after capture. */
+  /** Lifecycle marks used by the warm-chat before/after capture. */
   markAgent(stage: AgentMark): void {
     if (stage === "handshakeStart") {
       delete this.agentMarks.handshakeReady;
       delete this.agentMarks.composerReady;
-      delete this.agentMarks.promptSent;
       delete this.agentMarks.firstToken;
     }
-    if ((stage === "firstToken" || stage === "promptSent") && this.agentMarks[stage] !== undefined) return;
-    const at = performance.now();
-    this.agentMarks[stage] = at;
-    this.markListener?.(stage, at);
+    if (stage === "firstToken" && this.agentMarks.firstToken !== undefined) return;
+    this.agentMarks[stage] = performance.now();
   }
 
   /** The start state a frame shows (`shown`, any stable text); recorded always, a string compare per change. */
   noteStartState(shown: string, now = performance.now()): void {
     const state = this.startState;
-    if (!state) this.startState = { shown, first: now, final: now, changes: 0, trail: [shown] };
+    if (!state) this.startState = { shown, first: now, final: now, changes: 0 };
     else if (state.shown !== shown)
-      this.startState = {
-        shown,
-        first: state.first,
-        final: now,
-        changes: state.changes + 1,
-        trail: [...state.trail, shown].slice(-START_TRAIL),
-      };
+      this.startState = { shown, first: state.first, final: now, changes: state.changes + 1 };
   }
 
   /** The start the frames show now (`noteStartState`), for a bench to compare runs. */
@@ -471,12 +240,7 @@ export class AcpmuxPerf {
     return this.startState?.shown;
   }
 
-  /** Starts shown, first to now (last few), so a bench can see a flash between. */
-  startStateTrail(): string[] {
-    return this.startState ? [...this.startState.trail] : [];
-  }
-
-  /** A New Tab page adopted again (Cmd-T on a spare): start state is measured from here. */
+  /** A New Tab page adopted again (Cmd-T on a spare): its start state is measured from there. */
   resetStartState(): void {
     this.startState = undefined;
   }
@@ -484,12 +248,7 @@ export class AcpmuxPerf {
   /** Records `stage` on the wall clock once per page (`LaunchMark`). */
   markLaunch(stage: LaunchMark, now = Date.now()): void {
     if (stage === "handshakeStart") this.handshakeAttempts += 1;
-    if (this.launchMarks[stage] !== undefined) return;
-    this.launchMarks[stage] = now;
-    this.launchListener?.(stage, now);
-    // Also a user-timing mark, so traces (DevTools, bench/chat-floor.bench.ts) show it.
-    if (typeof performance !== "undefined" && typeof performance.mark === "function")
-      performance.mark(`acpmux:${stage}`);
+    if (this.launchMarks[stage] === undefined) this.launchMarks[stage] = now;
   }
 
   /** An event of the shown chat arrived; `at` is when acpmux recorded it (ms since 1970). */
@@ -500,58 +259,23 @@ export class AcpmuxPerf {
       this.launchMarks.liveEvent = now;
   }
 
-  /** Launch marks (ms since 1970) and the number of handshakes asked. */
+  /** The page's launch marks (ms since 1970) and how many handshakes it asked for. */
   launchTimeline(): Record<string, number> {
     const value: Record<string, number> = { handshake_attempts: this.handshakeAttempts };
     if (typeof performance !== "undefined" && Number.isFinite(performance.timeOrigin))
       value.page_origin_epoch_ms = Math.round(performance.timeOrigin);
     for (const [name, at] of Object.entries(this.launchMarks)) if (at !== undefined) value[`${name}_epoch_ms`] = at;
-    // Last layout shift (Layout Instability API, Chromium), count and sum: the relaunch bench checks whether the chat moved after its settled frame.
-    if (layoutShifts.count > 0) {
-      value.lastShift_epoch_ms = Math.round(performance.timeOrigin + layoutShifts.last);
-      value.layout_shift_count = layoutShifts.count;
-      value.layout_shift_sum = Math.round(layoutShifts.sum * 10_000) / 10_000;
-    }
     return value;
-  }
-
-  /**
-   * A send started (direct.ts, as its optimistic row draws): the perf watch's per-send span. One boolean check while off; `info` is only called while measuring.
-   */
-  markSend(info: () => Omit<PerfSendMark, "start" | "fromKey">): void {
-    if (!this.enabled || !this.sendListener) return;
-    const now = performance.now();
-    const key = this.lastEnterAt;
-    this.lastEnterAt = undefined;
-    const fromKey = key !== undefined && key <= now && now - key <= SEND_KEY_WINDOW_MS;
-    this.sendListener({ ...info(), start: fromKey ? key : now, fromKey });
-  }
-
-  /** Agent text arrived (every chunk; direct.ts): the per-send span's first token. */
-  markToken(): void {
-    if (!this.enabled || !this.tokenListener) return;
-    this.tokenListener(performance.now());
-  }
-
-  /** Another chat was selected (direct.ts `selectOnce`): the chat-switch span. */
-  markChatSwitch(sessionId: string, transport: () => PerfTransport): void {
-    if (!this.enabled || !this.switchListener) return;
-    this.switchListener(sessionId, performance.now(), transport);
-  }
-
-  /** Agent marks since the last handshake, on `performance.now()`'s clock. */
-  agentMarkTimes(): Partial<Record<AgentMark, number>> {
-    return { ...this.agentMarks };
   }
 
   agentLatency(): Record<string, number> {
     const start = this.agentMarks.handshakeStart;
     const value: Record<string, number> = {};
-    // First frame to the frame whose start state stayed (0: first was final).
+    // First frame to the frame whose start state stayed (0: the first frame was final).
     if (this.startState) {
       value.start_state_final_ms = round2(this.startState.final - this.startState.first);
       value.start_state_changes = this.startState.changes;
-      // Wall-clock time of the final one, so a same-Mac bench can time it from its key press.
+      // Wall-clock time of the final one, so a bench on the same Mac times it from its own key press.
       value.start_state_final_epoch_ms = round2(performance.timeOrigin + this.startState.final);
     }
     for (const [name, at] of Object.entries(this.agentMarks)) {
@@ -565,7 +289,8 @@ export class AcpmuxPerf {
     return value;
   }
 
-  /** Adds `ms` to the current frame's named span; also renders per component since `resetRenders` (tests). */
+  /** Adds `ms` to the named span of the current frame (client reduce, row derivation, a flush). */
+  /** Renders per component since `resetRenders` (tests: a streamed chunk renders only its row). */
   readonly renders = new Map<string, number>();
 
   /** Counts one render of `name` while measuring. */
@@ -578,26 +303,18 @@ export class AcpmuxPerf {
     this.renders.clear();
   }
 
-  /** Records the direct client took while measuring: live ones reduced (`apply`), gap-read ones merged (`fetchMissedEvents`), and the newest seq (session-scale-scroll.bench.ts: what a hidden page works on, and that it caught up once shown). */
-  readonly records = { applied: 0, read: 0, newest: 0 };
-
-  recordsTaken(kind: "applied" | "read", count: number, seq: number): void {
-    if (!this.enabled) return;
-    this.records[kind] += count;
-    if (seq > this.records.newest) this.records.newest = seq;
-  }
-
-  /// Rows unmounted in the running commit: one mounted again in the same commit was remounted in place (key or type changed), redrawing from nothing.
+  /// Rows unmounted in the commit now running: a row mounted again in the same commit was remounted
+  /// in place (its key or its type changed), which redraws it from nothing.
   private unmountedNow = new Set<string>();
 
-  /** A row mounted (`mount:<id>`); one unmounted in this same commit counts `remount:<id>`. */
+  /** A transcript row mounted (`mount:<id>`); one unmounted in this same commit counts `remount:<id>`. */
   rowMounted(id: string): void {
     if (!this.enabled) return;
     this.render(`mount:${id}`);
     if (this.unmountedNow.has(id)) this.render(`remount:${id}`);
   }
 
-  /** A row unmounted; the set clears when the commit's synchronous work ends. */
+  /** A transcript row unmounted; the set clears once the commit's synchronous work ends. */
   rowUnmounted(id: string): void {
     if (!this.enabled) return;
     if (this.unmountedNow.size === 0) queueMicrotask(() => this.unmountedNow.clear());
@@ -624,7 +341,7 @@ export class AcpmuxPerf {
     this.layoutSinceMark += ms;
   }
 
-  /** A VirtualTranscript commit: render-start to commit took `ms`, `layoutMs` of it geometry. */
+  /** A VirtualTranscript commit: render-start to commit took `ms`, `layoutMs` of it in geometry. */
   commit(ms: number, layoutMs: number, mounted: MountedSpan[], now: number): void {
     this.reactSinceMark += Math.max(0, ms - layoutMs);
     this.mounted = mounted;
@@ -633,7 +350,7 @@ export class AcpmuxPerf {
     for (const resolve of waiters) resolve(now);
   }
 
-  /** Resolves with the next VirtualTranscript commit time, or undefined after `timeoutMs`. */
+  /** Resolves with the time of the next VirtualTranscript commit, or undefined after `timeoutMs`. */
   nextCommit(timeoutMs = 10_000): Promise<number | undefined> {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -658,7 +375,7 @@ export class AcpmuxPerf {
     this.spanFrames = [];
   }
 
-  /** One display frame at `now`; `blank` means the viewport shows past the mounted rows. */
+  /** One display frame at `now`; `blank` is whether the viewport shows past the mounted rows. */
   markFrame(now: number, blank: boolean): void {
     if (this.lastMark !== undefined) {
       this.ring.push(now - this.lastMark, this.layoutSinceMark, this.reactSinceMark, blank);
@@ -701,19 +418,3 @@ export class AcpmuxPerf {
 }
 
 export const acpmuxPerf = new AcpmuxPerf();
-
-/// Every layout shift with no recent input, from page start: one buffered observer, so shifts before this module ran count. Engines without the API (WebKit) record none.
-const layoutShifts = { count: 0, sum: 0, last: 0 };
-if (
-  typeof PerformanceObserver !== "undefined" &&
-  (PerformanceObserver.supportedEntryTypes ?? []).includes("layout-shift")
-) {
-  new PerformanceObserver((list) => {
-    for (const entry of list.getEntries() as (PerformanceEntry & { value?: number; hadRecentInput?: boolean })[]) {
-      if (entry.hadRecentInput) continue;
-      layoutShifts.count += 1;
-      layoutShifts.sum += entry.value ?? 0;
-      layoutShifts.last = Math.max(layoutShifts.last, entry.startTime);
-    }
-  }).observe({ type: "layout-shift", buffered: true });
-}

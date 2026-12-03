@@ -8119,137 +8119,6 @@
         }
       }
     },
-    "diffViewer.viewedProgressShort": {
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "تمت مشاهدة {viewed} من {total}"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pregledano {viewed} od {total}"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{viewed} af {total} set"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{viewed} von {total} angesehen"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{viewed} of {total} viewed"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{viewed} de {total} vistos"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{viewed} sur {total} vus"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{viewed} di {total} visti"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{total} 件中 {viewed} 件確認済み"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "បានមើល {viewed} ក្នុងចំណោម {total}"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{total}개 중 {viewed}개 확인함"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{viewed} av {total} sett"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Obejrzano {viewed} z {total}"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{viewed} de {total} vistos"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Просмотрено {viewed} из {total}"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ดูแล้ว {viewed} จาก {total}"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{total} içinden {viewed} görüldü"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Переглянуто {viewed} з {total}"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đã xem {viewed}/{total}"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已查看 {viewed}/{total}"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已檢視 {viewed}/{total}"
-          }
-        }
-      }
-    },
     "diffViewer.filterAddedFiles": {
       "extractionState": "manual",
       "localizations": {
@@ -13099,127 +12968,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا توجد تغييرات"
+            "value": "لم يتم العثور على فروق للملفات في مدخلات الرقعة."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nema promjena"
+            "value": "Nema razlika datoteka u unesenoj zakrpi."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ingen ændringer"
+            "value": "Ingen filforskelle fundet i patch-input."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keine Änderungen"
+            "value": "Keine Datei-Diffs in Patch-Eingabe gefunden."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No changes"
+            "value": "No file diffs found in patch input."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No hay cambios"
+            "value": "No se encontraron diferencias de archivo en la entrada del parche."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aucune modification"
+            "value": "Aucun diff de fichier trouvé dans le patch fourni."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nessuna modifica"
+            "value": "Nessuna differenza di file trovata nella patch."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "変更はありません"
+            "value": "パッチにファイルの差分がありません。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "គ្មានការផ្លាស់ប្តូរ"
+            "value": "រកមិនឃើញភាពខុសគ្នាឯកសារក្នុងបំណះទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "변경 사항 없음"
+            "value": "패치 입력에서 파일 변경 사항을 찾을 수 없습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ingen endringer"
+            "value": "Ingen filforskjeller funnet i patch-inndata."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brak zmian"
+            "value": "Nie znaleziono różnic plików w łatce."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nenhuma alteração"
+            "value": "Nenhuma diferença de arquivo encontrada no patch."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Нет изменений"
+            "value": "В патче не найдены различия файлов."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ไม่มีการเปลี่ยนแปลง"
+            "value": "ไม่พบความแตกต่างของไฟล์ในแพตช์"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Değişiklik yok"
+            "value": "Yama girdisinde dosya farkı bulunamadı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Немає змін"
+            "value": "У патчі не знайдено відмінностей файлів."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没有更改"
+            "value": "在补丁输入中未找到文件差异。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "沒有變更"
+            "value": "在修補檔輸入中找不到檔案差異。"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không có thay đổi"
+            "value": "Không tìm thấy diff tệp nào trong đầu vào patch."
           }
         }
       }
@@ -14674,127 +14543,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذر عرض هذه الفروقات."
+            "value": "تعذر عرض هذه الفروقات. تحقق من مدخلات الرقعة وحاول مرة أخرى."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nije moguće prikazati ovu razliku."
+            "value": "Nije moguće prikazati ovu razliku. Provjerite zakrpu i pokušajte ponovo."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke vise denne diff."
+            "value": "Kunne ikke vise denne diff. Kontrollér patch-inputtet, og prøv igen."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dieses Diff konnte nicht angezeigt werden."
+            "value": "Dieses Diff konnte nicht gerendert werden. Überprüfe die Patch-Eingabe und versuche es erneut."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not show this diff."
+            "value": "Could not render this diff. Check the patch input and try again."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudo mostrar esta diferencia."
+            "value": "No se pudo renderizar esta diferencia. Comprueba la entrada del parche e inténtalo de nuevo."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossible d’afficher ce diff."
+            "value": "Impossible de générer le rendu de ce diff. Vérifiez le patch fourni et réessayez."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossibile visualizzare le differenze."
+            "value": "Impossibile visualizzare le differenze. Controlla la patch e riprova."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この差分を表示できませんでした。"
+            "value": "この差分を表示できませんでした。パッチの入力を確認してもう一度お試しください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនអាចបង្ហាញភាពខុសគ្នានេះបានទេ។"
+            "value": "មិនអាចបង្ហាញភាពខុសគ្នានេះបានទេ។ ពិនិត្យបំណះហើយព្យាយាមម្តងទៀត។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 변경 사항을 표시할 수 없습니다."
+            "value": "이 변경 사항을 렌더링할 수 없습니다. 패치 입력을 확인하고 다시 시도하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke vise denne diffen."
+            "value": "Kunne ikke vise denne diffen. Kontroller patch-inndataene og prøv igjen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie udało się wyświetlić różnic."
+            "value": "Nie udało się wyświetlić różnic. Sprawdź łatkę i spróbuj ponownie."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi possível exibir as diferenças."
+            "value": "Não foi possível exibir as diferenças. Verifique o patch e tente novamente."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось отобразить различия."
+            "value": "Не удалось отобразить различия. Проверьте патч и повторите попытку."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "แสดงความแตกต่างนี้ไม่ได้"
+            "value": "แสดงความแตกต่างนี้ไม่ได้ ตรวจสอบแพตช์แล้วลองอีกครั้ง"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu fark görüntülenemedi."
+            "value": "Bu fark görüntülenemedi. Yama girdisini kontrol edip tekrar deneyin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не вдалося відобразити відмінності."
+            "value": "Не вдалося відобразити відмінності. Перевірте патч і спробуйте ще раз."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法显示此差异。"
+            "value": "无法渲染此差异。请检查补丁输入后重试。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法顯示此差異。"
+            "value": "無法轉譯此差異。請檢查修補檔輸入並重試。"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không thể hiển thị diff này."
+            "value": "Không thể render diff này. Kiểm tra đầu vào patch và thử lại."
           }
         }
       }
@@ -24355,6 +24224,137 @@
           "stringUnit": {
             "state": "translated",
             "value": "在差異中開啟"
+          }
+        }
+      }
+    },
+    "diffViewer.hunkSummaryNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "كتبه وكيل اعتمادًا على الشيفرة. تحقّق من الشيفرة قبل الاعتماد عليه."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Napisao agent na osnovu koda. Provjerite kod prije nego se oslonite na ovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skrevet af en agent ud fra koden. Tjek koden, før du stoler på det."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Von einem Agenten anhand des Codes geschrieben. Prüfe den Code, bevor du dich darauf verlässt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Written by an agent from the code. Check the code before you rely on it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escrito por un agente a partir del código. Revisa el código antes de fiarte de él."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rédigé par un agent à partir du code. Vérifiez le code avant de vous y fier."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scritto da un agente a partire dal codice. Controlla il codice prima di fidarti."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コードをもとにエージェントが書きました。頼る前にコードを確認してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "សរសេរដោយភ្នាក់ងារពីកូដ។ សូមពិនិត្យកូដមុនពេលពឹងផ្អែកលើវា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "코드를 바탕으로 에이전트가 작성했습니다. 의존하기 전에 코드를 확인하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skrevet av en agent ut fra koden. Sjekk koden før du stoler på det."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Napisane przez agenta na podstawie kodu. Sprawdź kod, zanim na tym polegasz."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escrito por um agente a partir do código. Confira o código antes de confiar nele."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Написано агентом по коду. Проверьте код, прежде чем полагаться на это."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เขียนโดยเอเจนต์จากโค้ด โปรดตรวจสอบโค้ดก่อนเชื่อถือ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koddan yola çıkılarak bir ajan tarafından yazıldı. Güvenmeden önce kodu kontrol et."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Написано агентом за кодом. Перевірте код, перш ніж на це покладатися."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Do tác tử viết dựa trên mã. Hãy kiểm tra mã trước khi tin vào nó."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由智能体根据代码撰写。请先核对代码再作依赖。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由代理程式根據程式碼撰寫。請先核對程式碼再加以依賴。"
           }
         }
       }

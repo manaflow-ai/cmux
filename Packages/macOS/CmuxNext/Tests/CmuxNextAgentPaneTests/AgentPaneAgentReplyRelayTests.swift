@@ -51,19 +51,13 @@ struct AgentPaneAgentReplyRelayTests {
         transport.gestures.record()
         #expect(await transport.send(connection: id, frames: [Self.reply(id: 2, session: "other")]) != nil,
                 "a chat the pane does not show")
+        for extra in [#","recipients":["acp:other"]"#, #","senderName":"Chief""#, #","credential":"c""#] {
+            transport.gestures.record()
+            #expect(await transport.send(connection: id, frames: [Self.reply(id: 3, session: "s", extra: extra)]) != nil,
+                    "a param the page never sends: \(extra)")
+        }
         #expect(relayed().isEmpty, "a refused reply reached acpmux: \(relayed())")
         #expect(sent.replies.isEmpty, "a refused reply was sent: \(sent.replies)")
-        // A param this app does not know is dropped, not refused (P0): the reply goes out without it.
-        let extras = [#","recipients":["acp:other"]"#, #","senderName":"Chief""#, #","credential":"c""#]
-        for (index, extra) in extras.enumerated() {
-            transport.gestures.record()
-            #expect(await transport.send(connection: id, frames: [Self.reply(id: 31 + index, session: "s", extra: extra)]) == nil,
-                    "a param the page never sends: \(extra)")
-            _ = await inbox.frame(containing: #""id":\#(31 + index)"#)
-        }
-        #expect(relayed().count == extras.count, "\(relayed())")
-        #expect(relayed().allSatisfy { !$0.contains("recipients") && !$0.contains("senderName") && !$0.contains("credential") },
-                "a dropped param reached acpmux: \(relayed())")
 
         transport.gestures.record()
         #expect(await transport.send(connection: id, frames: [Self.reply(id: 4, session: "s")]) == nil)
@@ -73,10 +67,9 @@ struct AgentPaneAgentReplyRelayTests {
         #expect(message?["id"] as? String == "msg_9", "\(answer)")
         #expect(message?["threadId"] as? String == "msg_1", "\(answer)")
         #expect(!answer.contains("idempotencyKey") && !answer.contains("acp:s"), "acpmux's signed reply reached the page: \(answer)")
-        #expect(relayed().count == extras.count + 1)
-        let reply = AgentPaneAgentReply(session: "s", senderName: "Grid fix", replyTo: "msg_1", threadId: "msg_1",
-                                        text: "Merged; thanks.", idempotencyKey: "acpmux-reply-k1")
-        #expect(sent.replies == Array(repeating: reply, count: extras.count + 1))
+        #expect(relayed().count == 1)
+        #expect(sent.replies == [AgentPaneAgentReply(session: "s", senderName: "Grid fix", replyTo: "msg_1", threadId: "msg_1",
+                                                     text: "Merged; thanks.", idempotencyKey: "acpmux-reply-k1")])
     }
 
     /// The host takes the text and name acpmux and the daemon take: their rule bars only Unicode

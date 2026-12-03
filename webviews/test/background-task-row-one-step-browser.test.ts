@@ -16,7 +16,7 @@
 // card (the command, what it printed, "[exited with code 0]", the "stream ended" line and Open in
 // terminal), never the stub; the note's height and the reply under it move in one motion; and the
 // card's height never changes once that motion ends. (What the open costs mid-chat, the rows under
-// it, the rows under it moving once, is the transcript's placement.)
+// it riding the fold, lands with the fold-lag fix, #39917, whose foldRide.ts it measures.)
 //
 // Real Chromium and WebKit from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -149,7 +149,7 @@ await requireBrowserLane("background-task-row-one-step-browser.test.ts", async (
         }),
     );
 
-  const open = async (browser: Browser, delay = REPLY_MS, failLists = 0) => {
+  const open = async (browser: Browser) => {
     const { port } = vite!.httpServer!.address() as { port: number };
     const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
     await installPaintedFrames(page);
@@ -158,16 +158,13 @@ await requireBrowserLane("background-task-row-one-step-browser.test.ts", async (
     await page.waitForFunction(() => "__showRawRows" in window);
     await page.evaluate(async () => (window as unknown as { __loadStrings(): Promise<void> }).__loadStrings());
     await page.evaluate(
-      ({ outputs, delay, failLists }) =>
+      ({ outputs, delay }) =>
         (
-          window as unknown as {
-            __backgroundOutputs(outputs: Record<string, string>, delay: number, failLists: number): void;
-          }
-        ).__backgroundOutputs(outputs, delay, failLists),
+          window as unknown as { __backgroundOutputs(outputs: Record<string, string>, delay: number): void }
+        ).__backgroundOutputs(outputs, delay),
       {
         outputs: { "bg-1": "checks green\n", [NOTE]: OUTPUT, "bg-3": "review SHIP\n" },
-        delay,
-        failLists,
+        delay: REPLY_MS,
       },
     );
     return page;
@@ -191,27 +188,6 @@ await requireBrowserLane("background-task-row-one-step-browser.test.ts", async (
         },
         undefined,
         { timeout: 3_000 },
-      )
-      .then(
-        () => true,
-        () => false,
-      );
-  /// Longer than a click holds for a read (BackgroundTaskNote OPEN_HOLD_MS, 1.5 s), per reply.
-  const SLOW_REPLY_MS = 900;
-  /// The note as the reader finds it after it sat on screen while its first read failed: as long as
-  /// a read again, three failed lists and three whole reads (list and tail) at SLOW_REPLY_MS, take,
-  /// plus the backoff between them. A build that never reads again starts none, so this gives up.
-  const retriedReads = (page: Page) =>
-    page
-      .waitForFunction(
-        () => {
-          const reads = (
-            window as unknown as { __backgroundReads(): { tails: number; answered: number; failed: number } }
-          ).__backgroundReads();
-          return reads.failed >= 3 && reads.answered >= 3 && reads.tails === reads.answered;
-        },
-        undefined,
-        { timeout: 15_000 },
       )
       .then(
         () => true,
@@ -302,33 +278,27 @@ await requireBrowserLane("background-task-row-one-step-browser.test.ts", async (
     belowMotions: number;
     lastChangeAfterFinal: number;
   };
-  const measure = async (page: Page, sat: boolean | ((page: Page) => Promise<unknown>)): Promise<Result> => {
+  const measure = async (page: Page, sat: boolean): Promise<Result> => {
     await show(page);
     await settle(page);
     // The note as the reader finds it: on screen a while, or clicked as it arrives.
-    if (sat === true) await readsAnswered(page);
-    else if (sat) await sat(page);
+    if (sat) await readsAnswered(page);
     await record(page);
     await click(page);
     await whole(page);
     const { frames, clickAt } = await collect(page);
-    // From the last frame painted before the press: a fold takes its height in one frame (#60630), so
-    // an open whose read already answered paints whole in the click's first frame, and counting only
-    // from that frame saw no move at all (0 moves, read as a failure, since #60630 on 11-27).
-    const before = frames.filter((frame) => frame.t < clickAt).at(-1);
     const after = frames.filter((frame) => frame.t >= clickAt);
     const final = after.find((frame) => frame.full);
-    const moving = before ? [before, ...after] : after;
     let lastChange = 0;
-    for (let index = 1; index < moving.length; index += 1)
-      if (Math.abs(moving[index]!.height - moving[index - 1]!.height) > 0.5) lastChange = moving[index]!.t;
+    for (let index = 1; index < after.length; index += 1)
+      if (Math.abs(after[index]!.height - after[index - 1]!.height) > 0.5) lastChange = after[index]!.t;
     return {
       clickToFinal: final ? Math.round(final.t - clickAt) : Infinity,
       stubFrames: after.filter((frame) => frame.stub).length,
       // A body drawn without the whole card: the stub, or a card still missing a line.
       partialFrames: after.filter((frame) => frame.body && !frame.full).length,
-      heightMotions: motions(moving, (frame) => frame.height),
-      belowMotions: motions(moving, (frame) => frame.below),
+      heightMotions: motions(after, (frame) => frame.height),
+      belowMotions: motions(after, (frame) => frame.below),
       lastChangeAfterFinal: final ? Math.round(lastChange - final.t) : Infinity,
     };
   };
@@ -366,14 +336,6 @@ await requireBrowserLane("background-task-row-one-step-browser.test.ts", async (
       await page.close();
       console.log(line(name, "clicked as it arrives", fresh));
       out.push(...failures(`${name} clicked as it arrives`, fresh, REPLY_MS * 2 + 250));
-      // On screen a while on a daemon too busy to answer: the first read of each task failed and
-      // every reply takes longer than a click holds (Leo's 11-28 frames: the stub, then the card).
-      // The note reads again while it sits, so the click finds the read answered.
-      page = await open(browsers[name]!, SLOW_REPLY_MS, 3);
-      const busy = await measure(page, retriedReads);
-      await page.close();
-      console.log(line(name, "after a failed read on a busy daemon", busy));
-      out.push(...failures(`${name} after a failed read on a busy daemon`, busy, 120));
       expect(out).toEqual([]);
     });
   }

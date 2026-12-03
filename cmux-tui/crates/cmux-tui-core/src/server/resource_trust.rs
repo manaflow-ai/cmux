@@ -11,7 +11,7 @@ pub(super) fn trusted_local_resource_client(
     client: u64,
     operation: ResourceOperation,
 ) -> Result<(), ResourceError> {
-    if mux.control_clients().is_unix(client) {
+    if mux.control_clients.is_unix(client) {
         Ok(())
     } else {
         let operation = operation.wire_name().to_owned();
@@ -32,7 +32,7 @@ pub(super) fn conversation_resource_client(
     client: u64,
     operation: ResourceOperation,
 ) -> Result<(), ResourceError> {
-    if mux.control_clients().is_owner_client(client) {
+    if mux.control_clients.is_owner_client(client) {
         Ok(())
     } else {
         trusted_local_resource_client(mux, client, operation)
@@ -77,7 +77,6 @@ pub(super) const fn handles_resource_connection_operation(operation: ResourceOpe
             | ResourceOperation::SidebarViewAttach
             | ResourceOperation::StreamCancel
             | ResourceOperation::OriginConfirmationIssue
-            | ResourceOperation::LanguagePacksEnsure
     ) || super::conversation_resource::handles(operation)
         || super::chief_control::handles(operation)
         || super::chief_registry_resource::handles(operation)

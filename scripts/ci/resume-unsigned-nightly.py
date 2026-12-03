@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Recover trusted nightly-next compile outputs without running their contents.
 
-plan validates a completed protected push and its exact producer attempt.
+plan validates a completed protected push and its exact producer attempt. A sign
+stage (NIGHTLY_NEXT_SIGN_STAGE=true, dispatched by that push run itself once its
+producers succeeded) may read the push run while it is still finishing: the
+producers below must have succeeded, and the artifacts are immutable and
+digest-checked, so nothing it reads can still change.
 restore repeats that validation, downloads immutable artifact IDs, verifies
 GitHub's SHA256 digests, and restores inputs for the existing signing jobs.
 Only workflow_dispatch on nightly-next may use this path. No signing secret
@@ -40,20 +44,22 @@ DAEMON_BUILDER = "build-nightly-remote-daemon"
 OPTIONAL_PRODUCERS = {"cmux-nightly-ghostty-cli-helper": HELPER_RESOLVER,
                       "cmux-nightly-remote-daemon": DAEMON_BUILDER}
 
+
 def require(condition, message):
     if not condition:
         raise SystemExit(message)
 
 
-def validate(run, jobs, artifacts, repo, run_id, attempt):
+def validate(run, jobs, artifacts, repo, run_id, attempt, live_ok=False):
     require(repo == "manaflow-ai/cmux", "unsigned resume is restricted to manaflow-ai/cmux")
     require(run.get("repository", {}).get("full_name") == repo and
             run.get("head_repository", {}).get("full_name") == repo, "source repository mismatch")
     require(run.get("id") == int(run_id) and run.get("run_attempt") == int(attempt), "source run/attempt mismatch")
     require(run.get("path") == ".github/workflows/nightly.yml" and run.get("event") == "push" and
             run.get("head_branch") == "nightly-next", "source must be a protected nightly-next push")
-    require(run.get("status") == "completed" and run.get("conclusion") in {"failure", "success"},
-            "source must have completed; never race a live run")
+    require(run.get("status") == "completed" and run.get("conclusion") in {"failure", "success"} or
+            live_ok and run.get("status") == "in_progress",
+            "source must have completed; never race a live run (only its own sign stage reads it live)")
     producers = {}
     for name in {owner for owner, _ in ARTIFACTS.values()}:
         candidates = [job for job in jobs if job.get("name") == name]
@@ -107,7 +113,8 @@ def plan(run_id, attempt):
     artifacts = download.api_json(f"{prefix}/actions/runs/{run_id}/artifacts?per_page=100", token)
     require(jobs.get("total_count", 101) <= 100 and artifacts.get("total_count", 101) <= 100,
             "source exceeds bounded lookup; refusing partial provenance")
-    result = validate(run, jobs["jobs"], artifacts["artifacts"], repo, run_id, attempt)
+    live_ok = os.environ.get("NIGHTLY_NEXT_SIGN_STAGE") == "true"
+    result = validate(run, jobs["jobs"], artifacts["artifacts"], repo, run_id, attempt, live_ok=live_ok)
     for base, head in ((result["head_sha"], os.environ["GITHUB_SHA"]),
                        (result["build_sha"], result["head_sha"])):
         comparison = download.api_json(f"{prefix}/compare/{base}...{head}", token)
@@ -126,13 +133,12 @@ def extract(archive, destination):
 
 def restore(receipt, root):
     root.mkdir(parents=True, exist_ok=True)
-    wanted = [(artifact, root / ARTIFACTS[name][1]) for name, artifact in receipt["artifacts"].items()]
     with tempfile.TemporaryDirectory() as tmp:
-        for artifact, destination in wanted:
+        for name, artifact in receipt["artifacts"].items():
             archive = str(Path(tmp) / f"{artifact['id']}.zip")
             download.download(artifact, os.environ["GH_TOKEN"], archive, 32)
             download.verify(archive, artifact)
-            extract(archive, destination)
+            extract(archive, root / ARTIFACTS[name][1])
     manifests = list((root / "daemon").glob("cmuxd-remote-manifest-*.json"))
     require(len(manifests) == 1 and manifests[0].name == f"cmuxd-remote-manifest-{receipt['build']}.json",
             "daemon build number does not match original run/attempt")
@@ -142,23 +148,14 @@ def restore(receipt, root):
     return version
 
 
-def bundled_client_commit(root, folder="app"):
-    return bundled_client_version(root, folder)[0]
-
-
-def bundled_client_version(root, folder="app"):
-    """(commit, tree key) from the app's cmux-tui.version; the key is "" when the file has none.
-    A build that bundled a fallback tree records that tree's key (app-bundle-cmux-tui-client.sh). The
-    restore step outputs it as cmux_tui_key; until nightly.yml passes it to the sign stage's marker gate
-    (INSTALLED_KEY, a nightly.yml change that needs its main twin), a resumed fallback build fails closed
-    there: it publishes nothing rather than the wrong client."""
+def bundled_client_commit(root):
     # The uploaded app artifact contains the precompressed unsigned tarball.
     # Open it only after the authenticated ZIP extraction and read the one
     # cmux-tui.version member, a regular file at a safe path, for the client
     # provenance the marker gate uses. Nothing is extracted: the app keeps its
     # framework symlinks (Versions/Current), and the folder is re-uploaded as
     # the artifact the signers untar, so it must hold only the original archive.
-    app_root = root / folder
+    app_root = root / "app"
     archives = list(app_root.glob("*.tar.gz"))
     require(len(archives) == 1, "resumed unsigned app has no unique app archive")
     texts = []
@@ -179,8 +176,7 @@ def bundled_client_version(root, folder="app"):
     commit = fields.get("commit", "")
     require(re.fullmatch(r"[0-9a-f]{40}", commit) is not None,
             "resumed unsigned app has no valid cmux-tui commit")
-    key = fields.get("key", "")
-    return commit, key if re.fullmatch(r"[0-9a-f]{40}", key) else ""
+    return commit
 
 
 def main():
@@ -196,7 +192,7 @@ def main():
     outputs = {key: receipt[key] for key in ("run_id", "attempt", "build_sha", "build")}
     if args.command == "restore":
         outputs["version"] = restore(receipt, args.out)
-        outputs["cmux_tui_commit"], outputs["cmux_tui_key"] = bundled_client_version(args.out)
+        outputs["cmux_tui_commit"] = bundled_client_commit(args.out)
         (args.out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         for key, value in outputs.items():

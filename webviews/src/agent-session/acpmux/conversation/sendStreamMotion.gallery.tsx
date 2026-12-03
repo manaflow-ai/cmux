@@ -15,8 +15,7 @@ import { turnView } from "./turns";
 
 const expanded = new Set<string>();
 
-/// `family`: the harness whose folds the turn view uses (stream-follow-fold.gallery.tsx plays Claude's).
-export function SendStreamMotionGallery({ turn, family }: { turn: ScriptedTurn; family?: string }) {
+function SendStreamMotionGallery({ turn }: { turn: ScriptedTurn }) {
   const [view, setView] = useState<Required<ScriptedView>>(() => ({
     rows: scriptedHistory() as AcpmuxRow[],
     working: false,
@@ -39,20 +38,14 @@ export function SendStreamMotionGallery({ turn, family }: { turn: ScriptedTurn; 
         <div className="acpmux-stage">
           <header className="acpmux-header">
             <button type="button" className="ui-button" data-testid="send-stream-play" onClick={play}>
-              {turn === "send"
-                ? "Send and stream"
-                : turn === "tools"
-                  ? "Stream with tools"
-                  : turn === "steer"
-                    ? "Steer mid-stream"
-                    : "Stream and fold"}
+              {turn === "send" ? "Send and stream" : turn === "tools" ? "Stream with tools" : "Steer mid-stream"}
             </button>
             <output data-testid="send-stream-state" aria-live="polite">
               {state === "settled" ? "Turn settled" : state === "playing" ? "Playing" : "Ready"}
             </output>
           </header>
           <VirtualTranscript
-            rows={turnView(view.rows, expanded, { working: view.working, agentFamily: family })}
+            rows={turnView(view.rows, expanded, { working: view.working })}
             sessionId={`send-stream-motion-${turn}`}
             working={view.working}
             sends={view.sends}
@@ -73,7 +66,7 @@ export function SendStreamMotionGallery({ turn, family }: { turn: ScriptedTurn; 
 }
 
 /// Plays the turn and waits until its summary row is drawn and the follow motion rests.
-export const playTurn: Play = async (ctx) => {
+const playTurn: Play = async (ctx) => {
   ctx.motion.start({ kind: "streaming-follow", target: ".acpmux-scroll", maxMs: 8_000 });
   await ctx.click({ testId: "send-stream-play" });
   await ctx.waitFor(() => ctx.find({ testId: "send-stream-state" }).textContent === "Turn settled", { capMs: 10_000 });

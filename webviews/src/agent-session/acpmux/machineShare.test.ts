@@ -17,31 +17,19 @@ describe("machineShareOutcome", () => {
     expect(machineShareOutcome({ ok: true })).toEqual({ kind: "shared" });
   });
   test("only the creator or an admin shares: Ask the Owner next", () => {
-    const error = new NativeError({ code: "machine.creator_or_admin", userMessage: "not allowed to share_chat this" });
+    const error = new NativeError({ code: "vm_chat_share_forbidden", userMessage: "Only the machine's creator…" });
     expect(machineShareOutcome({ ok: false, error })).toEqual({ kind: "forbidden" });
   });
-  test("the platform's other refusals are keyed on their code, never their words", () => {
-    expect(machineShareOutcome({ ok: false, error: { code: "machine.private", message: "x" } })).toEqual({
-      kind: "failed",
-      key: "switch.share.private",
-    });
-    for (const code of ["timed_out", "transport", "no_backend"]) {
-      expect(machineShareOutcome({ ok: false, error: { code, message: "connection refused" } })).toEqual({
-        kind: "failed",
-        key: "switch.share.unavailable",
-      });
-    }
+  test("the Cloud API's other refusals are keyed on their code, never their words", () => {
     expect(
-      machineShareOutcome({
-        ok: false,
-        error: { code: "machine.not_member", message: "share with a member of this team" },
-      }),
-    ).toEqual({ kind: "failed", key: "switch.share.failed", reason: "share with a member of this team" });
-  });
-  test("the retired classic codes are no longer special", () => {
-    expect(machineShareOutcome({ ok: false, error: { code: "vm_chat_share_forbidden" } })).toEqual({
+      machineShareOutcome({ ok: false, error: { code: "vm_chat_grants_personal_machine", message: "x" } }),
+    ).toEqual({
       kind: "failed",
-      key: "switch.share.failed",
+      key: "switch.share.personal",
+    });
+    expect(machineShareOutcome({ ok: false, error: { code: "vm_chat_grants_unavailable" } })).toEqual({
+      kind: "failed",
+      key: "switch.share.unavailable",
     });
   });
   test("anything else says the app's reason, or none", () => {
@@ -63,17 +51,17 @@ describe("shareMachineWithMe", () => {
     expect(await shareMachineWithMe(async () => ({ shared: true }))).toEqual({ kind: "shared" });
     expect(
       await shareMachineWithMe(async () => {
-        throw new NativeError({ code: "machine.creator_or_admin" });
+        throw new NativeError({ code: "vm_chat_share_forbidden" });
       }),
     ).toEqual({ kind: "forbidden" });
   });
 });
 
 describe("askOwnerRequest", () => {
-  test("names the machine, and no menu item the owner does not have", () => {
+  test("names the machine and the menu item that shares it", () => {
     const text = askOwnerRequest(translate, "build-box");
     expect(text).toContain("build-box");
-    expect(text).not.toContain("Share Machine…");
-    expect(askOwnerRequest(translate, undefined)).not.toContain("Share Machine…");
+    expect(text).toContain("Share Machine…");
+    expect(askOwnerRequest(translate, undefined)).toContain("Share Machine…");
   });
 });

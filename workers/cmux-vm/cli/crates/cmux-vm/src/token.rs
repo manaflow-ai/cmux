@@ -526,59 +526,13 @@ fn lock_store(env: &dyn Fn(&str) -> Option<String>) -> Result<Option<std::fs::Fi
             let file = options.open(&path).map_err(|e| {
                 CliError::unexpected(format!("cannot open {}: {e}", path.display()))
             })?;
-            wait_for_lock(&file, &path, lock_wait(env))?;
+            file.lock().map_err(|e| {
+                CliError::unexpected(format!("cannot lock {}: {e}", path.display()))
+            })?;
             Some(file)
         }
         None => None,
     })
-}
-
-/// How long a create or a revoke waits for another one's store lock:
-/// [`LOCK_WAIT_ENV`] seconds, else [`LOCK_WAIT_DEFAULT`]. A create holds it
-/// for one mint (the app's own limit is 25s), so a longer wait means a stuck
-/// holder; blocking forever hid that (a proof run's `token create` timed out
-/// after 60s with no word of why, run 46214019386 on glaeda-11).
-fn lock_wait(env: &dyn Fn(&str) -> Option<String>) -> std::time::Duration {
-    let seconds = env(LOCK_WAIT_ENV)
-        .and_then(|text| text.trim().parse::<u64>().ok())
-        .unwrap_or(LOCK_WAIT_DEFAULT);
-    std::time::Duration::from_secs(seconds)
-}
-
-/// The environment variable that sets [`lock_wait`], in seconds.
-pub const LOCK_WAIT_ENV: &str = "CMUX_VM_TOKEN_LOCK_WAIT_SECS";
-/// [`lock_wait`] without [`LOCK_WAIT_ENV`]: past one mint, short of a caller's 60s.
-pub const LOCK_WAIT_DEFAULT: u64 = 30;
-
-/// Takes `file`'s exclusive lock, waiting at most `wait`; past it, a conflict
-/// that names the lock, so a stuck holder is found instead of waited on.
-fn wait_for_lock(
-    file: &std::fs::File,
-    path: &std::path::Path,
-    wait: std::time::Duration,
-) -> Result<(), CliError> {
-    let deadline = std::time::Instant::now() + wait;
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(()),
-            Err(std::fs::TryLockError::WouldBlock) => {}
-            Err(std::fs::TryLockError::Error(e)) => {
-                return Err(CliError::unexpected(format!(
-                    "cannot lock {}: {e}",
-                    path.display()
-                )));
-            }
-        }
-        if std::time::Instant::now() >= deadline {
-            return Err(CliError::conflict(format!(
-                "another VM token create or revoke has held {} for {}s; find it with `lsof {}`, or wait and run this again",
-                path.display(),
-                wait.as_secs(),
-                path.display()
-            )));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
 }
 
 /// `token create` refuses while a token that may be live is stored: storing a
@@ -852,51 +806,6 @@ pub fn parse_rfc3339(text: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_held_store_lock_is_waited_on_for_a_bound_then_named() {
-        let dir = std::env::temp_dir().join(format!("cmux-vm-lock-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("vm-token.lock");
-        let open = || {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(&path)
-                .unwrap()
-        };
-        let holder = open();
-        holder.lock().unwrap();
-        let started = std::time::Instant::now();
-        let error =
-            wait_for_lock(&open(), &path, std::time::Duration::from_millis(300)).unwrap_err();
-        let waited = started.elapsed();
-        assert!(
-            waited >= std::time::Duration::from_millis(300),
-            "{waited:?}"
-        );
-        assert!(waited < std::time::Duration::from_secs(5), "{waited:?}");
-        assert!(
-            error.message().contains(&path.display().to_string()),
-            "{}",
-            error.message()
-        );
-        // Once the holder lets go, the same wait takes it.
-        holder.unlock().unwrap();
-        wait_for_lock(&open(), &path, std::time::Duration::from_millis(300)).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn the_lock_wait_reads_its_environment_else_the_default() {
-        let none = |_: &str| None;
-        assert_eq!(lock_wait(&none).as_secs(), LOCK_WAIT_DEFAULT);
-        let set = |name: &str| (name == LOCK_WAIT_ENV).then(|| "7".to_owned());
-        assert_eq!(lock_wait(&set).as_secs(), 7);
-        let bad = |name: &str| (name == LOCK_WAIT_ENV).then(|| "soon".to_owned());
-        assert_eq!(lock_wait(&bad).as_secs(), LOCK_WAIT_DEFAULT);
-    }
 
     #[test]
     fn ttl_accepts_units_within_a_day() {

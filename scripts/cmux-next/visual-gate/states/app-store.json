@@ -1,11 +1,6 @@
 {
   "title": "App Store: Features",
-  "settings": {
-    "labs": {
-      "previewFeatures": true,
-      "appStore": true
-    }
-  },
+  "settings": null,
   "launch_args": [],
   "steps": [
     {

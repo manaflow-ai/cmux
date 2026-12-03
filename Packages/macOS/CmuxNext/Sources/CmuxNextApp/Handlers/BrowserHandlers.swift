@@ -3,7 +3,6 @@ import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextDaemon
 import CmuxNextFocus
-import CmuxNextTabs
 
 /// Browser-category actions that act on the focused page or create browser
 /// panes. Back, forward, reload, zoom, and the address bar are bound in
@@ -37,11 +36,11 @@ enum BrowserHandlers {
                 throw ActionFailure(message: MiscHandlerStrings.noBrowser)
             }
             if window.focus.state.pane != pane.paneKey { window.focus.send(.focusPane(pane.paneKey, source: .intent)) }
-            let tab = window.focus.state.focusModeTab(for: entry.key)
+            let tab = entry.tab.id.rawValue
             window.focus.send(.toggleBrowserFocusMode(tab: tab))
             // Entering puts the keyboard in the page (classic cmux parity): from the
             // address bar or find bar, focus mode would wait for a click otherwise.
-            if let tab = tab ?? window.focus.state.resolved.tab, window.focus.state.browserFocusMode.contains(tab) { window.focus.send(.focusTarget(.content, source: .intent)) }
+            if window.focus.state.browserFocusMode.contains(tab) { window.focus.send(.focusTarget(.content, source: .intent)) }
         })
         // Any focused web view (WebInspectorTarget): disabled with the reason while none is.
         registry.bind("toggleBrowserDeveloperTools", unavailable: { DevToolsHandlers.noTargetReason(context) }, run: { invocation in
@@ -98,11 +97,11 @@ enum BrowserHandlers {
             entry.state.modes.colorScheme = scheme
             (entry.tab as? any BrowserColorSchemeApplying)?.applyColorScheme(scheme)
         })
-        // Print, and Save Page As, Cast, QR code and Translate: the engine's own page panels (cmux_shim_page_command).
-        registry.bindEffect("browserPrint", requires: nil, effect: { BrowserPagePrint(try context.page($0).tab).run() ? .done : .refused(MiscHandlerStrings.printUnavailable) })
-        for (id, command) in BrowserPageCommand.Command.actions {
-            registry.bindEffect(ActionID(rawValue: id), requires: nil, effect: { try BrowserPageCommand(context.page($0).tab).run(command) ? .done : .refused(BrowserPageCommand.unavailable) })
-        }
+        registry.bind("browserPrint", run: { invocation in
+            guard BrowserPagePrint(try context.page(invocation).tab).run() else {
+                throw ActionFailure(message: MiscHandlerStrings.printUnavailable)
+            }
+        })
         registry.bind("browserScreenshotPage", run: { invocation in
             let tab = try context.page(invocation).tab
             copyScreenshot(context) { try await tab.snapshot() }
@@ -140,9 +139,7 @@ enum BrowserHandlers {
     private static func bindSplits(into registry: ActionRegistry, context: AppActionContext) {
         for (id, direction) in [("splitBrowserRight", SplitDirection.right), ("splitBrowserDown", .down)] {
             registry.bindEffect(ActionID(rawValue: id), requires: DaemonCapability.frontendBrowserTabs.rawValue, daemon: context.daemon, effect: { invocation in
-                // A person's browser split from a Cloud tab: a cmux browser bound to that VM's localhost (cmux#57249).
-                if let pane = context.daemonPane(invocation), CloudFrontedChats.openOnCloud(.browser, pane: pane, invocation: invocation, split: direction, services: context.services) { return .done }
-                return try splitBrowser(from: try context.pane(invocation), direction: direction, byPerson: invocation.origin == .user,
+                try splitBrowser(from: try context.pane(invocation), direction: direction, byPerson: invocation.origin == .user,
                                  context: context)
             })
         }
@@ -225,7 +222,7 @@ enum BrowserHandlers {
 
     /// `j`, `k`, `gg`, Shift-G in either engine (``BrowserPageScroll``): from a page's unhandled letters or the palette.
     private static func bindScroll(into registry: ActionRegistry, context: AppActionContext) {
-        for scroll in BrowserPageScroll.allCases { _ = registry.bindEffect(ActionID(rawValue: scroll.actionID), requires: nil, effect: { context.services.linkHints.scrollKeys.run(scroll, on: try context.page($0).tab); return .done }) }
+        for scroll in BrowserPageScroll.allCases { _ = registry.bindEffect(ActionID(rawValue: scroll.actionID), requires: nil, effect: { try context.page($0).tab.scroll(scroll); return .done }) }
     }
 
     /// `f` and `F` in a page of either engine (`LinkHintController`).

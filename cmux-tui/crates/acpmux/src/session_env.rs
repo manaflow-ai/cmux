@@ -8,10 +8,7 @@
 //! (`env.key_refused`, naming the key); there is no prefix rule, because some
 //! `CMUX_` variables name sockets. It is merged over the preset env, recorded
 //! in the session meta (so a restart and a respawn keep it), and never copied
-//! to a fork or a handoff: those set it again or run without it. One key is
-//! set by the daemon itself, never a client: a chat a peer daemon started here
-//! records that Mac's answer to cmux's tools (`hub/cmux_tools_answer.rs`), and
-//! its forks and sub-sessions keep it.
+//! to a fork or a handoff: those set it again or run without it.
 
 use std::collections::BTreeMap;
 
@@ -41,41 +38,12 @@ pub const ALLOWED_KEYS: &[&str] = &[
     // CLI on the same socket whatever it names. Validated as `agent_` and
     // `[A-Za-z0-9_-]`.
     "CMUX_CHIEF_PARTICIPANT",
-    // The hosted MCP servers a Cloud chat gets (`hosted_mcp_select.rs`; the
-    // composer's Cloud options, sent by cmux-tui's `agent-session-start` on
-    // the caller's own Cloud VM). It only narrows `cmux-hosted`'s tools: the
-    // bridge still lists what the platform answers for this machine's own
-    // sign-in, so no value reaches a server the account lacks. Validated as a
-    // comma list of ids.
-    crate::hosted_mcp_select::SESSION_SERVERS_ENV,
 ];
-
-/// The key the daemon itself sets on an ephemeral session (`server/ephemeral.rs`,
-/// `session/new`), never a client: not in [`ALLOWED_KEYS`]. Its one-shot hooks read it, and
-/// the summary's `ephemeral` ([`ephemeral`]) comes from it, so the mark survives a restart.
-pub const EPHEMERAL: &str = "ACPMUX_SESSION_EPHEMERAL";
-
-/// Whether `env` (a session's stored env) marks an ephemeral session.
-pub fn ephemeral(env: &BTreeMap<String, String>) -> bool {
-    env.get(EPHEMERAL).is_some_and(|v| v == "1")
-}
 
 /// Most keys one request may set.
 pub const MAX_KEYS: usize = 8;
 /// Longest value, in bytes.
 pub const MAX_VALUE_BYTES: usize = 256;
-/// Longest [`crate::hosted_mcp_select::SESSION_SERVERS_ENV`] value: 64 ids of at most 128 bytes, comma-joined.
-pub const MAX_HOSTED_MCP_BYTES: usize = 64 * 129;
-
-/// A hosted MCP server list: empty (none), or up to 64 comma-separated ids of 1 to 128 of `[A-Za-z0-9_.-]`.
-pub(crate) fn is_hosted_mcp_list(value: &str) -> bool {
-    value.is_empty()
-        || (value.split(',').count() <= 64
-            && value.split(',').all(|id| {
-                (1..=128).contains(&id.len())
-                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-            }))
-}
 
 fn refusal(reason: &str, message: String, key: Option<&str>) -> RpcError {
     let mut data = json!({"reason": reason});
@@ -153,19 +121,10 @@ pub fn parse(meta: Option<&Value>) -> Result<BTreeMap<String, String>, RpcError>
                 Some(key),
             ));
         };
-        let hosted_mcp = key == crate::hosted_mcp_select::SESSION_SERVERS_ENV;
-        let max = if hosted_mcp { MAX_HOSTED_MCP_BYTES } else { MAX_VALUE_BYTES };
-        if value.len() > max || value.contains(['\0', '\n', '\r']) {
+        if value.len() > MAX_VALUE_BYTES || value.contains(['\0', '\n', '\r']) {
             return Err(refusal(
                 "env.value_refused",
-                format!("env.{key} must be at most {max} bytes with no NUL or newline"),
-                Some(key),
-            ));
-        }
-        if hosted_mcp && !is_hosted_mcp_list(value) {
-            return Err(refusal(
-                "env.value_refused",
-                format!("env.{key} must be a comma list of MCP server ids"),
+                format!("env.{key} must be at most {MAX_VALUE_BYTES} bytes with no NUL or newline"),
                 Some(key),
             ));
         }

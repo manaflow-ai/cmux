@@ -25,3 +25,5 @@ export const sendMenuLook = defineExperiment({
   },
   defaultArm: "text",
 });
+
+export type SendMenuLookArm = keyof typeof sendMenuLook.arms;

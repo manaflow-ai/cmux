@@ -43,19 +43,6 @@ public protocol UpdateActionDelegate: AnyObject {
     /// update as the app exits, with no relaunch of its own. False lets Sparkle install and
     /// relaunch, as a click does.
     func updaterQuitsForAutomaticInstall(build: String) -> Bool
-
-    /// A click's install (Restart to Update, the CLI's install) is about to hand `build` to
-    /// Sparkle. True when the host quits now and reopens itself, so Sparkle installs as the app
-    /// exits with no relaunch of its own: an app launched in a custom home must come back in it,
-    /// and Sparkle's relaunch through LaunchServices drops the launch environment. False lets
-    /// Sparkle install and relaunch.
-    func updaterQuitsForInstall(build: String) -> Bool
-
-    /// True when Sparkle's own relaunch (LaunchServices, launchd's environment) would bring the
-    /// app back outside the home it launched in, so the driver never hands an install to Sparkle
-    /// to relaunch: the host's reopen helper (``updaterQuitsForInstall(build:)``,
-    /// ``updaterQuitsForAutomaticInstall(build:)``) is the only relaunch there.
-    func updaterSparkleRelaunchLeavesLaunchHome() -> Bool
 }
 
 extension UpdateActionDelegate {
@@ -73,10 +60,4 @@ extension UpdateActionDelegate {
 
     /// Hosts that do not reopen themselves let Sparkle relaunch.
     public func updaterQuitsForAutomaticInstall(build: String) -> Bool { false }
-
-    /// Hosts that do not reopen themselves let Sparkle relaunch.
-    public func updaterQuitsForInstall(build: String) -> Bool { false }
-
-    /// Hosts that do not reopen themselves let Sparkle relaunch.
-    public func updaterSparkleRelaunchLeavesLaunchHome() -> Bool { false }
 }

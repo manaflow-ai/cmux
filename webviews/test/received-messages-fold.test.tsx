@@ -15,7 +15,6 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { settleReact } from "./support/domTeardown";
 
 // Claude's in-place runs (claudeTurnFold.experiment.ts arm "runs"): these tests cover that arm. The
 // default folds a Claude turn under "Worked for", as Codex does (turnFoldStyle.test.ts).
@@ -75,8 +74,7 @@ afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
 });
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   for (const [key, had, value] of saved) {
     if (had) scope[key] = value;
     else delete scope[key];
@@ -149,15 +147,7 @@ for (const family of ["claude", "codex"])
   test(`a turn's notices and received lines next to each other are one row of every message (${family})`, () => {
     const rows = shown(family);
     const groups = rows.filter((r) => r.kind === "laneNoticeBatch");
-    // Codex's reply-only turn keeps its Worked for line, closed over nothing (turns.ts `holdsHeader`, #51896);
-    // Claude's in-place runs, the arm these tests set, draw no turn fold.
-    expect(rows.map((r) => r.kind)).toEqual([
-      "user",
-      ...(family === "codex" ? ["worked"] : []),
-      "assistant",
-      "turnSummary",
-      "laneNoticeBatch",
-    ]);
+    expect(rows.map((r) => r.kind)).toEqual(["user", "assistant", "turnSummary", "laneNoticeBatch"]);
     expect(groups).toHaveLength(1);
     // Every message is its own row under it: 3 + 2 + 2.
     expect(

@@ -2,8 +2,7 @@
   "title": "Quick Links opened (a declarative scene app)",
   "settings": {
     "labs": {
-      "previewFeatures": true,
-      "appStore": true
+      "previewFeatures": true
     }
   },
   "launch_args": [],

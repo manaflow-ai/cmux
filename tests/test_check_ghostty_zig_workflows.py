@@ -65,9 +65,7 @@ def test_executing_consumer_before_init_fails() -> None:
             runs-on: ubuntu-latest
             steps:
               - name: Install Zig
-                run: |
-                  ./scripts/install-zig-ci.sh
-                  echo "elapsed $((SECONDS - started))"
+                run: ./scripts/install-zig-ci.sh
         """
     )
 
@@ -89,9 +87,7 @@ def test_initialized_consumer_passes() -> None:
                 with:
                   submodules: recursive
               - name: Install Zig
-                run: |
-                  ./scripts/install-zig-ci.sh
-                  echo "elapsed $((SECONDS - started))"
+                run: ./scripts/install-zig-ci.sh
         """
     )
 
@@ -113,29 +109,6 @@ def test_ghostty_next_init_satisfies_the_guard() -> None:
               - uses: actions/checkout@v6
               - name: Init ghostty-next submodule
                 run: git submodule update --init --depth 1 ghostty-next
-              - name: Install Zig
-                run: ./scripts/install-zig-ci.sh
-        """
-    )
-
-    assert failures == [], failures
-
-
-def test_git_dash_c_init_satisfies_the_guard() -> None:
-    failures = failures_for(
-        """\
-        name: fixture
-        on: workflow_dispatch
-        jobs:
-          build:
-            runs-on: ubuntu-latest
-            steps:
-              - uses: actions/checkout@v6
-              - name: Init both Ghostty sources in a worktree
-                run: |
-                  src="$RUNNER_TEMP/src"
-                  sha="$(git rev-parse --verify --quiet "$AT^{commit}" || true)"
-                  git -C "$src" submodule update --init --depth 1 ghostty ghostty-next
               - name: Install Zig
                 run: ./scripts/install-zig-ci.sh
         """

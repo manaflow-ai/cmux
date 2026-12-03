@@ -2,7 +2,6 @@
 //! test surface runtime; actual updater execution/exit needs a native journey.
 
 use super::*;
-use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 
 #[path = "agent_cli_intent_tests.rs"]
 mod intents;
@@ -20,7 +19,7 @@ impl Caller {
     fn new(mux: &Arc<Mux>, verified: bool) -> Self {
         let outbound = Arc::new(BoundedOutbound::default());
         let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-        let id = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+        let id = mux.control_clients.register(ClientTransport::Unix, writer.clone());
         origin_gate::set_role_for_test(mux, id, "main");
         origin_gate::set_verified_app_for_test(mux, id, verified);
         Self {

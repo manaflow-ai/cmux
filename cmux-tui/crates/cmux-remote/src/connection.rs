@@ -6,9 +6,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use cmux_braid_session::LinkFacts;
 use cmux_remote_protocol::{FrameFlags, Lane, LanePolicy, SessionId};
-use futures_util::future::{AbortHandle, Abortable};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, Notify, RwLock, oneshot, watch};
@@ -22,53 +20,11 @@ use crate::observability::{ClientConnectionSnapshot, ConnectionState};
 use crate::provider::{LinkGroup, LinkRequest, ProviderError, lane_bindings};
 use crate::session::{ReceivedFrame, ReliableSession, SessionError, SessionLimits};
 
-mod backoff;
-mod error;
-mod handshake;
-mod heartbeat;
-mod redial;
-mod token_bucket;
-
-use backoff::jittered_delay;
-pub use error::ConnectionError;
-use error::{failure_with_cause, reconnectable_session_error, retryable_connection_error};
-
-use handshake::{Established, establish_physical_links};
-pub(crate) use handshake::{LinkRejected, send_link_ready, send_link_rejection};
-use heartbeat::run_heartbeat;
-pub(crate) use token_bucket::TokenBucket;
-
-/// Whether `group`'s selected path is `path` (both known).
-async fn on_path(group: &Arc<dyn LinkGroup>, path: Option<&str>) -> bool {
-    let Some(path) = path else { return false };
-    group.transport_snapshot().await.selected_path.and_then(|selected| selected.remote).as_deref()
-        == Some(path)
-}
-
 const TERMINAL_CLOSE_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 const TERMINAL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a probe sent because the network changed may take, write and answer, before the
 /// link is redialed. A route that survived the change answers well within it.
 const NETWORK_CHANGE_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-/// The same window for a link on a direct path (our direct socket or a direct tailnet path) with
-/// the fast fallback on ([`FAST_FALLBACK_ENV`]). A direct path rides the mapping the change may
-/// have just broken, and the bench (hq#23971) saw both direct paths stall 4-5 s at a change while
-/// both relays stalled 0; a direct link that answers nothing within this goes to the warm standby
-/// at once ([`ReconnectGroupSource::take_standby`]), and the source's own pass races direct again
-/// beside it.
-const FAST_FALLBACK_PROBE_TIMEOUT: Duration = Duration::from_millis(250);
-/// `CMUX_BRAID_FAST_FALLBACK=1` turns the fast fallback on (off by default).
-pub const FAST_FALLBACK_ENV: &str = "CMUX_BRAID_FAST_FALLBACK";
-
-fn fast_fallback_enabled() -> bool {
-    std::env::var(FAST_FALLBACK_ENV).is_ok_and(|value| matches!(value.trim(), "1" | "on" | "true"))
-}
-
-/// How long a probe after a network change waits before the link is redialed: the short window
-/// for a direct path when the fast fallback is on, the ordinary one otherwise.
-fn network_change_window(direct: bool, fast_fallback: bool) -> Duration {
-    if direct && fast_fallback { FAST_FALLBACK_PROBE_TIMEOUT } else { NETWORK_CHANGE_PROBE_TIMEOUT }
-}
 
 #[derive(Debug, Clone)]
 pub struct ClientConnectionConfig {
@@ -102,9 +58,6 @@ pub struct ReconnectPolicy {
     pub heartbeat_interval: Option<Duration>,
     /// How long a heartbeat request may remain unanswered before reconnect.
     pub heartbeat_timeout: Duration,
-    /// A probe unanswered this long races a redial beside the link (RFD 0164 A4,
-    /// the heartbeat). Off by default; `CMUX_REMOTE_SUSPECT_AFTER_MS`.
-    pub suspect_after: Option<Duration>,
     /// `None` keeps the link: after each burst of `attempts_per_recovery`
     /// redials it parks and tries again on the next caller action, network
     /// change or budget refill, until the client closes. A finite value ends
@@ -152,7 +105,6 @@ impl Default for ReconnectPolicy {
             // right after a probe is declared dead 6 s later at most.
             heartbeat_interval: Some(Duration::from_secs(2)),
             heartbeat_timeout: Duration::from_secs(4),
-            suspect_after: heartbeat::suspect_after_from_env(),
             maximum_attempts: None,
             // Long-lived interactive links, including direct SSH sessions,
             // must keep retrying until their owner closes them. Callers that
@@ -210,6 +162,49 @@ impl ReconnectPolicy {
     }
 }
 
+/// The redial budget's state. Tokio's clock, so a paused test clock drives it.
+#[derive(Debug)]
+pub(crate) struct TokenBucket {
+    budget: RedialBudget,
+    tokens: u32,
+    refilled_at: tokio::time::Instant,
+}
+
+impl TokenBucket {
+    pub(crate) fn new(budget: RedialBudget, now: tokio::time::Instant) -> Self {
+        Self { budget, tokens: budget.capacity, refilled_at: now }
+    }
+
+    fn refill(&mut self, now: tokio::time::Instant) {
+        if self.tokens >= self.budget.capacity {
+            self.refilled_at = now;
+            return;
+        }
+        let interval = self.budget.refill_interval.as_nanos().max(1);
+        let earned = now.saturating_duration_since(self.refilled_at).as_nanos() / interval;
+        if earned == 0 {
+            return;
+        }
+        let earned = u32::try_from(earned).unwrap_or(u32::MAX);
+        self.tokens = self.tokens.saturating_add(earned).min(self.budget.capacity);
+        self.refilled_at = if self.tokens >= self.budget.capacity {
+            now
+        } else {
+            self.refilled_at + self.budget.refill_interval * earned
+        };
+    }
+
+    /// Spend a token, or say when the next one arrives.
+    pub(crate) fn take(&mut self, now: tokio::time::Instant) -> Result<(), tokio::time::Instant> {
+        self.refill(now);
+        if self.tokens == 0 {
+            return Err(self.refilled_at + self.budget.refill_interval);
+        }
+        self.tokens -= 1;
+        Ok(())
+    }
+}
+
 /// Supplies a fresh transport group after the current route fails. The
 /// authentication/session layer stays above this interface, so cycling from a
 /// direct socket to Iroh or a relay cannot change daemon authority.
@@ -222,61 +217,7 @@ pub trait ReconnectGroupSource: Send + Sync {
         reconnect_attempt_timeout
     }
 
-    /// Cumulative time spent authenticating, including authentication in progress.
-    /// Only the increase during this resolution is excluded from its deadline.
-    fn resolution_time_excluded(&self) -> Duration {
-        Duration::ZERO
-    }
-
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError>;
-
-    /// How many routes other than a link's own this source can hand a redial (`None`: it does
-    /// not say). A redial races that many behind its first route and no more: a second dial of
-    /// one route gains nothing, and on a provider that keeps socket state per peer (iroh) it
-    /// disturbs the first. A source that does not say is not raced.
-    fn alternates(&self) -> Option<usize> {
-        None
-    }
-
-    /// A live group already dialed on another route (a warm standby), taken for the redial
-    /// about to start. A recovery tries it before the group that just failed, so a dead route
-    /// is never redialed first. `None` (the default): no standby, redial as before.
-    async fn take_standby(&self) -> Option<StandbyGroup> {
-        None
-    }
-}
-
-/// A warm standby handed to a redial ([`ReconnectGroupSource::take_standby`]).
-pub struct StandbyGroup {
-    pub group: Arc<dyn LinkGroup>,
-    /// How long the redial on it may take before the recovery moves on: a few of its round
-    /// trips, not the whole attempt timeout (a standby found dead must cost little).
-    pub attempt_timeout: Duration,
-    /// When the source's own pass ([`ReconnectGroupSource::next_group`]) starts beside the
-    /// redial on the standby, so a standby that turns out dead already has a group behind it
-    /// (`None`: only after it failed).
-    pub race_after: Option<Duration>,
-}
-
-/// Whether the machine behind a link is asleep (a person paused it), read
-/// without waking it. A paused Cloud VM is woken by any byte that reaches it,
-/// so a link with a gate sends nothing while the gate says asleep and no
-/// caller acts: no heartbeat and no redial. The first application send is an
-/// action: it goes out as it would, and that byte is the wake.
-#[async_trait]
-pub trait SleepGate: Send + Sync {
-    /// How long the link goes with no application send before it reads the
-    /// gate, and how often an idle link reads it (and probes, when awake).
-    fn look(&self) -> Duration;
-    /// Whether the machine is asleep now. A read that fails answers false:
-    /// the link probes as it would without a gate.
-    async fn asleep(&self) -> bool;
-    /// Whether the link reads the gate before every heartbeat and redial,
-    /// not only once idle for [`Self::look`]. A machine paused within one
-    /// look of the last send otherwise gets a probe before the first read.
-    fn read_while_busy(&self) -> bool {
-        false
-    }
 }
 
 /// Told how each attempt to reattach an established session's carrier (a
@@ -296,14 +237,6 @@ pub struct ClientConnection {
     diagnostics: StdMutex<ClientConnectionSnapshot>,
     next_generation: AtomicU64,
     daemon_public_key: [u8; 32],
-    /// The daemon's last welcome said it takes Noise IK, so a reconnect's links run it and each
-    /// gets its welcome one round trip sooner. Cleared when a reconnect fails past its carrier's
-    /// open (a daemon rolled back to a build without IK), so the next one runs XX and relearns.
-    daemon_takes_ik: AtomicBool,
-    /// The daemon's last welcome said it takes early data: a reconnect's IK Control link carries
-    /// the Control lane's replay in its first message, so the daemon reads it when the link group
-    /// commits instead of a round trip later. Cleared with `daemon_takes_ik`.
-    daemon_takes_early_data: AtomicBool,
     reconnecting: Arc<Mutex<()>>,
     lane_sends: [Mutex<()>; 4],
     receiving: Mutex<()>,
@@ -334,17 +267,6 @@ pub struct ClientConnection {
     /// Why the last redial failed, until one succeeds: the reason a waiter
     /// that runs out of time is given.
     last_failure: StdMutex<Option<String>>,
-    /// How long the last handshake that won a redial took, from its start to link-ready on
-    /// every lane: the next redial starts its second route 1.5 times this after the first
-    /// ([`ClientConnection::redial_stagger`]).
-    last_handshake: StdMutex<Option<Duration>>,
-    /// Read before an idle link sends a heartbeat or redials ([`SleepGate`]).
-    sleep_gate: StdMutex<Option<Arc<dyn SleepGate>>>,
-    /// When the application last sent a frame (heartbeats are not sends).
-    last_action: StdMutex<Instant>,
-    /// True while the gate said asleep and nothing acted since: the link
-    /// sends nothing. An application send clears it.
-    quiet: watch::Sender<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -435,64 +357,9 @@ impl ClientConnection {
         config: ClientConnectionConfig,
         reconnect_groups: Option<Arc<dyn ReconnectGroupSource>>,
     ) -> Result<Arc<Self>, ConnectionError> {
-        Self::connect_with_ik_hint(group, config, reconnect_groups, false).await
-    }
-
-    /// [`Self::connect_with_reconnect_groups`], told whether the pinned daemon offered IK on an
-    /// earlier connection (its welcome's `peer_takes_ik`, kept by the caller). Then the first
-    /// connect runs IK, one round trip shorter than XX, as a redial already does. A daemon that
-    /// stopped taking it fails past the carrier, and the connect runs XX once more, as
-    /// `establish_redial` falls back. With no hint, or `CMUX_REMOTE_COLD_IK=0`, it is XX as before.
-    pub async fn connect_with_ik_hint(
-        group: Arc<dyn LinkGroup>,
-        config: ClientConnectionConfig,
-        reconnect_groups: Option<Arc<dyn ReconnectGroupSource>>,
-        daemon_took_ik: bool,
-    ) -> Result<Arc<Self>, ConnectionError> {
         config.reconnect.validate()?;
-        let first = if cold_ik_enabled(daemon_took_ik) && cold_ik_applies(&config) {
-            match establish_physical_links(
-                group.clone(),
-                &config,
-                0,
-                BTreeMap::new(),
-                true,
-                Vec::new(),
-            )
-            .await
-            {
-                Ok(established) => Some(established),
-                // A carrier that would not open says nothing about IK: no second try.
-                Err(error @ ConnectionError::Provider(_)) => return Err(error),
-                Err(error) => {
-                    crate::phase_timing::mark_with("cold-ik-fell-back", || error.to_string());
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        let established = match first {
-            Some(established) => established,
-            None => {
-                establish_physical_links(
-                    group.clone(),
-                    &config,
-                    0,
-                    BTreeMap::new(),
-                    false,
-                    Vec::new(),
-                )
-                .await?
-            }
-        };
-        let Established {
-            link,
-            daemon_key: daemon_public_key,
-            daemon_takes_ik,
-            daemon_takes_early_data,
-            ..
-        } = established;
+        let (link, daemon_public_key, _) =
+            establish_physical_links(group.clone(), &config, 0, BTreeMap::new()).await?;
         let session = ReliableSession::new(config.session, Arc::new(link), config.limits);
         let (generation, _) = watch::channel(session.generation());
         let lane_bindings = lane_bindings(config.lane_policy, group.capabilities());
@@ -517,8 +384,6 @@ impl ClientConnection {
             diagnostics: StdMutex::new(diagnostics),
             next_generation: AtomicU64::new(1),
             daemon_public_key,
-            daemon_takes_ik: AtomicBool::new(daemon_takes_ik),
-            daemon_takes_early_data: AtomicBool::new(daemon_takes_early_data),
             reconnecting: Arc::new(Mutex::new(())),
             lane_sends: std::array::from_fn(|_| Mutex::new(())),
             receiving: Mutex::new(()),
@@ -537,10 +402,6 @@ impl ClientConnection {
             actions: watch::channel(0).0,
             network: watch::channel(0).0,
             last_failure: StdMutex::new(None),
-            last_handshake: StdMutex::new(None),
-            sleep_gate: StdMutex::new(None),
-            last_action: StdMutex::new(Instant::now()),
-            quiet: watch::channel(false).0,
         });
         Self::spawn_heartbeat(&connection);
         Ok(connection)
@@ -555,67 +416,12 @@ impl ClientConnection {
         *self.resume_hooks.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hooks);
     }
 
-    /// Install the gate an idle link reads before it sends a heartbeat or
-    /// redials ([`SleepGate`]).
-    pub fn set_sleep_gate(&self, gate: Arc<dyn SleepGate>) {
-        *self.sleep_gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(gate);
-    }
-
-    fn sleep_gate(&self) -> Option<Arc<dyn SleepGate>> {
-        self.sleep_gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
-    }
-
-    /// Whether the link holds quiet: its gate said asleep and nothing acted since.
-    pub fn is_quiet(&self) -> bool {
-        *self.quiet.borrow()
-    }
-
-    /// An application send: the link is in use, and a quiet hold ends.
-    fn note_action(&self) {
-        *self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Instant::now();
-        self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
-    }
-
-    /// The gate's look time while the link has had no application send for
-    /// that long; `None` without a gate or while the link is in use.
-    fn idle_look(&self) -> Option<Duration> {
-        let look = self.sleep_gate()?.look();
-        let since = self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        (since.elapsed() >= look).then_some(look)
-    }
-
-    /// Returns once the link may send: at once unless it holds quiet, else
-    /// at an action or a read that says the machine woke.
-    async fn wait_while_asleep(
-        &self,
-        close_state: &mut watch::Receiver<CloseState>,
-    ) -> Result<(), ConnectionError> {
-        while self.hold_quiet().await {
-            let look = self.sleep_gate().map_or(Duration::from_secs(1), |gate| gate.look());
-            let mut quiet = self.quiet.subscribe();
-            tokio::select! {
-                biased;
-                _ = close_state.changed() => return Err(ConnectionError::Closed),
-                _ = quiet.wait_for(|quiet| !*quiet) => return Ok(()),
-                () = tokio::time::sleep(look) => {}
-            }
-        }
-        Ok(())
-    }
-
     fn resume_hooks(&self) -> Option<Arc<dyn ResumeHooks>> {
         self.resume_hooks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     pub fn daemon_public_key(&self) -> [u8; 32] {
         self.daemon_public_key
-    }
-
-    /// Whether every welcome of the current generation offered IK: a caller keeps it for the next
-    /// cold connect ([`Self::connect_with_ik_hint`]).
-    pub fn daemon_takes_ik(&self) -> bool {
-        self.daemon_takes_ik.load(Ordering::Acquire)
     }
 
     pub fn subscribe_generation(&self) -> watch::Receiver<u64> {
@@ -693,19 +499,6 @@ impl ClientConnection {
     /// [`ConnectionError::SessionUnavailable`] and nothing redials.
     pub fn session_unavailable(&self) -> bool {
         self.session_unavailable.load(Ordering::Acquire)
-    }
-
-    /// True while this connection redials a carrier it lost (`Reconnecting`,
-    /// or `Disconnected` between bursts) and may still resume the session: not
-    /// closed, and the daemon has not said the session is gone. A send now
-    /// waits for the resume ([`Self::recover_by`]) rather than for a peer.
-    pub fn carrier_recovering(&self) -> bool {
-        !self.closed.load(Ordering::Acquire)
-            && !self.session_unavailable()
-            && matches!(
-                self.diagnostics_state(),
-                ConnectionState::Reconnecting | ConnectionState::Disconnected
-            )
     }
 
     /// Returns a consistent, credential-free view of the last published
@@ -799,11 +592,6 @@ impl ClientConnection {
         payload: Bytes,
         flags: FrameFlags,
     ) -> Result<u64, ConnectionError> {
-        if !flags.contains(FrameFlags::HEARTBEAT_REQUEST)
-            && !flags.contains(FrameFlags::HEARTBEAT_RESPONSE)
-        {
-            self.note_action();
-        }
         // Another send may hold this lane through an unbounded recovery, and
         // replay holds the session lock; a send with a deadline waits for
         // neither past it.
@@ -846,16 +634,9 @@ impl ClientConnection {
                             actual,
                         });
                     }
-                    // Replayable traffic the old session took (its sequence was used) was
-                    // retained, and recovery sent it with the original sequence on the new
-                    // generation. A send that found the old session already closed took
-                    // nothing: send it now, or it is lost and the next frame takes its
-                    // sequence (a 16 MiB transfer lost a frame at each reconnect).
-                    let session = self.by_deadline(deadline, self.session.read()).await?.clone();
-                    if session.next_outbound_sequence(lane) > sequence {
-                        return Ok(sequence);
-                    }
-                    continue;
+                    // Replayable traffic was retained and recovery sent it
+                    // with the original sequence on the new generation.
+                    return Ok(sequence);
                 }
                 Err(error) => {
                     session.rollback_unscheduled(lane, sequence);
@@ -998,24 +779,95 @@ impl ClientConnection {
         }
     }
 
-    /// Publishes the handshake that won a redial round as the session's new generation.
-    async fn commit_redial(
+    /// Acquire the single reconnect owner while remaining interruptible by
+    /// shutdown. A Tokio mutex queues waiters, so subscribing before the lock
+    /// avoids making a waiter sit behind cleanup after close has started.
+    async fn lock_reconnecting(
         &self,
-        round: &RedialRound,
-        group: Arc<dyn LinkGroup>,
-        established: Established,
-    ) -> Result<(), ConnectionError> {
-        let current = round.current.clone();
-        let generation = round.generation;
-        let Established {
-            link,
-            daemon_key,
-            daemon_resume,
-            daemon_takes_ik,
-            daemon_takes_early_data,
-        } = established;
-        self.daemon_takes_ik.store(daemon_takes_ik, Ordering::Release);
-        self.daemon_takes_early_data.store(daemon_takes_early_data, Ordering::Release);
+        close_state: &mut watch::Receiver<CloseState>,
+    ) -> Result<tokio::sync::OwnedMutexGuard<()>, ConnectionError> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(ConnectionError::Closed);
+        }
+        let lock = self.reconnecting.clone().lock_owned();
+        tokio::pin!(lock);
+        tokio::select! {
+            biased;
+            _ = close_state.changed() => Err(ConnectionError::Closed),
+            guard = &mut lock => {
+                if self.closed.load(Ordering::Acquire) {
+                    drop(guard);
+                    Err(ConnectionError::Closed)
+                } else {
+                    Ok(guard)
+                }
+            }
+        }
+    }
+
+    /// Replace a failed provider group while preserving reliable application
+    /// sequence numbers and replaying only frames the daemon did not ack.
+    pub async fn reconnect(&self, group: Arc<dyn LinkGroup>) -> Result<(), ConnectionError> {
+        let mut close_state = self.close_state.subscribe();
+        let _reconnecting = self.lock_reconnecting(&mut close_state).await?;
+        if self.session_unavailable() {
+            return Err(ConnectionError::SessionUnavailable);
+        }
+        let previous_state = self.diagnostics_state();
+        self.set_diagnostics_state(ConnectionState::Reconnecting);
+        let result = tokio::select! {
+            biased;
+            _ = close_state.changed() => Err(ConnectionError::Closed),
+            result = self.reconnect_once(group) => result,
+        };
+        let gone = matches!(result, Err(ConnectionError::SessionUnavailable));
+        if gone {
+            self.session_unavailable.store(true, Ordering::Release);
+            self.retire_gone_session().await;
+        }
+        // Explicit route replacement preserves the previously published
+        // carrier when setup or replay of the candidate fails, unless the
+        // daemon said the session itself is gone.
+        if !self.closed.load(Ordering::Acquire) {
+            self.set_diagnostics_state(if result.is_ok() {
+                ConnectionState::Connected
+            } else if gone {
+                ConnectionState::Disconnected
+            } else {
+                previous_state
+            });
+        }
+        result
+    }
+
+    async fn reconnect_once(&self, group: Arc<dyn LinkGroup>) -> Result<(), ConnectionError> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(ConnectionError::Closed);
+        }
+        let current = self.session.read().await.clone();
+        // Allocate, rather than derive, the generation. A timed-out or
+        // cancelled attempt may already have committed remotely. Burning its
+        // number lets the next attempt move both peers forward instead of
+        // retrying a generation the daemon now considers stale.
+        let generation = self
+            .next_generation
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |generation| {
+                generation.checked_add(1)
+            })
+            .map_err(|_| ConnectionError::GenerationExhausted)?;
+        let mut reconnect_config = self.config.clone();
+        reconnect_config.expected_daemon = Some(self.daemon_public_key);
+        reconnect_config.auth = match reconnect_config.auth {
+            ClientAuthMode::Invitation { .. } => ClientAuthMode::Enrolled,
+            other => other,
+        };
+        let (link, daemon_key, daemon_resume) = establish_physical_links(
+            group.clone(),
+            &reconnect_config,
+            generation,
+            current.resume_cursors(),
+        )
+        .await?;
         if self.closed.load(Ordering::Acquire) {
             return Err(ConnectionError::Closed);
         }
@@ -1055,7 +907,6 @@ impl ClientConnection {
         }
         let next = prepared.commit()?;
         let generation = next.generation();
-        let duplicate_window = next.duplicate_window_left();
         let previous = std::mem::replace(&mut *active_group, group.clone());
         *active_session = next;
         self.mark_received();
@@ -1088,14 +939,7 @@ impl ClientConnection {
         // dropped JoinHandle detaches a task that still owns both old carriers
         // and closes them instead of leaking the displaced group.
         let close_previous_group = !Arc::ptr_eq(&previous, &group);
-        // RFD 0164 A5 (`CMUX_REMOTE_DUPLICATE_MS`): the new session sends its interactive
-        // frames on the old carrier too and reads both, so the old session only stops
-        // reading now and closes when the window ends. Off, this is `None`.
-        let duplicate_window = duplicate_window.filter(|_| current.retire_reader());
         let retirement = tokio::spawn(async move {
-            if let Some(window) = duplicate_window {
-                tokio::time::sleep(window).await;
-            }
             let _ = tokio::time::timeout(TERMINAL_SHUTDOWN_TIMEOUT, async {
                 if close_previous_group {
                     let _ = tokio::join!(current.close(), previous.close());
@@ -1105,9 +949,7 @@ impl ClientConnection {
             })
             .await;
         });
-        if duplicate_window.is_none() {
-            let _ = retirement.await;
-        }
+        let _ = retirement.await;
         Ok(())
     }
 
@@ -1184,12 +1026,6 @@ impl ClientConnection {
         // stays gone, and nothing redials it.
         if self.session_unavailable() {
             return Err(ConnectionError::SessionUnavailable);
-        }
-        // A redial reaches the machine: a background recovery of an idle link
-        // whose machine is asleep waits for an action (an application send)
-        // or a read that says it woke, before its deadline starts.
-        if deadline.is_none() {
-            self.wait_while_asleep(&mut close_state).await?;
         }
         self.set_diagnostics_state(ConnectionState::Reconnecting);
         let result = self.recover_locked(&mut close_state, deadline).await;
@@ -1285,15 +1121,7 @@ impl ClientConnection {
         let mut attempt = 0_u32;
         let mut in_burst = 0_u32;
         let mut delay = policy.initial_delay;
-        let mut last_cause = None;
         let mut group = self.group.read().await.clone();
-        // The path the link was on: a standby on the same one died with it.
-        let failed_path =
-            group.transport_snapshot().await.selected_path.and_then(|path| path.remote);
-        // The link this recovery replaces failed: its QUIC connection would hold the next
-        // stream on the dead path until iroh's 15 s path idle timeout (then a 10 s close), the
-        // ~30 s reconnect the black-hole bench measured. A fresh dial takes one handshake.
-        group.abandon();
         loop {
             if self.closed.load(Ordering::Acquire) {
                 return Err(ConnectionError::Closed);
@@ -1305,61 +1133,8 @@ impl ClientConnection {
             attempt = attempt.saturating_add(1);
             in_burst = in_burst.saturating_add(1);
             self.set_diagnostics_state(ConnectionState::Reconnecting);
-            // A warm standby goes first, on a short bound, with the source's pass started
-            // behind it: the group that just failed is not redialed while one is held.
-            let standby = match &self.reconnect_groups {
-                Some(source) => source.take_standby().await,
-                None => None,
-            };
-            let standby = match standby {
-                Some(standby) if on_path(&standby.group, failed_path.as_deref()).await => {
-                    // Its transport moved it onto the path that just died: trying it would
-                    // spend its bound on a black hole. Closed, and the redial goes as without one.
-                    standby.group.abandon();
-                    None
-                }
-                standby => standby,
-            };
-            // The redial races the source's other routes behind its first ([`Self::race_redial`]):
-            // a standby says when (`race_after`; never, without one), a plain redial goes by the
-            // last handshake's time.
-            let stagger = match &standby {
-                Some(standby) => {
-                    standby.race_after.and_then(|after| self.redial_stagger(Some(after)))
-                }
-                None => self.redial_stagger(None),
-            };
-            // A raced round has the whole attempt timeout: only its standby is held to the
-            // standby's short bound, so a slower route behind it is not cut off with it.
-            let standby_bound =
-                standby.as_ref().map(|standby| standby.attempt_timeout.min(policy.attempt_timeout));
-            let attempt_bound = match (stagger, standby_bound) {
-                (None, Some(bound)) => bound,
-                _ => policy.attempt_timeout,
-            };
-            let attempt_timeout = remaining(attempt_bound);
+            let attempt_timeout = remaining(policy.attempt_timeout);
             let attempt_started = tokio::time::Instant::now();
-            let attempt_group =
-                standby.as_ref().map_or_else(|| group.clone(), |standby| standby.group.clone());
-            // Without the race, the source's pass still starts behind a standby, and its group
-            // is the next round's.
-            let behind_at = standby
-                .as_ref()
-                .and_then(|standby| standby.race_after)
-                .filter(|_| self.reconnect_groups.is_some() && stagger.is_none())
-                .map(|after| attempt_started + after);
-            let resolved = StdMutex::new(None);
-            let behind = async {
-                match (behind_at, &self.reconnect_groups) {
-                    (Some(at), Some(source)) => {
-                        tokio::time::sleep_until(at).await;
-                        resolve_reconnect_group(source.as_ref(), policy.attempt_timeout).await
-                    }
-                    _ => std::future::pending().await,
-                }
-            };
-            tokio::pin!(behind);
-            let mut raced: Option<Option<Arc<dyn LinkGroup>>> = None;
             // The attempt's report, owed even when this recovery is dropped:
             // a reader whose `select!` sees the published generation first
             // cancels the receive that runs it, after the new carrier is up.
@@ -1368,39 +1143,19 @@ impl ClientConnection {
             // while it is in flight abandons it.
             network.borrow_and_update();
             let mut network_moved = false;
-            // A raced round takes a network change as a wave ([`Self::race_redial`]).
-            let waves = stagger.is_some() && redial_wave().is_some();
-            let dial = tokio::time::timeout(attempt_timeout, async {
-                match stagger {
-                    Some(_) => {
-                        self.race_redial(attempt_group, standby_bound, stagger, &resolved).await
-                    }
-                    None => self.reconnect_once(attempt_group).await,
-                }
-            });
-            tokio::pin!(dial);
-            let reconnect = loop {
-                tokio::select! {
-                    biased;
-                    _ = close_state.changed() => return Err(ConnectionError::Closed),
-                    reconnect = &mut dial => break reconnect,
-                    // A dial on the network that just went away may hang until
-                    // its timeout; drop it and dial on the new one.
-                    _ = network.changed(), if !waves => {
-                        network_moved = true;
-                        break Ok(Err(ConnectionError::Link(LinkError::Transport(
-                            "network changed during the redial".into(),
-                        ))));
-                    }
-                    found = &mut behind, if raced.is_none() => raced = Some(found),
+            let reconnect = tokio::select! {
+                biased;
+                _ = close_state.changed() => return Err(ConnectionError::Closed),
+                reconnect = tokio::time::timeout(attempt_timeout, self.reconnect_once(group.clone())) => reconnect,
+                // A dial on the network that just went away may hang until
+                // its timeout; drop it and dial on the new one.
+                _ = network.changed() => {
+                    network_moved = true;
+                    Ok(Err(ConnectionError::Link(LinkError::Transport(
+                        "network changed during the redial".into(),
+                    ))))
                 }
             };
-            // The last route a raced round was handed is the next round's first.
-            if let Some(next) =
-                resolved.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
-            {
-                raced = Some(Some(next));
-            }
             let result = match reconnect {
                 Ok(result) => result,
                 Err(_) => Err(
@@ -1409,7 +1164,9 @@ impl ClientConnection {
                     {
                         ConnectionError::ReconnectDeadlineExceeded { attempts: attempt }
                     } else {
-                        ConnectionError::ReconnectAttemptTimedOut { timeout: attempt_bound }
+                        ConnectionError::ReconnectAttemptTimedOut {
+                            timeout: policy.attempt_timeout,
+                        }
                     },
                 ),
             };
@@ -1418,9 +1175,7 @@ impl ClientConnection {
             }
             report.ended(result.as_ref().map(|_| ()));
             // Every failed redial is the reason the link reports, a gone session too.
-            self.set_last_failure(
-                result.as_ref().err().map(|e| failure_with_cause(e, &mut last_cause)),
-            );
+            self.set_last_failure(result.as_ref().err().map(ToString::to_string));
             match result {
                 Ok(()) => {
                     if !self.closed.load(Ordering::Acquire) {
@@ -1429,32 +1184,13 @@ impl ClientConnection {
                     return Ok(());
                 }
                 Err(error) if retryable_connection_error(&error) => {
-                    // A round nobody answered for its whole bound (a freeze, a black hole).
-                    let silent = attempt_started.elapsed() >= attempt_bound;
-                    // A route opened after it: the network is back, redial at once (RFD 0164 A8).
-                    let mut answered = false;
                     if policy.maximum_attempts.is_some_and(|maximum| attempt >= maximum) {
                         return Err(ConnectionError::ReconnectExhausted {
                             attempts: attempt,
                             last: error.to_string(),
                         });
                     }
-                    // A dead or slow standby is dropped with this attempt: the source took it
-                    // out of its slot, so this was its last handle and QUIC closes it on drop.
-                    // The pass already behind the standby is the next group; one not started
-                    // yet is started now (below) instead of waiting out its stagger.
-                    if let Some(standby) = &standby {
-                        // Closed now, not when its last handle drops: until then its transport
-                        // may keep the dead path selected for the peer.
-                        standby.group.abandon();
-                    }
-                    let behind_started =
-                        behind_at.is_some_and(|at| tokio::time::Instant::now() >= at);
-                    if let Some(found) = raced.take() {
-                        if let Some(next) = found {
-                            group = next;
-                        }
-                    } else if let Some(source) = &self.reconnect_groups {
+                    if let Some(source) = &self.reconnect_groups {
                         let next = tokio::select! {
                             biased;
                             _ = close_state.changed() => return Err(ConnectionError::Closed),
@@ -1471,15 +1207,9 @@ impl ClientConnection {
                                 {
                                     return None;
                                 }
-                                let discovery = async {
-                                    if behind_started {
-                                        (&mut behind).await
-                                    } else {
-                                        resolve_reconnect_group(
-                                            source.as_ref(), policy.attempt_timeout,
-                                        ).await
-                                    }
-                                };
+                                let discovery = resolve_reconnect_group(
+                                    source.as_ref(), policy.attempt_timeout,
+                                );
                                 match recovery_deadline {
                                     Some(deadline) => tokio::time::timeout_at(deadline, discovery).await.unwrap_or(None),
                                     None => tokio::time::timeout(policy.attempt_timeout, discovery).await.unwrap_or(None),
@@ -1488,16 +1218,10 @@ impl ClientConnection {
                         };
                         if let Some(next) = next {
                             group = next;
-                            answered = silent;
                         }
                     }
-                    if standby.is_some() && !network_moved {
-                        // The standby try was not this burst's redial: the next one goes now.
-                        in_burst = in_burst.saturating_sub(1);
-                        continue;
-                    }
-                    if answered || network_moved || network.has_changed().unwrap_or(false) {
-                        // A new network, or the old one back, starts a new burst at once.
+                    if network_moved || network.has_changed().unwrap_or(false) {
+                        // A new network starts a new burst at once.
                         network.borrow_and_update();
                         in_burst = 0;
                         delay = policy.initial_delay;
@@ -1511,18 +1235,6 @@ impl ClientConnection {
                         policy.retry_delay(delay)
                     };
                     let wait = remaining(wait);
-                    // After a silent round the source keeps looking: a route it opens ends the wait.
-                    let back = async {
-                        let source = self.reconnect_groups.as_ref().filter(|_| silent);
-                        if let Some(source) = source
-                            && let Some(next) =
-                                resolve_reconnect_group(source.as_ref(), policy.attempt_timeout)
-                                    .await
-                        {
-                            return next;
-                        }
-                        std::future::pending().await
-                    };
                     // Any change seen before this wait counts: an action
                     // while a redial was in flight still wakes the park.
                     let woken = tokio::select! {
@@ -1530,10 +1242,6 @@ impl ClientConnection {
                         _ = close_state.changed() => return Err(ConnectionError::Closed),
                         _ = network.changed() => true,
                         _ = actions.changed(), if parking => true,
-                        next = back => {
-                            group = next;
-                            true
-                        }
                         () = tokio::time::sleep(wait) => false,
                     };
                     if parking || woken {
@@ -1650,23 +1358,10 @@ async fn resolve_reconnect_group(
     source: &dyn ReconnectGroupSource,
     reconnect_attempt_timeout: Duration,
 ) -> Option<Arc<dyn LinkGroup>> {
-    let budget = source.resolution_timeout(reconnect_attempt_timeout);
-    let excluded_at_start = source.resolution_time_excluded();
-    let started = tokio::time::Instant::now();
-    let next = source.next_group();
-    tokio::pin!(next);
-    loop {
-        let excluded = source.resolution_time_excluded().saturating_sub(excluded_at_start);
-        let elapsed = started.elapsed().saturating_sub(excluded);
-        let remaining = budget.saturating_sub(elapsed);
-        if remaining.is_zero() {
-            return None;
-        }
-        match tokio::time::timeout(remaining, &mut next).await {
-            Ok(result) => return result.ok(),
-            Err(_) => continue, // Recompute only at the deadline; no periodic polling.
-        }
-    }
+    tokio::time::timeout(source.resolution_timeout(reconnect_attempt_timeout), source.next_group())
+        .await
+        .ok()?
+        .ok()
 }
 
 async fn wait_for_close(mut state: watch::Receiver<CloseState>) -> Result<(), ConnectionError> {
@@ -1683,75 +1378,417 @@ async fn wait_for_close(mut state: watch::Receiver<CloseState>) -> Result<(), Co
     }
 }
 
-/// What every handshake of one redial round carries ([`ClientConnection::begin_redial`]).
-struct RedialRound {
-    /// The session the round resumes.
-    current: ReliableSession,
-    /// The generation the round burns, shared by its racers.
-    generation: u64,
-    config: ClientConnectionConfig,
-    takes_ik: bool,
-    /// The Control lane's replay, for the lead racer's first message.
-    early: Vec<Bytes>,
-}
-
-/// Routes dialed at once in a redial round, as `cmux_braid_path::RacePolicy::INTERNET` keeps.
-const REDIAL_RACERS: usize = 3;
-
-/// How often a redial round with no winner dials afresh ([`ClientConnection::race_redial`]).
-/// The source's pass staggers its own routes behind its first, so with three routes a fresh
-/// dial leaves about every 250 ms.
-const REDIAL_WAVE: Duration = Duration::from_millis(750);
-/// Passes of the source a round keeps in flight for its waves: the oldest is 3 s old when it
-/// makes room, longer than a route takes to open on any network that carries a terminal.
-const REDIAL_WAVE_PASSES: usize = 4;
-/// Handshakes a round keeps in flight once waves add to them.
-const REDIAL_WAVE_RACERS: usize = 6;
-
-/// The wave interval: [`REDIAL_WAVE`], or `CMUX_REMOTE_REDIAL_WAVE_MS` (0: no waves, and a
-/// network change ends the round as before).
-fn redial_wave() -> Option<Duration> {
-    let wave = match std::env::var("CMUX_REMOTE_REDIAL_WAVE_MS").ok().map(|ms| ms.parse::<u64>()) {
-        Some(Ok(ms)) => Duration::from_millis(ms),
-        _ => REDIAL_WAVE,
-    };
-    (!wave.is_zero()).then_some(wave)
-}
-
-/// `CMUX_REMOTE_REDIAL_RACE=0` dials one route per redial again (the A/B for the race's
-/// numbers, and the switch if it misbehaves).
-fn redial_race_enabled() -> bool {
-    std::env::var_os("CMUX_REMOTE_REDIAL_RACE").is_none_or(|value| value != "0")
-}
-
-/// Whether two groups are the same route: the same group, or one with the same label and
-/// carrier facts (a source with one route hands back a new group for it each time).
-fn same_route(a: &Arc<dyn LinkGroup>, b: &Arc<dyn LinkGroup>) -> bool {
-    Arc::ptr_eq(a, b) || (a.description() == b.description() && a.evidence() == b.evidence())
-}
-
-/// Waits until `at`, or forever without one.
-async fn sleep_until_or_never(at: Option<tokio::time::Instant>) {
-    match at {
-        Some(at) => tokio::time::sleep_until(at).await,
-        None => std::future::pending().await,
+async fn run_heartbeat(weak: Weak<ClientConnection>, interval: Duration, timeout: Duration) {
+    let Some(initial) = weak.upgrade() else { return };
+    let mut close_state = initial.close_state.subscribe();
+    // A new watch receiver considers the current value seen. The atomic flag
+    // closes the gap when shutdown started immediately before subscription.
+    if initial.closed.load(Ordering::Acquire) {
+        return;
+    }
+    // A network change probes at once instead of at the next interval.
+    let mut network = initial.network.subscribe();
+    network.borrow_and_update();
+    drop(initial);
+    loop {
+        let network_moved = tokio::select! {
+            biased;
+            _ = close_state.changed() => return,
+            _ = network.changed() => true,
+            _ = tokio::time::sleep(interval) => false,
+        };
+        let Some(connection) = weak.upgrade() else { return };
+        if connection.closed.load(Ordering::Acquire) || connection.session_unavailable() {
+            return;
+        }
+        if connection
+            .deferred_receive
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+        {
+            // The consumer must drain its deferred frame before another probe
+            // can be observed without expanding local buffering.
+            continue;
+        }
+        let observed = connection.last_received();
+        let generation = connection.session.read().await.generation();
+        // After a network change the old route may be gone with a write stuck on it: the
+        // probe queues behind that write and never goes out. Waiting the full answer window
+        // for it held a blocked link up to 4 s past the change; give it the short one.
+        let timeout =
+            if network_moved { timeout.min(NETWORK_CHANGE_PROBE_TIMEOUT) } else { timeout };
+        let mut deadline = tokio::time::Instant::now() + timeout;
+        let send = connection.send_in_generation(
+            Some(generation),
+            Lane::Control,
+            0,
+            Bytes::new(),
+            FrameFlags::HEARTBEAT_REQUEST,
+        );
+        let Ok(send_result) = probe_by(send, &mut deadline, &mut network, &mut close_state).await
+        else {
+            return;
+        };
+        match send_result {
+            Some(Ok(_)) => {}
+            Some(Err(_)) => continue,
+            None => {
+                let _ = connection.recover(generation).await;
+                continue;
+            }
+        }
+        let answer = connection.probe_liveness(generation, observed);
+        let Ok(live) = probe_by(answer, &mut deadline, &mut network, &mut close_state).await else {
+            return;
+        };
+        let live = live.unwrap_or(false);
+        if connection.closed.load(Ordering::Acquire)
+            || connection.session.read().await.generation() != generation
+        {
+            continue;
+        }
+        if !live && connection.last_received() <= observed {
+            let _ = connection.recover(generation).await;
+        }
     }
 }
 
-/// `CMUX_REMOTE_COLD_IK=0` keeps a first connect on XX whatever the hint says.
-pub const COLD_IK_ENV: &str = "CMUX_REMOTE_COLD_IK";
-
-fn cold_ik_enabled(daemon_took_ik: bool) -> bool {
-    daemon_took_ik && std::env::var(COLD_IK_ENV).map_or(true, |value| value != "0")
+/// Await one phase of a heartbeat probe until `deadline`: `Ok(None)` when it passes, `Err` when
+/// the connection closes. A network change meanwhile pulls `deadline` in to
+/// [`NETWORK_CHANGE_PROBE_TIMEOUT`] from the change, so a probe already stuck behind a write
+/// on the route that went away does not wait out the full answer window.
+async fn probe_by<T>(
+    phase: impl Future<Output = T>,
+    deadline: &mut tokio::time::Instant,
+    network: &mut watch::Receiver<u64>,
+    close_state: &mut watch::Receiver<CloseState>,
+) -> Result<Option<T>, ()> {
+    tokio::pin!(phase);
+    loop {
+        tokio::select! {
+            biased;
+            result = tokio::time::timeout_at(*deadline, phase.as_mut()) => return Ok(result.ok()),
+            _ = close_state.changed() => return Err(()),
+            Ok(()) = network.changed() => {
+                let short = tokio::time::Instant::now() + NETWORK_CHANGE_PROBE_TIMEOUT;
+                *deadline = (*deadline).min(short);
+            }
+        }
+    }
 }
 
-/// A first connect may run IK only when it pins the daemon's key, presents no invitation, and
-/// carries no bearer secret (the pattern `cmux_braid_session::choose` picks for those facts).
-fn cold_ik_applies(config: &ClientConnectionConfig) -> bool {
-    config.expected_daemon.is_some()
-        && !matches!(config.auth, ClientAuthMode::Invitation { .. } | ClientAuthMode::Grant { .. })
+fn jittered_delay(ceiling: Duration, full_jitter: bool) -> Duration {
+    if !full_jitter {
+        return ceiling;
+    }
+    let mut random = [0_u8; 8];
+    if getrandom::fill(&mut random).is_err() {
+        return ceiling;
+    }
+    let fraction = u64::from_be_bytes(random) as f64 / u64::MAX as f64;
+    ceiling.mul_f64(fraction)
 }
 
-#[cfg(test)]
-#[path = "connection/resolution_tests.rs"]
-mod resolution_tests;
+async fn establish_physical_links(
+    group: Arc<dyn LinkGroup>,
+    config: &ClientConnectionConfig,
+    generation: u64,
+    resume: BTreeMap<Lane, u64>,
+) -> Result<(LaneMuxLink, [u8; 32], BTreeMap<Lane, u64>), ConnectionError> {
+    let mut connection_attempt = [0_u8; 16];
+    getrandom::fill(&mut connection_attempt)
+        .map_err(|error| ConnectionError::Crypto(CryptoError::Random(error.to_string())))?;
+    let connection_attempt = ConnectionAttemptId(connection_attempt);
+    let bindings = lane_bindings(config.lane_policy, group.capabilities());
+    let first_lanes = bindings.first().expect("lane bindings are never empty").clone();
+    let (_, first, daemon_resume) = authenticate_one(
+        group.clone(),
+        config,
+        config.auth.clone(),
+        first_lanes.clone(),
+        resume.clone(),
+        LinkHandshakeContext {
+            generation,
+            expected_daemon: config.expected_daemon,
+            connection_attempt,
+        },
+    )
+    .await?;
+    let daemon_key = first.remote_static();
+    let mut routes = vec![LinkRoute { lanes: first_lanes, link: Arc::new(first) }];
+
+    let subsequent_auth = match config.auth {
+        ClientAuthMode::Invitation { .. } => ClientAuthMode::Enrolled,
+        ref other => other.clone(),
+    };
+    let mut pending = FuturesUnordered::new();
+    for lanes in bindings.into_iter().skip(1) {
+        pending.push(authenticate_one(
+            group.clone(),
+            config,
+            subsequent_auth.clone(),
+            lanes,
+            resume.clone(),
+            LinkHandshakeContext {
+                generation,
+                expected_daemon: Some(daemon_key),
+                connection_attempt,
+            },
+        ));
+    }
+    while let Some(result) = pending.next().await {
+        let (lanes, link, link_resume) = result?;
+        if link_resume != daemon_resume {
+            return Err(ConnectionError::Protocol(
+                "daemon reported inconsistent resume cursors across lane links".into(),
+            ));
+        }
+        routes.push(LinkRoute { lanes, link: Arc::new(link) });
+    }
+    let link = LaneMuxLink::new(format!("lanes+{}", group.description()), routes)?;
+    Ok((link, daemon_key, daemon_resume))
+}
+
+#[derive(Clone, Copy)]
+struct LinkHandshakeContext {
+    generation: u64,
+    expected_daemon: Option<[u8; 32]>,
+    connection_attempt: ConnectionAttemptId,
+}
+
+async fn authenticate_one(
+    group: Arc<dyn LinkGroup>,
+    config: &ClientConnectionConfig,
+    auth: ClientAuthMode,
+    lanes: Vec<Lane>,
+    resume: BTreeMap<Lane, u64>,
+    context: LinkHandshakeContext,
+) -> Result<(Vec<Lane>, crate::crypto::SecureLink, BTreeMap<Lane, u64>), ConnectionError> {
+    let primary = lanes[0];
+    let physical =
+        group.open(LinkRequest { lane: primary, generation: context.generation }).await?;
+    // Every step of a link's setup shares the attempt's deadline, the daemon's welcome and its
+    // link-ready too: a link that stalls after the Noise exchange fails this attempt (so it is
+    // retried) instead of hanging it, and cannot hand back a session the daemon dropped meanwhile
+    // as an incomplete link group. An invitation is the exception: its welcome waits on a person's
+    // approval, so only its link-ready, once the welcome is in, has the deadline.
+    let timeout = config.reconnect.attempt_timeout;
+    let timed_out = || ConnectionError::Crypto(CryptoError::HandshakeTimeout { timeout });
+    let invitation = matches!(auth, ClientAuthMode::Invitation { .. });
+    let started = tokio::time::Instant::now();
+    let setup = initiate_secure_link(
+        physical,
+        ClientHandshake {
+            identity: config.identity.clone(),
+            expected_daemon: context.expected_daemon,
+            auth,
+            device_name: config.device_name.clone(),
+            session: config.session,
+            lane: primary,
+            lanes: lanes.clone(),
+            generation: context.generation,
+            connection_attempt: context.connection_attempt,
+            resume,
+            handshake_timeout: config.reconnect.attempt_timeout,
+        },
+    );
+    let (secure, deadline) = if invitation {
+        let secure = setup.await?;
+        (secure, tokio::time::Instant::now() + timeout)
+    } else {
+        let deadline = started + timeout;
+        (tokio::time::timeout_at(deadline, setup).await.map_err(|_| timed_out())??, deadline)
+    };
+    let answer =
+        tokio::time::timeout_at(deadline, receive_control::<LinkHandshakeResponse>(&secure))
+            .await
+            .map_err(|_| timed_out())?;
+    let ready = match answer? {
+        LinkHandshakeResponse::Ready(ready) => ready,
+        LinkHandshakeResponse::Rejected(LinkRejected {
+            rejected: LinkRejection::SessionUnavailable,
+        }) => {
+            return Err(ConnectionError::SessionUnavailable);
+        }
+    };
+    if ready.session != config.session || ready.generation != context.generation {
+        return Err(ConnectionError::Protocol(
+            "daemon link-ready metadata does not match the requested session".into(),
+        ));
+    }
+    Ok((lanes, secure, ready.daemon_resume))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct LinkReady {
+    session: SessionId,
+    generation: u64,
+    daemon_resume: BTreeMap<Lane, u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum LinkHandshakeResponse {
+    Ready(LinkReady),
+    Rejected(LinkRejected),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct LinkRejected {
+    rejected: LinkRejection,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum LinkRejection {
+    SessionUnavailable,
+}
+
+pub(crate) async fn send_link_ready(
+    link: &dyn FrameLink,
+    session: SessionId,
+    generation: u64,
+    daemon_resume: BTreeMap<Lane, u64>,
+) -> Result<(), ConnectionError> {
+    let payload = serde_json::to_vec(&LinkReady { session, generation, daemon_resume })
+        .map_err(|error| ConnectionError::Protocol(error.to_string()))?;
+    link.send(Bytes::from(payload)).await?;
+    Ok(())
+}
+
+pub(crate) async fn send_link_rejection(
+    link: &dyn FrameLink,
+    rejection: LinkRejection,
+) -> Result<(), ConnectionError> {
+    let payload = serde_json::to_vec(&LinkRejected { rejected: rejection })
+        .map_err(|error| ConnectionError::Protocol(error.to_string()))?;
+    link.send(Bytes::from(payload)).await?;
+    Ok(())
+}
+
+async fn receive_control<T: for<'de> Deserialize<'de>>(
+    link: &dyn FrameLink,
+) -> Result<T, ConnectionError> {
+    let payload = link.receive().await?.ok_or(LinkError::Closed)?;
+    serde_json::from_slice(&payload).map_err(|error| ConnectionError::Protocol(error.to_string()))
+}
+
+#[derive(Debug)]
+pub enum ConnectionError {
+    Provider(ProviderError),
+    Crypto(CryptoError),
+    Link(LinkError),
+    Session(SessionError),
+    Protocol(String),
+    GenerationExhausted,
+    GenerationChanged {
+        expected: u64,
+        actual: u64,
+    },
+    ReconnectExhausted {
+        attempts: u32,
+        last: String,
+    },
+    ReconnectAttemptTimedOut {
+        timeout: Duration,
+    },
+    ReconnectDeadlineExceeded {
+        attempts: u32,
+    },
+    ShutdownTimedOut,
+    Closed,
+    /// The daemon refused the reconnect because it no longer has the logical
+    /// session: it outlived the daemon's resume lease, or the daemon closed
+    /// it. Not retryable: nothing can resume it, so the caller should stop
+    /// redialing and offer a new session.
+    SessionUnavailable,
+}
+
+impl ConnectionError {
+    /// Whether the error represents an unavailable carrier rather than a
+    /// rejected identity, invalid configuration, or protocol violation.
+    pub fn is_retryable_carrier_failure(&self) -> bool {
+        match self {
+            Self::Provider(error) => error.is_retryable_carrier_failure(),
+            Self::Crypto(CryptoError::LinkError(LinkError::Closed | LinkError::Transport(_)))
+            | Self::Crypto(CryptoError::UnexpectedEof)
+            | Self::Crypto(CryptoError::HandshakeTimeout { .. })
+            | Self::Link(LinkError::Closed | LinkError::Transport(_))
+            | Self::Session(SessionError::Link(LinkError::Closed | LinkError::Transport(_)))
+            | Self::Session(SessionError::LinkMessage(_))
+            | Self::Session(SessionError::SchedulerClosed)
+            | Self::ReconnectAttemptTimedOut { .. } => true,
+            _ => false,
+        }
+    }
+}
+
+impl fmt::Display for ConnectionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Provider(error) => error.fmt(formatter),
+            Self::Crypto(error) => error.fmt(formatter),
+            Self::Link(error) => error.fmt(formatter),
+            Self::Session(error) => error.fmt(formatter),
+            Self::Protocol(message) => write!(formatter, "connection protocol failed: {message}"),
+            Self::GenerationExhausted => formatter.write_str("connection generation exhausted"),
+            Self::GenerationChanged { expected, actual } => {
+                write!(formatter, "connection generation changed from {expected} to {actual}")
+            }
+            Self::ReconnectExhausted { attempts, last } => {
+                write!(formatter, "reconnect failed after {attempts} attempts: {last}")
+            }
+            Self::ReconnectAttemptTimedOut { timeout } => {
+                write!(formatter, "reconnect attempt timed out after {}ms", timeout.as_millis())
+            }
+            Self::ReconnectDeadlineExceeded { attempts } => {
+                write!(formatter, "reconnect deadline expired after {attempts} attempts")
+            }
+            Self::ShutdownTimedOut => formatter.write_str("connection shutdown timed out"),
+            Self::Closed => formatter.write_str("connection is closed"),
+            Self::SessionUnavailable => formatter.write_str(
+                "daemon no longer has the requested logical session (it expired or was closed)",
+            ),
+        }
+    }
+}
+
+fn reconnectable_session_error(error: &SessionError) -> bool {
+    matches!(
+        error,
+        SessionError::Link(LinkError::Closed | LinkError::Transport(_))
+            | SessionError::LinkMessage(_)
+            | SessionError::SchedulerClosed
+    )
+}
+
+fn retryable_connection_error(error: &ConnectionError) -> bool {
+    error.is_retryable_carrier_failure()
+}
+
+impl std::error::Error for ConnectionError {}
+
+impl From<ProviderError> for ConnectionError {
+    fn from(error: ProviderError) -> Self {
+        Self::Provider(error)
+    }
+}
+
+impl From<CryptoError> for ConnectionError {
+    fn from(error: CryptoError) -> Self {
+        Self::Crypto(error)
+    }
+}
+
+impl From<LinkError> for ConnectionError {
+    fn from(error: LinkError) -> Self {
+        Self::Link(error)
+    }
+}
+
+impl From<SessionError> for ConnectionError {
+    fn from(error: SessionError) -> Self {
+        Self::Session(error)
+    }
+}

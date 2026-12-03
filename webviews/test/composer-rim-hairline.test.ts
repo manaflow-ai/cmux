@@ -20,7 +20,7 @@ type Inset = { offsetY: number; spread: number; alpha: number };
 
 await requireBrowserLane("composer-rim-hairline.test.ts", async () => {
   /** The composer edge's alpha over this page's transparent background, focused or not. */
-  const EDGE = 0.22;
+  const EDGE = 0.18;
   setDefaultTimeout(120_000);
   try {
     await (await chromium.launch({ headless: true })).close();
@@ -57,21 +57,8 @@ await requireBrowserLane("composer-rim-hairline.test.ts", async () => {
     return page;
   }
 
-  /** Waits out the card's eased box-shadow (#51652 eases it), so a read sees the settled look, not a mid-fade one. */
-  async function settle(page: Page): Promise<void> {
-    await page.evaluate(() =>
-      Promise.all(
-        document
-          .getAnimations()
-          .filter((animation) => animation instanceof CSSTransition)
-          .map((animation) => animation.finished.catch(() => undefined)),
-      ),
-    );
-  }
-
   /** The inset entries of an element's computed box-shadow: spread in CSS px and the color's alpha. */
-  async function insets(page: Page, id: string): Promise<Inset[]> {
-    await settle(page);
+  function insets(page: Page, id: string): Promise<Inset[]> {
     return page.evaluate((id) => {
       const shadow = getComputedStyle(document.getElementById(id)!).boxShadow;
       const entries: string[] = [];
@@ -124,7 +111,7 @@ await requireBrowserLane("composer-rim-hairline.test.ts", async () => {
           expect(devicePixels(Math.abs(spread || offsetY), scale), `${id} rim at ${scale}x`).toBe(1);
       }
       // The rims keep their colors: only the width changed.
-      // The rim is the composer edge hairline (--acpmux-composer-edge: 22% text, hq#1957; CMUX-652).
+      // The rim is the composer edge hairline (--acpmux-composer-edge: 18% text, hq#1957).
       expect((await insets(page, "composer"))[0]?.alpha, "composer rim alpha").toBeCloseTo(EDGE, 2);
       const shell = await insets(page, "shell");
       expect(shell.length, "shell draws a rim").toBeGreaterThan(0);
@@ -149,33 +136,6 @@ await requireBrowserLane("composer-rim-hairline.test.ts", async () => {
     });
   }
 
-  // New Tab draws its composer and suggestions under the density's zoom (newtab/screen.css, 0.8 at Ultra-compact to
-  // 1.2 at Spacious). The rim is not zoomed with them: it stays one device pixel, as session info's edge does (CMUX-652).
-  for (const zoom of [0.8, 0.9, 1.1, 1.2])
-    test(`under New Tab's ${zoom} zoom the box's and the suggestions' rims are one device pixel`, async () => {
-      const page = await open(2);
-      await page.evaluate((zoom) => {
-        document.documentElement.style.setProperty("--cmux-composer-zoom", String(zoom));
-        const composer = document.getElementById("newtab")!.closest(".nt-composer")!;
-        const screen = document.createElement("div");
-        screen.className = "nt-screen";
-        composer.replaceWith(screen);
-        screen.append(composer);
-      }, zoom);
-      for (const id of ["newtab", "popover"]) {
-        const drawnZoom = await page.$eval(
-          `#${id}`,
-          (node) => (node as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom ?? 1,
-        );
-        expect(drawnZoom, `${id} is zoomed`).toBeCloseTo(zoom, 3);
-        const rings = (await insets(page, id)).filter(({ spread }) => spread > 0);
-        expect(rings.length, `${id} draws a rim`).toBeGreaterThan(0);
-        for (const { spread } of rings)
-          expect(devicePixels(spread * drawnZoom, 2), `${id} rim at zoom ${zoom}`).toBe(1);
-      }
-      await page.close();
-    });
-
   test("the composer's rim clears with appearance.borders none, as the New Tab box's does", async () => {
     const page = await open(2);
     await page.evaluate(() => document.documentElement.setAttribute("data-borders", "none"));
@@ -192,11 +152,9 @@ await requireBrowserLane("composer-rim-hairline.test.ts", async () => {
   // on up (composerLocation.css), so the card itself must not draw the ring a second time. Under a
   // new chat's location strip the card keeps its own whole ring and no layer (#25304, Leo
   // 2026-10-25: the strip's chips stand over the started chat's card).
-  // Under Plain glass the light is the material's soft band inside the edge, never a line on it
-  // (composer-one-edge.test.ts); the lens keeps its own specular line.
   for (const [mode, rim] of [
     ["lens", "0px 0.5px 0px 0px inset"],
-    ["plain", "1px 1.5px 1px -1px inset"],
+    ["plain", "0px 0.5px 0px 0px inset"],
   ] as const) {
     test(`over art a card under a queue draws the ${mode} rim but not a second ring; under a strip its own`, async () => {
       const page = await open(2);
@@ -206,11 +164,9 @@ await requireBrowserLane("composer-rim-hairline.test.ts", async () => {
       }, mode);
       const ring = (id: string) => insets(page, id).then((all) => all.filter(({ spread }) => spread > 0));
       const shadow = (id: string, pseudo?: string) =>
-        settle(page).then(() =>
-          page.evaluate(
-            ([id, pseudo]) => getComputedStyle(document.getElementById(id!)!, pseudo).boxShadow,
-            [id, pseudo],
-          ),
+        page.evaluate(
+          ([id, pseudo]) => getComputedStyle(document.getElementById(id!)!, pseudo).boxShadow,
+          [id, pseudo],
         );
       expect((await ring("composer")).length, "a card on its own keeps its ring").toBe(1);
       expect(await ring("queue-composer"), "queue-composer draws no ring of its own").toEqual([]);
@@ -228,16 +184,7 @@ await requireBrowserLane("composer-rim-hairline.test.ts", async () => {
   test("over art focus leaves the glass card's top-lit rim as it rests and adds no ring", async () => {
     const page = await open(2);
     await page.evaluate(() => document.documentElement.setAttribute("data-cmux-see-through", ""));
-    // The top light: the material's soft band inside the edge (composer-one-edge.test.ts).
-    const topRim = () =>
-      settle(page).then(() =>
-        page.evaluate(() => {
-          const shadow = getComputedStyle(document.getElementById("composer")!).boxShadow;
-          const band = shadow.split(/,(?![^()]*\))/).find((layer) => layer.includes("1px 1.5px 1px -1px inset"));
-          const alpha = band?.match(/\/\s*([\d.]+)\)/)?.[1];
-          return band === undefined ? 0 : alpha === undefined ? 1 : Number(alpha);
-        }),
-      );
+    const topRim = async () => (await insets(page, "composer")).find(({ spread }) => spread === 0)?.alpha ?? 0;
     const rest = await insets(page, "composer");
     const restTop = await topRim();
     expect(restTop, "the glass card draws its top-lit rim").toBeGreaterThan(0);

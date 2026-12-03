@@ -9,8 +9,8 @@ account without anyone holding its password:
 2. Set a fresh random password and the operator plan grant `cmuxVmPlan: "pro"` (the key Cloud's
    entitlements read; other metadata on the account is kept).
 3. Check the password signs in (client API) and the grant reads back.
-4. Seal the email and the password to every destination environment's GitHub public key (pinned below,
-   sealed_secrets.py) and write only ciphertext bundles.
+4. Seal the email and the password to the capture environment's GitHub public key (pinned below,
+   sealed_secrets.py) and write only that ciphertext bundle.
 
 The password is generated here, masked in the job log the moment it exists, sent only to Stack over
 TLS, sealed, and dropped. It is never printed, written to disk, put in an environment variable or an
@@ -26,9 +26,7 @@ teams/received.ts answers email_mismatch), so HQ's team invite readback could ne
 made above is created verified; this does the same for one made some other way.
 
 `--target journey` does the same for the Cloud journey's own staging account, sealed to this repository's
-cmux-next-vm-image-dev environment as CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD and to the
-cmux-next-cloud-journey environment as CMUX_STAGING_STACK_EMAIL and _PASSWORD (TARGETS below). The latter names
-are staging-only and do not overwrite the production CMUX_DOGFOOD_STACK_* pair.
+cmux-next-vm-image-dev environment as CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD (TARGETS below).
 
 `--target journey-guest` makes a second staging account (cmux-cloud-capture-guest@manaflow.dev, display name
 "Capture Guest", a profile image), sealed to the same cmux-next-vm-image-dev environment as
@@ -52,17 +50,6 @@ key: the membership is added when it is missing (POST /team-memberships/TEAM/USE
 team list (GET /teams?user_id=USER); a read-back without the team fails the run before anything is sealed. Nobody
 invites it by hand, and no person's account stands in for it (a person's account would put the capture runs'
 machines on that person's team).
-
-`--target production-control` makes a third production account (cmux-cloud-capture-prod-control@manaflow.dev) the
-same way, in no team, sealed to cmuxterm-hq's cloud-capture environment as CLOUD_PROBE_PRODUCTION_CONTROL_STACK_EMAIL
-and _PASSWORD: the hourly cloud-chat-replies-production control alone signs in as it, so it has its own (team, user)
-spare. The ~15 other probes share the production account above and claimed its one spare about once a minute, so the
-control's start often found the refill still booting and made a cold machine (cmuxterm-hq goal cloud-first-reply-p95).
-
-`--target production-provider` makes a fourth production account (cmux-cloud-capture-prod-provider@manaflow.dev)
-the same way, in no team, sealed to cmuxterm-hq's cloud-capture environment as
-CLOUD_PROBE_PRODUCTION_PROVIDER_STACK_EMAIL and _PASSWORD: the production vault probe's provider_route row (C10)
-switches its team to gateway mode, so no other probe may share it.
 
 `--target production-team --team-only` does only that membership step for the existing account: no password
 change, nothing sealed, and a missing account is never created.
@@ -93,8 +80,8 @@ CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD (cloud-journey-prod.yml, backend.yml jour
 production projects), sealed to manaflow-ai/cmux-platform's repository secrets (no environment: its ci.yml job has
 none) as CMUX_DOGFOOD_STACK_* and CMUX_JOURNEY_PROD_STACK_*, which its deploy journeys read.
 
-Runs in .github/workflows/cloud-capture-provision.yml (environment cloud-vm-staging). Bundles are
-stored with `python3 scripts/ci/sealed_secrets.py put BUNDLE_OR_DIRECTORY`; docs/ci-sealed-secrets.md.
+Runs in .github/workflows/cloud-capture-provision.yml (environment cloud-vm-staging). The bundle is
+stored with `python3 scripts/ci/sealed_secrets.py put BUNDLE`; docs/ci-sealed-secrets.md.
 Standard library only, plus the system libsodium.
 """
 from __future__ import annotations
@@ -105,7 +92,6 @@ import os
 import re
 import secrets
 import sys
-from pathlib import Path
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -126,18 +112,6 @@ PLAN_KEY, PLAN = "cmuxVmPlan", "pro"
 COMPANY_TEAM_ID = "d13acd51-c77d-438a-9610-5369455e2a2f"
 
 
-class Destination:
-    """One sealed-secrets destination for a provisioned account."""
-
-    def __init__(self, repo, environment, key_id, key, email_secret, password_secret):
-        self.repo = repo
-        self.environment = environment
-        self.key_id = key_id
-        self.key = key
-        self.email_secret = email_secret
-        self.password_secret = password_secret
-
-
 class Target:
     """One staging test account and where its credential is sealed. A rotated GitHub key changes key_id;
     `put` then refuses the bundle and the pin here is updated. GitHub gives both environments below the same
@@ -145,7 +119,7 @@ class Target:
     `put` checks both against the live key."""
 
     def __init__(self, email, display_name, repo, environment, key_id, key, email_secret, password_secret,
-                 project=STAGING_PROJECT_ID, profile_image_url=None, team_id=None, destinations=None):
+                 project=STAGING_PROJECT_ID, profile_image_url=None, team_id=None):
         self.email, self.display_name, self.project = email, display_name, project
         # The Stack team the account is made a member of on every run; None keeps it out of every team. An account
         # with a team shares that team's machines with its people, so it may never take a carrier fault: cmux-tui
@@ -155,9 +129,6 @@ class Target:
         self.profile_image_url = profile_image_url
         self.repo, self.environment, self.key_id, self.key = repo, environment, key_id, key
         self.email_secret, self.password_secret = email_secret, password_secret
-        self.destinations = tuple(destinations or (
-            Destination(repo, environment, key_id, key, email_secret, password_secret),
-        ))
 
 
 TARGETS = {
@@ -171,15 +142,7 @@ TARGETS = {
     # jobs in that environment see this one.
     "journey": Target("cmux-cloud-capture-journey@manaflow.dev", "cmux cloud journey", "manaflow-ai/cmux",
                       "cmux-next-vm-image-dev", "3380204578043523366", "wOq7reXDAHystKwvJikDgeR+KKcU8k+s8gV/E0CHzVk=",
-                      "CMUX_DOGFOOD_STACK_EMAIL", "CMUX_DOGFOOD_STACK_PASSWORD",
-                      destinations=(
-                          Destination("manaflow-ai/cmux", "cmux-next-vm-image-dev", "3380204578043523366",
-                                      "wOq7reXDAHystKwvJikDgeR+KKcU8k+s8gV/E0CHzVk=",
-                                      "CMUX_DOGFOOD_STACK_EMAIL", "CMUX_DOGFOOD_STACK_PASSWORD"),
-                          Destination("manaflow-ai/cmux", "cmux-next-cloud-journey", "3380204578043523366",
-                                      "phe+RfKRmKGeO9B3rCULM4jdTzJX8aS7LbvGrIoTFWM=",
-                                      "CMUX_STAGING_STACK_EMAIL", "CMUX_STAGING_STACK_PASSWORD"),
-                      )),
+                      "CMUX_DOGFOOD_STACK_EMAIL", "CMUX_DOGFOOD_STACK_PASSWORD"),
     # The journey account's guest: a second staging account for two-account tests (a chat share: one owner, one
     # guest), in the same environment under its own secret names, so the journey's pair is never shadowed.
     "journey-guest": Target("cmux-cloud-capture-guest@manaflow.dev", "Capture Guest", "manaflow-ai/cmux",
@@ -194,24 +157,6 @@ TARGETS = {
                          "jjGF/Nq5EeX9Ye2kCKwzDsZaAJETgKx/H8cQgQPv9AY=",
                          "CLOUD_PROBE_PRODUCTION_STACK_EMAIL", "CLOUD_PROBE_PRODUCTION_STACK_PASSWORD",
                          project=PRODUCTION_PROJECT_ID),
-    # The hourly production chat control (cmuxterm-hq cloud-chat-replies-production): its own personal-scope account,
-    # in no team, so no other probe claims its spare. Sealed beside the probes in cmuxterm-hq cloud-capture.
-    "production-control": Target("cmux-cloud-capture-prod-control@manaflow.dev", "cmux cloud probe (production, control)",
-                                 "manaflow-ai/cmuxterm-hq", "cloud-capture", "3380204578043523366",
-                                 "jjGF/Nq5EeX9Ye2kCKwzDsZaAJETgKx/H8cQgQPv9AY=",
-                                 "CLOUD_PROBE_PRODUCTION_CONTROL_STACK_EMAIL",
-                                 "CLOUD_PROBE_PRODUCTION_CONTROL_STACK_PASSWORD",
-                                 project=PRODUCTION_PROJECT_ID),
-    # The production vault probe's C10 row (cmuxterm-hq vault_bypass_probe.py provider_route, goal
-    # cloud-vault-adversarial-all-paths): its own personal-scope account, since the row turns its team's inference to
-    # gateway mode, which would reroute any other probe's model calls. Sealed beside the probes in cloud-capture.
-    "production-provider": Target("cmux-cloud-capture-prod-provider@manaflow.dev",
-                                  "cmux cloud probe (production, provider route)",
-                                  "manaflow-ai/cmuxterm-hq", "cloud-capture", "3380204578043523366",
-                                  "jjGF/Nq5EeX9Ye2kCKwzDsZaAJETgKx/H8cQgQPv9AY=",
-                                  "CLOUD_PROBE_PRODUCTION_PROVIDER_STACK_EMAIL",
-                                  "CLOUD_PROBE_PRODUCTION_PROVIDER_STACK_PASSWORD",
-                                  project=PRODUCTION_PROJECT_ID),
     # The production probe's shared-team row (cmuxterm-hq synthetic-probes.yml app-chat-production,
     # cloud-chat-replies-production-team): a second production account that joins a shared team, since the probe
     # account above must stay in none. Sealed beside it in cmuxterm-hq cloud-capture under its own names.
@@ -447,22 +392,13 @@ def join_team(stack, user_id, team_id, log=print):
     return action
 
 
-def write_bundles(out, bundles):
-    """Write one legacy bundle or a directory of bundles without ever writing plaintext."""
-    if len(bundles) == 1:
-        sealed_secrets.write_bundle(out, bundles[0])
-        return
-    root = Path(out)
-    root.mkdir(parents=True, exist_ok=True)
-    for index, bundle in enumerate(bundles, 1):
-        sealed_secrets.write_bundle(root / f"bundle-{index:02d}.json", bundle)
-
-
 def provision(stack, out, log=print, lib=None, key_id=None, key=None, make_password=new_password, target=CAPTURE):
-    """Find or create TARGET's account, rotate its password, check it, write all sealed bundles to OUT.
+    """Find or create TARGET's account, rotate its password, check it, write the sealed bundle to OUT.
     Returns "created" or "rotated"."""
     if stack.project_id != target.project:
         raise ProvisionError("the Stack project is not the target's project; refusing to touch it")
+    key_id = target.key_id if key_id is None else key_id
+    key = target.key if key is None else key
     email = target.email
     password = make_password()
     try:
@@ -481,24 +417,16 @@ def provision(stack, out, log=print, lib=None, key_id=None, key=None, make_passw
             raise ProvisionError("the new password did not sign in")
         if target.team_id:
             join_team(stack, user["id"], target.team_id, log)
-        bundles = []
-        for destination in target.destinations:
-            destination_key_id = destination.key_id if key_id is None else key_id
-            destination_key = destination.key if key is None else key
-            bundles.append(sealed_secrets.seal_bundle(
-                destination.repo, destination.environment, destination_key_id, destination_key,
-                {destination.email_secret: email, destination.password_secret: password}, lib))
+        bundle = sealed_secrets.seal_bundle(target.repo, target.environment, key_id, key,
+                                            {target.email_secret: email, target.password_secret: password}, lib)
     finally:
         # Python cannot wipe a str; dropping the only reference is what is possible. The process ends next.
         password = None  # noqa: F841
-    write_bundles(out, bundles)
+    sealed_secrets.write_bundle(out, bundle)
     where = "production" if target.project == PRODUCTION_PROJECT_ID else "staging"
-    destinations = "; ".join(
-        f"{sealed_secrets.where(bundle)[1]} ({', '.join(sorted(bundle['secrets']))}; key_id {bundle['key_id']})"
-        for bundle in bundles
-    )
     log(f"{action} the {where} test account {email}, Stack user id {user['id']} (plan {PLAN}); sealed "
-        f"{len(bundles)} destination bundle(s): {destinations} (plaintext is never logged)")
+        f"{target.email_secret} and {target.password_secret} to {sealed_secrets.where(bundle)[1]} "
+        f"(key_id {key_id})")
     return action
 
 
@@ -518,52 +446,6 @@ def grant_only(stack, email, log=print):
         raise ProvisionError("the account's primary email did not read back as verified")
     log(f"granted {PLAN_KEY} {PLAN!r} and a verified email to the staging capture account; its password and other "
         "metadata are unchanged")
-
-
-# `--plan-only`: the plans one existing production journey account may be moved to, and the one account it may touch.
-# next_pro is NEXT Pro: 32 machines running at once (cmux-platform Plan.ts), for the RFD 0135 matrix's parallel legs.
-PLAN_ONLY_TARGET = "journey-production"
-PLAN_ONLY_PLANS = frozenset({"pro", "next_pro"})
-
-
-def plan_only(stack, target, plan, log=print):
-    """Sets the operator plan grant of the production journey account to PLAN (pro or next_pro) and nothing else:
-    no password change, nothing sealed, never a create, other metadata kept. Reads it back."""
-    if plan not in PLAN_ONLY_PLANS:
-        raise ProvisionError(f"--plan-only takes one of {sorted(PLAN_ONLY_PLANS)}")
-    if target is not TARGETS[PLAN_ONLY_TARGET]:
-        raise ProvisionError(f"--plan-only touches only the {PLAN_ONLY_TARGET} target's account")
-    if stack.project_id != target.project:
-        raise ProvisionError("the Stack project is not the target's project; refusing to touch it")
-    user = stack.find(target.email)
-    if user is None:
-        raise ProvisionError("no account has the target's email; --plan-only never creates one")
-    metadata = user.get("client_read_only_metadata")
-    metadata = dict(metadata) if isinstance(metadata, dict) else {}
-    before = metadata.get(PLAN_KEY)
-    if before != plan:
-        metadata[PLAN_KEY] = plan
-        stack.server("PATCH", f"/users/{urllib.parse.quote(user['id'])}", {"client_read_only_metadata": metadata})
-    after = stack.read(user["id"]).get("client_read_only_metadata")
-    read = after.get(PLAN_KEY) if isinstance(after, dict) else None
-    if read != plan:
-        raise ProvisionError(f"the account's {PLAN_KEY} did not read back as {plan!r}")
-    log(f"{target.email}: {PLAN_KEY} was {before!r}, reads back {read!r}" + (" (unchanged)" if before == plan else ""))
-    return before
-
-
-def id_only(stack, target, log=print):
-    """Prints TARGET's existing account's Stack user id (not a secret) and does nothing else: GET requests only, no
-    rotation, nothing sealed, never a create. The device hub names an account by `<project>:<user id>`
-    (workers/device-hub TURN_SELF_ACCOUNTS), and the provision log that first printed an id expires with its run."""
-    if stack.project_id != target.project:
-        raise ProvisionError("the Stack project is not the target's project; refusing to touch it")
-    user = stack.find(target.email)
-    if user is None:
-        raise ProvisionError("no account has the target's email; --id-only never creates one")
-    log(f"{target.email}: Stack user id {user['id']} (project {target.project}; hub owner id "
-        f"{target.project}:{user['id']})")
-    return user["id"]
 
 
 def team_only(stack, target, log=print):
@@ -661,10 +543,6 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--out", help="where to write the sealed bundle (ciphertext only)")
     mode.add_argument("--grant-only", metavar="EMAIL", help="only grant the operator plan to this existing capture account")
-    mode.add_argument("--plan-only", metavar="PLAN",
-                      help=f"only set the {PLAN_ONLY_TARGET} account's operator plan ({', '.join(sorted(PLAN_ONLY_PLANS))})")
-    mode.add_argument("--id-only", action="store_true",
-                      help="only print the target's existing account's Stack user id (read-only)")
     mode.add_argument("--team-only", action="store_true",
                       help="only make the target's existing account a member of its company team")
     mode.add_argument("--probe-teams", type=int, metavar="N",
@@ -683,10 +561,6 @@ def main(argv=None):
                       os.environ.get("NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY", ""), expected_project=target.project)
         if args.grant_only is not None:
             grant_only(stack, args.grant_only.strip().lower())
-        elif args.plan_only is not None:
-            plan_only(stack, target, args.plan_only.strip().lower())
-        elif args.id_only:
-            id_only(stack, target)
         elif args.team_only:
             team_only(stack, target)
         elif args.probe_teams is not None:

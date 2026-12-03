@@ -8,18 +8,8 @@ import {
   hostErrorShows,
   hostIsReconnecting,
   hostRefusedTooLarge,
-  hostSelfRetrying,
-  lostRetryDelay,
   nextRetryDelay,
-  SELF_RETRY_SAID_MS,
-  troubleSinceAfterLoss,
-  QUICK_RETRY_WINDOW_MS,
-  quickRetry,
   offersAcpmuxRestart,
-  hostRetryStep,
-  hostWakeAsks,
-  lostRetryStep,
-  retryWaitsForShow,
 } from "./hostRetry";
 
 test("only a typed recovery or an unclassified lost transport is neutral", () => {
@@ -33,8 +23,6 @@ test("only a typed recovery or an unclassified lost transport is neutral", () =>
   expect(hostIsReconnecting({ code: "native.not_connected" })).toBe(true);
   expect(hostIsReconnecting({ code: "native.not_connected", retryable: false })).toBe(true);
   expect(hostIsReconnecting({ code: "native.timed_out" })).toBe(true);
-  expect(hostIsReconnecting({ code: "cmux.page.failed", retryable: false })).toBe(true);
-  expect(hostIsReconnecting({ code: "native.failed", retryable: false })).toBe(true);
   expect(hostIsReconnecting({ code: "known", retryable: true })).toBe(true);
   expect(hostIsReconnecting({ code: "known", retryable: false })).toBe(false);
   expect(hostIsReconnecting(new Error("socket closed"))).toBe(true);
@@ -171,7 +159,7 @@ test("a hard refusal is said at once", () => {
   expect(hostErrorShows({ code: "agent_session.untrusted" }, 0)).toBe(true);
 });
 
-test("a recovering pane asks again within 2 s; a refusal keeps retrying, at least every 30 s", () => {
+test("a recovering pane asks again within 2 s; a refusal keeps retrying without a terminal cap", () => {
   const waits = (recovering: boolean) => {
     let delay = 250;
     const out: number[] = [];
@@ -182,53 +170,7 @@ test("a recovering pane asks again within 2 s; a refusal keeps retrying, at leas
     return out;
   };
   expect(waits(true)).toEqual([250, 500, 1000, 2000, 2000, 2000, 2000, 2000]);
-  expect(waits(false)).toEqual([250, 500, 1000, 2000, 4000, 8000, 16_000, 30_000]);
-});
-
-// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the f*** up and load
-// faster/percievably load faster / whatever it takes". A chat on screen whose acpmux restarts asks
-// again within half a second for the first 10 s (a restart's usual length), so it is back within
-// 500 ms of acpmux answering instead of up to 2 s later. A hidden chat, or a recovery past 10 s,
-// keeps the 2 s step; a refusal keeps its 30 s one.
-test("a shown chat asks again within 500 ms during the first 10 s of a recovery", () => {
-  const waits = (quick: boolean, recovering = true) => {
-    let delay = 250;
-    const out: number[] = [];
-    for (let attempt = 0; attempt < 8; attempt++) {
-      out.push(delay);
-      delay = nextRetryDelay(delay, recovering, quick);
-    }
-    return out;
-  };
-  expect(waits(true)).toEqual([250, 500, 500, 500, 500, 500, 500, 500]);
-  expect(waits(false)).toEqual([250, 500, 1000, 2000, 2000, 2000, 2000, 2000]);
-  expect(waits(true, false)).toEqual([250, 500, 1000, 2000, 4000, 8000, 16_000, 30_000]);
-  expect(QUICK_RETRY_WINDOW_MS).toBe(10_000);
-  expect(quickRetry({ shown: true, failingForMs: 9_999 })).toBe(true);
-  expect(quickRetry({ shown: true, failingForMs: 10_000 })).toBe(false);
-  expect(quickRetry({ shown: false, failingForMs: 0 })).toBe(false);
-});
-
-// The first-load bench's 10 s drop got slower with quick asks (791 -> 2618 ms): over a page's own
-// WebSocket, Chromium holds back each open by 1-5 s once ~15 have failed, so ~25 refused opens in
-// 10 s delayed the one that would succeed. Only the app's host connect (`acpmux-bridge`) asks quickly.
-test("a page that opens its own WebSocket keeps the 2 s step", () => {
-  expect(quickRetry({ shown: true, failingForMs: 0, browserSocket: false })).toBe(true);
-  expect(quickRetry({ shown: true, failingForMs: 0, browserSocket: true })).toBe(false);
-});
-
-// Leo, 2026-11-12, after the machine hosting a chat's agent rebooted: "it should just automatically
-// do stuff". A failure the pane clears by asking again is the quiet line; one that waits on the
-// person, or that asking cannot change, keeps its words and action.
-test("only a failure the pane clears by asking again is self-retrying", () => {
-  expect(hostSelfRetrying(new Error("Couldn't connect to the agent."), false)).toBe(true);
-  expect(hostSelfRetrying({ code: "native.not_connected" }, false)).toBe(true);
-  expect(hostSelfRetrying({ code: "native.timed_out" }, false)).toBe(true);
-  expect(hostSelfRetrying({ code: "host_unavailable", details: { reconnecting: true } }, false)).toBe(true);
-  expect(hostSelfRetrying({ code: "host_unavailable" }, false)).toBe(false);
-  expect(hostSelfRetrying({ code: "agent_session.untrusted" }, false)).toBe(false);
-  expect(hostSelfRetrying({ code: -32000, reason: "message.too_large" }, false)).toBe(false);
-  expect(hostSelfRetrying(new Error("Couldn't connect to the agent."), true)).toBe(false);
+  expect(Math.max(...waits(false))).toBeGreaterThan(30_000);
 });
 
 /// A chat whose open reply passes one message is refused the same way at every ask (Leo,
@@ -242,82 +184,4 @@ test("a handshake refused as message.too_large is told apart from every other re
   expect(hostRefusedTooLarge({ code: -32000, reason: "trust.pending" })).toBe(false);
   expect(hostRefusedTooLarge(new Error("message too large to send"))).toBe(false);
   expect(hostRefusedTooLarge(null)).toBe(false);
-});
-
-// Leo, 2026-11-23: "im getting an infinite Reconnecting... thing with claude-sr2-coord-old". A chat
-// that never opens (its attach never answers, or the daemon drops the pane right after every
-// connect) was a bare "Reconnecting…" forever: no reason, no Details, no Retry. The loop below is the
-// pane's own (App.tsx): each connect clears `failingSince`, so only the trouble clock, which a
-// connection lost within CONNECTION_STABLE_MS does not end, can bound it.
-// cmux#60478 (a brief forwarded as Leo's, unverified: "retry on its own ... just remove it"): this app's
-// own agent service is never said, however long it stays away; only a chat's other machine is.
-test("a chat that never stays open stays quiet past the bound", () => {
-  const timedOut = { code: "native.timed_out" };
-  let now = 0;
-  let troubleSince: number | undefined;
-  let connectedAt = 0;
-  let delay = 250;
-  const said: boolean[] = [];
-  // A handshake that fails (the attach never answered), then a connect lost 3 s later, over and over.
-  while (now < 4 * 60_000) {
-    troubleSince ??= now; // the handshake catch
-    said.push(!hostSelfRetrying(timedOut, false, now - troubleSince));
-    now += 2_000;
-    connectedAt = now; // a connect
-    now += 3_000; // lost soon after
-    troubleSince = troubleSinceAfterLoss(troubleSince, now - connectedAt, now);
-    const lost = lostRetryDelay(delay, now - connectedAt);
-    delay = lost.next;
-    now += lost.wait;
-    said.push(!hostSelfRetrying(timedOut, false, now - troubleSince));
-  }
-  // Never said: the pane keeps asking (slowly past the bound, hostRetryStep) and draws nothing.
-  expect(said.some(Boolean)).toBe(false);
-  expect(troubleSince).toBe(0);
-});
-
-test("the usual recovery stays quiet, and a connection that stayed up starts the trouble over", () => {
-  const lostLink = new Error("Couldn't connect to the agent.");
-  expect(hostSelfRetrying(lostLink, false, 0)).toBe(true);
-  expect(hostSelfRetrying(lostLink, false, SELF_RETRY_SAID_MS - 1)).toBe(true);
-  expect(hostSelfRetrying(lostLink, false, SELF_RETRY_SAID_MS)).toBe(true);
-  // A chat's other machine still gone past the bound is said: the person may bring it back.
-  const peer = new Error("peer_unreachable: studio (connecting, last seen 3s ago)");
-  expect(hostSelfRetrying(peer, false, SELF_RETRY_SAID_MS - 1)).toBe(hostIsReconnecting(peer));
-  expect(hostSelfRetrying(peer, false, SELF_RETRY_SAID_MS)).toBe(false);
-  // A refusal that waits on the person is said at once, bound or not.
-  expect(hostSelfRetrying({ code: "host_unavailable" }, false, 0)).toBe(false);
-  // Lost after a minute up: a new trouble, starting now; lost after a second: the old one goes on.
-  expect(troubleSinceAfterLoss(5_000, 60_000, 200_000)).toBe(200_000);
-  expect(troubleSinceAfterLoss(5_000, 1_000, 200_000)).toBe(5_000);
-  expect(troubleSinceAfterLoss(undefined, 1_000, 200_000)).toBe(200_000);
-});
-
-// Leo, 2026-12-01: "but the rendering shouldn't affect them". A hidden chat whose link dropped asked
-// again within 250 ms to 10 s, each ask a host lookup and a reread of its chat, and acpmux cut the
-// slow hidden reader again: a loop that kept the daemon, the app and the renderers busy while every
-// chat waited on capacity.
-test("a chat nobody sees asks again only when it shows", () => {
-  const lost = lostRetryStep({ troubleForMs: 0, upForMs: 1_000, waitMs: 250 });
-  expect(lost).toEqual({ kind: "retry", waitMs: 250 });
-  // Hidden: no timer at all, at the quick pace and the slow one alike.
-  expect(retryWaitsForShow(lost, true)).toBe(true);
-  const slow = lostRetryStep({ troubleForMs: SELF_RETRY_SAID_MS, upForMs: 1_000, waitMs: 250 });
-  expect(slow.kind === "retry" && slow.slow).toBe(true);
-  expect(retryWaitsForShow(slow, true)).toBe(true);
-  const failed = hostRetryStep({ error: { code: "native.not_connected" }, troubleForMs: 0, waitMs: 250 });
-  expect(retryWaitsForShow(failed, true)).toBe(true);
-  // Shown: the usual timer.
-  expect(retryWaitsForShow(lost, false)).toBe(false);
-  expect(retryWaitsForShow(failed, false)).toBe(false);
-  // A send waiting for the link asks now, hidden or not.
-  expect(retryWaitsForShow(lost, true, true)).toBe(false);
-  // A paused machine rests and a too-large chat stops as before.
-  expect(retryWaitsForShow({ kind: "rest" }, true)).toBe(false);
-  expect(retryWaitsForShow({ kind: "stop" }, true)).toBe(false);
-  // The resting pane's show asks (`stopped`); while it stays hidden, no event asks.
-  const resting = { stopped: true, connecting: false, answerSpent: false };
-  expect(hostWakeAsks({ ...resting, event: "visibilitychange", hidden: false })).toBe(true);
-  for (const event of ["visibilitychange", "focus", "online", "acpmux-host-status", "acpmux-daemon-answered"])
-    expect(hostWakeAsks({ ...resting, event, hidden: true })).toBe(false);
 });

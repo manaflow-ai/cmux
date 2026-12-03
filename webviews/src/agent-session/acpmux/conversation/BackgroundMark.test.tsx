@@ -1,9 +1,7 @@
 // l10n-allow-file: test fixture commands, not shipped UI.
 // A shell call that went on in the background shows how it stands on its own "Ran" row, in a "Ran
-// N commands" group (CommandRow) or alone (ToolRow): the running mark while it runs there, then
-// nothing in sight once it ends, no check, time, "Failed" or "Stopped" (Lawrence and Lucas, 2026-11-11
-// standup: Codex marks no command as passed or failed, no time on hover); "Failed" stays for screen
-// readers only. A background task's end whose call is not in the
+// N commands" group (CommandRow) or alone (ToolRow): the running mark while it runs there, then a
+// check with its time, "Failed" or "Stopped". A background task's end whose call is not in the
 // transcript is one line naming the command in a few words, never the raw `export PATH=…` text
 // (Leo 2026-10-20). A click opens that line in place, never a terminal (Leo 2026-10-21: it
 // replaced the whole window with an empty terminal); only its Open in terminal opens one.
@@ -26,8 +24,6 @@ import {
 import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { CommandRow } from "./CommandRow";
 import { ToolRow } from "./ToolRow";
-import { tagWord } from "./tagWord";
-import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -64,7 +60,6 @@ afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   resetTranscriptDisclosure();
   root = undefined;
-  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -104,26 +99,7 @@ for (const [name, Row] of [
   ["CommandRow", CommandRow],
   ["ToolRow", ToolRow],
 ] as const) {
-  for (const [title, command, description] of [
-    ["Bash", "timeout 30 acpmux session inbox session-id", "Read the three non-notice inbox threads"],
-    ["exec_command", "git status --short", "Check the worktree before merging"],
-  ] as const) {
-    for (const status of ["in_progress", "completed"]) {
-      test(`${name}: opening a ${status} ${title} row reveals its full command`, async () => {
-        const item = call();
-        item.tool = { ...item.tool!, title, command, status, description };
-        const container = await render(<Row item={item} />);
-        const label = container.querySelector('button[aria-expanded="false"]')!;
-        expect(label.textContent).toContain(description);
-        expect(container.textContent).not.toContain(command);
-        await click(label);
-        expect(label.getAttribute("aria-expanded")).toBe("true");
-        expect(container.querySelector(".cv-shell__command")?.textContent).toBe(`$ ${command}`);
-      });
-    }
-  }
-
-  test(`${name}: running in the background shimmers its words, with no mark at the edge and no hover time`, async () => {
+  test(`${name}: running in the background shimmers its words, with no mark at the edge and no time`, async () => {
     const container = await render(<Row item={call({ state: "running" })} />);
     const mark = container.querySelector(".cv-command__bg-state")!;
     expect(mark.getAttribute("title")).toBe(translate("tools.background.running"));
@@ -137,27 +113,26 @@ for (const [name, Row] of [
     expect(container.querySelector(".cv-command__time")).toBeNull();
   });
 
-  test(`${name}: finished in the background draws no check and no time`, async () => {
+  test(`${name}: finished in the background is a check with the shell's whole run time`, async () => {
     const container = await render(<Row item={call({ state: "completed", endedAt: STARTED + 6_100 })} />);
     expect(container.querySelector(".cv-command__bg-state")).toBeNull();
     expect(container.querySelector(".cv-row-shimmer")).toBeNull();
-    expect(container.querySelector(".cv-command__ok")).toBeNull();
-    expect(container.querySelector(".cv-command__time")).toBeNull();
+    expect(container.querySelector(".cv-command__ok")).not.toBeNull();
+    // Its time runs to the shell's end, not the launch's 200ms.
+    expect(container.querySelector(".cv-command__time")!.textContent).toBe(translate("duration.s", { n: "6.1" }));
   });
 
-  test(`${name}: a failed call has an accessible mark and a stopped call names its state inline`, async () => {
+  test(`${name}: failed and stopped say so, a stop with the agent's reason on hover`, async () => {
     const failed = await render(<Row item={call({ state: "failed", endedAt: STARTED + 1_000 })} />);
-    // Clipped away on screen (conversation.css `.cv-tool .cv-command__failed`), read aloud. It draws
-    // as a status tag, first letter up (tagWord.ts).
-    expect(failed.querySelector(".cv-command__failed")!.textContent).toBe(tagWord(translate("tools.failed")));
+    expect(failed.querySelector(".cv-command__failed")!.textContent).toBe(translate("tools.failed"));
     await act(async () => root!.unmount());
     root = undefined;
     const stopped = await render(
       <Row item={call({ state: "stopped", reason: "Stopped by the agent", endedAt: STARTED + 1_000 })} />,
     );
-    expect(stopped.querySelector(".cv-command__stopped")).toBeNull();
-    expect(stopped.querySelector('[title="Stopped by the agent"]')).toBeNull();
-    expect(stopped.textContent).toContain(` · ${translate("bgTask.state.stopped")}`);
+    const label = stopped.querySelector(".cv-command__stopped")!;
+    expect(label.textContent).toBe(translate("bgTask.state.stopped"));
+    expect(label.getAttribute("title")).toBe("Stopped by the agent");
   });
 }
 
@@ -166,46 +141,36 @@ test("a command that never went to the background draws as before", async () => 
   expect(container.querySelector(".cv-tool__meta")).toBeNull();
 });
 
-test("an unrecognized background command is shown as code when no description was supplied", async () => {
-  const command = "./opaque-tool --quiet";
+test("a background task's end without its call keeps the raw command visible", async () => {
+  const command =
+    'export PATH="/Applications/cmux NIGHTLY.app/Contents/Resources/bin:$PATH"; B=~/Projects/leo-workspace; cmux browser open https://example.com';
   const container = await render(<BackgroundTaskNote task={{ toolCallId: "bg9", command, state: "completed" }} />);
   const note = container.querySelector(".cv-bgtask")!;
-  expect(note.querySelector("code")?.textContent).toBe(command);
-  expect(note.textContent).toBe(`${command} · ${translate("bgTask.state.completed")}`);
+  expect(note.textContent).toContain(command);
+  expect(note.textContent).toContain(translate("bgTask.completedLead"));
+  // No tooltip: the whole command is one click away, in the opened note.
+  expect(note.getAttribute("title")).toBeNull();
 });
 
-test("an explicit description stays prose and wins over a recognized background command", async () => {
-  const command = "sleep 840; echo t";
+// Leo, 2026-11-05, on a note reading "Background command completed hold": "what are you even holding
+// for?". An agent's Monitor named "hold" reads as the tray reads it, what it does, then its name.
+test("a background task an agent named reads as what it does, then its name", async () => {
   const container = await render(
-    <BackgroundTaskNote task={{ toolCallId: "bg9", command, description: "Wait for the build", state: "completed" }} />,
+    <BackgroundTaskNote
+      task={{ toolCallId: "bg-hold", command: "sleep 840; echo t", description: "hold", state: "completed" }}
+    />,
   );
-  const note = container.querySelector("button.cv-bgtask")!;
-  expect(note.querySelector("span.cv-bgtask__title")?.textContent).toBe("Wait for the build");
-  expect(note.textContent).toBe("Wait for the build · Finished");
-  expect(note.querySelector("code")).toBeNull();
-  await click(note);
-  expect(container.querySelector("code.cv-bgtask__raw-command")?.textContent).toBe(command);
-});
-
-test("a description-only completion stays prose throughout disclosure", async () => {
-  const task: AcpmuxBackgroundTask = {
-    toolCallId: "bg-description",
-    command: "",
-    description: "Create worktree for lane",
-    state: "completed",
-  };
-  const container = await render(<BackgroundTaskNote task={task} />);
-  const note = container.querySelector("button.cv-bgtask")!;
-  expect(note.textContent).toBe("Create worktree for lane · Finished");
-  await click(note);
-  expect(container.querySelector("code")).toBeNull();
+  const named = container.querySelector<HTMLElement>(".cv-bgtask__title")!;
+  expect(named.textContent).toBe("Waiting 14m · hold");
+  expect(named.title).toBe("sleep 840; echo t");
+  expect(container.querySelector(".cv-bgtask__command")).toBeNull();
 });
 
 test("a background task names and links its owner, and keeps its duration in the details", async () => {
   const opened: string[] = [];
   const task: AcpmuxBackgroundTask = {
     toolCallId: "bg-owner",
-    command: "sleep 299",
+    command: "sleep 299; echo t",
     ownerId: "chat/helper-1",
     ownerTitle: "Cut create overhead",
     startedAt: STARTED,
@@ -220,14 +185,12 @@ test("a background task names and links its owner, and keeps its duration in the
   const owner = container.querySelector<HTMLElement>('.cv-bgtask__owner[role="link"]')!;
   expect(owner.textContent).toBe("Cut create overhead");
   expect(owner.dataset.deeplink).toBe("#subagent:chat/helper-1");
-  expect(container.querySelector(".cv-bgtask__title")?.textContent).toContain("Waiting");
-  expect(container.textContent).not.toContain(task.command);
+  expect(container.textContent).toContain("sleep 299; echo t");
   await click(owner);
   expect(opened).toEqual(["chat/helper-1"]);
   expect(container.querySelector("button.cv-bgtask")?.getAttribute("aria-expanded")).toBe("false");
   await click(container.querySelector("button.cv-bgtask")!);
   expect(container.textContent).toContain("6s");
-  expect(container.textContent).toContain(task.command);
 });
 
 test("a background task without an owner title does not show the owner id", async () => {

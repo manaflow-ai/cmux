@@ -3,7 +3,7 @@ import CmuxNextWakeups
 
 /// The app's one waiter on each cloud task it handed off, whatever happens to the tab that sent it
 /// (closed, reloaded) and across a relaunch. Its ``Source`` says what a task is: a sandboxed Run
-/// (``Source/runs(wait:)``, the daemon's `cloud.runs.wait`, held up to 10 s) or a hand-off (`GET
+/// (``Source/runs(wait:)``, `GET /api/runs/:id/wait`, held up to 10 s) or a hand-off (`GET
 /// /v1/handoffs/:id/wait`, held up to 25 s). There is no push: each task gets one long-poll, and a
 /// Run's send awaits that same wait (``follow(_:)``). When the Run ends, ``onEnd`` hears it once.
 ///
@@ -27,7 +27,7 @@ public final class SandboxRunFollower {
         public enum Kind: String, Sendable, Encodable {
             case runs, handoffs
             /// The path a follow's error names (Rust's `Kind::path`).
-            var path: String { self == .runs ? "cloud.runs" : "/v1/handoffs" }
+            var path: String { self == .runs ? "/api/runs" : "/v1/handoffs" }
         }
         /// One wait on task `id` in `team`, past `cursor` (nil: from its start).
         public var wait: @Sendable (_ id: String, _ team: String?, _ cursor: Int?) async throws -> Data
@@ -47,11 +47,6 @@ public final class SandboxRunFollower {
     /// Where the Runs in flight are kept between launches.
     public nonisolated static let defaultsKey = "cmux.next.sandboxRuns.following"
 
-    /// The least time between two waits this follower starts, all its tasks together: each wait is one
-    /// `cmux cloud api` child (a process and a temp file), so N saved tasks a server answers at once
-    /// cost one spawn per spacing, not N (cloud-api-spawn-churn: ~13 spawns/s at idle on a Mac).
-    public nonisolated static let pollSpacing: Duration = .seconds(2)
-
     /// Ended tasks whose card was dropped after Rust's week: their banners go too.
     public var onForget: (@MainActor ([String]) -> Void)?
     /// A followed task ended or tells a notice (not a Run this app cancelled): once each.
@@ -60,35 +55,19 @@ public final class SandboxRunFollower {
     private let defaults: UserDefaults
     private let now: @MainActor () -> Date
     private let clock: any Clock<Duration>
-    /// Waits for this follower's next wait slot (``pollSpacing`` apart, every poll together).
-    private let pace: @MainActor () async throws -> Void
     private var state = CloudTaskState()
     private var polls: [String: Task<Void, Never>] = [:]
     private var waiters: [String: [UUID: CheckedContinuation<Data, any Error>]] = [:]
 
     public convenience init(wait: @escaping Wait, defaults: UserDefaults = .standard, now: @escaping @MainActor () -> Date = { Date() },
-                            clock: any Clock<Duration> = ContinuousClock(), pollSpacing: Duration = SandboxRunFollower.pollSpacing) {
-        self.init(source: .runs(wait: wait), defaults: defaults, now: now, clock: clock, pollSpacing: pollSpacing)
+                            clock: any Clock<Duration> = ContinuousClock()) {
+        self.init(source: .runs(wait: wait), defaults: defaults, now: now, clock: clock)
     }
 
     public init(source: Source, defaults: UserDefaults = .standard, now: @escaping @MainActor () -> Date = { Date() },
-                clock: any Clock<Duration> = ContinuousClock(), pollSpacing: Duration = SandboxRunFollower.pollSpacing) {
+                clock: any Clock<Duration> = ContinuousClock()) {
         (self.source, self.defaults, self.now, self.clock) = (source, defaults, now, clock)
-        pace = Self.pacer(clock, spacing: pollSpacing)
         state = Wire.load(defaults.data(forKey: source.defaultsKey).map { String(decoding: $0, as: UTF8.self) })
-    }
-
-    /// One follower's wait slots on `clock`, `spacing` apart: each call takes the next free slot (on the main
-    /// actor, so two polls never take the same one) and sleeps until it comes. A cancel throws.
-    private static func pacer<C: Clock<Duration>>(_ clock: C, spacing: Duration) -> @MainActor () async throws -> Void {
-        let slots = PollSlots<C.Instant>()
-        return {
-            let now = clock.now
-            let slot = slots.next.map { max($0, now) } ?? now
-            slots.next = slot.advanced(by: spacing)
-            // wakeup-allow: the follower-wide spacing of its waits (one cloud api child per pollSpacing at most)
-            if now < slot { try await clock.sleep(until: slot, tolerance: nil) }
-        }
     }
 
     /// The tasks in flight, oldest first.
@@ -110,7 +89,7 @@ public final class SandboxRunFollower {
     /// snapshot. An error of a wait (or a 200 that is no Run snapshot) answers this call with
     /// `timedOut`, as the send's own poll did, while the follow goes on for the notification.
     public func follow(_ record: SandboxRunRecord) async throws -> Data {
-        if let refused = step(Event(on: "follow", record: record))?.refused { throw followError(refused, id: record.id) }
+        if let refused = step(Event(on: "follow", record: record))?.refused { throw Self.error(refused) }
         let token = UUID()
         let id = record.id
         let path = "\(source.kind.path)/\(id)"
@@ -153,7 +132,7 @@ public final class SandboxRunFollower {
 
     private func start(_ id: String) {
         guard polls[id] == nil else { return }
-        let (wait, clock, pace) = (source.wait, clock, pace)
+        let (wait, clock) = (source.wait, clock)
         polls[id] = Task { [weak self] in // task-owner: in polls; cancelled when the task ends, on sign-out and in stop()
             var backoff = Backoff(initial: .seconds(2), maximum: .seconds(60))
             // When the server last answered this poll readably (Rust's running-and-heard age rule).
@@ -163,9 +142,7 @@ public final class SandboxRunFollower {
                 guard let self else { return }
                 guard let polled = self.step(Event(on: "poll", id: id, heard: heard)) else { return self.rulesFailed(id) }
                 guard let next = polled.wait else { return }
-                // Every poll of this follower shares one floor: a server that answers at once (no long-poll), many
-                // saved tasks, or a failure's retry, never more than one wait per pollSpacing in all.
-                do { try await pace() } catch { return }
+                let began = ContinuousClock.now
                 var answer = Event(on: "answer", id: id)
                 var data = Data()
                 do {
@@ -184,8 +161,10 @@ public final class SandboxRunFollower {
                 if reply.heard == true { heard = self.now() }
                 switch reply.next {
                 case "again":
-                    // The next wait is paced with every other poll's (pace() above).
                     backoff.reset()
+                    // A server that answers at once (no long-poll) is asked again no sooner than every 2 s.
+                    // wakeup-allow: spacing of the long-poll above, only when the server did not hold the call
+                    if ContinuousClock.now - began < .seconds(2) { do { try await clock.sleep(for: .seconds(2)) } catch { return } }
                 case "backoff":
                     // concurrency-allow: Backoff.wait is an async sleep after a failure, not a blocking wait.
                     do { try await backoff.wait(owner: "sandboxRuns.follow", clock: clock) } catch { return }
@@ -211,9 +190,9 @@ public final class SandboxRunFollower {
         switch effect.action {
         case "save": save()
         case "start": start(id)
-        case "endPoll": endPoll(id, error: effect.error.map { followError($0, id: id) } ?? CancellationError())
+        case "endPoll": endPoll(id, error: effect.error.map(Self.error) ?? CancellationError())
         case "clearPoll": polls.removeValue(forKey: id)
-        case "answer": answerAll(id, effect.error.map { .failure(followError($0, id: id)) } ?? .success(answer))
+        case "answer": answerAll(id, effect.error.map { .failure(Self.error($0)) } ?? .success(answer))
         case "tell":
             guard let record = effect.record, let outcome = effect.outcome else { return }
             let replayed = effect.replayed == true
@@ -249,10 +228,8 @@ public final class SandboxRunFollower {
         defaults.set(Data(saved.utf8), forKey: source.defaultsKey)
     }
 
-    /// A failure Rust names, labelled with this side's own `source.kind.path`: the pinned FFI
-    /// release may still carry an older path than the source tree.
-    private func followError(_ failure: Failure, id: String) -> any Error {
-        failure.kind == "notSignedIn" ? CloudAPIError.notSignedIn : CloudAPIError.timedOut("\(source.kind.path)/\(id)")
+    private static func error(_ failure: Failure) -> any Error {
+        failure.kind == "notSignedIn" ? CloudAPIError.notSignedIn : CloudAPIError.timedOut(failure.path ?? "")
     }
 
     // MARK: The FFI's words (cmux-cloud-tasks `follower`)
@@ -296,7 +273,7 @@ public final class SandboxRunFollower {
         var cancelled: Bool?
     }
 
-    private nonisolated struct Failure: Decodable { var kind: String }
+    private nonisolated struct Failure: Decodable { var kind: String, path: String? }
 
     private nonisolated struct Effect: Decodable {
         /// What to do (`save`, `start`, `endPoll`, `clearPoll`, `answer`, `tell`, `forget`).
@@ -322,15 +299,6 @@ public final class SandboxRunFollower {
         var next: String?
         var heard: Bool?
     }
-}
-
-/// A follower's next free wait slot (``SandboxRunFollower/pollSpacing``), kept on the main actor.
-@MainActor
-private final class PollSlots<Instant: InstantProtocol> {
-    var next: Instant?
-
-    // swift-frontend 6.3.3 crashes in -O on the isolated deinit of a generic main-actor class (check-concurrency.sh).
-    nonisolated deinit {}
 }
 
 /// The follower's state as Rust keeps it between calls (cmux-cloud-tasks `model::State`): dates as

@@ -18,32 +18,25 @@
 //   draws, the hover footer is the chain's, running subagent groups and the minimap's turns count
 //   the chain as one. "You stopped after" neither flashes between the cancel and the steer's
 //   record nor comes back when an older history page ends at the steer.
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
+import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { importWithDom } from "./support/importWithDom";
-
-const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
-const { turnFoldFor, turnFooterFrom, turnView, SUPERSEDED, WORKED, THINKING, workedLabel } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/turns"),
-);
-const { endsTurn, turnRows } = await importWithDom(() => import("../src/agent-session/acpmux/diff"));
-const { readTurnFromRows } = await importWithDom(
-  () => import("../src/agent-session/acpmux/changes/turnCheckpointSource"),
-);
-const { runningGroups } = await importWithDom(() => import("../src/agent-session/acpmux/subagents/subagentRows"));
-const { SUBAGENTS } = await importWithDom(() => import("../src/agent-session/acpmux/subagents/subagentFold"));
-const { minimapTurns } = await importWithDom(() => import("../src/agent-session/acpmux/threadMinimap/model"));
-const { endedEditRow, markRows } = await importWithDom(() => import("../src/agent-session/acpmux/rowMarks"));
-
-/// These cases read a steered turn as one fold (turnFoldSteered `nested-open`); its in-order default,
-/// each message that came in mid-turn ending a fold, is turn-fold-in-order.test.ts's.
-const oneFoldPerTurn = () => {
-  globalThis.cmuxExperiments = { ...globalThis.cmuxExperiments, "turn-fold-steered": "nested-open" };
-};
-afterEach(() => {
-  if (globalThis.cmuxExperiments) delete (globalThis.cmuxExperiments as Record<string, string>)["turn-fold-steered"];
-});
+import { translate } from "../src/agent-session/acpmux/i18n";
+import {
+  turnFoldFor,
+  turnFooterFrom,
+  turnView,
+  SUPERSEDED,
+  WORKED,
+  THINKING,
+  workedLabel,
+} from "../src/agent-session/acpmux/conversation/turns";
+import { endsTurn, turnRows } from "../src/agent-session/acpmux/diff";
+import { readTurnFromRows } from "../src/agent-session/acpmux/changes/turnCheckpointSource";
+import { runningGroups } from "../src/agent-session/acpmux/subagents/subagentRows";
+import { SUBAGENTS } from "../src/agent-session/acpmux/subagents/subagentFold";
+import { minimapTurns } from "../src/agent-session/acpmux/threadMinimap/model";
+import { endedEditRow, markRows } from "../src/agent-session/acpmux/rowMarks";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000d3";
 const START = Date.UTC(2026, 9, 20, 9, 0, 0);
@@ -76,10 +69,6 @@ async function clientOf(
 ) {
   let socket: any;
   const promptRequests: string[] = [];
-  // The newest record streamed live (`push`): acpmux's log holds it, so its attach and reads end
-  // there, or a reconnect reads as a journal that went back (direct.ts `rewoundTo`).
-  let streamedThrough = 0;
-  const logEnd = () => Math.max(history.at(-1)?.seq ?? 0, streamedThrough);
   let promptSent!: () => void;
   const firstPrompt = new Promise<void>((resolve) => (promptSent = resolve));
   const session = {
@@ -102,14 +91,14 @@ async function clientOf(
       case "_acpmux/attach":
         return {
           session,
-          lastSeq: logEnd(),
+          lastSeq: history.at(-1)?.seq ?? 0,
           events: history.slice(-page),
           hasMore: page < history.length,
         };
       case "_acpmux/events": {
         const before = params?.beforeSeq ?? Infinity;
         const events = params?.kinds?.includes("transcript") ? history.filter((event) => event.seq < before) : [];
-        return { events, hasMore: false, more: false, lastSeq: logEnd() };
+        return { events, hasMore: false, more: false, lastSeq: history.at(-1)?.seq ?? 0 };
       }
       default:
         return null;
@@ -146,10 +135,8 @@ async function clientOf(
   await new Promise((resolve) => setTimeout(resolve, 0));
   /// Live records after the attach, as acpmux streams them.
   const push = (events: ReturnType<typeof record>) => {
-    for (const event of events) {
-      streamedThrough = Math.max(streamedThrough, event.seq);
+    for (const event of events)
       socket.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/event", params: event }) });
-    }
   };
   /// The socket closes, as when acpmux restarts or the network drops.
   const drop = () => {
@@ -193,7 +180,6 @@ test("a steer draws inline in the running turn, whose line counts from the first
 });
 
 test("once the chain ends, all its work folds under one stable disclosure", async () => {
-  oneFoldPerTurn();
   const rows = await rowsOf(
     record([
       ...steerChain,
@@ -332,7 +318,6 @@ test("a native steer's turn has ended once its one summary comes, and its edits 
 });
 
 test("Find and a shell's row open the fold the turn draws, and the hover footer is the chain's", async () => {
-  oneFoldPerTurn();
   const rows = await rowsOf(record(endedChain));
   const first = rows.find((row) => row.kind === "user")!;
   const before = rows.indexOf(rowWith(rows, "t-1"));
@@ -368,7 +353,6 @@ test("between the cancel and the steer's record, the turn does not read as stopp
 });
 
 test("an older history page that ends at the steer leaves it a steer", async () => {
-  oneFoldPerTurn();
   const history = record(endedChain);
   // The open page starts at the sent-now prompt; the cancel it caused is in the older page.
   const from = history.findIndex((event) => event.kind === "user_message" && event.msg.promptId === "p-2");
@@ -491,7 +475,7 @@ test("a Send now that ends the turn with end_turn goes on as the same turn", asy
   const first = view.find((row) => row.kind === "user" && row.text === "Fix the flaky login test")!;
   const steer = view.find((row) => row.kind === "user" && row.text === "also check the logout path")!;
   expect(steer.continues).toBe(true);
-  expect(view.filter((row) => row.kind === WORKED).map((row) => row.id)).toEqual([`${WORKED}-${first.id}`]);
+  expect(view.filter((row) => row.kind === WORKED)).toHaveLength(0);
   // The stretch before the steer ends on its own footer (turns.ts supersededFooters); the turn's
   // own footer stays one, at its end.
   expect(view.filter((row) => row.kind === "turnSummary" && !row.superseded)).toHaveLength(0);
@@ -663,7 +647,6 @@ test("a socket dropped while the send awaits its gesture cannot receive the prom
 });
 
 test("a turn steered twice keeps every call under one completed-turn fold", () => {
-  oneFoldPerTurn();
   // Leo's live turns (2026-10-21): a call, his steer, a reply and a call, a second steer, more
   // calls, the answer. Ended, the fold holds every call; nothing is dropped or moved above a steer
   // it came after. A Claude chat draws each run on its own line instead
@@ -709,12 +692,11 @@ test("a turn steered twice keeps every call under one completed-turn fold", () =
     "a-b2",
     `${SUPERSEDED}-s2`,
     "s2",
-    // Two runs with nothing between them draw as one line (transcript-run-seams.test.ts).
     "a-b3",
+    "a-b4",
     "r2",
     "sum",
   ]);
-  expect(open.find((each) => each.id === "a-b3")?.joined).toEqual(["a-b3", "a-b4"]);
   expect(rows.map((_, index) => turnFoldFor(rows, index))).toEqual(rows.map(() => `${WORKED}-u`));
 });
 

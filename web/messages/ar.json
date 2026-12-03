@@ -200,10 +200,7 @@
     "signupPendingBody": "إذا كان لديك حساب بالفعل، فسجّل الدخول بالطريقة التي استخدمتها من قبل. إذا أنشأت حسابًا للتو، فتحقق من بريدك الإلكتروني قبل تسجيل الدخول.",
     "genericTitle": "تعذّر إكمال تسجيل الدخول",
     "genericBody": "يرجى المحاولة مرة أخرى. إذا استمرت المشكلة، فتواصل مع الدعم.",
-    "backToSignIn": "العودة إلى تسجيل الدخول",
-    "chatgptLinkTitle": "سجّل الدخول مرة واحدة لربط ChatGPT",
-    "chatgptLinkBody": "هذا البريد الإلكتروني لديه حساب cmux بالفعل. سجّل الدخول بالطريقة التي استخدمتها من قبل، وسيُربط ChatGPT بذلك الحساب.",
-    "chatgptEmailUnverifiedBody": "البريد الإلكتروني في حساب ChatGPT غير موثّق. وثّقه لدى OpenAI، أو سجّل الدخول بطريقة أخرى."
+    "backToSignIn": "العودة إلى تسجيل الدخول"
   },
   "cloudPublicationAccess": {
     "title": "ليس لديك حق الوصول",
@@ -2507,7 +2504,7 @@
       "socketModeDesc": "تجاوز وضع الوصول (cmuxOnly, allowAll, off). يقبل أيضاً cmux-only/cmux_only وallow-all/allow_all",
       "workspaceIdDesc": "يُعين تلقائياً: معرف مساحة العمل الحالية",
       "surfaceIdDesc": "يُعين تلقائياً: معرف السطح الحالي",
-      "termProgramDesc": "مُعين إلى cmux",
+      "termProgramDesc": "مُعين إلى ghostty",
       "termDesc": "مُعين إلى xterm-ghostty",
       "envCallout": "قيم CMUX_SOCKET_MODE القديمة full وnotifications لا تزال مقبولة للتوافق.",
       "detectingCmux": "كشف cmux",
@@ -3363,8 +3360,7 @@
       "darkArt": "فن مظلم",
       "museumIcons": "روائع المتاحف",
       "calm": "هدوء",
-      "dore": "دوريه",
-      "eastAsian": "الرسم الشرق آسيوي"
+      "dore": "دوريه"
     }
   },
   "testimonials": {
@@ -5495,9 +5491,7 @@
     "errorInvalidTotp": "رمز التحقق بخطوتين هذا غير صالح.",
     "errorSignUpNotAllowed": "لا يمكن إنشاء حسابات جديدة حالياً.",
     "errorPasskey": "لم يكتمل تسجيل الدخول بمفتاح المرور. حاول مرة أخرى أو استخدم طريقة أخرى.",
-    "errorGeneric": "حدث خطأ ما. حاول مرة أخرى.",
-    "errorRedirectNotAllowed": "عنوان تسجيل الدخول لهذا الإصدار غير مسموح به على {backend}.",
-    "backendDevelopment": "خادم التطوير"
+    "errorGeneric": "حدث خطأ ما. حاول مرة أخرى."
   },
   "MobileRelease106": {
     "title": "الجديد في 1.0.6",
@@ -5533,15 +5527,5 @@
     "unavailableTitle": "تعذّر تأكيد تسجيل دخولك",
     "unavailableBody": "موفر تسجيل الدخول مشغول. انتظر بضع ثوانٍ ثم افتح الدعوة مرة أخرى. لا تحتاج إلى تسجيل الدخول مرة أخرى.",
     "retry": "إعادة المحاولة"
-  },
-  "connected": {
-    "title": "تم تسجيل دخولك إلى {app}",
-    "titleGeneric": "تم تسجيل دخولك",
-    "errorTitle": "تعذّر تسجيل الدخول إلى {app}",
-    "errorTitleGeneric": "لم يكتمل تسجيل الدخول",
-    "body": "عد إلى cmux للمتابعة.",
-    "errorBody": "عد إلى cmux وحاول مرة أخرى.",
-    "button": "العودة إلى cmux",
-    "closeHint": "يمكنك إغلاق علامة التبويب هذه."
   }
 }

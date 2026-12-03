@@ -7,7 +7,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -80,7 +79,14 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+  // A popover update left outside act() queues React scheduler work on setImmediate; let it run
+  // while the JSDOM globals still exist, or it throws "window is not defined" between tests.
+  for (let turn = 0; turn < 3; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const variants = () => import("../src/agent-session/acpmux/modelVariants");
@@ -180,22 +186,17 @@ const openCode = [
 
 async function mount(
   model: string | undefined = "opencode/deepseek-v4-pro",
-  {
-    catalog = openCode,
-    fixed = true,
-    harness = "opencode",
-  }: { catalog?: typeof openCode; fixed?: boolean; harness?: string } = {},
+  { catalog = openCode, fixed = true }: { catalog?: typeof openCode; fixed?: boolean } = {},
 ) {
   const { createRoot } = await import("react-dom/client");
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const landed: string[] = [];
-  const switched: string[] = [];
   root = createRoot(host);
   await act(async () =>
     root!.render(
       <ModelPicker
         catalog={catalog}
-        harness={harness}
+        harness="opencode"
         model={model}
         label="DeepSeek V4 Pro"
         efforts={[]}
@@ -203,16 +204,13 @@ async function mount(
         harnessFixed={fixed}
         quick={{}}
         onLand={(id) => landed.push(id)}
-        onHarness={(nextHarness) => {
-          switched.push(nextHarness);
-        }}
         onEffort={() => undefined}
       />,
     ),
   );
   await act(async () => host.querySelector<HTMLButtonElement>('[data-menu="Model"]')!.click());
   await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
-  return { landed, switched };
+  return { landed };
 }
 
 const menus = () => [...dom.window.document.querySelectorAll<HTMLElement>(".acpmux-quick-menu")];
@@ -226,8 +224,13 @@ const detailOf = (row: HTMLElement) => row.querySelector(".acpmux-quick-value")?
 const cols = () => dom.window.document.querySelector<HTMLElement>(".acpmux-cols");
 const colRows = () => [...(cols()?.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]') ?? [])];
 const colName = (row: HTMLElement) => row.querySelector(".acpmux-cols-name")?.textContent ?? "";
-/// The provider a row lands, which it names to assistive tech (its tooltip is the model's name alone).
-const colProvider = (row: HTMLElement) => row.getAttribute("aria-description") ?? "";
+/// The provider a row's tooltip names: the part before its model id, which the tooltip ends with
+/// (Lawrence 2026-11-05: a hover names the model's id).
+const colProvider = (row: HTMLElement) => {
+  const parts = row.title.split(" · ").slice(1);
+  if (/^[a-z0-9~][\w.~:\-/[\]]*$/.test(parts.at(-1) ?? "")) parts.pop();
+  return parts.at(-1) ?? "";
+};
 const colTab = (name: string) =>
   cols()!.querySelector<HTMLElement>(`.acpmux-cols-tab[role="tab"][aria-label="${name}"]`);
 
@@ -356,7 +359,7 @@ test("Starred lands an available provider when the running one is unavailable", 
     ["OpenRouter", null],
   ]);
   await act(async () => providers[1]!.click());
-  // The pick lands at once and the menu stays open (#50998); the button closes it.
+  // The menu stays open; the pick lands as the button closes it.
   expect(cols()).not.toBeNull();
   await act(async () => host.querySelector<HTMLButtonElement>('[data-menu="Model"]')!.click());
   expect(landed).toEqual(["openrouter/deepseek/deepseek-v4-pro"]);
@@ -392,86 +395,6 @@ test("Starred lists a model once when several of its providers are starred", asy
   expect(colRows().map(colName)).toEqual(["DeepSeek V4 Pro"]);
 });
 
-test("Starred lists each model once when multiple routes or harnesses share the same model ids", async () => {
-  const catalog = [
-    {
-      id: "claude",
-      name: "Claude Code",
-      models: [
-        { id: "claude-opus-5-5", name: "Opus 5.5" },
-        { id: "claude-fable-5-2", name: "Fable 5.2" },
-      ],
-    },
-    {
-      id: "antigravity",
-      name: "Antigravity",
-      models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }],
-    },
-    {
-      id: "claude-sr2",
-      name: "Claude Code SR2",
-      models: [
-        { id: "claude-opus-5-5", name: "Opus 5.5" },
-        { id: "claude-fable-5-2", name: "Fable 5.2" },
-      ],
-    },
-    {
-      id: "copilot",
-      name: "GitHub Copilot",
-      models: [{ id: "claude-opus-5-5", name: "Opus 5.5" }],
-    },
-  ];
-  dom.window.localStorage.setItem(
-    "cmux.model-picker.favorites",
-    JSON.stringify(["claude-opus-5-5", "claude-fable-5-2", "gemini-4-neon"]),
-  );
-  await mount("claude-opus-5-5", { catalog, fixed: false, harness: "claude" });
-  const starred = colTab("Starred")!;
-  expect(starred).not.toBeNull();
-  await act(async () => starred.click());
-  expect(colRows().map(colName)).toEqual(["Opus 5.5", "Fable 5.2", "Gemini 4 Neon"]);
-  expect(colRows()[0]!.getAttribute("aria-selected")).toBe("true");
-});
-
-test("Starred prefers the running route when a later route shares a starred model id", async () => {
-  const catalog = [
-    {
-      id: "claude",
-      name: "Claude Code",
-      models: [
-        { id: "claude-opus-5-5", name: "Opus 5.5" },
-        { id: "claude-fable-5-2", name: "Fable 5.2" },
-      ],
-    },
-    {
-      id: "antigravity",
-      name: "Antigravity",
-      models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }],
-    },
-    {
-      id: "claude-sr2",
-      name: "Claude Code SR2",
-      models: [
-        { id: "claude-opus-5-5", name: "Opus 5.5" },
-        { id: "claude-fable-5-2", name: "Fable 5.2" },
-      ],
-    },
-  ];
-  dom.window.localStorage.setItem(
-    "cmux.model-picker.favorites",
-    JSON.stringify(["claude-opus-5-5", "claude-fable-5-2", "gemini-4-neon"]),
-  );
-  const { landed, switched } = await mount("claude-opus-5-5", { catalog, fixed: false, harness: "claude-sr2" });
-  const starred = colTab("Starred")!;
-  await act(async () => starred.click());
-  expect(colRows().map(colName)).toEqual(["Opus 5.5", "Fable 5.2", "Gemini 4 Neon"]);
-  expect(colRows()[0]!.getAttribute("aria-selected")).toBe("true");
-  // Picking Fable 5.2 lands on the running route in place rather than switching to the earlier route.
-  await act(async () => colRows()[1]!.click());
-  expect(landed).toEqual(["claude-fable-5-2"]);
-  expect(switched).toEqual([]);
-});
-
 test("Legacy models name each model's provider and tag", async () => {
   const catalog = [
     {
@@ -487,11 +410,11 @@ test("Legacy models name each model's provider and tag", async () => {
     },
   ];
   await mount("opencode/deepseek-v4-pro", { catalog, fixed: false });
-  // The tab's older models follow its own in the same column, with no caption between them (#41212).
+  // The tab's older models follow its "Legacy models" caption in the same column.
   const list = [...cols()!.querySelector('[role="listbox"]')!.children] as HTMLElement[];
-  expect(list.some((item) => item.textContent === "Legacy models")).toBe(false);
-  const options = list.filter((item) => item.getAttribute("role") === "option");
-  const rows = options.slice(-2);
+  const caption = list.findIndex((item) => item.textContent === "Legacy models");
+  expect(caption).toBeGreaterThan(0);
+  const rows = list.slice(caption + 1).filter((item) => item.getAttribute("role") === "option");
   expect(rows.length).toBeGreaterThan(0);
   for (const row of rows) expect(colProvider(row), colName(row)).not.toBe("");
   expect(rows.map(colName).sort()).toEqual(["Kimi K2", "Qwen Coder 2.5"]);

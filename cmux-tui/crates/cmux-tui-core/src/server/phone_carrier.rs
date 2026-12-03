@@ -33,23 +33,18 @@ const COMMANDS: &[&str] = &[
     "agent-session-context",
 ];
 
-/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
-pub(crate) trait MuxPhoneCarrierExt {
+impl Mux {
     /// A unix connection that declared the phone's capability. Every line of every connection
     /// asks, so with the input lane on this reads the registry's published facts, never its lock
     /// (R-DAEMON-STATE S1, as `incognito_remote::is_remote_device`).
-    fn phone_carrier_client(&self, client: u64) -> bool;
-}
-
-impl MuxPhoneCarrierExt for Mux {
-    fn phone_carrier_client(&self, client: u64) -> bool {
-        if self.input_lane.on() {
-            let facts = self.control_clients().state.load().recover_poison();
+    pub(super) fn phone_carrier_client(&self, client: u64) -> bool {
+        if self.control_clients.input_lane.on() {
+            let facts = self.control_clients.state.load().recover_poison();
             return facts.clients.get(&client).is_some_and(|connection| connection.phone_carrier);
         }
-        self.control_clients().is_unix(client)
+        self.control_clients.is_unix(client)
             && self
-                .control_clients()
+                .control_clients
                 .supports_capability(client, agent_session_attach::CLOUD_MOBILE_CHAT_CAPABILITY)
     }
 }
@@ -82,7 +77,7 @@ fn admits(mux: &Mux, client: u64, message: &str) -> bool {
                 Command::NewConversationTab(params) => params.native_agent_tab(mux),
                 Command::CloseSurface { surface } => {
                     unbound_agent_tab(mux, surface)
-                        || mux.control_clients().started_tab(client, surface)
+                        || mux.control_clients.started_tab(client, surface)
                 }
                 _ => false,
             }

@@ -5,7 +5,7 @@
    it). The chat behind stays fully readable: no tint, no blur. Phases (data-phase): armed (the drag
    is over the pane, not the chat: a faint ring), over (the full ring and a soft glow), refused (the
    danger color, and one plain line with the reason over the composer), landing (the ring fades as
-   the chips land, then hides on animationend, or at its deadline when the fade never ends). DropOverlay.tsx measures the composer's box into
+   the chips land, then hides on animationend). DropOverlay.tsx measures the composer's box into
    --acpmux-drop-ring-x/y/w/h (and its corner radius into --acpmux-drop-ring-radius) and sets
    data-target="composer"; without a box the ring goes around the
    chat column. Only opacity animates, so a drag never relayouts the transcript. */
@@ -65,8 +65,10 @@
   padding: var(--ds-space-1) var(--ds-space-3) var(--ds-space-1) var(--ds-space-1);
   box-sizing: border-box;
   border-radius: var(--ds-radius-popup);
-  --glass-edge: color-mix(in srgb, var(--acpmux-drop-tone) 40%, transparent);
-  --glass-elevation: var(--elevation-2);
+  background: var(--surface-popup, var(--agent-page-bg, Canvas));
+  box-shadow:
+    inset 0 0 0 var(--cmux-hairline, 0.5px) color-mix(in srgb, var(--acpmux-drop-tone) 40%, transparent),
+    var(--elevation-2);
   transform: translateX(-50%);
   animation: acpmux-drop-in var(--acpmux-drop-in) var(--cmux-ease-out, ease-out) backwards;
 }

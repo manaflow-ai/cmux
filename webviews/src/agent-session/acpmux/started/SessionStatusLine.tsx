@@ -3,7 +3,6 @@
 // the bare working spinner), then `· repo #N` in the dim colour, and every other pull request the
 // chat opened on its own after it, never a "+N" count. Styled in startedSessions.css.
 import { Icon } from "../icons/Icon";
-import { NEEDS_YOU_ICON } from "../needsYou/NeedsYouMark";
 import { useT, type StringKey } from "../i18n";
 import { Spinner } from "../conversation/icons";
 import type { SessionStatus, StartedPullRequests } from "./startedSessions";
@@ -12,7 +11,7 @@ import { pullRequestName } from "./sessionStatusLineModel";
 
 /// Each status's word and glyph; running draws the bare working spinner instead.
 const STATUS: Record<SessionStatus, { word: StringKey; glyph?: string }> = {
-  waiting: { word: "home.needsInput", glyph: NEEDS_YOU_ICON },
+  waiting: { word: "home.needsInput", glyph: "status.needsinput" },
   failed: { word: "subagents.state.failed", glyph: "status.error" },
   running: { word: "subagents.state.running" },
   unread: { word: "sidebar.markUnread", glyph: "status.dot" },
@@ -43,12 +42,7 @@ export function SessionStatusLine({
           ) : (
             <Spinner size={12} className="acpmux-session-status-spinner" />
           )}
-          {/* Running is the bare spinner, no word (Leo, 2026-11-23: "\"running\" doesn't need text"). */}
-          {status === "running" ? (
-            <span className="sr-only">{t(STATUS[status].word)}</span>
-          ) : (
-            <span>{t(STATUS[status].word)}</span>
-          )}
+          <span>{t(STATUS[status].word)}</span>
         </span>
       )}
       {pullRequests && (

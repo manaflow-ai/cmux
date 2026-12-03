@@ -33,7 +33,6 @@ final class WorkspaceContentView: NSView {
     func setParked(_ parked: Bool) {
         guard parked != isParkedOffScreen else { return }
         isParkedOffScreen = parked
-        if !parked { alphaValue = 1 }
         notifyParkingChange()
     }
 
@@ -93,8 +92,8 @@ final class WorkspaceContentView: NSView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard let backgroundMenu, isBackground(at: event) else { return NSMenu.withoutSystemItems(super.menu(for: event)) }
-        return NSMenu.withoutSystemItems(backgroundMenu())
+        guard let backgroundMenu, isBackground(at: event) else { return super.menu(for: event) }
+        return backgroundMenu()
     }
 
     /// Whether the right-click is on the background itself. A view that showed its own menu or

@@ -33,7 +33,7 @@ public final class WebUpdatesPageProvider: PageProvider {
         do {
             try await updater.rollBack()
         } catch {
-            throw PageError.failed(error, code: "cmux.settings.web_updates.failed")
+            throw PageError(code: "cmux.settings.web_updates.failed", message: error.localizedDescription)
         }
         return .object([:])
     }
@@ -79,9 +79,7 @@ extension WebUpdates {
     static func pageCode(_ refusal: WebUpdateRefusal) -> String {
         switch refusal {
         case .abiMismatch: "app_too_old"
-        // The switch file and a staged rollout keep the app on what it serves: to the card,
-        // nothing newer to take.
-        case .notNewer, .refusedBySwitchFile, .staged: "not_newer"
+        case .notNewer: "not_newer"
         case .malformed, .unsigned, .wrongChannel: "untrusted"
         case .integrity: "damaged"
         case .transfer: "offline"

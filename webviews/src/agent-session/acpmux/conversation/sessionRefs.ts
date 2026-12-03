@@ -18,8 +18,6 @@ export type SessionRefTarget = {
   sessionId: string;
   name?: string;
   host?: string;
-  /// The harness it runs (`claude`, `codex`), when acpmux's answer names it.
-  harness?: string;
 };
 
 export type AgentRef =
@@ -84,8 +82,7 @@ export function resolvedTarget(reply: unknown): SessionRefTarget | null {
   const str = (value: unknown) => (typeof value === "string" && value ? value : undefined);
   const name = str(session?.name);
   const host = str(session?.host);
-  const harness = str(session?.harness);
-  return { sessionId: id, ...(name && { name }), ...(host && { host }), ...(harness && { harness }) };
+  return { sessionId: id, ...(name && { name }), ...(host && { host }) };
 }
 
 type Resolver = (query: string) => Promise<unknown>;

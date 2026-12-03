@@ -6528,8 +6528,7 @@ fn encodeSessionJournalOptions(
     }
 
     const filter = options.filter;
-    // The bounds of `JournalFilter` in the request catalog.
-    if (filter.kinds.len > 256 or
+    if (filter.kinds.len > 64 or
         filter.classes.len > 4 or
         filter.subjects.len > 64)
     {

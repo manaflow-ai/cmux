@@ -30,14 +30,11 @@ struct AgentPaneQueueApprovalRelayTests {
         transport.gestures.record()
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 1, method: approve, params: #"{"sessionId":"other","promptId":"p","revision":0}"#)]) == .sessionNotInPane)
         transport.gestures.record()
-        #expect(await transport.send(connection: id, frames: [Self.frame(id: 2, method: approve, params: #"{"sessionId":"s","promptId":"p","text":"x"}"#)]) == nil,
-                "a param this app does not know is dropped, not refused (P0)")
-        _ = await inbox.frame(containing: #""id":2"#)
-        #expect(await transport.send(connection: id, frames: [Self.frame(id: 3, method: decline, params: #"{"sessionId":"s","promptId":"p","revision":1}"#)]) == nil,
-                "a param this app does not know is dropped, not refused (P0)")
-        _ = await inbox.frame(containing: #""id":3"#)
-        #expect(sent().count == 2 && sent().allSatisfy { !$0.contains("text") && !$0.contains("revision") },
-                "a refused frame or a dropped param reached acpmux: \(sent())")
+        #expect(await transport.send(connection: id, frames: [Self.frame(id: 2, method: approve, params: #"{"sessionId":"s","promptId":"p","text":"x"}"#)]) != nil,
+                "a param the pane never sends")
+        #expect(await transport.send(connection: id, frames: [Self.frame(id: 3, method: decline, params: #"{"sessionId":"s","promptId":"p","revision":1}"#)]) != nil,
+                "Decline names no revision")
+        #expect(sent().isEmpty, "a refused frame reached acpmux: \(sent())")
 
         transport.gestures.record()
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 4, method: approve, params: #"{"sessionId":"s","promptId":"p","turnId":"t-1","revision":2}"#)]) == nil)
@@ -45,13 +42,13 @@ struct AgentPaneQueueApprovalRelayTests {
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 5, method: decline, params: #"{"sessionId":"s","promptId":"q"}"#)]) == nil)
         _ = await inbox.frame(containing: #""id":5"#)
         let frames = sent()
-        try #require(frames.count == 4, "\(frames)")
+        #expect(frames.count == 2, "\(frames)")
         let params = try frames.map { frame in
             let object = try JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any]
             return try #require(object?["params"] as? [String: Any])
         }
-        #expect(params[2]["revision"] as? Int == 2)
-        #expect(params[2]["turnId"] as? String == "t-1", "Approve names the incarnation the owner saw")
+        #expect(params.first?["revision"] as? Int == 2)
+        #expect(params.first?["turnId"] as? String == "t-1", "Approve names the incarnation the owner saw")
         #expect(params.last?["promptId"] as? String == "q")
     }
 
@@ -68,15 +65,13 @@ struct AgentPaneQueueApprovalRelayTests {
         let get = "_acpmux/queue_get"
         let sent = { server.peers.first?.frames.filter { $0.contains(get) } ?? [] }
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 1, method: get, params: #"{"sessionId":"other","promptId":"p"}"#)]) == .sessionNotInPane)
-        #expect(await transport.send(connection: id, frames: [Self.frame(id: 2, method: get, params: #"{"sessionId":"s","promptId":"p","revision":1}"#)]) == nil,
-                "a param this app does not know is dropped, not refused (P0)")
-        _ = await inbox.frame(containing: #""id":2"#)
-        #expect(sent().count == 1 && sent().allSatisfy { !$0.contains("revision") },
-                "a refused frame or a dropped param reached acpmux: \(sent())")
+        #expect(await transport.send(connection: id, frames: [Self.frame(id: 2, method: get, params: #"{"sessionId":"s","promptId":"p","revision":1}"#)]) != nil,
+                "a param the pane never sends")
+        #expect(sent().isEmpty, "a refused frame reached acpmux: \(sent())")
         // A read: no gesture.
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 3, method: get, params: #"{"sessionId":"s","promptId":"p"}"#)]) == nil)
         _ = await inbox.frame(containing: #""id":3"#)
-        #expect(sent().count == 2)
+        #expect(sent().count == 1)
         #expect(!AcpmuxPaneMethods.needsGesture(Self.frame(id: 4, method: get, params: #"{"sessionId":"s","promptId":"p"}"#), options: AcpmuxPermissionOptions()))
     }
 

@@ -1,7 +1,6 @@
 // Shared measurement for the composer's alignment tests (composer-alignment-centers.test.ts and
 // composer-alignment-measure.test.ts). Runs in the page: every control's drawn box and the
 // centers of what it draws, in CSS pixels of the viewport.
-import { COMPOSER_MD_FIELD, PLUS_PICKER } from "../../src/agent-session/acpmux/composerSelectors";
 
 export type Center = { left: number; right: number; top: number; bottom: number; cx: number; cy: number };
 
@@ -31,14 +30,8 @@ export type ComposerAlignment = {
   dom: Record<string, string>;
 };
 
-/** The composer's parts measureComposerAlignment finds; pass it as the page function's argument. */
-export const ALIGNMENT_SELECTORS = { PLUS_PICKER, COMPOSER_MD_FIELD };
-
 /** Runs in the page. */
-export function measureComposerAlignment({
-  PLUS_PICKER,
-  COMPOSER_MD_FIELD,
-}: typeof ALIGNMENT_SELECTORS): ComposerAlignment {
+export function measureComposerAlignment(): ComposerAlignment {
   const boxOf = (element: Element | null | undefined): Center | null => {
     if (!element) return null;
     const rect = element.getBoundingClientRect();
@@ -70,7 +63,7 @@ export function measureComposerAlignment({
   };
   const q = <T extends Element = HTMLElement>(selector: string): T | null => document.querySelector<T>(selector);
   const box = q(".acpmux-composer-box");
-  const plus = q(PLUS_PICKER);
+  const plus = q(".acpmux-composer-plus .acpmux-picker-button");
   const plusGlyph = plus?.querySelector("svg") ?? null;
   const placeholder = q(".acpmux-composer-box .acpmux-md-placeholder");
   const placeholderText = placeholder?.querySelector(".acpmux-md-placeholder-text") ?? placeholder;
@@ -125,7 +118,7 @@ export function measureComposerAlignment({
   const bar = q(".acpmux-composer-box .acpmux-composer-bar");
   const plusRoot = q(".acpmux-composer-bar .acpmux-composer-plus");
   const fieldMenu = q(".acpmux-composer-box > .acpmux-composer-field-menu");
-  const field = q(COMPOSER_MD_FIELD);
+  const field = q(".acpmux-composer-box .acpmux-md-field");
   const actions = q(".acpmux-composer-box .acpmux-composer-actions");
   const dom: Record<string, string> = {
     boxClass: box?.className ?? "",

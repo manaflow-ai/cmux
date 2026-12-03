@@ -1,15 +1,44 @@
-// A prompt that is not the person's words: another agent's message, or harness bookkeeping in the prompt text.
-// acpmux marks messages it delivered (`_meta.provenance` kind `agent_message`, prompt_provenance.rs). Claude Code writes its own into the prompt, which reaches the pane only in an adopted Claude session's history (`client: "adopt"`, hub/adoption.rs): `<cross-session-message>`, `<agent-message>` (after "Another Claude session sent a message:"), `<task-notification>`, and reminders/caveats the person never typed. The transcript draws a message as a card (IncomingMessageCard.tsx), a notification as one quiet line, bookkeeping not at all; a typed prompt behind bookkeeping draws without it. A live prompt's text is the person's.
-// `subsession_message` (hub/subsessions.rs `send_family_prompt`: parent to child, child's first prompt, child's report) names its sender as the receiver's chat knows it, its short name, and its relation to this chat.
-// `session_message` (`acpmux send` inside another session) and `task_result` (hub/tasks.rs `acpmux task done`) name the session the same way, without a relation.
-// `acpmux send` at a shell records no provenance (client `acpmux-cli#…` or `acpmux-peer#…`), so agents put their name first by convention: `[coord-deputy] Merged #23727`. No chat id comes with it, so the card opens the listed chat of that name (subsessions.ts `useSenderChat`).
-// An agent may also address one sender first: `summary-panel -> claude-sr2: Confirmed.` (`→`, spaces or none). A person can type the same at the acpmux TUI, so it is a message only when the sender is a listed chat, or the receiver is this chat and the sender reads as an agent name (`IncomingContext`). A watched chat (`client: "watch"`, hub/watch.rs) records transcript prompts like an adopted one, envelopes included.
-// `unverified` (a plain `acpmux send` at a shell, a script, an outside agent) is never the person's: a card from the name put first, else an unverified sender, marked unverified. The daemon's `program: {name, path?}` (sender_program.rs) names the card over any claimed name, still not proven an agent.
-// No provenance and no `_meta.origin` (acpmux's mark of the proven person's prompt) predates both: it keeps its plain bubble, unmarked.
-// A record with that mark is the person's whatever its client (the owner's `acpmux send` at a terminal keeps a CLI client): its text is never read for a sender label or notice, like the composer's (`ownerRecord`).
-// `inbox_notice` (hub/inbox.rs) threads draw as received lines (inboxNotice.ts); its agent-facing text never shows.
+// A prompt that is not the person's words: another agent's message, or harness bookkeeping in the
+// prompt's text. acpmux marks a message it delivered (`_meta.provenance` kind `agent_message`,
+// prompt_provenance.rs: `send_to_session`, `cmux agent message`). Claude Code writes its own into
+// the prompt, which reaches the pane only in an adopted Claude session's history (acpmux records
+// those prompts with `client: "adopt"`, hub/adoption.rs): a `<cross-session-message>` from another
+// session or an `<agent-message>` from an agent of its own (each after the line "Another Claude
+// session sent a message:"), a `<task-notification>` when a background task ends, and reminders and
+// caveats the person never typed. The transcript draws a message as a card from its sender
+// (IncomingMessageCard.tsx), a notification as one quiet line, and bookkeeping not at all; a typed
+// prompt behind bookkeeping draws without it. A live prompt's text is the person's as typed.
+// A message within a family of sub-sessions (kind `subsession_message`, hub/subsessions.rs
+// `send_family_prompt`: a parent's message to its child, the child's first prompt from
+// `start_session`, and a child's report to its parent) names its sender as the receiver's chat
+// knows it, its short name, and who it is to this chat.
+// Any other session's prompt to this one (kind `session_message`, prompt_provenance.rs: `acpmux
+// send` run inside that session) names that session the same way, without a relation. So does a
+// task's result (kind `task_result`, acpmux hub/tasks.rs `acpmux task done`): the lane's card.
+// `acpmux send` run at a shell records no provenance (client `acpmux-cli#…`, or `acpmux-peer#…`
+// relayed from another machine), so an agent sending from one puts its name first by convention:
+// `[coord-deputy] Merged #23727`. That prompt is the named agent's message. No chat id comes with
+// it, so the card opens the listed chat with that name (subsessions.ts `useSenderChat`).
+// An agent also addresses one sender first: `summary-panel -> claude-sr2: Confirmed.` (`→`, spaces
+// or none). Nothing else in the record says an agent sent it, and a person types the same at the
+// acpmux TUI, so it is a message only when its sender is a listed chat, or its receiver is this
+// chat and its sender reads as an agent's name (`IncomingContext`). A watched chat (`client: "watch"`, hub/watch.rs) records its
+// prompts from the transcript as an adopted one does, Claude Code's envelopes in them.
+// A prompt acpmux could not attribute (kind `unverified`, prompt_provenance.rs: a plain `acpmux
+// send` at a shell, a script, an agent outside acpmux) is no one's for sure and never the person's:
+// a card from the name it puts first, else from an unverified sender, marked unverified either way.
+// The daemon names the program that ran the send when it can (`program: {name, path?}`,
+// sender_program.rs, from the socket peer's process chain, or a peer daemon that looked): that is
+// what acpmux saw, so it names the card over any name the text claims, still not proven an agent.
+// A record with no provenance and no `_meta.origin` (acpmux's mark of the proven person's prompt)
+// predates both: it keeps its bubble as it was, with no mark, since every person's prompt before
+// that mark was recorded so (only the explicit `unverified` kind marks a prompt).
+// A record with that mark is the person's, whatever its client: the owner's own `acpmux send` at a
+// plain terminal keeps a CLI client, yet its text is never read for a sender's label or a notice,
+// as the composer's identical text is not (`ownerRecord`).
+// acpmux's inbox notice (hub/inbox.rs, kind `inbox_notice`) is no prompt to draw as written: its
+// threads draw as received lines (inboxNotice.ts), its text for the agent never shows.
 import { clipMessagePreview as clip } from "./clipMessagePreview";
-import { eventsAsToolCallsOn } from "./eventsAsToolCalls.experiment";
 import { inboxNotice, type InboxNotice } from "./inboxNotice";
 import {
   bareSender,
@@ -21,10 +50,9 @@ import {
 } from "./senderIdentity";
 import { relayEnvelope, withoutRelayEnvelope, withoutRelayLabel, withoutRelayLabelOfMessage } from "./relayEnvelope";
 import {
-  automatedNotice,
   legacyNotice,
-  isSystemSender,
   noticeBody,
+  noticeMarkdown,
   noticeRowText,
   provenanceNotice,
   renderedNotice,
@@ -33,70 +61,90 @@ import {
   type AgentNotice,
 } from "./agentNotice";
 
-/// Who a family message's sender is to this chat (acpmux `fromRole`, subsession_send.rs `family_role`).
+/// Who a family message's sender is to this chat (acpmux `fromRole`, subsession_send.rs
+/// `family_role`): the chat that started it, one it started, one further up, or another below or
+/// beside it.
 export type IncomingRelation = "parent" | "subsession" | "ancestor" | "descendant";
 const RELATIONS: readonly string[] = ["parent", "subsession", "ancestor", "descendant"];
 /// A Chief's participant id (acpmux `fromChief`): `agent_mux`, `agent_…`.
 const CHIEF_ID = /^agent_[A-Za-z0-9_-]{1,58}$/;
+/// The Chief whose turn sent a message (acpmux `prompt_provenance::stamp_chief`).
 const chiefOf = (provenance: Record<string, unknown>): string | undefined =>
   typeof provenance.fromChief === "string" && CHIEF_ID.test(provenance.fromChief) ? provenance.fromChief : undefined;
 
 export type IncomingMessage = {
   /// The sender's name, or its address when it gives none.
   name: string;
-  /// A line Claude Code wrote into the turn, as acpmux marked it (`lineOrigin`): folded with the turn's work.
-  lineOrigin?: LineOrigin;
-  /// A person's own words (a guest's held or declined prompt): never a lane notice or rewritten (laneReport.ts `laneNotice`).
+  /// A person's own words (a guest's held or declined prompt), never an agent's: nothing reads it
+  /// as a lane notice or rewrites it (laneReport.ts `laneNotice`), so every row shows it as sent.
   fromPerson?: true;
+  /// The sending chat, when it is one here that can be opened.
   sessionId?: string;
-  /// What the sender's chat is looked up by when there is no `sessionId` (inboxNotice.ts `senderKey`): acpmux's record of the sender, never `name`. Absent: `name`.
+  /// What the sender's chat is asked for by when there is no `sessionId` (inboxNotice.ts
+  /// `senderKey`): acpmux's record of who sent it, never `name`, which may carry a note for the
+  /// reader. Absent: `name`.
   lookup?: string;
+  /// Who the sender is to this chat, for a sub-session family's message.
   relation?: IncomingRelation;
-  /// The Chief whose turn sent it (acpmux `fromChief`): shows that Chief's name and avatar (chiefFace.ts), not the session name (manaflow-ai/cmux#27914).
+  /// The Chief whose turn sent it (acpmux `fromChief`, its participant id): the line shows that
+  /// Chief's name and avatar (chiefFace.ts), not the turn's session name (manaflow-ai/cmux#27914).
   chief?: string;
-  /// The message's and thread's ids (`agent_message` provenance), which a reply names (IncomingMessageCard.tsx Reply); a Claude Code envelope has neither.
+  /// The message's id and its thread's (the `agent_message` provenance), which a reply names
+  /// (IncomingMessageCard.tsx's Reply); a Claude Code envelope has neither.
   msgId?: string;
   threadId?: string;
-  /// Relayed from an acpmux on another machine: paths it names are that machine's.
+  /// Relayed from an acpmux on another machine (`acpmux send` there): the paths it names are
+  /// that machine's, not this Mac's.
   remote?: true;
-  /// App/bot and persona the sender named itself as (`[from APP › PERSONA] …`, cmux chat send --from; u20190): drawn "APP › PERSONA" with the app's mark, else monogram.
+  /// The app or bot and the persona inside it that the sender named itself as (`[from APP ›
+  /// PERSONA] …`, cmux chat send --from; u20190): the line names it "APP › PERSONA" and draws the
+  /// app's mark, else its monogram.
   app?: string;
   persona?: string;
-  /// The sender's harness when named (`fromHarness`: a peer's relayed message, chat not listed here), for its mark.
+  /// The sender's harness when the message names it (`fromHarness`: a peer's relayed message, whose
+  /// chat is not listed here), for its mark.
   harness?: string;
-  /// acpmux could not verify the sender (self-named, a record from before acpmux said, senderIdentity.ts, or kind `unverified` with no name): draws a subtle marker by the name, never words.
+  /// acpmux could not verify who sent it (it only named itself, a record from before acpmux said,
+  /// senderIdentity.ts, or provenance kind `unverified`, which names an unverified sender when the
+  /// message names no one): the line draws a subtle marker by the name, never words in it.
   unverified?: true;
-  /// The program acpmux saw run an `unverified` send (`program`, sender_program.rs) and the machine the checking daemon read it on (`program.host`): the card names it; its mark says acpmux checked, not that an agent is proven.
+  /// The program acpmux saw run the send of an `unverified` prompt (`program`, sender_program.rs),
+  /// and the machine the checking daemon read it on (`program.host`): the card names the program, and its mark
+  /// says acpmux checked it, still no agent it proved.
   program?: SenderProgram;
-  /// The sender's model and effort when named (`fromModel`, `fromEffort`), for the hover; a listed chat's own win.
+  /// The sender's model and thinking effort when the message names them (`fromModel`,
+  /// `fromEffort`), for its line's hover; a listed chat's own come first.
   model?: string;
   effort?: string;
   /// A person edited it while it waited (acpmux `editedBy`): still the sender's message.
   edited?: true;
-  /// The name people call the sender (acpmux `fromDisplayName`, prompt_provenance.rs): read before the session name.
-  displayName?: string;
   /// What the sender wrote.
   text: string;
-  /// When acpmux recorded it (inbox `at`, ms): a group's hover lists by it.
+  /// When acpmux recorded it (an inbox message's `at`, ms): a group's hover lists by it.
   at?: number;
   /// The prompt as the agent got it.
   raw: string;
-  /// Hub-authored lane report metadata, kept for its collapsed presentation.
+  /// Hub-authored lane report metadata, retained for its collapsed presentation.
   report?: boolean;
   details?: unknown;
   noticeThreads?: readonly { id: string; sender: string }[];
-  /// acpmux's own prompt for the agent (surge digest, turn cap, inbox digest) or one tagged `_meta.provenance.tooling: true`: closed like a call in its turn's "Worked for", never a message (turns.ts `isToolingPrompt`).
-  tooling?: true;
-  /// A tool's or reconciler's notice (agentNotice.ts): severity, title, machine, links. The line draws the title; `text` is the body alone.
+  /// A tool's or reconciler's notice (agentNotice.ts): its severity, title, machine and links. The
+  /// line draws the title, never the message's first line; `text` is the body alone.
   notice?: AgentNotice;
-  /// The line's words when the text's first line isn't them: a digest's text opens with its first sender's name (incomingMessage.ts `digestBody`), so it reads the first message's first line instead.
+  /// The line's words when the text's first line is not them: a digest of several messages, whose
+  /// text opens with its first sender's name (incomingMessage.ts `digestBody`), reads its first
+  /// message's first line, never that name beside the senders the line already names.
   preview?: string;
 };
 
 /// A program acpmux checked (`IncomingMessage.program`).
 export type SenderProgram = { name: string; path?: string; host?: string };
 
-/// The program an `unverified` provenance names, or none if malformed: name one line, ≤64 chars (code points), path ≤256 bytes (sender_program.rs `MAX_NAME_CHARS`, `MAX_PATH_BYTES`). Host is the checking daemon's (`program.host`), never the send's `claimed.cliHost`.
+/// The program an `unverified` provenance names, or none when it is malformed: a name of one line
+/// and at most 64 characters (code points, as acpmux counts them), a path of at most 256 bytes
+/// (sender_program.rs `MAX_NAME_CHARS`, `MAX_PATH_BYTES`). The host is the one the checking
+/// daemon wrote (`program.host`, its own machine), never the send's `claimed.cliHost`, which
+/// proves nothing.
 export function senderProgram(provenance: Record<string, unknown> | undefined): SenderProgram | undefined {
   const program = provenance?.program as Record<string, unknown> | undefined;
   if (!program || typeof program !== "object" || Array.isArray(program)) return undefined;
@@ -114,21 +162,14 @@ export function senderProgram(provenance: Record<string, unknown> | undefined): 
   return { name, ...(path && { path }), ...(host && { host }) };
 }
 
-/// What the pane knows to tell an agent's addressed message (`sender -> receiver: …`) from the person's words: whether a name is this chat's or a listed chat's. Asked only of prompts in that form.
+/// What the pane knows that tells an agent's addressed message (`sender -> receiver: …`) from the
+/// person's words: whether a name is this chat's, and whether it is a listed chat's. Each is asked
+/// only of a prompt in that form.
 export type IncomingContext = { isThisChat?: (name: string) => boolean; isChat?: (name: string) => boolean };
-
-/// Who wrote a user line in a Claude Code turn, by its `origin.kind` (acpmux adopt_replay.rs `LineOrigin`, `_meta.lineOrigin`): a task notification or another session's message. Either is the turn's work like a tool call, never the person's prompt (Leo, 2026-11-24: "we can indeed treat them as tool calls, even though they're bursted at the end/start of turns").
-export type LineOrigin = "task-notification" | "peer";
-
-/// The origin acpmux marked a replayed or watched Claude Code line with, when it is the harness's.
-export function lineOriginOf(msg: { _meta?: { lineOrigin?: unknown } } | undefined): LineOrigin | undefined {
-  const origin = msg?._meta?.lineOrigin;
-  return origin === "task-notification" || origin === "peer" ? origin : undefined;
-}
 
 export type IncomingPrompt =
   | { kind: "message"; message: IncomingMessage }
-  | { kind: "notice"; text: string; lineOrigin?: LineOrigin }
+  | { kind: "notice"; text: string }
   /// acpmux's inbox notice: its threads, each drawn as another agent's received line.
   | { kind: "inbox"; notice: InboxNotice }
   /// Bookkeeping only: no row.
@@ -136,7 +177,9 @@ export type IncomingPrompt =
   /// The person's prompt, without the bookkeeping before it.
   | { kind: "prompt"; text: string };
 
-/// Whom a reply to a turn of agent messages answers: the newest, when all are `cmux agent message` from the same chat here (withdraw.rs `app_reply_fits`). Several senders get no Reply: it would be a guess.
+/// Whom a reply to a turn of agent messages answers: the newest of them when every one is a
+/// `cmux agent message` from the same chat here (acpmux finds it in the turn, withdraw.rs
+/// `app_reply_fits`). Several senders take no Reply: which one it answers would be a guess.
 function digestReply(messages: unknown[]): Pick<IncomingMessage, "sessionId" | "msgId" | "threadId"> {
   const sent = messages.map((m) => (m as { provenance?: Record<string, unknown> } | null)?.provenance);
   const last = sent.at(-1);
@@ -148,10 +191,15 @@ function digestReply(messages: unknown[]): Pick<IncomingMessage, "sessionId" | "
   return { sessionId: from.slice(4), msgId: last.msgId, ...threadId };
 }
 
-/// The message's first line as it reads, for the closed line's preview (IncomingMessageCard.tsx, Minimal Mode): spaces collapsed, Markdown marks dropped (heading/quote/list leads, emphasis, code ticks, link targets/titles, image addresses). Mark-only lines and reference definitions are no text; a code fence's marker line is skipped and its first code line read as written, up to the closing fence.
+/// The message's first line of text as it reads: the closed line's preview (IncomingMessageCard.tsx
+/// in Minimal Mode). Its spaces are collapsed and its Markdown marks dropped: a heading's, quote's or
+/// list item's lead, emphasis and code ticks, a link's target and title (inline, with parentheses in
+/// it, or by reference), an image's address. A line of marks alone (a lone `>`) and a reference
+/// link's definition are no text; a code fence's marker line (```ts) is skipped and its first code
+/// line read as written, up to the fence that closes it (its marker, at least as long, alone).
 export function messagePreview(text: string): string {
   const lines = text.split("\n");
-  // Labels the message defines outside code, which references (`[docs]`, `[text][docs]`) name.
+  // The labels the message defines outside its code, which a reference (`[docs]`, `[text][docs]`) names.
   const defined = new Set<string>();
   let fence: Fence | undefined;
   for (const raw of lines) {
@@ -179,7 +227,8 @@ export function messagePreview(text: string): string {
 /// An open code fence: its marker's character and length.
 type Fence = { mark: string; length: number };
 
-/// `raw` against the open `fence`: whether it is a fence `marker`, a line of code (`inside`), and the fence open after it.
+/// `raw` read against the open `fence`: whether it opens or closes one (`marker`), whether it is a
+/// line of code (`inside`), and the fence open after it.
 function fenceStep(raw: string, fence: Fence | undefined): { fence?: Fence; marker: boolean; inside: boolean } {
   if (fence) {
     const closing = FENCE_CLOSE.exec(raw);
@@ -192,24 +241,26 @@ function fenceStep(raw: string, fence: Fence | undefined): { fence?: Fence; mark
   return { marker: false, inside: false };
 }
 
-/// A code fence's opening line: 3+ backticks or tildes, then an info string.
+/// A code fence's opening line: three or more backticks or tildes, an info string after them.
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
-/// A fence's closing line: its marker alone, spaces after.
+/// A fence's closing line: its marker alone, spaces after it.
 const FENCE_CLOSE = /^\s{0,3}(`{3,}|~{3,})\s*$/;
 /// A reference link's definition: `[id]: https://… "title"`.
 const LINK_DEFINITION = /^\s{0,3}\[([^\]\n]+)\]:\s*\S/;
-/// A thematic break: 3+ of one of `-`, `*`, `_`, spaces allowed between.
+/// A thematic break: three or more of one of `-`, `*` or `_`, spaces between them allowed.
 const THEMATIC_BREAK = /^\s{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
-/// A link label as references match it: case and space runs ignored.
+/// A link label as references match it: case and runs of spaces ignored.
 const linkLabel = (label: string) => label.trim().replace(/\s+/g, " ").toLowerCase();
-/// A line's leading nested marks: quotes, heading, list item (with task box).
+/// A line's leading marks, nested: quotes, a heading, a list item (with a task box).
 const LINE_LEAD = /^(?:\s*(?:>\s?|#{1,6}(?:\s+|$)|[-*+]\s+(?:\[[ xX]\]\s+)?|\d{1,9}[.)]\s+))+/;
 
-/// A bare GitHub PR or issue URL, which a one-line preview shows as `owner/repo#N` (LinkChips.tsx `githubRefLabel`).
+/// A bare GitHub pull request or issue address, which a one-line preview names as `owner/repo#N`
+/// (the chip's label, LinkChips.tsx `githubRefLabel`) instead of the raw URL.
 const GITHUB_REF_URL =
   /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)(?:[/?#](?:[^\s)\]>]*[^\s)\]>.,;:!?'"])?)?/g;
 
-/// A line's words without inline Markdown: links/images as labels; emphasis (never a snake_case word's underscores) and code ticks dropped.
+/// A line's words without inline Markdown: links and images read as their labels, emphasis (strong,
+/// `*italic*` and `_italic_`, never a snake_case word's underscores) and code ticks dropped.
 function inlineText(line: string, defined: ReadonlySet<string>): string {
   return withoutLinks(line, defined)
     .replace(/<((?:https?|mailto):[^>\s]+)>/g, "$1")
@@ -220,7 +271,9 @@ function inlineText(line: string, defined: ReadonlySet<string>): string {
     .trim();
 }
 
-/// `line` with links and images as their labels: `[label](url "title")` (balanced parentheses in the URL), and `[label][id]`, `[label][]`, `[label]` only when the message defines the id or label; undefined references stay as written.
+/// `line` with each link and image as its label: `[label](url "title")`, a URL with balanced
+/// parentheses in it; by reference, `[label][id]`, `[label][]` and `[label]`, only when the message
+/// defines the id (or the label); an undefined reference stays as written.
 function withoutLinks(line: string, defined: ReadonlySet<string>): string {
   let out = "";
   let at = 0;
@@ -255,7 +308,7 @@ function withoutLinks(line: string, defined: ReadonlySet<string>): string {
   return out + line.slice(at);
 }
 
-/// Index of the `]` closing the label opened at `open`, nesting counted; -1 if none.
+/// The index of the `]` that closes the label opened at `open`, nested brackets counted; -1 if none.
 function labelEnd(line: string, open: number): number {
   let depth = 0;
   for (let index = open; index < line.length; index += 1) {
@@ -267,7 +320,8 @@ function labelEnd(line: string, open: number): number {
   return -1;
 }
 
-/// Where an inline link target starting at `from` ends, past `(url "title")` with balanced parentheses; -1 if none starts there.
+/// Where an inline link's target that starts at `from` ends: past `(url "title")`, its parentheses
+/// balanced; -1 when none starts there.
 function linkEnd(line: string, from: number): number {
   if (line[from] !== "(") return -1;
   let depth = 0;
@@ -284,18 +338,22 @@ function linkEnd(line: string, from: number): number {
   return -1;
 }
 
-/// `text` without a leading signature naming `name` (`[coord-deputy] Merged`, `From coord-deputy: Merged`), which the chip already says; older or queued records may still carry it.
+/// `text` without a signature naming `name` first (`[coord-deputy] Merged`, `From coord-deputy:
+/// Merged`), which the card's chip says already: a record read before the signature was taken out
+/// on every path, or a queued one, may still start with it.
 export function unsigned(text: string, name: string): string {
   const signed = namedFirst(text) ?? fromFirst(text) ?? colonFirst(text);
   return signed && namesSender(signed.name, [name]) ? signed.text : text;
 }
 
-/// The machine the person's own `acpmux send` ran on, from the recorded client (`acpmux-cli#…@big-red`, or `acpmux-peer#…@big-red` via a peer, server/requests.rs).
+/// The machine the person's own `acpmux send` ran on, from the client acpmux recorded
+/// (`acpmux-cli#…@big-red`, or `acpmux-peer#…@big-red` when it came through a peer, server/requests.rs).
 export function cliHost(client: unknown): string | undefined {
   return /^acpmux-(?:cli|peer|outbox)#[^@\s]*@([A-Za-z0-9._-]{1,64})$/.exec(String(client ?? ""))?.[1];
 }
 
-/// A `user_message`'s `agentText` (acpmux hub/session.rs `typed_agent_text`): part of the typed text that reads as another agent's output, `{from?, signals}`. Else none.
+/// A `user_message`'s `agentText` (acpmux hub/session.rs `typed_agent_text`): part of the person's
+/// typed text reads as another agent's output, `{from?, signals}`. Anything else is none.
 export function recordedAgentText(value: unknown): { from?: string } | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const from = (value as { from?: unknown }).from;
@@ -313,15 +371,20 @@ const AGENT_KINDS = new Set([
   "notice",
 ]);
 
-/// Whether acpmux recorded the prompt as the person's own (`_meta.origin`, prompt_provenance.rs `marked`: no provenance, origin only acpmux writes). The owner's `acpmux send` at a terminal is recorded so (server/requests.rs `owner_terminal`) with a CLI client: its text is never read for a sender label (`[P1] fix the race` is the person's words). Records without origin predate the mark and read as before.
+/// Whether acpmux recorded the prompt as the person's own (`_meta.origin`, prompt_provenance.rs
+/// `marked`: no provenance, and the origin acpmux alone writes). The owner's own `acpmux send` at a
+/// plain terminal is recorded so (server/requests.rs `owner_terminal`), with a CLI client: like the
+/// composer's prompt, its text is never read for a sender's label (`[P1] fix the race` is the
+/// person's words, not a message from "P1"). A record from before that mark has no origin and is
+/// read as it always was.
 function ownerRecord(msg: Parameters<typeof promptOf>[1]): boolean {
   if (msg?._meta?.provenance) return false;
   const origin = msg?._meta?.origin as { actor?: unknown } | undefined;
   return origin?.actor === "person";
 }
 
-/// Whether acpmux recorded the message as another agent's: its provenance says so, or (older
-/// acpmux, none) it came by `acpmux send` at a shell or its outbox.
+/// Whether acpmux recorded the message as another agent's: its provenance says so, or (an older
+/// acpmux with none) it came by `acpmux send` at a shell or its outbox.
 function fromAgent(msg: Parameters<typeof promptOf>[1]): boolean {
   const provenance = msg?._meta?.provenance as { kind?: unknown } | undefined;
   if (provenance) return typeof provenance.kind === "string" && AGENT_KINDS.has(provenance.kind);
@@ -329,8 +392,8 @@ function fromAgent(msg: Parameters<typeof promptOf>[1]): boolean {
   return typeof msg?.client === "string" && (CLI_CLIENT.test(msg.client) || OUTBOX_CLIENT.test(msg.client));
 }
 
-/// Whether acpmux proved the sender (senderIdentity.ts `provenanceAuthenticated`): provenance says
-/// so, or a queue-list record with none names its relay (`fromRelay`).
+/// Whether acpmux proved the record's sender (senderIdentity.ts `provenanceAuthenticated`): its
+/// provenance says so, or a queue list's record with none names the relay it came by (`fromRelay`).
 function senderProven(msg: Parameters<typeof promptOf>[1]): boolean {
   const provenance = msg?._meta?.provenance as Record<string, unknown> | undefined;
   if (provenance && typeof provenance === "object") return provenanceAuthenticated(provenance);
@@ -338,24 +401,26 @@ function senderProven(msg: Parameters<typeof promptOf>[1]): boolean {
   return relay ? provenanceAuthenticated({ fromRelay: relay }) : false;
 }
 
-/// What a `user_message` is when not the person's own, else undefined.
-/// `preview`: text is a queue list's one-line preview, cut by acpmux.
+/// What a `user_message` is when not the person's own as recorded, or undefined when it is.
+/// `preview`: the text is a queue list's one-line preview, which acpmux cut, not the sender.
 export function incomingPrompt(
   text: string,
   msg: Parameters<typeof promptOf>[1],
   context?: IncomingContext,
   preview = false,
 ): IncomingPrompt | undefined {
-  // A lane VM message relayed by the lane-gh broker (relayEnvelope.ts): read the inner message; the
-  // label names the sender when nothing else does. The full prompt stays `raw`. Only records acpmux
-  // keeps as another agent's are read so: anyone can type a label.
+  // A lane VM's message the lane-gh broker relayed (relayEnvelope.ts): the message inside its
+  // label, read as any other; the label names the sender when nothing else does. The prompt the
+  // agent got, label and all, stays the row's `raw` (behind Details). Only a record acpmux keeps
+  // as another agent's is read so: anyone can type a label, and the person's own prompt stays theirs.
   const relay = fromAgent(msg) ? relayEnvelope(text) : undefined;
   if (!relay) {
-    // Record cut after the label's whole head: message without it, prompt kept as `raw`. A head cut
-    // inside itself is a preview's (relayEnvelope.ts). Anyone can type a head, so only a proven sender
-    // (relay record, stamped session) loses one with no closing line; other agents' records keep it
-    // (cmux#38642 review). A queue preview's head goes whoever sent it, as queuedText reads it
-    // (cmux#38791 review).
+    // A record cut short after the label's whole head: the message without it, the prompt as
+    // written kept as `raw`. A head cut inside itself is a preview's (relayEnvelope.ts); a whole
+    // message that only starts like one keeps its words. Anyone can type a head, so only a sender
+    // acpmux proved (a relay's record, a session it stamped) loses one with no closing line; any
+    // other agent's record keeps it as its own text (cmux#38642 review). A queue list's preview is
+    // acpmux's own line, so its head goes whoever sent it, as queuedText reads it (cmux#38791 review).
     const cut = !fromAgent(msg)
       ? text
       : preview
@@ -370,7 +435,7 @@ export function incomingPrompt(
       msg,
     );
   }
-  // An older acpmux's unverified suffix may sit on the label's name; its mark outlives the name.
+  // The label's sender may carry an older acpmux's unverified suffix: its mark outlives the name.
   const declared = relay.declared === true;
   const inner = promptOf(relay.body, msg, context);
   if (inner?.kind === "message")
@@ -378,9 +443,11 @@ export function incomingPrompt(
   return withSender({ kind: "message", message: { name: relay.sender, text: relay.body, raw: text } }, msg, declared);
 }
 
-/// An agent's message with sender per senderIdentity.ts: name without an older acpmux's suffix,
-/// harness from the sender record, and `unverified` when unverifiable (record says so, or no record
-/// and only `--from` named it, or `declared` broker label). Tool notices and person's words keep theirs.
+/// An agent's message with its sender as senderIdentity.ts reads it: the name bare of the suffix an
+/// older acpmux wrote into it, the harness its sender record names when nothing else did, and
+/// `unverified` when acpmux could not verify the sender (its record says so, or, with no record, it
+/// only named itself with `--from`, or a broker label's name carried the suffix: `declared`). A tool's
+/// notice and a person's words keep theirs.
 function withSender(
   prompt: IncomingPrompt | undefined,
   msg: Parameters<typeof promptOf>[1],
@@ -390,14 +457,15 @@ function withSender(
   const provenance = msg?._meta?.provenance as Record<string, unknown> | undefined;
   const record = senderRecord(provenance?.sender ?? (msg as { sender?: unknown } | undefined)?.sender);
   const sender = bareSender(prompt.message.name);
-  // With no sender record, acpmux's proof in provenance (relay record, stamped session) verifies the
-  // sender (review of cmux#37653).
+  // With no sender record, acpmux's own proof in the provenance (a relay's record, a session it
+  // stamped) verifies the sender, as acpmux's record would have (review of cmux#37653).
   const unverified =
     !(record === undefined && (provenanceAuthenticated(provenance) || hostTokenVerified(provenance))) &&
     senderUnverified(record, sender.declared || declared || provenance?.from === NAMED_SENDER);
   const harness = prompt.message.harness ?? record?.harness;
-  // A relayed sender's chat is found by its whole relay address: `fromAgent` is cut to a length two
-  // sessions can share (cmux#38642 review). Only a proven relay record names one.
+  // A relayed sender's chat is asked for by its whole relay address: the name acpmux gave it is cut
+  // to `fromAgent`'s length, which two sessions can share (cmux#38642 review). Only a relay record
+  // acpmux proved names one.
   const proven = provenanceAuthenticated(provenance) ? senderRecord({ relay: provenance?.fromRelay }) : undefined;
   const address = relayAddress(record?.relay) ?? relayAddress(proven?.relay);
   const lookup = !prompt.message.lookup && address && address !== sender.name ? address : undefined;
@@ -418,7 +486,7 @@ function promptOf(
   text: string,
   msg:
     | {
-        _meta?: { provenance?: unknown; origin?: unknown; lineOrigin?: unknown };
+        _meta?: { provenance?: unknown; origin?: unknown };
         client?: unknown;
         fromHarness?: unknown;
         fromModel?: unknown;
@@ -428,62 +496,54 @@ function promptOf(
   context?: IncomingContext,
 ): IncomingPrompt | undefined {
   const provenance = msg?._meta?.provenance as Record<string, unknown> | undefined;
-  // Relayed from another machine (acpmux hub/peers.rs): its files are that machine's.
+  // Relayed from another machine (acpmux hub/peers.rs): its files are that machine's, on every path.
   const remote = String(msg?.client ?? "").startsWith("acpmux-peer#") ? { remote: true as const } : {};
-  // Sender's harness, model, effort when acpmux names them (not for relayed senders).
-  // A local sender's own harness is only a claim (`claimed.fromHarness`), still the card's mark.
+  // The sender's harness, model and effort, when acpmux names them (a relayed message's sender is
+  // not listed here).
+  // A local sender's own word for its harness is only its claim (`claimed.fromHarness`), still the
+  // mark its card draws.
   const claimed = provenance?.claimed as Record<string, unknown> | undefined;
   const fromHarness = trimmed(provenance?.fromHarness) ?? trimmed(claimed?.fromHarness) ?? trimmed(msg?.fromHarness);
   const fromModel = trimmed(provenance?.fromModel) ?? trimmed(msg?.fromModel);
   const fromEffort = trimmed(provenance?.fromEffort) ?? trimmed(msg?.fromEffort);
-  const fromDisplayName = trimmed(provenance?.fromDisplayName);
   const edited = provenance?.editedBy ? { edited: true as const } : {};
   const harness = {
     ...edited,
     ...(fromHarness && { harness: fromHarness }),
     ...(fromModel && { model: fromModel }),
     ...(fromEffort && { effort: fromEffort }),
-    ...(fromDisplayName && { displayName: fromDisplayName }),
   };
-  // A line Claude Code wrote itself (acpmux marks `origin.kind`): the mark says what it is, not its text.
-  const lineOrigin = lineOriginOf(msg);
-  if (lineOrigin) return harnessLine(text, lineOrigin);
-  // acpmux's inbox notice: its threads, never its text; one naming no thread is bookkeeping.
+  // acpmux's notice of the chat's inbox: its threads, never its text for the agent; one that names
+  // no thread is bookkeeping.
   if (provenance?.kind === "inbox_notice") {
     const notice = inboxNotice(text, provenance);
     return notice ? { kind: "inbox", notice } : { kind: "hidden" };
   }
-  // acpmux's own prompts with words for the agent (hub/inbox.rs `persons_prompt`: turn cap notice,
-  // inbox digest) name no sender but are never the person's: drawn as acpmux's message (Leo,
-  // 2026-11-12, on a prompt acpmux sent in his chat: "i didnt send it myself").
-  if (typeof provenance?.kind === "string" && acpmuxMessageKind(provenance.kind) && provenance.from === undefined)
-    return {
-      kind: "message",
-      message: { name: ACPMUX_SENDER, ...remote, text: text.trim(), raw: text, tooling: true },
-    };
   const fromSession =
     provenance?.kind === "subsession_message" ||
     provenance?.kind === "session_message" ||
     provenance?.kind === "task_result" ||
     provenance?.kind === "lane_report";
   if (fromSession && typeof provenance.from === "string" && provenance.from) {
-    // A Chief's turn: the Chief, whose session is no chat to open.
+    // A Chief's turn: the Chief, whose turn session is its own and is no chat to open.
     const chief = chiefOf(provenance);
-    // `from` is the sender's raw session id, always a chat here; a sub-session's short name reads
-    // better (`claude-sr2/coordinator`).
+    // `from` is the sender's raw session id, always a chat here; its short name, when it is a
+    // sub-session itself, reads better than its full name (`claude-sr2/coordinator`).
     const sessionId = chief ? undefined : provenance.from.replace(/^acp:/, "") || undefined;
     const name = trimmed(provenance.fromShortName) ?? trimmed(provenance.fromName) ?? provenance.from;
     const relation =
       typeof provenance.fromRole === "string" && RELATIONS.includes(provenance.fromRole)
         ? (provenance.fromRole as IncomingRelation)
         : undefined;
-    // An agent's own signature names it better than its chat title; the chip still opens the chat.
+    // An agent that signs its message first names itself better than its chat's title; the chip
+    // still opens the sending chat.
     const signed = agentSigned(text.trim(), [provenance.fromShortName, provenance.fromName]);
     return {
       kind: "message",
       message: {
-        // The recorded session names the line; only an app/persona label (`[from APP › PERSONA]`) names
-        // its sender over it. With only the raw `from` address, the signature beats the address.
+        // The recorded session names the line; only an app/persona label (`[from APP › PERSONA]`)
+        // names its own sender, since a plain signature can't override the recorded name. With no
+        // recorded name (the raw `from` address), the signature still reads better than the address.
         name: signed && (signed.app || name === provenance.from) ? signed.name : name,
         ...(signed?.app && { app: signed.app }),
         ...(signed?.persona && { persona: signed.persona }),
@@ -500,29 +560,34 @@ function promptOf(
       },
     };
   }
-  // Messages from other agents that waited for a busy chat, delivered as one turn (acpmux
-  // hub/digest.rs `agent_digest`): one card, every message as sent.
+  // Messages from other agents that waited for a busy chat and went in as one turn (acpmux
+  // hub/digest.rs `agent_digest`): one card from their senders, every message in it as sent.
   if (provenance?.kind === "agent_digest" && Array.isArray(provenance.messages)) {
-    const from = provenance.messages
-      .map((m) => (m as { from?: unknown } | null)?.from)
-      .filter((from): from is string => typeof from === "string" && from.trim() !== "");
-    // cmux's own parts are named by nothing (agentNotice.ts `shownSender`).
-    const senders = [...new Set(from.map((name) => shownSender(name.trim())).filter(Boolean))];
-    if (from.length > 0) {
-      // A task end the person never needs (agentNotice.ts `orphan`) leaves the card.
-      const read = digestParts(text, provenance.messages);
-      const parts = read.filter((part) => part.notice?.orphan !== "none");
-      if (read.length > 0 && parts.length === 0) return { kind: "hidden" };
-      // Only tool notices (e.g. a background command's end, acpmux hub/bg_notify.rs): show the most
-      // severe, count the rest, open them below.
+    const senders = [
+      ...new Set(
+        provenance.messages
+          .map((m) => (m as { from?: unknown } | null)?.from)
+          .filter((from): from is string => typeof from === "string" && from.trim() !== "")
+          .map((from) => from.trim()),
+      ),
+    ];
+    if (senders.length > 0) {
+      const parts = digestParts(text, provenance.messages);
+      // Tools' notices alone (a background command's end, acpmux hub/bg_notify.rs, waited behind a
+      // busy turn with another): one notice, the most severe, the rest counted and opened below it.
       const notices = parts.flatMap((part) => (part.notice ? [part.notice] : []));
       if (notices.length && notices.length === parts.length) {
         const first = mostSevere(notices);
-        // The line's notice then carries no links of its own.
-        // Several: one line per notice, never a card each (Leo, 2026-11-12, on such a group opened into
-        // cards: "Even though I intentionally, like,
-        // opened this, it's just, like... but why though?").
-        const body = parts.length === 1 ? parts[0]!.text : parts.map((part) => noticeLine(part.notice!)).join("\n");
+        // Several: each notice under its own title, with its own links (noticeMarkdown), so no
+        // notice's links push out another's; the line's notice then carries none of its own.
+        const body =
+          parts.length === 1
+            ? parts[0]!.text
+            : parts
+                .map((part) =>
+                  `**${escapeTitle(part.notice!.title)}**\n${noticeMarkdown(part.text, part.notice!.links)}`.trim(),
+                )
+                .join("\n\n");
         const more = notices.length - 1;
         return {
           kind: "message",
@@ -551,16 +616,12 @@ function promptOf(
       };
     }
   }
-  // A tool's or reconciler's notice (agentNotice.ts): sender, severity, title, links; body without
-  // the head and Links line the row draws.
-  // acpmux's who-else notice (hub/touched.rs) carries the same fields under its own kind.
+  // A tool's or reconciler's notice (agentNotice.ts): its sender, severity, title and links; the
+  // body without the head and the Links line the row draws itself.
+  // acpmux's own who-else notice (hub/touched.rs) carries a notice's fields under its own kind.
   if (provenance?.kind === "notice" || provenance?.kind === "who_else") {
-    const notice = provenanceNotice(provenance, text);
-    // A background task's end reaching the lead because its subagent ended (agentNotice.ts `orphan`):
-    // hidden if it went well and wrote nothing, else a quiet line opening to its output, no Details.
-    if (notice?.orphan === "none") return { kind: "hidden" };
-    if (notice) {
-      const body = shownNoticeBody(notice, noticeBody(text));
+    const notice = provenanceNotice(provenance);
+    if (notice)
       return {
         kind: "message",
         message: {
@@ -568,15 +629,14 @@ function promptOf(
           notice,
           ...remote,
           ...harness,
-          text: body,
-          // Text the agent read; an orphan end's is its body alone, so no Details.
-          raw: notice.orphan ? body : text,
+          text: shownNoticeBody(notice, noticeBody(text)),
+          raw: text,
         },
       };
-    }
   }
-  // Notices an older acpmux kept no provenance for (agentNotice.ts `legacyNotice`, `automatedNotice`):
-  // only from `acpmux send` at a shell or outbox, or a self-named sender, never the person's prompt.
+  // A notice an older acpmux kept no provenance for, and tell-coordinator's page (agentNotice.ts
+  // `legacyNotice`): only from `acpmux send` at a shell or its outbox, or a sender that named
+  // itself, never the person's own prompt in the pane.
   // The person's own record (`ownerRecord`) is none of those, whatever its client.
   const owner = ownerRecord(msg);
   const viaSend =
@@ -586,7 +646,7 @@ function promptOf(
       (CLI_CLIENT.test(msg.client) || OUTBOX_CLIENT.test(msg.client))) ||
     (provenance?.kind === "agent_message" && provenance.from === NAMED_SENDER);
   if (viaSend) {
-    const read = renderedNotice(text) ?? legacyNotice(text) ?? automatedNotice(text);
+    const read = renderedNotice(text) ?? legacyNotice(text);
     if (read && "notice" in read)
       return {
         kind: "message",
@@ -607,10 +667,11 @@ function promptOf(
       typeof provenance.fromName === "string" && provenance.fromName.trim()
         ? provenance.fromName.trim()
         : provenance.from;
-    // Sender is cmux's address (agent_message_store.rs): `acp:<session id>` is a chat here, which the
-    // card opens; `term_…` or `cli` is not.
+    // The sender is cmux's address for it (agent_message_store.rs): `acp:<session id>` for a chat
+    // here, which the card opens; a terminal agent (`term_…`) or a person at a shell (`cli`) is not
+    // one.
     const sessionId = provenance.from.startsWith("acp:") ? provenance.from.slice(4) || undefined : undefined;
-    // A Chief's turn (`agents_chat_send`): names the Chief; Reply still answers its turn.
+    // A Chief's turn (`agents_chat_send`): the line names the Chief; Reply still answers its turn.
     const chief = chiefOf(provenance);
     const body = (renderedBody(text, provenance.msgId) ?? text).trim();
     const signed = agentSigned(body, [provenance.fromName]);
@@ -619,8 +680,9 @@ function promptOf(
     return {
       kind: "message",
       message: {
-        // The recorded session names the line; only an app/persona label (`[from APP › PERSONA]`) names
-        // its sender over it. With only the raw `from` address, the signature beats the address.
+        // The recorded session names the line; only an app/persona label (`[from APP › PERSONA]`)
+        // names its own sender, since a plain signature can't override the recorded name. With no
+        // recorded name (the raw `from` address), the signature still reads better than the address.
         name: signed && (signed.app || name === provenance.from) ? signed.name : name,
         ...(signed?.app && { app: signed.app }),
         ...(signed?.persona && { persona: signed.persona }),
@@ -635,32 +697,23 @@ function promptOf(
       },
     };
   }
-  // An unknown kind from an agent (self-named sender or chat here): its message, never the person's
-  // bubble. A person's kinds (`person_message`) name a participant, not these.
+  // A kind this page does not know yet, from an agent (a sender that named itself, or a chat here):
+  // its sender's message, never the person's bubble. A person's own kinds (`person_message`) name a
+  // participant, never these.
   if (
     provenance &&
     typeof provenance.kind === "string" &&
-    !knownKind(provenance.kind) &&
+    !KNOWN_KINDS.has(provenance.kind) &&
     (provenance.from === NAMED_SENDER || (typeof provenance.from === "string" && provenance.from.startsWith("acp:")))
   ) {
     const name = trimmed(provenance.fromName);
     if (name) return { kind: "message", message: { name, ...remote, ...harness, text: text.trim(), raw: text } };
   }
-  // A prompt labeled as tooling (`_meta.provenance.tooling: true`; prompt_provenance.rs keeps a
-  // local client's) with no sender: folded in its turn's "Worked for" like a call, never the person's
-  // bubble (Leo, 2026-11-29: "people can
-  // label other messages as under hte tool call paradigm aka not looking like a user message").
-  // Opt-in: unlabeled kinds keep their own reading.
-  if (provenance?.tooling === true && provenance.from === undefined)
-    return {
-      kind: "message",
-      message: { name: ACPMUX_SENDER, ...remote, text: text.trim(), raw: text, tooling: true },
-    };
-  // No proof names the sender: the name it puts first is a claim, never the person's.
+  // No proof names its sender: the name it puts first is a claim, and it is never the person's.
   if (provenance?.kind === "unverified") {
     const named = namedFirst(text.trim()) ?? fromFirst(text.trim()) ?? addressedFirst(text.trim(), context);
     // The program acpmux saw names the card over the text's claim. A signature naming that program
-    // is dropped; one naming anyone else stays in the text.
+    // only repeats it and goes; one naming anyone else stays in the text, the claim it is.
     const program = senderProgram(provenance);
     if (program)
       return {
@@ -695,32 +748,22 @@ function promptOf(
     if (named) return { kind: "message", message: { ...named, ...remote, ...harness, raw: text } };
   }
   if (msg?.client !== "adopt" && msg?.client !== "watch") return undefined;
-  // Claude Code's envelopes start the prompt, after its preface; one quoted later is the person's text.
+  // Claude Code's envelopes start the prompt, after its line about them; one quoted later in it is
+  // the person's text.
   const rest = withoutBookkeeping(text);
   const delivered = withoutBookkeeping(rest.replace(PREFACE, ""));
   const envelope = CROSS_SESSION.exec(delivered) ?? AGENT_MESSAGE.exec(delivered);
   if (envelope) {
     const attributes = envelope[1]!;
-    // The sending session's name (Claude Desktop writes `name`), else its address (socket or agent id).
+    // The sending session's name (Claude Desktop writes `name`), else its address: a socket, or
+    // an agent's id.
     const name = attribute(attributes, "from-name") || attribute(attributes, "name") || attribute(attributes, "from");
     const body = decodeXml(envelope[2]!).trim();
-    // What follows the envelope is Claude Code's note about it. The agent's own signature names it
-    // better than the session title, as at a shell.
+    // What follows the envelope is Claude Code's note to the agent about it. A session's title
+    // names it less well than the agent's own signature, as at a shell.
     const agent = agentSigned(body, [name]);
     if (name) return { kind: "message", message: { ...(agent ?? { name, text: body }), raw: text } };
   }
-  // A reconciler's or hook's plain-text notice in history (agentNotice.ts `automatedNotice`): a line
-  // opening to the whole text. An inbox notice read from history has no provenance, so its threads
-  // are uncertain (topics may hold spaces): shown as a notice line, text whole behind the chevron,
-  // never parsed into possibly empty thread rows.
-  const automated = automatedNotice(rest) ?? historyInbox(rest);
-  if (automated)
-    return {
-      kind: "message",
-      message: { name: automated.notice.sender, notice: automated.notice, text: automated.body, raw: text },
-    };
-  // A line with no origin (older Claude Code or acpmux without `lineOrigin`) is known by its
-  // envelope only: the one place text decides.
   const notification = NOTIFICATION.exec(rest);
   if (notification && !withoutBookkeeping(rest.slice(notification[0].length))) {
     const summary = tag(notification[0], "summary") || tag(notification[0], "status");
@@ -730,51 +773,18 @@ function promptOf(
   // Claude Code's SendMessage from another session: `[from <name>] …` (sentFirst).
   const sent = sentFirst(rest);
   if (sent) return { kind: "message", message: { ...sent, raw: text } };
-  // An acpmux message read back from a harness transcript has no client: only the strict addressed
-  // form names its sender.
+  // A message acpmux delivered to the harness, read back from its transcript, records no client of
+  // its own: only the strict addressed form names its sender.
   const addressed = addressedFirst(rest, context);
   if (addressed) return { kind: "message", message: { ...addressed, raw: text } };
   return rest === text.trim() ? undefined : { kind: "prompt", text: rest };
 }
 
-/// A line Claude Code wrote into a turn, by the origin acpmux marked: a task notification reads as
-/// its summary or status, a peer's message as a card from its sender. Never the person's prompt.
-function harnessLine(text: string, lineOrigin: LineOrigin): IncomingPrompt {
-  const rest = withoutBookkeeping(text);
-  if (lineOrigin === "task-notification") {
-    const summary = tag(rest, "summary") || tag(rest, "status") || firstLine(rest);
-    return summary ? { kind: "notice", text: summary, lineOrigin } : { kind: "hidden" };
-  }
-  const delivered = withoutBookkeeping(rest.replace(PREFACE, ""));
-  const envelope = CROSS_SESSION.exec(delivered) ?? AGENT_MESSAGE.exec(delivered);
-  if (envelope) {
-    const attributes = envelope[1]!;
-    const name = attribute(attributes, "from-name") || attribute(attributes, "name") || attribute(attributes, "from");
-    const body = decodeXml(envelope[2]!).trim();
-    const agent = agentSigned(body, [name]);
-    return { kind: "message", message: { ...(agent ?? { name, text: body }), lineOrigin, raw: text } };
-  }
-  const sent = sentFirst(delivered);
-  if (sent) return { kind: "message", message: { ...sent, lineOrigin, raw: text } };
-  return delivered
-    ? { kind: "message", message: { name: "", text: delivered, lineOrigin, raw: text } }
-    : { kind: "hidden" };
-}
-
-/// The first non-blank line of `text`, trimmed.
-function firstLine(text: string): string {
-  return (
-    text
-      .split("\n")
-      .find((line) => line.trim())
-      ?.trim() ?? ""
-  );
-}
-
-/// The sender's words in a message as cmux renders it (agent_message_prompt.rs `render`): header,
-/// delivery note, `---`, body, `--- end of message <id> ---`. The closing line must name the
-/// provenance's msg id, which the sender learns only after sending, so a body can't end it early.
-/// Undefined if not in that form.
+/// The sender's words in a message as cmux renders it for the agent (agent_message_prompt.rs
+/// `render`): a header naming the sender and the message id, a note on how it was delivered, a
+/// `---` line, the body, then `--- end of message <id> ---`. The closing line must name the
+/// provenance's message id, which the sender learns only after sending, so a body cannot end its
+/// message early. Undefined when the text is not in that form.
 function renderedBody(text: string, msgId: unknown): string | undefined {
   if (typeof msgId !== "string" || !msgId) return undefined;
   const lines = text.trim().split("\n");
@@ -796,8 +806,8 @@ const RENDERED_NOTE =
 
 /// What `from` says when the sender named itself (acpmux prompt_provenance.rs `NAMED_SENDER`).
 const NAMED_SENDER = "fromAgent";
-/// Provenance kinds this page reads itself; any other from an agent is its message (so is a
-/// `notice` that doesn't read).
+/// The provenance kinds this page reads on its own; any other from an agent is its message (so is
+/// a `notice` whose notice does not read).
 const KNOWN_KINDS = new Set([
   "unverified",
   "agent_message",
@@ -815,48 +825,23 @@ const KNOWN_KINDS = new Set([
   "workflow",
 ]);
 
-/// acpmux's own prompts with words for the agent and no sender of their own (hub/turn_cap.rs
-/// `NOTICE_KIND`, hub/inbox_digest.rs `KIND`, hub/surge_triage.rs `PROVENANCE_KIND`). Its other own
-/// prompts draw nothing: a continuation (subagents/retryState.ts) and the cache timer's `/compact`
-/// (cacheCompaction.ts). The surge digest ("Held during a message surge: …") drew as the person's
-/// bubble, its turn an empty "Worked for 0s" of its own. Leo, 2026-11-29: "if it's our own tooling
-/// we need to make it count as/look liek a tool call … so then instead of worked for 0s with this it
-/// just goes into the lower 17".
-const ACPMUX_MESSAGE_KINDS = new Set(["turn_cap", "inbox_digest", "surge_digest"]);
-/// Kinds from the design "Events that are tool calls", added behind `experiments.eventsAsToolCalls`
-/// (eventsAsToolCalls.experiment.ts): a stopped subagent's Resume (hub/subagent_resume.rs) and an
-/// urgent forum rule (hub/forum.rs). Both are acpmux's prompts, never an agent's message.
-const EVENT_KINDS = new Set(["subagent_resume", "announcement"]);
-/// Of those, the one with words for the agent and no sender: drawn as acpmux's line.
-const EVENT_MESSAGE_KINDS = new Set(["announcement"]);
-
-function knownKind(kind: string): boolean {
-  return KNOWN_KINDS.has(kind) || (EVENT_KINDS.has(kind) && eventsAsToolCallsOn());
-}
-
-function acpmuxMessageKind(kind: string): boolean {
-  return ACPMUX_MESSAGE_KINDS.has(kind) || (EVENT_MESSAGE_KINDS.has(kind) && eventsAsToolCallsOn());
-}
-
-/// The name acpmux's own messages draw under.
-const ACPMUX_SENDER = "acpmux";
-
-/// Clients `acpmux send` records: shell, and relayed from a peer machine.
+/// The clients `acpmux send` records: at a shell here, and relayed from a peer machine.
 const CLI_CLIENT = /^acpmux-(?:cli|peer)#/;
-/// The daemon's outbox (`acpmux send --no-wait`, server/outbox.rs), how a sub-session usually
-/// notes its parent ("From claude-sr2/ui-think-tank: merged …"). The person sends through it too,
-/// so only that strict lead names a sender, never a bracket (`[P1] Fix it`).
+/// The daemon's outbox (`acpmux send --no-wait`, server/outbox.rs), which is how a sub-session's
+/// note to its parent usually arrives ("From claude-sr2/ui-think-tank: merged …"). The person sends
+/// through it too, so only that strict lead names a sender there, never a bracket (`[P1] Fix it`).
 const OUTBOX_CLIENT = /^acpmux-outbox#/;
-/// A sender's name in brackets before its message, on the line or below.
+/// A sender's name in brackets before its message, which follows on the line or below it.
 const NAME_PREFIX = /^\[([^\]\n]{1,64})\]\s+(\S[\s\S]*)$/;
 /// An agent's name: a word or a few (`coord-deputy`, `claude-sr2/coordinator`, `Grid fix`).
 const AGENT_NAME = /^[\w.@/:-]+(?: [\w.@/:-]+){0,3}$/;
-/// Brackets that aren't a sender: Claude Code's interruption note, a subagent's hand-back, cmux's
-/// message header.
+/// Brackets that are not a sender: Claude Code's interruption note and a subagent's hand-back,
+/// cmux's own message header.
 const NOT_A_NAME = /^(?:Request interrupted|Subagent hand-back|cmux agent message)/;
 
-/// A one-word sender name then a colon, `merge-timeout: please deploy …`; `unsigned` drops it only
-/// when it names the sender, so the line never names it twice (Leo, 2026-11-02, on "lane-vm-01/merge-timeout · lane-v… merge-timeout: please deploy …": "wtf these tool
+/// A sender's name then a colon before its message, `merge-timeout: please deploy …`: one word,
+/// which `unsigned` drops only when it names the sender, so the line never names the sender twice
+/// (Leo, 2026-11-02, on "lane-vm-01/merge-timeout · lane-v… merge-timeout: please deploy …": "wtf these tool
 /// call spacing things are still weird").
 const COLON_PREFIX = /^([\w.@/-]+):\s+(\S[\s\S]*)$/;
 function colonFirst(text: string): { name: string; text: string } | undefined {
@@ -864,9 +849,10 @@ function colonFirst(text: string): { name: string; text: string } | undefined {
   return prefixed ? { name: prefixed[1]!, text: prefixed[2]!.trim() } : undefined;
 }
 
-/// Claude Code's SendMessage delivers another session's words as a user prompt `[from <name>] <text>`
-/// in the receiver's transcript, read back for adopted or watched chats. A repeated signature
-/// (`[from claude-sr2-coord] From claude-sr2-coord: …`) is redundant with the chip (Leo, 2026-11-03, on such a message drawn as his own bubble: "this should be somewhat
+/// Claude Code's SendMessage delivers another session's words as `[from <name>] <text>`, a user prompt
+/// in the receiving session's transcript, read back as an adopted or watched chat's. The sender often
+/// signs again (`[from claude-sr2-coord] From claude-sr2-coord: …`), which the card's chip says
+/// already (Leo, 2026-11-03, on such a message drawn as his own bubble: "this should be somewhat
 /// rendered?").
 const SENT_PREFIX = /^\[from ([\w.@/:-]{1,64})\]\s+(\S[\s\S]*)$/;
 function sentFirst(text: string): { name: string; text: string } | undefined {
@@ -876,17 +862,17 @@ function sentFirst(text: string): { name: string; text: string } | undefined {
   return { name, text: unsigned(prefixed[2]!.trim(), name) };
 }
 
-/// Label `cmux chat send` and MCP `chat_send` put before an agent's words (agent_sender.rs):
-/// `[from Grok bot › Ada] …`.
+/// The label `cmux chat send` and MCP `chat_send` put before an agent's words (cmux-conversation
+/// agent_sender.rs): `[from Grok bot › Ada] …`, `[from Muse] …`.
 const FROM_LABEL = /^\[from ([^\]\n]{1,110})\]\s+(\S[\s\S]*)$/;
 const PERSONA_SEPARATOR = " › ";
 
-/// A session's routing name (`lane-a`): sentFirst's, never an app mark (a Codex lane named
-/// `claude-…` must not draw Claude's; cmux#30247).
+/// A label that is a session's routing name (`claude-sr2-coord`, `lane-a`): sentFirst's, never an app
+/// whose mark the line may draw (a Codex lane called `claude-…` must not draw Claude's; cmux#30247).
 const ROUTING_NAME = /^[a-z0-9][\w.@/:-]*$/;
 
-/// The sender a `[from APP › PERSONA]` label names, and its words: needs a persona, space or
-/// capital (`Grok bot › Ada`, `Muse`), never a lower-case routing name.
+/// The sender an agent's `[from APP › PERSONA]` label names, and its words after it: a label with a
+/// persona, a space or a capital (`Grok bot › Ada`, `Muse`), never a lower-case routing name.
 export function labelledFirst(text: string): { name: string; app: string; persona?: string; text: string } | undefined {
   const labelled = FROM_LABEL.exec(text);
   if (!labelled || ROUTING_NAME.test(labelled[1]!.trim())) return undefined;
@@ -901,8 +887,8 @@ export function labelledFirst(text: string): { name: string; app: string; person
   };
 }
 
-/// The agent named first in brackets, and its message: `[from <name>]` (sentFirst) or
-/// `[from APP › PERSONA]` (labelledFirst).
+/// The agent named first in brackets in `text`, and its message after the name; `[from <name>]`
+/// names `<name>` (sentFirst), and `[from APP › PERSONA]` its app and persona (labelledFirst).
 function namedFirst(text: string): { name: string; app?: string; persona?: string; text: string } | undefined {
   const label = labelledFirst(text);
   if (label) return label;
@@ -915,26 +901,28 @@ function namedFirst(text: string): { name: string; app?: string; persona?: strin
     : undefined;
 }
 
-/// An agent name in brackets inside an envelope that already names its sender: lower-case words
-/// joined by `-` or `/` (`coord-deputy`), which a tag is not.
+/// An agent's name in brackets inside an envelope that names its sender already: lower-case words
+/// joined by `-` or `/` (`coord-deputy`, `claude-sr2/coordinator`), which a tag is not.
 const ENVELOPE_AGENT = /^(?=[^A-Z]*$)(?=.*[a-z])[\w.@:]+(?:[-/][\w.@:]+)+$/;
 
-/// A sender's name after "From": `From claude-sr2: …` or `From claude-sr2. …`.
+/// A sender's name after "From" before its message: `From claude-sr2: …` or `From claude-sr2. …`.
 const FROM_PREFIX = /^From ([\w@/:-]+(?:\.[\w@/:-]+)*)[:.]\s+(\S[\s\S]*)$/;
 
-/// The agent named after a leading "From" and its message; "From now on: …" is not one.
+/// The agent named after "From" first in `text`, when it is an agent's name ("From now on: …" is
+/// not), and its message after the name.
 function fromFirst(text: string): { name: string; text: string } | undefined {
   const prefixed = FROM_PREFIX.exec(text);
   return prefixed && ENVELOPE_AGENT.test(prefixed[1]!) ? { name: prefixed[1]!, text: prefixed[2]!.trim() } : undefined;
 }
 
-/// A message addressed sender first: `a -> b: …`, arrow `->` or `→`, optional spaces, names with
-/// no leading or trailing dash (`a-->b` is none).
+/// A message addressed sender first: `summary-panel -> claude-sr2: …`, its arrow `->` or `→`, with
+/// spaces around it or none, each name one word that ends and starts with no dash (`a-->b` is none).
 const ADDRESSED = /^([\w.@/-]+?)(?<!-)\s*(?:->|→)\s*([\w.@][\w.@/-]*):\s+(\S[\s\S]*)$/;
 
-/// Sender and message of a sender-first prompt when only its text says an agent sent it: needs a
-/// listed chat as sender, or this chat as receiver with an agent-like sender (`summary-panel`, not
-/// `leo`), so a person's "foo -> bar: …" stays theirs.
+/// The sender and message of a prompt addressed sender first, when nothing but its text says an
+/// agent sent it: only when its sender is a listed chat, or it names this chat as its receiver and
+/// its sender reads as an agent's name (`summary-panel`, not `leo`), so the person's
+/// "foo -> bar: …" stays theirs.
 function addressedFirst(
   text: string,
   context: IncomingContext | undefined,
@@ -946,13 +934,14 @@ function addressedFirst(
   return known ? { name: from, text: body.trim() } : undefined;
 }
 
-/// The agent that signed a message whose envelope already names its sender: first bracketed name
-/// (not a tag like `[WIP]`, `[1/3]`), after "From", or before an arrow. A `known` name counts in any form.
+/// The agent that signed a message whose envelope names its sender already: its name first in
+/// brackets, when it is an agent's name and not a tag (`[WIP]`, `[1/3]`), after "From", or
+/// before an arrow to its receiver. A name the envelope gives (`known`) is a signature in any form.
 function agentSigned(
   text: string,
   known: readonly unknown[] = [],
 ): { name: string; app?: string; persona?: string; text: string } | undefined {
-  // A sender naming its app and persona is identified in any envelope.
+  // A sender that names its app and persona says who it is in any envelope.
   const label = labelledFirst(text);
   if (label) return label;
   const named = namedFirst(text);
@@ -964,8 +953,8 @@ function agentSigned(
   );
 }
 
-/// Whether `name` is a `known` sender name, or one on another machine (`<peer>/<name>`, acpmux
-/// hub/peers.rs), ignoring case and repeated spaces.
+/// Whether `name` is one of the sender's `known` names, or one of them on another machine
+/// (`<peer>/<name>`, acpmux hub/peers.rs), ignoring case and runs of spaces.
 function namesSender(name: string, known: readonly unknown[]): boolean {
   const said = name.toLowerCase().replace(/\s+/g, " ");
   return known.some((value) => {
@@ -975,11 +964,14 @@ function namesSender(name: string, known: readonly unknown[]): boolean {
   });
 }
 
-/// A turn of agent messages as acpmux writes it (hub/digest.rs `digest_blocks`): a lead line, then
-/// each `[agent message 2 of 3] from <sender>`. Returns the messages oldest first under their
-/// senders, minus the lead line and signatures that repeat the sender (`[lane-a] Merged`). A message
-/// whose provenance (`messages`, acpmux `digest_provenance`) is a tool notice carries it, without
-/// the rendered head and Links line. Empty when not a digest.
+/// A turn of agent messages as acpmux writes it (hub/digest.rs `digest_blocks`): a line saying
+/// what follows, then each message under `[agent message 2 of 3] from <sender>`. The card shows
+/// each message under its sender's name in bold, without that line and without the signature
+/// that only repeats the sender (`[lane-a] Merged`); one message alone is just its text. Empty
+/// when `text` is not in that form.
+/// The messages of a digest's text, oldest first, each under the sender its line names; one whose
+/// own provenance (`messages`, in the same order, acpmux `digest_provenance`) is a tool's notice
+/// carries it, its text without the rendered head and Links line. Not a digest's text: none.
 function digestParts(text: string, messages: readonly unknown[]): DigestPart[] {
   const rest = text.trim().replace(DIGEST_LEAD, "");
   const parts = [...rest.matchAll(DIGEST_PART)];
@@ -989,17 +981,11 @@ function digestParts(text: string, messages: readonly unknown[]): DigestPart[] {
     const end = parts[index + 1]?.index ?? rest.length;
     const body = withoutRelayEnvelope(rest.slice(part.index! + part[0].length, end)).trim();
     const sent = (messages[index] as { provenance?: Record<string, unknown> } | null)?.provenance;
-    const notice = sent?.kind === "notice" || sent?.kind === "who_else" ? provenanceNotice(sent, body) : undefined;
-    if (notice)
-      return {
-        sender: notice.system ? notice.sender : sender,
-        notice,
-        text: shownNoticeBody(notice, noticeBody(body)),
-      };
-    // A notice with no provenance (older acpmux) or tell-coordinator's page sent at a shell
-    // (agentNotice.ts): read from its head. cmux's own `[notice from acpmux]` head never shows as words.
-    const named =
-      !sent || (sent.kind === "agent_message" && sent.from === NAMED_SENDER) || isSystemSender(part[1]!.trim());
+    const notice = sent?.kind === "notice" || sent?.kind === "who_else" ? provenanceNotice(sent) : undefined;
+    if (notice) return { sender, notice, text: shownNoticeBody(notice, noticeBody(body)) };
+    // A notice an older acpmux kept no provenance for, or tell-coordinator's page, sent at a shell
+    // (agentNotice.ts): read from its head, as a turn of its own reads it.
+    const named = !sent || (sent.kind === "agent_message" && sent.from === NAMED_SENDER);
     const read = named ? (renderedNotice(body) ?? legacyNotice(body)) : undefined;
     if (read && "notice" in read) return { sender, notice: read.notice, text: shownNoticeBody(read.notice, read.body) };
     const signed = agentSigned(body, [sender]);
@@ -1009,26 +995,15 @@ function digestParts(text: string, messages: readonly unknown[]): DigestPart[] {
 
 type DigestPart = { sender: string; text: string; notice?: AgentNotice };
 
-/// A digest's card text: one message as sent, several each under its sender (notices under their title).
+/// A digest's text as its card shows it: one message as it was sent, several each under its
+/// sender's name (a notice under its title too).
 function digestBody(parts: readonly DigestPart[]): string {
   if (parts.length === 1) return parts[0]!.notice ? noticeRowText(parts[0]!.notice, parts[0]!.text) : parts[0]!.text;
-  // A notice among messages is one line under its sender, never its body.
   return parts
     .map(({ sender, text, notice }) =>
-      notice
-        ? sender
-          ? `**${sender}** · ${escapeTitle(notice.title)}`
-          : escapeTitle(notice.title)
-        : `**${sender}**\n${text}`,
+      notice ? `**${sender}**\n${noticeRowText(notice, text)}` : `**${sender}**\n${text}`,
     )
     .join("\n\n");
-}
-
-/// A notice as one Markdown list line: its title (what finished, how it ended), then its own
-/// links, so no notice's links push out another's.
-function noticeLine(notice: AgentNotice): string {
-  const links = notice.links.map((link) => `[${escapeTitle(link.label ?? link.url)}](${link.url})`).join(", ");
-  return `- ${escapeTitle(notice.title)}${links ? ` · ${links}` : ""}`;
 }
 
 const SEVERITY_RANK: Record<AgentNotice["severity"], number> = { info: 0, warn: 1, fire: 2 };
@@ -1045,34 +1020,20 @@ const DIGEST_LEAD =
   /^\d+ messages? from other agents arrived while you were busy\.(?: Each follows as it was sent, oldest first\.)?\s*/;
 const DIGEST_PART = /^\[agent message \d+ of \d+\] from ([^\n]+)$/gm;
 
-/// acpmux's inbox notice as the agent reads it (hub/inbox.rs `render`): `[inbox] New messages …`.
-const INBOX_RELAY = /^\[inbox\][ \t]+(New messages from other agents\b[\s\S]*)$/;
-
-/// acpmux's inbox notice in Claude history as an info notice from `inbox` (first line title, rest
-/// body); undefined otherwise.
-function historyInbox(text: string): { notice: AgentNotice; body: string } | undefined {
-  const inbox = INBOX_RELAY.exec(text);
-  if (!inbox) return undefined;
-  const words = inbox[1]!.trim();
-  const first = words.split("\n", 1)[0]!.trim();
-  const title = first.length <= 200 ? first.replace(/\.$/, "") : `${first.slice(0, 199).trimEnd()}…`;
-  const body = first.length <= 200 ? words.slice(first.length).trim() : words;
-  return { notice: { sender: "inbox", severity: "info", title, links: [] }, body };
-}
-
-/// Claude Code's line before a delivered envelope, plain or while busy, in either wording.
-const PREFACE = /^(?:Another Claude session|A peer session) sent a message(?: while you were working)?:\s*/;
+/// Claude Code's line before an envelope it delivers, by itself or with the agent busy.
+const PREFACE = /^Another Claude session sent a message(?: while you were working)?:\s*/;
 
 /// `<cross-session-message from="…" from-name="…" from-mode="…">body</cross-session-message>`,
 /// closed by the first closing tag.
 const CROSS_SESSION = /^<cross-session-message((?:\s+[\w-]+="[^"]*")*)\s*>([\s\S]*?)<\/cross-session-message>/;
-/// `<agent-message from="…">body</agent-message>`: an agent this session started (subagent,
-/// teammate), named by id.
+/// `<agent-message from="…">body</agent-message>`: an agent this session started (a subagent, a
+/// teammate), named by its id.
 const AGENT_MESSAGE = /^<agent-message((?:\s+[\w-]+="[^"]*")*)\s*>([\s\S]*?)<\/agent-message>/;
 const NOTIFICATION = /^<task-notification>[\s\S]*?<\/task-notification>/;
 /// Bookkeeping Claude Code puts in a prompt (transcript.ts `CLAUDE_HIDDEN_USER_TAGS`), whole.
 const BOOKKEEPING = /^<(system-reminder|local-command-caveat|user-prompt-submit-hook)>[\s\S]*?<\/\1>/;
 
+/// The text after the bookkeeping blocks it starts with, trimmed.
 function withoutBookkeeping(text: string): string {
   let rest = text.trim();
   for (let block = BOOKKEEPING.exec(rest); block; block = BOOKKEEPING.exec(rest))

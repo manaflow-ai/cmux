@@ -35,16 +35,15 @@ pub(super) fn try_handle(
 
 fn stamp(mux: &Mux, client: u64, fields: &Map<String, Value>) -> Result<(), &'static str> {
     let role = cmux_link::carrier_role::parse(fields).ok_or("carrier_role.malformed")?;
-    let mut state = mux.control_clients().state.lock().map_err(|_| "carrier_role.unavailable")?;
+    let mut state = mux.control_clients.state.lock().map_err(|_| "carrier_role.unavailable")?;
     let record = state.clients.get_mut(&client).ok_or("carrier_role.unavailable")?;
     if !matches!(record.transport, ClientTransport::Unix) {
         return Err("carrier_role.not_unix");
     }
-    if record.native_vm_kind.is_some() || record.owner_phone.is_some() {
+    if record.native_vm_kind.is_some() {
         return Err("carrier_role.already_stamped");
     }
     record.native_vm_kind = Some(role);
-    record.capabilities.remove(super::ATTACH_FRAMES_CAPABILITY);
     Ok(())
 }
 

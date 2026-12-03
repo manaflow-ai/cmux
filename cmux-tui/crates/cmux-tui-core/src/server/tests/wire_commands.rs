@@ -1,7 +1,6 @@
 //! cmux-next workspace, metadata, tab drag and close-tabs commands over the wire, and terminal idle close.
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 #[test]
 fn cmux_next_workspace_group_commands_round_trip_over_the_wire() {
@@ -699,24 +698,24 @@ fn idle_close_policy_reaps_only_unattached_terminals_past_their_deadline() {
     // An attached view keeps the terminal alive regardless of elapsed time.
     let start = Instant::now();
     let writer = test_writer();
-    let viewer = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let viewer = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let stream = writer.start_stream(&attach_overflow_json(idle)).unwrap();
-    mux.control_clients().attach_surface(viewer, idle, stream).unwrap();
+    mux.control_clients.attach_surface(viewer, idle, stream).unwrap();
     assert!(mux.reap_idle_terminals(start).is_empty());
     assert!(mux.reap_idle_terminals(start + 10 * HOUR).is_empty());
 
     // The clock starts when the last view detaches.
-    mux.control_clients().remove(viewer);
+    mux.control_clients.remove(viewer);
     let detached = start + 11 * HOUR;
     assert!(mux.reap_idle_terminals(detached).is_empty());
     assert!(mux.reap_idle_terminals(detached + HOUR - Duration::from_secs(1)).is_empty());
 
     // A reattach between two ticks resets the clock.
     let writer = test_writer();
-    let viewer = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let viewer = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let stream = writer.start_stream(&attach_overflow_json(idle)).unwrap();
-    mux.control_clients().attach_surface(viewer, idle, stream).unwrap();
-    mux.control_clients().remove(viewer);
+    mux.control_clients.attach_surface(viewer, idle, stream).unwrap();
+    mux.control_clients.remove(viewer);
     let reattached = detached + HOUR;
     assert!(mux.reap_idle_terminals(reattached).is_empty());
     assert!(mux.reap_idle_terminals(reattached + HOUR / 2).is_empty());
@@ -739,7 +738,7 @@ fn idle_close_policy_reaps_only_unattached_terminals_past_their_deadline() {
 fn client_info_is_sanitized_recallable_and_clamped_to_64_characters() {
     let mux = test_mux();
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let events = mux.subscribe();
 
     handle_command(
@@ -755,7 +754,6 @@ fn client_info_is_sanitized_recallable_and_clamped_to_64_characters() {
             device_name: None,
             device_id: None,
             api_revision: None,
-            api_version: None,
             version: None,
             install: None,
             remote: None,
@@ -779,7 +777,6 @@ fn client_info_is_sanitized_recallable_and_clamped_to_64_characters() {
             device_name: None,
             device_id: None,
             api_revision: None,
-            api_version: None,
             version: None,
             install: None,
             remote: None,
@@ -800,7 +797,6 @@ fn client_info_is_sanitized_recallable_and_clamped_to_64_characters() {
             device_name: None,
             device_id: None,
             api_revision: None,
-            api_version: None,
             version: None,
             install: None,
             remote: None,
@@ -836,11 +832,11 @@ fn client_sizing_command_updates_list_clients() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let stream = writer.start_stream(&json!({"event": "test"})).unwrap();
     let stream_id = stream.id;
-    mux.control_clients().attach_surface(client, surface.id, stream).unwrap();
-    mux.control_clients().commit_surface(client, surface.id, stream_id, None).unwrap();
+    mux.control_clients.attach_surface(client, surface.id, stream).unwrap();
+    mux.control_clients.commit_surface(client, surface.id, stream_id, None).unwrap();
     handle_command(
         &mux,
         client,

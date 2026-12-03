@@ -106,14 +106,13 @@ impl Mux {
                 viewport_base_width: None,
                 layout_columns: Vec::new(),
                 layout_revision: 0,
-                floating: Vec::new(),
                 layout_undo: Default::default(),
             };
             let ws = &mut state.workspaces[workspace_index];
             ws.screens.push(screen);
             ws.active_screen = ws.screens.len().saturating_sub(1);
             let index = ws.active_screen;
-            let entity = crate::tree_wire::tree_entity_json(
+            let entity = crate::server::tree_entity_json(
                 &state,
                 &notifications,
                 TreeDeltaKind::ScreenAdded,

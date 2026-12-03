@@ -23,15 +23,12 @@ ROOT = Path(__file__).resolve().parents[1]
 RELEASE = "scripts/ci/nightly-steps/app-build-release.sh"
 LIVE = "scripts/ci/nightly-steps/app-build-live-code.sh"
 # The live code settings are the real ones (scripts/live-code/lib/xcodebuild-args.sh, which reads Package.swift).
-REAL = (RELEASE, LIVE, "scripts/live-code/lib/xcodebuild-args.sh", "Packages/macOS/CmuxNext/Package.swift",
-        "scripts/cmux-next/lib/swift-size-opt.sh",
-        # The SourcePackages preflight; with no .spm-cache in the tree it resolves nothing.
-        "scripts/ci/spm_artifact_preflight.py")
+REAL = (RELEASE, LIVE, "scripts/live-code/lib/xcodebuild-args.sh", "Packages/macOS/CmuxNext/Package.swift")
 VARIANT = ROOT / "scripts/ci/nightly-steps/app-build-live-code.sh"
 
 STUBS = {
     "scripts/ci/fleet-compilation-cache.sh": "",
-    "scripts/cmux-next/lib/compilation-cache.sh": "cmux_next_runtime_cas_failed() { return 1; }\ncmux_next_build_service_crashed() { return 1; }\n",
+    "scripts/cmux-next/lib/compilation-cache.sh": "cmux_next_runtime_cas_failed() { return 1; }\n",
     "scripts/ci/nightly-steps/app-host-build-root.sh": 'host_root=""\nbuild_root="$PWD"\nderived_data=dd\n',
     "scripts/cmux-next/lib/nightly-swift-defines.sh": 'CMUX_NIGHTLY_NEXT_SWIFT_DEFINES="-DCMUX_BLOCKING_CHECKS"\n',
     "scripts/ci/run-with-helper-prebuild.py": (
@@ -39,8 +36,6 @@ STUBS = {
     "scripts/cmux-next/cef-cache-root.sh": "#!/bin/sh\necho /tmp/cef\n",
     "scripts/ci/run-xcodebuild-with-diagnostics.sh": '#!/bin/bash\nshift\nexec "$@"\n',
     "scripts/ci/nightly-steps/release-build-summary.sh": "",
-    # The release build sources the egress probe (app-build-release.sh); no network here.
-    "scripts/ci/github-egress-direct.sh": "github_egress_probe() { :; }\ngithub_egress_retry_direct() { return 1; }\n",
 }
 
 
@@ -73,18 +68,8 @@ class NightlyLiveCodeVariant(unittest.TestCase):
         args = self.build()
         self.assertEqual([a for a in args if a.startswith("OTHER_SWIFT_FLAGS=")],
                          ["OTHER_SWIFT_FLAGS=$(inherited) -DCMUX_NO_BROWSER_IMPORT"])
-        self.assertFalse([a for a in args if a.startswith(("OTHER_LDFLAGS=", "LD_EXPORT_SYMBOLS=", "CMUX_LIVE_CODE_"))])
-        # A classic track keeps its optimization.
-        self.assertFalse([a for a in args if a.startswith(("SWIFT_OPTIMIZATION_LEVEL=", "CMUX_SWIFT_OPT_"))])
-        self.assertEqual(args[-1], "build")
-
-    def test_the_next_nightly_compiles_swift_for_size(self) -> None:
-        # Release Swift is compiled for size, the hot targets at -O (scripts/cmux-next/lib/swift-size-opt.sh).
-        args = self.build(BUILD_TRACK="nightly-next")
-        self.assertEqual([a for a in args if a.startswith("SWIFT_OPTIMIZATION_LEVEL=")],
-                         ["SWIFT_OPTIMIZATION_LEVEL=$(CMUX_SWIFT_OPT_$(TARGET_NAME):default=-Osize)"])
-        self.assertIn("CMUX_SWIFT_OPT_CmuxNextTerminal=-O", args)
-        self.assertNotIn("CMUX_SWIFT_OPT_CmuxNextSettings=-O", args)
+        self.assertFalse([a for a in args if a.startswith(("SWIFT_OPTIMIZATION_LEVEL=", "OTHER_LDFLAGS=",
+                                                           "LD_EXPORT_SYMBOLS=", "CMUX_LIVE_CODE_"))])
         self.assertEqual(args[-1], "build")
 
     def test_the_variant_keeps_the_nightly_defines_in_one_swift_flags(self) -> None:
@@ -97,14 +82,12 @@ class NightlyLiveCodeVariant(unittest.TestCase):
                 self.assertIn("CMUX_LIVE_CODE_OPT_CmuxNextApp=-Onone", args)
                 self.assertIn("CMUX_LIVE_CODE_OPT_CmuxNextAgentPane=-Onone", args)
                 self.assertIn("LD_EXPORT_SYMBOLS=YES", args)
-                # The live code variant keeps its own optimization, not the size settings.
-                self.assertFalse([a for a in args if a.startswith("CMUX_SWIFT_OPT_")])
-                self.assertIn("OTHER_LDFLAGS=$(inherited) -Xlinker -no_fixup_chains -Xlinker -no_deduplicate -Xlinker -export_dynamic", args)
+                self.assertIn("OTHER_LDFLAGS=$(inherited) -Xlinker -no_fixup_chains -Xlinker -no_deduplicate", args)
                 self.assertEqual(args[-1], "build")
 
     def test_the_relink_passes_the_list(self) -> None:
         args = self.build(CMUX_LIVE_CODE_BUILD="1", CMUX_LIVE_CODE_INTERPOSABLE_LIST="/tmp/list.txt")
-        self.assertIn("OTHER_LDFLAGS=$(inherited) -Xlinker -no_fixup_chains -Xlinker -no_deduplicate -Xlinker -export_dynamic -Xlinker -interposable_list "
+        self.assertIn("OTHER_LDFLAGS=$(inherited) -Xlinker -no_fixup_chains -Xlinker -no_deduplicate -Xlinker -interposable_list "
                       "-Xlinker \"/tmp/list.txt\"", args)
 
     def variant(self, check_status: int) -> subprocess.CompletedProcess:
@@ -123,17 +106,12 @@ class NightlyLiveCodeVariant(unittest.TestCase):
             lib = tree / "scripts/live-code/lib/two-pass.sh"
             lib.parent.mkdir(parents=True)
             lib.write_text('live_code_list() { echo sym > "$2/interposable.txt"; }\n'
-                           'live_code_copy_resource_bundles() { :; }\n'
-                           f'live_code_pin_static_link() {{ echo "$1" > "{temp}/pinned"; }}\n'
                            f'live_code_check() {{ echo {{}} > "$2/cost.json"; return {check_status}; }}\n')
-            (lib.parent / "xcodebuild-args.sh").write_text("")
             out = Path(temp) / "out"
             result = subprocess.run(["bash", LIVE, str(out)], cwd=tree, capture_output=True, text=True,
                                     env={"PATH": os.environ["PATH"], "RUNNER_TEMP": temp})
             result.builds = builds.read_text().splitlines() if builds.exists() else []  # type: ignore[attr-defined]
             result.files = sorted(p.name for p in out.iterdir()) if out.exists() else []  # type: ignore[attr-defined]
-            pinned = Path(temp) / "pinned"
-            result.pinned = pinned.read_text().strip() if pinned.exists() else ""  # type: ignore[attr-defined]
             return result
 
     def test_the_variant_builds_twice_then_checks(self) -> None:
@@ -142,8 +120,6 @@ class NightlyLiveCodeVariant(unittest.TestCase):
         self.assertEqual(result.builds[0], "1 0 none")
         self.assertTrue(result.builds[1].startswith("1 0 /") and result.builds[1].endswith("/interposable.txt"))
         self.assertEqual(len(result.builds), 2)
-        # The manifest's static link is written, not left to Context.environment (live_code_pin_static_link).
-        self.assertEqual(result.pinned, "Packages/macOS/CmuxNext/Package.swift")
         self.assertIn("app-path", result.files)
         self.assertIn("xcodebuild.log", result.files)
 

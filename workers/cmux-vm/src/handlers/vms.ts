@@ -13,7 +13,6 @@
  */
 import { HttpApiBuilder } from "@effect/platform";
 import { creationResult, issueCreation } from "./generated-creation.ts";
-import { cancelCreationAs, continueCancellation } from "./creation-cancellation.ts";
 import { scopedCreationKey, scopedForkSnapshotKey } from "../auth/idempotency-key.ts";
 import { acquireForkSnapshot } from "./fork-capture.ts";
 import { cleanupForkSnapshot } from "./fork-snapshot-cleanup.ts";
@@ -23,10 +22,10 @@ import { retireVm } from "./retire.ts";
 import { VmInstanceIdentity } from "../api/instance-identity.ts";
 import { INSTANCE_IDENTITY_SCHEME } from "../../../../libs/vm-instance-identity/src/identity.ts";
 import { name, type Named } from "@gdp-ts/core";
-import { Cause, Clock, Effect, Either, Exit, FiberRef, Option, Schema } from "effect";
+import { Clock, Effect, Either, Exit, Option, Schema } from "effect";
 import { idempotent, requestFingerprint } from "./idempotency.ts";
 import type { VmCreationProbe, RetainedVmCreation } from "../domain/vm-creation.ts";
-import { CREATE_SEND_GRACE_MS, createSendOpen, type IdempotencyProgress, type ForkCaptureProgress } from "../limits/ledger.ts";
+import { CREATE_SEND_GRACE_MS, type IdempotencyProgress, type ForkCaptureProgress } from "../limits/ledger.ts";
 import { resizeVm } from "./resize.ts";
 import { toVm } from "./vm-view.ts";
 import { replaceVmHttpsProxy } from "./https-proxies.ts";
@@ -34,19 +33,14 @@ import { allowVmPublicEgress, getVmPublicEgress, revokeVmPublicEgress } from "./
 import { VmImageList } from "../api/images.ts";
 import { visibleVmImages, vmImageAllowed, vmImageEvidenceOf, type VmImageAllowed } from "../proofs/vm-image.ts";
 import { CmuxVmApi, CreatedVm, Vm, VmList, type CreateVmRequest, type ForkVmRequest, type VmState } from "../api.ts";
-import { OwnershipStore, ownershipConflictOf } from "../db/stores.ts";
-import { StoreError } from "../db/sql.ts";
+import { OwnershipStore } from "../db/stores.ts";
 import { MeshStore } from "../db/mesh.ts";
-import { MeshConfig } from "../mesh/config.ts";
-import { UpstreamMesh } from "../upstream/mesh.ts";
-import { agentBudgetAllows, agentSlotOwner, agentStartAllows, ciSizeAllowed, revokeVmClientSessions, withAgentLabels, withRunCap } from "./agent-sandboxes.ts";
+import { agentBudgetAllows, agentSlotOwner, ciSizeAllowed, revokeVmClientSessions, withAgentLabels, withRunCap } from "./agent-sandboxes.ts";
 import { actorRef, carriesRequiredLabels, CurrentPrincipal, type Principal } from "../domain/principal.ts";
 import {
   badRequest,
   conflict,
   Forbidden,
-  missingScope,
-  NotFound,
   ForkIncomplete,
   PaymentRequired,
   QuotaExceeded,
@@ -54,22 +48,19 @@ import {
   unavailable,
   vmNotFound,
   type BadRequest,
-  Conflict,
-  ServiceUnavailable,
+  type Conflict,
+  type NotFound,
+  type ServiceUnavailable,
 } from "../errors.ts";
-import { newSnapshotId, newVmId, parseMeshId, parseSnapshotId, parseVmId, TenantId, type MeshId, type SnapshotId, type VmId } from "../lib/ids.ts";
-import { logTimedEvent, timedPhase, type TimedPhases } from "../lib/timing.ts";
-import { UpstreamTime } from "../upstream/timing.ts";
+import { newSnapshotId, newVmId, parseSnapshotId, parseVmId, TenantId, type SnapshotId } from "../lib/ids.ts";
 import { TenantLimits } from "../limits/service.ts";
 import { resolveIdleTimeout, TenantPolicy } from "../policy.ts";
 import { keyHasScope, type KeyHasScope } from "../proofs/key-has-scope.ts";
 import { vmNetworkAllowed, vmNetworkEvidenceOf, type VmNetworkAllowed } from "../proofs/vm-network.ts";
 import { tenantMayCreate, type TenantMayCreate } from "../proofs/tenant-may-create.ts";
-import { tenantDeletedVm, tenantOwnsMesh, tenantOwnsSnapshot, tenantOwnsVm, visitOwnedVms, type TenantOwnsResource } from "../proofs/tenant-owns-resource.ts";
-import { CREATE_EDGE_RULE_MISSING, CREATE_EDGE_RULE_PENDING, CREATE_PAST_DEADLINE, CREATE_QUEUE_FULL, UpstreamClient, UpstreamError, type SizeRequest } from "../upstream/client.ts";
-import { ORPHAN_MIN_AGE_MS } from "../upstream/orphan-sweep.ts";
-import { audited, auditableVmId, dependencyDown, withCaller, withOwnedVm } from "./common.ts";
-import { meshEnabledFor } from "./mesh.ts";
+import { tenantDeletedVm, tenantOwnsSnapshot, tenantOwnsVm, visitOwnedVms, type TenantOwnsResource } from "../proofs/tenant-owns-resource.ts";
+import { UpstreamClient, UpstreamError, type SizeRequest } from "../upstream/client.ts";
+import { audited, auditableVmId, withCaller, withOwnedVm } from "./common.ts";
 
 /** Provider failures on an existing VM: 404 means the VM is gone; 409 is the given conflict; the rest is ours. */
 const onVm =
@@ -80,37 +71,8 @@ const onVm =
 /** Provider failures reading a VM: 404 means it is gone; anything else is ours. */
 const onRead = (error: UpstreamError): NotFound | ServiceUnavailable => (error.status === 404 ? vmNotFound() : unavailable(error));
 
-/** The 503's dependency name for a create the provider refused for room; read by the platform, so it never changes. */
-export const CAPACITY_FULL_DEPENDENCY = "vm-provider.capacityFull";
-
 /** Provider failures on a create. */
 const onCreate = (error: UpstreamError): BadRequest | Conflict | NotFound | QuotaExceeded | ServiceUnavailable => {
-  // The key's ledger refused the create intent for good: a 503 here was retried by the platform until create_overdue
-  // (staging 2026-11-27, ask-6b8661d57a). The same key can never get past it, so the answer says so, once.
-  const refused = finalCreateRefusal(error.operation);
-  if (refused !== undefined)
-    return new Conflict({ message: `This VM creation's record refuses this attempt (${refused}); retrying this Idempotency-Key never creates it`, code: "creation.intent_refused" });
-  // The provider create queue had no slot within the create's budget (limits/create-admission.ts): nothing was sent,
-  // and the same key's retry is welcome. Named, so the platform's line says why instead of "(no response)".
-  // It carries the estimated wait and how many are ahead, so a client can say "starting, N ahead" instead of failing.
-  if (error.operation === CREATE_QUEUE_FULL) {
-    const refused = unavailable(`vm-provider.${CREATE_QUEUE_FULL}`);
-    return error.queue === undefined ? refused : new ServiceUnavailable({ message: refused.message, retryAfterMs: error.queue.retryAfterMs, ...(error.queue.ahead === undefined ? {} : { queueAhead: Math.max(0, Math.round(error.queue.ahead)) }) });
-  }
-  // The create's own deadline (x-cmux-create-deadline, less the margin) has passed: nothing was sent, and no retry under
-  // that deadline can finish. Its own name, so the platform fails the create at once instead of retrying it
-  // (cmux-platform vmapi/CloudProvider.ts createPastDeadline). Still a 503: a platform from before the name retries it
-  // as it did createQueueFull.
-  if (error.operation === CREATE_PAST_DEADLINE) return unavailable(`vm-provider.${CREATE_PAST_DEADLINE}`);
-  // The VM this key's create took over had none of its TLS edge rule and was deleted (upstream/live-create.ts
-  // CREATE_EDGE_RULE_MISSING). Named, so the platform sends the create once more under a fresh key, never this one.
-  if (error.operation === CREATE_EDGE_RULE_MISSING) return unavailable(`vm-provider.${CREATE_EDGE_RULE_MISSING}`);
-  // The VM it took over has no rule yet but its create may still be finishing (CREATE_EDGE_RULE_PENDING): kept, and the
-  // same key's retry is welcome; it reads the rule again and deletes the VM only once that create is past its time.
-  if (error.operation === CREATE_EDGE_RULE_PENDING) return unavailable(`vm-provider.${CREATE_EDGE_RULE_PENDING}`);
-  // The provider had no room (its start queue, its hosts or the team's network full) and made nothing: named in fixed
-  // words, so the platform can place the machine on another provider at once (src/server/cloud/vmapi/CloudProvider.ts).
-  if (error.kind === "capacity_overloaded") return unavailable(CAPACITY_FULL_DEPENDENCY);
   // The source snapshot expired upstream after it was recorded.
   if (error.status === 404) return snapshotNotFound();
   if (error.status === 400) return badRequest("The VM could not be created as asked (check its snapshot and sizes)");
@@ -152,12 +114,7 @@ interface NewVm {
   readonly idleTimeoutSeconds: number;
   readonly maxRunSeconds: number | undefined;
   readonly autoDeleteSeconds: number | undefined;
-  readonly ttlSeconds: number | undefined;
   readonly size: SizeRequest | undefined;
-  /** `x-cmux-create-priority: background`: a create no one is waiting on (a spare), queued behind everyone else's. */
-  readonly background?: boolean;
-  /** `x-cmux-create-deadline` (epoch ms): when the caller stops waiting; the create's wait for a provider slot spans it. */
-  readonly deadlineAt?: number;
 }
 
 /**
@@ -213,7 +170,7 @@ const settleDeletedCreation = <C>(caller: Named<C, Principal>, scope: KeyHasScop
  * without a client key receive a server-issued recovery handle. A failed grow
  * records the VM uncommitted.
  */
-const createRecorded = <C, S, M = never>(
+const createRecorded = <C, S>(
   caller: Named<C, Principal>,
   spec: NewVm,
   proofs: {
@@ -222,121 +179,8 @@ const createRecorded = <C, S, M = never>(
     readonly network?: VmNetworkAllowed<C>;
     readonly image?: VmImageAllowed<C>;
     readonly source?: { readonly snapshot: Named<S, SnapshotId>; readonly owns: TenantOwnsResource<C, S> };
-    readonly mesh?: MeshToJoin<C, M>;
-  },
-  attempt: { readonly key: string; readonly prior: IdempotencyProgress | null; readonly snapshotId?: string; readonly entered?: number },
-) =>
-  Effect.gen(function* () {
-    const started = yield* Clock.currentTimeMillis;
-    // Where this create's time goes, logged once as vm_create when it reached the provider (success or failure).
-    const phases: TimedPhases = {};
-    return yield* createRecordedTimed(caller, spec, proofs, attempt, phases).pipe(
-      Effect.onExit((exit) => "recoverMs" in phases || "verifyImageMs" in phases || "admitWaitMs" in phases || "createMs" in phases
-        ? Effect.flatMap(Clock.currentTimeMillis, (at) => logTimedEvent("vm_create", vmCreateLine(phases, {
-            ok: Exit.isSuccess(exit), enteredAt: attempt.entered ?? started, preMs: started - (attempt.entered ?? started),
-            totalMs: at - (attempt.entered ?? started), meshId: proofs.mesh?.mesh.value ?? null, failure: createFailureOf(exit, providerFailures.get(phases)),
-          })))
-        : Effect.void),
-    );
-  });
-
-/** The create path's UpstreamError, by its phases, kept before it is mapped to the API error the caller gets. */
-const providerFailures = new WeakMap<TimedPhases, UpstreamError>();
-
-/**
- * Which step failed a create, for its vm_create line: the UpstreamError's operation (an internal name, never provider
- * text) and the provider's HTTP status, kept before onCreate maps it, or else the error's tag. Production 2026-11-28 17:25-17:55Z logged 111 admitted
- * creates failing in under a second with no field naming why; the send fence (createSendUncertain) was read off code.
- */
-const createFailureOf = (exit: Exit.Exit<unknown, unknown>, provider: UpstreamError | undefined): { readonly step: string; readonly status: number | null } | null => {
-  if (Exit.isSuccess(exit)) return null;
-  if (provider !== undefined) return { step: provider.operation, status: provider.status };
-  const failure = Cause.failureOption(exit.cause);
-  if (Option.isNone(failure)) return { step: Cause.isInterruptedOnly(exit.cause) ? "interrupted" : "defect", status: null };
-  const error = failure.value;
-  if (error instanceof UpstreamError) return { step: error.operation, status: error.status };
-  const tag = typeof error === "object" && error !== null ? Reflect.get(error, "_tag") : undefined;
-  // A 503 after the provider call (the grow, the journal fence or the ownership write of a found VM) carries its
-  // dependency's name in its message (errors.ts unavailable). Staging 2026-11-29 06:25-06:28Z: 9 retries that found
-  // their cut create's VM failed in 0.4-17 s with failedStep "ServiceUnavailable" only, so no line said which step.
-  const dependency = tag === "ServiceUnavailable" ? FAILED_DEPENDENCY.exec(String(Reflect.get(Object(error), "message")))?.slice(1) : undefined;
-  if (dependency?.[0] !== undefined) return { step: dependency[0], status: dependency[1] === undefined ? null : Number(dependency[1]) };
-  return { step: typeof tag === "string" ? tag : "unknown", status: null };
-};
-/** The dependency name and its HTTP status at the end of a ServiceUnavailable message (errors.ts dependencyOf). */
-const FAILED_DEPENDENCY = /\(([A-Za-z][A-Za-z0-9._-]{0,63})(?: \((?:HTTP (\d{3})|no response)\))?\)$/;
-
-/**
- * The vm_create line: one per create that reached the provider. A phase that made no provider call is null
- * (recoverMs and verifyImageMs for a caller whose creates send no read first, verifyImageMs without an approved image,
- * createMs when the VM was recovered, resizeMs without a grow: the VM booted at the size asked). `imageVariant` says
- * which snapshot of an approved image booted: "large" (the one baked at the size asked), "base", or "unlisted" (a retry
- * that recovered a VM from a snapshot its entry no longer lists); null without one. `oversized`: a large boot answered
- * bigger than was asked and was refused. `admit*` (only with the provider create queue on, limits/create-admission.ts):
- * how long the create waited for a send slot, the creates sent and waiting when it was answered, and, on a refusal,
- * `admission` (queue_full or wait_expired) with the estimated wait; a refused create has no createMs.
- * Why a sent create failed, numbers and fixed tokens only: `failStatus` the provider's HTTP status ("none": no answer),
- * `failKind` its classification (capacity_overloaded), `createCut` given up unanswered at CREATE_SEND_TIMEOUT_MS, and
- * `send` what the provider answered the POST (live-http.ts CallTrail: first status and ms, a cut's timeout or network
- * error, a 202's polls). A recovered create keeps the failure it recovered from. `growStartReads`: the reads a VM found
- * at its slug took to run before its disk grow, `growFoundState` the state it was found in when not running and
- * `growStarted` whether the grow started it (live-create.ts grow).
- * A failed create also names the step that failed: `failedStep` (createSendUncertain, createQueueFull, createVm, ...)
- * and `failedStatus`, including a failure before any provider call.
- */
-const vmCreateLine = (phases: TimedPhases, request: { readonly ok: boolean; readonly enteredAt: number; readonly preMs: number; readonly totalMs: number; readonly meshId: string | null; readonly failure: ReturnType<typeof createFailureOf> }) => ({
-  vmId: phases["vmId"] ?? null,
-  ok: request.ok,
-  recovered: phases["recovered"] ?? null,
-  enteredAt: request.enteredAt,
-  preMs: request.preMs,
-  recoverMs: phases["recoverMs"] ?? null,
-  verifyImageMs: phases["verifyImageMs"] ?? null,
-  imageVariant: phases["imageVariant"] ?? null,
-  oversized: phases["oversized"] ?? false,
-  ...("admitWaitMs" in phases ? {
-    admitWaitMs: phases["admitWaitMs"], admitQueueMs: phases["admitQueueMs"] ?? null,
-    admitInFlight: phases["admitInFlight"] ?? null, admitQueued: phases["admitQueued"] ?? null,
-    ...(phases["admission"] === undefined ? {} : { admission: phases["admission"], admitRetryAfterMs: phases["admitRetryAfterMs"] ?? null, admitAhead: phases["admitAhead"] ?? null }),
-    ...(phases["admitLimit"] === undefined ? {} : { admitLimit: phases["admitLimit"], admitSoftMs: phases["admitSoftMs"] ?? null }),
-  } : {}),
-  createMs: phases["createMs"] ?? null,
-  ...("send" in phases ? { send: phases["send"] } : {}),
-  ...("failStatus" in phases ? { failStatus: phases["failStatus"], ...(phases["failKind"] === undefined ? {} : { failKind: phases["failKind"] }), createCut: phases["createCut"] ?? false } : {}),
-  recoverAfterMs: phases["recoverAfterMs"] ?? null,
-  resizeMs: phases["resizeMs"] ?? null,
-  ...("growStartReads" in phases ? { growStartReads: phases["growStartReads"] } : {}),
-  ...("growFoundState" in phases ? { growFoundState: phases["growFoundState"], growStarted: phases["growStarted"] ?? false } : {}),
-  recordMs: phases["recordMs"] ?? null,
-  ...("recordConflict" in phases ? { recordConflict: phases["recordConflict"] } : {}),
-  meshAtCreate: request.meshId !== null,
-  ...(request.meshId === null ? {} : { meshId: request.meshId, meshJoined: phases["meshJoined"] ?? false, memberMs: phases["memberMs"] ?? null }),
-  providerTotalMs: phases["providerTotalMs"] ?? null,
-  providerTimingsMs: phases["providerTimingsMs"] ?? null,
-  totalMs: request.totalMs,
-  ...(request.failure === null ? {} : { failedStep: request.failure.step, failedStatus: request.failure.status }),
-});
-
-/** A mesh of the caller's tenant that a create joins, with the proofs an attach of an existing VM needs. */
-interface MeshToJoin<C, M> {
-  readonly mesh: Named<M, MeshId>;
-  readonly owns: TenantOwnsResource<C, M>;
-  readonly scope: KeyHasScope<C, "mesh:write">;
-}
-
-const createRecordedTimed = <C, S, M>(
-  caller: Named<C, Principal>,
-  spec: NewVm,
-  proofs: {
-    readonly mayCreate: TenantMayCreate<C, "vm">;
-    readonly scope: KeyHasScope<C, "vm:write">;
-    readonly network?: VmNetworkAllowed<C>;
-    readonly image?: VmImageAllowed<C>;
-    readonly source?: { readonly snapshot: Named<S, SnapshotId>; readonly owns: TenantOwnsResource<C, S> };
-    readonly mesh?: MeshToJoin<C, M>;
   },
   attempt: { readonly key: string; readonly prior: IdempotencyProgress | null; readonly snapshotId?: string },
-  phases: TimedPhases,
 ) =>
   Effect.gen(function* () {
     const upstream = yield* UpstreamClient;
@@ -345,40 +189,27 @@ const createRecordedTimed = <C, S, M>(
     const parsed = (attempt.prior?.phase === "creating" || attempt.prior?.phase === "capturing") ? parseVmId(attempt.prior.vmId) : Option.some(newVmId());
     if (Option.isNone(parsed)) return yield* Effect.fail(unavailable());
     const cmuxId = parsed.value;
-    phases["vmId"] = cmuxId;
     const createdBy = (attempt.prior?.phase === "creating" || attempt.prior?.phase === "capturing") ? attempt.prior.createdBy : actorRef(caller.value.actor);
     const limits = yield* TenantLimits;
     const createdAt = attempt.prior?.phase === "capturing" ? new Date(attempt.prior.createdAt) : new Date(yield* Clock.currentTimeMillis);
     let intent: RetainedVmCreation | undefined = attempt.prior?.phase === "creating" ? attempt.prior.intent : undefined;
     const dispatch = attempt.prior?.phase === "creating" ? attempt.prior.dispatch : { state: "ready" as const, token: crypto.randomUUID() };
-    const priorSendFence = Effect.gen(function* () {
-      // A recorded allocation is never sent again. Nothing at its exact slug may only be propagation until the
-      // send's grace window has passed; after it, the recorded upstream id is checked before the VM counts as gone.
-      if (attempt.prior?.phase === "creating") {
-        const recorded = yield* store.allocationStatus(caller.value.tenantId, cmuxId).pipe(Effect.mapError(() => new UpstreamError({ operation: "createFence", status: null })));
-        if (recorded !== "absent") {
-          const sent = attempt.prior.dispatch, now = yield* Clock.currentTimeMillis;
-          const settled = recorded === "pending" && sent !== undefined && (sent.state !== "sent" || (sent.at !== undefined && now - sent.at >= CREATE_SEND_GRACE_MS));
-          return yield* Effect.fail(new UpstreamError({ operation: settled ? "createGone" : "createSendUncertain", status: null }));
-        }
-      }
-    });
     const journal = {
       active: limits.creationActive(caller.value.tenantId, attempt.key, cmuxId).pipe(
         Effect.mapError(() => new UpstreamError({ operation: "createFence", status: null })),
         Effect.flatMap((active) => active ? Effect.void : Effect.fail(new UpstreamError({ operation: "createCancelled", status: null }))),
       ),
-      checkSend: () => Effect.gen(function* () {
-        yield* priorSendFence;
-        // The read-only half of beginCreateSend's gate, before the provider create slot is taken (live-create.ts): a
-        // retry whose send the gate would refuse answers createSendUncertain at once and holds no slot. Production
-        // 2026-11-28 17:25-17:55Z: 111 of 153 admitted creates failed here within a second of taking a slot, behind 35
-        // provider sends cut at 45 s, while people's creates were refused queue_full.
-        const record = yield* limits.inspect(caller.value.tenantId, attempt.key).pipe(Effect.mapError(() => new UpstreamError({ operation: "createFence", status: null })));
-        if (!createSendOpen(record, cmuxId, yield* Clock.currentTimeMillis)) return yield* Effect.fail(new UpstreamError({ operation: "createSendUncertain", status: null }));
-      }),
       beginSend: () => Effect.gen(function* () {
-        yield* priorSendFence;
+        // A recorded allocation is never sent again. Nothing at its exact slug may only be propagation until the
+        // send's grace window has passed; after it, the recorded upstream id is checked before the VM counts as gone.
+        if (attempt.prior?.phase === "creating") {
+          const recorded = yield* store.allocationStatus(caller.value.tenantId, cmuxId).pipe(Effect.mapError(() => new UpstreamError({ operation: "createFence", status: null })));
+          if (recorded !== "absent") {
+            const sent = attempt.prior.dispatch, now = yield* Clock.currentTimeMillis;
+            const settled = recorded === "pending" && sent !== undefined && (sent.state !== "sent" || (sent.at !== undefined && now - sent.at >= CREATE_SEND_GRACE_MS));
+            return yield* Effect.fail(new UpstreamError({ operation: settled ? "createGone" : "createSendUncertain", status: null }));
+          }
+        }
         const token = crypto.randomUUID();
         const allowed = yield* limits.beginCreateSend(caller.value.tenantId, attempt.key, cmuxId, token).pipe(Effect.mapError(() => new UpstreamError({ operation: "createFence", status: null })));
         if (!allowed) return yield* Effect.fail(new UpstreamError({ operation: "createSendUncertain", status: null }));
@@ -386,21 +217,13 @@ const createRecordedTimed = <C, S, M>(
       }),
       rejected: (token: string) => limits.rejectCreateSend(caller.value.tenantId, attempt.key, cmuxId, token).pipe(Effect.mapError(() => new UpstreamError({ operation: "createSendReceipt", status: null }))),
       context: attempt.prior?.phase === "creating" ? attempt.prior.context : null,
-      // Minted above, not resumed: no attempt before this request can have sent a create for this id's slug.
-      minted: attempt.prior?.phase !== "creating" && attempt.prior?.phase !== "capturing",
-      source: attempt.prior?.phase === "creating" ? attempt.prior.intent?.probe.source ?? null : null,
-      request: attempt.prior?.phase === "creating" ? attempt.prior.intent?.probe.request ?? null : null,
-      sentAt: attempt.prior?.phase === "creating" && attempt.prior.dispatch?.state === "sent" ? attempt.prior.dispatch.at ?? null : null,
       beforeSend: (context: string, probe: VmCreationProbe) => {
         intent ??= { receipt: attempt.prior?.phase === "capturing" ? attempt.prior.receipt : { id: cmuxId, displayName: spec.displayName, labels: spec.labels, idleTimeoutSeconds: spec.idleTimeoutSeconds,
           ...(proofs.image === undefined ? {} : { bootImage: vmImageEvidenceOf(proofs.image).receipt }),
           ...(proofs.network === undefined ? {} : { initialNetwork: vmNetworkEvidenceOf(proofs.network).receipt }),
         }, probe, floors: spec.size ?? {}, createdAt: createdAt.toISOString() };
         return limits.advance(caller.value.tenantId, attempt.key, { phase: "creating", vmId: cmuxId, reservationId: proofs.mayCreate.reservationId, context, createdBy, intent, ...(dispatch === undefined ? {} : { dispatch }), ...(attempt.snapshotId === undefined ? {} : { snapshotId: attempt.snapshotId }) }).pipe(
-          // Name the ledger's refusal (claim expired, intent changed, reservation expired, ...): an anonymous
-          // "persistCreateIntent (no response)" 503 left staging creates retrying blind until create_overdue.
-          Effect.tapError((e) => Effect.logWarning("create_intent_refused", { vmId: cmuxId, reason: createIntentRefusal(e) })),
-          Effect.mapError((e) => new UpstreamError({ operation: `persistCreateIntent: ${createIntentRefusal(e)}`, status: null })),
+          Effect.mapError(() => new UpstreamError({ operation: "persistCreateIntent", status: null })),
         );
       },
     };
@@ -413,21 +236,15 @@ const createRecordedTimed = <C, S, M>(
           idleTimeoutSeconds: spec.idleTimeoutSeconds,
           ...(spec.maxRunSeconds === undefined ? {} : { maxRunSeconds: spec.maxRunSeconds }),
           ...(spec.autoDeleteSeconds === undefined ? {} : { autoDeleteSeconds: spec.autoDeleteSeconds }),
-          ...(spec.ttlSeconds === undefined ? {} : { ttlSeconds: spec.ttlSeconds }),
           ...(spec.size === undefined ? {} : { size: spec.size }),
           environment: policy.environment,
-          ...(caller.value.actor.kind === "service" && policy.createsWithoutReads(caller.value.actor.serviceId) ? { withoutReads: true } : {}),
-          ...(spec.background === true ? { background: true } : {}),
-          ...(spec.deadlineAt === undefined ? {} : { deadlineAt: spec.deadlineAt }),
           journal,
-          phases,
         },
         proofs,
       )
       .pipe(Effect.either);
     if (Either.isLeft(attempted)) {
       const error = attempted.left;
-      providerFailures.set(phases, error);
       if (error.operation === "createGone") {
         // The uncommitted VM was deleted provider-side (e.g. by autoDeleteSeconds) only if its recorded id is gone
         // too; any other answer keeps it pending. Then tombstone it and settle its intent once, so the retry
@@ -461,44 +278,15 @@ const createRecordedTimed = <C, S, M>(
       labels: spec.labels,
       ...(committed ? {} : { committed: false }),
     })));
-    // A record that wrote nothing because the id is already recorded otherwise (stores.ts OwnershipConflict) can never
-    // pass on a retry of this key: the row is fixed. It is named on the vm_create line (`recordConflict`, column names
-    // only) and answered as the key's final refusal (409 creation.intent_refused, which the platform stops retrying at
-    // once), or as a deleted VM for a tombstoned row. Any other store failure stays a retryable 503.
-    const noteConflict = (error: StoreError) => Effect.gen(function* () {
-      const fields = ownershipConflictOf(error);
-      if (fields === undefined) return undefined;
-      phases["recordConflict"] = fields.join(",");
-      yield* Effect.logWarning("ownership_record_conflict", { vmId: cmuxId, fields: fields.join(","), resumed: attempt.prior?.phase === "creating" });
-      return fields;
-    });
-    const recordRefusal = (error: StoreError) => Effect.map(noteConflict(error), (fields) =>
-      fields === undefined ? unavailable(error)
-        : fields.includes("deleted") ? vmNotFound()
-        : new Conflict({ message: "This VM creation's record refuses this attempt (recorded allocation differs); retrying this Idempotency-Key never creates it", code: "creation.intent_refused" }));
     if (Either.isLeft(grown)) {
       // Recorded but uncommitted: the owner can list and delete it while the intent keeps its quota slot;
       // only a same-key retry or reconcile that reaches the floors commits it. A failed write leaves the intent.
-      yield* timedPhase(phases, "recordMs", record(false)).pipe(Effect.tapError((error) => error instanceof StoreError ? noteConflict(error) : Effect.void), Effect.ignore);
+      yield* record(false).pipe(Effect.ignore);
       return yield* Effect.fail(grown.left.status === 429
         ? new QuotaExceeded({ message: "VM capacity is exhausted for now; retry later", retryAfterSeconds: 60, budget: "capacity" })
         : unavailable(grown.left));
     }
-    yield* timedPhase(phases, "recordMs", record(true)).pipe(Effect.catchAll((error) => error instanceof StoreError ? Effect.flatMap(recordRefusal(error), Effect.fail) : Effect.fail(unavailable(error))));
-    // A VM the provider created on the mesh's network is recorded as that mesh's member, as attachMeshVm records one
-    // after its provider attach: the platform's attach then finds the row, makes no provider attach call and only
-    // applies the mesh's rules. Written only for a committed VM whose provider answer showed it on exactly this
-    // network with an address. Best effort: with no row (a failed write, an answer that showed no network) the attach
-    // sets the network itself, which the provider treats as declarative, so the VM keeps its address. The mesh is
-    // proven again first: the create took seconds, and a mesh deleted meanwhile must not gain a member row.
-    const joining = proofs.mesh;
-    if (joining !== undefined && created.joined !== null) {
-      const row = { meshId: joining.mesh.value, vmId: cmuxId, ipv4: created.joined.ipv4, attachedAt: new Date(yield* Clock.currentTimeMillis) };
-      yield* timedPhase(phases, "memberMs", Effect.gen(function* () {
-        if ((yield* tenantOwnsMesh(caller, joining.mesh)) === null) return;
-        if (yield* (yield* MeshStore).attachMember(caller.value.tenantId, row)) phases["meshJoined"] = true;
-      })).pipe(Effect.ignore);
-    }
+    yield* record(true).pipe(Effect.mapError(unavailable));
     return toVm(cmuxId, spec, grown.right);
     // Uninterruptible: a client that disconnects mid-create must not leave an
     // upstream VM that is neither recorded nor discarded.
@@ -519,7 +307,7 @@ const replayRecordedAttempt = <C>(caller: Named<C, Principal>, scope: KeyHasScop
 
 /**
  * Settles an agent create's slot (limits/agent-slots.ts) by how it ended: a recorded VM keeps the slot naming it; a
- * create whose send began (its intent is `creating`, dispatch `sent`) may exist upstream unrecorded, so the slot stays, naming the
+ * create whose send began (its intent is `creating`, not rejected) may exist upstream unrecorded, so the slot stays, naming the
  * intent's VM id and bound to the creation key, until that VM is deleted or a retry records it; any other failure
  * gives the slot back. Best effort: a slot left unsettled
  * lapses on its own, after the longest create.
@@ -530,18 +318,16 @@ const settleAgentCreate = <C>(caller: Named<C, Principal>, slot: { readonly agen
     const tenantId = caller.value.tenantId;
     if (Exit.isSuccess(exit)) return yield* limits.settleAgentSlot(tenantId, slot.agent, slot.slotId, { recorded: exit.value.id });
     const progress = (yield* limits.inspect(tenantId, key))?.progress;
-    // Only a send that began (dispatch `sent`, or a legacy intent with no receipt) may have made a VM. A send the
-    // provider definitely rejected (400/429), or one that never left `ready` (the create queue refused it, 503
-    // vm-provider.createQueueFull, or the fence or image read failed first), made nothing: its slot goes back.
+    // A send the provider definitely rejected (400/429) made nothing: its slot goes back like any other failure.
     const outcome = progress?.phase === "done" ? { recorded: progress.vmId }
-      : progress?.phase === "creating" && (progress.dispatch === undefined || progress.dispatch.state === "sent") ? { held: key, vmId: progress.vmId }
+      : progress?.phase === "creating" && progress.dispatch?.state !== "rejected" ? { held: key, vmId: progress.vmId }
       : "released" as const;
     return yield* limits.settleAgentSlot(tenantId, slot.agent, slot.slotId, outcome);
   }).pipe(Effect.ignore);
 
 /**
  * A resumed agent create: one that recorded its VM binds the slot its first attempt held to that VM; one whose send
- * the provider definitely rejected, or that never sent, made nothing, so that held slot goes back.
+ * the provider definitely rejected made nothing, so that held slot goes back.
  */
 const resumedAgentCreate = <C>(caller: Named<C, Principal>, key: string, exit: Exit.Exit<{ readonly id: string }, unknown>) =>
   Effect.gen(function* () {
@@ -549,7 +335,7 @@ const resumedAgentCreate = <C>(caller: Named<C, Principal>, key: string, exit: E
     const tenantId = caller.value.tenantId;
     if (Exit.isSuccess(exit)) return yield* limits.bindAgentCreation(tenantId, agentSlotOwner(caller.value), key, exit.value.id);
     const progress = (yield* limits.inspect(tenantId, key))?.progress;
-    if (progress?.phase === "creating" && (progress.dispatch?.state === "rejected" || progress.dispatch?.state === "ready")) yield* limits.forgetAgentVm(tenantId, progress.vmId, key);
+    if (progress?.phase === "creating" && progress.dispatch?.state === "rejected") yield* limits.forgetAgentVm(tenantId, progress.vmId, key);
   }).pipe(Effect.ignore);
 
 const resumeSlot = (key: string | null, prior: IdempotencyProgress | null) => key !== null && (prior?.phase === "creating" || prior?.phase === "capturing") ? { key, vmId: prior.vmId } : undefined;
@@ -573,67 +359,10 @@ const reclaimGoneCiVms = <C>(caller: Named<C, Principal>, scope: KeyHasScope<C, 
     for (const gone of page.results) {
       if (Option.isSome(gone)) yield* deleteVmById(gone.value);
     }
-    yield* reclaimStaleCiCreations(caller, scope, caller.value.maxRunSeconds);
   });
 
-/**
- * A CI create whose request died after its send began (the job timed out or was cancelled mid-create) keeps its
- * retained quota slot: no row lists it, the job never retries its key, and a retained slot never lapses. Every later
- * create of the team was refused 429 while listing no VM (cmux-vm.yml smoke-production from 2026-11-23 12:27Z).
- * Once such a create is older than the principal's run cap plus the send grace, the job that made it is over, so
- * the principal's own next create cancels it through the ordinary verified cancellation (exact-slug lookup, delete,
- * tombstone, settle). Best effort: what cannot be settled now is left for the next create.
- */
-const reclaimStaleCiCreations = <C>(caller: Named<C, Principal>, scope: KeyHasScope<C, "vm:write">, maxRunSeconds: number) =>
-  Effect.gen(function* () {
-    const limits = yield* TenantLimits;
-    const now = yield* Clock.currentTimeMillis;
-    const stale = (yield* limits.retainedCreations(caller.value.tenantId, actorRef(caller.value.actor), 8))
-      .filter((slot) => now - slot.startedMs >= maxRunSeconds * 1000 + CREATE_SEND_GRACE_MS);
-    for (const slot of stale) {
-      const key = { scoped: slot.key };
-      yield* (slot.cancelRequested ? continueCancellation(caller, scope, key) : cancelCreationAs(caller, scope, key)).pipe(
-        Effect.tap((status) => Effect.logInfo("reclaimed a stale CI creation").pipe(Effect.annotateLogs({ vmId: slot.vmId, state: status.state }))),
-        Effect.catchAll((error) => Effect.logWarning("stale CI creation not reclaimed yet").pipe(Effect.annotateLogs({ vmId: slot.vmId, error: String(error) }))),
-      );
-    }
-  }).pipe(Effect.catchAll((error) => Effect.logWarning("stale CI creations not listed").pipe(Effect.annotateLogs({ error: String(error) }))));
-
-/**
- * The mesh a create asked to join (`meshId`), proven as attachMeshVm proves it: the mesh experiment is on for the
- * caller, the key has mesh:write, and the mesh is the caller's tenant's. Every refusal comes before quota,
- * persistence or a provider request; a mesh that is not the caller's is as absent as any other (404).
- */
-const withMeshToJoin = <C, A, E, R>(
-  caller: Named<C, Principal>,
-  rawMeshId: string | undefined,
-  k: <M>(mesh: MeshToJoin<C, M> | undefined) => Effect.Effect<A, E, R>,
-) =>
-  Effect.gen(function* () {
-    if (rawMeshId === undefined) return yield* k<never>(undefined);
-    const meshNotFound = () => new NotFound({ message: "Mesh not found" });
-    // The mesh routes' order: the experiment gate (a team without it sees no mesh at all), then the scope.
-    if (!(yield* meshEnabledFor(caller.value.tenantId, actorRef(caller.value.actor)))) return yield* Effect.fail(meshNotFound());
-    const granted = keyHasScope(caller, "mesh:write");
-    if (granted === null) return yield* Effect.fail(missingScope("mesh:write"));
-    const parsed = parseMeshId(rawMeshId);
-    if (Option.isNone(parsed)) return yield* Effect.fail(meshNotFound());
-    return yield* name(parsed.value, (mesh) =>
-      Effect.gen(function* () {
-        const owns = yield* tenantOwnsMesh(caller, mesh).pipe(Effect.catchAll(dependencyDown("ownership.find")));
-        if (owns === null) return yield* Effect.fail(meshNotFound());
-        return yield* k({ mesh, owns, scope: granted });
-      }),
-    );
-  });
-
-/** `x-cmux-create-deadline`: epoch ms, a whole number; anything else is no deadline (the configured queue wait). */
-const createDeadlineOf = (raw: string | undefined): number | undefined =>
-  raw !== undefined && /^[0-9]{13}$/u.test(raw.trim()) ? Number(raw.trim()) : undefined;
-
-const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined, background = false, deadlineAt?: number) =>
-  withCaller("vm:write", "create", (caller, scope) =>
-    Effect.flatMap(Clock.currentTimeMillis, (entered) =>
+const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined) =>
+  withCaller("vm:write", "write", (caller, scope) =>
     Effect.gen(function* () {
       const principal = caller.value;
       yield* forbidAllowlisted(principal);
@@ -657,14 +386,8 @@ const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined
       ];
       // Omitted network must keep the exact fingerprint of pre-feature creates.
       if (networkIntent !== undefined) request.push(networkIntent.fingerprint);
-      // Likewise an omitted mesh: only a create that names one carries it, so a key is never replayed onto another mesh.
-      if (payload.meshId !== undefined) request.push(`mesh:${payload.meshId}`);
-      // And an omitted deadline, so every create from before the field keeps its fingerprint.
-      if (payload.ttlSeconds !== undefined) request.push(`ttl:${payload.ttlSeconds}`);
       const clientFingerprint = payload.image === undefined ? undefined : yield* requestFingerprint(["createVm:client:v1", request, payload.image.id, payload.image.revision]);
-      // A listed service's image create may boot the image's large snapshot, by the size it asks for.
-      const sizedFor = principal.actor.kind === "service" && (yield* TenantPolicy).bootsSizedImage(principal.actor.serviceId) ? payload.resources : undefined;
-      const imageDecision = payload.image === undefined ? undefined : yield* Effect.either(vmImageAllowed(caller, payload.image, sizedFor));
+      const imageDecision = payload.image === undefined ? undefined : yield* Effect.either(vmImageAllowed(caller, payload.image));
       if (imageDecision?._tag === "Left" && payload.image !== undefined) {
         return yield* recoverWithdrawnImage(caller, scope, idempotencyKey, clientFingerprint, payload.image, imageDecision.left);
       }
@@ -677,10 +400,7 @@ const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined
         idleTimeoutSeconds,
         maxRunSeconds: payload.maxRunSeconds,
         autoDeleteSeconds: payload.autoDeleteSeconds,
-        ttlSeconds: payload.ttlSeconds,
         size: payload.resources,
-        ...(background ? { background: true } : {}),
-        ...(deadlineAt === undefined ? {} : { deadlineAt }),
       };
       if (imageIntent !== undefined) request.push(`image:${imageIntent.fingerprint}`);
       const generated = idempotencyKey === undefined ? yield* issueCreation(principal, "create", payload) : undefined;
@@ -695,30 +415,24 @@ const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined
             const existing = yield* replayRecordedAttempt(caller, scope, prior, key);
             if (existing !== null) return existing;
             if (key === null) return yield* Effect.fail(unavailable());
-            // The mesh is proven here, after the replay above: a retry of a create that already finished answers its
-            // VM even when the mesh has since been deleted or the key has lost mesh:write, as a retry whose snapshot or
-            // image has gone does. A create that still has work to do is refused before quota or a provider request.
-            return yield* withMeshToJoin(caller, payload.meshId, (mesh) => Effect.gen(function* () {
             // A fresh allocation by an agent key must fit its live-VM and $/h budget; a resumed one already counted.
             // Its slot is settled by how the create ends (settleAgentCreate), so concurrent creates count it.
             let agentSlot: { readonly agent: string; readonly slotId: string } | undefined;
-            // A retry of a send the provider rejected, or of one that never sent (its slot went back), allocates afresh,
-            // so an agent key is admitted again, atomically.
-            const rejectedRetry = prior?.phase === "creating" && (prior.dispatch?.state === "rejected" || prior.dispatch?.state === "ready");
+            // A retry of a send the provider rejected allocates afresh, so an agent key is admitted again, atomically.
+            const rejectedRetry = prior?.phase === "creating" && prior.dispatch?.state === "rejected";
             if (resumeSlot(key, prior) === undefined || (rejectedRetry && caller.value.agent !== undefined)) {
               yield* reclaimGoneCiVms(caller, scope);
               agentSlot = yield* agentBudgetAllows(caller, scope, payload.resources);
             }
-            const attempt = { key, prior, entered };
-            const joining = mesh === undefined ? {} : { mesh };
+            const attempt = { key, prior };
             const create = payload.snapshotId === undefined
-              ? withCreateSlot(caller, (mayCreate) => createRecorded(caller, spec, { mayCreate, scope, ...(network === undefined ? {} : { network }), ...(image === undefined ? {} : { image }), ...joining }, attempt), resumeSlot(key, prior))
+              ? withCreateSlot(caller, (mayCreate) => createRecorded(caller, spec, { mayCreate, scope, ...(network === undefined ? {} : { network }), ...(image === undefined ? {} : { image }) }, attempt), resumeSlot(key, prior))
               : name(payload.snapshotId, (snapshot) =>
                 Effect.gen(function* () {
                   const owns = yield* tenantOwnsSnapshot(caller, snapshot).pipe(Effect.mapError(unavailable));
                   if (owns === null) return yield* Effect.fail(snapshotNotFound());
                   return yield* withCreateSlot(caller, (mayCreate) =>
-                    createRecorded(caller, spec, { mayCreate, scope, source: { snapshot, owns }, ...(network === undefined ? {} : { network }), ...joining }, attempt),
+                    createRecorded(caller, spec, { mayCreate, scope, source: { snapshot, owns }, ...(network === undefined ? {} : { network }) }, attempt),
                     resumeSlot(key, prior),
                   );
                 }),
@@ -730,91 +444,13 @@ const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined
             }
             const slot = agentSlot;
             return yield* create.pipe(Effect.onExit((exit) => settleAgentCreate(caller, slot, key, exit)));
-            }));
           }),
         (vmId) => replayVm(caller, scope, vmId),
         clientFingerprint,
         generated,
       ).pipe(Effect.map((vm) => new CreatedVm({ ...vm, ...(networkIntent === undefined ? {} : { initialNetwork: networkIntent.receipt }), ...(imageIntent === undefined ? {} : { bootImage: imageIntent.receipt }) }))), generated);
-    })),
+    }),
   );
-
-/**
- * Runs a start or resume and logs its vm_start line once the provider's start was called (success or failure): the
- * state before when the route read it (resume does; start does not, and a read only for the log would cost a provider
- * round trip), the start call's time, and the handler's total including its caller gate, ownership read and audit.
- * ownMs is entry to proven ownership (scope, rate limit, ownership read); gateMs is a budgeted key's running and spend
- * check (it reads the VM and the key's live VMs only when the key sets a cap), so totalMs - startMs names its step.
- */
-/**
- * Records ownMs: the time from the handler's entry to proven ownership, once the route is inside withOwnedVm. Its two
- * halves, which withOwnedVm runs at once, go on the line too: rateMs the tenant limits object's rate spend, ownReadMs
- * the Postgres ownership read (the request's `rate` and `read` steps). Staging 2026-11-28 18:51-19:10Z: ownMs was
- * ~0.1 s in 12 of 19 starts and 0.9-1.7 s in 7, and the line could not say which read held it. dbConnectMs is the
- * request's Postgres handshake up to then, which the ownership read waits for when it is the request's first query.
- */
-const ownedAt = (phases: TimedPhases) =>
-  Effect.flatMap(Clock.currentTimeMillis, (at) => Effect.flatMap(FiberRef.get(UpstreamTime), (tally) => Effect.sync(() => {
-    if (typeof phases["enteredAt"] === "number") phases["ownMs"] = at - phases["enteredAt"];
-    const steps = tally?.steps;
-    if (steps?.["rate"] !== undefined) phases["rateMs"] = Math.round(steps["rate"]);
-    if (steps?.["read"] !== undefined) phases["ownReadMs"] = Math.round(steps["read"]);
-    if (steps?.["connect"] !== undefined) phases["dbConnectMs"] = Math.round(steps["connect"]);
-  })));
-
-/**
- * admitMs is the start's wait for a provider slot (the request's `admit` step, upstream/live.ts startVm), which startMs
- * includes, so startMs - admitMs is the provider's own start call. Staging 2026-11-29 04:14-04:22Z: startMs was p50
- * 2.0 s and 15-36 s in 4 of 23 starts, while the creates beside them waited 0.8-53 s for a slot in 29 of 54; the line
- * could not say whether a start's time was that queue or the provider. Absent when the environment has no queue.
- */
-const admitOf = Effect.map(FiberRef.get(UpstreamTime), (tally) => tally?.steps?.["admit"]);
-
-/**
- * RFD 0250, paused-VM address release (cmux-platform#2854): the cron detaches a long-paused mesh VM from its private
- * network so it holds no address, and the live mesh member row keeps its network and address. Before a start or resume
- * this puts the VM back on that network, at the recorded address when it is still free (a fresh one otherwise, which
- * the member row then records). A no-op unless CMUX_VM_ADDRESS_RELEASE turns re-attach on, for a VM in no mesh, or for
- * one already attached. A failed re-attach fails the start: a VM that boots off its mesh is unreachable to its peers.
- */
-const reattachMeshAddress = <C, V>(caller: Named<C, Principal>, vm: Named<V, VmId>,
-  proofs: { readonly owns: TenantOwnsResource<C, V>; readonly scope: KeyHasScope<C, "vm:write"> }) =>
-  Effect.gen(function* () {
-    if (!(yield* MeshConfig).reattachAddresses) return;
-    const tenant = caller.value.tenantId, store = yield* MeshStore;
-    const member = yield* store.memberOf(tenant, vm.value).pipe(Effect.catchAll(dependencyDown("mesh.memberOf")));
-    if (Option.isNone(member)) return;
-    const parsed = parseMeshId(member.value.meshId);
-    if (Option.isNone(parsed)) return;
-    yield* name(parsed.value, (mesh) => Effect.gen(function* () {
-      const ownsMesh = yield* tenantOwnsMesh(caller, mesh).pipe(Effect.catchAll(dependencyDown("ownership.find")));
-      if (ownsMesh === null) return;
-      const upstream = yield* UpstreamMesh;
-      const { ipv4, sent } = yield* upstream.reattachVm(mesh, vm, { ownsMesh, ownsVm: proofs.owns, vmScope: proofs.scope }, member.value.ipv4)
-        .pipe(Effect.mapError(unavailable));
-      if (sent) yield* logTimedEvent("cmux_vm_address_reattached", { vmId: vm.value, meshId: mesh.value, renumbered: ipv4 !== member.value.ipv4 });
-      if (ipv4 !== member.value.ipv4) {
-        yield* store.updateMemberAddress(tenant, member.value, ipv4).pipe(Effect.catchAll(dependencyDown("mesh.updateMemberAddress")));
-      }
-    }));
-  });
-
-const timedStart = <A, E, R>(route: "start" | "resume", run: (phases: TimedPhases) => Effect.Effect<A, E, R>) =>
-  Effect.flatMap(Clock.currentTimeMillis, (entered) => {
-    const phases: TimedPhases = { enteredAt: entered };
-    return run(phases).pipe(Effect.onExit((exit) => "startMs" in phases
-      ? Effect.flatMap(Effect.zip(Clock.currentTimeMillis, admitOf), ([at, admit]) => logTimedEvent("vm_start", {
-          vmId: phases["vmId"] ?? null, route, ok: Exit.isSuccess(exit), stateBefore: phases["stateBefore"] ?? null, stateAfter: phases["stateAfter"] ?? null,
-          ...("readMs" in phases ? { readMs: phases["readMs"] } : {}),
-          ...("reattachMs" in phases ? { reattachMs: phases["reattachMs"] } : {}),
-          ...("ownMs" in phases ? { ownMs: phases["ownMs"] } : {}), ...("gateMs" in phases ? { gateMs: phases["gateMs"] } : {}),
-          ...("rateMs" in phases ? { rateMs: phases["rateMs"] } : {}), ...("ownReadMs" in phases ? { ownReadMs: phases["ownReadMs"] } : {}),
-          ...("dbConnectMs" in phases ? { dbConnectMs: phases["dbConnectMs"] } : {}),
-          ...(admit === undefined ? {} : { admitMs: Math.round(admit) }),
-          startMs: phases["startMs"], totalMs: at - entered,
-        }))
-      : Effect.void));
-  });
 
 const FORK_INCOMPLETE_MESSAGE =
   "The snapshot was taken but the VM allocation could not be confirmed. The snapshot is kept in your team; inspect or retry with the original Idempotency-Key or returned creationKey.";
@@ -831,7 +467,7 @@ const FORK_INCOMPLETE_MESSAGE =
  *   leaves it to expire.
  */
 const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string | undefined) =>
-  withCaller("vm:write", "create", (caller, scope) =>
+  withCaller("vm:write", "write", (caller, scope) =>
     Effect.gen(function* () {
       const parsedSource = parseVmId(rawVmId);
       if (Option.isNone(parsedSource)) return yield* Effect.fail(vmNotFound());
@@ -849,8 +485,6 @@ const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string 
           payload.autoDeleteSeconds ?? null,
           sortedLabels(payload.labels),
         ];
-        // Only a fork that names a deadline carries it, so every fork from before the field keeps its fingerprint.
-        if (payload.ttlSeconds !== undefined) request.push(`ttl:${payload.ttlSeconds}`);
         const limits = yield* TenantLimits;
         const generated = idempotencyKey === undefined ? yield* issueCreation(principal, "fork", payload, source.value) : undefined;
         const effectiveKey = generated?.key ?? idempotencyKey;
@@ -889,7 +523,6 @@ const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string 
               idleTimeoutSeconds,
               maxRunSeconds: payload.maxRunSeconds,
               autoDeleteSeconds: payload.autoDeleteSeconds,
-              ttlSeconds: payload.ttlSeconds,
               size: undefined,
             };
             return yield* withCreateSlot(caller, (mayCreate) =>
@@ -980,37 +613,6 @@ const parseLabelSelectors = (selectors: ReadonlyArray<string> | undefined): Read
   );
 };
 
-/**
- * The record half of a delete, once the provider no longer has the VM (its delete answered, or a read answered 404):
- * the tombstone, the mesh membership, the creation intent's slot, the client sessions. The delete path and a list
- * that finds a long-committed VM gone (listVms) both forget it here.
- */
-const forgetDeletedVm = <C>(caller: Named<C, Principal>, scope: KeyHasScope<C, "vm:write">, vmId: string) =>
-  Effect.gen(function* () {
-    const store = yield* OwnershipStore;
-    const tenantId = TenantId.make(caller.value.tenantId);
-    const now = new Date(yield* Clock.currentTimeMillis);
-    yield* store.markDeleted(tenantId, "vm", vmId, now).pipe(Effect.mapError(unavailable));
-    // A deleted VM leaves its mesh: a member row left behind would make every later ACL reconcile name a
-    // VM that is gone, and every attach to that mesh would answer 409.
-    const meshes = yield* MeshStore;
-    const membership = yield* meshes.memberOf(tenantId, vmId).pipe(Effect.mapError(unavailable));
-    if (Option.isSome(membership)) {
-      yield* meshes.detachMember(tenantId, membership.value.meshId, vmId, now).pipe(Effect.mapError(unavailable));
-    }
-    yield* settleDeletedCreation(caller, scope, vmId);
-    // Its client-session tokens die with it; a failed revoke is retried by the reaper.
-    yield* revokeVmClientSessions(tenantId, vmId).pipe(Effect.ignore);
-  });
-
-/**
- * How old a committed row must be before a list's 404 forgets it: the orphan sweep's own floor (ORPHAN_MIN_AGE_MS,
- * past a create's idempotency lease and send grace), so no create that could still be making that VM is running.
- */
-export const LIST_FORGET_MIN_AGE_MS = ORPHAN_MIN_AGE_MS;
-/** Rows one list forgets at most, so a backlog adds bounded time to one answer and drains over later lists. */
-export const LIST_FORGET_MAX = 25;
-
 const listVms = (params: {
   readonly createdBy?: "caller" | undefined;
   readonly limit?: number | undefined;
@@ -1029,35 +631,17 @@ const listVms = (params: {
         after = decoded.value;
       }
       const limit = params.limit ?? LIST_DEFAULT_LIMIT;
-      const now = yield* Clock.currentTimeMillis;
-      const gone: Array<string> = [];
       const page = yield* visitOwnedVms(caller, { limit, after, labels: parseLabelSelectors(params.label), createdByCaller: params.createdBy === "caller" }, (vm, owns, row) =>
         upstream.getVm(vm, { owns, scope }).pipe(
           Effect.map((current) => Option.some(toVm(vm.value, row, current))),
-          // A VM gone upstream is left out. A committed row older than any create still running is remembered and
-          // forgotten below; a fresh or uncommitted one may be a creation the provider has not made yet, kept as is.
+          // A VM gone upstream is left out; its row is cleaned up by delete or a sweep.
           Effect.catchIf(
             (error) => error.status === 404,
-            () => Effect.sync(() => {
-              if (row.committed !== false && now - row.createdAt.getTime() >= LIST_FORGET_MIN_AGE_MS) gone.push(vm.value);
-              return Option.none<Vm>();
-            }),
+            () => Effect.succeed(Option.none<Vm>()),
           ),
           Effect.mapError(unavailable),
         ),
       ).pipe(Effect.catchTag("StoreError", (error) => Effect.fail(unavailable(error))));
-      // Staging and preview VMs are deleted by the provider once idle for a day (NON_PRODUCTION_AUTO_DELETE_SECONDS),
-      // and nothing else tombstones their rows: every list read each one again, 4,703 provider 404s in one minute on
-      // cmux-vm-staging (2026-11-28 17:51Z, ask-6b8661d57a). A caller that may delete forgets them through the
-      // delete path's record half, so the next list reads only VMs the provider has. Best effort: one left for later.
-      const writer = keyHasScope(caller, "vm:write");
-      if (writer !== null && gone.length > 0) {
-        const forgetting = gone.slice(0, LIST_FORGET_MAX);
-        let forgot = 0;
-        for (const vmId of forgetting)
-          yield* forgetDeletedVm(caller, writer, vmId).pipe(Effect.tap(() => Effect.sync(() => { forgot += 1; })), Effect.ignore);
-        yield* logTimedEvent("vm_list_forgot_gone", { gone: gone.length, forgot });
-      }
       const items = page.results.flatMap((item) =>
         Option.isSome(item) && (params.state === undefined || item.value.state === params.state) ? [item.value] : [],
       );
@@ -1106,7 +690,20 @@ export const deleteVmById = (rawVmId: string) =>
         if (pending !== null) yield* limits.cancelCreation(tenantId, pending, vm.value).pipe(Effect.mapError(unavailable));
         // "gone" (already deleted upstream) still forgets the VM here.
         yield* upstream.deleteVm(vm, proofs).pipe(Effect.mapError(unavailable));
-        yield* forgetDeletedVm(caller, proofs.scope, vm.value);
+        const now = new Date(yield* Clock.currentTimeMillis);
+        yield* store
+          .markDeleted(tenantId, "vm", vm.value, now)
+          .pipe(Effect.mapError(unavailable));
+        // A deleted VM leaves its mesh: a member row left behind would make every later ACL reconcile name a
+        // VM that is gone, and every attach to that mesh would answer 409.
+        const meshes = yield* MeshStore;
+        const membership = yield* meshes.memberOf(tenantId, vm.value).pipe(Effect.mapError(unavailable));
+        if (Option.isSome(membership)) {
+          yield* meshes.detachMember(tenantId, membership.value.meshId, vm.value, now).pipe(Effect.mapError(unavailable));
+        }
+        yield* settleDeletedCreation(caller, proofs.scope, vm.value);
+        // Its client-session tokens die with it; a failed revoke is retried by the reaper.
+        yield* revokeVmClientSessions(tenantId, vm.value).pipe(Effect.ignore);
       }),
     ).pipe(
       // Idempotent: the caller's own already-deleted VM answers 204 again, so a lost 204 never wedges the retry.
@@ -1138,7 +735,7 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
       ),
     )
     .handle("createVm", ({ payload, headers }) =>
-      audited("vm.create", null, createVm(payload, headers["idempotency-key"], headers["x-cmux-create-priority"] === "background", createDeadlineOf(headers["x-cmux-create-deadline"])), (vm) => vm.id),
+      audited("vm.create", null, createVm(payload, headers["idempotency-key"]), (vm) => vm.id),
     )
     .handle("listVms", ({ urlParams }) => listVms(urlParams))
     .handle("resizeVm", ({ path, payload, headers }) =>
@@ -1155,55 +752,39 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
     .handle("revokeVmPublicEgress", ({ path }) =>
       audited("vm.public_egress.revoke", auditableVmId(path.vmId), revokeVmPublicEgress(path.vmId), (receipt) => receipt.id),
     )
-    .handle("startVm", ({ path, headers }) =>
-      timedStart("start", (phases) => audited(
+    .handle("startVm", ({ path }) =>
+      audited(
         "vm.start",
         auditableVmId(path.vmId),
-        withOwnedVm(path.vmId, "vm:write", "write", (caller, vm, proofs) =>
+        withOwnedVm(path.vmId, "vm:write", "write", (_caller, vm, proofs) =>
           Effect.gen(function* () {
             const upstream = yield* UpstreamClient;
-            yield* ownedAt(phases);
-            phases["vmId"] = vm.value;
-            // A team key's running and spend caps (RFD 0016): read the VM only when the key sets one.
-            yield* timedPhase(phases, "gateMs", agentStartAllows(caller, proofs.scope, upstream.getVmForWrite(vm, proofs).pipe(Effect.mapError(onRead))));
-            yield* timedPhase(phases, "reattachMs", reattachMeshAddress(caller, vm, proofs));
-            const started = yield* timedPhase(phases, "startMs", upstream.startVm(vm, proofs, {
-              tenant: caller.value.tenantId,
-              background: headers["x-cmux-create-priority"] === "background" || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined,
-            }))
+            const started = yield* upstream
+              .startVm(vm, proofs)
               .pipe(Effect.mapError(onVm("The VM cannot start now: it no longer exists or no capacity is available")));
-            phases["stateAfter"] = started.state;
             return toVm(vm.value, proofs.owns, started);
           }),
         ),
-      )),
+      ),
     )
-    .handle("resumeVm", ({ path, headers }) =>
-      timedStart("resume", (phases) => audited(
+    .handle("resumeVm", ({ path }) =>
+      audited(
         "vm.resume",
         auditableVmId(path.vmId),
-        withOwnedVm(path.vmId, "vm:write", "write", (caller, vm, proofs) =>
+        withOwnedVm(path.vmId, "vm:write", "write", (_caller, vm, proofs) =>
           Effect.gen(function* () {
             const upstream = yield* UpstreamClient;
-            yield* ownedAt(phases);
-            const current = yield* timedPhase(phases, "readMs", upstream.getVmForWrite(vm, proofs)).pipe(Effect.mapError(onRead));
+            const current = yield* upstream.getVmForWrite(vm, proofs).pipe(Effect.mapError(onRead));
             if (current.state !== "paused") {
               return yield* Effect.fail(conflict("Only a paused VM can be resumed; use start to boot a stopped VM"));
             }
-            phases["vmId"] = vm.value;
-            phases["stateBefore"] = current.state;
-            yield* timedPhase(phases, "gateMs", agentStartAllows(caller, proofs.scope, Effect.succeed(current)));
-            yield* timedPhase(phases, "reattachMs", reattachMeshAddress(caller, vm, proofs));
-            const resumed = yield* timedPhase(phases, "startMs", upstream.startVm(vm, proofs, {
-              tenant: caller.value.tenantId,
-              background: headers["x-cmux-create-priority"] === "background" || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined,
-            }))
+            const resumed = yield* upstream
+              .startVm(vm, proofs)
               .pipe(Effect.mapError(onVm("The VM cannot resume now: no capacity is available")));
-            phases["stateAfter"] = resumed.state;
             return toVm(vm.value, proofs.owns, resumed);
           }),
         ),
-      )),
+      ),
     )
     .handle("pauseVm", ({ path }) =>
       audited(
@@ -1230,17 +811,8 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
             if (current.state !== "running") {
               return yield* Effect.fail(conflict("Only a running VM can be stopped; resume a paused VM first"));
             }
-            const shut = yield* upstream.shutdownVm(vm, proofs).pipe(Effect.either);
-            // The provider failed the request: nothing ran.
-            if (Either.isLeft(shut) && shut.left.status !== null) {
-              return yield* Effect.fail(onVm("The VM did not accept the shutdown")(shut.left));
-            }
+            yield* upstream.shutdownVm(vm, proofs).pipe(Effect.mapError(onVm("The VM did not accept the shutdown")));
             const after = yield* upstream.getVmForWrite(vm, proofs).pipe(Effect.mapError(onRead));
-            // The poweroff answered a failure (status null) and the VM is not stopped: never say it stopped.
-            // A failure status from a guest that did go down (it reads stopped) is a stop.
-            if (Either.isLeft(shut) && after.state !== "stopped") {
-              return yield* Effect.fail(unavailable(shut.left));
-            }
             return toVm(vm.value, proofs.owns, after);
           }),
         ),
@@ -1257,30 +829,3 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
     )
     .handle("deleteVm", ({ path }) => deleteVmById(path.vmId))
 );
-
-/** The ledger's reason for refusing a create-intent write, from LimitsUnavailable's cause. */
-const createIntentRefusal = (e: { readonly cause: unknown }): string => {
-  const cause = e.cause;
-  const text = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "unknown";
-  return text.replace(/[^a-z0-9 .:_-]/gi, "").slice(0, 80) || "unknown";
-};
-
-/**
- * The ledger refusals (limits/ledger.ts advance) that hold for every later attempt under the same key. "idempotency
- * claim expired" is not one: the next begin re-leases the claim, so that refusal stays a retryable 503.
- */
-const FINAL_CREATE_REFUSALS: ReadonlyArray<string> = [
-  "allocation intent changed",
-  "allocation intent cannot be replaced",
-  "a completed idempotency record cannot change",
-  "creation cancellation is fenced",
-  "allocation reservation expired",
-  "fork capture intent changed",
-  "fork destination identity changed",
-];
-export const finalCreateRefusal = (operation: string): string | undefined => {
-  const prefix = "persistCreateIntent: ";
-  if (!operation.startsWith(prefix)) return undefined;
-  const reason = operation.slice(prefix.length);
-  return FINAL_CREATE_REFUSALS.includes(reason) ? reason : undefined;
-};

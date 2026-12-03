@@ -200,10 +200,7 @@
     "signupPendingBody": "Si vous avez déjà un compte, connectez-vous avec la méthode utilisée précédemment. Si vous venez de créer un compte, vérifiez votre adresse e-mail avant de vous connecter.",
     "genericTitle": "Connexion impossible",
     "genericBody": "Réessayez. Si le problème persiste, contactez l’assistance.",
-    "backToSignIn": "Retour à la connexion",
-    "chatgptLinkTitle": "Connectez-vous une fois pour associer ChatGPT",
-    "chatgptLinkBody": "Cette adresse e-mail a déjà un compte cmux. Connectez-vous avec la méthode utilisée auparavant et ChatGPT sera associé à ce compte.",
-    "chatgptEmailUnverifiedBody": "L’adresse e-mail de votre compte ChatGPT n’est pas vérifiée. Vérifiez-la auprès d’OpenAI ou connectez-vous autrement."
+    "backToSignIn": "Retour à la connexion"
   },
   "cloudPublicationAccess": {
     "title": "Vous n’avez pas accès",
@@ -2509,7 +2506,7 @@
       "socketModeDesc": "Remplacer le mode d'accès (cmuxOnly, allowAll, off). Accepte aussi cmux-only/cmux_only et allow-all/allow_all",
       "workspaceIdDesc": "Auto-défini : ID de l'espace de travail actuel",
       "surfaceIdDesc": "Auto-défini : ID de la surface actuelle",
-      "termProgramDesc": "Défini à cmux",
+      "termProgramDesc": "Défini à ghostty",
       "termDesc": "Défini à xterm-ghostty",
       "envCallout": "Les anciennes valeurs CMUX_SOCKET_MODE full et notifications sont toujours acceptées pour compatibilité.",
       "detectingCmux": "Détecter cmux",
@@ -3368,8 +3365,7 @@
       "darkArt": "Art sombre",
       "museumIcons": "Icônes des musées",
       "calm": "Calme",
-      "dore": "Doré",
-      "eastAsian": "Peinture d'Asie de l'Est"
+      "dore": "Doré"
     }
   },
   "testimonials": {
@@ -5500,9 +5496,7 @@
     "errorInvalidTotp": "Ce code à deux facteurs n'est pas valide.",
     "errorSignUpNotAllowed": "Impossible de créer de nouveaux comptes pour le moment.",
     "errorPasskey": "La connexion par clé d'accès n'a pas abouti. Réessayez ou utilisez une autre méthode.",
-    "errorGeneric": "Une erreur s'est produite. Réessayez.",
-    "errorRedirectNotAllowed": "L'adresse de connexion de ce build n'est pas autorisée sur {backend}.",
-    "backendDevelopment": "le backend de développement"
+    "errorGeneric": "Une erreur s'est produite. Réessayez."
   },
   "MobileRelease106": {
     "title": "Nouveautés de la version 1.0.6",
@@ -5538,15 +5532,5 @@
     "unavailableTitle": "Impossible de confirmer votre connexion",
     "unavailableBody": "Notre service de connexion est saturé. Patientez quelques secondes, puis rouvrez l'invitation. Vous n'avez pas besoin de vous reconnecter.",
     "retry": "Réessayer"
-  },
-  "connected": {
-    "title": "Vous êtes connecté à {app}",
-    "titleGeneric": "Vous êtes connecté",
-    "errorTitle": "Connexion à {app} impossible",
-    "errorTitleGeneric": "La connexion n'a pas abouti",
-    "body": "Revenez à cmux pour continuer.",
-    "errorBody": "Revenez à cmux et réessayez.",
-    "button": "Retour à cmux",
-    "closeHint": "Vous pouvez fermer cet onglet."
   }
 }

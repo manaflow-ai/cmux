@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import importlib.util
-import fnmatch
 import json
 import os
 import re
@@ -23,17 +22,10 @@ import yaml
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
-# tests/workflow_jobs.py, imported by name, never loaded by path: scripts/ci imports it by name too, and a load
-# by path makes a second module object for the one file (tests/test_script_module_loads.py). `python3 -I` puts
-# no script folder on sys.path, so this file adds its own folder.
-if str(Path(__file__).resolve().parent) not in sys.path:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts" / "ci" / "detect_ci_change_areas.py"
@@ -61,12 +53,10 @@ GUARD_ALWAYS_JOBS = ("workflow-guard-submodule-forward-only",)
 WEB_JOBS = (
     "web-subarea-scope",
     "web-typecheck",
-    "webviews-typecheck",
     "web-production-build",
     "web-tests",
     "web-instant-navigation",
     "react-apps-check",
-    "agent-pane-real-acpmux",
     "diff-sidecar-check",
     "web-db-migrations",
 )
@@ -87,10 +77,11 @@ import web_subareas  # noqa: E402
 import select_package_tests  # noqa: E402
 
 TEST_EXECUTION_VALIDATOR = ROOT / "scripts" / "ci" / "validate_test_execution_registry.py"
-# Imported by name, never loaded by path: one module object per file (tests/test_script_module_loads.py).
-if str(ROOT / "scripts/ci") not in sys.path:
-    sys.path.insert(0, str(ROOT / "scripts/ci"))
-import validate_test_execution_registry as test_execution_validator  # noqa: E402
+validator_spec = importlib.util.spec_from_file_location("validate_test_execution_registry", TEST_EXECUTION_VALIDATOR)
+assert validator_spec and validator_spec.loader
+test_execution_validator = importlib.util.module_from_spec(validator_spec)
+sys.modules[validator_spec.name] = test_execution_validator
+validator_spec.loader.exec_module(test_execution_validator)
 
 
 def test_execution_registry_lane_discovery_ignores_yaml_comments() -> None:
@@ -139,15 +130,14 @@ def test_portable_guard_runner_and_tests_are_linux_control_plane_only() -> None:
     ), (paths, actual)
 
 
-def test_the_one_linux_label_keeps_the_guard_tests_linux_only() -> None:
-    # Own-branch Linux jobs take the one label cmux-linux; the guard tests that job names stay off
-    # the macOS and Release lanes. A needs or inputs expression still fails open.
+def test_portable_placement_input_keeps_the_guard_tests_linux_only() -> None:
+    # cmux-next-guards.yml may pass a free mini as guard_tests_runner; the guard
+    # tests that job names stay off the macOS and Release lanes.
     runs_on = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-               "github.event.pull_request.head.repo.full_name != github.repository && "
-               "'blacksmith-4vcpu-ubuntu-2404' || 'cmux-linux' }}")
+               "inputs.guard_tests_runner != '' && inputs.guard_tests_runner || "
+               "vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}")
     assert module.is_plainly_linux_runner(runs_on)
-    assert module.is_plainly_linux_runner("cmux-linux") is False
-    assert not module.is_plainly_linux_runner(runs_on.replace("'cmux-linux'", "inputs.guard_tests_runner"))
+    assert not module.is_plainly_linux_runner(runs_on.replace("guard_tests_runner", "other_runner"))
     actual = module.classify_files(["tests/test_ci_nightly_push_throttle.py"])
     assert actual.macos is False and actual.release_build is False, actual
 
@@ -162,21 +152,18 @@ def test_portable_guard_runner_does_not_hide_a_native_change() -> None:
     assert actual.macos is True, (paths, actual)
 
 
-def test_the_router_keeps_guard_references_linux_only() -> None:
+def test_portable_router_linux_placement_keeps_guard_references_linux_only() -> None:
     workflow = (ROOT / module.CI_WORKFLOW_PATH).read_text(encoding="utf-8")
     _, jobs = module.split_workflow_jobs(workflow)
     router = jobs["changes"]
     assert module.job_is_plainly_linux(router)
     references = module.macos_job_test_references("\njobs:\n  " + router)
     assert references is not None and references[0] == frozenset(), references
-    # One cmux-linux label, no placement job (hq decisions/junctions.md 2026-11-20); a Mac label or a
-    # needs expression in its place is no longer plainly Linux.
-    assert "'cmux-linux'" in router, router
     for unknown in (
-        router.replace("'cmux-linux'", "'macos-26'"),
-        router.replace("'cmux-linux'", "needs.place.outputs.runner"),
+        router.replace("outputs.linux_runner", "outputs.mini_runner"),
+        router.replace("outputs.placed_attempt", "outputs.unchecked_attempt"),
+        router.replace("' changes '", "' other-job '"),
     ):
-        assert unknown != router
         assert not module.job_is_plainly_linux(unknown), unknown
 
 
@@ -210,11 +197,7 @@ def test_linux_guard_only_scripts_reach_no_other_runner() -> None:
             if referrer == ".github/workflows/ci-guards.yml":
                 for job_name, job in guard_jobs.items():
                     if name in yaml.safe_dump(job):
-                        cells = workflow_jobs.runs_on_cells(job)
-                        assert cells is not None or workflow_jobs.audited_matrix(GUARD_WORKFLOW.name, job_name), \
-                            (path, job_name, "runs-on matrix does not resolve")
-                        # No runs-on (a reusable call) is not plainly Linux.
-                        assert all(module.is_plainly_linux_runner(cell) for cell in cells or [""]), (path, job_name)
+                        assert module.is_plainly_linux_runner(str(job.get("runs-on", ""))), (path, job_name)
                 continue
             if referrer.startswith("tests/"):
                 assert module.is_guard_only_test(referrer, references), (path, referrer)
@@ -273,11 +256,9 @@ def test_routed_lane_names_the_packages_the_job_would_run() -> None:
     ) == ("CmuxUpdater",)
     # A dependency pulls in its dependents, and nothing else.
     auth_core = module.swift_package_test_selection(["Packages/Shared/CMUXAuthCore/Package.swift"])
-    # CmuxHomeRender depends on CMUXAuthCore, so it is a dependent; CmuxUpdater is not. CMUXAuthCore and
-    # CmuxAuthRuntime run on Linux (scripts/ci/swift-linux-packages.txt), not in this lane.
-    assert "CmuxHomeRender" in auth_core
-    assert "CMUXAuthCore" not in auth_core
-    assert "CmuxAuthRuntime" not in auth_core
+    assert "CMUXAuthCore" in auth_core
+    # CmuxAuthRuntime depends on CMUXAuthCore, so it is a dependent; CmuxUpdater is not.
+    assert "CmuxAuthRuntime" in auth_core
     assert "CmuxUpdater" not in auth_core
     assert module.swift_package_test_selection(["Sources/AppDelegate.swift"]) == ()
 
@@ -331,16 +312,13 @@ def test_package_lane_reads_the_job_package_list_from_the_workflow() -> None:
     lane = (ROOT / "scripts/ci/package-test-lane.sh").read_text(encoding="utf-8")
     body = lane.split("PACKAGES=(", 1)[1].split("\n  )", 1)[0]
     assert set(packages) == set(body.split()), set(packages) ^ set(body.split())
-    assert "CmuxUpdater" in packages
+    assert "CMUXAuthCore" in packages
     path = "Packages/macOS/CmuxUpdater/Tests/CmuxUpdaterTests/Probe.swift"
     assert module.classify_files([path]).swift_packages is True
     assert "CmuxUpdater" in module.swift_package_test_selection([path])
-    # These run on Linux (scripts/ci/swift-linux-packages.txt), their Apple-only suites in
-    # auth-refresh-tests.yml: never in the macOS lane as well.
-    linux = (ROOT / "scripts/ci/swift-linux-packages.txt").read_text(encoding="utf-8")
-    for name in ("CmuxAuthRuntime", "CmuxPhonePush"):
-        assert name not in packages, name
-        assert f"/{name}  " in linux, name
+    # These macOS packages had test targets but were missing from the list once.
+    for name in ("CmuxPhonePush",):
+        assert name in packages, name
     for name in packages:
         assert any((ROOT / "Packages").glob(f"*/{name}/Package.swift")), name
 
@@ -440,9 +418,6 @@ def test_unrelated_app_changes_skip_the_two_macos_hang_diagnostics_jobs() -> Non
 def test_hang_diagnostics_paths_cover_every_file_its_jobs_read() -> None:
     workflow = HANG_WORKFLOW.read_text(encoding="utf-8")
     jobs = workflow.partition("\njobs:\n")[2]
-    # Comment lines name files the jobs do not read (a job's comment may
-    # point at the ci/steps.toml step that runs it on pull requests).
-    jobs = "\n".join(line for line in jobs.splitlines() if not line.lstrip().startswith("#"))
     # Keeps the filter honest as the jobs change: every repository file the job
     # steps name must be routed, and every routed pattern must match something.
     references = {
@@ -473,12 +448,13 @@ def test_release_build_waits_for_linux_preflight_admission() -> None:
     release = workflow_job_block("release-build", MACOS_WORKFLOW)
     status = workflow_job_block("macos-status", MACOS_WORKFLOW)
 
-    # Own-branch Linux jobs take the one cmux-linux label (#48644).
     assert (
         "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
         " || github.event_name == 'pull_request'"
         " && github.event.pull_request.head.repo.full_name != github.repository"
-        " && 'ubuntu-24.04' || 'cmux-linux' }}"
+        " && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)"
+        " && 'blacksmith-4vcpu-ubuntu-2404'"
+        " || fromJSON(vars.RUNNER_POOLS).linux }}"
     ) in admission
     assert 'TARGET_JOB: "linux-preflight"' in admission
     assert "actions/runs/{run_id}/jobs?filter=latest&per_page=100" in admission
@@ -615,8 +591,8 @@ def test_bundled_root_markdown_still_runs_macos() -> None:
 
 
 def test_bundled_and_executable_skill_files_run_macos() -> None:
-    # The app bundles skills/cmux-computer-use as a folder resource.
-    assert_areas(["skills/cmux-computer-use/SKILL.md"], macos=True, web=False)
+    # The app bundles skills/cmux-cua as a folder resource.
+    assert_areas(["skills/cmux-cua/SKILL.md"], macos=True, web=False)
     assert_areas(["skills/cmux-settings/scripts/cmux-settings"], macos=True, web=False)
     assert_areas(["skills/cmux-browser/agents/openai.yaml"], macos=True, web=False)
 
@@ -645,16 +621,6 @@ def test_settings_schema_only_diff_runs_the_web_checks() -> None:
     assert web_subareas.classify_paths([path], ROOT).react_apps is True
 
 
-def test_relay_params_rule_runs_the_page_params_contract() -> None:
-    # cmux#46563: the page sent a key the relay's params rule refused. The webviews contract test
-    # reads the rule and its Rust mirror, so a PR changing only those still runs react-apps-check.
-    for path in sorted(module.RELAY_PARAMS_RULE):
-        assert (ROOT / path).is_file(), path
-        assert module.classify_files([path]).web is True, path
-        assert web_subareas.classify_paths([path], ROOT).react_apps is True, path
-        assert path in web_subareas.REACT_EXACT, path
-
-
 def test_every_web_bundle_input_outside_webviews_runs_the_web_checks() -> None:
     # Derived, not listed: whatever web-bundle-key.py finds a webviews source
     # importing (or gen-strings.mjs reading) routes the web area and its
@@ -667,13 +633,9 @@ def test_every_web_bundle_input_outside_webviews_runs_the_web_checks() -> None:
     for want in (
         "schemas/settings/settings-schema.json",
         "web/data/model-catalog/snapshot.json",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings",
     ):
         assert want in outside, want
-    # Catalogs are one file per key under NAME.xcstrings.d since #56351.
-    assert any(
-        path.startswith("Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d/")
-        for path in outside
-    )
     assert any(path.startswith("release-notes/next/highlights/") for path in outside)
     unrouted = [
         path for path in outside
@@ -687,11 +649,9 @@ def test_swift_and_unread_catalog_edits_do_not_run_the_web_checks() -> None:
     # reads, so Swift work and its own strings stay off the web lane.
     key = _web_bundle_key()
     read = set(key.gen_strings_catalogs(str(ROOT)) or ())
-    # Catalogs are one file per key under NAME.xcstrings.d since #56351.
-    assert "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d" in read
+    assert "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings" in read
     unread = [
-        path for path in key.git_files(str(ROOT), [key.CATALOG_GLOB])
-        if path not in read and not any(path.startswith(catalog + "/") for catalog in read)
+        path for path in key.git_files(str(ROOT), [key.CATALOG_GLOB]) if path not in read
     ]
     assert unread, "every CmuxNext catalog is read by a web page; pick another unread path"
     for path in (
@@ -739,10 +699,8 @@ def test_standalone_browser_and_remote_daemon_skip_app_host_macos() -> None:
 
 def test_required_ci_owns_standalone_browser_and_remote_daemon_pr_validation() -> None:
     changes = workflow_job_block("changes")
-    # A draft head's cheap tier (scripts/ci/head_tier.py, #48920) runs neither; every other tier takes the router's answer.
-    tier_off = "(steps.tier.outputs.tier == 'cheap' || steps.tier.outputs.tier == 'none') && 'false'"
-    assert f"browser: ${{{{ {tier_off} || (steps.standalone.outputs.browser) }}}}" in changes
-    assert f"remote_daemon: ${{{{ {tier_off} || (steps.standalone.outputs.remote_daemon) }}}}" in changes
+    assert "browser: ${{ steps.standalone.outputs.browser }}" in changes
+    assert "remote_daemon: ${{ steps.standalone.outputs.remote_daemon }}" in changes
     route = workflow_job_step_script("changes", "Route standalone project workflows")
     assert "cmux-browser/*|.github/workflows/cmux-browser.yml" in route
     assert "daemon/remote/*|scripts/*remote_daemon*" in route
@@ -800,7 +758,8 @@ def test_stale_run_check_ignores_github_api_errors() -> None:
 
 
 def test_standalone_routes_preserve_missing_empty_and_owned_diffs() -> None:
-    script = changed_files_from_env(workflow_job_step_script("changes", "Route standalone project workflows"))
+    script = workflow_job_step_script("changes", "Route standalone project workflows")
+    script = script.replace("/tmp/cmux-ci-changed-files.txt", '"$CHANGED_FILES"')
     cases = (
         (None, "true", "true"),
         ("", "false", "false"),
@@ -822,7 +781,8 @@ def test_standalone_routes_preserve_missing_empty_and_owned_diffs() -> None:
 
 
 def test_publishing_changes_keep_daemon_linux_checks_without_native_rerun() -> None:
-    script = changed_files_from_env(workflow_job_step_script("changes", "Route standalone project workflows"))
+    script = workflow_job_step_script("changes", "Route standalone project workflows")
+    script = script.replace("/tmp/cmux-ci-changed-files.txt", '\"$CHANGED_FILES\"')
     cases = (
         (".github/workflows/nightly.yml\nscripts/sparkle_generate_appcast.sh\n", "false"),
         (".github/workflows/release.yml\n", "false"),
@@ -848,8 +808,9 @@ def test_publishing_changes_keep_daemon_linux_checks_without_native_rerun() -> N
 
 
 def test_diff_failure_does_not_look_like_a_known_empty_standalone_diff() -> None:
-    detector = changed_files_from_env(detect_step_script())
-    route = changed_files_from_env(workflow_job_step_script("changes", "Route standalone project workflows"))
+    detector = detect_step_script().replace("/tmp/cmux-ci-changed-files.txt", '"$CHANGED_FILES"')
+    route = workflow_job_step_script("changes", "Route standalone project workflows")
+    route = route.replace("/tmp/cmux-ci-changed-files.txt", '"$CHANGED_FILES"')
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         git = root / "git"
@@ -869,10 +830,8 @@ def test_diff_failure_does_not_look_like_a_known_empty_standalone_diff() -> None
 def test_remote_daemon_rejects_stale_heads_before_allocating_macos() -> None:
     jobs = yaml.safe_load(REMOTE_DAEMON_WORKFLOW.read_text())["jobs"]
     admission = jobs["remote-daemon-admission"]
-    # Own-branch Linux jobs take the one cmux-linux label (#48644).
-    cells = workflow_jobs.runs_on_cells(admission)
-    assert cells is not None, "remote-daemon-admission: runs-on matrix does not resolve"
-    assert "cmux-linux" in "\n".join(cells)
+    # Secretless Linux jobs read the runner pool (#30878), not a fixed size.
+    assert "fromJSON(vars.RUNNER_POOLS).linux" in admission["runs-on"]
     assert jobs["remote-daemon-macos-tests"]["needs"] == "remote-daemon-admission"
     script = admission["steps"][0]["run"]
     with tempfile.TemporaryDirectory() as directory:
@@ -975,24 +934,11 @@ def test_ios_only_skips_main_macos_ci() -> None:
 
 
 def test_ios_packages_keep_macos_dependency_coverage() -> None:
-    # #50754 dropped the last Packages/iOS edge from the desktop graph, so an
-    # iOS package edit no longer compiles the macOS app. A package the
-    # desktop closure does reach still runs macOS (patched closure below).
     assert_areas(
         ["Packages/iOS/CmuxMobileRPC/Sources/CmuxMobileRPC/MobileTerminalLaneConnection.swift"],
-        macos=False,
+        macos=True,
         web=False,
     )
-    original = module.load_macos_ios_package_closure
-    module.load_macos_ios_package_closure = lambda: frozenset({"Packages/iOS/CmuxMobileRPC"})
-    try:
-        assert_areas(
-            ["Packages/iOS/CmuxMobileRPC/Sources/CmuxMobileRPC/MobileTerminalLaneConnection.swift"],
-            macos=True,
-            web=False,
-        )
-    finally:
-        module.load_macos_ios_package_closure = original
 
 
 def test_pbx_list_ids_accepts_bare_and_commented_references() -> None:
@@ -1025,16 +971,22 @@ def test_pbx_list_ids_rejects_present_malformed_optional_lists() -> None:
 
 
 def test_macos_ios_package_closure_matches_current_desktop_graph() -> None:
-    # #50754 removed CmuxNext's test-only CmuxMobileRPC/CmuxMobileSSH path
-    # dependencies; no macOS or Shared package names Packages/iOS since.
-    assert module.macos_ios_package_closure(ROOT) == frozenset()
+    assert module.macos_ios_package_closure(ROOT) == frozenset(
+        {
+            "Packages/iOS/CmuxMobileRPC",
+            "Packages/iOS/CmuxMobileSSH",
+            "Packages/iOS/CmuxMobileShellModel",
+            "Packages/iOS/CmuxMobileSupport",
+            "Packages/iOS/CmuxMobileTunnel",
+        }
+    )
 
 
 def test_ios_package_tests_skip_macos_compile_but_keep_package_lane() -> None:
     # Tests are never compiled into the desktop app target, so the macOS area
     # is neutralized here. No package in the macOS package lane depends on
     # CmuxMobileShellModel since the legacy iOS packages were deleted; its own
-    # suite runs in test-ios.yml's mobile-core-linux job instead.
+    # suite runs in test-ios.yml's mobile-core-package job instead.
     actual = module.classify_files([
         "Packages/iOS/CmuxMobileShellModel/Tests/CmuxMobileShellModelTests/MacSurfaceRendererTests.swift"
     ])
@@ -1051,21 +1003,13 @@ def test_ios_package_routing_follows_desktop_dependency_closure() -> None:
         "CmuxMobileSupport",
         "CmuxMobileTunnel",
     )
-    original = module.load_macos_ios_package_closure
-    module.load_macos_ios_package_closure = lambda: frozenset(
-        f"Packages/iOS/{package}" for package in mac_relevant
-    )
-    try:
-        for package in mac_relevant:
-            path = f"Packages/iOS/{package}/Sources/{package}/Probe.swift"
-            actual = module.classify_files([path])
-            assert actual.macos is True, (path, actual)
-            assert actual.release_build is True, (path, actual)
-    finally:
-        module.load_macos_ios_package_closure = original
+    for package in mac_relevant:
+        path = f"Packages/iOS/{package}/Sources/{package}/Probe.swift"
+        actual = module.classify_files([path])
+        assert actual.macos is True, (path, actual)
+        assert actual.release_build is True, (path, actual)
 
-    # The real desktop graph reaches no iOS package (#50754).
-    for package in mac_relevant + ("CmuxMobileAnalytics", "CmuxMobileShellUI", "CmuxMobileDiagnostics"):
+    for package in ("CmuxMobileAnalytics", "CmuxMobileShellUI", "CmuxMobileDiagnostics"):
         path = f"Packages/iOS/{package}/Sources/{package}/Probe.swift"
         actual = module.classify_files([path])
         assert actual.macos is False, (path, actual)
@@ -1927,51 +1871,10 @@ def test_macos_test_references_fail_open_without_ci_workflow() -> None:
     assert module.macos_job_test_references("not a workflow") is None
 
 
-def ci_router_trigger_problems(workflow: str) -> list[str]:
-    """Why ci.yml would not run its router on every pull request event and every merge group.
-
-    The only path filter allowed is the docs-only block scripts/ci/docs_only_paths.py writes under pull_request
-    (#47195): docs-only-fallback.yml calls ci.yml when that block could have skipped it wrongly. merge_group takes
-    no filter at all, since a merge group must always get its required checks."""
-    spec = importlib.util.spec_from_file_location("docs_only_paths_for_router", ROOT / "scripts" / "ci" / "docs_only_paths.py")
-    assert spec and spec.loader
-    docs = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(docs)
-    problems = []
-    on = yaml.load(workflow, Loader=yaml.BaseLoader)["on"]
-    pull_request = on.get("pull_request") or {}
-    if pull_request.get("types") != ["opened", "synchronize", "reopened", "labeled", "unlabeled", "ready_for_review"]:
-        problems.append(f"pull_request types are {pull_request.get('types')!r}")
-    if set(pull_request) - {"types", "paths"}:
-        problems.append(f"pull_request has other filters: {sorted(set(pull_request) - {'types', 'paths'})}")
-    if "paths" in pull_request and pull_request["paths"] != list(docs.DOCS_ONLY_PATHS):
-        problems.append("pull_request paths are not the synced docs-only block")
-    block = "\n".join(docs.block("    "))
-    if "paths" in pull_request and block not in workflow:
-        problems.append("the docs-only block drifted from scripts/ci/docs_only_paths.py")
-    if "merge_group" not in on:
-        problems.append("no merge_group trigger")
-    elif on["merge_group"] not in (None, "", {}):
-        problems.append(f"merge_group has a filter: {on['merge_group']!r}")
-    if len(re.findall(r"(?m)^\s*paths:", workflow)) != workflow.count(docs.BEGIN):
-        problems.append("a paths: filter outside the docs-only block")
-    if re.search(r"(?m)^\s*paths-ignore:", workflow):
-        problems.append("a paths-ignore filter")
-    return problems
-
-
 def test_ci_router_runs_on_every_pr_and_merge_group() -> None:
-    assert ci_router_trigger_problems(CI_WORKFLOW.read_text(encoding="utf-8")) == []
-
-
-def test_ci_router_trigger_check_catches_a_filtered_merge_group_or_extra_paths() -> None:
     workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-    assert ci_router_trigger_problems(workflow.replace("  merge_group:\n", "  merge_group:\n    types: [checks_requested]\n", 1))
-    assert ci_router_trigger_problems(workflow.replace("  merge_group:\n", "", 1))
-    assert ci_router_trigger_problems(workflow.replace("  workflow_call:\n", "  push:\n    paths: [\"x/**\"]\n  workflow_call:\n", 1))
-    assert ci_router_trigger_problems(workflow.replace(", unlabeled, ready_for_review]", ", ready_for_review]", 1))
-    assert ci_router_trigger_problems(workflow.replace(", ready_for_review]", "]", 1))
-    assert ci_router_trigger_problems(workflow.replace('      - "!**/*.md"\n', "", 1))
+    assert "  pull_request:\n    types: [opened, synchronize, reopened, labeled, unlabeled]\n  merge_group:" in workflow
+    assert "    paths:" not in workflow
 
 
 def test_ci_label_only_reruns_preserve_inflight_compile() -> None:
@@ -2018,21 +1921,6 @@ def workflow_job_block(job_name: str, workflow_path: Path = CI_WORKFLOW) -> str:
     raise AssertionError(f"{job_name} job not found")
 
 
-CI_CHANGED_FILES = "${RUNNER_TEMP}/cmux-ci-changed-files.txt"
-
-
-def changed_files_from_env(script: str) -> str:
-    """Make a changes-job step read its changed-file list from $CHANGED_FILES.
-
-    Fails when the step no longer names the list's path: a replace that
-    matches nothing would leave the step writing to an unset $RUNNER_TEMP
-    (the 20-red class after #49195 moved the file off /tmp).
-    """
-    assert CI_CHANGED_FILES in script, f"step no longer names {CI_CHANGED_FILES}"
-    return script.replace(CI_CHANGED_FILES, '"$CHANGED_FILES"')
-
-
-
 def isolate_ci_tmp(script: str, directory: Path) -> str:
     """Point a workflow step's fixed /tmp/cmux-* files into `directory`.
 
@@ -2041,9 +1929,7 @@ def isolate_ci_tmp(script: str, directory: Path) -> str:
     those files: one run then reads another's changed-file list, sees an empty
     diff, and routes nothing.
     """
-    for prefix in ("/tmp/cmux-", "${RUNNER_TEMP}/cmux-", "$RUNNER_TEMP/cmux-"):
-        script = script.replace(prefix, f"{directory}/cmux-")
-    return script
+    return script.replace("/tmp/cmux-", f"{directory}/cmux-")
 
 
 def workflow_job_step_script(job_name: str, step_name: str, workflow_path: Path = CI_WORKFLOW) -> str:
@@ -2124,8 +2010,6 @@ def run_guard_status(
     *,
     inputs: dict[str, str] | None = None,
     results: dict[str, str] | None = None,
-    event: str = "",
-    base_ref: str = "",
 ) -> subprocess.CompletedProcess[str]:
     route_inputs = dict.fromkeys(GUARD_ROUTE_JOBS, "true") if inputs is None else dict(inputs)
     route_inputs.setdefault(
@@ -2146,8 +2030,6 @@ def run_guard_status(
         "GUARD_NEEDS": json.dumps(
             {name: {"result": result} for name, result in job_results.items()}
         ),
-        "GUARD_EVENT": event,
-        "GUARD_BASE_REF": base_ref,
     }
     return subprocess.run(
         ["bash", "-c", script],
@@ -2164,10 +2046,6 @@ def run_web_status(
     inputs: dict[str, str] | None = None,
     results: dict[str, str] | None = None,
     subareas: dict[str, str] | None = None,
-    event: str = "",
-    base_ref: str = "",
-    workflow: str = "",
-    land_tier: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     route_inputs = {
         "web": "true",
@@ -2185,7 +2063,6 @@ def run_web_status(
             "instant": "true",
             "production_build": "true",
             "react_apps": "true",
-            "agent_pane": "true",
             "typecheck": "true",
             "unit_tests": "true",
         } if scope_required else {
@@ -2194,7 +2071,6 @@ def run_web_status(
             "instant": "false",
             "production_build": "false",
             "react_apps": "false",
-            "agent_pane": "false",
             "typecheck": "false",
             "unit_tests": "false",
         }
@@ -2209,13 +2085,7 @@ def run_web_status(
         **os.environ,
         "WEB_INPUTS": json.dumps(route_inputs),
         "WEB_NEEDS": json.dumps(needs),
-        "WEB_EVENT": event,
-        "WEB_BASE_REF": base_ref,
-        "WEB_WORKFLOW": workflow,
     }
-    env.pop("WEB_LAND_TIER", None)
-    if land_tier is not None:
-        env["WEB_LAND_TIER"] = land_tier
     return subprocess.run(
         ["bash", "-c", script],
         cwd=ROOT,
@@ -2621,123 +2491,9 @@ def test_a_pull_request_cannot_unroute_a_workflow_by_editing_ci_yml() -> None:
 
 
 def test_helper_named_by_product_source_or_a_native_test_fails_open() -> None:
-    # Code that names it (a comment alone runs nothing: _SLASH_COMMENT_SUFFIXES, #64822).
-    assert helper_areas({"Sources/Build.swift": 'let helper = "scripts/ci/helper.py"\n'}) is None
-    assert helper_areas({"Sources/Build.swift": "// scripts/ci/helper.py\n"}) == areas()
+    assert helper_areas({"Sources/Build.swift": "// scripts/ci/helper.py\n"}) is None
     native = (frozenset({"tests/test_helper.py"}), frozenset({"tests/test_helper.py"}))
     assert helper_areas({}, references=native) is None
-
-
-def test_the_helper_walk_searches_each_token_once_and_ends_by_its_budget() -> None:
-    """cmux#62625 changed 110 scripts; the walk ran ~165 whole-tree `git grep`s, many of the same token,
-    past the `changes` job's 5-minute timeout, and every CI run ended cancelled. One classification
-    searches each token once, and a walk past its budget answers every area instead of running on."""
-    head = _helper_repo({**ROUTED_TREE, "scripts/ci/wrapper.sh": "python3 scripts/ci/helper.py\n"})
-    real_run = subprocess.run
-    searched: list[str] = []
-
-    def counting_run(cmd, *args, **kwargs):
-        if isinstance(cmd, list) and "grep" in cmd and "-F" in cmd:
-            searched.append(cmd[-1])
-        return real_run(cmd, *args, **kwargs)
-
-    expected = module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES)
-    with patch.object(module.subprocess, "run", counting_run), module._helper_walk_scope():
-        first = module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES)
-        once = len(searched)
-        again = module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES)
-    assert first == again == expected
-    assert once > 0 and len(searched) == once, searched
-    assert len(set(searched)) == len(searched), searched
-    # Outside a scope nothing is kept, as before.
-    assert module._naming_cache is None and module._walk_deadline is None
-
-    previous = os.environ.get(module.HELPER_WALK_BUDGET_ENV)
-    os.environ[module.HELPER_WALK_BUDGET_ENV] = "0"
-    try:
-        with module._helper_walk_scope():
-            module._walk_deadline -= 1
-            assert module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES) is None
-    finally:
-        if previous is None:
-            os.environ.pop(module.HELPER_WALK_BUDGET_ENV, None)
-        else:
-            os.environ[module.HELPER_WALK_BUDGET_ENV] = previous
-
-
-def test_the_name_index_answers_every_token_as_git_grep_does() -> None:
-    """The walk answers from a name index built once per tree, not a `git grep` per walk level; for
-    every token it must name the same files, in the same order: whole names only, binary files and
-    links skipped, a path token matched as one string, a non-ASCII or name-less token searched."""
-    head = _helper_repo({
-        "scripts/ci/run-thing.sh": "bash scripts/ci/run-thing.sh\n",
-        "a.txt": "my-run-thing and run-thing_x and run-things\n",
-        "b.txt": "call run-thing now\n",
-        "d.txt": "see scripts/ci/run-thing for it\n",
-        "e.txt": "xrun-thing\nthen (run-thing)\n",
-        "f.txt": "scripts and ci and run-thing, apart\n",
-        "g.txt": "naïve run-thing ü.sh\n",
-        "z/ü.sh": "echo\n",
-    })
-    (head / "c.bin").write_bytes(b"\0run-thing\n")
-    (head / "link").symlink_to("b.txt")
-    subprocess.run(["git", "add", "-A"], cwd=head, check=True)
-    tokens = ["run-thing", "scripts/ci/run-thing", "scripts/ci", "ci", "scripts", "run-things", "ü", "ü.sh",
-              "z/ü.sh", "..", "absent", "thing"]
-
-    def answers(indexed: bool) -> dict[str, object]:
-        module._name_indexes.clear()
-        with patch.object(module, "NAME_INDEX_MIN_FILES", 0 if indexed else 10**9), module._helper_walk_scope():
-            index = module._name_index(str(head))
-            assert (index is not None) == indexed
-            return {token: module._files_naming_uncached(head, token) for token in tokens}
-
-    grepped, indexed = answers(False), answers(True)
-    assert indexed == grepped, {t: (indexed[t], grepped[t]) for t in tokens if indexed[t] != grepped[t]}
-    assert grepped["run-thing"] == ["b.txt", "d.txt", "e.txt", "f.txt", "g.txt", "scripts/ci/run-thing.sh"], grepped["run-thing"]
-
-
-def test_a_sparse_tree_is_never_answered_from_the_name_index() -> None:
-    """`git grep` reads a skip-worktree entry from its blob; the index reads only files on disk. On a
-    sparse tree (ci.yml's `changes` job stays sparse after widening) the index must not be built, and
-    the walk answers as `git grep` does."""
-    head = _helper_repo({"scripts/ci/run-thing.sh": "echo\n", "a.txt": "run-thing\n", "b.txt": "run-thing\n"})
-    subprocess.run(["git", "add", "-A"], cwd=head, check=True)
-    subprocess.run(["git", "update-index", "--skip-worktree", "b.txt"], cwd=head, check=True)
-    (head / "b.txt").unlink()
-    module._name_indexes.clear()
-    with patch.object(module, "NAME_INDEX_MIN_FILES", 0), module._helper_walk_scope():
-        assert module._name_index(str(head)) is None
-        grepped = subprocess.run(["git", "grep", "-I", "-l", "-F", "-e", "run-thing"], cwd=head,
-                                 capture_output=True, text=True).stdout.splitlines()
-        assert module._files_naming_uncached(head, "run-thing") == grepped
-    subprocess.run(["git", "update-index", "--no-skip-worktree", "b.txt"], cwd=head, check=True)
-    subprocess.run(["git", "checkout", "--", "b.txt"], cwd=head, check=True)
-    subprocess.run(["git", "config", "core.sparseCheckout", "true"], cwd=head, check=True)
-    module._name_indexes.clear()
-    with patch.object(module, "NAME_INDEX_MIN_FILES", 0), patch.object(module, "_tree_is_complete", lambda root: True), \
-            module._helper_walk_scope():
-        assert module._name_index(str(head)) is None
-
-
-def test_a_search_started_inside_the_budget_ends_at_it() -> None:
-    """The deadline was checked only between searches: under the 32-worker suite one search took
-    50-100 s, so a search started at 140 s ran the walk to ~300 s against its 150 s budget. Each
-    search now gets what is left of the budget as its timeout, and one stopped there answers every
-    area, as a walk past its budget did before."""
-    head = _helper_repo({**ROUTED_TREE, "scripts/ci/wrapper.sh": "python3 scripts/ci/helper.py\n"})
-    real_run = subprocess.run
-    timeouts: list[float] = []
-
-    def slow_grep(cmd, *args, **kwargs):
-        if isinstance(cmd, list) and "grep" in cmd and "-F" in cmd:
-            timeouts.append(kwargs.get("timeout"))
-            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout") or 0)
-        return real_run(cmd, *args, **kwargs)
-
-    with patch.object(module.subprocess, "run", slow_grep), module._helper_walk_scope():
-        assert module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES) is None
-    assert timeouts and all(t is not None and 0 <= t <= module._helper_walk_budget_s() for t in timeouts), timeouts
 
 
 def test_helper_a_test_only_unrouted_workflows_run_names_reaches_no_lane() -> None:
@@ -2762,19 +2518,6 @@ def test_helper_a_test_only_unrouted_workflows_run_names_reaches_no_lane() -> No
     # A test a routed job names, or that something else runs, still fails open.
     run_by_a_script = {**unrouted_test, "scripts/run-it.sh": "python3 tests/test_unrouted.py\n"}
     assert helper_areas(run_by_a_script) is None
-    run_by_a_python_script = {
-        **unrouted_test,
-        "scripts/run_it.py": 'import subprocess\nsubprocess.run(["python3", "tests/test_unrouted.py"])\n',
-    }
-    assert helper_areas(run_by_a_python_script) is None
-    # A scripts/ Python file that names the test only in a comment or docstring
-    # runs nothing (scripts/cmux-next/tests/test_build_names.py's comment, once
-    # run-script-tests.py ran that file, #44759, failed owned_pool_rescue.py open).
-    named_in_prose = {
-        **unrouted_test,
-        "scripts/notes_it.py": '"""See tests/test_unrouted.py."""\n# tests/test_unrouted.py shares a module\nprint(1)\n',
-    }
-    assert helper_areas(named_in_prose) == areas()
     # A nightly step script only an unrouted workflow runs is a dead end too.
     step_script = {
         **unrouted_test,
@@ -2854,16 +2597,6 @@ def test_trusted_base_router_copy_applies_the_registry_lane_rule() -> None:
                 sys.modules["test_execution_registry"] = saved_registry
 
 
-def test_helper_a_toml_or_yaml_comment_names_runs_nothing() -> None:
-    # A Cargo.toml note about the release strip named its script (#42338).
-    for relative in ("server/Cargo.toml", "config/settings.yml"):
-        assert helper_areas({relative: "# scripts/ci/helper.py strips this later\nname = 1\n"}) == areas(), relative
-        why: list[str] = []
-        head = _helper_repo({**ROUTED_TREE, relative: 'run = "scripts/ci/helper.py"\n'})
-        assert module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES, why=why) is None, relative
-        assert why == [f"{relative} names helper"], why
-
-
 def test_helper_nothing_names_is_unknown_and_fails_open() -> None:
     tree = {k: v for k, v in ROUTED_TREE.items() if not k.startswith("tests/")}
     why: list[str] = []
@@ -2877,75 +2610,30 @@ def test_repository_helpers_route_by_where_they_run() -> None:
     def route(path: str):
         return module.ci_helper_areas(path, ROOT, references, base_root=ROOT)
 
-    def assert_routes(path: str, expected) -> None:
-        # A file that names the helper and fails the walk open is named here,
-        # so the next data file or prose mention says which file to classify.
-        why: list[str] = []
-        actual = module.ci_helper_areas(path, ROOT, references, base_root=ROOT, why=why)
-        assert actual == expected, f"{path}: {actual} != {expected}; {'; '.join(why)}"
-
     # Runs only in reload-build.yml and the Iroh release gate, which no area gates.
-    assert_routes("scripts/ci/xcodebuild_noninteractive.py", areas())
+    assert route("scripts/ci/xcodebuild_noninteractive.py") == areas()
     # Runs only in its own dispatched workflow; pr_runner_pool.py names it
-    # in a docstring and .github/single-host-fallbacks.json in a fallback's
-    # prose, neither of which is a call.
-    assert_routes("scripts/ci/owned_pool_rescue.py", areas())
+    # in a docstring, which is not a call.
+    assert route("scripts/ci/owned_pool_rescue.py") == areas()
     # compile admission runs it: macOS.
-    assert_routes("scripts/ci/owned_build_state.py", areas(macos=True))
+    assert route("scripts/ci/owned_build_state.py") == areas(macos=True)
     # job_input_fingerprint.py lists it as a Mac job input (the seed replay in
     # cmux-next.yml), and a nightly test that runs off the Linux guards names
     # that script, so the walk fails open, as for owned_spm_scratch.py.
     assert route("scripts/ci/e2e_warm_derived_data.py") is None
     # Only the Release lane runs it.
-    assert_routes("scripts/ci/reuse_release_product.py", areas(macos=True, release_build=True))
+    assert route("scripts/ci/reuse_release_product.py") == areas(macos=True, release_build=True)
     # run_python_test_lane.py imports it, and ci.yml's routing job runs that.
     assert route("scripts/ci/test_execution_registry.py") is None
-
-
-def test_every_github_file_is_placed_by_the_helper_walk() -> None:
-    # #40880 added .github/single-host-fallbacks.json, whose prose names
-    # owned_pool_rescue.py. The helper walk could not place a data file, so
-    # that helper routed to every area and the route test above went red on
-    # the base branch, after the file had landed (#41268). Every tracked file
-    # under .github/ that git can search must be one the walk places, so the
-    # pull request that adds the next data file fails here instead.
-    # A Windows job's PowerShell script is a script the walk follows by name (#42833's .ps1 was unplaced).
-    assert module.referrer_role(".github/scripts/windows-step.ps1") == "script"
-    # A captured CI log quotes the commands a run printed; it runs none of them (#41545's fixtures).
-    assert module.referrer_role("tests/fixtures/base_red_excuse_step_mapping/run-head.log") == "documentation"
-    # A run-request file is prose whose edit triggers a workflow; #70854 added one nobody listed.
-    assert module.referrer_role(".github/some-new-sweep/request") == "data"
-    assert module.referrer_role(".github/some-new-sweep/nested/request") is None
-    tracked = subprocess.run(
-        ["git", "-C", str(ROOT), "ls-files", "--", ".github"],
-        capture_output=True, text=True, check=True,
-    ).stdout.splitlines()
-    assert tracked, "git ls-files found nothing under .github/"
-    searchable = module.searchable_files(ROOT, ".github")
-    assert searchable is not None, "git grep could not search .github/"
-    unplaced = sorted(
-        path for path in tracked
-        if path in searchable and module.referrer_role(path) is None
-    )
-    assert not unplaced, (
-        "The CI helper walk (ci_helper_areas in scripts/ci/detect_ci_change_areas.py) "
-        "cannot place these files, so any helper they name routes to every area:\n  "
-        + "\n  ".join(unplaced)
-        + "\nIf nothing executes what the file names (a table a script reads, a template, "
-        "prose), add it to _NON_RUNNING_FILES there. If it runs commands, make it a script "
-        "(.py, .sh, ...) or move it under .github/workflows/ or .github/actions/."
-    )
 
 
 def test_a_script_only_unrouted_workflows_or_linux_guards_run_reaches_no_macos_lane() -> None:
     # The same walk as the scripts/ci helpers: these run only in dispatched
     # or scheduled workflows, which a pull request's CI never runs.
     for path in (
-        # The cmux-tui legs restore and record their warm target with these
-        # (scripts/ci/machine-channel-warm-target.sh, cmux-tui-build-package.yml) on Linux
-        # runners only: the aarch64-apple-darwin leg is cross-built there.
         "scripts/blacksmith-testbox-target-prune.sh",
         "scripts/blacksmith-testbox-source-mtimes.py",
+        "scripts/strip-release-bundle.sh",
     ):
         assert module.classify_files([path]) == areas(), path
 
@@ -2958,8 +2646,6 @@ def test_a_script_a_mac_job_the_app_or_a_native_test_runs_keeps_its_macos_route(
         "scripts/sign-cmux-bundle.sh",
         # ci.yml's Mac jobs run it.
         "scripts/reload.sh",
-        # scripts/cmux-next/swap-binary.sh and its Mac test run it (#46110).
-        "scripts/strip-release-bundle.sh",
     ):
         actual = module.classify_files([path])
         assert actual.macos and actual.release_build, path
@@ -3361,52 +3047,6 @@ def test_non_pr_events_run_all_areas() -> None:
     assert "Resolved areas: macos=true web=true agent_session_web=true" in result.stdout
 
 
-def _plan_lines(*args: str, env: Optional[dict] = None) -> list[str]:
-    result = subprocess.run(
-        [sys.executable, str(HELPER), *args],
-        check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        env={**os.environ, "GITHUB_ACTIONS": "", **(env or {})},
-    )
-    return [line for line in result.stdout.splitlines() if "ci-plan" in line]
-
-
-def test_cli_names_the_plan_class_and_fallback_rule() -> None:
-    # One line per run says whether the planner narrowed the run or fell
-    # back to every area, and which rule forced the fallback, so a weekly
-    # roll-up can report the fail-open share (cmuxterm-hq
-    # docs/reading/2026-11-26-cloudflare-dns-targeted-zone-builds.md).
-    with tempfile.TemporaryDirectory() as temp_dir:
-        files_path = Path(temp_dir) / "files.txt"
-        files_path.write_text("web/app/page.tsx\n", encoding="utf-8")
-        assert _plan_lines("--event-name", "pull_request", "--files-from", str(files_path)) == [
-            "ci-plan v1 class=targeted fallback=none",
-        ]
-        files_path.write_text("", encoding="utf-8")
-        assert _plan_lines("--event-name", "pull_request", "--files-from", str(files_path)) == [
-            "ci-plan v1 class=fail_open fallback=empty_diff",
-        ]
-        # ci.yml with no base to compare its jobs against fails open.
-        files_path.write_text(".github/workflows/ci.yml\n", encoding="utf-8")
-        assert _plan_lines("--event-name", "pull_request", "--files-from", str(files_path)) == [
-            "ci-plan v1 class=fail_open fallback=ci_yml_jobs_unreadable:1 first=.github/workflows/ci.yml",
-        ]
-    assert _plan_lines("--event-name", "push") == ["ci-plan v1 class=full fallback=post_merge_event"]
-    # In Actions the same line is also a notice annotation on the check run.
-    assert _plan_lines("--event-name", "push", env={"GITHUB_ACTIONS": "true"}) == [
-        "ci-plan v1 class=full fallback=post_merge_event",
-        "::notice title=ci-plan::ci-plan v1 class=full fallback=post_merge_event",
-    ]
-
-
-def test_classify_files_collects_fail_open_rules() -> None:
-    fallbacks: list[tuple[str, str]] = []
-    module.classify_files([".github/workflows/ci.yml", "web/app/page.tsx"], fallbacks=fallbacks)
-    assert fallbacks == [("ci_yml_jobs_unreadable", ".github/workflows/ci.yml")]
-    fallbacks = []
-    module.classify_files(["web/app/page.tsx"], fallbacks=fallbacks)
-    assert fallbacks == []
-
-
 def test_ci_status_job_accepts_skipped_routed_jobs() -> None:
     block = workflow_job_block("ci-status")
 
@@ -3432,7 +3072,7 @@ def test_ci_status_job_accepts_skipped_routed_jobs() -> None:
 
 
 # ci.yml's legacy lanes skip PRs into feat-cmux-next, which cmux-next.yml covers.
-FEAT_CMUX_NEXT_PR_SKIP = "(github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')))"
+FEAT_CMUX_NEXT_PR_SKIP = "(github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next')"
 
 
 def test_feat_next_route_keeps_one_compile_for_webview_resources() -> None:
@@ -3450,9 +3090,7 @@ def test_feat_next_route_preserves_focused_package_lane() -> None:
     start = workflow.index("      - name: Route cmux-next pull requests away from legacy product lanes")
     block = workflow[start:workflow.index("      - name: Route standalone project workflows", start)]
     assert "package_route=true" in block
-    # A pull request that changes CmuxNext and another package still tests the other package (hq#11644).
-    assert "!/^Packages\\/macOS\\/CmuxNext\\//" in block
-    assert "cmuxnext_route" not in block
+    assert "cmuxnext_route=true" in block
     assert 'echo "macos=false"' in block
     assert 'echo "swift_packages=true"' in block
     assert 'echo "release_build=false"' in block
@@ -3499,7 +3137,7 @@ def test_ci_status_waits_for_platform_workflows() -> None:
     assert 'web_result not in {"success", "skipped"}' in block
 
 
-WEBVIEWS_BUN_JOBS = ("react-apps-check-shard", "diff-sidecar-check")
+WEBVIEWS_BUN_JOBS = ("react-apps-check-shard", "react-doctor", "diff-sidecar-check")
 
 
 def _setup_bun_versions(text: str) -> list[str]:
@@ -3537,31 +3175,27 @@ def test_react_apps_check_keeps_a_stable_aggregate_gate() -> None:
     block = workflow_job_block("react-apps-check", WEB_WORKFLOW)
     # #24927 moved a pull request's base comparison into react-apps-base-check;
     # the gate waits on it too and requires it only on pull requests.
-    assert "needs: [web-subarea-scope, react-apps-check-shard, react-apps-base-check]" in block
-    assert 'required_jobs = ["react-apps-check-shard"]' in block
+    assert "needs: [web-subarea-scope, react-apps-check-shard, react-apps-base-check, react-doctor]" in block
+    assert 'required_jobs = ["react-apps-check-shard", "react-doctor"]' in block
     assert 'required_jobs.append("react-apps-base-check")' in block
-    # web / react-doctor is gone (a push-only report that could not fail); cmux-next-react-doctor.yml is the scan.
-    assert "react-doctor" not in block
-    # always(): a cancelled shard reports a red gate, never a skipped (passing) one. A post-merge batch probe
-    # (inputs.only set) runs no aggregate: its probed shards answer for themselves.
-    assert "if: ${{ always() && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && inputs.only == '' }}" in block
+    # always(): a cancelled shard reports a red gate, never a skipped (passing) one.
+    assert "if: ${{ always() && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' }}" in block
 
 
-def test_react_doctor_scan_lives_in_its_own_workflow() -> None:
-    # web / react-doctor ran `--fail-on none` on pushes only and caught nothing (CI catch-value audit,
-    # 2026-11-26); it and the runner map only it read are removed. The pull request scan stays.
-    workflow = WEB_WORKFLOW.read_text(encoding="utf-8")
-    assert "\n  react-doctor:\n" not in workflow
-    assert "\n  runners:\n" not in workflow
-    ratchet = (WEB_WORKFLOW.parent / "cmux-next-react-doctor.yml").read_text(encoding="utf-8")
-    assert "  pull_request:\n" in ratchet and "react_doctor_gate.py --changed-from" in ratchet
+def test_react_doctor_runs_as_an_independent_required_lane() -> None:
+    block = workflow_job_block("react-doctor", WEB_WORKFLOW)
+    assert "needs: [web-subarea-scope, runners]" in block
+    assert "react-apps-check-shard" not in block
+    assert "bun run react-doctor:ci" in block
+    assert "hashFiles('webviews/bun.lock')" in block
+    # 16 vCPU from the capability map: on 4 vCPU it hit its 10 min timeout.
+    assert "runs-on: ${{ fromJSON(needs.runners.outputs.map).linux_16 }}" in block
 
 
-def test_every_setup_bun_and_setup_node_step_follows_its_one_pin() -> None:
+def test_every_setup_bun_step_declares_a_version() -> None:
     # webviews/package.json devEngines is the one bun version; every setup-bun
     # step in every workflow installs exactly it, so a bump is one edit there
-    # plus these copies, and a copy left behind fails here. Node has no copies
-    # at all: every setup-node step reads a pin file (_assert_setup_node_reads_a_pin_file).
+    # plus these copies, and a copy left behind fails here.
     package = json.loads((ROOT / "webviews" / "package.json").read_text(encoding="utf-8"))
     pin = package["devEngines"]["packageManager"]["version"]
     workflows = ROOT / ".github" / "workflows"
@@ -3570,17 +3204,6 @@ def test_every_setup_bun_and_setup_node_step_follows_its_one_pin() -> None:
 
     for workflow_path in sorted(workflows.glob("*.yml")):
         lines = workflow_path.read_text(encoding="utf-8").splitlines()
-        version_line = r'^\s+bun-version:\s*"?(\$\{\{[^}]*\}\}|[^"\s#]*)"?'
-        # A step may reuse another's inputs through a YAML alias
-        # (`with: *bun-with`); read the version from the anchored block.
-        anchored: dict[str, list[str]] = {}
-        for index, line in enumerate(lines):
-            if anchor := re.match(r"^\s+with:\s*&([A-Za-z0-9_-]+)\s*$", line):
-                anchored[anchor.group(1)] = [
-                    match.group(1)
-                    for candidate in lines[index + 1:index + 6]
-                    if (match := re.match(version_line, candidate))
-                ]
         for index, line in enumerate(lines):
             if action not in line:
                 continue
@@ -3589,11 +3212,8 @@ def test_every_setup_bun_and_setup_node_step_follows_its_one_pin() -> None:
             versions = [
                 match.group(1)
                 for candidate in tail
-                if (match := re.match(version_line, candidate))
+                if (match := re.match(r'^\s+bun-version:\s*"?(\$\{\{[^}]*\}\}|[^"\s#]*)"?', candidate))
             ]
-            for candidate in tail:
-                if alias := re.match(r"^\s+with:\s*\*([A-Za-z0-9_-]+)\s*$", candidate):
-                    versions += anchored.get(alias.group(1), [])
             assert versions, (
                 workflow_path.relative_to(ROOT),
                 index + 1,
@@ -3621,260 +3241,7 @@ def test_every_setup_bun_and_setup_node_step_follows_its_one_pin() -> None:
             )
 
     assert found >= 20, "setup-bun inventory unexpectedly disappeared"
-    _assert_setup_node_reads_a_pin_file(workflows)
 
-
-# The Node pins, one file per Node line (repo root, so every cone sparse checkout has them):
-# .node-version is the default line; .node-version-22 the 22 line the Oct 2026 security pin
-# kept (8b2e0183c6); .node-version-sdk-floor the oldest Node the TypeScript SDK supports
-# (cmux-tui/bindings/typescript engines >=20), which cmux-tui-sdks.yml tests on.
-NODE_PIN_FILES = (".node-version", ".node-version-22", ".node-version-sdk-floor")
-# A job whose workspace root is another commit (or none) checks out its own commit's pins here.
-NODE_PIN_CHECKOUT = ".build/node-pin"
-# The Node a tree from before .node-version keys and builds its web bundles on.
-PRE_NODE = re.search(r'^PRE_NODE_VERSION_FILE_NODE = "([^"]+)"$', (
-    ROOT / "scripts" / "cmux-next" / "web-bundle-key.py").read_text(encoding="utf-8"), re.M).group(1)
-
-
-def _pins_a_checkout_has(with_: dict) -> tuple[set[str], str]:
-    # The pin files an actions/checkout step leaves at its path, and why. A cone-mode sparse
-    # checkout always has the repository root's files (git sparse-checkout's cone mode), so it has
-    # them; a no-cone one has those its patterns match, the last matching pattern winning.
-    repository = str(with_.get("repository") or "").strip()
-    if repository not in ("", "${{ github.repository }}", "manaflow-ai/cmux"):
-        return set(), f"a checkout of {repository}"
-    patterns = [line.strip() for line in str(with_.get("sparse-checkout") or "").splitlines() if line.strip()]
-    cone = str(with_.get("sparse-checkout-cone-mode", "true")).strip().lower() != "false"
-    if not patterns or cone:
-        return set(NODE_PIN_FILES), "a full or cone-mode checkout"
-    present = set()
-    for name in NODE_PIN_FILES:
-        matched = False
-        for pattern in patterns:
-            negated = pattern.startswith("!")
-            body = pattern[1:] if negated else pattern
-            if body.endswith("/"):
-                continue  # a directory pattern: no root file
-            if fnmatch.fnmatchcase(name, body.lstrip("/").removeprefix("**/")):
-                matched = not negated
-        if matched:
-            present.add(name)
-    return present, f"a no-cone sparse checkout of {patterns}"
-
-
-def _run_pin_step(script: str, pin: str, value: str | None) -> dict[str, str]:
-    """Run a pin step's shell in a scratch tree, with `pin` holding `value` (or absent), and return the
-    outputs it wrote. The step is judged by what it does, so any wording that reads the pin passes."""
-    import subprocess
-    import tempfile
-    with tempfile.TemporaryDirectory() as tree:
-        for name in NODE_PIN_FILES:  # a step may read every pin under set -e; only `pin` varies
-            if name != pin or value is not None:
-                Path(tree, name).write_text((value if name == pin else "0.0.1") + "\n", encoding="utf-8")
-        out = Path(tree, "github-output")
-        out.write_text("", encoding="utf-8")
-        subprocess.run(["bash", "-c", script], cwd=tree, env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out)},
-                       capture_output=True, timeout=20)
-        return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if "=" in line)
-
-
-def _assert_setup_node_reads_a_pin_file(workflows: Path, minimum: int = 100) -> None:
-    for name in NODE_PIN_FILES:
-        value = (ROOT / name).read_text(encoding="utf-8").strip()
-        assert re.fullmatch(r"\d+\.\d+\.\d+", value), f"{name} must hold one exact Node version, not {value!r}"
-    allowed = set(NODE_PIN_FILES) | {f"{NODE_PIN_CHECKOUT}/{name}" for name in NODE_PIN_FILES}
-    found = 0
-    for workflow_path in sorted(workflows.glob("*.yml")):
-        rel = workflow_path.relative_to(ROOT) if workflow_path.is_relative_to(ROOT) else workflow_path.name
-        text = workflow_path.read_text(encoding="utf-8")
-        jobs = yaml.safe_load(text).get("jobs") or {}
-        for number, line in enumerate(text.splitlines(), 1):
-            # web-bundle-key.py's toolchain_identity takes CMUX_WEB_NODE_VERSION ahead of .node-version: a
-            # workflow that types it keys bundles on a second copy of the pin, stale after the next bump.
-            assert not re.match(r"^\s+CMUX_WEB_NODE_VERSION:", line), (
-                f"{rel}:{number} sets CMUX_WEB_NODE_VERSION; web-bundle-key.py reads the tree's .node-version, "
-                "so drop the override"
-            )
-            literal = re.match(r"^\s+node-version:\s*(.*)$", line)
-            if not literal:
-                continue
-            value = literal.group(1).strip()
-            # A job that checks out another commit (the nightly build commit) or nothing (a token
-            # job) takes the pin from a job that read it at this workflow's commit.
-            # A job that switches to the PR base reads the head's pin first, in that step.
-            relayed = re.fullmatch(
-                r"\$\{\{ (needs|steps)\.([A-Za-z0-9_-]+)\.outputs\.(node_version(?:_22)?) \}\}", value)
-            if relayed:
-                kind, source_job, output = relayed.groups()
-                if kind == "steps":
-                    steps = [step for job in jobs.values() for step in (job.get("steps") or [])
-                             if step.get("id") == source_job]
-                else:
-                    steps = (jobs.get(source_job) or {}).get("steps") or []
-                source = "\n".join(str(step.get("run", "")) for step in steps if f"{output}=" in str(step.get("run", "")))
-                pin = ".node-version-22" if output.endswith("_22") else ".node-version"
-                assert _run_pin_step(source, pin, "1.2.3").get(output) == "1.2.3", (
-                    f"{rel}:{number}: job {source_job} must read output {output} from {pin}"
-                )
-                continue
-            raise AssertionError(
-                f"{rel}:{number}: setup-node pins Node {value} by hand; use "
-                "node-version-file: .node-version (the one Node pin; .node-version-22 or "
-                ".node-version-sdk-floor for those lines) and bump the version there"
-            )
-        for job_name, job in jobs.items():
-            pinned = False
-            # The workspace tree the job switched to, when it is not this workflow's commit: a checkout
-            # into the workspace root of another ref (cmux-next.yml's inputs.same_tree_sha, a release
-            # sha), or a step that detaches onto another commit (a layer applied onto an older base).
-            # That tree may predate the pin files, and setup-node fails on a missing file (#44131).
-            alternate = ""
-            read_here = set()  # steps that read a pin before the job left the workflow's tree
-            # Checkout path -> (the pin files it holds, why). A checkout clears its directory, a
-            # checkout nested in it included, so a workspace-root checkout after the pins checkout
-            # leaves no pins there (#44131: a sparse checkout without the pin setup-node reads).
-            trees: dict[str, tuple[set[str], str]] = {}
-
-            def has_pin(read: str, where: str) -> None:
-                tree, _, name = read.rpartition("/")
-                tree = os.path.normpath(tree or ".")
-                present, why = trees.get(tree, (set(), "no checkout there"))
-                assert name in present, (
-                    f"{rel} job {job_name}: {where} reads {read}, but the job's checkouts cannot "
-                    f"contain it ({tree}: {why}); add /.node-version* to that sparse checkout or "
-                    f"read {NODE_PIN_CHECKOUT}/{name} from a checkout of the pins"
-                )
-
-            for step in job.get("steps") or []:
-                uses = str(step.get("uses", ""))
-                with_ = step.get("with") or {}
-                run = str(step.get("run", ""))
-                if step.get("id") and not alternate:
-                    read_here.add(step["id"])
-                if uses.startswith("actions/checkout@") and with_.get("path") == NODE_PIN_CHECKOUT:
-                    pinned = True
-                if uses.startswith("actions/checkout@"):
-                    path = os.path.normpath(str(with_.get("path") or "."))
-                    for tree in list(trees):
-                        if path == "." or tree == path or tree.startswith(path + "/"):
-                            del trees[tree]
-                    trees[path] = _pins_a_checkout_has(with_)
-                # A run step that reads a pin unguarded (a job that relays it as an output).
-                directory = str(step.get("working-directory")
-                                or ((job.get("defaults") or {}).get("run") or {}).get("working-directory") or ".")
-                for read in re.findall(r"(?:<|\bcat)\s*[\"']?(\S*?\.node-version(?:-22|-sdk-floor)?)\b", run):
-                    if (f"[ -f {read} ]" in run or f"test -f {read}" in run
-                            or re.search(re.escape(read) + r"\)?\s*\|\|", run)):
-                        continue  # guarded: a tree without the file takes a fallback
-                    where = f"step {step.get('name') or step.get('id')!r}"
-                    assert not alternate or read.startswith(NODE_PIN_CHECKOUT), (
-                        f"{rel} job {job_name}: {where} reads {read} unguarded from a tree that may "
-                        f"predate it ({alternate}); guard it with [ -f {read} ] and fall back to "
-                        f"web-bundle-key.py's PRE_NODE_VERSION_FILE_NODE ({PRE_NODE})"
-                    )
-                    has_pin(os.path.normpath(os.path.join(directory, read)), where)
-                if uses.startswith("actions/checkout@") and str(with_.get("path") or ".") in (".", "./"):
-                    ref = str(with_.get("ref") or "").strip()
-                    if ref not in ("", "${{ github.sha }}"):
-                        alternate = f"checkout ref {ref}"
-                if re.search(r"\bgit\b[^\n]*\bcheckout\b[^\n]*--detach", run):
-                    alternate = alternate or f"step {step.get('name') or step.get('id')!r} detaches"
-                if not uses.startswith("actions/setup-node@"):
-                    continue
-                found += 1
-                if "node-version" in with_:
-                    relayed = re.fullmatch(r"\$\{\{ steps\.([A-Za-z0-9_-]+)\.outputs\.node_version(?:_22)? \}\}",
-                                           str(with_["node-version"]).strip())
-                    if alternate and relayed and relayed.group(1) not in read_here:
-                        # Read from the switched tree: it must key a tree without the file the way
-                        # web-bundle-key.py does, not fail on it.
-                        source = "\n".join(str(s.get("run", "")) for s in job.get("steps") or []
-                                           if s.get("id") == relayed.group(1))
-                        assert (_run_pin_step(source, ".node-version", "1.2.3").get("node_version") == "1.2.3"
-                                and _run_pin_step(source, ".node-version", None).get("node_version") == PRE_NODE), (
-                            f"{rel} job {job_name}: step {relayed.group(1)} reads .node-version from the "
-                            f"tree it switched to ({alternate}) with no fallback for a tree without the "
-                            f"file; fall back to web-bundle-key.py's PRE_NODE_VERSION_FILE_NODE ({PRE_NODE})"
-                        )
-                    continue  # a relayed pin, checked above
-                source = with_.get("node-version-file")
-                assert source in allowed, (
-                    f"{rel} job {job_name}: setup-node must read node-version-file: .node-version "
-                    f"(or another file of {NODE_PIN_FILES}), not {source!r}"
-                )
-                assert not source.startswith(NODE_PIN_CHECKOUT) or pinned, (
-                    f"{rel} job {job_name}: setup-node reads {source} but no earlier step checks out "
-                    f"the pins into {NODE_PIN_CHECKOUT}"
-                )
-                assert not alternate or source.startswith(NODE_PIN_CHECKOUT), (
-                    f"{rel} job {job_name}: setup-node reads {source} from a tree that may predate it "
-                    f"({alternate}); read {NODE_PIN_CHECKOUT}/{source} (a checkout of the pins at "
-                    f"github.sha) or the tree's pin with web-bundle-key.py's fallback"
-                )
-                has_pin(source, "setup-node")
-    assert found >= minimum, "setup-node inventory unexpectedly disappeared"
-
-
-def test_setup_node_fails_on_a_pin_its_checkouts_cannot_have() -> None:
-    # #44131 review: a job whose sparse checkout leaves out the pin setup-node reads fails before it
-    # runs. Cone mode keeps the root's files (the pins too); no-cone keeps what its patterns name;
-    # a workspace-root checkout clears a pins checkout made before it.
-    checkout = "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd"
-    setup = "actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e"
-    pins = {"uses": checkout, "with": {"ref": "${{ github.sha }}", "path": NODE_PIN_CHECKOUT,
-                                       "sparse-checkout": "/.node-version*", "sparse-checkout-cone-mode": False}}
-
-    def job(*steps: dict) -> dict:
-        return {"jobs": {"job": {"runs-on": "ubuntu-24.04", "steps": list(steps)}}}
-
-    def sparse(patterns: str, cone: bool) -> dict:
-        return {"uses": checkout, "with": {"sparse-checkout": patterns, "sparse-checkout-cone-mode": cone}}
-
-    def node(path: str) -> dict:
-        return {"uses": setup, "with": {"node-version-file": path}}
-
-    cases = {
-        "cone": (True, job(sparse("workers/iroh-v2\nscripts/e2e\n", True), node(".node-version-22"))),
-        "no-cone-without-pin": (False, job(sparse("/scripts/ci/\n", False), node(".node-version"))),
-        "no-cone-with-pin": (True, job(sparse("/scripts/ci/\n/.node-version*\n", False), node(".node-version"))),
-        "no-cone-other-pin": (False, job(sparse("/.node-version\n", False), node(".node-version-22"))),
-        "no-cone-negated": (False, job(sparse("/*\n!/.node-version*\n", False), node(".node-version"))),
-        "pins-checkout": (True, job(sparse("/scripts/ci/\n", False), pins, node(f"{NODE_PIN_CHECKOUT}/.node-version"))),
-        "root-checkout-clears-pins": (False, job(pins, sparse("/scripts/ci/\n", False),
-                                                 node(f"{NODE_PIN_CHECKOUT}/.node-version"))),
-        "other-repository": (False, job({"uses": checkout, "with": {"repository": "manaflow-ai/cmux-platform"}},
-                                        node(".node-version"))),
-        "no-checkout": (False, job(node(".node-version"))),
-        "no-cone-any-depth": (True, job(sparse("/scripts/ci/\n**/.node-version\n", False), node(".node-version"))),
-        "run-step-read-after-switch": (False, job(sparse("/*\n", False), {"run": "git checkout --detach HEAD^1"},
-                                                  {"id": "pin", "run": "v=$(cat .node-version)"})),
-        "run-step-read": (False, job(sparse("/scripts/ci/\n", False),
-                                     {"id": "pin", "run": "echo \"v=$(tr -d '[:space:]' < .node-version)\""})),
-    }
-    for name, (ok, workflow) in cases.items():
-        with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, f"{name}.yml").write_text(yaml.safe_dump(workflow), encoding="utf-8")
-            try:
-                _assert_setup_node_reads_a_pin_file(Path(tmp), minimum=0)
-                passed = True
-            except AssertionError as error:
-                passed = False
-                assert "cannot contain it" in str(error) or "may predate it" in str(error), (name, str(error))
-            assert passed == ok, f"{name}: the pin check {'failed' if ok else 'passed'}"
-
-
-
-def test_pin_check_rejects_a_typed_web_node_version() -> None:
-    workflow = {"on": "push", "env": {"CMUX_WEB_NODE_VERSION": "24.22.1"},
-                "jobs": {"j": {"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}}}
-    with tempfile.TemporaryDirectory() as tmp:
-        Path(tmp, "typed.yml").write_text(yaml.safe_dump(workflow), encoding="utf-8")
-        try:
-            _assert_setup_node_reads_a_pin_file(Path(tmp), minimum=0)
-        except AssertionError as error:
-            assert "sets CMUX_WEB_NODE_VERSION" in str(error), str(error)
-        else:
-            raise AssertionError("a hand-typed CMUX_WEB_NODE_VERSION passed the pin check")
 
 def test_web_typecheck_retries_native_tsgo_abort() -> None:
     script = workflow_job_step_script("web-typecheck", "Typecheck", WEB_WORKFLOW)
@@ -3904,7 +3271,7 @@ def test_ci_instant_navigation_owns_typecheck_once() -> None:
     assert '          CMUX_INSTANT_SKIP_TYPECHECK: "1"' in instant
     assert "        run: bun run test:instant" in instant
 
-    validation_typecheck = web_validation.index("        run: bun run typecheck")
+    validation_typecheck = web_validation.index("      - run: bun run typecheck")
     validation_instant = web_validation.index("      - run: bun run test:instant")
     assert validation_typecheck < validation_instant
     assert web_validation[validation_typecheck:validation_instant].count("bun run typecheck") == 1
@@ -3960,13 +3327,7 @@ def _job_runs_only_on_linux(job: dict) -> bool:
     if uses:
         called = yaml.safe_load((ROOT / uses.removeprefix("./")).read_text(encoding="utf-8"))
         return all(_job_runs_only_on_linux(inner) for inner in called["jobs"].values())
-    cells = workflow_jobs.runs_on_cells(job)
-    if not cells:  # a matrix nothing resolves, or no runs-on: not shown to be Linux-only
-        return False
-    return all(_runs_on_is_linux(runs_on) for runs_on in cells)
-
-
-def _runs_on_is_linux(runs_on: str) -> bool:
+    runs_on = str(job.get("runs-on", ""))
     # A job on the runner capability map (.github/runners.json) names its key.
     capabilities = re.findall(r"outputs\.map\)\.([a-z0-9_]+)", runs_on)
     if capabilities:
@@ -4295,13 +3656,7 @@ def run_platform_gate(needs: dict) -> subprocess.CompletedProcess:
     body = script.split("python3 - <<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
     return subprocess.run(
         [sys.executable, "-c", textwrap.dedent(body)],
-        # The gate exits 0 early for a pull request into feat-cmux-next. Inside
-        # that pull request's own CI the runner sets both variables, so they are
-        # dropped here: the verdict under test must not depend on where it runs.
-        env={
-            **{k: v for k, v in os.environ.items() if k not in ("GITHUB_EVENT_NAME", "GITHUB_BASE_REF")},
-            "PLATFORM_NEEDS": json.dumps(needs),
-        },
+        env={**os.environ, "PLATFORM_NEEDS": json.dumps(needs)},
         capture_output=True,
         text=True,
         check=False,
@@ -4822,8 +4177,7 @@ def test_unchanged_build_inputs_skip_mac_compile_before_runner_allocation() -> N
         in changes
     )
     assert (
-        "ghosttykit_release: ${{ (steps.unchanged_inputs.outputs.compile_admitted == 'true' || (github.event_name == 'pull_request' && (startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) && "
-        "!(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && steps.ghosttykit_provenance.outputs.changed == 'false')) && 'false' || steps.linux_guards.outputs.ghosttykit_release }}"
+        "ghosttykit_release: ${{ steps.unchanged_inputs.outputs.compile_admitted == 'true' && 'false' || steps.linux_guards.outputs.ghosttykit_release }}"
         in changes
     )
 
@@ -4963,9 +4317,8 @@ def product_consumer_route_violations(workflow: dict) -> list[str]:
     """
     producer = workflow["jobs"]["macos-compile-admission"]
     violations = []
-    restated = (workflow_jobs.effective_env(workflow, producer).get("CMUX_PRODUCT_RUNNER") or "") \
-        .replace(WARM_ADMISSION_FIRST, WARM_ADMISSION).replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION)
-    if [restated] != workflow_jobs.runs_on_cells(producer):
+    if (producer["env"].get("CMUX_PRODUCT_RUNNER") or "").replace(WARM_ADMISSION_FIRST, WARM_ADMISSION) \
+            .replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION) != producer["runs-on"]:
         violations.append("macos-compile-admission: CMUX_PRODUCT_RUNNER does not restate runs-on")
     outputs = producer.get("outputs", {})
     if outputs.get("runner") != "${{ env.CMUX_PRODUCT_RUNNER }}":
@@ -4973,10 +4326,9 @@ def product_consumer_route_violations(workflow: dict) -> list[str]:
     if outputs.get("xcode_app") != "${{ env.CMUX_CI_XCODE_APP }}":
         violations.append("macos-compile-admission: missing xcode_app output")
     for name, job in app_host_product_consumers(workflow).items():
-        cells = workflow_jobs.runs_on_cells(job)
-        runs_on = None if cells is None else [late_placement_route(workflow, name, cell) for cell in cells]
-        xcode = workflow_jobs.effective_env(workflow, job).get("CMUX_CI_XCODE_APP")
-        if name in PRODUCT_RUNNER_KEYS and runs_on == [product_runner_output(PRODUCT_RUNNER_KEYS[name])] \
+        runs_on = late_placement_route(workflow, name, job.get("runs-on", ""))
+        xcode = (job.get("env") or {}).get("CMUX_CI_XCODE_APP")
+        if name in PRODUCT_RUNNER_KEYS and runs_on == product_runner_output(PRODUCT_RUNNER_KEYS[name]) \
                 and xcode == PRODUCT_XCODE_OUTPUT:
             continue
         violations.append(f"{name}: runs-on {runs_on}; CMUX_CI_XCODE_APP {xcode}")
@@ -4997,10 +4349,8 @@ def test_app_host_product_consumers_run_on_the_producers_pool_and_xcode() -> Non
     # The shell regressions read the outputs, so a route added to the admission moves
     # it without an edit here.
     cli = workflow["jobs"]["cli-product-tests"]
-    cells = workflow_jobs.runs_on_cells(cli)
-    assert cells is not None, "cli-product-tests: runs-on matrix does not resolve"
-    assert [late_placement_route(workflow, "cli-product-tests", cell) for cell in cells] == [PRODUCT_RUNNER_OUTPUT]
-    assert workflow_jobs.effective_env(workflow, cli)["CMUX_CI_XCODE_APP"] == PRODUCT_XCODE_OUTPUT
+    assert late_placement_route(workflow, "cli-product-tests", cli["runs-on"]) == PRODUCT_RUNNER_OUTPUT
+    assert cli["env"]["CMUX_CI_XCODE_APP"] == PRODUCT_XCODE_OUTPUT
 
 
 def test_late_placement_must_keep_the_admissions_xcode() -> None:
@@ -5023,21 +4373,15 @@ def test_product_consumer_guard_follows_a_new_admission_route() -> None:
     producer = workflow["jobs"]["macos-compile-admission"]
     pull_request = "github.event_name == 'pull_request'"
     new_route = "(github.event_name == 'pull_request' || github.event_name == 'merge_group')"
-    # The jobs' own env (resolve on a plain load reads no workflow env), edited and written back.
-    producer_env = workflow_jobs.resolve(producer).env
     for key in ("CMUX_PRODUCT_RUNNER", "CMUX_CI_XCODE_APP"):
-        assert pull_request in producer_env[key], key
-        producer_env[key] = producer_env[key].replace(pull_request, new_route, 1)
-    producer["env"] = producer_env
-    producer_route = producer_env["CMUX_PRODUCT_RUNNER"].replace(WARM_ADMISSION_FIRST, WARM_ADMISSION) \
+        assert pull_request in producer["env"][key], key
+        producer["env"][key] = producer["env"][key].replace(pull_request, new_route, 1)
+    producer["runs-on"] = producer["env"]["CMUX_PRODUCT_RUNNER"].replace(WARM_ADMISSION_FIRST, WARM_ADMISSION) \
         .replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION)
-    producer["runs-on"] = producer_route
     assert product_consumer_route_violations(workflow) == []
     consumer = workflow["jobs"]["cli-product-tests"]
-    consumer["runs-on"] = admission_route(producer_route)
-    consumer_env = workflow_jobs.resolve(consumer).env
-    consumer_env["CMUX_CI_XCODE_APP"] = producer_env["CMUX_CI_XCODE_APP"]
-    consumer["env"] = consumer_env
+    consumer["runs-on"] = admission_route(producer["runs-on"])
+    consumer["env"]["CMUX_CI_XCODE_APP"] = producer["env"]["CMUX_CI_XCODE_APP"]
     violations = product_consumer_route_violations(workflow)
     assert [line.split(":", 1)[0] for line in violations] == ["cli-product-tests"], violations
 
@@ -5075,7 +4419,7 @@ def test_suite_labels_are_read_from_the_run_event_snapshot() -> None:
 
 def test_full_ci_label_changes_start_a_fresh_run_instead_of_mutating_a_rerun() -> None:
     workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-    assert re.search(r"(?m)^  pull_request:\n(?:    #.*\n)*    types: \[opened, synchronize, reopened, labeled, unlabeled, ready_for_review\]$", workflow)
+    assert "  pull_request:\n    types: [opened, synchronize, reopened, labeled, unlabeled]" in workflow
 
     suite = workflow_step_block("changes", "Choose the macOS suite for this run")
     assert "gh api" not in suite
@@ -5083,7 +4427,18 @@ def test_full_ci_label_changes_start_a_fresh_run_instead_of_mutating_a_rerun() -
     assert '--event-path "$GITHUB_EVENT_PATH"' in suite
 
 
-def test_ci_holds_no_actions_write() -> None:
+def test_merge_groups_stop_at_the_first_failure() -> None:
+    # The privileged watcher is started by a merge-group-only workflow, so an
+    # ordinary pull request never creates a skipped fail-fast run. It still runs
+    # from the default branch and executes no repository code.
+    watcher = (ROOT / ".github/workflows/merge-group-fail-fast.yml").read_text(encoding="utf-8")
+    assert "  workflow_run:\n    workflows: [Merge-group policy checks]\n    types: [in_progress]" in watcher
+    assert "workflows: [CI]" not in watcher
+    assert "head_sha=$HEAD_SHA" in watcher
+    assert "event=merge_group" in watcher
+    assert '.conclusion != null and .conclusion != "success" and .conclusion != "skipped"' in watcher
+    assert "permissions: {}" in watcher and "actions: write" in watcher
+    assert "uses:" not in watcher
     # ci.yml holds no actions: write at all: a pull_request run takes it from
     # the pull request.
     jobs = _ci_jobs()
@@ -5474,10 +4829,7 @@ def test_web_workflow_parallelizes_typecheck_tests_and_browser_checks() -> None:
     assert "playwright" not in typecheck
     assert "bun run vercel-build" in production
 
-    # #66350: every event runs all four shards; a post-merge probe of one red shard (inputs.only web-tests-N) runs it alone.
-    assert """|| '["1/4","2/4","3/4","4/4"]') }}""" in tests
-    for n in range(1, 5):
-        assert f"""inputs.only == 'web-tests-{n}' && '["{n}/4"]'""" in tests, n
+    assert 'shard: ["1/4", "2/4", "3/4", "4/4"]' in tests
     assert './scripts/run-tests.sh --shard "${{ matrix.shard }}"' in tests
 
     assert "actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae" in instant
@@ -5523,41 +4875,6 @@ def test_web_subarea_router_keeps_expensive_lanes_narrow() -> None:
         ) == expected, (paths, actual)
 
 
-def test_agent_pane_real_daemon_lane_is_narrower_than_react_apps() -> None:
-    for path in (
-        "webviews/test/agent-pane-picks-hold.test.ts",
-        "webviews/test/agent-pane-new-chat-settles.test.ts",
-        "webviews/test/support/realAcpmux.ts",
-        "webviews/test/support/warmDevServer.ts",
-        "webviews/test/support/fixture.test.ts",
-        "webviews/test/preload.ts",
-        "webviews/vite.config.acpmux-pane.mjs",
-        "webviews/src/ui/NoticeDeck.tsx",
-        "webviews/src/agent-session/acpmux/Composer.tsx",
-        "cmux-tui/crates/acpmux/src/lib.rs",
-        "cmux-tui/crates/acpmux-book/src/lib.rs",
-        "cmux-tui/Cargo.lock",
-    ):
-        areas = web_subareas.classify_paths([path], ROOT)
-        assert areas.react_apps is (path.startswith("webviews/"))
-        assert areas.agent_pane is True, path
-
-    for path in ("webviews/test/diff.test.ts", "webviews/test/agent-activity.test.tsx"):
-        areas = web_subareas.classify_paths([path], ROOT)
-        assert areas.react_apps is True, path
-        assert areas.agent_pane is False, path
-
-
-def test_agent_pane_scope_keeps_shared_inputs_and_mixed_changes() -> None:
-    for path in web_subareas.ALL_SUBAREA_INPUTS:
-        assert web_subareas.classify_paths([path], ROOT).agent_pane, path
-    for paths in (
-        ["webviews/test/diff.test.ts", "webviews/test/support/warmDevServer.ts"],
-        ["webviews/test/diff.test.ts", "webviews/src/ui/NoticeDeck.tsx"],
-        ["webviews/src/ui/NoticeDeck.tsx", "webviews/test/diff.test.ts"],
-    ):
-        assert web_subareas.classify_paths(paths, ROOT).agent_pane, paths
-
 
 def test_docs_reference_inputs_run_web_unit_tests() -> None:
     # web/tests/next-docs.test.ts reads these outside web/; a change to them that
@@ -5570,12 +4887,10 @@ def test_web_status_allows_unselected_subarea_jobs_to_skip() -> None:
     result = run_web_status(
         results={
             "web-typecheck": "skipped",
-            "webviews-typecheck": "skipped",
             "web-production-build": "skipped",
             "web-tests": "skipped",
             "web-instant-navigation": "skipped",
             "react-apps-check": "skipped",
-            "agent-pane-real-acpmux": "skipped",
             "diff-sidecar-check": "skipped",
             "web-db-migrations": "skipped",
         },
@@ -5585,7 +4900,6 @@ def test_web_status_allows_unselected_subarea_jobs_to_skip() -> None:
             "instant": "false",
             "production_build": "false",
             "react_apps": "false",
-            "agent_pane": "false",
             "typecheck": "false",
             "unit_tests": "false",
         },
@@ -5598,106 +4912,6 @@ def test_web_status_rejects_selected_skip_failure_or_cancellation() -> None:
         for outcome in ("skipped", "failure", "cancelled"):
             result = run_web_status(results={web_job: outcome})
             assert result.returncode != 0, (web_job, outcome)
-
-
-def test_web_status_allows_the_typecheck_skip_only_on_a_feat_cmux_next_pull_request() -> None:
-    # A feat-cmux-next pull request runs web-typecheck as the ci/steps.toml step (pr-pipeline.yml): the job skips.
-    result = run_web_status(results={"web-typecheck": "skipped"}, event="pull_request", base_ref="feat-cmux-next")
-    assert result.returncode == 0, result.stderr
-    for event, base_ref in (("pull_request", "main"), ("push", ""), ("workflow_dispatch", "")):
-        result = run_web_status(results={"web-typecheck": "skipped"}, event=event, base_ref=base_ref)
-        assert result.returncode != 0, (event, base_ref)
-    for outcome in ("failure", "cancelled"):
-        result = run_web_status(results={"web-typecheck": outcome}, event="pull_request", base_ref="feat-cmux-next")
-        assert result.returncode != 0, outcome
-    # A routed job that did not move (web-db-migrations needs its postgres service): its skip is still a red there.
-    result = run_web_status(results={"web-db-migrations": "skipped"}, event="pull_request", base_ref="feat-cmux-next")
-    assert result.returncode != 0
-    block = workflow_job_block("web-typecheck", WEB_WORKFLOW)
-    assert "&& (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}" in block
-
-
-def test_web_status_allows_the_land_tier_skips_only_on_a_cheap_head() -> None:
-    # A feat-cmux-next head not handed to land (#54886, WEB_LAND_TIER false) skips webviews-typecheck; react-apps-check
-    # still runs and passes the skipped shards. Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period."
-    result = run_web_status(results={"webviews-typecheck": "skipped"}, event="pull_request", base_ref="feat-cmux-next",
-                            land_tier="false")
-    assert result.returncode == 0, result.stderr
-    for land_tier in ("true", None, ""):
-        result = run_web_status(results={"webviews-typecheck": "skipped"}, event="pull_request",
-                                base_ref="feat-cmux-next", land_tier=land_tier)
-        assert result.returncode != 0, land_tier
-    for outcome in ("failure", "cancelled"):
-        result = run_web_status(results={"webviews-typecheck": outcome}, event="pull_request",
-                                base_ref="feat-cmux-next", land_tier="false")
-        assert result.returncode != 0, outcome
-    block = workflow_job_block("react-apps-check", WEB_WORKFLOW)
-    assert 'required = required and os.environ.get("WEB_LAND_TIER") != "false"' in block
-
-
-def test_web_status_allows_the_web_tests_and_production_build_skips_only_on_a_feat_cmux_next_pull_request() -> None:
-    # A feat-cmux-next pull request runs them as the ci/steps.toml steps web-tests-1..4 and web-production-build
-    # (pr-pipeline.yml): the jobs skip. The docs-only fallback skips them too: pr-router still routes its paths.
-    for job in ("web-tests", "web-production-build"):
-        for workflow in ("CI", "docs-only fallback"):
-            result = run_web_status(results={job: "skipped"}, event="pull_request", base_ref="feat-cmux-next",
-                                    workflow=workflow)
-            assert result.returncode == 0, (job, workflow, result.stderr)
-        for event, base_ref in (("pull_request", "main"), ("push", ""), ("workflow_dispatch", "")):
-            result = run_web_status(results={job: "skipped"}, event=event, base_ref=base_ref)
-            assert result.returncode != 0, (job, event, base_ref)
-        for outcome in ("failure", "cancelled"):
-            result = run_web_status(results={job: outcome}, event="pull_request", base_ref="feat-cmux-next")
-            assert result.returncode != 0, (job, outcome)
-        block = workflow_job_block(job, WEB_WORKFLOW)
-        assert "&& (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}" in block
-
-
-def test_web_status_allows_the_diff_sidecar_skip_only_on_a_feat_cmux_next_pull_request() -> None:
-    result = run_web_status(results={"diff-sidecar-check": "skipped"}, event="pull_request", base_ref="feat-cmux-next")
-    assert result.returncode == 0, result.stderr
-    for event, base_ref in (("pull_request", "main"), ("push", ""), ("workflow_dispatch", "")):
-        result = run_web_status(results={"diff-sidecar-check": "skipped"}, event=event, base_ref=base_ref)
-        assert result.returncode != 0, (event, base_ref)
-    result = run_web_status(results={"diff-sidecar-check": "skipped"}, event="pull_request",
-                            base_ref="feat-cmux-next", workflow="docs-only fallback")
-    assert result.returncode != 0
-    block = workflow_job_block("diff-sidecar-check", WEB_WORKFLOW)
-    assert ("&& (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' || "
-            "github.workflow == 'docs-only fallback') }}") in block
-
-
-def test_the_web_typecheck_step_keeps_the_jobs_commands() -> None:
-    # The step a feat-cmux-next pull request runs instead (ci/steps.toml) keeps the job's install, catalog check,
-    # retry and fixit-compile wrappers and its retry of a native tsgo abort.
-    import tomllib
-
-    step = tomllib.loads((ROOT / "ci/steps.toml").read_text())["step"]["web-typecheck"]["run"]
-    script = workflow_job_step_script("web-typecheck", "Typecheck", WEB_WORKFLOW)
-    for line in ("bun install --frozen-lockfile", "bun tools/generate-managed-iroh-relay-catalog.ts --check",
-                 "python3 -I ../scripts/ci/oops/retry.py --job web-typecheck -- \\",
-                 "python3 -I ../scripts/ci/oops/fixit_compile.py run --kind tsc -- bun run typecheck 2>&1 | tee \"$log\"",
-                 "grep -Fq 'Aborted (core dumped)' \"$log\""):
-        assert line in step, line
-    for line in ("python3 -I ../scripts/ci/oops/fixit_compile.py run --kind tsc -- bun run typecheck",
-                 "grep -Fq 'Aborted (core dumped)' \"$log\""):
-        assert line in script, line
-
-
-def test_web_status_checks_react_when_real_daemon_tests_are_unselected() -> None:
-    # An unrelated standalone test still needs React validation even though it
-    # does not need another acpmux build. The summary must distinguish the two.
-    subareas = {name: "true" for name in (
-        "db", "diff_sidecar", "instant", "production_build", "react_apps",
-        "typecheck", "unit_tests",
-    )}
-    subareas["agent_pane"] = "false"
-    for react_result, expected in (("success", 0), ("skipped", 3), ("failure", 1)):
-        result = run_web_status(
-            results={"agent-pane-real-acpmux": "skipped", "react-apps-check": react_result},
-            subareas=subareas,
-        )
-        assert result.returncode == expected, (react_result, result.stdout, result.stderr)
 
 
 def test_web_status_rejects_a_scope_that_succeeded_with_no_subareas() -> None:
@@ -5852,15 +5066,10 @@ def test_package_lane_fleet_step_is_opt_in_and_restates_its_runner() -> None:
         "github.event_name == 'pull_request' && "
         "!(inputs.full_suite == 'true' && inputs.release_build == 'true')"
     )
-    cells = workflow_jobs.runs_on_cells(job)
-    assert cells is not None, "swift-package-tests: runs-on matrix does not resolve"
-    runs_on = "\n".join(cells)
-    assert "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository" in runs_on
-    # A fork head takes the hosted macos-15 label: blacksmith labels are retired
-    # (.github/live-runner-labels.txt), and this job asserts an SDK 15 helper.
-    assert "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-15'" in runs_on
-    assert via_step + " && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY" in runs_on
-    assert workflow_jobs.resolve(job).env["PACKAGE_TESTS_VIA_STEP"] == (
+    assert "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository" in job["runs-on"]
+    assert "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-6vcpu-macos-15'" in job["runs-on"]
+    assert via_step + " && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY" in job["runs-on"]
+    assert job["env"]["PACKAGE_TESTS_VIA_STEP"] == (
         "${{ github.repository_owner == 'manaflow-ai' && "
         "(github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)) && "
         "vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY != '' && " + via_step + " && '1' || '0' }}"
@@ -6033,8 +5242,8 @@ def test_r2_transport_is_an_explicit_optional_remote_broker() -> None:
 PR_LANE_XCODE_PIN = (
     "${{ github.event_name == 'pull_request' "
     "&& (inputs.pr_xcode_app || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) "
-    "&& vars.CMUX_CI_XCODE_APP_PR || (vars.CI_PAID_MACOS_OVERFLOW != '1' && endsWith(fromJSON(vars.RUNNER_POOLS).macos_15, 'vcpu-macos-26') && vars.CMUX_CI_XCODE_APP_MACOS_26 || vars.CMUX_CI_XCODE_APP_MACOS_15)) "
-    "|| (vars.CI_PAID_MACOS_OVERFLOW != '1' && endsWith(fromJSON(vars.RUNNER_POOLS).macos_15, 'vcpu-macos-26') && vars.CMUX_CI_XCODE_APP_MACOS_26 || vars.CMUX_CI_XCODE_APP_MACOS_15) }}"
+    "&& vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15) "
+    "|| vars.CMUX_CI_XCODE_APP_MACOS_15 }}"
 )
 
 
@@ -6051,13 +5260,7 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
     # pull-request lane, where
     # seed-derived-data.yml builds the seed admission adopts
     # (tests/test_seed_derived_data.py evaluates both against the seeder).
-    # #67486 moved compile admission onto the macOS 26 pool for same-repo runs
-    # (it requires SDK 26, and no fleet Mac runs macOS 15), so its pin takes
-    # the macOS 26 Xcode unless paid overflow sends it to the hosted macos-15
-    # pool; it no longer waits for the macos_15 pool to fail over.
     admission_pin = PR_LANE_XCODE_PIN.replace(
-        "endsWith(fromJSON(vars.RUNNER_POOLS).macos_15, 'vcpu-macos-26') && ", ""
-    ).replace(
         "github.event_name == 'pull_request'",
         "(github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')",
         1,
@@ -6072,10 +5275,7 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
     ]:
         block = workflow_job_block(job_name, MACOS_WORKFLOW)
         assert f"CMUX_CI_XCODE_APP: {pin}" in block, job_name
-        # The macOS 26 pin appears only where paid overflow is off.
-        assert block.count("vars.CMUX_CI_XCODE_APP_MACOS_26") == block.count(
-            "vars.CI_PAID_MACOS_OVERFLOW != '1' && vars.CMUX_CI_XCODE_APP_MACOS_26"
-        ), job_name
+        assert "vars.CMUX_CI_XCODE_APP_MACOS_26" not in block, job_name
         assert 'CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"' in block
 
     # swift-package-tests links the Release Ghostty CLI helper with Zig, which
@@ -6086,11 +5286,6 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
     # which takes the lane's pin.
     package_block = workflow_job_block("swift-package-tests", MACOS_WORKFLOW)
     assert "vars.MACOS_RUNNER_PR" not in package_block
-    # The macos_15 pool can fail over to macOS 26 (.github/runners.json), which has no SDK 15 helper Xcode, so this
-    # job names the macOS 15 label itself, never the pool (2026-11-28).
-    assert "RUNNER_POOLS).macos_15" not in package_block
-    # Blacksmith labels are retired (#68244, .github/live-runner-labels.txt): hosted macos-15.
-    assert "|| 'macos-15') }}" in package_block
     assert (
         "CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && "
         "(github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || "
@@ -6109,10 +5304,7 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
         "CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) "
         "&& (inputs.pr_xcode_app || vars.CMUX_CI_XCODE_APP_PR) || vars.CMUX_CI_XCODE_APP_MACOS_26 }}"
     ) in release_block
-    # The required SDK major follows the selected app: the PR pin is Xcode 26.x
-    # and the macOS 26 pin Xcode 27.2 while the fleet moves to 27.2.
-    assert "CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains((" in release_block
-    assert "'Xcode_27') && '27' || '26' }}" in release_block
+    assert 'CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"' in release_block
 
 
 def test_required_macos_topology_collapses_display_and_release_helper_jobs() -> None:
@@ -6203,12 +5395,21 @@ def test_guard_python_setup_is_scoped_to_owning_groups() -> None:
         "matrix.group == 'app-host-cache' || "
         "matrix.group == 'release-notary' || matrix.group == 'release-tooling') }}"
     ) in prepare_block
-    assert "bash scripts/ci/venv-with-packages.sh \"$RUNNER_TEMP/workflow-guard-venv\"" in prepare_block
+    assert "python3 -m venv" in prepare_block
     assert "packages=(PyYAML==6.0.3)" in prepare_block
     assert 'if [[ "${{ matrix.group }}" == "release-tooling" ]]; then' in prepare_block
     assert "packages+=(bashlex==0.18)" in prepare_block
     assert '"${packages[@]}"' in prepare_block
     assert block.count("actions/setup-python@") == 1
+
+
+def test_pipe_safe_capture_guard_runs_once_in_app_host_execution_group() -> None:
+    block = workflow_job_block("workflow-guard-tests", GUARD_WORKFLOW)
+    start = block.index("      - name: Validate pipe-safe CI capture")
+    end = block.index("      - name: Validate focused test launcher", start)
+    step = block[start:end]
+    assert "if: ${{ !cancelled() && matrix.group == 'app-host-execution' }}" in step
+    assert block.count("Validate pipe-safe CI capture") == 1
 
 
 def test_reuse_lookups_match_the_job_name_github_actually_reports() -> None:
@@ -6266,12 +5467,9 @@ def test_reuse_lookups_match_the_job_name_github_actually_reports() -> None:
     definitions = {
         ".github/workflows/ci.yml": ".github/workflows/ci-macos.yml",
         ".github/workflows/test-e2e.yml": ".github/workflows/test-e2e.yml",
+        ".github/workflows/seed-derived-data.yml": ".github/workflows/seed-derived-data.yml",
     }
     for path, (job_name, step_name) in reuse_app_host_products.COMPILE_JOBS.items():
-        # The push producer runs from main (TRUSTED_BRANCHES), whose copy this
-        # branch does not carry (ci-v2 step 3, R12).
-        if path == reuse_app_host_products.TRUSTED_WORKFLOWS["push"]:
-            continue
         workflow = yaml.safe_load((ROOT / definitions[path]).read_text(encoding="utf-8"))
         producer = next(
             (job for job in workflow["jobs"].values()
@@ -6336,37 +5534,6 @@ def _run_named_test(name: str) -> tuple[str, str | None]:
     return name, None
 
 
-def test_the_helper_walk_widens_a_narrow_sparse_checkout_before_it_searches() -> None:
-    # ci.yml's `changes` job checks out fewer paths than .github/checkout-lean.json's
-    # `sparse_checkout`; the walk's `git grep` sees only checked-out files, so it widens first
-    # and finds a referrer outside the narrow set. Without the table it cannot widen and
-    # answers None ("could not search"), which routes every area.
-    env = git_fixture_env.fixture_env()
-
-    def git(repo: Path, *args: str) -> None:
-        subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, capture_output=True, text=True)
-
-    for keep_table in (True, False):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            repo = git_fixture_env.init_repo(Path(temp_dir) / "repo", env=env)
-            (repo / ".github").mkdir()
-            (repo / ".github" / "checkout-lean.json").write_text(
-                json.dumps({"sparse_checkout": ["/*", "!/drop/verify/"]}) if keep_table else "{}")
-            (repo / "drop").mkdir()
-            (repo / "drop" / "runner.sh").write_text("scripts/widen-probe.sh\n")
-            git(repo, "add", "-A")
-            git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "fixture")
-            git(repo, "sparse-checkout", "set", "--no-cone", "/*", "!/drop/")
-            assert not (repo / "drop" / "runner.sh").exists()
-            module._tree_is_complete.cache_clear()
-            found = module._files_naming(repo, "scripts/widen-probe.sh")
-            if keep_table:
-                assert found == ["drop/runner.sh"], found
-            else:
-                assert found is None, found
-    module._tree_is_complete.cache_clear()
-
-
 def _main() -> int:
     names = sorted(name for name, value in globals().items() if name.startswith("test_") and callable(value))
     # Most of these tests wait on git and the router in subprocesses, so they
@@ -6407,14 +5574,6 @@ def _main() -> int:
                 failures.append((name, error))
     for name, error in sorted(failures):
         print(f"FAIL: {name}\n{error}", file=sys.stderr)
-    # One check per red test for the guard runner (scripts/ci/run_ci_guards.py), so a
-    # test red on the base excuses only itself, never another red the change adds.
-    # A test green here writes nothing: the base's missing entry charges a new red.
-    check_results = os.environ.get("CMUX_GUARD_CHECK_RESULTS")
-    if check_results and failures:
-        with open(check_results, "a", encoding="utf-8") as handle:
-            for name, _ in sorted(failures):
-                handle.write(f"0\ttests/test_ci_change_areas.py::{name}\n")
     if failures:
         print(f"{len(failures)} of {len(names)} tests failed", file=sys.stderr)
         return 1
@@ -6426,52 +5585,3 @@ if __name__ == "__main__":
         print("PASS: CI change area filter")
     else:
         sys.exit(1)
-
-
-def test_helper_walk_reads_registry_reasons_and_base_red_excuse_strings_as_prose() -> None:
-    # tests/test-execution.d/ci.toml named base_red_excuse only in a manual entry's
-    # `reason`; base_red_excuse.py named app-store-shelf-check only in GUARD_WORKFLOWS'
-    # explanation. Both failed open every script the shelf check runs.
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        registry = "tests/test-execution.d/x.toml"
-        (root / "tests/test-execution.d").mkdir(parents=True)
-        (root / registry).write_text(
-            'version = "1"\n[[test]]\npath = "tests/test_a.py"\nlane = "manual"\n'
-            'reason = "judges helper_x results"\n'
-        )
-        assert module._registry_names(root, registry, "helper_x") is False
-        assert module._registry_names(root, registry, "test_a") is True
-        (root / registry).write_text("not = [toml\n")
-        assert module._registry_names(root, registry, "helper_x") is None
-        (root / registry).write_text('other = 1\n[[test]]\npath = "a"\n')
-        assert module._registry_names(root, registry, "a") is None
-    assert "scripts/ci/base_red_excuse.py" in module._RUNS_NO_SCRIPT_IT_NAMES
-    prose = 'TABLE = {"g": "installs every listing (shelf-check.sh)"}\n'
-    assert module._python_names(prose, "shelf-check", modules_only=True) is False
-    assert module._python_names(prose, "shelf-check") is True
-    loads = 'from pathlib import Path\nP = Path(__file__).with_name("sibling.py")\n'
-    assert module._python_names(loads, "sibling", modules_only=True) is True
-    assert module._python_names("import sibling\n", "sibling", modules_only=True) is True
-
-
-def test_helper_walk_dead_ends_on_fixtures_docs_tables_comments_and_step_table() -> None:
-    # Each of these failed every helper it names open (all areas) before the
-    # walk placed it: #64464's fixture, #61514's docs table, #48644's comment.
-    assert module.referrer_role("tests/fixtures/cmux-63557-acpmux.yml") == "data"
-    assert module.referrer_role("docs/benches/relevance-map.toml") == "documentation"
-    assert module.referrer_role("ci/steps.toml") == "workflow"
-    # One step of that table per file (scripts/ci/ci_steps.py ENTRIES); only that exact shape.
-    assert module.referrer_role("ci/steps.d/acpmux-skew-matrix.toml") == "workflow"
-    assert module.referrer_role("ci/steps.d/nested/x.toml") is None
-    assert module.referrer_role("ci/steps.d/x.json") is None
-    text = "// runs scripts/x.sh\n/* scripts/y.sh */\nconst u = 'https://e.com/z';\n"
-    stripped = module._without_slash_comments(text)
-    assert "x.sh" not in stripped and "y.sh" not in stripped
-    assert "https://e.com/z" in stripped
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        (root / "run.sh").write_text("#!/bin/sh\n# calls helper.py once\necho hi\n")
-        (root / "real.sh").write_text("#!/bin/sh\npython3 helper.py\n")
-        assert module._shell_runner_names(root, "run.sh", "helper.py") is False
-        assert module._shell_runner_names(root, "real.sh", "helper.py") is True

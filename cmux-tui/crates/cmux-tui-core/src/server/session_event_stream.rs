@@ -5,7 +5,6 @@
 use super::MessageWriter;
 use super::OutboundStream;
 use super::ResourceWorkerPermit;
-use super::message_writer::long_connection::stream_start_error;
 use super::register_resource_outbound;
 use super::resource_session_snapshot;
 use super::resource_stream_end;
@@ -91,7 +90,7 @@ pub(super) fn prepare_session_event_stream(
     // Before the snapshot: a live change after it reaches this stream.
     let mut live_sequence = mux.terminal_live_sequence();
     let live_cursor =
-        mux.control_clients().supports_capability(client, super::SESSION_LIVE_CURSOR_CAPABILITY);
+        mux.control_clients.supports_capability(client, super::SESSION_LIVE_CURSOR_CAPABILITY);
     let position = |sequence: u64| live_cursor.then(|| mux.terminal_live_position(sequence));
     let mut snapshot = resource_session_snapshot(mux, client, &request.selectors)?;
     if let (Some(live), Some(cursor)) =
@@ -296,7 +295,7 @@ pub(super) fn prepare_session_event_stream(
     );
     let outbound = writer
         .start_stream(&overflow)
-        .map_err(|error| stream_start_error("session.events", &error))?;
+        .map_err(|_| ResourceError::transport_closed("could not allocate an outbound stream"))?;
     let (canceled, worker_permit) =
         register_resource_outbound(mux, client, &stream_id, &outbound, "session.events")?;
     Ok((
@@ -330,10 +329,9 @@ pub(super) fn start_session_event_stream(
     let worker_writer = writer.clone();
     let spawn = std::thread::Builder::new()
         .name("mux-resource-session-events".into())
-        .stack_size(super::RESOURCE_WORKER_STACK_BYTES)
         .spawn(move || run_session_event_stream(&worker_mux, client, &worker_writer, start));
     if spawn.is_err() {
-        let _ = mux.control_clients().take_resource_stream(client, &stream_id);
+        let _ = mux.control_clients.take_resource_stream(client, &stream_id);
         let end = resource_stream_end(
             &stream_id,
             "error",
@@ -369,7 +367,7 @@ pub(super) fn run_session_event_stream(
                 item,
             )
         {
-            mux.control_clients().finish_resource_stream(
+            mux.control_clients.finish_resource_stream(
                 client,
                 &stream.stream_id,
                 stream.outbound.id,
@@ -447,7 +445,7 @@ pub(super) fn run_session_event_stream(
         }
         stream.live_sequence = live;
     }
-    mux.control_clients().finish_resource_stream(client, &stream.stream_id, stream.outbound.id);
+    mux.control_clients.finish_resource_stream(client, &stream.stream_id, stream.outbound.id);
 }
 
 /// What a send step left of the stream.
@@ -597,7 +595,7 @@ fn send_committed(
                     item,
                 )
             {
-                mux.control_clients().finish_resource_stream(
+                mux.control_clients.finish_resource_stream(
                     client,
                     &stream.stream_id,
                     stream.outbound.id,
@@ -692,7 +690,7 @@ fn send_live_terminal(
             item,
         )
     {
-        mux.control_clients().finish_resource_stream(client, &stream.stream_id, stream.outbound.id);
+        mux.control_clients.finish_resource_stream(client, &stream.stream_id, stream.outbound.id);
         return Sent::Closed;
     }
     stream.next_sequence = stream.next_sequence.saturating_add(1);
@@ -713,7 +711,7 @@ fn delta_item(
 ) -> anyhow::Result<Value> {
     let mut changes = batch.changes;
     if let Some(shift) = batch.placement_shift.as_ref().and_then(PlacementShift::from_value)
-        && !mux.control_clients().supports_capability(client, PLACEMENT_SHIFT_CAPABILITY)
+        && !mux.control_clients.supports_capability(client, PLACEMENT_SHIFT_CAPABILITY)
         && let Some(array) = changes.as_array_mut()
     {
         let all = current_placements(mux, generation)?;

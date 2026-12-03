@@ -8,8 +8,7 @@ const { renderPage, settle, rowElement, changeValue } = await import("./testing"
 
 test("ordinary Settings shows all four placements and an explicit top-symbols choice survives reload", async () => {
   const page = await renderPage({
-    // The row is hidden on its page (rowLevelsData.ts); a link to it shows it behind More Options.
-    path: `/settings/chat?focus=${key}`,
+    path: "/settings/agents",
     setup: (provider) => provider.setHost({ ...provider.host, harness_placement: "left" }),
   });
   try {

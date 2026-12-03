@@ -7,12 +7,13 @@ import { childView } from "./subagentRows";
 
 /// `pending`: a pane opened on a subagent the chat's rows no longer hold, while its own records are
 /// read (`loading`) or after they came back empty (`missing`), drawn by `subagentPaneView`.
-/// `look`: the loading designs weighed for it (ask-d066640281); `mark` ships.
+/// `look`: the loading designs weighed for it (ask-d066640281); `words` ships.
 type Props = {
   state: string;
   populated?: boolean;
+  parent?: string;
   pending?: "loading" | "missing";
-  look?: "mark" | "skeleton" | "spinner";
+  look?: "words" | "skeleton" | "spinner";
 };
 
 /// The loading designs not picked, drawn here only to compare: three bars of the reply's width, and
@@ -46,6 +47,7 @@ function RejectedLoading({ look }: { look: "skeleton" | "spinner" }) {
           borderRightColor: "transparent",
         }}
       />
+      Loading messages…
     </div>
   );
 }
@@ -79,7 +81,7 @@ export default componentEntry<Props>({
             at: at + 1000,
             text: "The review is complete.",
           };
-          if (props.pending && props.look && props.look !== "mark") return <RejectedLoading look={props.look} />;
+          if (props.pending && props.look && props.look !== "words") return <RejectedLoading look={props.look} />;
           const rows = props.pending
             ? subagentPaneView(
                 "reviewer",
@@ -88,13 +90,19 @@ export default componentEntry<Props>({
                   ? { loading: true }
                   : { loading: false, log: foldOwnLog("reviewer", [], { session: "gallery" }) },
                 new Set(),
+                props.parent ?? "Release review",
               )
-            : childView("reviewer", [group], props.populated ? { reviewer: [reply] } : {}, new Set())!;
+            : childView(
+                "reviewer",
+                [group],
+                props.populated ? { reviewer: [reply] } : {},
+                new Set(),
+                props.parent ?? "Release review",
+              )!;
           return (
             <div className="acpmux-main" style={{ height: "100%", position: "relative" }}>
               <VirtualTranscript
                 rows={rows}
-                loading={props.pending === "loading"}
                 sessionId="gallery-child"
                 expanded={new Set()}
                 onToggleActivity={() => undefined}
@@ -106,7 +114,7 @@ export default componentEntry<Props>({
   variants: {
     empty: {
       props: { state: "completed" },
-      note: "A known child without recorded content explains the empty transcript.",
+      note: "A known child without recorded content keeps its parent breadcrumb and explains the empty transcript.",
     },
     running: {
       props: { state: "running" },
@@ -116,8 +124,8 @@ export default componentEntry<Props>({
     // A pane opened on a subagent the chat's rows no longer hold (Leo, 2026-11-07: "is this your
     // sub-agent, or is this literally just a duplicate of you?"): never the chat's rows.
     "own-loading": {
-      props: { state: "completed", pending: "loading", look: "mark" },
-      note: "Picked: no row, and the transcript's own loading mark in the view's middle, as a chat shows while its rows are read.",
+      props: { state: "completed", pending: "loading", look: "words" },
+      note: "Picked: the empty row's shape with its first line saying Loading, so the swap to rows or to empty moves nothing.",
     },
     "own-loading-skeleton": {
       props: { state: "completed", pending: "loading", look: "skeleton" },
@@ -130,6 +138,9 @@ export default componentEntry<Props>({
     "own-missing": {
       props: { state: "completed", pending: "missing" },
       note: "Its own records came back empty: the empty row, never the chat's rows.",
+    },
+    "long-parent": {
+      props: { state: "completed", parent: "Release review for the very long project name with several components" },
     },
   },
 });

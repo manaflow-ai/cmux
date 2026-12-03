@@ -13,10 +13,6 @@ const MAX_OPEN_REQUESTS: usize = 1000;
 /// Responses a tab remembers the address of (net.fetch's rebinding check).
 const MAX_RESPONSES: usize = 256;
 
-/// Finished or failed requests a tab remembers the URL of, for the
-/// `responseReceivedExtraInfo` that Chromium may send after `loadingFailed`.
-const MAX_FINISHED_REQUESTS: usize = 64;
-
 /// What a request's later events need from its first one.
 #[derive(Debug, Clone)]
 pub struct OpenRequest {
@@ -77,44 +73,11 @@ fn record_challenge(tab: &mut TabState, request_id: &str, params: &Value) {
     else {
         return;
     };
-    // `responseReceivedExtraInfo` is not ordered against `loadingFailed`: a
-    // sign-in Chromium refuses at once can fail its request first (run
-    // 46208919367 lost the realm that way), so a finished request's URL
-    // still answers.
-    let url = tab.requests.get(request_id).map(|open| open.url.clone()).or_else(|| {
-        tab.finished_requests
-            .iter()
-            .rev()
-            .find(|(id, _)| id == request_id)
-            .map(|(_, url)| url.clone())
-    });
-    // CDP also allows the event before the request's `requestWillBeSent`:
-    // that challenge waits for the request's URL.
-    let Some(url) = url else {
-        if tab.pending_challenges.len() >= MAX_AUTH_CHALLENGES {
-            tab.pending_challenges.pop_front();
-        }
-        tab.pending_challenges.push_back((request_id.to_owned(), realm(challenge)));
-        return;
-    };
-    push_challenge(tab, url, realm(challenge));
-}
-
-fn push_challenge(tab: &mut TabState, url: String, realm: String) {
+    let Some(url) = tab.requests.get(request_id).map(|open| open.url.clone()) else { return };
     if tab.auth_challenges.len() >= MAX_AUTH_CHALLENGES {
         tab.auth_challenges.pop_front();
     }
-    tab.auth_challenges.push_back((url, realm));
-}
-
-/// A challenge that came before its request's `requestWillBeSent`, now that
-/// the request's URL is known.
-fn resolve_pending_challenge(tab: &mut TabState, request_id: &str, url: &str) {
-    if let Some(at) = tab.pending_challenges.iter().position(|(id, _)| id == request_id)
-        && let Some((_, realm)) = tab.pending_challenges.remove(at)
-    {
-        push_challenge(tab, url.to_owned(), realm);
-    }
+    tab.auth_challenges.push_back((url, realm(challenge)));
 }
 
 /// The driver event for a `Network.*` CDP event of a tab, if any.
@@ -143,7 +106,6 @@ pub fn event(
                 method: request["method"].as_str().unwrap_or("GET").to_owned(),
                 resource_type: params["type"].as_str().unwrap_or("Other").to_ascii_lowercase(),
             };
-            resolve_pending_challenge(tab, &request_id, &open.url);
             let mut payload = payload(&request_id, &open);
             payload.insert("headers".into(), request.get("headers").cloned().unwrap_or(json!({})));
             if tab.requests.len() >= MAX_OPEN_REQUESTS
@@ -171,10 +133,6 @@ pub fn event(
         "Network.loadingFinished" | "Network.loadingFailed" => {
             let open = tab.requests.remove(&request_id)?;
             tab.request_order.retain(|id| *id != request_id);
-            if tab.finished_requests.len() >= MAX_FINISHED_REQUESTS {
-                tab.finished_requests.pop_front();
-            }
-            tab.finished_requests.push_back((request_id.clone(), open.url.clone()));
             let mut payload = payload(&request_id, &open);
             let name = if method == "Network.loadingFailed" {
                 payload.insert(
@@ -195,5 +153,83 @@ pub fn event(
 }
 
 #[cfg(test)]
-#[path = "network_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_challenge_names_its_realm() {
+        assert_eq!(realm("Basic realm=\"parity\", charset=\"UTF-8\""), "parity");
+        assert_eq!(realm("Digest realm=intranet, qop=auth"), "intranet");
+        assert_eq!(realm("Bearer"), "");
+    }
+
+    #[test]
+    fn a_request_reports_its_response_and_end() {
+        let mut tab = TabState::new("S1".into(), String::new(), String::new(), None);
+        let sent = json!({"requestId": "r1", "type": "Fetch",
+            "request": {"url": "http://a.test/api/data", "method": "GET", "headers": {"accept": "*/*"}}});
+        let request = event(&mut tab, "T1", "Network.requestWillBeSent", &sent).unwrap();
+        assert_eq!(request.name, "request");
+        assert_eq!(
+            (
+                &request.payload["method"],
+                &request.payload["resourceType"],
+                &request.payload["targetId"]
+            ),
+            (&json!("GET"), &json!("fetch"), &json!("T1"))
+        );
+        let response = event(
+            &mut tab,
+            "T1",
+            "Network.responseReceived",
+            &json!({"requestId": "r1", "response": {"status": 200, "headers": {}}}),
+        )
+        .unwrap();
+        assert_eq!(
+            (response.name.as_str(), &response.payload["status"]),
+            ("response", &json!(200))
+        );
+        assert_eq!(response.payload["url"], "http://a.test/api/data");
+        let done =
+            event(&mut tab, "T1", "Network.loadingFinished", &json!({"requestId": "r1"})).unwrap();
+        assert_eq!(done.name, "requestfinished");
+        assert!(tab.requests.is_empty() && tab.request_order.is_empty());
+        assert!(
+            event(&mut tab, "T1", "Network.loadingFailed", &json!({"requestId": "r1"})).is_none(),
+            "an unknown request has no event"
+        );
+    }
+
+    /// HOP-ADDRESS (ff, 2026-10-05): a manual redirect's address comes from
+    /// the next `requestWillBeSent`'s `redirectResponse` (Chromium sends one
+    /// even though the fetch does not follow), so the host's rebinding check
+    /// of the hop does not wait out its 1 s for a response event that never
+    /// comes (Testbox spike, Chromium 143).
+    #[test]
+    fn a_redirect_response_records_its_address() {
+        let mut tab = TabState::new("S1".into(), String::new(), String::new(), None);
+        let sent = json!({"requestId": "r1", "type": "Fetch",
+            "request": {"url": "http://127.0.0.1:8000/final", "method": "GET"},
+            "redirectResponse": {"url": "http://127.0.0.1:8000/redirect", "status": 302,
+                "remoteIPAddress": "127.0.0.1"}});
+        event(&mut tab, "T1", "Network.requestWillBeSent", &sent);
+        assert!(
+            tab.responses
+                .iter()
+                .any(|(url, ip)| url == "http://127.0.0.1:8000/redirect" && ip == "127.0.0.1"),
+            "{:?}",
+            tab.responses
+        );
+    }
+
+    #[test]
+    fn open_requests_are_bounded() {
+        let mut tab = TabState::new("S1".into(), String::new(), String::new(), None);
+        for i in 0..(MAX_OPEN_REQUESTS + 5) {
+            let sent = json!({"requestId": format!("r{i}"), "type": "XHR", "request": {"url": "http://a.test/", "method": "GET"}});
+            event(&mut tab, "T1", "Network.requestWillBeSent", &sent);
+        }
+        assert_eq!(tab.requests.len(), MAX_OPEN_REQUESTS);
+        assert!(!tab.requests.contains_key("r0"));
+    }
+}

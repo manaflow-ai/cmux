@@ -10,7 +10,6 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { settleReact } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, { had: boolean; value: unknown }>();
@@ -75,7 +74,6 @@ afterEach(async () => {
 afterAll(async () => {
   // The pane marked the page as the mock daemon's (App.tsx): later files see a plain page again.
   (await import("../src/agent-session/acpmux/newtab/chatStore")).markMockPage(false);
-  await settleReact();
   dom.window.close();
   for (const [key, entry] of saved) {
     if (entry.had) scope[key] = entry.value;
@@ -218,11 +216,9 @@ async function askIn(folder: string, text: string) {
 }
 
 type FieldElement = HTMLElement & { acpmuxMarkdownField?: { type(markdown: string): unknown; value(): string } };
-/// The chat composer's prompt field, once its editor is up and the reader can reach it: the chat
-/// view a New Tab page parks under itself (App.tsx `parked`) holds an editor too, but inert.
+/// The chat composer's prompt field, once its editor is up.
 const promptField = () => {
   const element = host.querySelector<FieldElement>(".acpmux-composer-prompt");
-  if (element?.closest("[inert]")) return undefined;
   return element?.querySelector("[contenteditable]") ? element.acpmuxMarkdownField : undefined;
 };
 const composerText = () => promptField()?.value() ?? "";
@@ -292,9 +288,7 @@ test("a start refused after a while keeps the New Tab page until then, and gives
   expect(started).toEqual([folder, folder]);
 }, 60_000);
 
-// Leo, 2026-11-17, on the chat view a refused start from New Tab left: "this is an old ass deprecated
-// view. this should not have been shown." The page comes back instead, with the reason and Retry.
-test("a start refused for another reason comes back to the page with the prompt, and Retry starts the chat in the folder", async () => {
+test("a start refused for another reason leaves the prompt in the composer, and sending it starts the chat in the folder", async () => {
   const folder = "/Users/sample/busy-project";
   const { prompts, started } = await mountClassic(
     folder,
@@ -303,25 +297,25 @@ test("a start refused for another reason comes back to the page with the prompt,
   );
   await askIn(folder, "hello");
   await until(() => started.length === 1, "the start went");
-  const failure = () => host.querySelector(".acpmux-newtab-failed");
-  await until(() => failure() !== null, "the page came back with its failure line");
-  const pageField = () => host.querySelector<FieldElement>(".acpmux-newtab-field")?.acpmuxMarkdownField?.value() ?? "";
-  await until(() => pageField() === "hello", "the page's field holds the prompt");
-  // Not the chat view's empty-chat hero, and no trust question for a refusal that is not about trust.
+  await until(() => composerText() === "hello", "the composer holds the prompt");
+  // No trust question for a refusal that is not about trust.
   await quiet("the page settles after the refusal");
-  expect(host.querySelector(".acpmux-empty:not(.acpmux-unavailable)")).toBeNull();
   expect(trustButton()).toBeUndefined();
   expect(prompts).toEqual([]);
 
-  // Retry: the chat starts in the folder picked on the page, and the prompt goes once.
-  await act(async () => host.querySelector<HTMLButtonElement>(".acpmux-newtab-failed-retry")!.click());
+  // Send again from the composer: the chat starts in the folder picked on the page, and the prompt goes once.
+  await act(async () =>
+    host
+      .querySelector("form.acpmux-composer")!
+      .dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
+  );
   await until(() => prompts.length > 0, "the prompt went");
   await quiet("the page settles after the send");
   expect(prompts).toEqual(["hello"]);
   expect(started).toEqual([folder, folder]);
 }, 60_000);
 
-test("App message-menu Retry cannot bypass a pending folder choice or duplicate the Trust retry", async () => {
+test("App failed-row Retry cannot bypass a pending folder choice or duplicate the Trust retry", async () => {
   const folder = "/Users/sample/retry-pending-folder";
   const { prompts } = await mountClassic(folder, async () => undefined, { trusted: true });
   await askIn(folder, "Start this chat");
@@ -374,7 +368,7 @@ test("App message-menu Retry cannot bypass a pending folder choice or duplicate 
     });
   };
   // This check keeps the existing chat selected when the host accepts its current folder;
-  // the App owns the real pending question, Trust button, message-menu Retry, and release effect.
+  // the App owns the real pending question, Trust button, failed-row Retry, and release effect.
   actions["chat.new"] = async () => undefined;
   await act(async () => {
     dom.window.cmuxAcpmuxDebug!.pickFolder(folder);
@@ -387,14 +381,11 @@ test("App message-menu Retry cannot bypass a pending folder choice or duplicate 
   await act(async () => trustButton()!.click());
   await quiet("trust accepted while the folder question waits");
   expect(retries).toBe(1);
-  // The failed row draws no Retry of its own (PromptDelivery.tsx, #53458; Leo, 2026-11-24: "these 4 buttons
-  // are really bad tho"): Retry is the message menu's, which runs `chat.retryPrompt` with the row's id.
-  const failedRow = host.querySelector(".cv-user__status--failed")?.closest<HTMLElement>("[data-row-id]")
-    ?.dataset.rowId;
-  expect(failedRow).toBeDefined();
-  await act(async () => {
-    await Promise.resolve(actions["chat.retryPrompt"]!({ rowId: failedRow })).catch(() => undefined);
-  });
+  const retry = [...host.querySelectorAll<HTMLButtonElement>(".cv-user__status--failed button")].find(
+    (button) => button.textContent === "Retry",
+  );
+  expect(retry).toBeDefined();
+  await act(async () => retry!.click());
   await quiet("actual App Retry settles behind the folder question");
   expect(retries).toBe(1);
   await act(async () => useFolder()!.click());

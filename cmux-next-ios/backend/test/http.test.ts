@@ -4,7 +4,7 @@ import { call, DEV_PROJECT, PROD_PROJECT, register, token } from "./helpers.ts"
 describe("HTTP API", () => {
   it("health is public", async () => {
     const r = await call("GET", "/v1/health", undefined)
-    expect(r).toMatchObject({ status: 200, json: { ok: true, version: "0.20.0", capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1"], stackProjects: [DEV_PROJECT, PROD_PROJECT] } })
+    expect(r).toMatchObject({ status: 200, json: { ok: true, version: "0.14.0", stackProjects: [DEV_PROJECT, PROD_PROJECT] } })
     expect(r.json).toHaveProperty("colo")
   })
 
@@ -167,7 +167,7 @@ describe("dev and production Stack projects", () => {
     expect((await call("GET", "/v1/teams/personal-alice/prefs", prodAlice)).json.color).toBe("#0000FF")
     // The device object keeps its PROTOCOL.md shape (the project is recorded, not returned).
     const r = await call("POST", "/v1/devices", prodAlice, { deviceId: prodMac, kind: "mac", name: "Prod Mac", teamId: "personal-alice" })
-    expect(Object.keys(r.json.device).sort()).toEqual(["createdAt", "deviceId", "kind", "lastSeenAt", "modelKind", "name", "ownerUserId", "teamId", "updatedAt", "wgPublicKey"])
+    expect(Object.keys(r.json.device).sort()).toEqual(["createdAt", "deviceId", "kind", "lastSeenAt", "name", "ownerUserId", "teamId", "updatedAt", "wgPublicKey"])
   })
 })
 

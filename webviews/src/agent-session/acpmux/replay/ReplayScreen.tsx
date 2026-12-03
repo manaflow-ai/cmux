@@ -3,7 +3,7 @@ import { KeyboardScope } from "../../../ui/KeyboardScope";
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
-import type { AcpmuxSnapshot } from "../model";
+import type { AcpmuxRow } from "../model";
 import {
   clockLabel,
   continueSeq,
@@ -14,7 +14,6 @@ import {
   type ReplayTimeline,
 } from "./timeline";
 import "./replay.css";
-import { rangeDrag } from "../../../ui/rangeRelease";
 
 type Loaded = { client: AcpmuxDirectClient; timeline: ReplayTimeline };
 
@@ -56,13 +55,12 @@ export function ReplayScreen({
   /** Forks a live chat through the turn whose `turn_result` is `throughSeq`; absent when the chat
    * cannot be forked. */
   onContinue?: (throughSeq: number) => void;
-  /** Draws the replayed snapshot; the pane shapes its rows into turns as the live chat does and
-   * passes its transcript. */
-  transcript: (snapshot: AcpmuxSnapshot) => ReactNode;
+  /** Draws the replayed rows; the pane passes its transcript. */
+  transcript: (rows: AcpmuxRow[]) => ReactNode;
 }) {
   const t = useT();
   const [loaded, setLoaded] = useState<Loaded | "loading" | "failed">("loading");
-  const [snapshot, setSnapshot] = useState<AcpmuxSnapshot | undefined>();
+  const [rows, setRows] = useState<AcpmuxRow[]>([]);
   const [playing, setPlaying] = useState(true);
   const [speed, setSpeed] = useState<number>(1);
   // Replay time lives in a ref and the scrubber is uncontrolled: a frame moves both without a
@@ -78,7 +76,7 @@ export function ReplayScreen({
     void load().then(
       (events) => {
         if (!live) return;
-        const client = AcpmuxDirectClient.replay(sessionId, events, (next) => live && setSnapshot(next));
+        const client = AcpmuxDirectClient.replay(sessionId, events, (snapshot) => live && setRows(snapshot.rows));
         time.current = 0;
         setLoaded({ client, timeline: replayTimeline(client.sessionEvents()) });
       },
@@ -172,7 +170,7 @@ export function ReplayScreen({
         <p className="acpmux-replay-note">{t("replay.empty")}</p>
       ) : (
         <>
-          {snapshot && transcript(snapshot)}
+          {transcript(rows)}
           <div className="acpmux-replay-controls">
             <button
               type="button"
@@ -205,8 +203,6 @@ export function ReplayScreen({
               <input
                 ref={scrub}
                 type="range"
-                // Ends a drag whose release the page never hears (rangeRelease.ts).
-                {...rangeDrag()}
                 className="acpmux-replay-scrub"
                 min={0}
                 max={Math.max(loaded.timeline.duration, 1)}

@@ -1,6 +1,6 @@
 import { env, exports } from "cloudflare:workers"
 import { importJWK, SignJWT, type JWK } from "jose"
-import { expect, TestRunner } from "vitest"
+import { expect } from "vitest"
 
 const testEnv = env as unknown as { STACK_PROJECTS: string; STACK_TEST_PRIVATE_JWK: string }
 const projects = JSON.parse(testEnv.STACK_PROJECTS) as Array<{ id: string; label: string }>
@@ -8,19 +8,6 @@ const projects = JSON.parse(testEnv.STACK_PROJECTS) as Array<{ id: string; label
 export const DEV_PROJECT = projects.find((p) => p.label === "dev")!.id
 export const PROD_PROJECT = projects.find((p) => p.label === "prod")!.id
 export const worker = (exports as unknown as { default: Fetcher }).default
-
-/**
- * When a wait for something the test expects gives up: 1 s before the running test's own timeout, so the wait fails
- * with its own message (the frames it saw) rather than vitest's bare timeout, and a real hang still fails. Not a fixed
- * few seconds: a fixed 3 s failed four link-relay tests on a host that ran the suite ~5x slower (run 46199832123, an
- * `fsr` runner, tests 392 s against 83 s on the next run) while the relay was still answering. The test's timeout is
- * vitest's (5 s by default, --testTimeout in CI, or the test's own), so a slow pool gets the time CI gives the test.
- */
-export const waitDeadline = () => {
-  const test = TestRunner.getCurrentTest()
-  const start = test?.result?.startTime ?? Date.now()
-  return Math.max(Date.now() + 1000, start + (test?.timeout ?? 5000) - 1000)
-}
 
 /** A Stack access token signed by the test key; `project` picks the issuer (default the dev project). */
 export const token = async (sub: string, opts: { audience?: string; anonymous?: boolean; restricted?: boolean; project?: string } = {}) =>
@@ -54,8 +41,6 @@ export interface Sock {
   frames: Array<any>
   binary: Array<Uint8Array>
   closed: boolean
-  /** The close frame's code, once closed. */
-  closeCode?: number
   until(pred: (s: Sock) => boolean): Promise<void>
   send(f: unknown): void
 }
@@ -66,11 +51,7 @@ export const connect = async (tok: string, teamId: string, deviceId: string, via
   else headers.authorization = `Bearer ${tok}`
   const res = await worker.fetch(`https://api.test/v1/teams/${teamId}/signal?deviceId=${deviceId}`, { headers })
   expect(res.status).toBe(101)
-  return sockOf(res.webSocket!)
-}
-
-/** An accepted client socket that records its text frames (JSON) and binary frames, in order. */
-export const sockOf = (ws: WebSocket): Sock => {
+  const ws = res.webSocket!
   const waiters: Array<() => void> = []
   const s: Sock = {
     ws,
@@ -78,9 +59,9 @@ export const sockOf = (ws: WebSocket): Sock => {
     binary: [],
     closed: false,
     until: async (pred) => {
-      const deadline = waitDeadline()
+      const deadline = Date.now() + 3000
       while (!pred(s)) {
-        if (Date.now() > deadline) throw new Error(`timed out; frames: ${JSON.stringify(s.frames)}; binary frames (bytes): ${JSON.stringify(s.binary.map((b) => b.length))}`)
+        if (Date.now() > deadline) throw new Error(`timed out; frames: ${JSON.stringify(s.frames)}`)
         await new Promise<void>((r) => {
           waiters.push(r)
           setTimeout(r, 50)
@@ -93,17 +74,13 @@ export const sockOf = (ws: WebSocket): Sock => {
   let chain = Promise.resolve()
   ws.addEventListener("message", (e) => {
     chain = chain.then(async () => {
-      // "pong" answers the application ping (PROTOCOL.md "Connection setup"); every other text frame is JSON.
-      if (typeof e.data === "string") {
-        if (e.data !== "pong") s.frames.push(JSON.parse(e.data))
-      }
+      if (typeof e.data === "string") s.frames.push(JSON.parse(e.data))
       else s.binary.push(new Uint8Array(e.data instanceof Blob ? await e.data.arrayBuffer() : (e.data as ArrayBuffer)))
       waiters.splice(0).forEach((w) => w())
     })
   })
-  ws.addEventListener("close", (e) => {
+  ws.addEventListener("close", () => {
     s.closed = true
-    s.closeCode = e.code
     waiters.splice(0).forEach((w) => w())
   })
   ws.accept()

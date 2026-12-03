@@ -6,8 +6,7 @@
 // these out."). The choice is kept by the row's id (transcriptDisclosure.tsx), so a prompt scrolled
 // out and back, or drawn again from history, stays as the reader left it. Find opens a collapsed
 // prompt that holds its current match. The bubble keeps the whole text; Copy copies all of it.
-import { type ReactNode, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { type ReactNode, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { FindReveal, foldFind } from "./chatFind";
 import {
@@ -22,6 +21,7 @@ import {
   recordedBody,
 } from "./promptCollapse";
 import { useTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { foldMotion, foldMs, markHeightFold } from "./fold";
 import { type BlockHold, holdBlock } from "./useAnchoredCollapse";
 import { Markdown } from "./Markdown";
 import { SoftBroken } from "./softBreaks";
@@ -34,8 +34,6 @@ import { withForeignFiles } from "../chips/linkedText";
 import { foreignFileIds, textLinks } from "../chips/paths";
 import { deeplinks } from "../composer/deeplinks";
 import { CmuxLinkChip } from "../chips/CmuxLinkChip";
-import { ToolBadge } from "../chips/ToolBadge";
-import { toolOfHref, toolWords } from "../toolMentions";
 import { cmuxLinkTarget } from "./cmuxLinks";
 import { leadCommand, SkillWordsContext } from "./skillWords";
 import { withSkillWords } from "./withSkillWords";
@@ -43,19 +41,11 @@ import { Bot } from "./icons";
 import { agentText } from "../agentText";
 import { experimentArm } from "../../../experiments/experiment";
 import { sentPasteJoin } from "./sentPasteJoin.experiment";
-import { SentUIPicks } from "./SentUIPick";
-import { SentPromptFoldContext } from "./sentPromptFoldContext";
+import { SentPromptFoldContext, SentUIPicks } from "./SentUIPick";
 import { sentUIPickSegments } from "./sentUIPickModel";
-
-/// Whether a prompt's text is long, by its row and the bubble's width, for the text it was measured
-/// with: a remount (a row scrolled out and back) reads it instead of laying the text out again.
-/// Bounded: the oldest prompts go first.
-const longPrompts = new Map<string, { text: string; join: unknown; widths: Map<number, boolean> }>();
-const LONG_PROMPTS_KEPT = 2000;
 
 export function PromptText({
   rowId,
-  messageAt,
   text,
   pasted,
   show,
@@ -64,7 +54,6 @@ export function PromptText({
   findText,
 }: {
   rowId: string;
-  messageAt?: number;
   /// The prompt as recorded: what Find searches and the paste ranges point into.
   text: string;
   /// What Find searches when it is more than `text` (an inline prompt's text files' bodies), so a
@@ -105,28 +94,10 @@ export function PromptText({
   // and laying out megabytes of hidden text froze the chat (promptCollapse.ts HUGE_PROMPT_CHARS).
   const head = huge && collapsed;
   const body = useRef<HTMLDivElement>(null);
-  /// Whether this mount has measured once: only its first measure may read a kept answer.
-  const measuredHere = useRef(false);
   useLayoutEffect(() => {
     const node = body.current;
     if (!node) return;
-    // A measure kept from an earlier mount of the same text at the same bubble width (a row
-    // scrolled out and back): the fold is known without laying the text out again. Only a mount's
-    // first measure reads it. A later one means the bubble changed while drawn (a sent pick
-    // opened, say), so it lays the text out, and the kept answers of that row are dropped.
-    const kept = (width: number) => {
-      const entry = width > 0 ? longPrompts.get(rowId) : undefined;
-      return entry && entry.text === text && entry.join === join ? entry.widths.get(width) : undefined;
-    };
-    const measure = (width: number) => {
-      const first = !measuredHere.current;
-      measuredHere.current = true;
-      const known = first ? kept(width) : undefined;
-      if (known !== undefined) {
-        setMeasured((last) => ((last?.parts === parts ? last.long : guess) === known ? last : { parts, long: known }));
-        return;
-      }
-      if (!first) longPrompts.delete(rowId);
+    const measure = () => {
       // The node's own window: a test DOM may install none as a global.
       const style = node.ownerDocument.defaultView?.getComputedStyle?.(node);
       const lineHeight = parseFloat(style?.lineHeight ?? "");
@@ -145,60 +116,95 @@ export function PromptText({
       // to the head again, and loop until React's update limit. Only the whole text, drawn open or
       // unfolded, can measure short. One rule for typed and pasted parts.
       if (!next && (head || node.querySelector("[data-prompt-head]"))) return;
-      if (first && width > 0) {
-        let entry = longPrompts.get(rowId);
-        if (!entry || entry.text !== text || entry.join !== join) entry = { text, join, widths: new Map() };
-        longPrompts.delete(rowId);
-        longPrompts.set(rowId, entry);
-        entry.widths.set(width, next);
-        if (longPrompts.size > LONG_PROMPTS_KEPT) longPrompts.delete(longPrompts.keys().next().value!);
-      }
       // Confirming the guess changes no UI. Keep that mount to one commit; a width or content
       // change that disagrees still updates the fold synchronously before paint.
       setMeasured((last) => ((last?.parts === parts ? last.long : guess) === next ? last : { parts, long: next }));
     };
-    // Measured from the observer's delivery, after the frame's layout and before its paint, never
-    // in this commit: a layout read here forced a layout of the transcript in the middle of the
-    // commit that mounts rows, once per prompt a scroll brings in (Leo, 2026-11-11: "scrolling up
-    // is slow and it layout shift and everythng lag"). A test DOM with no observer measures here.
-    if (typeof ResizeObserver !== "function") {
-      measure(0);
-      return;
-    }
-    // The fold it decides commits inside the delivery (flushSync), so the frame being drawn paints it: committed
-    // later, the prompt drew whole for a frame, then its Show more came and every row under it moved (Leo,
-    // 2026-11-15: "there is layout shift here... why...", a chat shown again).
-    const observer = new ResizeObserver((entries?: ResizeObserverEntry[]) => {
-      const entry = entries?.[entries.length - 1];
-      flushSync(() => measure(Math.round(entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect.width ?? 0)));
-    });
+    measure();
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(measure);
     // The bubble: a text drawn whole has no box to observe.
     observer.observe(node.parentElement ?? node);
     return () => observer.disconnect();
-  }, [parts, guess, long, open, children, head, rowId, text, join]);
+  }, [parts, guess, long, open, children, head]);
   const shownParts = useMemo(
     () =>
       head ? headParts(parts, HUGE_PROMPT_HEAD_CHARS, (part) => (part.kind === "text" ? part.text : undefined)) : parts,
     [head, parts],
   );
-  // Show more and Show less hold what the reader looks at ("just expand the area at the bottom and
-  // you're in the same place"); the bubble takes its new height in one frame (no height is animated,
-  // cmuxterm-hq docs/design/transcript-motion-model.md rule 7) and the transcript places the rows
-  // under it once:
-  // - Show more holds the bubble's top: the text grows below it.
+  // Show more and Show less (Leo 2026-10-21: "these all need animations for expand and collpase"),
+  // over the fold's token, without moving what the reader looks at ("just expand the area at the
+  // bottom and you're in the same place"):
+  // - Show more holds the bubble's top: the text grows below it, and the button rides the bubble's
+  //   bottom edge down instead of jumping there.
   // - Show less with the view where Show more left it holds the same top, so the pair puts the view
   //   back where it was however often the reader does it (`holdBlock`; Leo, 2026-11-08: "as you do
-  //   that more and more ... there's the drift").
+  //   that more and more ... there's the drift"). Holding the button here, as since #24050, moved the
+  //   view down by what opened on every pair.
   // - Show less after a scroll (under a long prompt scrolled down to) holds the bubble's top while it
-  //   is in view, else the button, where the reader clicked it.
+  //   is in view, else the button, where the reader clicked it: the text shrinks back above it.
   // At the very bottom a close pins the bottom, as every close there does (VirtualTranscript).
+  // A toggle midway starts from the drawn height; unmounting cancels what plays.
+  const resized = useRef<number | undefined>(undefined);
+  const resizing = useRef<Animation[]>([]);
+  const stopResize = () => {
+    for (const animation of resizing.current) animation.cancel();
+    resizing.current = [];
+  };
+  useEffect(() => stopResize, []);
   const more = () => body.current?.parentElement?.querySelector<HTMLElement>(":scope > .cv-user__more") ?? null;
   const held = useRef<BlockHold["current"]>(undefined);
   const showMore = (next: boolean) => {
     const bubble = body.current?.parentElement;
-    if (bubble) holdBlock(bubble, more(), held, next);
+    if (bubble) {
+      holdBlock(bubble, more(), held, next);
+      resized.current = bubble.getBoundingClientRect().height;
+    }
+    stopResize();
     setOpen(next);
   };
+  useLayoutEffect(() => {
+    const from = resized.current;
+    resized.current = undefined;
+    const bubble = body.current?.parentElement;
+    const text = body.current;
+    // A mount has no previous height to animate. Avoid resolving motion styles until a toggle
+    // actually requested a fold; those computed-style reads otherwise flush the cold send layout.
+    if (from === undefined || !bubble || !text) return;
+    const ms = foldMs(bubble);
+    if (ms <= 0) return;
+    const to = bubble.getBoundingClientRect().height;
+    if (Math.abs(to - from) < 1) return;
+    const timing = { duration: ms, easing: foldMotion.easing(bubble) };
+    // The rows below are placed before paint while the bubble resizes, as under a fold.
+    markHeightFold(bubble, ms);
+    if (collapsed) {
+      // The clamped text is a box again: it starts as tall as the whole text was drawn.
+      const clamped = text.getBoundingClientRect().height;
+      resizing.current.push(
+        text.animate(
+          [
+            { height: `${clamped + from - to}px`, maxHeight: "none" },
+            { height: `${clamped}px`, maxHeight: "none" },
+          ],
+          timing,
+        ),
+      );
+      return;
+    }
+    resizing.current.push(
+      bubble.animate(
+        [
+          { height: `${from}px`, overflow: "hidden" },
+          { height: `${to}px`, overflow: "hidden" },
+        ],
+        timing,
+      ),
+    );
+    const button = more();
+    if (button)
+      resizing.current.push(button.animate([{ translate: `0 ${from - to}px` }, { translate: "0 0" }], timing));
+  }, [collapsed]);
   // Find's current match in this prompt opens it; one in a typed part past the fold, or in a paste,
   // needs it open to draw.
   const reveal = useContext(FindReveal);
@@ -222,7 +228,6 @@ export function PromptText({
                 part.kind === "text" ? (
                   <PromptTyped
                     key={index}
-                    messageAt={messageAt}
                     text={part.text}
                     show={show}
                     plain={"huge" in part && part.huge === true}
@@ -288,14 +293,12 @@ function laidOutHeight(node: Node): number {
 /// (InlinePromptContent.tsx), so a placed prompt reads as a legacy one does.
 export function PromptTyped({
   text,
-  messageAt,
   show,
   plain,
   slot = "typed:0",
   lead = false,
 }: {
   text: string;
-  messageAt?: number;
   /// It starts the prompt: its first word draws as a command when it names any (skillWords.ts
   /// leadCommand), as the composer draws the prompt's first word.
   lead?: boolean;
@@ -336,7 +339,6 @@ export function PromptTyped({
         typed={(part, index) => (
           <PromptTyped
             text={part}
-            messageAt={messageAt}
             show={show}
             plain={plain}
             lead={lead && index === picks.findIndex((segment) => segment.kind === "text" && segment.text.trim())}
@@ -348,14 +350,7 @@ export function PromptTyped({
   // Drawn as Markdown, the renderer reads its code as send does (`commonmark`) and lights skills
   // only in its own plain text.
   return isPromptMarkdown(text) ? (
-    <Markdown
-      className="cv-user__markdown"
-      thumbnails={false}
-      skills={markdownSkills}
-      tools
-      commonmark
-      messageAt={messageAt}
-    >
+    <Markdown className="cv-user__markdown" thumbnails={false} skills={markdownSkills} commonmark>
       {shown}
     </Markdown>
   ) : (
@@ -384,19 +379,6 @@ function plainWithForeignFiles(text: string): ReactNode {
 /// link (`cmux://workspace/…`, `cmux-nightly://agent/…`) a link the host opens in the app, as a
 /// reply's app link draws (Markdown.tsx); the rest keeps its break points (softBreaks.tsx).
 function LiteralText({ text }: { text: string }) {
-  // `@computer-use` and `@browser-use` draw as their badges, as the composer drew them (chips/ToolBadge.tsx).
-  const tools = toolWords(text);
-  if (tools.length) {
-    const out: ReactNode[] = [];
-    let at = 0;
-    tools.forEach((word, index) => {
-      if (word.start > at) out.push(<LiteralText key={`w${index}`} text={text.slice(at, word.start)} />);
-      out.push(<ToolBadge key={`b${index}`} tool={toolOfHref(word.href)!.id} />);
-      at = word.end;
-    });
-    if (at < text.length) out.push(<LiteralText key="wt" text={text.slice(at)} />);
-    return <>{out}</>;
-  }
   const links = text.includes("://") ? promptLinks(text) : [];
   if (!links.length) return <>{withForeignFiles(text, "f", softBreaks)}</>;
   const out: ReactNode[] = [];
