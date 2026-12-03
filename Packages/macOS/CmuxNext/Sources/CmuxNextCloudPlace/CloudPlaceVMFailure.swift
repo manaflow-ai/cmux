@@ -10,11 +10,13 @@ public struct CloudPlaceVMFailure {
         struct Facts: Encodable { var signedOut: Bool, planRequired: Bool, status: Int?, code: String? }
         struct Reply: Decodable { var cause: String? }
         var facts = Facts(signedOut: signedOut, planRequired: planRequired, status: nil, code: nil)
-        switch error as? CloudAPIError {
-        case .notSignedIn: facts.signedOut = true
-        case .planRequired: facts.planRequired = true
-        case .http(let status, let code, _, _, _): (facts.status, facts.code) = (status, code)
-        case .transport, .timedOut, .noBackend: facts.code = "offline"
+        switch error {
+        case let failure as CloudAppOpFailure: facts.code = failure.code
+        case is URLError: facts.code = "offline"
+        case CloudAPIError.notSignedIn: facts.signedOut = true
+        case CloudAPIError.planRequired: facts.planRequired = true
+        case CloudAPIError.http(let status, let code, _, _, _): (facts.status, facts.code) = (status, code)
+        case CloudAPIError.transport, CloudAPIError.timedOut, CloudAPIError.noBackend: facts.code = "offline"
         default: break
         }
         return CloudMoveCore().call("place_vm_failure", facts, as: Reply.self)?.cause

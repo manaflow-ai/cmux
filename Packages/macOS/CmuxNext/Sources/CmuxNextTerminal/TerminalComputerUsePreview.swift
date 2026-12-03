@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxAgentCursorKit
 import CmuxNextDesign
 import CmuxNextIcons
 import ImageIO
@@ -163,9 +164,10 @@ public final class TerminalComputerUsePreview: NSView {
 
     private let frameLayer = CALayer()
     private let dim = CALayer()
-    let ripple = CAShapeLayer()
-    let cursor = CAGradientLayer()
-    private let cursorMask = CAShapeLayer()
+    /// The agent's cursor: the shared agent cursor (the one Computer Use draws on the desktop and
+    /// browser use in the window), drawn at ``cursorScale`` as the window is, in `frameLayer`'s
+    /// points divided by that scale.
+    let agentCursor = AgentCursorKite(yDown: false)
     private var cursorPositioned = false
     private let badge = CAShapeLayer()
     private let checkmark = CAShapeLayer()
@@ -174,13 +176,8 @@ public final class TerminalComputerUsePreview: NSView {
     private var aspect: CGFloat = 0.625
     private var decoding: String?
 
-    /// Duration of the cursor's glide between pointer updates, matching the worker (`--glide-ms 150`)
-    /// and the agent chat preview (`computerUsePreview.css`).
-    /// The glide's natural length: ``MotionGate/agentCursorGlideDuration(_:in:)`` plays half of it by
-    /// default (`MotionTunables.agentCursorGlideScale`), the 0.15 s this card always glided.
-    static let cursorGlideNatural: TimeInterval = 0.3
-    private static let cursorBoxSize: CGFloat = 18
-    private static let cursorTip = CGPoint(x: 2, y: 16)
+    /// The cursor's size in the card: the preview shows a scaled-down window.
+    static let cursorScale: CGFloat = 0.6
 
     public init() {
         super.init(frame: .zero)
@@ -196,29 +193,9 @@ public final class TerminalComputerUsePreview: NSView {
         dim.backgroundColor = NSColor.black.withAlphaComponent(0.45).cgColor
         dim.isHidden = true
         frameLayer.addSublayer(dim)
-        ripple.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 14, height: 14), transform: nil)
-        ripple.bounds = CGRect(x: 0, y: 0, width: 14, height: 14)
-        let rippleBlue = NSColor(srgbRed: 0x2D / 255, green: 0x8C / 255, blue: 0xFF / 255, alpha: 1) // colour-allow: the click ripple blue (#2D8CFF), matching computerUsePreview.css
-        ripple.strokeColor = rippleBlue.withAlphaComponent(0.55).cgColor
-        ripple.fillColor = rippleBlue.withAlphaComponent(0.18).cgColor
-        ripple.lineWidth = 1
-        ripple.opacity = 0
-        frameLayer.addSublayer(ripple)
-        cursor.bounds = CGRect(x: 0, y: 0, width: Self.cursorBoxSize, height: Self.cursorBoxSize)
-        cursor.anchorPoint = CGPoint(x: Self.cursorTip.x / Self.cursorBoxSize, y: Self.cursorTip.y / Self.cursorBoxSize)
-        cursor.startPoint = CGPoint(x: 0.1, y: 0.9)
-        cursor.endPoint = CGPoint(x: 0.65, y: 0.15)
-        cursor.colors = [
-            NSColor(srgbRed: 0x62 / 255, green: 0xD8 / 255, blue: 0xFB / 255, alpha: 1).cgColor, // colour-allow: cmux NEXT Computer Use kite logo top gradient stop (#62D8FB)
-            NSColor(srgbRed: 0x26 / 255, green: 0x91 / 255, blue: 0xFC / 255, alpha: 1).cgColor, // colour-allow: cmux NEXT Computer Use kite logo mid gradient stop (#2691FC)
-            NSColor(srgbRed: 0x30 / 255, green: 0x60 / 255, blue: 0xF6 / 255, alpha: 1).cgColor, // colour-allow: cmux NEXT Computer Use kite logo bottom gradient stop (#3060F6)
-        ]
-        cursor.locations = [0, 0.45, 1]
-        cursorMask.path = Self.kitePath
-        cursorMask.frame = cursor.bounds
-        cursor.mask = cursorMask
-        cursor.isHidden = true
-        frameLayer.addSublayer(cursor)
+        agentCursor.root.transform = CATransform3DMakeScale(Self.cursorScale, Self.cursorScale, 1)
+        agentCursor.root.isHidden = true
+        frameLayer.addSublayer(agentCursor.root)
         badge.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 24, height: 24), transform: nil)
         badge.bounds = CGRect(x: 0, y: 0, width: 24, height: 24)
         badge.fillColor = NSColor.systemGreen.cgColor
@@ -276,8 +253,8 @@ public final class TerminalComputerUsePreview: NSView {
             pending = nil
             hiddenHere = false
             cursorPositioned = false
-            cursor.removeAllAnimations()
-            ripple.removeAllAnimations()
+            agentCursor.body.removeAllAnimations()
+            agentCursor.clearEffects()
             frameLayer.contents = nil
             decoding = nil
             superview?.needsLayout = true
@@ -291,8 +268,8 @@ public final class TerminalComputerUsePreview: NSView {
             pending = nil
             hiddenHere = false
             cursorPositioned = false
-            cursor.removeAllAnimations()
-            ripple.removeAllAnimations()
+            agentCursor.body.removeAllAnimations()
+            agentCursor.clearEffects()
         } else if let echoed = card.place {
             if let pending, !Self.echoes(echoed, pending) {
                 // A frame sent before the daemon had the person's move: keep the move.
@@ -346,7 +323,10 @@ public final class TerminalComputerUsePreview: NSView {
         let room = CGSize(width: max(0, area.width - size.width), height: max(0, area.height - size.height))
         // AppKit grows up: y 0 (the top) is the area's top edge.
         let place = drawn
-        return CGPoint(x: area.minX + CGFloat(place.x) * room.width, y: area.maxY - size.height - CGFloat(place.y) * room.height)
+        // Whole points: the host makes the frame integral, and a fractional origin grew the card by
+        // a point on each axis (181 by 114 for 180 by 113).
+        return CGPoint(x: (area.minX + CGFloat(place.x) * room.width).rounded(),
+                       y: (area.maxY - size.height - CGFloat(place.y) * room.height).rounded())
     }
 
     /// The place of a card whose origin is `origin`: the inverse of ``origin(for:)``, clamped.
@@ -439,27 +419,23 @@ public final class TerminalComputerUsePreview: NSView {
         badge.isHidden = !done
         badge.position = CGPoint(x: bounds.midX, y: bounds.midY)
         if let pointer = card?.pointer, !done {
-            cursor.isHidden = false
-            // Flipped: AppKit layers grow up; the pointer's y is from the top.
-            // `cursor.anchorPoint` sits at the kite's tip, so `position` lands the tip directly on the target.
-            let target = CGPoint(x: pointer.x * bounds.width, y: (1 - pointer.y) * bounds.height)
-            let from = cursor.presentation()?.position ?? cursor.position
-            // Through the cursor's Motion gate, as the agent cursor glides: at once under Reduce Motion,
-            // with animations off or during a live resize (goal a11y-baseline).
-            var glided: TimeInterval = 0
-            if animateCursor, cursorPositioned {
-                glided = Motion.cursor.glideAgentCursor(cursor, from: from, to: target, natural: Self.cursorGlideNatural)
+            agentCursor.root.isHidden = false
+            // AppKit layers grow up; the pointer's y is from the top. The cursor's root is scaled,
+            // so its points are the frame's divided by the scale.
+            let target = CGPoint(x: pointer.x * bounds.width / Self.cursorScale,
+                                 y: (1 - pointer.y) * bounds.height / Self.cursorScale)
+            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if animateCursor, cursorPositioned, !reduceMotion {
+                agentCursor.glide(to: target, animated: true, speed: 1)
             } else {
-                if !animateCursor { cursor.removeAnimation(forKey: "position") }
-                cursor.position = target
+                agentCursor.place(at: target)
             }
             cursorPositioned = true
-            if clicked { playClickRipple(at: target, after: glided) }
+            if clicked { agentCursor.ripple(animated: !reduceMotion, speed: 1) }
         } else {
-            cursor.isHidden = true
+            agentCursor.root.isHidden = true
             cursorPositioned = false
-            cursor.removeAnimation(forKey: "position")
-            ripple.removeAnimation(forKey: MotionGate.clickRippleKey)
+            agentCursor.place(at: agentCursor.tip ?? .zero)
         }
         CATransaction.commit()
         closeButton.frame = CGRect(x: 6, y: bounds.height - 24, width: 18, height: 18)
@@ -471,11 +447,9 @@ public final class TerminalComputerUsePreview: NSView {
         }
     }
 
-    /// The click ripple at `point`, `delay` seconds from now (when the glide there ends). Reduce Motion
-    /// keeps only its fade, at full size; animations off show none (`MotionGate.clickRipple`).
-    private func playClickRipple(at point: CGPoint, after delay: TimeInterval) {
-        ripple.position = point
-        Motion.cursor.clickRipple(ripple, after: delay)
+    /// Where the cursor's tip is drawn in the card's frame (tests).
+    var cursorTip: CGPoint? {
+        agentCursor.tip.map { CGPoint(x: $0.x * Self.cursorScale, y: $0.y * Self.cursorScale) }
     }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -628,31 +602,6 @@ public final class TerminalComputerUsePreview: NSView {
             ? String(localized: "terminal.computerUsePreview.runningNoApp", defaultValue: "Live app preview", bundle: .localizedModule)
             : String(localized: "terminal.computerUsePreview.running", defaultValue: "\(app), live", bundle: .localizedModule)
     }
-
-    /// cmux NEXT Computer Use's kite logo (`computerUseTile.png`, matching
-    /// `cmux-computer-use/src/platform/macos/overlay.rs` and `AgentCursorOverlay.swift`),
-    /// scaled for the preview card with its rounded tip landing on ``cursorTip``.
-    private static let kitePath: CGPath = {
-        let scale: CGFloat = 0.09
-        let point = { (x: CGFloat, y: CGFloat) -> CGPoint in
-            CGPoint(x: cursorTip.x + (x - 38.4) * scale, y: cursorTip.y - (y - 45.9) * scale)
-        }
-        let corners: [(x: CGFloat, y: CGFloat, radius: CGFloat)] = [
-            (21.0, 28.0, 16.0), (168.0, 91.0, 8.0), (112.0, 124.0, 6.0), (84.5, 190.0, 15.0),
-        ]
-        let path = CGMutablePath()
-        let first = corners[0], last = corners[corners.count - 1]
-        path.move(to: point((last.x + first.x) / 2, (last.y + first.y) / 2))
-        for i in corners.indices {
-            let corner = corners[i]
-            let next = corners[(i + 1) % corners.count]
-            path.addArc(tangent1End: point(corner.x, corner.y),
-                        tangent2End: point(next.x, next.y),
-                        radius: corner.radius * scale)
-        }
-        path.closeSubpath()
-        return path
-    }()
 
     /// The white check on the green disc (24 pt).
     private static let check: CGPath = {

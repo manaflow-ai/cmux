@@ -427,10 +427,9 @@ impl Hub {
                     .as_ref()
                     .and_then(crate::agent_credentials::AgentCredential::key_provider)
                     .is_some_and(|provider| crate::recovery::start_connection_key(&mut e, provider))
+                    && crate::recovery::start_sign_in(&mut e, &meta.harness)
                 {
-                    if crate::recovery::start_sign_in(&mut e, &meta.harness) {
-                        self.record_probe_error(&meta.harness, e.message.clone()).await;
-                    }
+                    self.record_probe_error(&meta.harness, e.message.clone()).await;
                 }
                 return Err(e);
             }
@@ -688,10 +687,9 @@ impl Hub {
                         .is_some_and(|provider| {
                             crate::recovery::start_connection_key(&mut e, provider)
                         })
+                        && crate::recovery::start_sign_in(&mut e, &meta.harness)
                     {
-                        if crate::recovery::start_sign_in(&mut e, &meta.harness) {
-                            self.record_probe_error(&meta.harness, e.message.clone()).await;
-                        }
+                        self.record_probe_error(&meta.harness, e.message.clone()).await;
                     }
                     return Err(e);
                 }

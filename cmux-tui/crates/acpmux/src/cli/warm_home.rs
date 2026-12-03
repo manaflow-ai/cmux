@@ -37,11 +37,13 @@ pub(crate) fn request_params(args: &WarmHomeArgs) -> Value {
         })
         .collect();
     let mut params = json!({"reserveHome": true, "wait": args.wait, "shapes": shapes});
-    if args.claude_team_route {
-        params["claudeTeamRoute"] = json!(true);
-    }
-    if args.claude_machine_login {
-        params["claudeMachineLogin"] = json!(true);
+    if let Some(map) = params.as_object_mut() {
+        if args.claude_team_route {
+            map.insert("claudeTeamRoute".to_owned(), json!(true));
+        }
+        if args.claude_machine_login {
+            map.insert("claudeMachineLogin".to_owned(), json!(true));
+        }
     }
     params
 }

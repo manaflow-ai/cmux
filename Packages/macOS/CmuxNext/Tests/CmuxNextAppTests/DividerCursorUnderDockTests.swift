@@ -10,7 +10,7 @@ import Testing
 /// strip handle's rect under it. The handle's cursor rect, and the mouse area a page's click catcher
 /// covers, now stop where the dock begins.
 @MainActor
-@Suite(.closesItsWindows)
+@Suite(.closesItsWindows, .inTreePagesOff)
 struct DividerCursorUnderDockTests {
     final class Panes: LayoutPaneContentProvider {
         func makeContentView(for pane: PaneID) -> NSView { NSView() }

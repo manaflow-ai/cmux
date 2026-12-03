@@ -12,7 +12,7 @@ import Testing
 /// brought the window forward, and the band's part over the page went to the page. Pane dividers
 /// already had both covered: they take the first mouse and their hit areas get a catcher panel
 /// above pages (`DividerMouseCatchers`), which also sets the cursor while the page holds key.
-@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarResizeAbovePageTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct SidebarResizeAbovePageTests {
     func root(sidebarHidden: Bool = false) -> (ShellWindow, WindowRootView) {
         _ = NSApplication.shared
         let model = SidebarModel()

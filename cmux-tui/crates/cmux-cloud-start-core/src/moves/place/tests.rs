@@ -370,6 +370,57 @@ fn a_vm_that_could_not_start_names_its_cause() {
         Some("offline")
     );
     assert_eq!(cause(VmError { status: Some(500), ..VmError::default() }), None);
+    // App-server CloudAppOpFailure codes (`cmux.cloud.*`).
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.auth_required".into()), ..VmError::default() }),
+        Some("signIn")
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.relay_unavailable".into()), ..VmError::default() }),
+        Some("offline")
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.rate_limited".into()), ..VmError::default() }),
+        Some("capacity")
+    );
+    assert_eq!(
+        cause(VmError {
+            code: Some("cmux.cloud.provider_unavailable".into()),
+            ..VmError::default()
+        }),
+        Some("capacity")
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.surge_capacity".into()), ..VmError::default() }),
+        Some("capacity")
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.vm_limit".into()), ..VmError::default() }),
+        Some("planLimit")
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.spend_cap_reached".into()), ..VmError::default() }),
+        Some("planLimit")
+    );
+    assert_eq!(
+        cause(VmError {
+            code: Some("cmux.cloud.member_budget_reached".into()),
+            ..VmError::default()
+        }),
+        Some("planLimit")
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.size_locked".into()), ..VmError::default() }),
+        Some("planLimit")
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.rules_unavailable".into()), ..VmError::default() }),
+        None
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.invalid_args".into()), ..VmError::default() }),
+        None
+    );
 }
 
 /// The events exactly as `CloudPlaceFlows.swift` sends them (camelCase fields, `atMs`): a
@@ -475,4 +526,66 @@ fn a_flow_kept_before_phases_existed_still_reads() {
     kept.as_object_mut().unwrap().remove("phases");
     let flow: Flow = serde_json::from_value(kept).unwrap();
     assert!(flow.phases.is_empty());
+}
+
+/// Leo's move to Cloud, 2026-12-03 02:31Z: the Cloud machine's acpmux refused the chat's agent
+/// profile at `carry`. Nothing moved, so the chip says Not moved (never Partly copied) and offers no
+/// Retry, which would be refused the same way.
+const HARNESS_REFUSAL: &str = "Couldn't move the chat. acpmux refused the request: transfer.harness: agent \"claude-sr2\" is not configured here: this machine needs a harness profile named \"claude-sr2\" (a `harnesses` entry in its acpmux config) before the chat can move to it";
+
+fn failed_at(stop: Step, reason: &str) -> serde_json::Value {
+    let mut flow = begin(Cargo::default());
+    for (at, next) in
+        [Step::Machine, Step::Sync, Step::Freeze, Step::Carry, Step::Commit].into_iter().enumerate()
+    {
+        if next > stop {
+            break;
+        }
+        flow = step(flow, next, 1_100 + at as u64 * 100).0;
+    }
+    let (flow, _) = reduce(Some(flow), Event::Failed { reason: reason.into(), at_ms: 2_000 });
+    serde_json::to_value(view(&flow.expect("flow"), 2_100)).expect("view serializes")
+}
+
+#[test]
+fn refused_agent_profile_is_not_moved_and_offers_no_retry() {
+    let shown = failed_at(Step::Carry, HARNESS_REFUSAL);
+    assert_eq!(shown["chipState"], "notMoved");
+    assert_eq!(shown["canRetry"], false);
+    assert_eq!(shown["failure"]["cause"], "agentNotOnTarget");
+    assert_eq!(shown["failure"]["agent"], "claude-sr2");
+    assert_eq!(shown["failure"]["code"], "transfer.harness");
+    assert!(
+        shown["failure"].get("said").is_none(),
+        "the menu words it; the daemon's text stays out"
+    );
+    assert_eq!(shown["runsAt"], "local");
+}
+
+#[test]
+fn other_refusals_are_not_moved_and_keep_retry() {
+    let shown = failed_at(
+        Step::Carry,
+        "Couldn't move the chat. acpmux refused the request: transfer.busy: the chat is mid-turn",
+    );
+    assert_eq!(shown["chipState"], "notMoved");
+    assert_eq!(shown["failure"]["cause"], "refused");
+    assert_eq!(shown["failure"]["code"], "transfer.busy");
+    assert_eq!(shown["failure"]["said"], "the chat is mid-turn");
+    assert_eq!(shown["canRetry"], true);
+}
+
+#[test]
+fn a_dropped_copy_stays_partly_copied_with_retry() {
+    let shown = failed_at(Step::Sync, "The connection to Cloud Machine 5 dropped");
+    assert_eq!(shown["chipState"], "partial");
+    assert_eq!(shown["failure"]["cause"], "other");
+    assert_eq!(shown["canRetry"], true);
+    let early = failed_at(
+        Step::Machine,
+        "exec on Cloud machine failed: /v1/cloud/machines/vm_1/exec timed out",
+    );
+    assert_eq!(early["chipState"], "failed");
+    assert_eq!(early["failure"]["cause"], "timedOut");
+    assert_eq!(early["canRetry"], true);
 }

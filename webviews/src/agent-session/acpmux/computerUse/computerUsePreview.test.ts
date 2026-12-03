@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { transcriptColumn, transcriptRowWidth, transcriptLead } from "../model";
+import { transcriptColumn } from "../model";
 import {
   closeComputerUsePreview,
-  computerUsePreviewReserve,
   computerUsePreviewWidth,
   computerUsePreviewTitle,
   computerUsePreviewDocked,
@@ -284,14 +283,14 @@ describe("computerUsePreview", () => {
     }),
   );
 
-  test("only the top right, small and shown card is docked beside the column", () => {
+  test("only the top right, small and shown card is docked at its resting place", () => {
     const card = { session: "cua_1", app: "", done: false, frame };
     expect(computerUsePreviewDocked(card)).toBe(true);
     expect(computerUsePreviewDocked({ ...card, place: { x: 1, y: 0, size: "small" } })).toBe(true);
     expect(computerUsePreviewDocked({ ...card, place: { x: 0.5, y: 0, size: "small" } })).toBe(false);
     expect(computerUsePreviewDocked({ ...card, place: { x: 1, y: 0, size: "large" } })).toBe(false);
     expect(computerUsePreviewDocked({ ...card, hidden: true })).toBe(false);
-    // With the Labs controls off the top right card keeps the column's room at either size.
+    // With the Labs controls off the card stays at the top right at either size.
     expect(computerUsePreviewDocked({ ...card, place: { x: 1, y: 0, size: "large" } }, false)).toBe(true);
     expect(computerUsePreviewDocked({ ...card, hidden: true }, false)).toBe(false);
   });
@@ -412,31 +411,99 @@ describe("the card's size follows the pane", () => {
     expect(computerUsePreviewWidth(1000)).toBe(280);
     expect(computerUsePreviewWidth(2000)).toBe(320);
   });
-
-  test("the column's reserve is the card's width plus its 12px margin and 12px gap", () => {
-    expect(computerUsePreviewReserve(600)).toBe(204);
-    expect(computerUsePreviewReserve(900)).toBe(276);
-    expect(computerUsePreviewReserve(2000)).toBe(344);
-  });
 });
 
-describe("the column keeps the card's room", () => {
-  test("a pane whose gutter is too narrow moves the column's end in, and keeps its start", () => {
-    const plain = transcriptColumn(900, column);
-    expect(plain).toEqual({ inset: 50, insetEnd: 50, width: 800 });
-    const reserve = computerUsePreviewReserve(900);
-    const beside = transcriptColumn(900, column, reserve);
-    expect(beside).toEqual({ inset: 50, insetEnd: 276, width: 574 });
-    // Rows start at the composer's + (`transcriptLead`), so they are that much narrower than the column.
-    expect(transcriptRowWidth(900, column, reserve)).toBe(574 - transcriptLead(574));
+describe("the card never moves the chat", () => {
+  test("the column is the same with or without a card", () => {
+    expect(transcriptColumn(900, column)).toEqual({ inset: 50, insetEnd: 50, width: 800 });
   });
 
-  test("a wide pane's gutter already holds the card: nothing moves", () => {
-    expect(transcriptColumn(1600, column, computerUsePreviewReserve(1600))).toEqual({
-      inset: 400,
-      insetEnd: 400,
-      width: 800,
+  test("a done card goes by itself after its linger and comes back when the session runs again", () => {
+    const view = "linger-view";
+    // A manual clock: `wait()` runs the lingers due now.
+    let due: (() => void)[] = [];
+    const wait = () => {
+      const run = due;
+      due = [];
+      for (const each of run) each();
+    };
+    setComputerUsePreviewLingerTimer((run) => {
+      let live = true;
+      due.push(() => live && run());
+      return () => {
+        live = false;
+      };
     });
+    try {
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: false, frame }, view);
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: true, frame }, view);
+      expect(currentComputerUsePreview(view)?.done).toBe(true);
+      wait();
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // A repeated done push keeps it gone.
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: true, frame, icon }, view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // The session acts again: its card shows, and goes again once done.
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)?.done).toBe(false);
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: true, frame }, view);
+      // Running again before the linger ends keeps it shown.
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: false, frame: icon }, view);
+      wait();
+      expect(currentComputerUsePreview(view)?.done).toBe(false);
+    } finally {
+      setComputerUsePreviewLingerTimer();
+      setComputerUsePreview(null, view);
+    }
+  });
+
+  test("a close hides one run: the session's next run shows the card again", () => {
+    const view = "rerun-view";
+    try {
+      setComputerUsePreview({ session: "cua_rerun", app: "Calculator", done: false, frame }, view);
+      closeComputerUsePreview("cua_rerun", view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // The host agrees, the run ends hidden.
+      setComputerUsePreview({ session: "cua_rerun", app: "Calculator", done: true, frame, hidden: true }, view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // The next turn runs again.
+      setComputerUsePreview({ session: "cua_rerun", app: "Chrome", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)?.app).toBe("Chrome");
+    } finally {
+      setComputerUsePreview(null, view);
+    }
+  });
+
+  test("a close survives a gone card in the same run and ends with a done one", () => {
+    const view = "rerun-gone-view";
+    try {
+      setComputerUsePreview({ session: "cua_gone", app: "Calculator", done: false, frame }, view);
+      closeComputerUsePreview("cua_gone", view);
+      // Its window closed mid-run, then came back: still the same run, still closed.
+      setComputerUsePreview(null, view);
+      setComputerUsePreview({ session: "cua_gone", app: "Calculator", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // The run ends, the card goes, then the next run: shown.
+      setComputerUsePreview({ session: "cua_gone", app: "Calculator", done: true, frame }, view);
+      setComputerUsePreview(null, view);
+      setComputerUsePreview({ session: "cua_gone", app: "Chrome", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)?.app).toBe("Chrome");
+    } finally {
+      setComputerUsePreview(null, view);
+    }
+  });
+
+  test("a new run shows again even before the host echoed the close", () => {
+    const view = "rerun-early-view";
+    try {
+      setComputerUsePreview({ session: "cua_rerun2", app: "Calculator", done: true, frame }, view);
+      closeComputerUsePreview("cua_rerun2", view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      setComputerUsePreview({ session: "cua_rerun2", app: "Chrome", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)?.app).toBe("Chrome");
+    } finally {
+      setComputerUsePreview(null, view);
+    }
   });
 
   test("a done card goes by itself after its linger and comes back when the session runs again", () => {

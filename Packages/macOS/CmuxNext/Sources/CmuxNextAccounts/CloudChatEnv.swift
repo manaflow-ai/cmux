@@ -191,6 +191,8 @@ public struct CloudChatEnv {
         }
 
         static var failed: String {
+            // retry-prompt-ok: Retry runs the whole start again, a new billed machine when this start made its own (the
+            // failure deleted it), so it is the person's call
             String(localized: "cloudStart.envDeliveryFailed", defaultValue: "Cloud couldn't deliver your environment variables to the machine. Retry, or start without them.", bundle: .localizedModule)
         }
     }

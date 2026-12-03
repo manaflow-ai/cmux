@@ -433,9 +433,11 @@ nonisolated struct AcpmuxStatus: Sendable, Equatable {
     /// The daemon's agent launch policy (`agentLaunch`, acpmux `launch_policy.rs`): `deny` when
     /// its environment turned launches off; nil from a daemon that does not report it.
     var agentLaunch: String?
+    /// The app launch the daemon follows (``OwnerApp``); nil for none, or from an older daemon.
+    var ownerApp: OwnerApp?
 
     init(webURL: String? = nil, build: String? = nil, pid: Int32? = nil, capabilities: Set<String> = [], agentHosts: Bool = false, chatsOnDisk: Bool = false,
-         chiefMuxHome: String? = nil, home: String? = nil, agentLaunch: String? = nil) {
+         chiefMuxHome: String? = nil, home: String? = nil, agentLaunch: String? = nil, ownerApp: OwnerApp? = nil) {
         self.capabilities = capabilities
         self.webURL = webURL
         self.build = build
@@ -445,6 +447,7 @@ nonisolated struct AcpmuxStatus: Sendable, Equatable {
         self.chiefMuxHome = chiefMuxHome
         self.home = home
         self.agentLaunch = agentLaunch
+        self.ownerApp = ownerApp
     }
 
     init(_ result: [String: Any]) {
@@ -457,15 +460,7 @@ nonisolated struct AcpmuxStatus: Sendable, Equatable {
         chiefMuxHome = result["chiefMuxHome"] as? String
         home = result["home"] as? String
         agentLaunch = result["agentLaunch"] as? String
-    }
-
-    /// Whether the daemon runs from `home`. One of another home on this app's socket (an
-    /// inherited or mistyped `ACPMUX_SOCKET`) is another app's or tag's: never hand it off,
-    /// stop it or use it. A daemon that does not report its home is taken at its socket's word.
-    func serves(home expected: URL) -> Bool {
-        guard let home, !home.isEmpty else { return true }
-        func canonical(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
-        return canonical(URL(fileURLWithPath: home, isDirectory: true)) == canonical(expected)
+        ownerApp = OwnerApp(status: result)
     }
 
     /// The WebSocket endpoint; `.noWebSocket` when the listener failed to bind.

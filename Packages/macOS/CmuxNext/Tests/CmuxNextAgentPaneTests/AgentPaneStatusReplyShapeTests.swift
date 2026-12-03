@@ -85,17 +85,21 @@ struct AgentPaneStatusReplyShapeTests {
         let peers = try Self.peers(Self.reply(["peers": [[
             "name": "worker", "health": [
                 "load": [14.0, 3.0, 2.0], "cpus": 16, "ram": ["freeBytes": 1_200_000_000, "totalBytes": 32_000_000_000],
-                "host": "private-host", "disk": ["freeBytes": 99], "liveSessions": 5,
+                "host": "private-host", "disk": ["freeBytes": 99, "totalBytes": 200, "host": "private-disk"], "liveSessions": 5,
                 "pressure": ["cores": 10, "load_limit": 10.0, "ok": false,
                              "over": ["available RAM 7% < 10%"], "host": "private-host", "warning": "private detail"],
             ],
         ]]]))
         let health = try #require(peers.first?["health"] as? [String: Any])
         #expect(health["load"] as? [Double] == [14, 3, 2])
-        #expect(health["host"] == nil && health["disk"] == nil && health["liveSessions"] == nil)
+        #expect(health["host"] == nil && health["liveSessions"] == nil)
         let ram = try #require(health["ram"] as? [String: Any])
         #expect((ram["freeBytes"] as? NSNumber)?.int64Value == 1_200_000_000)
-        #expect(ram["totalBytes"] == nil)
+        #expect((ram["totalBytes"] as? NSNumber)?.int64Value == 32_000_000_000)
+        let disk = try #require(health["disk"] as? [String: Any])
+        #expect((disk["freeBytes"] as? NSNumber)?.int64Value == 99)
+        #expect((disk["totalBytes"] as? NSNumber)?.int64Value == 200)
+        #expect(disk["host"] == nil)
         let pressure = try #require(health["pressure"] as? [String: Any])
         #expect(pressure["cores"] as? Int == 10)
         #expect(pressure["over"] as? [String] == ["available RAM 7% < 10%"])

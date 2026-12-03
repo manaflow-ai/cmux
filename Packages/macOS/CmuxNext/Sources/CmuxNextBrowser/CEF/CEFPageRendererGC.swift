@@ -156,6 +156,14 @@ final class CEFPageRendererGC {
 
     static func isCmuxPage(_ url: URL?) -> Bool { url?.scheme == "cmux-page" }
 
+    /// The used heap of the renderer behind `browser` in `runtime` (`heapUsed`): one `Runtime.getHeapUsage` call, its
+    /// reply decoded off the main actor (``usedSize(_:)``).
+    static func heapUsed(of browser: Int32, in runtime: CEFRuntime?) async -> Int? {
+        guard let tab = runtime?.tabsByBrowser[browser],
+              let reply = try? await tab.devTools(method: "Runtime.getHeapUsage", params: [:]) else { return nil }
+        return await usedSize(reply)
+    }
+
     /// `usedSize` of a `Runtime.getHeapUsage` result, decoded off the main actor.
     @concurrent nonisolated static func usedSize(_ json: String) async -> Int? {
         guard let data = json.data(using: .utf8),

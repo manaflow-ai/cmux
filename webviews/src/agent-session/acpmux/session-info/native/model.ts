@@ -64,6 +64,11 @@ export type NativeInfoRow = {
   /// The row's overflow menu, with the same actions as the web row.
   menu?: readonly NativeInfoButton[];
   menuLabel?: string;
+  /// Run when the row's menu opens, before it shows (the machine row reads its status again, as the chip's menu does).
+  menuOpen?: string;
+  /// The machine chip's dot before the trailing word (machineChipModel.ts `MachineChipDot`): one steady yellow dot
+  /// while busy (no pulse, no spinner), grey asleep or leaving, red failed. Absent at rest.
+  dot?: "busy" | "idle" | "error";
   hover?: { title: string; detail?: string };
   /// The row's tooltip (a full path, a full prompt).
   help?: string;

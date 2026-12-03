@@ -144,6 +144,7 @@ async function hover(element: HTMLElement) {
       element.dispatchEvent(new view.PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
     for (const type of ["mouseover", "mouseenter", "mousemove"])
       element.dispatchEvent(new view.MouseEvent(type, { bubbles: true }));
+    // timeout: a test's wait for the tooltip; past it the test's own assertion fails.
     const deadline = Date.now() + 5000;
     while (!document.querySelector('[role="tooltip"]') && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -162,7 +163,7 @@ function rule(selector: string): string {
 const LONG_REASON =
   "Restore failed at download: the machine stopped answering after 48 of 212 files and the copy was rolled back";
 
-test("a failed move's reason is one cut line with the whole reason on hover, and goes with the next good move", async () => {
+test("a failed move's whole reason wraps in the menu, never cut mid-word, and goes with the next good move", async () => {
   const failed: PlaceState = {
     ...LOCAL,
     move: { ...MOVE, state: "failed", canCancel: false, canRetry: true, reason: LONG_REASON },
@@ -171,15 +172,11 @@ test("a failed move's reason is one cut line with the whole reason on hover, and
   await open();
   const line = document.querySelector<HTMLElement>(".acpmux-machine-menu-failed")!;
   expect(line.textContent).toBe(`Last attempt failed: ${LONG_REASON}`);
-  // The whole reason on hover: the kit's tooltip (no native title), opened by the pointer.
-  expect(line.hasAttribute("title")).toBe(false);
-  await hover(line);
-  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(`Last attempt failed: ${LONG_REASON}`);
-  // One line: the stylesheet cuts it with an ellipsis instead of wrapping the menu taller.
+  // Wrapped: Leo saw "Last attempt failed: Couldn't move the ch…" (2026-12-03), which told him nothing.
   const css = rule(".acpmux-machine-menu-failed");
-  expect(css).toContain("white-space: nowrap");
-  expect(css).toContain("text-overflow: ellipsis");
-  expect(css).toContain("overflow: hidden");
+  expect(css).toContain("white-space: normal");
+  expect(css).not.toContain("text-overflow: ellipsis");
+  expect(row("machine-retry-move")).not.toBeNull();
   // The move went through on the next try: the line is gone, and the chip says nothing of a failure.
   await draw({
     machine: { kind: "local", name: "Studio" },
@@ -189,6 +186,37 @@ test("a failed move's reason is one cut line with the whole reason on hover, and
   expect(document.querySelector(".acpmux-machine-menu-failed")).toBeNull();
   expect(dot()).toBeNull();
   expect(chip().querySelector(".acpmux-machine-chip-icon > svg")).not.toBeNull();
+});
+
+test("a move Cloud refused for the chat's agent says Not moved and why, with no Retry and no raw refusal", async () => {
+  const reason =
+    'Couldn\'t move the chat. acpmux refused the request: transfer.harness: agent "claude-sr2" is not configured here';
+  const failed: PlaceState = {
+    ...LOCAL,
+    move: {
+      ...MOVE,
+      from: "Studio",
+      to: "Cloud Machine 5",
+      state: "failed",
+      step: "carry",
+      stepIndex: 4,
+      chipState: "notMoved",
+      canCancel: false,
+      canRetry: false,
+      reason,
+      failure: { cause: "agentNotOnTarget", code: "transfer.harness", agent: "claude-sr2" },
+    },
+  };
+  await draw({ machine: { kind: "local", name: "Studio" }, place: failed, offloads: ["move"] });
+  expect(text(".acpmux-machine-chip-state")).toBe("Not moved");
+  expect(dot()).toBe("error");
+  await open();
+  const line = document.querySelector<HTMLElement>(".acpmux-machine-menu-failed")!;
+  expect(line.textContent).toContain("Not moved: Cloud Machine 5 can't run this chat's agent");
+  expect(line.textContent).toContain("claude-sr2");
+  expect(line.textContent).not.toContain("transfer.harness");
+  expect(line.textContent).not.toContain("acpmux refused");
+  expect(row("machine-retry-move")).toBeNull();
 });
 
 test("a failed move with no reason still says it failed", async () => {
@@ -367,10 +395,11 @@ test("the chip says what its card says of a machine that is asleep, waking, fail
 });
 
 test("Wake machine keeps the menu open, so the person sees Asleep turn to Waking", async () => {
+  // One word for a stopped machine: the chip and its card both say Asleep.
   const sent: string[] = [];
   setNativeHost((method) => {
     sent.push(method);
-    return new Promise(() => {});
+    return new Promise(() => {}); // the resume is still running while the person looks
   });
   try {
     machine("paused");
@@ -381,6 +410,7 @@ test("Wake machine keeps the menu open, so the person sees Asleep turn to Waking
     await act(async () => row("machine-wake")!.click());
     await settle();
     expect(sent).toContain("cloudMachine.resume");
+    // The menu stayed open: its card is still there and now says Waking, as the chip does.
     expect(text(".acpmux-machine-card-status")).toBe("Waking");
     expect(text(".acpmux-machine-chip-state")).toBe("Waking");
   } finally {

@@ -55,11 +55,8 @@ import { peerCloudMachine } from "../peerCloudMachine";
 import type { PlaceClaims } from "../place/usePlace";
 import { useMachineCard, useMachineName } from "../useMachineCard";
 import {
-  STATE_WORDS,
   anyMachineMenuRow,
   machineChipDot,
-  machineChipState,
-  machineChipStateWith,
   machineMenuRows,
   machineWhere,
   moveDestinationName,
@@ -67,6 +64,9 @@ import {
   shownMachineName,
   type MachineChipState,
   type MachineChipWhere,
+  machineCardReadings,
+  machineChipStatus,
+  failedLines,
 } from "./machineChipModel";
 import { machineChipActions } from "./machineChipActions";
 import "./machineChip.css";
@@ -118,8 +118,9 @@ function machineName(where: MachineChipWhere, t: Translate): string {
 }
 
 function StateDot({ state }: { state: MachineChipState }) {
-  if (state === "ready") return null;
-  return <span className="acpmux-machine-chip-dot" data-dot={machineChipDot(state)} aria-hidden="true" />;
+  const dot = machineChipDot(state);
+  if (dot === "none") return null;
+  return <span className="acpmux-machine-chip-dot" data-dot={dot} aria-hidden="true" />;
 }
 
 /// Past this many characters a name may be cut by the menu's width, so its row carries the whole
@@ -170,26 +171,22 @@ export function MachineChipView({
   // The account's record of the chat's Cloud machine, found by the name the app gave (an id still
   // finds its record; only what is shown is made friendly).
   const record = peerCloudMachine(useCloudMachines(), onCloud ? where.name : undefined);
-  const state = machineChipStateWith(machineChipState(place), record?.stage);
+  const status = machineChipStatus(place, record?.stage);
+  const state = status.state;
   const lookup = where.name ?? name;
-  // Never show stale pre-sleep meters or report a sleeping/down machine as Awake.
-  const asleepOrDown = state === "paused" || state === "leaving" || state === "machineFailed";
-  const cardConnected = asleepOrDown ? false : connected !== undefined ? connected : resources ? true : undefined;
-  const cardResources = asleepOrDown ? undefined : resources;
   const cardComputer = onCloud
     ? {
         id: lookup,
         label: name,
         kind: "cloud",
         ...(record ? { cloudMachine: record } : {}),
-        ...(cardConnected !== undefined ? { connected: cardConnected } : {}),
-        ...(cardResources ? { resources: cardResources } : {}),
+        // Never stale pre-sleep meters, never an asleep or failed machine as Awake (shared with Session Info).
+        ...machineCardReadings(state, connected, resources),
       }
     : undefined;
   const { card } = useMachineCard(cardComputer, onCloud);
   const move = place?.move;
-  const wordKey = STATE_WORDS[state];
-  const word = wordKey ? t(wordKey) : undefined;
+  const word = status.word ? t(status.word) : undefined;
   const thisMac = shownMachineName(localName) ?? t("place.thisMac");
   // The person's devices by name: this Mac (Bring Back) first, then each other non-local device.
   const devices = otherMoveTargets(targets, where, name);
@@ -210,9 +207,10 @@ export function MachineChipView({
       ? { to: "", direction: place.status.move?.direction === "to_mac" ? ("toLocal" as const) : ("toCloud" as const) }
       : undefined);
   const label = word ? t("machineChip.labelState", { name, state: word }) : t("machineChip.label", { name });
-  const failedLine = move?.reason
-    ? t("machineChip.lastFailed", { reason: move.reason })
-    : t("machineChip.lastFailedPlain");
+  // What happened, in plain words (Rust's cause, machineChipModel.ts failedLines), and its detail under it.
+  const failed = move && failedLines(move, { thisMac, cloud: t("place.cloud") });
+  const failedLine = failed ? t(failed.headline.key, failed.headline.params) : t("machineChip.lastFailedPlain");
+  const failedDetail = failed?.detail ? t(failed.detail.key, failed.detail.params) : undefined;
   const title = id ? `${label}\n${id}` : label;
   const modes = choices ? machinePlaceModes(choices.modes) : [];
   const gate = choices ? machinePlaceGate(choices.blocked) : undefined;
@@ -338,14 +336,12 @@ export function MachineChipView({
         )}
         {rows.nowhere && <p className="acpmux-machine-menu-note">{t("machineChip.nowhere")}</p>}
         {rows.failed && (
-          // One line, cut with an ellipsis (machineChip.css); the whole reason is its tooltip and, for
-          // VoiceOver, its text (linked to Retry via aria-describedby). Shown only while the tab's last
-          // move is the failed one, so the next move that goes through clears it.
-          <Tooltip label={failedLine} side="top">
-            <p id={failedId} className="acpmux-machine-menu-failed">
-              {failedLine}
-            </p>
-          </Tooltip>
+          // The whole reason, wrapped (machineChip.css), and its detail under it: never cut mid-word.
+          // Shown only while the tab's last move is the failed one, so the next move that goes through clears it.
+          <div id={failedId} className="acpmux-machine-menu-failed" data-cause={move?.failure?.cause}>
+            <p className="acpmux-machine-menu-failed-head">{failedLine}</p>
+            {failedDetail && <p className="acpmux-machine-menu-failed-detail">{failedDetail}</p>}
+          </div>
         )}
         {rows.retry && (
           <MenuItem
@@ -406,6 +402,9 @@ function MachineChipMount({
   name,
   localName,
   ramFreeGB,
+  ramTotalGB,
+  diskFreeGB,
+  diskTotalGB,
   load1,
   cores,
   connected,
@@ -425,6 +424,9 @@ function MachineChipMount({
   localName?: string | undefined;
   /// The machine's last reading (acpmux peer health), as primitives for the same reason.
   ramFreeGB?: number | undefined;
+  ramTotalGB?: number | undefined;
+  diskFreeGB?: number | undefined;
+  diskTotalGB?: number | undefined;
   load1?: number | undefined;
   cores?: number | undefined;
   /// Whether acpmux holds a live link to the peer (false when disconnected/asleep).
@@ -447,6 +449,9 @@ function MachineChipMount({
       ramFreeGB !== undefined && cores !== undefined
         ? {
             ramFreeGB,
+            ...(ramTotalGB !== undefined ? { ramTotalGB } : {}),
+            ...(diskFreeGB !== undefined ? { diskFreeGB } : {}),
+            ...(diskTotalGB !== undefined ? { diskTotalGB } : {}),
             // Omit the load meter (cores: 0) when load1 is missing rather than fabricating 0/N cores busy.
             cores: load1 !== undefined ? cores : 0,
             coresBusy: load1 !== undefined ? Math.round(load1) : 0,
@@ -455,7 +460,7 @@ function MachineChipMount({
             lowMemory: false,
           }
         : undefined,
-    [ramFreeGB, load1, cores],
+    [ramFreeGB, ramTotalGB, diskFreeGB, diskTotalGB, load1, cores],
   );
   const actions = useMemo(
     () =>

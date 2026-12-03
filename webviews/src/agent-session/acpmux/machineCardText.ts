@@ -55,3 +55,60 @@ export function machineDisplayName(
   const cpu = record?.size?.cpu;
   return cpu ? [t("place.cloud"), t("machineCard.specCpu", { n: formatNumber(cpu) })].join(" · ") : t("place.cloud");
 }
+
+/// The card's status as the machine chip's dot (machine/machineChipModel.ts `MachineChipDot`): Awake is at rest, so no
+/// dot (Leo, 2026-12-01: no green dot at rest); Waking one steady yellow dot, never a spinner; Asleep grey; Failed red.
+export function machineStatusDot(status: MachineCardStatus): "none" | "busy" | "idle" | "error" {
+  switch (status) {
+    case "awake":
+      return "none";
+    case "starting":
+      return "busy";
+    case "paused":
+      return "idle";
+    case "failed":
+      return "error";
+  }
+}
+
+/// One meter of the machine card: its name, its number in words, and the bar's share.
+export type MachineUsageRow = { id: "load" | "memory" | "disk"; name: string; value: string; fraction?: number };
+
+/// The card's meters in order (load, memory, disk), the words the composer chip's card (MachineCard.tsx) and Session
+/// Info's native rows (session-info/native/environment.ts) both show: memory and disk as used of total GB.
+export function machineUsageRows(usage: MachineCardModel["usage"], t: Translate): MachineUsageRow[] {
+  if (usage.kind !== "readings") return [];
+  const rows: MachineUsageRow[] = [];
+  const bar = (fraction: number | undefined) => (fraction !== undefined ? { fraction } : {});
+  if (usage.load)
+    rows.push({
+      id: "load",
+      name: t("machineCard.load"),
+      value: t("machineCard.loadValue", { load: formatNumber(usage.load.load), cores: formatNumber(usage.load.cores) }),
+      ...bar(usage.load.fraction),
+    });
+  if (usage.memory)
+    rows.push({
+      id: "memory",
+      name: t("machineCard.memory"),
+      value:
+        usage.memory.usedGB !== undefined && usage.memory.totalGB !== undefined
+          ? t("machineCard.usedOf", {
+              used: formatNumber(usage.memory.usedGB),
+              total: formatNumber(usage.memory.totalGB),
+            })
+          : t("machineCard.memoryFree", { free: formatNumber(usage.memory.freeGB) }),
+      ...bar(usage.memory.fraction),
+    });
+  if (usage.disk)
+    rows.push({
+      id: "disk",
+      name: t("machineCard.disk"),
+      value: t("machineCard.usedOf", {
+        used: formatNumber(usage.disk.usedGB),
+        total: formatNumber(usage.disk.totalGB),
+      }),
+      ...bar(usage.disk.fraction),
+    });
+  return rows;
+}

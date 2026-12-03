@@ -127,7 +127,7 @@ echo "MLW remote $(cat "$out/ssh-probe.txt")"
 
 # A fresh side instance.
 "$side" make "$name" --from "$app" --label "cmux mlwalk" >"$out/side.log" 2>&1 || { echo "MLW side make failed"; cat "$out/side.log"; exit 3; }
-copy="$("$side" path "$name")"; bid="$(pb "$copy" CFBundleIdentifier)"
+copy="$("$side" path "$name")"
 "$side" launch "$name" --front -- --skip-onboarding >>"$out/side.log" 2>&1 || { echo "MLW side launch failed"; exit 3; }
 sock="$("$side" socket "$name")"
 for _ in $(seq 1 90); do [[ -S "$sock" ]] && break; sleep 1; done
@@ -136,11 +136,14 @@ sleep 5  # the first window settles
 
 screencapture -v -V 1500 -x "$out/walk.mov" >"$out/video.log" 2>&1 &
 video_pid=$!
-# --background: `open -a`, not an Apple event to Finder, which asks a fleet worker "wants access to control Finder".
+# Step 5 moves apps in front through LaunchServices (`open -a`, as a Dock click does), never an Apple event: an
+# osascript `tell application ... to activate` asks the worker for Automation consent ("wants access to control
+# Finder", or the copy), a prompt nobody answers on a fleet Mac that stays over later runs
+# (no-unattended-prompts.test.py). `open -a Finder` opens a Finder window when Finder has none; that asks nothing.
 python3 -I "$root/scripts/measure/machines-lifecycle-walk.py" --socket "$sock" --destination "$alias_name" \
   --remote-ctl "$work/remote-ctl" --out "$out" \
-  --activate "osascript -e 'tell application id \"$bid\" to activate'" \
-  --background "open -a Finder"
+  --activate "/usr/bin/open -a $(printf '%q' "$copy")" \
+  --background "/usr/bin/open -a Finder"
 status=$?
 kill -INT "$video_pid" 2>/dev/null; wait "$video_pid" 2>/dev/null; video_pid=""
 "$side" logs "$name" >"$out/app.log" 2>&1 || true

@@ -26,8 +26,7 @@ jobs:
   # minutes per parked head per pass, against up to 150 held before.
   requeue:
     name: cmux ios verify requeue
-    # Parked PR heads are the simulator gate's (vars.CI_IOS_GATE=sim); the dev-build gate parks none (ios_dev_build_gate.py).
-    if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && format('{0}', vars.CI_IOS_GATE) == 'sim' }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:

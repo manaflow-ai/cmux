@@ -377,7 +377,7 @@ struct CloudMove {
             if case CloudMachineCreateFlow.Failure.declined = error { throw error }
             let cause = CloudPlaceVMFailure.cause(of: error, signedOut: (error as? ActionFailure)?.message == CloudStrings.signInFirst, planRequired: upgrade)
             services.cloud.logger.error("cloud move: its VM did not start: \(CloudStrings.errorText(error), privacy: .public)")
-            throw Failure(message: CloudMoveStrings.vmCouldNotStart(cause: cause))
+            throw Failure(message: CloudMoveStrings.vmCouldNotStart(cause: cause, detail: CloudStrings.errorText(error)))
         }
         return try await Self.connected(created, invocation)
     }

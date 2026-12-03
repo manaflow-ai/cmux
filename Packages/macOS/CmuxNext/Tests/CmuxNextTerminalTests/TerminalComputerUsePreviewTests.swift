@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextDesign
 @testable import CmuxNextTerminal
 import ImageIO
 import Testing
@@ -199,53 +198,28 @@ struct TerminalComputerUsePreviewTests {
         #expect(card.isHidden, "no chip")
     }
 
-    @Test(arguments: [false, true])
-    func cursorGlideAndClickRippleRespectReduceMotion(_ reduceMotion: Bool) throws {
-        let design = DesignSettings.shared
-        let enabled = design.animationsEnabled
-        let disabledCategories = design.disabledAnimationCategories
-        let speed = design.animationSpeed
-        let previousReduceMotion = Motion.reduceMotionOverride
-        design.animationsEnabled = true
-        design.disabledAnimationCategories = []
-        design.animationSpeed = .fast
-        Motion.reduceMotionOverride = reduceMotion
-        defer {
-            design.animationsEnabled = enabled
-            design.disabledAnimationCategories = disabledCategories
-            design.animationSpeed = speed
-            Motion.reduceMotionOverride = previousReduceMotion
-        }
+    /// The tip is drawn in the scaled cursor's points, so it comes back within rounding.
+    static func near(_ point: CGPoint?, _ expected: CGPoint) -> Bool {
+        guard let point else { return false }
+        return abs(point.x - expected.x) < 0.001 && abs(point.y - expected.y) < 0.001
+    }
 
+    @Test func cursorIsTheSharedAgentCursorAndGlidesAndRipplesOnClick() {
         let card = TerminalComputerUsePreview()
         #expect(card.movable, "dragging and controls are on by default")
         card.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
         card.show(Self.card())
-        #expect(!card.cursor.isHidden)
-        #expect(card.cursor.colors?.count == 3, "three-stop cmux NEXT Computer Use kite gradient")
-        #expect(card.cursor.position == CGPoint(x: 100, y: 75))
+        #expect(!card.agentCursor.root.isHidden)
+        #expect(card.agentCursor.root.superlayer != nil, "the shared agent cursor draws in the card")
+        #expect(Self.near(card.cursorTip, CGPoint(x: 100, y: 75)))
         var moved = Self.card()
         moved.pointer = CGPoint(x: 0.75, y: 0.5)
         moved.clicks = 3
         card.show(moved)
-        #expect(card.cursor.position == CGPoint(x: 150, y: 50))
-        #expect(card.ripple.position == card.cursor.position)
-        let glide = card.cursor.animation(forKey: "position")
-        let ripple = try #require(card.ripple.animation(forKey: MotionGate.clickRippleKey) as? CAAnimationGroup)
-        let animations = try #require(ripple.animations as? [CABasicAnimation])
-        let fade = try #require(animations.first { $0.keyPath == "opacity" })
-        let visibleOpacity = try #require(fade.fromValue as? NSNumber)
-        #expect(visibleOpacity.doubleValue > 0)
-        #expect((fade.toValue as? NSNumber)?.doubleValue == 0)
-        let scale = try #require(animations.first { $0.keyPath == "transform.scale" })
-        let startScale = try #require(scale.fromValue as? NSNumber).doubleValue
-        let endScale = try #require(scale.toValue as? NSNumber).doubleValue
-        if reduceMotion {
-            #expect(glide == nil)
-            #expect(startScale == endScale)
-        } else {
-            #expect(glide != nil)
-            #expect(startScale < endScale)
+        #expect(Self.near(card.cursorTip, CGPoint(x: 150, y: 50)))
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            #expect(card.agentCursor.body.animation(forKey: "glide") != nil)
+            #expect(card.agentCursor.root.sublayers?.contains { $0.animation(forKey: "ripple") != nil } == true)
         }
     }
 }
