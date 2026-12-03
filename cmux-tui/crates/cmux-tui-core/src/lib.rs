@@ -104,7 +104,7 @@ mod journal_plugin;
 mod journal_reducers;
 pub mod launch_credential;
 mod launch_snapshot_flush;
-use cmux_tui_util::machine_name;
+pub use cmux_tui_util::machine_name;
 mod model;
 mod mux;
 /// Remote access state; the cmux-tui-remote-access crate, re-exported at the old paths.
@@ -113,6 +113,7 @@ mod output_store;
 /// `RecoverPoison` and `JsonFields` (panic-free lane).
 mod panic_free;
 mod paste_pacing;
+mod program_resume;
 mod program_status;
 mod prompt_mode_reset;
 pub mod provider_management;
@@ -120,6 +121,7 @@ mod pty_input_room;
 #[cfg(unix)]
 mod pty_write;
 mod pty_write_marks;
+pub mod session_ledger;
 /// A mutex-guarded value whose readers load a published projection without the lock (R-DAEMON-STATE).
 use cmux_tui_util::published;
 mod terminal_title;

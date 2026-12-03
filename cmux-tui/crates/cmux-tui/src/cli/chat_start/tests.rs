@@ -1979,9 +1979,6 @@ fn acpmux_list_spellings_run_in_cmux() {
     for (typed, runs) in [
         (&["agents", "ls"][..], &["agent", "ls"][..]),
         (&["agents", "list", "lane"], &["agent", "ls", "lane"]),
-        (&["sessions", "ls"], &["agent", "ls"]),
-        (&["sessions"], &["agent", "ls"]),
-        (&["--json", "sessions", "--all"], &["--json", "agent", "ls", "--all"]),
     ] {
         let mut args = words(typed);
         assert!(list_spellings(&mut args), "{typed:?}");
@@ -1995,6 +1992,9 @@ fn acpmux_list_spellings_run_in_cmux() {
         &["session", "ls"],
         &["agents", "snapshot"],
         &["sessions", "lane"],
+        &["sessions", "ls"],
+        &["sessions"],
+        &["--json", "sessions", "--all"],
     ] {
         let mut args = words(kept);
         assert!(!list_spellings(&mut args), "{kept:?}");

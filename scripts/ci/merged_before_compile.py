@@ -44,7 +44,11 @@ import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_pages  # noqa: E402
 
 # cmux-next-fast-gates.yml's compile jobs (check-run names carry no workflow prefix).
 COMPILE = re.compile(r"^compile \(")
@@ -204,17 +208,20 @@ class GitHub:
             raise RuntimeError(f"gh api {' '.join(args)}: {done.stderr.strip()[:300]}")
         return json.loads(done.stdout or "null")
 
+    def _items(self, route: str) -> list[Mapping[str, Any]]:
+        """Every item of a GitHub list, one bounded page per `gh api` call (scripts/ci/gh_pages.py): the gh quota
+        wrapper refuses an unbounded paginating call. A list past the page cap raises (a ValueError), never a short
+        list read as whole."""
+        return gh_pages.items(self._gh, route)
+
     def check_runs(self, sha: str) -> list[Mapping[str, Any]]:
-        pages = self._gh(f"repos/{self.repo}/commits/{sha}/check-runs?per_page=100", "--paginate", "--slurp")
-        return [run for page in pages or [] for run in (page or {}).get("check_runs", [])]
+        return self._items(f"repos/{self.repo}/commits/{sha}/check-runs")
 
     def statuses(self, sha: str) -> list[Mapping[str, Any]]:
-        pages = self._gh(f"repos/{self.repo}/commits/{sha}/statuses?per_page=100", "--paginate", "--slurp")
-        return [st for page in pages or [] for st in page or []]
+        return self._items(f"repos/{self.repo}/commits/{sha}/statuses")
 
     def comments(self, number: int) -> list[Mapping[str, Any]]:
-        pages = self._gh(f"repos/{self.repo}/issues/{number}/comments?per_page=100", "--paginate", "--slurp")
-        return [c for page in pages or [] for c in page or []]
+        return self._items(f"repos/{self.repo}/issues/{number}/comments")
 
     def open_prs(self) -> list[Mapping[str, Any]]:
         return self._gh(f"repos/{self.repo}/pulls?state=open&base=feat-cmux-next&sort=created&direction=desc"
@@ -310,7 +317,7 @@ def gate(pr: Mapping[str, Any], client: Any, output: str | None = None) -> int:
     else:
         try:
             late = late_compiles(compile_runs(client, pr["head"]["sha"]), str(pr["merged_at"]))
-        except (RuntimeError, ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+        except (RuntimeError, ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError) as error:
             print(f"::warning::merged-before-compile gate could not read the compiles ({error}); the check runs")
             return 0
         need = bool(late)

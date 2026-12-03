@@ -14,12 +14,6 @@ public struct TabsView<Source: TabsDataSource>: View {
     let source: Source
     let isShowingOverview: Binding<Bool>?
 
-    @State private var chrome = ChromeState()
-    /// The keyboard height the accessory last rode, kept while the host holds it
-    /// (`tabsKitHoldsKeyboard`: a navigation transition moves the whole page as one).
-    @State private var heldKeyboard: CGFloat = 0
-    @Environment(\.tabsKitHoldsKeyboard) private var holdsKeyboard
-
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
     /// kit sets it when the user opens or closes the grid.
@@ -35,17 +29,10 @@ public struct TabsView<Source: TabsDataSource>: View {
         GeometryReader { withKeyboard in
             GeometryReader { outer in
                 GeometryReader { full in
-                    let inset = withKeyboard.safeAreaInsets.bottom
-                    let live = inset > outer.safeAreaInsets.bottom + 1 ? inset : 0
-                    // Held by the host through a navigation transition: the page (and its
-                    // composer) slides as drawn, whatever the keyboard reports meanwhile.
-                    let keyboard = holdsKeyboard ? heldKeyboard : live
+                    let kb = withKeyboard.safeAreaInsets.bottom
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, size: full.size, safeTop: outer.safeAreaInsets.top,
                                safeBottom: outer.safeAreaInsets.bottom,
-                               keyboard: chrome.editing ? keyboard : 0, chrome: chrome)
-                        .environment(\.tabsAccessoryKeyboardHeight, keyboard)
-                        .onChange(of: live, initial: true) { _, now in if !holdsKeyboard { heldKeyboard = now } }
-                        .onChange(of: holdsKeyboard) { _, holds in if !holds { heldKeyboard = live } }
+                               keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
                 }
                 .ignoresSafeArea()
             }
@@ -54,30 +41,7 @@ public struct TabsView<Source: TabsDataSource>: View {
     }
 }
 
-private extension EnvironmentValues {
-    @Entry var tabsAccessoryKeyboardHeight: CGFloat = 0
-}
-
-/// Only the accessory rides the keyboard when a page field is editing.
-private struct AccessoryKeyboardPadding: ViewModifier {
-    @Environment(\.tabsAccessoryKeyboardHeight) private var keyboard
-    let resting: CGFloat
-
-    func body(content: Content) -> some View {
-        content.padding(.bottom, keyboard > 0 ? keyboard : resting)
-    }
-}
-
 struct TabsScreen<Source: TabsDataSource>: View {
-    /// Where page history lives (`TabsKitHistoryStyle`): the shipped dock, or a DEBUG pick.
-    @AppStorage(TabsKitHistoryStyle.defaultsKey) private var historyStyleName = ""
-    private var historyStyle: TabsKitHistoryStyle {
-        #if DEBUG
-        TabsKitHistoryStyle.named(historyStyleName)
-        #else
-        TabsKitHistoryStyle.shipped
-        #endif
-    }
     let source: Source
     let isShowingOverview: Binding<Bool>?
     let size: CGSize
@@ -86,7 +50,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// Software keyboard height from the screen bottom (0 when hidden).
     let keyboard: CGFloat
 
-    let chrome: ChromeState
+    @State private var chrome = ChromeState()
     /// Close All Tabs is waiting for the person's answer.
     @State private var confirmingCloseAll: CloseAllConfirmation?
     /// The page <-> grid transition (one interruptible progress value).
@@ -100,7 +64,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// re-evaluate this screen and every card; only the views that read it
     /// (the zoom while it runs, the live page following its card) update.
     @State private var gridScroll = GridScrollTracker()
-    private var gridContentOrigin: CGPoint? { gridScroll.screenOrigin }
+    private var gridContentOrigin: CGPoint? { gridScroll.contentOrigin }
     private var overviewScroll: CGFloat { gridScroll.offset }
     /// The active tab shown on the settled grid by its static card
     /// (`TabsDataSource.showStaticCard(for:)`).
@@ -154,7 +118,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// it opened, as UIKit's do.
     @State private var menuGroups: [[TabsKitMenuItem]] = []
     @Environment(\.tabsKitTheme) private var theme
-    @Environment(\.tabsKitOverviewColumns) private var overviewColumns
 
     private var fullRect: CGRect { CGRect(origin: .zero, size: size) }
     private var tabs: [TabsKitTab] { source.tabs }
@@ -177,19 +140,149 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private var overviewLayout: OverviewLayout {
         OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: newTabSlot?.cardCount(in: tabs.map(\.id)) ?? tabs.count,
-                       pinned: pinnedCount, columns: overviewColumns)
+                       pinned: pinnedCount)
     }
 
     private var toolbarLayout: ToolbarLayout {
-        ToolbarLayout.make(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard, bar: chrome.bar,
+        ToolbarLayout.make(metrics: theme.metrics, size: size, safeBottom: safeBottom, keyboard: keyboard, bar: chrome.bar,
                            editing: chrome.editing, splitBack: activeTab?.navigation.canGoForward == true, labelWidth: 69,
                            noBack: activeTab?.features.contains(.history) != true)
     }
 
-    // body, trackedScreen and screen split one modifier chain Swift could
-    // not type-check in reasonable time (App Review gate run 45169372292).
     var body: some View {
-        trackedScreen
+        let layout = toolbarLayout
+        ZStack(alignment: .topLeading) {
+            overview
+                // Close All Tabs asks first, as Safari does: every tab closes with no way back.
+                .confirmationDialog(confirmingCloseAll?.confirmTitle ?? "", isPresented: Binding(
+                    get: { confirmingCloseAll != nil }, set: { if !$0 { confirmingCloseAll = nil } }
+                ), titleVisibility: .hidden, presenting: confirmingCloseAll) { confirmation in
+                    Button(confirmation.confirmTitle, role: .destructive) { closeAll(confirmation.ids) }
+                        .accessibilityIdentifier("tabs.closeAll.confirm")
+                    Button("Cancel", role: .cancel) {}
+                } message: { confirmation in
+                    Text(confirmation.message)
+                }
+
+            if chrome.swiping {
+                swipeNeighbor
+            }
+
+            pageLayer
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                // The grid's bottom bar stays on top of it: a page zooming into
+                // a card that reaches the bar covered (+) and the count
+                // (cmux-next re-audit 3 #11).
+                .mask { BarCutout(bar: overviewLayout.barRect, shown: overviewShown) }
+
+            if chrome.editing {
+                source.editingBackground(addressEditing)
+                    .frame(width: size.width, height: size.height)
+                    .transition(.opacity.animation(theme.motion.resolve(.easeInOut(duration: 0.1).delay(0.03))))
+            }
+
+            if let tab = activeTab, zoomState.phase == .page, !chrome.swiping, !chrome.editing {
+                // Above the toolbar, riding the keyboard while it is up.
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    source.accessory(for: tab, context: contentContext)
+                }
+                .padding(.bottom, keyboard > 0 ? keyboard : size.height - layout.capsule.minY + 8)
+                .frame(width: size.width, height: size.height)
+            }
+
+            // Out of the hierarchy on the settled grid (invisible there, and
+            // accessibility tools list hidden views too).
+            if zoomState.phase != .overview {
+            TabsToolbar(chrome: chrome, tab: activeTab, size: size, safeBottom: safeBottom, keyboard: keyboard,
+                        history: source.providesHistoryMenus ? { direction in
+                            activeID.map { source.history(direction, for: $0) } ?? []
+                        } : nil,
+                        onHistoryItem: { item in if let id = activeID { source.goToHistoryItem(item, in: id) } },
+                        onBack: { if let id = activeID { source.goBack(id) } },
+                        onForward: { if let id = activeID { source.goForward(id) } },
+                        onReload: { if let id = activeID { source.reloadOrStop(id) } },
+                        onMenu: openMenu, onTabs: openOverview, onBeginEditing: beginEditing,
+                        onEndEditing: { endEditing() }, onGo: go,
+                        onSwipeChanged: swipeChanged, onSwipeEnded: swipeEnded,
+                        onSwipeUpChanged: swipeUpChanged, onSwipeUpEnded: swipeUpEnded,
+                        onSwipeCancelled: swipeCancelled)
+                .opacity(1 - overviewShown)
+                // Usable on the page, and while a zoom heads back to the page
+                // (the tabs button then reverses it).
+                .allowsHitTesting(!chrome.menuOpen && (zoomState.pageInteractive || (zoomState.phase == .animating && !zoomState.headingToOverview)))
+            }
+
+            // Kept mounted (transparent) so the droplet starts growing on
+            // the first frame after the tap instead of after its first layout.
+            if !overviewVisible, activeTab != nil {
+                PageMenu(groups: menuGroups,
+                         origin: CGRect(x: layout.capsule.minX, y: layout.capsule.minY, width: theme.metrics.control, height: theme.metrics.control),
+                         capsule: layout.capsule, topLimit: safeTop + 8, expanded: menuExpanded, contentVisible: menuContent,
+                         onDismiss: closeMenu, onSelect: { item in
+                             closeMenu()
+                             item.action()
+                         })
+                    .opacity(chrome.menuOpen ? 1 : 0)
+                    .allowsHitTesting(chrome.menuOpen)
+                    .accessibilityHidden(!chrome.menuOpen)
+            }
+
+            if let notice = source.notice {
+                Text(notice)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(theme.colors.label)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 20))
+                    .padding(.horizontal, 24)
+                    .padding(.top, safeTop + 8)
+                    .frame(width: size.width, alignment: .top)
+                    .onTapGesture { source.clearNotice() }
+                    // Reduce Motion: a fade, no slide.
+                    .transition(UIAccessibility.isReduceMotionEnabled ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                    .task(id: notice) {
+                        // Toast lifetime (a UI timeout, not synchronization).
+                        try? await Task.sleep(for: .seconds(5))
+                        if source.notice == notice { withAnimation(theme.motion.resolve(.default)) { source.clearNotice() } }
+                    }
+                    .accessibilityAddTraits(.isStaticText)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .coordinateSpace(.named(TabsScreenSpace.name))
+        .gesture(ZoomPinchGesture { handlePinch($0) })
+        .onChange(of: size.width, initial: true) { _, w in zoomDriver.span = Double(w - overviewLayout.cardWidth) }
+        .onChange(of: overviewVisible) { _, visible in source.overviewVisibilityChanged(visible) }
+        // Leaving the foreground cancels the touches without ending their
+        // gestures: a swipe up left part-way would keep the bar untouchable.
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { releaseCancelledSwipeUp() }
+        }
+        .onChange(of: zoomState.phase == .overview ? safeTop : -1) { _, top in
+            if top >= 0 { gridTop = top }
+        }
+        .onChange(of: zoomState.phase == .overview ? safeBottom : -1) { _, bottom in
+            if bottom >= 0 { gridBottom = bottom }
+        }
+        .onChange(of: zoomState.phase == .overview) { _, onGrid in
+            if onGrid {
+                if let id = activeID, source.showStaticCard(for: id) { staticCardID = id }
+            } else if let id = staticCardID {
+                staticCardID = nil
+                source.resumeLiveContent(id)
+            }
+        }
+        // A tab that becomes active on the settled grid (the active one was
+        // closed) is offered as a static card too, so it rides the reflow
+        // with the other cards instead of appearing as the live page.
+        .onChange(of: activeID) { old, new in
+            if zoomState.phase == .overview { activeChangedOnGrid = true }
+            guard zoomState.phase == .overview, let new, new != staticCardID else { return }
+            if let old, old == staticCardID { source.resumeLiveContent(old) }
+            staticCardID = source.showStaticCard(for: new) ? new : nil
+        }
         .onAppear {
             zoomDriver.onSettle = { phase in
                 if phase == .page {
@@ -238,162 +331,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
         }
     }
 
-    /// The layers with the size, phase and selection trackers.
-    private var trackedScreen: some View {
-        screen
-        .onChange(of: size.width, initial: true) { _, w in zoomDriver.span = Double(w - overviewLayout.cardWidth) }
-        .onChange(of: overviewVisible) { _, visible in source.overviewVisibilityChanged(visible) }
-        // Leaving the foreground cancels the touches without ending their
-        // gestures: a swipe up left part-way would keep the bar untouchable.
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { releaseCancelledSwipeUp() }
-        }
-        .onChange(of: zoomState.phase == .overview ? safeTop : -1) { _, top in
-            if top >= 0 { gridTop = top }
-        }
-        .onChange(of: zoomState.phase == .overview ? safeBottom : -1) { _, bottom in
-            if bottom >= 0 { gridBottom = bottom }
-        }
-        .onChange(of: zoomState.phase == .overview) { _, onGrid in
-            if onGrid {
-                if let id = activeID, source.showStaticCard(for: id) { staticCardID = id }
-            } else if let id = staticCardID {
-                staticCardID = nil
-                source.resumeLiveContent(id)
-            }
-        }
-        // A tab that becomes active on the settled grid (the active one was
-        // closed) is offered as a static card too, so it rides the reflow
-        // with the other cards instead of appearing as the live page.
-        .onChange(of: activeID) { old, new in
-            if zoomState.phase == .overview { activeChangedOnGrid = true }
-            guard zoomState.phase == .overview, let new, new != staticCardID else { return }
-            if let old, old == staticCardID { source.resumeLiveContent(old) }
-            staticCardID = source.showStaticCard(for: new) ? new : nil
-        }
-    }
-
-    private var screen: some View {
-        let layout = toolbarLayout
-        return ZStack(alignment: .topLeading) {
-            overview
-                // Close All Tabs asks first, as Safari does: every tab closes with no way back.
-                .confirmationDialog(confirmingCloseAll?.confirmTitle ?? "", isPresented: Binding(
-                    get: { confirmingCloseAll != nil }, set: { if !$0 { confirmingCloseAll = nil } }
-                ), titleVisibility: .hidden, presenting: confirmingCloseAll) { confirmation in
-                    Button(confirmation.confirmTitle, role: .destructive) { closeAll(confirmation.ids) }
-                        .accessibilityIdentifier("tabs.closeAll.confirm")
-                    Button("Cancel", role: .cancel) {}
-                } message: { confirmation in
-                    Text(confirmation.message)
-                }
-
-            if chrome.swiping {
-                swipeNeighbor
-            }
-
-            pageLayer
-                .frame(width: size.width, height: size.height, alignment: .topLeading)
-                // The grid's bottom bar stays on top of it: a page zooming into
-                // a card that reaches the bar covered (+) and the count
-                // (cmux-next re-audit 3 #11).
-                .mask { BarCutout(bar: overviewLayout.barRect, shown: overviewShown) }
-
-            if chrome.editing {
-                source.editingBackground(addressEditing)
-                    .frame(width: size.width, height: size.height)
-                    .transition(.opacity.animation(theme.motion.resolve(.easeInOut(duration: 0.1).delay(0.03))))
-            }
-
-            if let tab = activeTab, zoomState.phase == .page, !chrome.swiping, !chrome.editing {
-                // Above the toolbar, riding the keyboard while it is up.
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    source.accessory(for: tab, context: contentContext)
-                }
-                // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
-                .modifier(AccessoryKeyboardPadding(resting: theme.metrics.barEdge == .top ? safeBottom
-                                                   : size.height - layout.capsule.minY + 8))
-                .frame(width: size.width, height: size.height)
-            }
-
-            // Out of the hierarchy on the settled grid (invisible there, and
-            // accessibility tools list hidden views too).
-            if zoomState.phase != .overview {
-            TabsToolbar(chrome: chrome, tab: activeTab, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard,
-                        history: source.providesHistoryMenus ? { direction in
-                            activeID.map { source.history(direction, for: $0) } ?? []
-                        } : nil,
-                        onHistoryItem: { item in if let id = activeID { source.goToHistoryItem(item, in: id) } },
-                        onBack: { if let id = activeID { source.goBack(id) } },
-                        onForward: { if let id = activeID { source.goForward(id) } },
-                        historyStyle: historyStyle,
-                        onLeave: { if let id = activeID { source.leave(id) } },
-                        onPageBack: { if let id = activeID { source.goBackInPage(id) } },
-                        onReload: { if let id = activeID { source.reloadOrStop(id) } },
-                        onMenu: openMenu, onTabs: openOverview, onBeginEditing: beginEditing,
-                        onEndEditing: { endEditing() }, onGo: go,
-                        onSwipeChanged: swipeChanged, onSwipeEnded: swipeEnded,
-                        onSwipeUpChanged: swipeUpChanged, onSwipeUpEnded: swipeUpEnded,
-                        onSwipeCancelled: swipeCancelled)
-                .opacity(1 - overviewShown)
-                // Usable on the page, and while a zoom heads back to the page
-                // (the tabs button then reverses it).
-                .allowsHitTesting(!chrome.menuOpen && (zoomState.pageInteractive || (zoomState.phase == .animating && !zoomState.headingToOverview)))
-            }
-
-            // Kept mounted (transparent) so the droplet starts growing on
-            // the first frame after the tap instead of after its first layout.
-            if !overviewVisible, activeTab != nil {
-                PageMenu(groups: menuGroups,
-                         origin: CGRect(x: layout.capsule.minX, y: layout.capsule.minY, width: theme.metrics.control, height: theme.metrics.control),
-                         capsule: layout.capsule, topLimit: safeTop + 8,
-                         bottomLimit: theme.metrics.barEdge == .top ? size.height - max(keyboard, safeBottom) - 8 : nil,
-                         expanded: menuExpanded, contentVisible: menuContent,
-                         onDismiss: closeMenu, onSelect: { item in
-                             closeMenu()
-                             item.action()
-                         })
-                    .opacity(chrome.menuOpen ? 1 : 0)
-                    .allowsHitTesting(chrome.menuOpen)
-                    .accessibilityHidden(!chrome.menuOpen)
-            }
-
-            if let notice = source.notice {
-                Text(notice)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(theme.colors.label)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 20))
-                    .padding(.horizontal, 24)
-                    // Under a top bar, not over it.
-                    .padding(.top, theme.metrics.barEdge == .top ? layout.capsule.maxY + 8 : safeTop + 8)
-                    .frame(width: size.width, alignment: .top)
-                    .onTapGesture { source.clearNotice() }
-                    // Reduce Motion: a fade, no slide.
-                    .transition(UIAccessibility.isReduceMotionEnabled ? .opacity : .opacity.combined(with: .move(edge: .top)))
-                    .task(id: notice) {
-                        // Toast lifetime (a UI timeout, not synchronization).
-                        try? await Task.sleep(for: .seconds(5))
-                        if source.notice == notice { withAnimation(theme.motion.resolve(.default)) { source.clearNotice() } }
-                    }
-                    .accessibilityAddTraits(.isStaticText)
-            }
-        }
-        .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .coordinateSpace(.named(TabsScreenSpace.name))
-        .gesture(ZoomPinchGesture { handlePinch($0) })
-    }
-
     /// The tab grid, kept mounted (hidden) so opening it does not pay for
     /// building it on the first animation frame.
     @ViewBuilder private var overview: some View {
         // While it is hidden it is dormant: a change on the page (the toolbar collapsing, a
         // tab's title) does not re-run it (`DormantGate`).
         let hidden = zoomState.phase == .overview ? (staticCardID == activeID || gridDrawsActive ? nil : activeID) : (zoomTabId ?? activeID)
-        DormantGate(dormant: !overviewVisible, size: size) {
+        DormantGate(dormant: !overviewVisible) {
         TabOverview(source: source, layout: overviewLayout, shown: overviewShown, chrome: zoomDriver.chrome, swipes: cardSwipes,
                     // On the settled grid the page layer draws the active
                     // tab's card live (the same view as the page); on the
@@ -426,12 +370,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
     // MARK: Page
 
     private var contentContext: TabsKitContentContext {
-        let barInset = ToolbarLayout.barInset(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom)
-        let top = theme.metrics.barEdge == .top
+        let expanded = ToolbarLayout.make(metrics: theme.metrics, size: size, safeBottom: safeBottom, keyboard: 0, bar: .expanded,
+                                          editing: false, splitBack: false, labelWidth: 69)
         let chrome = chrome, theme = theme
         return TabsKitContentContext(
             pageSize: size,
-            safeAreaInsets: EdgeInsets(top: top ? barInset : safeTop, leading: 0, bottom: top ? safeBottom : barInset, trailing: 0),
+            safeAreaInsets: EdgeInsets(top: safeTop, leading: 0, bottom: max(0, size.height - expanded.capsule.minY + 8), trailing: 0),
             isInteractive: zoomState.pageInteractive && !chrome.swiping && !chrome.editing && !chrome.menuOpen,
             isZoomGestureActive: zoomPinchActive,
             isToolbarCollapsed: chrome.bar == .collapsed,
@@ -464,13 +408,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         ZStack(alignment: .topLeading) {
             theme.colors.pageBackground
             if let tab = activeTab {
-                // Held still while the zoom moves (`DormantGate`): it gets
-                // the zoom's first context (not interactive) once, instead
-                // of re-running its body on every frame of the zoom.
-                DormantGate(dormant: phase == .animating || phase == .interactive) {
-                    source.content(for: tab, context: contentContext)
-                }
-                .equatable()
+                source.content(for: tab, context: contentContext)
                     .offset(y: -contentOffset)
                     .id(tab.id)
                 // Until the content is ready, and while a new tab grows from
@@ -530,7 +468,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The active tab's card in the grid's content coordinates.
     private var activeCardContentRect: CGRect {
         let index = activeIndex ?? 0
-        return OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: max(tabs.count, index + 1), pinned: pinnedCount, columns: overviewColumns).card(index)
+        return OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: max(tabs.count, index + 1), pinned: pinnedCount).card(index)
     }
 
     /// The tab beside the page during a toolbar swipe (its card content at
@@ -595,8 +533,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private func zoomEndpoint() -> CGRect {
         if let id = newTabZoomID, id == zoomTabId {
             guard newTabZoom.fromLoneSlot else { return newTabZoom.rect(in: fullRect) }
-            let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1, columns: overviewColumns)
-            return lone.zoomScaled(lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: overviewShown)
+            let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1)
+            return lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll)
         }
         let index: Int
         if zoomTabId == TabsScreenSpace.newTabMarker {
@@ -604,8 +542,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         } else {
             index = zoomTabId.flatMap { id in tabs.firstIndex { $0.id == id } } ?? (activeIndex ?? 0)
         }
-        let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: max(tabs.count, index + 1), pinned: pinnedCount, columns: overviewColumns)
-        return grid.zoomScaled(grid.zoomEndpoint(index, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: overviewShown)
+        let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: max(tabs.count, index + 1), pinned: pinnedCount)
+        return grid.zoomEndpoint(index, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll)
     }
 
     // MARK: Address editing
@@ -662,13 +600,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
         source.overviewWillAppear()
         // Safari: before the page shrinks into its card, the grid jumps (no
         // animation) so the card is fully on screen.
-        let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount, columns: overviewColumns)
+        let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount)
         let offset = grid.offset(revealing: index, from: overviewScroll)
         if abs(offset - overviewScroll) > 0.5 {
             var t = Transaction()
             t.disablesAnimations = true
             withTransaction(t) { overviewPosition = ScrollPosition(y: offset) }
-            // The zoom aims at the new slot from its first frame.
+            // Until the scroll view reports it, the fallback endpoint uses it too.
             gridScroll.offset = offset
         }
     }
@@ -951,28 +889,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
 /// The grid's own observation (its tabs, its cards' content) still applies.
 struct DormantGate<Content: View>: View, Equatable {
     let dormant: Bool
-    /// The size the content is laid out at. While dormant the body does not
-    /// run again, so the content keeps the size it last had: a rotation with
-    /// the grid hidden no longer lays the whole grid out again at the new
-    /// size in the turn's main-thread pass (ios-rotate, optimum ledger row
-    /// 8); it takes the new size as it wakes, before it shows.
-    /// None: the content takes whatever it is offered.
-    var size: CGSize?
     @ViewBuilder let content: Content
 
-    init(dormant: Bool, size: CGSize? = nil, @ViewBuilder content: () -> Content) {
-        self.dormant = dormant
-        self.size = size
-        self.content = content()
-    }
-
-    @ViewBuilder var body: some View {
-        if let size {
-            content.frame(width: size.width, height: size.height, alignment: .topLeading)
-        } else {
-            content
-        }
-    }
+    var body: some View { content }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.dormant && rhs.dormant }
 }

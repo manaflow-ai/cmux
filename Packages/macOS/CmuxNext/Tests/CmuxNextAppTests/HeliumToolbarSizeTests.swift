@@ -33,12 +33,9 @@ import Testing
         let caps = font.capHeight + 0.31 // what the eye measures: font smoothing grows the capitals about 0.31 pt
         let tolerance: CGFloat = preset.omnibarScaleFactor == DensityPreset.compact.scaleFactor ? 0.5 : 1
         #expect(abs(reload.height - 14 * scale) <= tolerance, "\(preset): the reload glyph is \(reload.height) tall, want \(14 * scale)")
-        // Default's location bar is Chrome 156's (16 pt icon box, 14 px text; Chrome parity 2026-12-02): Helium's search
-        // glyph and capitals are measured at the other densities only.
-        guard preset != .cozy else { return }
-        let searchWant: CGFloat = 12 * scale
+        let searchWant: CGFloat = preset == .cozy ? 12 * 18 / 17 : 12 * scale // Default's 18 pt box (Lucas 2026-11-18)
         #expect(abs(search.height - searchWant) <= tolerance, "\(preset): the search glyph is \(search.height) tall, want \(searchWant)")
-        let capsWant: CGFloat = 10 * scale
+        let capsWant: CGFloat = preset == .cozy ? 11 : 10 * scale // Default's are a point taller (Lucas 2026-11-17)
         #expect(abs(caps - capsWant) <= 0.25, "\(preset): the URL's capitals are \(caps) tall, want \(capsWant)")
     }
 
@@ -46,7 +43,7 @@ import Testing
     /// 11 pt, 22 rows ("for default our font size has to be 1px taller in height"). macOS font smoothing grows each glyph
     /// edge by about 0.31 pt, so the font's own capitals are that much under; at 14.01 pt a 21st row lit 39% above the
     /// H and it read taller than 10 pt.
-    @Test(arguments: [(DensityPreset.compact, 20)])
+    @Test(arguments: [(DensityPreset.compact, 20), (.cozy, 22)])
     func theURLsCapitalsFillWholeRowsWithSmoothing(preset: DensityPreset, rows: Int) throws {
         let font = NSFont.systemFont(ofSize: OmnibarMetrics(tokens: preset.tokens).fontSize)
         let side = 48
