@@ -403,7 +403,7 @@ jobs:
           # First, so a step that fails before the fixer starts (npm, the prompt) still leaves the check a digest.
           git_dir_digest > "$RUNNER_TEMP/git-dir.before"
           # A per-job prefix: the one-shot VMs' /opt/node is root-owned (EACCES on mkdir lib/node_modules).
-          export PATH="$RUNNER_TEMP/npm-global/bin:$PATH"; npm install --global --prefix "$RUNNER_TEMP/npm-global" --no-fund --no-audit @anthropic-ai/claude-code@2.1.284 >/dev/null
+          export PATH="$RUNNER_TEMP/npm-global/bin:$PATH"; npm install --global --prefix "$RUNNER_TEMP/npm-global" --no-fund --no-audit @anthropic-ai/claude-code@2.1.335 >/dev/null
           python3 scripts/ci/main_compile_attribution.py prompt --report "$REPORT" --out "$RUNNER_TEMP/prompt.txt"
           schema='{"type":"object","properties":{"mechanical":{"type":"boolean"},"summary":{"type":"string"}},"required":["mechanical","summary"]}'
           # .git is never the fixer's: a .git/config key (core.fsmonitor, a filter, http.proxy, url.*.insteadOf) or

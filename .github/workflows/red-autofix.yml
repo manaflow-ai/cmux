@@ -336,7 +336,7 @@ jobs:
             answer="$RUNNER_TEMP/fixer-$fixer.json"; err="$RUNNER_TEMP/fixer-$fixer.err"; : > "$answer"; code=0
             case "$fixer" in
               claude-*)
-                export PATH="$RUNNER_TEMP/npm-global/bin:$PATH"; command -v claude >/dev/null || npm install --global --prefix "$RUNNER_TEMP/npm-global" --no-fund --no-audit @anthropic-ai/claude-code@2.1.284 >/dev/null
+                export PATH="$RUNNER_TEMP/npm-global/bin:$PATH"; command -v claude >/dev/null || npm install --global --prefix "$RUNNER_TEMP/npm-global" --no-fund --no-audit @anthropic-ai/claude-code@2.1.335 >/dev/null
                 if [ "$fixer" = claude-pool ]; then cred=(env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_BASE_URL="$CLAUDE_POOL_URL" ANTHROPIC_AUTH_TOKEN=subrouter2)
                 elif [ "$fixer" = claude-oauth ]; then cred=(env -u ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_OAUTH")
                 else cred=(env -u CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY="$ANTHROPIC_KEY"); fi
