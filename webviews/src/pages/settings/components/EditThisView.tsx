@@ -5,6 +5,7 @@
 import { Icon } from "../icons";
 import { useRowState, useStore } from "../context";
 import { t } from "../strings";
+import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
 
 export const EDIT_THIS_VIEW_KEY = "customize.editThisView";
@@ -16,8 +17,8 @@ export function EditThisViewButton({ look = "chip", onEdit }: { look?: EditThisV
   const label = t("settingsPage.editThisView");
   return (
     <Tooltip label={label} disabled={look !== "icon"}>
-      <button
-        type="button"
+      <Button
+        bare
         className="edit-this-view"
         data-look={look}
         data-edit-this-view=""
@@ -26,7 +27,7 @@ export function EditThisViewButton({ look = "chip", onEdit }: { look?: EditThisV
       >
         <Icon name="wand.and.stars" />
         {look === "icon" ? null : <span>{label}</span>}
-      </button>
+      </Button>
     </Tooltip>
   );
 }
