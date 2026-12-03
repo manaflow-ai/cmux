@@ -239,6 +239,27 @@ class ReadTest(unittest.TestCase):
         self.assertIn("--env CMUX_NEXT_ACCESSIBILITY=1", side)
 
 
+class CmdNWindow(unittest.TestCase):
+    """Run 46824922780 (NIGHTLY 4681748011801): no window key, untitled 4018 listed in front of "cmux — Terminal"
+    4011 at the same size; Cmd-N went to 4018 and no New Tab page opened. The titled window takes the key."""
+
+    @staticmethod
+    def window(wid, title, w, h, on_screen=True, key=None):
+        return {"window_id": wid, "title": title, "is_on_screen": on_screen, "is_key": key,
+                "bounds": {"width": w, "height": h}}
+
+    def test_a_titled_window_beats_an_untitled_one_of_the_same_size(self):
+        listed = [self.window(4019, "", 8, 720), self.window(4018, "", 1100, 720),
+                  self.window(4011, "cmux — Terminal", 1100, 720), self.window(4015, "", 868, 716, on_screen=False)]
+        self.assertEqual(4011, rb.lkr.pick_window(listed)["window_id"])
+
+    def test_the_key_window_still_wins_and_size_still_breaks_a_tie_between_titled_ones(self):
+        listed = [self.window(1, "cmux — a", 1100, 720), self.window(2, "", 900, 700, key=True)]
+        self.assertEqual(2, rb.lkr.pick_window(listed)["window_id"])
+        listed = [self.window(1, "cmux — a", 800, 600), self.window(2, "cmux — b", 1100, 720)]
+        self.assertEqual(2, rb.lkr.pick_window(listed)["window_id"])
+
+
 class KeychainLocked(unittest.TestCase):
     """Run 46226940184 (cmux11s): the install token mint answered keychain(-25308) and the missing Runs On control was
     called a product failure. A locked Keychain is the rig's; any other gate cause stays the product's."""

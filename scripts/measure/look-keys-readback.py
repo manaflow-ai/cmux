@@ -163,14 +163,17 @@ def pick_window(windows: list) -> dict | None:
     """The window the person sees: on screen first, then the key window, then the largest. The largest alone can
     be a window the person does not see: in run 46245369027 the cloud MVP readback's window shot after Cmd-N was all
     white while the desktop shot showed the copy's window, not key, on the terminal the step had just opened and no
-    New Tab page, so the shot and the Cmd-N went to a window that was not the one on screen."""
+    New Tab page, so the shot and the Cmd-N went to a window that was not the one on screen.
+    With no key window, a titled window beats an untitled one of the same size: in run 46824922780 (NIGHTLY
+    4681748011801) no window was key, untitled 4018 (1100x720, listed in front) tied "cmux — Terminal" 4011 on size,
+    Cmd-N went to 4018, no New Tab page opened, and the rig failed "no composer field in the tree"."""
     size = lambda w: (w.get("bounds") or {}).get("width", 0) * (w.get("bounds") or {}).get("height", 0)
     windows = [w for w in windows if size(w) > 100 * 60]
     shown = [w for w in windows if w.get("is_on_screen") is not False]
     pool = shown or windows
     if not pool:
         return None
-    return max(pool, key=lambda w: (bool(w.get("is_key")), size(w)))
+    return max(pool, key=lambda w: (bool(w.get("is_key")), bool(str(w.get("title") or "").strip()), size(w)))
 
 
 def window_of(pid: int) -> int | None:
