@@ -745,6 +745,14 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     public func reload() { reload(bypassingCache: false) }
 
+    /// Starts a same-entry reload with a dedicated renderer reservation. The caller must observe the new
+    /// document and confirm its renderer is exclusive before using it for measurement.
+    public func reloadWithIsolatedAgentChatRenderer() -> Bool {
+        guard let browserID, state.processExit == nil, !state.isLoading,
+              CEFOwnChatRenderer.isAgentChat(committedURL) else { return false }
+        return runtime.shim?.reloadIsolatedAgentChat?(browserID) == 1
+    }
+
     /// Hard Reload (``BrowserCacheBypassingReload``): Chrome's Cmd-Shift-R, the entry ignoring the cache.
     public func reloadBypassingCache() { reload(bypassingCache: true) }
 

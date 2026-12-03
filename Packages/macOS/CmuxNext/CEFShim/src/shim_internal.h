@@ -140,6 +140,7 @@ struct ForkApi {
   void* (*browser_set_in_tree_hosting)(int, void*) = nullptr;
   void* (*browser_in_tree_content_view)(int) = nullptr;
   int (*browser_in_tree_widget_drawing)(int) = nullptr;
+  int (*browser_reload_isolated_agent_chat)(int) = nullptr;
   // API 42 (external capture; used only at version >= 42, shim_capture.mm Supported): page capture
   // fed by the Screen Sharing helper.
   void (*set_external_capture_handler)(const ForkExternalCaptureHandler*, void*) = nullptr;
