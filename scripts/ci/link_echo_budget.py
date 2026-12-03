@@ -37,6 +37,12 @@ def run_once(bench: str, extra: list[str]) -> dict:
     return json.loads(line)
 
 
+def rolled_back(row: dict) -> bool:
+    """Whether ROW is the pre-echo-flood bench's remote desktop row: that bench ignores --workload and prints
+    input_to_photon_ms with no echo_ms. Any other row without echo_ms still fails (a KeyError, as before)."""
+    return "echo_ms" not in row and "input_to_photon_ms" in row
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bench", required=True)
@@ -48,6 +54,11 @@ def main() -> int:
         p95s, missing = [], 0
         for _ in range(args.runs):
             row = run_once(args.bench, extra)
+            if rolled_back(row):
+                print("LINK_ECHO_BUDGET skipped: this link_stream_bench has no echo-flood workload (it printed the "
+                      "remote desktop row, input_to_photon_ms, no echo_ms): #73277 put the iPhone link back to "
+                      "2026-11-22, before the workload; the budget comes back with it")
+                return 0
             p95s.append(row["echo_ms"]["p95"])
             missing += row.get("echo_missing", 0)
         median = statistics.median(p95s)
