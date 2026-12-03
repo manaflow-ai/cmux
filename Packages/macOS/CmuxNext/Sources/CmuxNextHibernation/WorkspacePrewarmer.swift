@@ -46,7 +46,8 @@ package final class WorkspacePrewarmer<View: AnyObject> {
         /// The same for a screen of the shown workspace (none for the active screen).
         package var screenTabs: @MainActor (String) -> [String]
         /// Closes an attachment started ahead that no surface took (no-op once taken).
-        package var dropAttach: @MainActor (String) -> Void
+        /// Returns whether it closed one (false: a surface took it, or it was gone).
+        package var dropAttach: @MainActor (String) -> Bool
         /// Starts the hidden attachment of one terminal tab by key, in any workspace of the window's machines (a
         /// sidebar tab row, a tab asking for attention); false when it is no terminal, has a surface or attaches already.
         package var attachTab: @MainActor (String) -> Bool
@@ -56,7 +57,7 @@ package final class WorkspacePrewarmer<View: AnyObject> {
                      build: @escaping @MainActor (String) -> View?, teardown: @escaping @MainActor (View) -> Void,
                      isWaiting: @escaping @MainActor (View) -> Bool, warmSteps: @escaping @MainActor (View, Int) -> [@MainActor () -> Void],
                      workspaceTabs: @escaping @MainActor (String) -> [String], screenTabs: @escaping @MainActor (String) -> [String],
-                     dropAttach: @escaping @MainActor (String) -> Void, attachTab: @escaping @MainActor (String) -> Bool) {
+                     dropAttach: @escaping @MainActor (String) -> Bool, attachTab: @escaping @MainActor (String) -> Bool) {
             (self.shown, self.parked, self.order, self.budget, self.build, self.teardown, self.isWaiting) = (shown, parked, order, budget, build, teardown, isWaiting)
             (self.warmSteps, self.workspaceTabs, self.screenTabs, self.dropAttach, self.attachTab) = (warmSteps, workspaceTabs, screenTabs, dropAttach, attachTab)
         }
@@ -219,15 +220,21 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     package func attention(_ key: String, now: ContinuousClock.Instant = .now) {
         attentionUnopened = attentionUnopened.filter { now - $0.value < Self.attentionCooldown } // at most 4 a grace: small
         guard attentionUnopened[key] == nil, attachOne(key, cause: "attention") else { return }
-        for gone in attentionAttached.add(key, at: .now, capacity: 4) { hooks.dropAttach(gone) }
+        for gone in attentionAttached.add(key, at: now, capacity: 4) { // pushed out by a newer one: never opened either
+            attached.remove(gone)
+            if hooks.dropAttach(gone) { attentionUnopened[gone] = now }
+        }
     }
 
     // MARK: Intents
 
-    /// The pointer or a key rested on workspace `id`: warm what its show draws, then the rows beside it.
-    package func intent(_ id: String, cause: String) {
+    /// The pointer or a key rested on workspace `id`: warm what its show draws, then the rows beside it. Returns the
+    /// attachments it started (a step ahead's share of its rest's budget).
+    @discardableResult
+    package func intent(_ id: String, cause: String) -> Int {
         let budget = accuracy.applied(to: self.budget)
-        guard id != hooks.shown(), budget != .none else { return }
+        guard id != hooks.shown(), budget != .none else { return 0 }
+        var startedCount = 0
         counts[cause, default: 0] += 1
         _ = intended.add(id, at: .now, capacity: 16)
         armGrace()
@@ -240,16 +247,20 @@ package final class WorkspacePrewarmer<View: AnyObject> {
         } else if budget.mounts > 0 {
             mount(id)
         } else {
-            started(attachAhead(workspace: id, budget.contents)) // no view ahead under pressure: its terminals' replay at least
+            let keys = attachAhead(workspace: id, budget.contents) // no view ahead under pressure: its terminals' replay at least
+            startedCount += keys.count
+            started(keys)
         }
-        guard budget.neighborRadius > 0 else { return }
+        guard budget.neighborRadius > 0 else { return startedCount }
         var left = budget.attaches
         let shown = hooks.shown()
         for neighbor in WorkspacePrewarmBudget.neighbors(of: id, in: hooks.order(), radius: budget.neighborRadius) where neighbor != shown && left > 0 {
             let keys = attachAhead(workspace: neighbor, left)
             left -= keys.count
+            startedCount += keys.count
             started(keys)
         }
+        return startedCount
     }
 
     /// The shown workspace rested: its sidebar neighbors attach ahead. When it came from the row beside it (a Next or
@@ -260,16 +271,18 @@ package final class WorkspacePrewarmer<View: AnyObject> {
         let budget = self.budget
         guard id == hooks.shown(), budget.neighborRadius > 0 else { return }
         let order = hooks.order()
+        var left = budget.attaches // one rest's attachments, the step ahead's included
         if let ahead = WorkspacePrewarmBudget.ahead(of: id, from: shownBefore.previous, in: order) {
-            intent(ahead, cause: "stepAhead") // it attaches the rows beside `ahead` too, `id` excepted (shown)
+            left -= intent(ahead, cause: "stepAhead") // it attaches the rows beside `ahead` too, `id` excepted (shown)
         }
-        var left = budget.attaches
+        var own = 0
         for neighbor in WorkspacePrewarmBudget.neighbors(of: id, in: order, radius: budget.neighborRadius) where left > 0 {
             let keys = attachAhead(workspace: neighbor, left)
             left -= keys.count
+            own += keys.count
             started(keys)
         }
-        if left < budget.attaches { counts["step", default: 0] += 1 }
+        if own > 0 { counts["step", default: 0] += 1 }
     }
 
     private func selectRested(_ key: String) {
@@ -376,7 +389,7 @@ package final class WorkspacePrewarmer<View: AnyObject> {
         pendingSelect = nil
         _ = intended.remove(where: { _ in true }) // let go by the app, not missed by the person
         for id in Array(views.keys) { drop(id) }
-        for key in attached.remove(where: { _ in true }) { hooks.dropAttach(key) }
+        for key in attached.remove(where: { _ in true }) { _ = hooks.dropAttach(key) }
         _ = attentionAttached.remove(where: { _ in true })
         graceTimer.cancel()
     }
@@ -399,8 +412,8 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     package func graceEnded(at now: ContinuousClock.Instant = .now) {
         for id in mounted.expire(at: now, grace: WorkspacePrewarmBudget.grace).gone { drop(id) }
         for key in attached.expire(at: now, grace: WorkspacePrewarmBudget.grace).gone {
-            hooks.dropAttach(key)
-            if attentionAttached.contains(key) { attentionUnopened[key] = now } // a tab shown meanwhile has a surface: attention attaches it never
+            let unopened = hooks.dropAttach(key) // false: a surface took it (the tab was opened)
+            if unopened, attentionAttached.contains(key) { attentionUnopened[key] = now }
             attentionAttached.remove(key)
         }
         for _ in intended.expire(at: now, grace: WorkspacePrewarmBudget.grace).gone { accuracy.miss() }
