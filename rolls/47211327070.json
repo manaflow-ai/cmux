@@ -1,0 +1,525 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47211327070",
+  "recorded_at": "2026-12-03T22:03:06Z",
+  "reason": "cmux-tui 28456a560216 changes the image's cmux-tui (pinned 9aef7d9c02a9)",
+  "dry_run": false,
+  "cmux_tui": "28456a5602163d071a4e599c9811bb56066c16b0",
+  "fixes": [
+    {
+      "sha": "28456a5602163d071a4e599c9811bb56066c16b0",
+      "mergedAt": "2026-12-03T12:37:12-08:00",
+      "subject": "fix(cmux-tui): drop needless paths clippy refuses (base red from 01945696a18f; the moved catalog test)"
+    },
+    {
+      "sha": "a160f23821ebbef5281dabe6807e29db82efdb50",
+      "mergedAt": "2026-12-03T12:37:12-08:00",
+      "subject": "fix(cmux-tui): io::Error as service.rs imports it (clippy, base red from 01945696a18f)"
+    },
+    {
+      "sha": "c74a3037bcb8de2f83a45291e6412d2b0580a43e",
+      "mergedAt": "2026-12-03T12:37:12-08:00",
+      "subject": "fix(next): name catalog_validation as the tests module sees it (clippy)"
+    },
+    {
+      "sha": "6dec969e11fcd967585c3883efa8b6e5bcdc23a3",
+      "mergedAt": "2026-12-03T12:37:11-08:00",
+      "subject": "test(next): the origin contract test lives in resource_router's tests, so resource_router.rs does not grow"
+    },
+    {
+      "sha": "f91fcb5f46c3a9be453e39d277d165b353cecf74",
+      "mergedAt": "2026-12-03T12:37:10-08:00",
+      "subject": "fix(next): one click installs only an app that gets read scopes alone, and drops the page's digest"
+    },
+    {
+      "sha": "d89523a7e560b1722980e8ee96c1bafdb0f72fd4",
+      "mergedAt": "2026-12-03T12:37:10-08:00",
+      "subject": "test(next): git.review.post is user-only, so the page test checks it with language_packs.ensure"
+    },
+    {
+      "sha": "9bfba4ba7367fe41f697b0926e295b4cd2d23e8f",
+      "mergedAt": "2026-12-03T12:37:09-08:00",
+      "subject": "fix(next): listings say whether one click installs the app"
+    },
+    {
+      "sha": "f959cacb8a83f978e0c74aa64f04e71c57f35da3",
+      "mergedAt": "2026-12-03T12:37:09-08:00",
+      "subject": "test(next): an actor envelope member is dropped unread, as #49743 decided"
+    },
+    {
+      "sha": "fc7cb9c6b53212ee33a734505116c0010c424215",
+      "mergedAt": "2026-12-03T12:37:08-08:00",
+      "subject": "fix(next): the 13 operations without origin.forbidden declare it"
+    },
+    {
+      "sha": "10b66cee64469fd0e76721b719b5f3e2ad7a3871",
+      "mergedAt": "2026-12-03T12:37:08-08:00",
+      "subject": "test(next): every catalog operation declares the origin gate's refusal"
+    },
+    {
+      "sha": "69e543475900ea131b2eaa1988087d96b43433bc",
+      "mergedAt": "2026-12-03T12:37:08-08:00",
+      "subject": "test(next): one click installs an app only when its card grants no more than the defaults"
+    },
+    {
+      "sha": "690a5b89daf0eaab5d9ec518147b7b5e3f1068fe",
+      "mergedAt": "2026-12-03T11:37:34-08:00",
+      "subject": "Merge origin/feat-cmux-next (cff3b798d86f) into feat-cmux-next"
+    },
+    {
+      "sha": "946cacbf6c87b7ebf1327be6c6c65bab0d3e9da7",
+      "mergedAt": "2026-12-03T10:50:09-08:00",
+      "subject": "Merge origin/feat-cmux-next (035b06996c6c) into feat-cmux-next"
+    },
+    {
+      "sha": "8b375cb03a7236bf24a16d1a63d86bfa5cd5d7e9",
+      "mergedAt": "2026-12-03T10:19:50-08:00",
+      "subject": "Merge origin/feat-cmux-next (784da23e95b2) into feat-cmux-next"
+    },
+    {
+      "sha": "98f04f0bf9758a0e0e065c69114dcbfb26870257",
+      "mergedAt": "2026-12-03T09:30:54-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into feat-cmux-next-nativehint"
+    },
+    {
+      "sha": "7fbc99ba2b0597d8bde359b308ee8e10a38ec74b",
+      "mergedAt": "2026-12-03T08:30:08-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into feat-cmux-next-nativehint"
+    },
+    {
+      "sha": "fe11aa2e1db3b85e894e09fbeb6f0d62ab1fa725",
+      "mergedAt": "2026-12-03T07:48:16-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into feat-cmux-next-nativehint"
+    },
+    {
+      "sha": "d23c21e7ddadbadccd13a47d770d7ef5c72e106b",
+      "mergedAt": "2026-12-03T07:33:17-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into feat-cmux-next-nativehint"
+    },
+    {
+      "sha": "10aa7220f1d03c57b0e7b212d45cc86383a5a393",
+      "mergedAt": "2026-12-03T06:39:06-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into feat-cmux-next-nativehint"
+    },
+    {
+      "sha": "727b9f4925bd4a5effe216ece6b88af032d54b7c",
+      "mergedAt": "2026-12-03T06:17:56-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into feat-cmux-next-nativehint"
+    },
+    {
+      "sha": "09aa336d8f35d5c69b4bc2e49631ce499291aefe",
+      "mergedAt": "2026-12-03T05:48:09-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into feat-cmux-next-nativehint"
+    },
+    {
+      "sha": "401b2eb038ff857633ff95fa666b1b2e16283789",
+      "mergedAt": "2026-12-03T05:04:43-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into feat-cmux-next-nativehint"
+    },
+    {
+      "sha": "0bdd7ed15d6d4fa7ee7b29fbaaed9c1691e048f9",
+      "mergedAt": "2026-12-03T04:07:32-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into feat-cmux-next-nativehint"
+    },
+    {
+      "sha": "bbbd7285bf8d2febd5493484e511c57719a90519",
+      "mergedAt": "2026-12-03T03:29:13-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into feat-cmux-next-nativehint"
+    },
+    {
+      "sha": "46d139bba2d4261d455d4d38d28012c2c5d7f6cf",
+      "mergedAt": "2026-12-03T02:00:38-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into feat-cmux-next-nativehint"
+    },
+    {
+      "sha": "a3419cc5323676e206f54a0080d50de693605365",
+      "mergedAt": "2026-12-02T20:33:08-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into feat-cmux-next-nativehint"
+    },
+    {
+      "sha": "7883cc49db6274c1428826045bf4c6936dd2db43",
+      "mergedAt": "2026-12-02T19:15:20-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into feat-cmux-next-nativehint"
+    },
+    {
+      "sha": "be2861bb5ab66843b8d2609910eac1a73809f02f",
+      "mergedAt": "2026-12-02T18:24:25-08:00",
+      "subject": "Merge origin/feat-cmux-next (04dbd9aac839) into feat-cmux-next"
+    },
+    {
+      "sha": "03991e99a9f4fe6eeeb9796b15c16211cac5627f",
+      "mergedAt": "2026-12-02T17:44:21-08:00",
+      "subject": "safe-push train: merge b63c3ff1c9f8 (feat-cmux-next-program-resume)"
+    },
+    {
+      "sha": "8b2d7302aa6edbf0a0e96bdf0c819b2dd5a084c5",
+      "mergedAt": "2026-12-02T17:16:30-08:00",
+      "subject": "base red: the short timeout ratchet reads cfg(all(test, ...)) modules as tests; reasons for the new short timeouts (from #66007, #69776 and others) (#73181)"
+    },
+    {
+      "sha": "23a3214ce0bda868e22a64445ebd8901393d2431",
+      "mergedAt": "2026-12-02T17:14:10-08:00",
+      "subject": "Cloud chats: size a projected folder's machine for the whole folder; cap the bulk copy's disk (#73209)"
+    },
+    {
+      "sha": "72284428d4ed9a78757d92e3af0ecb7652845516",
+      "mergedAt": "2026-12-02T17:13:58-08:00",
+      "subject": "Projected folders: a folder too big to list fits by leaving folders on the Mac; head files read at once (#73199)"
+    },
+    {
+      "sha": "46568fc239957a5c3feb4c76e5707d575e2a4a9c",
+      "mergedAt": "2026-12-02T17:13:21-08:00",
+      "subject": "Cloud chats start in Bypass permissions, not Auto (#73194)"
+    },
+    {
+      "sha": "5bfbf20688c31b432ecc99c5707ab8ccbf803169",
+      "mergedAt": "2026-12-02T17:08:41-08:00",
+      "subject": "cmux NEXT workspace menu: Dismiss Highlight is back in More, while the row rings"
+    },
+    {
+      "sha": "fbd96f3e5648e23af6324360ddb3de9ce75ec18b",
+      "mergedAt": "2026-12-02T17:08:40-08:00",
+      "subject": "test(cmux-next menus): Dismiss Highlight is in the workspace menu's More, not the selection's (red)"
+    },
+    {
+      "sha": "52656928440863634c7dbb75d3493138a7478661",
+      "mergedAt": "2026-12-02T16:45:22-08:00",
+      "subject": "base red: acpmux clippy -D warnings passes on base again (carries #72869; from #70243, #71869, #70733, #69170, #69452, #69776, #71783) (#73180)"
+    },
+    {
+      "sha": "4b522e0a9aa80b30940ef2d10ea05b4eff3c9976",
+      "mergedAt": "2026-12-02T16:27:44-08:00",
+      "subject": "cmux-tui: the daemon updater stops in an app that can never take an update"
+    },
+    {
+      "sha": "b3ab80af036c3b324b4ae4ac8201fa84a8f32a16",
+      "mergedAt": "2026-12-02T16:27:44-08:00",
+      "subject": "cmux-tui: red test: the daemon updater looks every 15 s in an app that can never take an update"
+    },
+    {
+      "sha": "d8f486f86b3a97abe32bd7e2019d65e2e91ec13a",
+      "mergedAt": "2026-12-02T16:24:29-08:00",
+      "subject": "base red: panic ratchet indexing_slicing in cmux-layout-reducer and cmux-action-catalog back under their rows (#73162)"
+    },
+    {
+      "sha": "3a893b07974223764e9dac2d14dae2201cd95676",
+      "mergedAt": "2026-12-02T16:17:05-08:00",
+      "subject": "safe-push train: merge 6b2ea1d499ba (feat-cmux-next-revert-chrome-omnibar)"
+    },
+    {
+      "sha": "a6881733ab1af2dd6b6bc79e1a3629264dd57b41",
+      "mergedAt": "2026-12-02T16:15:00-08:00",
+      "subject": "Computer Use preview: a done card hides itself; a close hides one run, not the chat (#72505)"
+    },
+    {
+      "sha": "94960e6f421ab5e14a9681da2304bebc26981bc1",
+      "mergedAt": "2026-12-02T16:13:25-08:00",
+      "subject": "base red: acpmux panic ratchet indexing_slicing back under its row (from #71908, #70994, #72148, #71883) (#73176)"
+    },
+    {
+      "sha": "2ab6b0f097448a4fb1dcb5e7429d0fc9aa9cf13e",
+      "mergedAt": "2026-12-02T16:09:12-08:00",
+      "subject": "cmux sdk: a subscription's recv waits for its next event, not the request timeout"
+    },
+    {
+      "sha": "82b9bc0a1b983f263cad8efd8a57380965e82b3c",
+      "mergedAt": "2026-12-02T16:09:12-08:00",
+      "subject": "cmux sdk: red test: a quiet subscription's recv ends at the client's request timeout"
+    },
+    {
+      "sha": "058f2f438606cdc0ce8d107425f96fddc85ab70f",
+      "mergedAt": "2026-12-02T16:07:38-08:00",
+      "subject": "base red: cmux-tui-lib panic ratchet indexing_slicing back under its row (from #68133, #33226, #68195, #71856, #71794, #71284, #70190, #67156) (#73173)"
+    },
+    {
+      "sha": "50ca52271db90a9fc17654c647586a209ba8fee7",
+      "mergedAt": "2026-12-02T15:53:16-08:00",
+      "subject": "acpmux: a live model probe dies with its daemon (97 orphaned claude probes, 12 GB) (#73124)"
+    },
+    {
+      "sha": "9ac1ab2bc855dcceb3689d4215dcff1029ba6255",
+      "mergedAt": "2026-12-02T15:04:42-08:00",
+      "subject": "base red: the browser capture app-client test lists what it reads from the repo root (from #72991) (#73082)"
+    },
+    {
+      "sha": "f48d5ed683ebc32b69ea9534b373b73794653c2d",
+      "mergedAt": "2026-12-02T14:51:56-08:00",
+      "subject": "base red: live sync's carrier and CLI calls start through cmux_process (from #71462) (#73086)"
+    },
+    {
+      "sha": "5bdc9e84311764187092b040a1148eb5587fda86",
+      "mergedAt": "2026-12-02T14:50:49-08:00",
+      "subject": "safe-push train: merge a168cc27fc0b (feat-cmux-next-hook-harness-identity)"
+    },
+    {
+      "sha": "148e519a68a5ffb26963b0e1dcf0f157a74e2415",
+      "mergedAt": "2026-12-02T14:37:40-08:00",
+      "subject": "base red: agent_start_host asks cmux-host for the Cloud session socket (from #70478) (#73108)"
+    },
+    {
+      "sha": "ccb9f71dbcc0a70cce238573e6cd0ac372edb750",
+      "mergedAt": "2026-12-02T14:07:53-08:00",
+      "subject": "base red: cmux-design-core's ported error copy carries its Swift twins' retry-prompt marks (from #57633, #57665) (#73083)"
+    },
+    {
+      "sha": "f8a0ae883c9825c50721be4e337f76dadb67ba9c",
+      "mergedAt": "2026-12-02T14:01:39-08:00",
+      "subject": "cmux-next: pin CEF cef-157.0.0-cmux.60 (no flash on a repeat tab switch in tree, fork API 39) (#73073)"
+    },
+    {
+      "sha": "80667144c4529790d8923f2d6c0779f5f25d04f0",
+      "mergedAt": "2026-12-02T13:35:24-08:00",
+      "subject": "Page screen shares: a display consent shares that display or none; errors name their request (#73025)"
+    },
+    {
+      "sha": "9e9fc3a27c790e087bdad4efa24ee7aeac5d5af6",
+      "mergedAt": "2026-12-02T13:31:16-08:00",
+      "subject": "cmux-action-catalog: agent.triage.answer's title fits the label budget (step A, UI text budget base red) (#73051)"
+    },
+    {
+      "sha": "c693d4801b719f1cfad2dce9a64b302d6502cc6b",
+      "mergedAt": "2026-12-02T12:51:38-08:00",
+      "subject": "base red: the cloud start ops test lists what it reads from the repo root (from #71784) (#73057)"
+    },
+    {
+      "sha": "d818a9859987d433fffbf842ae9536903ec6ce10",
+      "mergedAt": "2026-12-02T11:59:26-08:00",
+      "subject": "acpmux test: a backed-off canary's first look may poll the canary once at the runtime's start"
+    },
+    {
+      "sha": "62b32dac17cb67b113da0d6b8e1d87dffa21c82b",
+      "mergedAt": "2026-12-02T11:59:25-08:00",
+      "subject": "acpmux: the canary's watch sleeps while every runtime worker sleeps"
+    },
+    {
+      "sha": "df79b4b1db2e7e242b03bab2cc51ae2d2fbfaef7",
+      "mergedAt": "2026-12-02T11:59:25-08:00",
+      "subject": "acpmux: red test: an idle daemon's canary watch looks every 4 s at a runtime that sleeps"
+    },
+    {
+      "sha": "70ff61dcc6000b940290a6c821aec7d080198341",
+      "mergedAt": "2026-12-02T11:56:05-08:00",
+      "subject": "Page capture: the synthetic source sends frames again (fleet rd-host macOS red from #72991) (#73011)"
+    },
+    {
+      "sha": "1dac7fa36a83f705e5bb7ea06fb1ceb2b5d88549",
+      "mergedAt": "2026-12-02T11:25:25-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into nx-shared-agent-cursor-r5"
+    },
+    {
+      "sha": "b00d46c9a7f539c3f36554d0f97b7aaeef4cf839",
+      "mergedAt": "2026-12-02T07:35:32-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into nx-shared-agent-cursor-r5"
+    },
+    {
+      "sha": "9f3d0259390d92eab4217c423809af4cf5da964b",
+      "mergedAt": "2026-12-02T05:53:54-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into nx-shared-agent-cursor-r4"
+    },
+    {
+      "sha": "460a2cead2cfc0809b3b6f43b03c5be896b37f33",
+      "mergedAt": "2026-12-02T03:50:53-08:00",
+      "subject": "Merge remote-tracking branch 'origin/feat-cmux-next' into nx-shared-agent-cursor-r4"
+    },
+    {
+      "sha": "e4f54b31791065e2d9d885ca0b7bf1087a5502a2",
+      "mergedAt": "2026-12-02T02:20:57-08:00",
+      "subject": "Agent cursor: click feedback lands with the pointer; glide tunables live again"
+    },
+    {
+      "sha": "2bd364d1a46065928deeb40073c060e2b43ef609",
+      "mergedAt": "2026-12-02T00:47:11-08:00",
+      "subject": "cmux-design-core: Chrome 156 browser-pane colours (tokens.browser_material) and Default's Chrome omnibar (cx-du3v6f)"
+    },
+    {
+      "sha": "24140f117625f29964d66f1bfffa75cbaed7a4cb",
+      "mergedAt": "2026-12-02T00:12:12-08:00",
+      "subject": "acpmux: the superseded-standby look waits on its files, not a 60 s timer"
+    },
+    {
+      "sha": "15e94edc77bb827d68c1652be65483db5f0adc62",
+      "mergedAt": "2026-12-02T00:12:11-08:00",
+      "subject": "acpmux: red test: an idle daemon with its store on disk wakes on a timer"
+    },
+    {
+      "sha": "ace566406193523855f4e3fe47147d4a22bc07ca",
+      "mergedAt": "2026-12-01T23:06:25-08:00",
+      "subject": "cmux-design-core: no density sets a second omnibar row gap"
+    },
+    {
+      "sha": "90baed9369109f847953bcbc897db7fa2f03d0ba",
+      "mergedAt": "2026-12-01T22:10:14-08:00",
+      "subject": "fix(sidebar): pinned workspaces reorder among the pinned again (#72516)"
+    },
+    {
+      "sha": "1ef59c1ad14a0cbb08cfec64721a7cc57e6107d0",
+      "mergedAt": "2026-12-01T21:48:00-08:00",
+      "subject": "ci: --every reads every tracked shell script; fix the bash 4 lines Macs run (#72566)"
+    },
+    {
+      "sha": "692e13f7f5ae75469957cfc6354f31873f06ea7e",
+      "mergedAt": "2026-12-01T20:33:45-08:00",
+      "subject": "Merge origin/feat-cmux-next (857c2fc22091) into feat-cmux-next"
+    },
+    {
+      "sha": "b6479ab6e1eac0e39a3fd198a98a6c0db9eea90d",
+      "mergedAt": "2026-12-01T20:20:44-08:00",
+      "subject": "fix(chief): review: a subagent on another daemon is read there (busy: kept; ended: reports; missing: gone); its pending ask and tells stay; one daemon key; a clean daemon start; any NIGHTLY account home"
+    },
+    {
+      "sha": "fce2ed55114a5068c308e96c18f86e816654c6f4",
+      "mergedAt": "2026-12-01T20:20:44-08:00",
+      "subject": "fix(chief): one Chief, one acpmux; a host keeps subagents another daemon of its home holds; a restart-cut prompt is a lost link"
+    },
+    {
+      "sha": "2208e188dea44c262a024dd1bd6b0b9a35205839",
+      "mergedAt": "2026-12-01T20:20:44-08:00",
+      "subject": "test(chief): subagents on another acpmux of the home stay tracked; a restart-cut prompt is a lost link; cmux chief runs NIGHTLY's brain on the app's acpmux (red)"
+    },
+    {
+      "sha": "e1594e65a7ef36f871edfd57d5246d890d7613c9",
+      "mergedAt": "2026-12-01T19:18:55-08:00",
+      "subject": "fix(acpmux,picker): stop Gemini model selection from switching to Auto perms (#72386)"
+    },
+    {
+      "sha": "983f83c8ec9bd9413a64af2bdc080231dd5504ca",
+      "mergedAt": "2026-12-01T19:06:28-08:00",
+      "subject": "Revert new chats starting as the chat you are on (#71718, #72055, #72427) (#72469)"
+    },
+    {
+      "sha": "4081c172d0e714cdaa9c3b96b211ffe056709519",
+      "mergedAt": "2026-12-01T17:52:12-08:00",
+      "subject": "fix(cloud-start): fall back to cloud.machine.create on 'unknown op cloud.machine.place' (#72273)"
+    },
+    {
+      "sha": "a1cdb7f6fa2e1f2920f9b3af1c1bce3012e30dd0",
+      "mergedAt": "2026-12-01T17:35:00-08:00",
+      "subject": "acpmux: a client's swap request cuts short the update watch's holds (#72437)"
+    },
+    {
+      "sha": "ba4ced05614a073a29977fb07d793b82940a75bb",
+      "mergedAt": "2026-12-01T17:33:09-08:00",
+      "subject": "Cmd+N starts where you last sent, not in the selected workspace (#72427)"
+    },
+    {
+      "sha": "bfb0b7ddf8a3e0927355f5c0f2ef32160fe1dc86",
+      "mergedAt": "2026-12-01T17:19:10-08:00",
+      "subject": "fix(agent-pane): drop the wrap-up recap card, recap goes back in the answer (#72428)"
+    },
+    {
+      "sha": "dbe46e1d46514e76e8971382f132185f6fec2403",
+      "mergedAt": "2026-12-01T23:59:35Z",
+      "subject": "Revert \"carrier ssh: pace the dial's key asks and honour a 429's Retry-After (#69855)\" (#72264)"
+    },
+    {
+      "sha": "009622c1510e96c8ead0fc989b7d5130044ea570",
+      "mergedAt": "2026-12-01T22:26:48Z",
+      "subject": "Carrier: dial with a session key when the login Keychain needs the person (#69542)"
+    },
+    {
+      "sha": "4b77ef9a51aa750fb2d9d2995d6e6794779b96dc",
+      "mergedAt": "2026-12-01T22:17:02Z",
+      "subject": "cmux chat --cloud-token-file: API-key login, a clear error when no login is set, --timeout scope (#71119)"
+    },
+    {
+      "sha": "0128cf475ed547363611148b2bfa37d246cf5a3b",
+      "mergedAt": "2026-12-01T21:59:26Z",
+      "subject": "chore(next): base autofix at 6bd2c3d9cf74"
+    },
+    {
+      "sha": "eb0602e8e302193fa457d628117dfec3dbf9cc7e",
+      "mergedAt": "2026-12-01T21:32:12Z",
+      "subject": "Live wallpapers: 15 new directions (motion backgrounds R&D) and a clip recorder (#71513)"
+    },
+    {
+      "sha": "3899c11d441efa2421cfe79ae4e0989f02b26068",
+      "mergedAt": "2026-12-01T20:57:22Z",
+      "subject": "carrier ssh: pace the dial's key asks and honour a 429's Retry-After (#69855)"
+    },
+    {
+      "sha": "de6b70160ec079d9d4d14a36aecbd5ce155e0fa2",
+      "mergedAt": "2026-12-01T20:25:48Z",
+      "subject": "chore(next): base autofix at db87722b679e"
+    },
+    {
+      "sha": "a531251d30ca130de5004a864fd193b07338c7ad",
+      "mergedAt": "2026-12-01T19:50:41Z",
+      "subject": "egress seeded: 15 more payload paths covered (todo 22 -> 7) (#63484)"
+    },
+    {
+      "sha": "97fc332d01ddb7cccd426542c0a2df0793c85b4c",
+      "mergedAt": "2026-12-01T19:30:18Z",
+      "subject": "Projected folders: a copy stopped by a sleeping Mac goes on when the Mac wakes (#72190)"
+    },
+    {
+      "sha": "07f20346d27ddc0713cfba8d6c99bf1f9a1a9d62",
+      "mergedAt": "2026-12-01T19:29:08Z",
+      "subject": "acpmux register: one step from the chat's own shell, and every dead end names it (#72178)"
+    },
+    {
+      "sha": "f2afb23e8d0a5bffa4b28429355068c1e49d822d",
+      "mergedAt": "2026-12-01T19:23:41Z",
+      "subject": "cmux-action-catalog: then_some for the folder entry (clippy unnecessary_lazy_evaluations, base red since #67066) (#71947)"
+    },
+    {
+      "sha": "b8df662b72d70e3502c7c01fd6f4c92e09c96d80",
+      "mergedAt": "2026-12-01T19:19:36Z",
+      "subject": "Projected folders: the background copy sizes its batch to the link, so a first read is not behind 64 MiB (#72188)"
+    },
+    {
+      "sha": "ecbebd0db3e912de06fe47f6523cc50af88d2889",
+      "mergedAt": "2026-12-01T18:58:57Z",
+      "subject": "acpmux: a machine start asks whenever the chat's Mode asks (#72022)"
+    },
+    {
+      "sha": "6e69d5036b382c75a48b29e4a4663a10f30f29a1",
+      "mergedAt": "2026-12-01T18:49:53Z",
+      "subject": "acpmux: AutoCloud tier caps at a run VM's start, and vm-usage (WIP) (#71139)"
+    },
+    {
+      "sha": "b91c42a8c9c756a52234ee13e24b55845327e208",
+      "mergedAt": "2026-12-01T18:43:06Z",
+      "subject": "acpmux: placement cost comes from the cmux-place-cost program; drop the crate (#71738)"
+    },
+    {
+      "sha": "fada461627f88aec738e48361025fd553d47a857",
+      "mergedAt": "2026-12-01T18:36:57Z",
+      "subject": "egress seeded: 5 more gate sites covered (web pieces, ext search, sync store, acpmux peer, share room) (#63463)"
+    },
+    {
+      "sha": "ba87ccbacaabfc64664faa33f4f57ba64c7ae2cc",
+      "mergedAt": "2026-12-01T18:25:18Z",
+      "subject": "Nightly accepts an older cmux-tui only behind a client contract; lost build legs retry in the run; compile errors end waits at once (#72187)"
+    },
+    {
+      "sha": "124c421bb42aea54c628af0584627f97add410d7",
+      "mergedAt": "2026-12-01T18:10:19Z",
+      "subject": "acpmux: open a long chat as a window of its newest turns (#71241)"
+    },
+    {
+      "sha": "701174494f52d07e266f3357f85f0bc460412d1a",
+      "mergedAt": "2026-12-01T18:08:43Z",
+      "subject": "Python HTTP servers bind without a reverse DNS lookup (guard + 133 files) (#71005)"
+    },
+    {
+      "sha": "1be33f9c9bbf879d883c2159c09b12a1203c598b",
+      "mergedAt": "2026-12-01T17:59:05Z",
+      "subject": "app health: ask a page once more before reloading it; a late probe answer counts (#71976)"
+    }
+  ],
+  "fixes_truncated": true,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-03T22:03:06Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
