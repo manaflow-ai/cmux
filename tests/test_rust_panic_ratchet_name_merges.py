@@ -89,9 +89,9 @@ class NameMerges(unittest.TestCase):
         return subprocess.run([*self.git, "rev-parse", "HEAD"], check=True, capture_output=True,
                               text=True).stdout.strip()
 
-    def run_ratchet(self, *extra, env=None):
+    def run_ratchet(self, *extra, env=None, file_name="crates/alpha/src/lib.rs"):
         path = self.tmp / "head.jsonl"
-        items = [artifact("alpha"), *(hit("alpha", "crates/alpha/src/lib.rs", n) for n in (1, 2, 3)),
+        items = [artifact("alpha"), *(hit("alpha", file_name, n) for n in (1, 2, 3)),
                  {"reason": "build-finished", "success": True}]
         path.write_text("\n".join(json.dumps(i) for i in items))
         err = io.StringIO()
@@ -116,6 +116,14 @@ class NameMerges(unittest.TestCase):
         self.assertIn("::error title=rust panic ratchet (base over its row)::", err)
         self.assertIn("the base is over its baseline", summary)
         self.assertIn("#102", summary)
+
+    def test_a_crate_built_from_a_sibling_folder_names_its_merges(self):
+        # cmux-tui-lib compiles cmux-tui's sources, so clippy names them crates/cmux-tui-lib/../cmux-tui/src/...
+        code, err, _ = self.run_ratchet("--name-merges", self.since, file_name="crates/alpha-lib/../alpha/src/lib.rs")
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"{self.first[:12]} acpmux: first landing (#101)", err)
+        self.assertIn(f"{self.second[:12]} acpmux: second landing (#102)", err)
+        self.assertNotIn("could not place", err)
 
     def test_the_environment_turns_it_on_for_the_base_step(self):
         code, err, _ = self.run_ratchet(env={"PANIC_RATCHET_NAME_MERGES": self.first})
