@@ -385,7 +385,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         guard let environment, !environment.isAttached,
               let status = try? await AcpmuxStatusClient.status(socketPath: environment.socketPath),
               AcpmuxVersionHandoff.keepsItsChats(agentHosts: status.agentHosts, chatsOnDisk: status.chatsOnDisk),
-              let daemon = await daemonStop.daemon(environment), daemons.claimAutomaticStop(home: environment.home, pid: daemon.pid, why: "lacks a request the app made"), daemons.claimStop(daemon.pid) else { return nil }
+              let daemon = await daemonStop.daemon(environment), daemons.claimStop(daemon.pid) else { return nil }
         let pid = daemon.pid
         prewarmed.drop()
         Self.logger.info("acpmux \(pid, privacy: .public) lacks a request the app made; restarting it on the app's build")

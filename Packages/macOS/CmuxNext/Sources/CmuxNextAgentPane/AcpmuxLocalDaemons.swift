@@ -86,11 +86,10 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
     }
 
     /// At most this many stops of one home's daemon that this launch makes by itself (a handoff for
-    /// an update, a launch policy or the person key, a stray takeover, an outdated daemon's restart)
-    /// within ``automaticStopWindow``. Each is a restart: the app starts the next daemon. Two DEV
-    /// launches of one bundle that handed each other's daemon off restarted it 267 times in 7
-    /// minutes (2026-12-01, try5): whatever a handoff's own guard misses, this bounds. A person's
-    /// own restart never counts and is never refused.
+    /// an update, a launch policy or the person key, a stray takeover) within ``automaticStopWindow``.
+    /// Each is a restart: the app starts the next daemon. Two DEV launches of one bundle that handed
+    /// each other's daemon off restarted it 267 times in 7 minutes (2026-12-01, try5): whatever a
+    /// handoff's own guard misses, this bounds. A person's own restart never counts and is never refused.
     static let automaticStopLimit = 5
     static let automaticStopWindow: Duration = .seconds(600)
 
@@ -122,8 +121,9 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
     /// nothing. A start a person's restart asked for (``stoppedByPerson(home:at:)``) always runs.
     func launch(_ environment: AcpmuxEnvironment, adoption: AcpmuxAdoptionGate,
                 at now: ContinuousClock.Instant = .now) async throws -> AcpmuxDaemonLauncher.Launched {
-        let byPerson = stoppedByPerson(home: environment.home, at: now)
-        guard claimTime(in: starts, home: environment.home, limit: byPerson ? .max : Self.startLimit, at: now) else {
+        // A person's start is neither refused nor counted.
+        guard stoppedByPerson(home: environment.home, at: now)
+            || claimTime(in: starts, home: environment.home, limit: Self.startLimit, at: now) else {
             let why = "this app started it \(Self.startLimit) times in 10 minutes; it starts again later, or on Restart acpmux"
             Self.logger.error("acpmux of \(environment.home.path, privacy: .public) not started: \(why, privacy: .public)")
             throw AcpmuxDaemonLauncher.Failure.refused(why)
