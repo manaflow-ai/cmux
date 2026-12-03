@@ -8,6 +8,20 @@ import Testing
 /// reader scrolls down (`loadNewer`) or asks for them (`showNewest`).
 @MainActor
 @Suite(.serialized) struct ConversationWindowBoundTests {
+    private struct Unsettled: Error {}
+
+    /// `waitUntil` that throws on timeout, so the paging loops below end in a failure, not a hang.
+    private func settle(timeout: Duration = .seconds(5), _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now <= deadline else {
+                Issue.record("condition not met before timeout")
+                throw Unsettled()
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     private func directory() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "window-\(UUID().uuidString)")
     }
@@ -21,10 +35,10 @@ import Testing
         let store = ConversationStore(backend: backend, pageSize: pageSize)
         store.useTranscriptCache(cache, key: "k")
         store.apply(.connected(info: backend.info, meID: "me", lagged: false))
-        try await waitUntil { store.hasLoadedNewest }
+        try await settle { store.hasLoadedNewest }
         for page in 1..<pages {
             store.loadOlder()
-            try await waitUntil { store.messages.count == pageSize * (page + 1) }
+            try await settle { store.messages.count == pageSize * (page + 1) }
         }
         return (backend, store, cache)
     }
@@ -33,7 +47,7 @@ import Testing
         while store.isDetached {
             let count = store.messages.count
             store.loadNewer()
-            try await waitUntil { store.messages.count > count || !store.isDetached }
+            try await settle { store.messages.count > count || !store.isDetached }
         }
     }
 
@@ -107,7 +121,7 @@ import Testing
         // Older history pages back in above the newest.
         let count = store.messages.count
         store.loadOlder()
-        try await waitUntil { store.messages.count > count }
+        try await settle { store.messages.count > count }
     }
 
     @Test func aSendWhileDetachedGoesUnderTheNewest() async throws {
@@ -142,7 +156,7 @@ import Testing
         #expect(backend.historyCount == asked)
         #expect(store.isDetached)
         store.showNewest()
-        try await waitUntil { store.messages.last?.seq == 410 }
+        try await settle { store.messages.last?.seq == 410 }
         #expect(backend.historyCount > asked)
     }
 
@@ -150,7 +164,7 @@ import Testing
         let backend = ScriptedBackend(total: 400)
         let plain = ConversationStore(backend: backend, pageSize: 30)
         plain.apply(.connected(info: backend.info, meID: "me", lagged: false))
-        try await waitUntil { plain.hasLoadedNewest }
+        try await settle { plain.hasLoadedNewest }
         #expect(!plain.trimNewer(below: "m380", keepingBelow: 5))
 
         let (sending, store, cache) = try await loadedStore(total: 400, pages: 8)
@@ -168,6 +182,49 @@ import Testing
         #expect(store.messages.last?.seq == 260)
     }
 
+    /// A gap in the device's rows below the window (a write that never landed) is never skipped:
+    /// the rows past it stay out and the server fills from the newest down to the window.
+    @Test func aGapInTheDeviceHistoryIsFilledFromTheServer() async throws {
+        let (_, store, cache) = try await loadedStore(total: 400, pages: 8)
+        defer { cache.removeAll() }
+        #expect(store.trimNewer(below: "m200", keepingBelow: 30))
+        cache.flush()
+        _ = try await cache.run(cache.scope) { db in try db.write("k", messages: [], deleting: ["m300"]) }
+        try await readNewerToTheEnd(store)
+        try await settle { store.message(id: "m300") != nil && store.messages.last?.seq == 400 }
+        let seqs = store.messages.compactMap(\.seq)
+        #expect(seqs == Array(seqs.first!...400))
+    }
+
+    /// The device can't give the rows back (an account switch while detached): the server does.
+    @Test func aFailedDeviceReadFallsBackToTheServer() async throws {
+        let (_, store, cache) = try await loadedStore(total: 400, pages: 8)
+        defer { cache.removeAll() }
+        #expect(store.trimNewer(below: "m200", keepingBelow: 30))
+        cache.activate(account: "user_b")
+        store.loadNewer()
+        try await settle { !store.isDetached && store.messages.last?.seq == 400 }
+        let seqs = store.messages.compactMap(\.seq)
+        #expect(seqs == Array(seqs.first!...400))
+    }
+
+    /// A long stream into a detached window keeps a bounded record and the exact unread count.
+    @Test func aLongStreamWhileDetachedStaysBounded() async throws {
+        let (backend, store, cache) = try await loadedStore(total: 400, pages: 8)
+        defer { cache.removeAll() }
+        store.apply(.readState(ConversationReadState(lastReadSeq: 400, unreadCount: 0, headSeq: 400)))
+        #expect(store.trimNewer(below: "m200", keepingBelow: 30))
+        let count = ConversationStore.detachedIncomingLimit + 500
+        for seq in 401...(400 + count) {
+            store.apply(.message(backend.makeMessage(seq: seq, sender: "lc"), eventSeq: seq))
+        }
+        #expect(store.unreadCount == count)
+        #expect(store.newestArrivals == count)
+        // Another device read part of the stream, past the folded ones: still exact.
+        store.apply(.readState(ConversationReadState(lastReadSeq: 400 + count - 10, unreadCount: 10, headSeq: 400 + count)))
+        #expect(store.unreadCount == 10)
+    }
+
     /// MEM-CAP: 10,000 messages, read from the newest to the first and back down. The window
     /// never holds more than the cap, as the transcript bounds it (the reader keeps the window
     /// within `windowTrimThreshold` plus a page), and every message is read once each way.
@@ -182,7 +239,7 @@ import Testing
         while store.older != .exhausted {
             let oldest = store.messages.first?.seq
             store.loadOlder()
-            try await waitUntil { store.messages.first?.seq != oldest || store.older == .exhausted }
+            try await settle { store.messages.first?.seq != oldest || store.older == .exhausted }
             most = max(most, store.messages.count)
             if store.messages.count > ConversationStore.windowTrimThreshold {
                 let reader = store.messages[min(20, store.messages.count - 1)].id
@@ -195,7 +252,7 @@ import Testing
         while store.isDetached {
             let count = store.messages.count, newest = store.messages.last?.seq
             store.loadNewer()
-            try await waitUntil { store.messages.last?.seq != newest || !store.isDetached || store.messages.count < count }
+            try await settle { store.messages.last?.seq != newest || !store.isDetached || store.messages.count < count }
             most = max(most, store.messages.count)
             if store.messages.count > ConversationStore.windowTrimThreshold {
                 #expect(store.trimOlder(keepingNewest: ConversationStore.windowKeepCount))

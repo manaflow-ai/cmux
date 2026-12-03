@@ -176,11 +176,13 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
         private func startArrivals() {
             guard arrivalsPerSecond > 0, arrivalTask == nil else { return }
             let interval = 1 / arrivalsPerSecond
+            let pace = sleep
             arrivalTask = Task { [weak self] in
                 var index = 0
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(interval))
-                    guard let self else { return }
+                    // The mock's own pacing (`Sleep`, a no-op in tests), as its replies use.
+                    await pace(.seconds(interval))
+                    guard let self, !Task.isCancelled else { return }
                     index += 1
                     await self.postArrival(index)
                 }
@@ -191,7 +193,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
             let seq = headSeq + 1
             let message = ConversationMessage(
                 id: "arrival_\(index)", seq: seq, clientMessageID: nil, senderID: identity.chiefID,
-                sentAt: Date(), text: "Arrival \(index)"
+                sentAt: MockClock.now(), text: "Arrival \(index)"
             )
             messages.append(message)
             emit(message)

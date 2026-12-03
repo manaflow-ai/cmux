@@ -262,7 +262,9 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
         if var held = memory[key] {
             if let index = held.messages.firstIndex(where: { $0.id == stored.id }) {
                 held.messages[index] = stored
-            } else if held.messages.count < limit || seq > (held.messages.first?.seq ?? Int.min) {
+            } else if seq > (held.messages.first?.seq ?? Int.min) {
+                // Only above the snapshot's oldest row: one below it would leave a gap in the
+                // newest messages (the rows between are not in the snapshot).
                 let place = held.messages.firstIndex { ($0.seq ?? Int.min) > seq } ?? held.messages.count
                 held.messages.insert(stored, at: place)
                 if held.messages.count > limit { held.messages.removeFirst(held.messages.count - limit) }

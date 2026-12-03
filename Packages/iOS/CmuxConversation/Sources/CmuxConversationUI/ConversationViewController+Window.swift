@@ -7,9 +7,12 @@ import UIKit
 /// message rows arrived below a reader away from the newest message, whether the reader is away,
 /// and the jump back. The host draws its indicator from it in ``ConversationViewController/newestIndicatorContainer``.
 public struct ConversationNewestState: Equatable {
+    /// Message rows that arrived below the reader since they left the newest message.
     public var unseen: Int
+    /// The reader is away from the newest message (more than half a screen; back within a quarter).
     public var isAway: Bool
 
+    /// A state with `unseen` arrivals, the reader away from the newest message or not.
     public init(unseen: Int, isAway: Bool) {
         self.unseen = unseen
         self.isAway = isAway

@@ -1199,8 +1199,13 @@ public final class ConversationStore {
     public private(set) var newestArrivals = 0
     /// The highest seq known below the window.
     private var detachedHeadSeq = 0
-    /// Seqs of messages from others below the window, ascending, for the unread count.
+    /// Seqs of messages from others below the window, ascending, for the unread count: the
+    /// newest `detachedIncomingLimit`; older ones only count (`detachedIncomingFolded`, all at or
+    /// below `detachedIncomingFoldedHead`), so a chat left detached under a stream stays bounded.
     private var detachedIncomingSeqs: [Int] = []
+    private var detachedIncomingFolded = 0
+    private var detachedIncomingFoldedHead = 0
+    static let detachedIncomingLimit = 1000
     /// Failed sends and Send Later rows: they end the transcript, so they wait with the newest.
     private var heldLocal: [ConversationMessage] = []
     /// A lagged reconnect came while detached: the newest messages are read from the server
@@ -1249,8 +1254,32 @@ public final class ConversationStore {
         detachedHeadSeq = seq
         guard !message.isSystemEvent else { return false }
         newestArrivals += 1
-        if message.senderID != meID { detachedIncomingSeqs.append(seq) }
+        if message.senderID != meID { recordDetachedIncoming([seq]) }
         return true
+    }
+
+    /// Adds seqs (each newer than every one recorded) to the unread record below the window,
+    /// folding the oldest into a count past `detachedIncomingLimit`.
+    private func recordDetachedIncoming(_ seqs: [Int]) {
+        detachedIncomingSeqs.append(contentsOf: seqs)
+        let over = detachedIncomingSeqs.count - Self.detachedIncomingLimit
+        guard over > 0 else { return }
+        detachedIncomingFolded += over
+        detachedIncomingFoldedHead = max(detachedIncomingFoldedHead, detachedIncomingSeqs[over - 1])
+        detachedIncomingSeqs.removeFirst(over)
+    }
+
+    /// Messages from others below the window newer than `seq`. Exact unless `seq` falls among
+    /// the folded ones (another device read part of a long stream that arrived here detached):
+    /// then all folded ones count until the reader comes back to them.
+    private func detachedIncoming(after seq: Int) -> Int {
+        guard isDetached else { return 0 }
+        var low = 0, high = detachedIncomingSeqs.count
+        while low < high {
+            let mid = (low + high) / 2
+            if detachedIncomingSeqs[mid] > seq { high = mid } else { low = mid + 1 }
+        }
+        return detachedIncomingSeqs.count - low + (detachedIncomingFoldedHead > seq ? detachedIncomingFolded : 0)
     }
 
     /// Bounds the window from below for a reader far above the newest messages: keeps the
@@ -1296,7 +1325,20 @@ public final class ConversationStore {
         let unread = leaving.compactMap { message in
             message.senderID != meID && !message.isSystemEvent ? message.seq.flatMap { $0 > lastReadSeq ? $0 : nil } : nil
         }
-        detachedIncomingSeqs = (unread + (wasDetached ? detachedIncomingSeqs : [])).sorted()
+        if !wasDetached {
+            detachedIncomingSeqs = []
+            detachedIncomingFolded = 0
+            detachedIncomingFoldedHead = 0
+        }
+        if detachedIncomingFolded > 0 {
+            // What leaves now is older than what was folded already: it only counts.
+            detachedIncomingFolded += unread.count
+        } else {
+            // What leaves now is older than what waits below it already.
+            let waiting = detachedIncomingSeqs
+            detachedIncomingSeqs = []
+            recordDetachedIncoming(unread.sorted() + waiting)
+        }
         heldLocal = leaving.filter { $0.seq == nil } + (wasDetached ? heldLocal : [])
         for message in leaving {
             polls.server[message.id] = nil
@@ -1326,8 +1368,11 @@ public final class ConversationStore {
             let page = await transcriptCache.newer(transcriptCacheKey, afterSeq: newest, limit: self?.pageSize ?? Self.defaultPageSize)
             guard let self, self.newerGeneration == generation, self.isDetached else { return }
             guard let page else {
-                // A failed read: the next scroll asks again.
-                self.newer = .idle
+                // The device can't give them back (an account switch, a failed read): the window
+                // holds the newest again and the server fills what lies below it.
+                self.attach(refresh: true)
+                self.notify(.reset)
+                self.refreshReadState()
                 return
             }
             self.applyNewer(page, after: newest)
@@ -1336,20 +1381,34 @@ public final class ConversationStore {
 
     private func applyNewer(_ page: ConversationHistoryPage, after newest: Int) {
         newer = .idle
+        // The device's rows must follow the window without a gap (a write that never landed, or
+        // the history trimmed under its byte limit): rows past a jump in seq stay out, and the
+        // server fills from the newest down to the window (`attach(refresh: true)`). A jump the
+        // server also has (a message deleted for me) costs that one read and nothing else.
+        var expected = newest + 1
+        var admitted: [ConversationMessage] = []
+        var gap = false
+        for message in page.messages.sorted(by: { ($0.seq ?? 0) < ($1.seq ?? 0) }) {
+            guard let seq = message.seq, seq > newest else { continue }
+            guard seq == expected else {
+                gap = true
+                break
+            }
+            admitted.append(message)
+            expected = seq + 1
+        }
         admittingNewer = true
         changingMessages(from: messages.count) {
-            for message in page.messages where (message.seq ?? 0) > newest {
-                upsert(message)
-            }
+            for message in admitted { upsert(message) }
         }
         admittingNewer = false
         // A failed send kept in the window sorts by its anchor among the rows that came back.
         if messages.contains(where: { $0.seq == nil }) { sortAndReindex() }
         let reached = messages.last(where: { $0.seq != nil })?.seq ?? newest
-        if !page.hasMore {
-            // The device's history ends here: the window holds the newest again, unless the
-            // server has more than reached the device (a lagged reconnect while away).
-            attach(refresh: detachedStale || reached < detachedHeadSeq)
+        if gap || !page.hasMore {
+            // The device's history ends here (or breaks): the window holds the newest again, and
+            // the server fills what the device lacks (a gap, a lagged reconnect while away).
+            attach(refresh: gap || detachedStale || reached < detachedHeadSeq)
         }
         notify(.reset)
         refreshReadState()
@@ -1400,6 +1459,8 @@ public final class ConversationStore {
         let held = heldLocal
         heldLocal = []
         detachedIncomingSeqs = []
+        detachedIncomingFolded = 0
+        detachedIncomingFoldedHead = 0
         detachedHeadSeq = 0
         newestArrivals = 0
         detachedStale = false
@@ -1944,7 +2005,7 @@ public final class ConversationStore {
 
     private var newestIncomingSeq: Int? {
         let loaded = messages.last { $0.seq != nil && $0.senderID != meID }?.seq
-        guard isDetached, let beyond = detachedIncomingSeqs.last else { return loaded }
+        guard isDetached, let beyond = detachedIncomingSeqs.last ?? (detachedIncomingFolded > 0 ? detachedIncomingFoldedHead : nil) else { return loaded }
         return max(loaded ?? beyond, beyond)
     }
 
@@ -2084,10 +2145,7 @@ public final class ConversationStore {
             messages.reduce(0) { $0 + (($1.seq ?? 0) > seq && $1.senderID != meID && !$1.isSystemEvent ? 1 : 0) }
         }
         // Messages from others below a window that left the newest messages on the device.
-        func beyond(after seq: Int) -> Int {
-            guard isDetached else { return 0 }
-            return detachedIncomingSeqs.reduce(0) { $0 + ($1 > seq ? 1 : 0) }
-        }
+        func beyond(after seq: Int) -> Int { detachedIncoming(after: seq) }
         if let oldestLoaded, lastReadSeq >= oldestLoaded - 1 || older == .exhausted {
             return incoming(after: lastReadSeq) + beyond(after: lastReadSeq)
         }
