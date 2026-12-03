@@ -47,20 +47,21 @@ enum AgentResumeOfferToast {
     }
 
     /// What Turn On did: a short notice, the CLI's own words when it refused.
-    static func report(_ offer: AgentResumeOffers.Offer, _ outcome: AgentResumeOffers.Outcome, in window: NSWindow?) {
+    static func report(_ offer: AgentResumeOffers.Offer, _ outcome: AgentResumeOffers.Outcome, in window: NSWindow?,
+                       center: CmuxToastCenter = .shared) {
         guard let window else { return }
         let toast: CmuxToast
         switch outcome {
         case .turnedOn:
-            toast = CmuxToast(id: "agentResumeOffer.\(offer.agent)", kind: "agentResumeOffer.on", message: AgentResumeStrings.on(offer.name),
+            toast = CmuxToast(id: "agentResumeOffer.\(offer.agent).result", kind: "agentResumeOffer.on", message: AgentResumeStrings.on(offer.name),
                               duration: .seconds(4), cause: .person)
         case .failed(let why):
-            toast = CmuxToast(id: "agentResumeOffer.\(offer.agent)", kind: "agentResumeOffer.failed", message: AgentResumeStrings.failed(offer.name),
+            toast = CmuxToast(id: "agentResumeOffer.\(offer.agent).result", kind: "agentResumeOffer.failed", message: AgentResumeStrings.failed(offer.name),
                               detail: why, tone: .error, cause: .person)
         case .neverAgain, .later:
             return
         }
-        _ = CmuxToastCenter.shared.show(toast, in: window)
+        _ = center.show(toast, in: window)
     }
 
     /// Adds `agent` to `sessions.agentResumeNeverAsk`, as the person's own choice.

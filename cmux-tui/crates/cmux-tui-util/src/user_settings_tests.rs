@@ -29,6 +29,12 @@ fn the_resume_offer_asks_unless_the_person_said_never() {
     assert!(!asks("{not json", "antigravity"));
     assert!(!asks(r#"{"sessions": {"askAgentResume": "yes"}}"#, "antigravity"));
     assert!(!asks(r#"{"sessions": {"agentResumeNeverAsk": "antigravity"}}"#, "antigravity"));
+    // Both forms in one file (a hand edit beside the Settings switch): a `false` in either wins,
+    // and Never in either holds.
+    let both = r#"{"sessions.askAgentResume": true, "sessions": {"askAgentResume": false}}"#;
+    assert!(!asks(both, "antigravity"));
+    let both = r#"{"sessions.agentResumeNeverAsk": ["kimi"], "sessions": {"agentResumeNeverAsk": ["antigravity"]}}"#;
+    assert!(!asks(both, "kimi") && !asks(both, "antigravity") && asks(both, "gemini"));
 }
 
 #[test]

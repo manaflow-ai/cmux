@@ -40,19 +40,29 @@ pub(crate) fn offers_enabled() -> bool {
 }
 
 /// The program word of a submitted command line: the first word that is
-/// not a variable assignment (`FOO=1 agy`) or a prefix that runs the next
-/// word (`exec`, `command`, `nohup`, `env`, `time`, `noglob`), with its
-/// quotes removed. `None` for an empty line.
+/// not a variable assignment (`FOO=1 agy`), a prefix that runs the next
+/// word (`exec`, `command`, `nohup`, `env`, `time`, `noglob`, `builtin`) or
+/// an option of such a prefix (`env -i agy`, `time -p agy`), with its quotes
+/// and an alias-bypass backslash (`\agy`) removed. `None` for an empty line.
+/// Only the line's first command counts (`cd x && agy` starts `cd`); `sudo`
+/// is a program, so an agent run as another user is never offered.
 pub(crate) fn program_word(line: &str) -> Option<String> {
     const PREFIXES: &[&str] = &["exec", "command", "nohup", "env", "time", "noglob", "builtin"];
+    let mut after_prefix = false;
     line.split_whitespace()
         .map(|word| word.trim_matches(|character| character == '\'' || character == '"'))
+        .map(|word| word.strip_prefix('\\').unwrap_or(word))
         .find(|word| {
-            !word.is_empty()
-                && !PREFIXES.contains(word)
-                && !word.split_once('=').is_some_and(|(name, _)| {
-                    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                })
+            if word.is_empty() || (after_prefix && word.starts_with('-')) {
+                return false;
+            }
+            if PREFIXES.contains(word) {
+                after_prefix = true;
+                return false;
+            }
+            !word.split_once('=').is_some_and(|(name, _)| {
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            })
         })
         .map(str::to_string)
 }

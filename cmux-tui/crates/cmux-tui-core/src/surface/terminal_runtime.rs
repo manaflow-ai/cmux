@@ -199,7 +199,9 @@ impl PtyTerminalRuntime {
     /// Applies the OSC 133 marks of the output just written to `term`. With
     /// `recording` [`Off`](crate::shell_history::Recording::Off) (the
     /// default) marks are dropped, any running command and the last one are
-    /// forgotten, and nothing is read from the screen; with `LastCommand` the
+    /// forgotten, and nothing is read from the screen for history (the
+    /// resume offer still reads a started command's program word, in memory
+    /// only: [`Self::note_started_program`]); with `LastCommand` the
     /// tracker keeps its newest command and returns none. The command line
     /// comes from Ghostty's semantic input cells, so a command typed before
     /// recording turned on is still read whole at `C`. It also notes whether

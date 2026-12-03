@@ -43,6 +43,24 @@ import Testing
         #expect(offers.showing.isEmpty)
     }
 
+    @Test func aStartDuringTheInstallAsksNothing() async {
+        let log = Log()
+        var offers: AgentResumeOffers!
+        offers = AgentResumeOffers(
+            install: { agent in
+                log.installs.append(agent)
+                offers.take(Self.agy)  // agy starts again in another tab while the install runs
+                return nil
+            },
+            never: { log.nevers.append($0) },
+            present: { offer, answer in log.shown.append(offer.agent); log.answers.append(answer) },
+            report: { _, outcome in log.reports.append(outcome) })
+        offers.take(Self.agy)
+        #expect(await offers.answer(.turnOn, for: Self.agy) == .turnedOn)
+        #expect(log.shown == ["antigravity"])
+        #expect(offers.showing.isEmpty)
+    }
+
     @Test func aRefusedInstallReportsTheCLIsWords() async {
         let log = Log()
         let offers = Self.offers(log, installRefusal: "a file cmux did not create is in the way")

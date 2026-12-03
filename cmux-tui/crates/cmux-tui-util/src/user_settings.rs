@@ -2,7 +2,8 @@
 //! file (it writes it, `CmuxConfigFile`); the daemon and the CLI only read
 //! it, so every client that talks to this daemon gets the same value
 //! (plans/cmux-next/settings-react.md: preferences belong to the config
-//! layer of the machine). The managed (MDM) layer is not read here.
+//! layer of the machine). The managed (MDM) layer is not read here, except
+//! where a reader says so (AutoCloud, the resume offer).
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -199,18 +200,52 @@ pub fn resume_agents() -> bool {
 pub fn agent_resume_ask_from_config_text(text: &str, agent: &str) -> bool {
     let text = text.trim_start_matches('\u{feff}');
     if text.trim().is_empty() {
-        return true;
+        return agent_resume_ask_applied(None, None, agent);
     }
     let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else { return false };
-    let read = |key: &str| {
-        document.get(key).or_else(|| document.pointer(&format!("/{}", key.replace('.', "/"))))
+    let forms = |key: &str| {
+        [document.get(key), document.pointer(&format!("/{}", key.replace('.', "/")))]
+            .into_iter()
+            .flatten()
+            .filter(|value| !value.is_null())
+            .collect::<Vec<_>>()
     };
-    let asks = match read("sessions.askAgentResume") {
+    // A `false` in either form wins, as the Settings switch and a hand edit can
+    // each write one form.
+    let asks = forms(AGENT_RESUME_ASK_KEY);
+    let ask = match asks.iter().map(|value| value.as_bool()).collect::<Option<Vec<_>>>() {
+        None => Some(Value::Bool(false)),
+        Some(flags) if flags.is_empty() => None,
+        Some(flags) => Some(Value::Bool(flags.iter().all(|on| *on))),
+    };
+    // The never list is every agent either form names.
+    let nevers = forms(AGENT_RESUME_NEVER_KEY);
+    let never = if nevers.is_empty() {
+        None
+    } else if nevers.iter().all(|value| value.is_array()) {
+        Some(Value::Array(
+            nevers.iter().filter_map(|value| value.as_array()).flatten().cloned().collect(),
+        ))
+    } else {
+        Some(Value::String(String::new()))
+    };
+    agent_resume_ask_applied(ask, never, agent)
+}
+
+/// The dotted settings keys of the resume offer (schemas/settings/source/sessions.json).
+pub const AGENT_RESUME_ASK_KEY: &str = "sessions.askAgentResume";
+pub const AGENT_RESUME_NEVER_KEY: &str = "sessions.agentResumeNeverAsk";
+
+/// Whether to offer `agent`, from the file's values under what an administrator set
+/// ([`cmux_config::managed::applied_to`]): asks unless `askAgentResume` is not `true` or the never
+/// list names the agent. A value of the wrong type asks nothing.
+fn agent_resume_ask_applied(ask: Option<Value>, never: Option<Value>, agent: &str) -> bool {
+    let asks = match cmux_config::managed::applied_to(AGENT_RESUME_ASK_KEY, ask) {
         None | Some(Value::Null) => true,
-        Some(Value::Bool(on)) => *on,
+        Some(Value::Bool(on)) => on,
         Some(_) => false,
     };
-    asks && match read("sessions.agentResumeNeverAsk") {
+    asks && match cmux_config::managed::applied_to(AGENT_RESUME_NEVER_KEY, never) {
         None | Some(Value::Null) => true,
         Some(Value::Array(never)) => !never.iter().any(|id| id.as_str() == Some(agent)),
         Some(_) => false,
@@ -218,7 +253,8 @@ pub fn agent_resume_ask_from_config_text(text: &str, agent: &str) -> bool {
 }
 
 /// [`agent_resume_ask_from_config_text`] of the settings file, read at each
-/// agent start (a change applies with no reload); asks without a file.
+/// agent start (a change applies with no reload); without a file, only what
+/// an administrator set.
 pub fn agent_resume_ask(agent: &str) -> bool {
     let path = config_path();
     match std::fs::metadata(&path) {
@@ -226,7 +262,10 @@ pub fn agent_resume_ask(agent: &str) -> bool {
             .map(|text| agent_resume_ask_from_config_text(&text, agent))
             .unwrap_or(false),
         Ok(_) => false,
-        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            agent_resume_ask_applied(None, None, agent)
+        }
+        Err(_) => false,
     }
 }
 

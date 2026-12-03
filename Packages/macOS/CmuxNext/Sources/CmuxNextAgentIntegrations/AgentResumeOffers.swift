@@ -76,7 +76,9 @@ public final class AgentResumeOffers {
     /// Carries out `answer` for `offer`, then reports what it did.
     @discardableResult
     func answer(_ answer: Answer, for offer: Offer) async -> Outcome {
-        showing.remove(offer.agent)
+        // The agent stays taken until its install or settings write ends: a start of the same CLI
+        // meanwhile asks nothing.
+        defer { showing.remove(offer.agent) }
         let outcome: Outcome
         switch answer {
         case .notNow:
