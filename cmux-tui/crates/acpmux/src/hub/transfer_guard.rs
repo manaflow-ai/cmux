@@ -48,14 +48,26 @@ pub(super) struct Guard {
     /// from a request's `guard` (`parse` refuses the key), only set by the pull and kept in the
     /// receive's guard file.
     pub(super) owner: bool,
+    /// The chat runs at the VM boundary here (`vm_boundary.rs`): with no bwrap, as a chat its
+    /// owner starts on their own Cloud VM does (`session/new` with `vmBoundary`). Set only by the
+    /// caller's guard (`vmBoundary: true`), which this machine's cmux daemon adds alone, after
+    /// the Cloud API answered `vmKind: "owner"` for the person moving the chat to their own VM
+    /// (cmux-tui-core `agent_transfer.rs`). The import honours it only while this machine takes
+    /// the boundary ([`Hub::takes_vm_boundary`]: Linux, `vmHost` not off; never a Mac). The guard
+    /// comes from the local socket only, which is this machine's own user: a forger here gains an
+    /// unsandboxed agent it could start itself, the boundary's stated residual.
+    pub(super) vm_boundary: bool,
 }
 
 impl Guard {
-    /// `_acpmux/transfer_receive`'s `guard`, checked: exactly `{control, roots}`.
+    /// `_acpmux/transfer_receive`'s `guard`, checked: `{control, roots}` and an optional
+    /// `vmBoundary` boolean (`peer` control only).
     pub(super) async fn parse(v: &Value) -> Result<Guard, RpcError> {
         let bad = |m: String| guard_error("guard", m);
         let obj = v.as_object().ok_or_else(|| bad("must be {control, roots}".into()))?;
-        if let Some(k) = obj.keys().find(|k| !matches!(k.as_str(), "control" | "roots")) {
+        if let Some(k) =
+            obj.keys().find(|k| !matches!(k.as_str(), "control" | "roots" | "vmBoundary"))
+        {
             return Err(bad(format!("unknown key {k:?}")));
         }
         let control = match obj.get("control").and_then(Value::as_str) {
@@ -81,7 +93,13 @@ impl Guard {
                 roots.push(root);
             }
         }
-        Ok(Guard { control, roots, owner: false })
+        let vm_boundary = match obj.get("vmBoundary") {
+            None | Some(Value::Bool(false)) => false,
+            Some(Value::Bool(true)) if control == Control::Peer => true,
+            Some(Value::Bool(true)) => return Err(bad("vmBoundary needs control \"peer\"".into())),
+            Some(other) => return Err(bad(format!("vmBoundary must be a boolean, not {other}"))),
+        };
+        Ok(Guard { control, roots, owner: false, vm_boundary })
     }
 
     /// The guard of a same-person hub move (`transfer_pull.rs` `hub_move_guard`), built from
@@ -91,7 +109,7 @@ impl Guard {
     /// and finish are held to the same roots; nothing outside the home folder is ever a root.
     pub(super) async fn hub_move(web_roots: &[String], home: bool) -> Result<Guard, RpcError> {
         let mut guard = if web_roots.is_empty() {
-            Guard { control: Control::Peer, roots: Vec::new(), owner: true }
+            Guard { control: Control::Peer, roots: Vec::new(), owner: true, vm_boundary: false }
         } else {
             let mut g = Guard::from_config_roots(web_roots).await?;
             g.owner = true;
@@ -138,13 +156,18 @@ impl Guard {
         if !skipped.is_empty() {
             tracing::warn!("hub move guard left out webRoots: {}", skipped.join("; "));
         }
-        Ok(Guard { control: Control::Peer, roots, owner: false })
+        Ok(Guard { control: Control::Peer, roots, owner: false, vm_boundary: false })
     }
 
     pub(super) fn to_value(&self) -> Value {
         let mut v = json!({"control": self.control.as_str(), "roots": self.roots});
         if self.owner {
             v["owner"] = json!(true);
+        }
+        if self.vm_boundary {
+            if let Some(map) = v.as_object_mut() {
+                map.insert("vmBoundary".into(), json!(true));
+            }
         }
         v
     }
@@ -176,7 +199,8 @@ impl Guard {
             return Err(guard_error("guard", "the stored guard has no roots"));
         }
         let owner = control == Control::Peer && v["owner"] == true;
-        Ok(Some(Guard { control, roots, owner }))
+        let vm_boundary = control == Control::Peer && v.get("vmBoundary") == Some(&json!(true));
+        Ok(Some(Guard { control, roots, owner, vm_boundary }))
     }
 
     /// The canonical form of `path` when it is a folder under one of the roots.
@@ -602,3 +626,7 @@ mod policy_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_guard_hub_move_tests.rs"]
 mod hub_move_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_vm_boundary_tests.rs"]
+mod vm_boundary_tests;
