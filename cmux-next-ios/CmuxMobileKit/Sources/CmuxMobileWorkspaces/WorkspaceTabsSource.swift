@@ -1424,7 +1424,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         switch tab.kind {
         case .terminal: terminal.refreshCardStill(for: tab)
         case .agent: cardFeeds[id]?.catchUp()
-        case .browser, .simulator: snapshotPage(id)
+        // Only a page that exists: a card never makes a web view or a stream.
+        case .browser: existingBrowser(id)?.takeSnapshot()
+        case .simulator: simulator(tab)?.takeSnapshot()
         }
     }
 
