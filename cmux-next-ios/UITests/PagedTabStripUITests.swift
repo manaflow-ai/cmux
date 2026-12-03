@@ -174,8 +174,7 @@ final class PagedTabStripUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-cmuxMobile.settings.horizontalTabs", strip ? "<true/>" : "<false/>"]
         app.launch()
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+        app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()
