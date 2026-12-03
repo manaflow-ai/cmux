@@ -30,7 +30,7 @@
 //!    Release app (`cmux-tui/<sha>/mac-app.json`, reload-build with `release` and `publish`): it replaces
 //!    this app under the app's own identity, every session kept, and `undo` puts the app back
 //!    (try_cmd/app_build.rs). It comes before a daemon-only live plan: it brings the Swift that one leaves out.
-//!    A branch under `ours/` (our own stack, cmuxterm-hq#46417) takes that app beside this one instead, as a
+//!    A branch under `ours/` (our own stack) takes that app beside this one instead, as a
 //!    side instance, and never any in-place path (try_cmd/beside.rs).
 //! 4. **A copy, for a PR.** A pull request with none of these (an open PR's head has no
 //!    build yet) goes into a copy of the NIGHTLY beside the running app, as

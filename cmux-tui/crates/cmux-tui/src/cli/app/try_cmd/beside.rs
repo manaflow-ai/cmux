@@ -1,7 +1,7 @@
 //! `cmux app try ours/<name>`: our own branch's published Release app, beside the person's cmux.
 //!
 //! Leo (2026-12-02): "like we can make a branch on our own" / "we can just accumulate a stack of them". The
-//! branches under `ours/` (cmuxterm-hq#46417: `ours/next` is feat-cmux-next plus our held PRs) are tried next to
+//! branches under `ours/` (`ours/next` is feat-cmux-next plus our held PRs) are tried next to
 //! the NIGHTLY, never in its place: the in-place path (app_build.rs) would give the stack the NIGHTLY's own
 //! identity, sessions and updates. Here the published app (`cmux-tui/<commit>/mac-app.json`, the same signed
 //! file and zip the in-place path checks) is unpacked with its own identity, then made a side instance by the
