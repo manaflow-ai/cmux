@@ -1,4 +1,5 @@
 public import Foundation
+import CCmuxAcpmuxRemoteWireFFI
 import CmuxNextCompat
 import CmuxNextWakeups
 import os
@@ -91,25 +92,12 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     private struct State {
         var onFrame: (@Sendable (String) -> Void)?
         var onClose: (@Sendable (Int, String) -> Void)?
-        var closed = false
-        /// acpmux's id of the session (an attach page names it; the tab may hold a name).
-        var resolved: String?
         /// The session's daemon attachment; nil until a new chat's start answered.
         var client: (any AgentSessionRemoteClient)?
-        /// The session the tab shows (its store record, or the one this wire started).
-        var session: String?
         var surface: UInt64?
-        /// A `session/new` is starting the chat (one at a time).
-        var starting = false
-        /// The latest model, mode or option pick: the next one waits for it, so picks reach the
-        /// daemon in the order the person made them (a model switch can reset its options).
-        var lastPick: Task<Void, Never>?
-        /// The ``Milestone``s already told, each once.
-        var told: Set<String> = []
-        /// The latest ``noteChat(_:)``: an older note whose owner check answered later is dropped, never written over it.
-        var noted = 0
-        /// Where ``noteChat(_:)`` last delivered (each host and session id it noted): the detach on close goes to the same.
-        var notedAt: [(host: String, session: String)] = []
+        /// The newest chat note delivered: an older note whose owner check answered later is dropped.
+        var delivered: UInt64 = 0
+        var closed = false
     }
 
     /// The token of this wire on each note (`AgentTurnStateStore.wireKey`): the store holds a Cloud chat's turn state
@@ -119,41 +107,34 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     public static let detachedKey = "cmuxDetached"
     private let wireToken = UUID().uuidString
 
-    // A wire released without a close (its page went away) still detaches from the chats it noted.
-    deinit { _ = close() }
-
     /// A new chat's first prompt out (`prompt`), its start answered (`start`) and its agent's first text
     /// (`first token`), each told once: a Cloud send's timeline to the first token (CmuxNextCloud
     /// `CloudSendTimeline`, cmux#45953). Names only.
     public typealias Milestone = @Sendable (_ step: String) -> Void
 
+    /// New side chat and `/side [prompt]` of this chat (direct.ts `sideChatOnMachine`).
+    public static let sideChatMethod = "_acpmux/side_chat"
+    /// Fork from here and Fork Conversation (direct.ts `fork`), served where `initialize` listed it.
+    public static let forkMethod = "acp.session.fork"
+
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.remote")
     private let start: Start?
     private let trust: Trust?
     private let ownerCloud: OwnerCloud?
-    /// Capabilities advertised in `initialize` (from the live daemon when `known`, else probed from `client`).
-    private let capabilities: RemoteWireCapabilities
-    /// Whether this pane can use the machine's sign-in. For a Cloud machine the App checks ownership.
-    private let machineSignIn: Bool
-    /// A new chat's sign-in on its machine while it has no session (a start refused because its
-    /// agent is not signed in there): its `initialize` names `agent_login_machine`, and a login step
-    /// that names no session goes here. Nil for a machine whose daemon cannot.
     private let machineLogin: MachineLogin?
-    /// Tells the App that the machine completed a Claude sign-in.
     private let claudeSignedIn: (@Sendable () async -> Void)?
     private let cloudRepositoryRequest: CloudRepository?
     private let cloudRepositoryStart: CloudRepositoryStart?
-    private let host: String?
     private let chatNoted: ChatNoted?
     private let chatOwned: ChatOwned?
     private let hostCall: HostCall?
     private let milestone: Milestone?
-    /// What a prompt waits for before it goes out (``promptGate``): a Cloud chat's credential restore, which runs beside the
-    /// handshake so the chat draws at once, but must reach the machine before a turn needs it. Nil: prompts go at once.
+    /// What a prompt waits for before it goes out: a Cloud chat's credential restore (nil: prompts go at once).
     private let beforePrompt: (@Sendable () async -> Void)?
-    /// The daemon's own store host (`registry:<id>`) when the tab's `host` names another (an
-    /// `install:` tab of that machine): its links are noted under both, so a lookup by either finds them.
-    private let linksAlias: String?
+    /// The Rust wire (cmux-acpmux-remote-wire): every page frame, daemon push and answer goes through it, and
+    /// this class runs the effects it asks for. Null only when its config was refused (never: built here).
+    // crash-allow: every call on it is made while `state`'s lock is held.
+    nonisolated(unsafe) private let wire: OpaquePointer?
     private let state: Mutex<State>
 
     /// The wire of the chat `session` (its store record), through `client`.
@@ -163,24 +144,18 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
                 servesFork: Bool = false, knownCapabilities: Bool = false, machineSignIn: Bool = true,
                 claudeSignedIn: (@Sendable () async -> Void)? = nil, chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil,
                 hostCall: HostCall? = nil, beforePrompt: (@Sendable () async -> Void)? = nil) {
-        start = nil
-        self.beforePrompt = beforePrompt
-        self.chatNoted = chatNoted
-        self.chatOwned = chatOwned
-        self.hostCall = hostCall
-        milestone = nil
-        capabilities = RemoteWireCapabilities(login: servesLogin, side: servesSide, fork: servesFork, known: knownCapabilities)
-        self.machineSignIn = machineSignIn
-        machineLogin = nil
-        self.claudeSignedIn = claudeSignedIn
-        self.host = host
-        self.linksAlias = linksAlias
-        self.trust = trust
-        self.ownerCloud = ownerCloud
-        self.cloudRepositoryRequest = cloudRepository
-        self.cloudRepositoryStart = cloudRepositoryStart
+        (start, milestone, machineLogin) = (nil, nil, nil)
+        (self.beforePrompt, self.chatNoted, self.chatOwned, self.hostCall) = (beforePrompt, chatNoted, chatOwned, hostCall)
+        (self.claudeSignedIn, self.trust, self.ownerCloud) = (claudeSignedIn, trust, ownerCloud)
+        (cloudRepositoryRequest, self.cloudRepositoryStart) = (cloudRepository, cloudRepositoryStart)
+        wire = Self.makeWire([
+            "session": session, "read_only": client.isReadOnly, "host": host, "links_alias": linksAlias,
+            "trust": trust != nil, "owner_cloud": ownerCloud != nil, "serves_login": servesLogin, "serves_side": servesSide,
+            "serves_fork": servesFork, "known_capabilities": knownCapabilities, "machine_sign_in": machineSignIn,
+            "notes_chat": chatNoted != nil,
+        ])
         // carve-out: the wire's callbacks are synchronous (AcpmuxPaneWire), so its state is a Mutex, not an actor.
-        state = Mutex(State(client: client, session: session))
+        state = Mutex(State(client: client))
     }
 
     /// The wire of a new chat that has no session yet: the page's first `session/new` runs `start`.
@@ -190,24 +165,36 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
                 servesFork: Bool = false, machineSignIn: Bool = true, machineLogin: MachineLogin? = nil,
                 claudeSignedIn: (@Sendable () async -> Void)? = nil, milestone: Milestone? = nil,
                 chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil, hostCall: HostCall? = nil) {
-        self.start = start
-        beforePrompt = nil
-        self.chatNoted = chatNoted
-        self.chatOwned = chatOwned
-        self.hostCall = hostCall
-        self.milestone = milestone
-        capabilities = RemoteWireCapabilities(login: servesLogin && machineSignIn, side: servesSide, fork: servesFork, known: true)
-        self.machineSignIn = machineSignIn
-        self.claudeSignedIn = claudeSignedIn
+        (self.start, self.milestone, beforePrompt) = (start, milestone, nil)
         self.machineLogin = machineSignIn ? machineLogin : nil
-        self.host = host
-        self.linksAlias = linksAlias
-        self.trust = trust
-        self.ownerCloud = ownerCloud
-        self.cloudRepositoryRequest = cloudRepository
-        self.cloudRepositoryStart = cloudRepositoryStart
+        (self.chatNoted, self.chatOwned, self.hostCall) = (chatNoted, chatOwned, hostCall)
+        (self.claudeSignedIn, self.trust, self.ownerCloud) = (claudeSignedIn, trust, ownerCloud)
+        (cloudRepositoryRequest, self.cloudRepositoryStart) = (cloudRepository, cloudRepositoryStart)
+        wire = Self.makeWire([
+            "host": host, "links_alias": linksAlias, "trust": trust != nil, "owner_cloud": ownerCloud != nil,
+            "start": true, "milestone": milestone != nil, "serves_login": servesLogin, "serves_side": servesSide,
+            "serves_fork": servesFork, "machine_sign_in": machineSignIn, "machine_login": machineLogin != nil,
+            "notes_chat": chatNoted != nil,
+        ])
         // carve-out: the wire's callbacks are synchronous (AcpmuxPaneWire), so its state is a Mutex, not an actor.
         state = Mutex(State())
+    }
+
+    // A wire released without a close (its page went away) still detaches from the chats it noted.
+    deinit {
+        guard let wire else { return }
+        let effects = Self.effects(cmux_acpmux_remote_wire_cancel(wire))
+        cmux_acpmux_remote_wire_free(wire)
+        guard let chatNoted else { return }
+        let token = wireToken
+        for effect in effects where effect["effect"] as? String == "detach_chats" {
+            let notes = (effect["notes"] as? [[String: Any]] ?? []).compactMap { note in
+                (note["host"] as? String).flatMap { host in (note["session"] as? String).map { (host, $0) } }
+            }
+            MainDelivery().run {
+                for (host, session) in notes { chatNoted([Self.wireKey: token, Self.detachedKey: true, "sessionId": session], host) }
+            }
+        }
     }
 
     public func open(onFrame: @escaping @Sendable (String) -> Void,
@@ -219,365 +206,17 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     }
 
     public func send(_ text: String, completion: @escaping @Sendable (Bool) -> Void) {
-        guard !state.withLock({ $0.closed }),
-              let frame = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
-              let method = frame["method"] as? String else { return completion(false) }
+        let answer = state.withLock { state -> String? in
+            guard let wire, !state.closed else { return nil }
+            return Self.taken(text.withCString { cmux_acpmux_remote_wire_frame(wire, $0) })
+        }
+        guard let step = Self.parsed(answer) as? [String: Any], step["accepted"] as? Bool == true else { return completion(false) }
         completion(true)
-        let id = frame["id"].flatMap(Self.idText)
-        let params = frame["params"] as? [String: Any] ?? [:]
-        switch method {
-        case "initialize":
-            // `acp.trust.set` listed: the person answers the folder question here (acpmux never
-            // lists it, so a remote browser's page still cannot).
-            let extensions = trust == nil ? [] : ["acp.trust.set"]
-            let client = state.withLock { $0.client }
-            let queryClient = client != nil && !capabilities.known
-            let sessionless = client == nil && machineLogin != nil
-            guard ownerCloud != nil || queryClient else {
-                return reply(id, Self.initialized(extensions: extensions, ownerCloud: false, login: capabilities.login && machineSignIn,
-                                                  side: capabilities.side, fork: capabilities.fork, machineLogin: sessionless))
-            }
-            // task-owner: one owner-answer and capability read per initialize; its reply ends it
-            Task { [weak self, ownerCloud, capabilities, machineSignIn] in
-                let (isOwned, login, side, fork) = await RemoteWireCapabilities.resolve(
-                    known: capabilities, machineSignIn: machineSignIn, ownerCloud: ownerCloud, client: client)
-                self?.reply(id, Self.initialized(extensions: extensions, ownerCloud: isOwned, login: login, side: side,
-                                                 fork: fork, machineLogin: sessionless))
-            }
-        case "_acpmux/status":
-            reply(id, ["peers": [Any]()])
-        case "session/new":
-            startChat(id, params)
-        case "acp.trust.get", "acp.trust.set":
-            let level = params["level"] as? String
-            guard let trust, params["sessionId"] == nil || names(params["sessionId"]),
-                  let cwd = params["cwd"] as? String, cwd.hasPrefix("/"), (method == "acp.trust.get") == (level == nil) else {
-                return refuse(id, method)
-            }
-            // task-owner: one daemon call per trust question or answer; its reply ends it
-            Task { [weak self] in
-                do {
-                    let answer = try await trust(cwd, level, params[Self.homeChosenParam] as? String == "true")
-                    self?.emit(id.map { #"{"jsonrpc":"2.0","id":\#($0),"result":"# + String(decoding: answer, as: UTF8.self) + "}" })
-                } catch {
-                    let refused = error as? AgentSessionRemoteError
-                    self?.fail(id, code: refused?.code ?? Self.unsupported, message: refused?.message ?? String(describing: error))
-                }
-            }
-        case "session/cancel":
-            guard !isReadOnly else { return refuseReadOnly(id, method) }
-            run(id) { client in try await client.cancel(); return Data("{}".utf8) }
-        case "_acpmux/detach":
-            run(id) { client in await client.detach(); return Data("{}".utf8) }
-        case "_acpmux/typing":
-            guard !isReadOnly else { return refuseReadOnly(id, method) }
-            guard names(params["sessionId"]), let on = params["on"] as? Bool else { return refuse(id, method) }
-            run(id) { client in try await client.typing(on); return Data("{}".utf8) }
-        case "_acpmux/view":
-            guard names(params["sessionId"]), let visible = params["visible"] as? Bool else { return refuse(id, method) }
-            let attending = params["attending"] as? Bool
-            let seenSeq = (params["seenSeq"] as? NSNumber).flatMap { UInt64(exactly: $0) }
-            run(id) { client in
-                try await client.view(visible, attending: attending, seenSeq: seenSeq)
-                return Data("{}".utf8)
-            }
-        case "_acpmux/watch" where state.withLock({ $0.client == nil }):
-            // A new chat before its first send: no session on that machine yet.
-            reply(id, ["sessions": [Any]()])
-        case "_acpmux/watch", "_acpmux/attach", "_acpmux/events":
-            guard method == "_acpmux/watch" || names(params["sessionId"]) else { return refuse(id, method) }
-            let page = Self.page(params, method: method)
-            run(id) { [weak self] client in
-                guard let self else { throw AgentSessionRemoteError(code: Self.unsupported, message: "closed") }
-                return try await self.page(method, page, client: client)
-            }
-        case "link.inspect":
-            // Remote paths are classified by the host that owns the chat. Image paths are
-            // deliberately marked readable so ReplyImage starts `image.load`; the local app
-            // never probes or resolves the same spelling here. Ordinary path chips remain
-            // outside this machine's roots and are shown as elsewhere/locked by the page.
-            let paths = (params["paths"] as? [String] ?? []).reduce(into: [String: Any]()) { result, path in
-                if Self.remoteImagePath(path) != nil { result[path] = ["place": "root", "folder": false] }
-                else { result[path] = ["place": "outside", "folder": false] }
-            }
-            reply(id, ["paths": paths, "sites": [:], "policy": [
-                "outsideRoots": "text", "remoteImages": "always", "clickFreeImageHosts": [String](),
-            ]])
-        case "session/prompt":
-            guard !isReadOnly else { return refuseReadOnly(id, method) }
-            tell("prompt")
-            guard names(params["sessionId"]), let blocks = params["prompt"] as? [[String: Any]], !blocks.isEmpty,
-                  let content = try? JSONSerialization.data(withJSONObject: blocks) else { return refuse(id, method) }
-            let text = Self.text(blocks)
-            let meta = (params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
-            let prompt = meta?["promptId"] as? String ?? UUID().uuidString.lowercased()
-            // The page's steer into the running turn: the owner's or a Cloud team member's (the
-            // machine's daemon holds a link guest's for the owner whatever this says).
-            let steer = meta?["steer"] as? Bool == true
-            let session = state.withLock { $0.session } ?? ""
-            run(id) { [weak self, beforePrompt] client in
-                if let beforePrompt { await CloudCredentialPromptGate.bounded(beforePrompt) }
-                let accepted = if let text { try await client.prompt(id: prompt, text: text, steer: steer) }
-                    else { try await client.prompt(id: prompt, content: content, steer: steer) }
-                let object = (try? JSONSerialization.jsonObject(with: accepted)) as? [String: Any] ?? [:]
-                let turn = object["turn_id"] ?? NSNull()
-                var notice: [String: Any] = ["sessionId": session, "promptId": prompt, "turnId": turn, "queued": object["queued"] ?? false]
-                if let state = object["state"] as? String { notice["state"] = state }
-                if object["awaiting_owner"] as? Bool == true { notice["awaitingOwner"] = true }
-                self?.notify("_acpmux/prompt_accepted", notice)
-                return Self.json(["_meta": ["acpmux": ["promptId": prompt, "turnId": turn]]])
-            }
-        case "_acpmux/queue_approve", "_acpmux/queue_decline":
-            // The owner's decision on a prompt held for them (a link guest's) in a chat on that
-            // machine; the machine's daemon refuses it from anyone but the owner.
-            guard !isReadOnly else { return refuseReadOnly(id, method) }
-            guard names(params["sessionId"]), let promptID = params["promptId"] as? String, !promptID.isEmpty else { return refuse(id, method) }
-            if method == "_acpmux/queue_decline" {
-                return run(id) { client in try await client.queueDecline(promptID: promptID) }
-            }
-            guard let turnID = params["turnId"] as? String, let revision = (params["revision"] as? NSNumber)?.uint64Value else {
-                return refuse(id, method)
-            }
-            run(id) { client in try await client.queueApprove(promptID: promptID, turnID: turnID, revision: revision) }
-        case "image.load":
-            guard let src = params["src"] as? String, let path = Self.remoteImagePath(src) else {
-                return refuse(id, method)
-            }
-            // The bytes are read by the daemon attached to the chat's host. The local app never
-            // resolves this path, so a same-named file on this Mac cannot leak into the reply.
-            run(id) { client in
-                let data = try await client.media(path: path)
-                guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                      let encoded = object["data"] as? String,
-                      let bytes = Data(base64Encoded: encoded),
-                      case .success(let source) = await AgentPaneReplyImages.remote(bytes) else {
-                    throw AgentSessionRemoteError(code: Self.unsupported, message: "the remote image could not be decoded")
-                }
-                return Self.json(AgentPaneReply.success(["src": source]))
-            }
-        case "session/set_model", "session/set_mode", "session/set_config_option":
-            // The person's pick (the host checked its gesture and full-access rule, and took its
-            // ticket off): that machine's daemon sends it to acpmux on this chat's session only,
-            // and acpmux's answer goes back as it is (a config option's names the whole list).
-            guard !isReadOnly else { return refuseReadOnly(id, method) }
-            guard names(params["sessionId"]), let setting = Self.setting(method, params) else { return refuse(id, method) }
-            run(id, afterEarlierPicks: true) { client in
-                switch setting {
-                case .model(let model): return try await client.setModel(model)
-                case .mode(let mode): return try await client.setMode(mode)
-                case .config(let config, let value): return try await client.setConfig(id: config, value: value)
-                }
-            }
-        case "_acpmux/context":
-            guard !isReadOnly else { return refuseReadOnly(id, method) }
-            guard names(params["sessionId"]) else { return refuse(id, method) }
-            run(id) { client in try await client.context() }
-        case "_acpmux/context_override":
-            guard !isReadOnly else { return refuseReadOnly(id, method) }
-            guard names(params["sessionId"]), let scope = params["scope"] as? String,
-                  params["text"] == nil || params["text"] is NSNull || params["text"] is String,
-                  params["partId"] == nil || params["partId"] is NSNull || params["partId"] is String else { return refuse(id, method) }
-            // The daemon pins the project directory from the attached session, never the page.
-            let text = params["text"] as? String
-            let partId = params["partId"] as? String
-            run(id, afterEarlierPicks: true) { client in try await client.setContextOverride(scope: scope, text: text, partId: partId) }
-        case "_acpmux/agent_login/start", "_acpmux/agent_login/finish", "_acpmux/agent_login/api_key",
-             "_acpmux/agent_login/cancel":
-            // A Cloud chat's own sign-in on its machine (the failed turn's card): the host already
-            // checked the person's click for a start or a key. The daemon pins the chat's session.
-            guard !isReadOnly else { return refuseReadOnly(id, method) }
-            let client = state.withLock { $0.client }
-            // A new chat with no session yet (its start refused because its agent is not signed in
-            // there, hq#11225): a step that names no chat signs the agent in on its machine itself.
-            let sessionless = client == nil && params["sessionId"] == nil ? machineLogin : nil
-            let parsed = sessionless == nil
-                ? Self.login(method, params, names: names)
-                : Self.login(method, params, names: { $0 == nil })
-            guard let (op, fields) = parsed else { return refuse(id, method) }
-            let step: @Sendable () async throws -> Data
-            if let client {
-                step = { try await client.login(op, fields) }
-            } else if let sessionless {
-                step = { try await sessionless(op, fields) }
-            } else {
-                return refuse(id, method)
-            }
-            // task-owner: one sign-in step per frame; its reply ends it
-            Task { [weak self] in
-                do {
-                    let answer = try await step()
-                    let object = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any]
-                    guard let refused = object?["refused"] as? [String: Any] else {
-                        if op == "finish", object?["agent"] as? String == "claude", object?["signedIn"] as? Bool == true {
-                            await self?.claudeSignedIn?()
-                        }
-                        self?.emit(id.map { #"{"jsonrpc":"2.0","id":\#($0),"result":"# + String(decoding: answer, as: UTF8.self) + "}" })
-                        return
-                    }
-                    // acpmux's reason, as a JSON-RPC error the card words (`data.reason`).
-                    let reason = refused["reason"] as? String ?? "failed"
-                    self?.fail(id, code: Self.loginRefused, message: "sign-in refused: \(reason)", data: ["reason": reason])
-                } catch let error as AgentSessionRemoteError {
-                    self?.fail(id, code: error.code, message: error.message)
-                } catch {
-                    self?.fail(id, code: Self.unsupported, message: String(describing: error))
-                }
-            }
-        case "_acpmux/btw":
-            // `/btw <question>` on this chat, answered inline on its machine: the daemon pins the
-            // session and owns the read-only side question. A side session to open beside the chat
-            // (no `inline`) has no pane here, so only the inline form is served.
-            guard !isReadOnly else { return refuseReadOnly(id, method) }
-            guard names(params["sessionId"]), params["inline"] as? Bool == true,
-                  params["model"] == nil || params["model"] is NSNull,
-                  // A guest's second opinion (`targetHarness`) needs another harness the daemon's
-                  // verb never starts: refused, not answered by this chat's own harness.
-                  params["targetHarness"] == nil || params["targetHarness"] is NSNull,
-                  let question = params["question"] as? String,
-                  !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  let client = state.withLock({ $0.client }) else { return refuse(id, method) }
-            // task-owner: one side question per frame; its reply ends it
-            Task { [weak self] in
-                do {
-                    let answer = try await client.btw(question)
-                    let object = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any]
-                    guard let refused = object?["refused"] as? [String: Any] else {
-                        self?.emit(id.map { #"{"jsonrpc":"2.0","id":\#($0),"result":"# + String(decoding: answer, as: UTF8.self) + "}" })
-                        return
-                    }
-                    let reason = refused["reason"] as? String ?? "failed"
-                    self?.fail(id, code: Self.btwRefused, message: "side question refused: \(reason)", data: ["reason": reason])
-                } catch let error as AgentSessionRemoteError {
-                    self?.fail(id, code: error.code, message: error.message)
-                } catch {
-                    self?.fail(id, code: Self.unsupported, message: String(describing: error))
-                }
-            }
-        case Self.sideChatMethod:
-            sideChat(id, params)
-        case Self.forkMethod:
-            fork(id, params)
-        case "_acpmux/permission_respond":
-            guard !isReadOnly else { return refuseReadOnly(id, method) }
-            guard names(params["sessionId"]), let permission = params["permissionId"] as? String,
-                  let option = params["optionId"] as? String else { return refuse(id, method) }
-            // The decision proof the host added (never the page): acpmux on that machine decides.
-            let decision = (params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
-            let nonce = decision?["decisionNonce"] as? String, proof = decision?["personDecision"] as? String
-            // A question's answers and annotations go along unchanged: that machine's acpmux checks
-            // them and the proof over them (dropped, the answer was refused there, or counted
-            // without the preview the person chose).
-            let json = { (key: String) in
-                params[key].flatMap { $0 is NSNull ? nil : $0 }
-                    .flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed]) }
-            }
-            let answers = json("answers"), annotations = json("annotations")
-            run(id) { client in
-                try await client.permission(id: permission, option: option, answers: answers, annotations: annotations,
-                                            decisionNonce: nonce, personDecision: proof)
-                return Data("{}".utf8)
-            }
-        default:
-            refuse(id, method)
-        }
-    }
-
-    /// New side chat and `/side [prompt]` of this chat (direct.ts `sideChatOnMachine`), served where the
-    /// initialize answer named `side_chat`. The page names this chat and the fork's boundary.
-    public static let sideChatMethod = "_acpmux/side_chat"
-
-    /// The boundary and first prompt of a `_acpmux/side_chat` frame: `throughSeq` a whole positive
-    /// number, or `live: true` (nil `throughSeq`), never both; nil for any other shape.
-    static func sideChatRequest(_ params: [String: Any]) -> (throughSeq: Int?, prompt: String?)? {
-        guard params["prompt"] == nil || params["prompt"] is String else { return nil }
-        let prompt = (params["prompt"] as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-        let live = params["live"] as? Bool == true
-        switch (live, params["throughSeq"]) {
-        case (true, nil):
-            return (nil, prompt)
-        case (false, let number as NSNumber) where CFGetTypeID(number) != CFBooleanGetTypeID():
-            // A whole positive number only: NSNumber would coerce 6.5 to a turn.
-            guard let seq = Int(exactly: number.doubleValue), seq > 0 else { return nil }
-            return (seq, prompt)
-        default:
-            return nil
-        }
-    }
-
-    /// Opens the side chat on that machine, then notes it as this chat's child, so the host opens
-    /// it beside the chat (``AgentPaneSideChat/holds``) once the page asks; only then it answers.
-    private func sideChat(_ id: String?, _ params: [String: Any]) {
-        guard !isReadOnly else { return refuseReadOnly(id, Self.sideChatMethod) }
-        guard names(params["sessionId"]), let request = Self.sideChatRequest(params),
-              state.withLock({ $0.client != nil }) else { return refuse(id, Self.sideChatMethod) }
-        // acpmux's id of the chat, as the page and the host name it (`tabSessionId`).
-        let parent = state.withLock { $0.resolved ?? $0.session } ?? ""
-        let linksHost = host, alias = linksAlias.flatMap { $0 != host ? $0 : nil }
-        run(id) { client in
-            let answer = try await client.side(throughSeq: request.throughSeq, prompt: request.prompt,
-                                               promptID: UUID().uuidString.lowercased())
-            guard let object = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any],
-                  let side = object["sessionId"] as? String, !side.isEmpty else {
-                throw AgentSessionRemoteError(code: "agent_session.refused", message: "no side chat opened")
-            }
-            // The daemon's answer, never the page's: under the tab's host and the daemon's own.
-            await Self.noteChild(side, parent: parent, hosts: [linksHost] + (alias.map { [$0] } ?? []))
-            // `notSent`: acpmux did not take the prompt; the page opens the side chat and keeps it.
-            var reply: [String: Any] = ["sessionId": side]
-            if request.prompt != nil, object["prompted"] as? Bool != true {
-                reply["notSent"] = object["notSent"] as? String ?? "agent_session.refused"
-            }
-            return Self.json(reply)
-        }
-    }
-
-    /// Fork from here and Fork Conversation (direct.ts `fork`): the page's `acp.session.fork` through
-    /// one finished turn or of the chat as it is now, served where the initialize answer listed it.
-    public static let forkMethod = "acp.session.fork"
-
-    /// The boundary of an `acp.session.fork` frame: a whole positive `throughSeq`, or `live: true`
-    /// (`throughSeq` nil, the chat as it is now), never both; nil for any other shape and for a fork
-    /// onto another harness or model, a subagent's or a before-prompt fork, which that machine's
-    /// daemon does not take from here.
-    static func forkBoundary(_ params: [String: Any]) -> (throughSeq: Int?, prompt: String?)? {
-        guard params["harness"] == nil, params["model"] == nil, params["subagentId"] == nil,
-              params["beforePromptId"] == nil, params["prompt"] == nil else { return nil }
-        // The side chat's boundary rule; a fork takes no prompt.
-        return sideChatRequest(params)
-    }
-
-    /// Forks the chat on that machine through `throughSeq` (nil: as it is now), then notes the fork as this chat's
-    /// child, so the host opens it in its own tab once the page asks (`chat.openTab`); only then it answers.
-    private func fork(_ id: String?, _ params: [String: Any]) {
-        guard !isReadOnly else { return refuseReadOnly(id, Self.forkMethod) }
-        guard names(params["sessionId"]), let boundary = Self.forkBoundary(params),
-              state.withLock({ $0.client != nil }) else { return refuse(id, Self.forkMethod) }
-        let throughSeq = boundary.throughSeq
-        // acpmux's id of the chat, as the page and the host name it (`tabSessionId`).
-        let parent = state.withLock { $0.resolved ?? $0.session } ?? ""
-        let linksHost = host, alias = linksAlias.flatMap { $0 != host ? $0 : nil }
-        run(id) { client in
-            let answer = try await client.fork(throughSeq: throughSeq)
-            guard let object = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any],
-                  let forked = object["sessionId"] as? String, !forked.isEmpty else {
-                throw AgentSessionRemoteError(code: "agent_session.refused", message: "no fork made")
-            }
-            // The daemon's answer, never the page's: under the tab's host and the daemon's own.
-            await Self.noteChild(forked, parent: parent, hosts: [linksHost] + (alias.map { [$0] } ?? []))
-            return Self.json(["sessionId": forked])
-        }
-    }
-
-    /// Notes a chat the daemon opened from this one (a side chat or a fork) as `parent`'s child under
-    /// each of `hosts` (two writes to the links store, before the page asks the host to open it).
-    @MainActor private static func noteChild(_ child: String, parent: String, hosts: [String?]) {
-        for host in hosts { RemoteAgentSessionLinks.shared.noteFork(child, parent: parent, host: host) }
+        run(step["effects"] as? [[String: Any]] ?? [])
     }
 
     public func cancel(code: Int, reason: String) {
-        guard close(), let client = state.withLock({ $0.client }) else { return }
-        // task-owner: ends the daemon attachment once; nothing waits on it
-        Task { await client.close() }
+        run(input { cmux_acpmux_remote_wire_cancel($0) })
     }
 
     public func loadRemoteImage(_ path: String) async throws -> Data {
@@ -594,35 +233,6 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         return try await client.mediaRange(path: path, offset: offset, length: length, handle: handle)
     }
 
-    /// A login frame as the daemon's `agent-session-login` step: its `op` and fields; nil when a
-    /// field is missing or not text, or a frame that names a chat names another than this one.
-    static func login(_ method: String, _ params: [String: Any], names: (Any?) -> Bool) -> (String, [String: String])? {
-        let text = { (key: String) in (params[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
-        // Every step the page sends names this chat; the daemon pins it again on that machine.
-        guard names(params["sessionId"]) else { return nil }
-        switch method {
-        case "_acpmux/agent_login/start":
-            guard let agent = text("agent") else { return nil }
-            return ("start", ["agent": agent])
-        case "_acpmux/agent_login/finish":
-            guard let login = text("loginId") else { return nil }
-            var fields = ["login_id": login]
-            if params["code"] != nil {
-                guard let code = text("code") else { return nil }
-                fields["code"] = code
-            }
-            return ("finish", fields)
-        case "_acpmux/agent_login/api_key":
-            guard let agent = text("agent"), let key = text("key") else { return nil }
-            return ("api_key", ["agent": agent, "key": key])
-        case "_acpmux/agent_login/cancel":
-            guard let login = text("loginId") else { return nil }
-            return ("cancel", ["login_id": login])
-        default:
-            return nil
-        }
-    }
-
     public func cloudRepository(method: String, params: [String: any Sendable], timeout: Duration?) async throws -> Data {
         if let cloudRepositoryRequest {
             return try await cloudRepositoryRequest(method, params, timeout)
@@ -633,154 +243,248 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         return try await cloudRepositoryStart(surface, method, params, timeout)
     }
 
-    /// What a setting frame asks for; nil when a value is missing or not text.
-    enum Setting: Sendable, Equatable {
-        case model(String)
-        case mode(String)
-        case config(String, String)
-    }
-
-    static func setting(_ method: String, _ params: [String: Any]) -> Setting? {
-        let text = { (key: String) in (params[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
-        switch method {
-        case "session/set_model": return text("modelId").map(Setting.model)
-        case "session/set_mode": return text("modeId").map(Setting.mode)
-        case "session/set_config_option":
-            guard let config = text("configId"), let value = text("value") else { return nil }
-            return .config(config, value)
-        default: return nil
+    /// One push from the attachment, handed to the Rust wire. Not private: tests push records as the daemon sends them.
+    func pushed(_ event: AgentSessionRemoteEvent) {
+        let text = { (data: Data) in String(decoding: data, as: UTF8.self) }
+        let push: [String: Any] = switch event {
+        case .record(let data): ["kind": "record", "data": text(data)]
+        case .permission(let data): ["kind": "permission", "data": text(data)]
+        case .changed(let data): ["kind": "changed", "data": text(data)]
+        case .presence(let data): ["kind": "presence", "data": text(data)]
+        case .hostCall(let data): ["kind": "host_call", "data": text(data)]
+        case .closed(let reason): ["kind": "closed", "reason": reason]
         }
+        if case .closed(let reason) = event {
+            Self.logger.info("remote agent attachment ended reason=\(reason, privacy: .public)")
+        }
+        let json = String(decoding: Self.json(push), as: UTF8.self)
+        run(self.input { wire in json.withCString { cmux_acpmux_remote_wire_event(wire, $0) } })
     }
 
-    // MARK: Start
+    // MARK: Effects
 
-    /// A new chat's `session/new` (its first send): starts the chat on that machine once and
-    /// answers its session. Refused on a wire that already has a session, while a start runs, and
-    /// for an adopt (an outside chat of this Mac never moves there). A refused start leaves no
-    /// session, so the next send (a person's action) may start again; nothing retries by itself.
-    private func startChat(_ id: String?, _ params: [String: Any]) {
-        let acpmux = (params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
-        guard let start, acpmux?["adopt"] == nil, state.withLock({ state -> Bool in
-            guard !state.closed, state.client == nil, !state.starting else { return false }
-            state.starting = true
-            return true
-        }) else { return refuse(id, "session/new") }
-        let cwd = (params["cwd"] as? String).flatMap { $0.hasPrefix("/") ? $0 : nil }
-        let harness = (acpmux?["harness"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        let model = (acpmux?["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        // task-owner: the one start of this wire's chat; its reply ends it
-        Task { [weak self] in
-            do {
-                let (client, session, surface) = try await start(cwd, harness, model)
-                guard let self else { await client.close(); return }
-                let open = state.withLock { state -> Bool in
-                    state.starting = false
-                    guard !state.closed else { return false }
-                    (state.client, state.session, state.surface) = (client, session, surface)
-                    return true
+    /// Runs the Rust wire's effects in order; one that waits (a child note, the sign-in tell) holds the rest until it ends.
+    private func run(_ effects: [[String: Any]]) {
+        var rest = effects[...]
+        while let effect = rest.popFirst() {
+            if let waits = perform(effect) {
+                let after = Array(rest)
+                // task-owner: the effects after a waiting one run once it ended; nothing else waits on them
+                Task { [weak self] in
+                    await waits()
+                    self?.run(after)
                 }
-                // The page reconnects with a new wire, which finds the started chat.
-                guard open else { await client.close(); return }
-                reply(id, ["sessionId": session])
+                return
+            }
+        }
+    }
+
+    /// One effect; what the effects after it wait for, when they must.
+    private func perform(_ effect: [String: Any]) -> (@Sendable () async -> Void)? {
+        let task = (effect["task"] as? NSNumber)?.uint64Value ?? 0
+        let text = { (key: String) in effect[key] as? String }
+        switch effect["effect"] as? String {
+        case "emit":
+            guard let frame = text("frame") else { break }
+            state.withLock { $0.closed ? nil : $0.onFrame }?(frame)
+        case "call":
+            guard let client = state.withLock({ $0.client }), let verb = text("verb") else { break }
+            let args = (effect["args"] as? [String: Any]).map(Self.json) ?? Data("{}".utf8)
+            let pushed: @Sendable (AgentSessionRemoteEvent) -> Void = { [weak self] in self?.pushed($0) }
+            answer(task) { [beforePrompt] in
+                if verb == "prompt", let beforePrompt { await CloudCredentialPromptGate.bounded(beforePrompt) }
+                return try await Self.call(client, verb, args, pushed: pushed)
+            }
+        case "probe":
+            let flag = { (key: String) in effect[key] as? Bool == true }
+            let (owner, login, side, fork) = (flag("owner_cloud"), flag("login"), flag("side"), flag("fork"))
+            let client = state.withLock { $0.client }, ownerCloud = ownerCloud
+            answer(task) {
+                var probed: [String: Any] = ["owned": owner ? await ownerCloud?() ?? false : false]
+                if let client {
+                    if login { probed["login"] = await client.servesLogin() }
+                    if side { probed["side"] = await client.servesSide() }
+                    if fork { probed["fork"] = await client.servesFork() }
+                }
+                return Self.json(probed)
+            }
+        case "start":
+            guard let start else { break }
+            let (cwd, harness, model) = (text("cwd"), text("harness"), text("model"))
+            answer(task) { [weak self] in
+                let (client, session, surface) = try await start(cwd, harness, model)
+                guard let self else { await client.close(); throw CancellationError() }
+                self.state.withLock { ($0.client, $0.surface) = (client, surface) }
+                return Self.json(["session": session, "surface": surface, "read_only": client.isReadOnly])
+            }
+        case "trust":
+            guard let trust, let cwd = text("cwd") else { break }
+            let (level, home) = (text("level"), effect["home_chosen"] as? Bool == true)
+            answer(task) { try await trust(cwd, level, home) }
+        case "machine_login":
+            guard let machineLogin, let op = text("op") else { break }
+            let fields = effect["fields"] as? [String: String] ?? [:]
+            answer(task) { try await machineLogin(op, fields) }
+        case "decode_image":
+            let data = text("data")
+            answer(task) {
+                guard let bytes = data.flatMap({ Data(base64Encoded: $0) }),
+                      case .success(let source) = await AgentPaneReplyImages.remote(bytes) else {
+                    throw AgentSessionRemoteError(code: Self.unsupported, message: "the remote image could not be decoded")
+                }
+                return Self.json(AgentPaneReply.success(["src": source]))
+            }
+        case "note_links":
+            guard let summaries = effect["summaries"] as? [[String: Any]],
+                  let data = try? JSONSerialization.data(withJSONObject: summaries) else { break }
+            let (host, alias) = (text("host"), text("alias"))
+            // task-owner: one main-actor note of what the daemon answered; nothing waits on it
+            Task { @MainActor in
+                let copy = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
+                let links = RemoteAgentSessionLinks.shared
+                links.note(copy, host: host)
+                if let alias {
+                    links.note(copy, host: alias)
+                    if let host { links.noteAliases(host, alias) }
+                }
+            }
+        case "note_side":
+            guard let side = text("side"), let parent = text("parent") else { break }
+            let hosts = (effect["hosts"] as? [Any] ?? []).map { $0 as? String }
+            // The daemon's answer, never the page's: noted before the page asks the host to open it.
+            return { @MainActor in
+                for host in hosts { RemoteAgentSessionLinks.shared.noteFork(side, parent: parent, host: host) }
+            }
+        case "note_chat":
+            noteChat(effect)
+        case "detach_chats":
+            state.withLock { $0.closed = true }
+            guard let chatNoted, let notes = effect["notes"] as? [[String: String]] else { break }
+            let token = wireToken
+            MainDelivery().run {
+                for note in notes {
+                    guard let host = note["host"], let session = note["session"] else { continue }
+                    chatNoted([Self.wireKey: token, Self.detachedKey: true, "sessionId": session], host)
+                }
+            }
+        case "host_call":
+            hostCalled(effect)
+        case "host_reply":
+            guard let client = state.withLock({ $0.client }), let id = (effect["call_id"] as? NSNumber)?.uint64Value else { break }
+            let (code, message) = (text("code"), text("message"))
+            // task-owner: one refusal answered on the attachment; nothing waits on it
+            Task { try? await client.hostReply(callID: id, result: nil, errorCode: code, errorMessage: message) }
+        case "claude_signed_in":
+            if let claudeSignedIn { return claudeSignedIn }
+        case "tell":
+            if let step = text("step") { milestone?(step) }
+        case "close_client":
+            let client = state.withLock { state in
+                state.closed = true
+                return state.client
+            }
+            // task-owner: ends the daemon attachment once; nothing waits on it
+            if let client { Task { await client.close() } }
+        case "close_page":
+            let code = (effect["code"] as? NSNumber)?.intValue ?? 1012
+            state.withLock { $0.onClose }?(code, text("reason") ?? "")
+        default:
+            break
+        }
+        return nil
+    }
+
+    /// Runs `work` and hands its answer (or its refusal) back to the Rust wire as task `task`.
+    private func answer(_ task: UInt64, _ work: @escaping @Sendable () async throws -> Data) {
+        // task-owner: one daemon call, probe or start per task; the wire's answer ends it
+        Task { [weak self] in
+            let ok: Bool, body: Data
+            do {
+                (ok, body) = (true, try await work())
             } catch {
-                self?.state.withLock { $0.starting = false }
                 let refused = error as? AgentSessionRemoteError
-                // An untrusted folder is the page's folder trust question (`trust.pending` and the
-                // folder, as acpmux's own gate names it), answered here when the wire can.
-                // A refusal's typed facts (an agent not signed in: its `reason` and `errorKind`) go
-                // along, so the page names the cause and offers its sign-in (hq#11225).
-                let question: [String: Any] = refused?.code == "agent_session.untrusted_folder" && self?.trust != nil
-                    ? ["reason": "trust.pending", "cwd": refused?.folder ?? cwd ?? ""] : refused?.facts ?? [:]
-                self?.fail(id, code: refused?.code ?? Self.unsupported, message: refused?.message ?? String(describing: error), data: question)
+                var failure: [String: Any] = ["code": refused?.code ?? Self.unsupported,
+                                              "message": refused?.message ?? String(describing: error)]
+                if let refused { failure["facts"] = refused.facts }
+                if let folder = refused?.folder { failure["folder"] = folder }
+                (ok, body) = (false, Self.json(failure))
             }
+            guard let self else { return }
+            let text = String(decoding: body, as: UTF8.self)
+            run(input { wire in text.withCString { cmux_acpmux_remote_wire_done(wire, task, ok, $0) } })
         }
     }
 
-    // MARK: Pages
-
-    /// `_acpmux/watch` lists this session (an attach of one record gives its summary) and the
-    /// chats it started on that machine (the daemon's `agent-session-children`, which only ever
-    /// names this session's descendants; none from an older daemon), so the chat's Subagents
-    /// summary shows them; `_acpmux/attach` subscribes (again: the daemon only pages);
-    /// `_acpmux/events` pages.
-    private func page(_ method: String, _ page: AgentSessionPage, client: any AgentSessionRemoteClient) async throws -> Data {
-        if method == "_acpmux/events" {
-            let events = try await client.events(page)
-            if firstTokenIsOwed { tellFirstToken(in: (try? JSONSerialization.jsonObject(with: events)) as? [String: Any]) }
-            return Self.withMore(events)
-        }
-        let result = try await client.attach(page) { [weak self] event in self?.pushed(event) }
-        let object = (try? JSONSerialization.jsonObject(with: result)) as? [String: Any] ?? [:]
-        tellFirstToken(in: object)
-        let summary = object["session"] as? [String: Any]
-        if let resolved = summary?["sessionId"] as? String { state.withLock { $0.resolved = resolved } }
-        if let summary { noteChat(summary) }
-        guard method == "_acpmux/watch" else { return result }
-        let listed = (try? await client.children()).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-        let children = (listed?["sessions"] as? [[String: Any]] ?? []).filter { child in
-            (child["sessionId"] as? String).map { !names($0) } ?? false
-        }
-        noteLinks(children)
-        var reply: [String: Any] = ["sessions": (summary.map { [$0] } ?? []) + children]
-        // The session the tab is bound to on that machine now, by acpmux's id: the daemon attached
-        // only the session its store records for this tab. The page may hold another name for it (a
-        // tab that records a session name, or one rebound there since the page got its id), and
-        // opens this one rather than calling the tab's chat missing (direct.ts `tabSession`).
-        if let resolved = summary?["sessionId"] as? String, !resolved.isEmpty { reply["tabSessionId"] = resolved }
-        return Self.json(reply)
-    }
-
-    /// The parents of the children the daemon listed or changed, for the sidebar's session tree
-    /// and the Subagents rows' open (``RemoteAgentSessionLinks``). A wire with a host notes even an
-    /// empty list, so that daemon has a map of its own (none of its sessions has a parent); a hostless
-    /// wire notes into the hostless map, which only hostless lookups read. The tab's host and the
-    /// daemon's store host are noted as aliases of one daemon, so the sidebar finds a parent tab under either.
-    private func noteLinks(_ summaries: [[String: Any]]) {
-        guard host != nil || !summaries.isEmpty, JSONSerialization.isValidJSONObject(summaries),
-              let data = try? JSONSerialization.data(withJSONObject: summaries) else { return }
-        // task-owner: one main-actor note of what the daemon answered; nothing waits on it
-        let remoteHost = host, alias = linksAlias.flatMap { $0 != host ? $0 : nil }
-        Task { @MainActor in
-            let copy = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
-            let links = RemoteAgentSessionLinks.shared
-            links.note(copy, host: remoteHost)
-            if let alias {
-                links.note(copy, host: alias)
-                if let remoteHost { links.noteAliases(remoteHost, alias) }
-            }
+    /// One verb of the chat's daemon client, its arguments as the Rust wire named them.
+    private static func call(_ client: any AgentSessionRemoteClient, _ verb: String, _ args: Data,
+                             pushed: @escaping @Sendable (AgentSessionRemoteEvent) -> Void) async throws -> Data {
+        let a = (try? JSONSerialization.jsonObject(with: args)) as? [String: Any] ?? [:]
+        let s = { (key: String) in a[key] as? String }
+        let n = { (key: String) in (a[key] as? NSNumber)?.intValue }
+        let empty = Data("{}".utf8)
+        switch verb {
+        case "cancel": try await client.cancel(); return empty
+        case "detach": await client.detach(); return empty
+        case "typing": try await client.typing(a["on"] as? Bool == true); return empty
+        case "view":
+            try await client.view(a["visible"] as? Bool == true, attending: a["attending"] as? Bool,
+                                  seenSeq: (a["seen_seq"] as? NSNumber)?.uint64Value)
+            return empty
+        case "attach": return try await client.attach(page(a["page"])) { pushed($0) }
+        case "events": return try await client.events(page(a["page"]))
+        case "children": return try await client.children()
+        case "prompt":
+            let (id, steer) = (s("id") ?? UUID().uuidString.lowercased(), a["steer"] as? Bool == true)
+            if let text = s("text") { return try await client.prompt(id: id, text: text, steer: steer) }
+            return try await client.prompt(id: id, content: Data((s("content") ?? "[]").utf8), steer: steer)
+        case "queue_decline": return try await client.queueDecline(promptID: s("prompt_id") ?? "")
+        case "queue_approve":
+            return try await client.queueApprove(promptID: s("prompt_id") ?? "", turnID: s("turn_id") ?? "",
+                                                 revision: (a["revision"] as? NSNumber)?.uint64Value ?? 0)
+        case "media": return try await client.media(path: s("path") ?? "")
+        case "set_model": return try await client.setModel(s("model_id") ?? "")
+        case "set_mode": return try await client.setMode(s("mode_id") ?? "")
+        case "set_config": return try await client.setConfig(id: s("id") ?? "", value: s("value") ?? "")
+        case "context": return try await client.context()
+        case "context_override": return try await client.setContextOverride(scope: s("scope") ?? "", text: s("text"), partId: s("part_id"))
+        case "login": return try await client.login(s("op") ?? "", a["fields"] as? [String: String] ?? [:])
+        case "btw": return try await client.btw(s("question") ?? "")
+        case "side":
+            return try await client.side(throughSeq: n("through_seq"), prompt: s("prompt"),
+                                         promptID: s("prompt_id") ?? UUID().uuidString.lowercased())
+        case "fork": return try await client.fork(throughSeq: n("through_seq"))
+        case "permission":
+            try await client.permission(id: s("id") ?? "", option: s("option") ?? "", answers: s("answers").map { Data($0.utf8) },
+                                        annotations: s("annotations").map { Data($0.utf8) },
+                                        decisionNonce: s("decision_nonce"), personDecision: s("person_decision"))
+            return empty
+        default:
+            throw AgentSessionRemoteError(code: unsupported, message: "\(verb) is not a daemon call")
         }
     }
 
-    /// Hands this chat's own summary (the attach, then each change) to ``chatNoted`` on the main actor with the tab's host: the
-    /// app notes the chat's names, so its tab and workspace take its title as a local chat's do (cmux#55668). A wire
-    /// with no host or no ``chatNoted`` (tests, an old route) notes nothing.
-    private func noteChat(_ summary: [String: Any]) {
-        // A read-only view (a teammate's chat, observe mode) never names this Mac's tabs or workspaces.
-        // Only its name fields, each capped, cross to the main actor: never its icon bytes or any other field.
-        var names = Self.chatNames(summary)
-        names[Self.wireKey] = wireToken
-        guard let host, let chatNoted, !isReadOnly, JSONSerialization.isValidJSONObject(names),
-              let data = try? JSONSerialization.data(withJSONObject: names) else { return }
-        // A tab whose record holds another name of the chat (its session name) reads it under that name too, and a Cloud
-        // machine's own tab names its chat under the daemon's store host (`registry:<id>`, ``linksAlias``), as its links are noted.
-        let alias = state.withLock { $0.session }.flatMap { $0 != summary["sessionId"] as? String ? $0 : nil }
-        let hosts = [host] + (linksAlias.flatMap { $0 != host ? [$0] : nil } ?? [])
-        let note = state.withLock { state in
-            state.noted &+= 1
-            return state.noted
-        }
-        // The wire held weakly (its `Mutex` state cannot be captured by value): a closed wire's late note is dropped.
+    private static func page(_ value: Any?) -> AgentSessionPage {
+        let page = value as? [String: Any] ?? [:]
+        let number = { (key: String) in page[key] as? NSNumber }
+        return AgentSessionPage(afterSeq: number("after_seq")?.uint64Value, beforeSeq: number("before_seq")?.uint64Value,
+                                limit: number("limit")?.intValue, kinds: page["kinds"] as? [String],
+                                maxBytes: number("max_bytes")?.intValue, listing: page["listing"] as? Bool == true)
+    }
+
+    /// Hands this chat's names to ``chatNoted`` on the main actor under each host the wire named (and again under the
+    /// tab's other name for it), with this wire's token; a Cloud VM's only while the Cloud API says it is the person's own.
+    private func noteChat(_ effect: [String: Any]) {
+        guard let chatNoted, var summary = effect["summary"] as? [String: Any],
+              let note = (effect["note"] as? NSNumber)?.uint64Value else { return }
+        summary[Self.wireKey] = wireToken
+        let hosts = effect["hosts"] as? [String] ?? [], alias = effect["alias"] as? String
+        guard let data = try? JSONSerialization.data(withJSONObject: summary) else { return }
         let deliver: @Sendable () -> Void = { [weak self] in
             MainDelivery().run {
                 guard let self, var summary = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
-                // Checked and recorded under one lock: a close after it detaches what this note writes (its detach is
-                // delivered on the main actor after this), and a close before it drops this note.
-                let sessions = [summary["sessionId"] as? String, alias].compactMap(\.self)
                 let current = self.state.withLock { state in
-                    guard state.noted == note else { return false }
-                    for host in hosts { for session in sessions where !state.notedAt.contains(where: { $0.host == host && $0.session == session }) {
-                        state.notedAt.append((host, session))
-                    } }
+                    guard !state.closed, note > state.delivered else { return false }
+                    state.delivered = note
                     return true
                 }
                 guard current else { return }
@@ -792,102 +496,16 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
             }
         }
         guard let chatOwned else { return deliver() }
-        // A Cloud VM names this Mac's tabs only while the Cloud API says it is the person's own (never a teammate's).
+        // task-owner: one owner read per note; a later note supersedes it
         Task { if await chatOwned() { deliver() } }
     }
 
-    /// The fields of a chat summary its names are read from (`AgentTurnStateStore.remoteFields`), each string capped at
-    /// 4096 characters and at most 8 former names: what ``noteChat(_:)`` hands on of another machine's summary.
-    static func chatNames(_ summary: [String: Any]) -> [String: Any] {
-        // By Unicode scalars: one `Character` may stack any number of combining marks.
-        func capped(_ text: String) -> String { String(String.UnicodeScalarView(text.unicodeScalars.prefix(4096))) }
-        var names: [String: Any] = [:]
-        for key in ["sessionId", "title", "titleSource", "lastPrompt", "name", "harness", "family", "displayName"] {
-            if let text = summary[key] as? String { names[key] = capped(text) }
-        }
-        // The turn state (`AgentTurnStateStore.remoteIndicators`): one short word and a flag, never anything else.
-        if let indicator = summary["indicator"] as? String, indicator.utf8.count <= 16 { names["indicator"] = indicator }
-        if let unread = summary["unread"] as? Bool { names["unread"] = unread }
-        if let former = summary["formerNames"] as? [Any] {
-            names["formerNames"] = former.suffix(8).compactMap { ($0 as? String).map(capped) }
-        }
-        return names
-    }
-
-    /// acpmux answers `hasMore`; the page's replay loop reads `more`, so both are set.
-    private static func withMore(_ result: Data) -> Data {
-        guard var object = (try? JSONSerialization.jsonObject(with: result)) as? [String: Any],
-              object["more"] == nil else { return result }
-        object["more"] = object["hasMore"] ?? false
-        return json(object)
-    }
-
-    /// What `_acpmux/watch` attaches with: the newest transcript record only.
-    static let watchPage = AgentSessionPage(limit: 1, kinds: ["transcript"], listing: true)
-
-    private static func page(_ params: [String: Any], method: String) -> AgentSessionPage {
-        let number = { (key: String) -> UInt64? in (params[key] as? NSNumber)?.uint64Value }
-        let kinds = (params["kinds"] as? [Any])?.compactMap { $0 as? String }
-        if method == "_acpmux/watch" { return watchPage }
-        return AgentSessionPage(afterSeq: number("afterSeq"), beforeSeq: number("beforeSeq"),
-                                limit: (params["limit"] as? NSNumber)?.intValue, kinds: kinds,
-                                maxBytes: (params["maxBytes"] as? NSNumber)?.intValue)
-    }
-
-    // MARK: Pushes
-
-    /// One push from the attachment, sent on to the page. Not private: the milestone test pushes records as the daemon sends them.
-    func pushed(_ event: AgentSessionRemoteEvent) {
-        switch event {
-        case .record(let data):
-            guard let record = try? JSONSerialization.jsonObject(with: data) else { return }
-            notify("_acpmux/event", record)
-            if firstTokenIsOwed, Self.isFirstToken(record) { tell("first token") }
-        case .permission(let data):
-            guard let request = try? JSONSerialization.jsonObject(with: data) else { return }
-            notify("_acpmux/permission_pending", request)
-        case .changed(let data):
-            guard let change = try? JSONSerialization.jsonObject(with: data) else { return }
-            // A child's change (the daemon streams only this session's descendants): a new child
-            // joins the chat's Subagents summary and the sidebar's tree.
-            if let changed = change as? [String: Any], let session = changed["session"] as? [String: Any],
-               let id = changed["sessionId"] as? String {
-                // Noted under the session it was checked against, never the one its summary claims.
-                if names(id) { var session = session; session["sessionId"] = id; noteChat(session) } else { noteLinks([session]) }
-            }
-            notify("_acpmux/session_changed", change)
-        case .presence(let data):
-            // Only this chat's set (the daemon streams no other's).
-            guard let presence = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  names(presence["sessionId"]) else { return }
-            notify("_acpmux/presence", presence)
-        case .hostCall(let data):
-            hostCalled(data)
-        case .closed(let reason):
-            Self.logger.info("remote agent attachment ended reason=\(reason, privacy: .public)")
-            // The page reconnects (a fresh wire and daemon connection) and replays from the
-            // newest seq it holds; this attachment's connection ends now.
-            guard close(), let client = state.withLock({ $0.client }) else { return }
-            // task-owner: ends the ended attachment's daemon connection; nothing waits on it
-            Task { await client.close() }
-            state.withLock { $0.onClose }?(1012, reason)
-        }
-    }
-
-    // MARK: Host calls
-
-    /// One call an agent in the chat made on its machine (cmux#66086): checked here against
-    /// ``CloudCallerPolicy`` (the machine is never trusted), run on the chat's own place through
-    /// ``hostCall``, and answered on the attachment. A read-only view, a machine that is not the
-    /// person's own and a wire with no executor refuse every call.
-    private func hostCalled(_ data: Data) {
-        guard let call = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let callID = (call["callId"] as? NSNumber)?.uint64Value,
-              let operation = call["operation"] as? String,
+    /// One call an agent in the chat made on its machine (cmux#66086): checked here against ``CloudCallerPolicy``
+    /// (the machine is never trusted), run on the chat's own place through ``hostCall``, and answered on the attachment.
+    private func hostCalled(_ effect: [String: Any]) {
+        guard let callID = (effect["call_id"] as? NSNumber)?.uint64Value, let operation = effect["operation"] as? String,
               let client = state.withLock({ $0.client }) else { return }
-        let params = call["params"] as? [String: Any] ?? [:]
-        let verdict: CloudCallerPolicy.Verdict = isReadOnly ? .deny(code: Self.readOnly, message: "a read-only view of a chat takes no calls from it")
-            : CloudCallerPolicy().decide(operation: operation, params: params)
+        let verdict = CloudCallerPolicy().decide(operation: operation, params: effect["params"] as? [String: Any] ?? [:])
         let hostCall = hostCall, chatOwned = chatOwned
         // task-owner: one policy check, write and answer per call; its reply ends it
         Task {
@@ -900,8 +518,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
                     answer = (nil, "cloud_policy.not_owner", "only a chat on the person's own Cloud machine may act on this Mac")
                 } else if let hostCall {
                     do {
-                        let result = try await hostCall(action)
-                        answer = (Self.json(result), nil, nil)
+                        answer = (Self.json(try await hostCall(action)), nil, nil)
                     } catch let error as AgentSessionRemoteError {
                         answer = (nil, error.code, error.message)
                     } catch {
@@ -916,34 +533,32 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         }
     }
 
-    // MARK: Helpers
+    // MARK: Rust wire
 
-    /// Marks the wire closed; false when it already was. A wire that noted its chat tells the store it detached, so a
-    /// Cloud chat's turn state never outlives the last live wire (a dropped link leaves no spinner); a late note is dropped.
-    private func close() -> Bool {
-        let notedAt: [(host: String, session: String)]? = state.withLock { state in
-            guard !state.closed else { return nil }
-            state.closed = true
-            state.noted &+= 1
-            defer { state.notedAt = [] }
-            return state.notedAt
-        }
-        guard let notedAt else { return false }
-        if let chatNoted, !notedAt.isEmpty {
-            let token = wireToken
-            MainDelivery().run {
-                for (host, session) in notedAt {
-                    chatNoted([Self.wireKey: token, Self.detachedKey: true, "sessionId": session], host)
-                }
-            }
-        }
-        return true
+    private static func makeWire(_ config: [String: Any?]) -> OpaquePointer? {
+        let text = String(decoding: json(config.compactMapValues { $0 }), as: UTF8.self)
+        return text.withCString { cmux_acpmux_remote_wire_new($0) }
     }
 
-    /// True when `value` names this chat's session (the tab's, or acpmux's id for it).
-    private func names(_ value: Any?) -> Bool {
-        guard let name = value as? String else { return false }
-        return state.withLock { state in state.session != nil && (name == state.session || name == state.resolved) }
+    /// One input to the Rust wire under the lock: its effects.
+    private func input(_ body: (OpaquePointer) -> UnsafeMutablePointer<CChar>?) -> [[String: Any]] {
+        let text = state.withLock { _ in wire.flatMap { Self.taken(body($0)) } }
+        return Self.parsed(text) as? [[String: Any]] ?? []
+    }
+
+    private static func effects(_ raw: UnsafeMutablePointer<CChar>?) -> [[String: Any]] {
+        parsed(taken(raw)) as? [[String: Any]] ?? []
+    }
+
+    /// The Rust wire's text, copied and freed.
+    private static func taken(_ raw: UnsafeMutablePointer<CChar>?) -> String? {
+        guard let raw else { return nil }
+        defer { cmux_acpmux_remote_wire_string_free(raw) }
+        return String(cString: raw)
+    }
+
+    private static func parsed(_ text: String?) -> Any? {
+        text.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) }
     }
 
     /// Legacy text-only prompts. Metadata-bearing text uses content so pasted chips keep it.
@@ -956,137 +571,6 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
             parts.append(text)
         }
         return parts.joined(separator: "\n\n")
-    }
-
-    /// With `afterEarlierPicks`, the call starts once the pick sent before it has answered.
-    private func run(_ id: String?, afterEarlierPicks: Bool = false,
-                     _ work: @escaping @Sendable (any AgentSessionRemoteClient) async throws -> Data) {
-        // A new chat before its first send has no attachment: nothing to page, cancel or detach.
-        guard let client = state.withLock({ $0.client }) else {
-            return reply(id, [:])
-        }
-        guard afterEarlierPicks else {
-            // task-owner: one daemon call per page request; its reply ends it
-            Task { [weak self] in await self?.answer(id, client, work) }
-            return
-        }
-        state.withLock { state in
-            let earlier = state.lastPick
-            // task-owner: one daemon call per pick, after the one before it; its reply ends it
-            state.lastPick = Task { [weak self] in
-                await earlier?.value
-                await self?.answer(id, client, work)
-            }
-        }
-    }
-
-    private func answer(_ id: String?, _ client: any AgentSessionRemoteClient,
-                        _ work: @Sendable (any AgentSessionRemoteClient) async throws -> Data) async {
-        do {
-            let result = try await work(client)
-            emit(id.map { #"{"jsonrpc":"2.0","id":\#($0),"result":"# + String(decoding: result, as: UTF8.self) + "}" })
-        } catch let error as AgentSessionRemoteError {
-            fail(id, code: error.code, message: error.message)
-        } catch {
-            fail(id, code: Self.unsupported, message: String(describing: error))
-        }
-    }
-
-    private func refuse(_ id: String?, _ method: String) {
-        fail(id, code: Self.unsupported, message: "\(method) is not available for a chat on another machine")
-    }
-
-    /// The remote media reader takes a path, not a URL decoration. Keep the extension check at
-    /// this boundary because the page's `image.load` request is untrusted.
-    private static func remoteImagePath(_ text: String) -> String? {
-        guard AgentPaneReplyPaths.isImagePath(text) else { return nil }
-        if text.lowercased().hasPrefix("file://"), let url = URL(string: text), url.isFileURL {
-            let host = url.host(percentEncoded: false) ?? ""
-            guard host.isEmpty || host == "localhost" else { return nil }
-            return url.path(percentEncoded: false)
-        }
-        return text.split(maxSplits: 1, whereSeparator: { $0 == "?" || $0 == "#" }).first.map(String.init)
-    }
-
-    private func refuseReadOnly(_ id: String?, _ method: String) {
-        fail(id, code: Self.readOnly, message: "\(method) is not available on a read-only agent session")
-    }
-
-    private var isReadOnly: Bool {
-        state.withLock { $0.client?.isReadOnly ?? false }
-    }
-
-    private func fail(_ id: String?, code: String, message: String, data: [String: Any] = [:]) {
-        guard let id else { return }
-        let error: [String: Any] = ["code": Self.unsupportedCode, "message": message, "data": data.merging(["code": code]) { $1 }]
-        emit(#"{"jsonrpc":"2.0","id":\#(id),"error":"# + String(decoding: Self.json(error), as: UTF8.self) + "}")
-    }
-
-    /// The `initialize` answer: always `origin: "remote"`; `ownerCloud` only on the person's own Cloud VM;
-    /// the `agent_login` feature where that machine's daemon relays the chat's own sign-in, and
-    /// `agent_login_machine` where a chat with no session yet signs its agent in on its machine.
-    static func initialized(extensions: [String], ownerCloud: Bool, login: Bool = false, side: Bool = false,
-                            fork: Bool = false, machineLogin: Bool = false) -> [String: Any] {
-        var acpmux: [String: Any] = ["origin": "remote", "extensions": extensions]
-        if ownerCloud { acpmux["ownerCloud"] = true }
-        // Fork from here: the page asks `acp.session.fork` only where it is listed (operations.ts).
-        if fork { acpmux["operations"] = [forkMethod] }
-        // A feature, not `capabilities`: a remote chat names no acpmux capability list, and the page
-        // reads an absent list as "try the method" (turnRetry.ts).
-        // `btw_inline`: the page asks `/btw` here, inline (`_acpmux/btw`), not through the host.
-        var features: [String] = (login ? ["agent_login"] : []) + ["btw_inline"] + (side ? ["side_chat"] : [])
-        if machineLogin { features.append("agent_login_machine") }
-        acpmux["features"] = features
-        return ["protocolVersion": 1, "agentCapabilities": [String: Any](), "_meta": ["acpmux": acpmux]]
-    }
-
-    private func reply(_ id: String?, _ result: [String: Any]) {
-        emit(id.map { #"{"jsonrpc":"2.0","id":\#($0),"result":"# + String(decoding: Self.json(result), as: UTF8.self) + "}" })
-    }
-
-    private func notify(_ method: String, _ params: Any) {
-        emit(String(decoding: Self.json(["jsonrpc": "2.0", "method": method, "params": params]), as: UTF8.self))
-    }
-
-    private func emit(_ text: String?) {
-        guard let text else { return }
-        let onFrame = state.withLock { $0.closed ? nil : $0.onFrame }
-        onFrame?(text)
-    }
-
-    /// Tells ``milestone`` `step` once.
-    func tell(_ step: String) {
-        guard let milestone, state.withLock({ $0.told.insert(step).inserted }) else { return }
-        milestone(step)
-    }
-
-    /// Whether a timeline still waits for this chat's first token: a wire with one to tell, open, that has not told it.
-    /// The records are read for it only while this holds.
-    private var firstTokenIsOwed: Bool {
-        milestone != nil && state.withLock { !$0.closed && !$0.told.contains("first token") }
-    }
-
-    /// Tells the first token when it reached the page in a page of records (an attach's first page, or the replay
-    /// after an attachment that dropped) instead of as a push.
-    func tellFirstToken(in page: [String: Any]?) {
-        guard firstTokenIsOwed, let events = page?["events"] as? [Any], events.contains(where: Self.isFirstToken) else { return }
-        tell("first token")
-    }
-
-    /// An agent's text or thinking on its way to the page: the model's first token (the person's own words echoed back
-    /// are a `user_message_chunk`, never this; only a new chat's wire has a timeline to tell, so no older turn's text
-    /// is read). Read from the record's `kind`, as the page reads it, never from the frame's text: the frame is written
-    /// with `session\/update`, its slash escaped.
-    static func isFirstToken(_ record: Any) -> Bool {
-        guard let kind = (record as? [String: Any])?["kind"] as? String else { return false }
-        return kind == "agent_message_chunk" || kind == "agent_thought_chunk"
-    }
-
-    /// A JSON-RPC id as its JSON text (number or string), so the reply carries the same id.
-    private static func idText(_ value: Any) -> String? {
-        guard JSONSerialization.isValidJSONObject([value]),
-              let data = try? JSONSerialization.data(withJSONObject: [value]) else { return nil }
-        return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
     }
 
     static func json(_ object: Any) -> Data {
