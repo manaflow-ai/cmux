@@ -100,12 +100,11 @@ pub fn is_claude_token(token: &str) -> bool {
     if token.len() > KEY_LIMIT {
         return false;
     }
-    let rest = rest.as_bytes();
-    rest.len() > 3
-        && rest[0].is_ascii_digit()
-        && rest[1].is_ascii_digit()
-        && rest[2] == b'-'
-        && rest[3..].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+    let [d0, d1, b'-', body @ ..] = rest.as_bytes() else { return false };
+    d0.is_ascii_digit()
+        && d1.is_ascii_digit()
+        && !body.is_empty()
+        && body.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
 }
 
 /// A Claude setup token or a sign-in file is a subscription (`oauth`);
