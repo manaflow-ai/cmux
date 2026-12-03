@@ -144,11 +144,33 @@ harness's /rename); the person sees the new title.",
 server listening on PORT here, for one day; anyone with the link opens it.",
         cli: &["machine preview"],
         mcp: &["machine_preview"],
-        socket: &["machine_preview"],
+        socket: &["machine_preview", "preview"],
         platform: &[
             "POST /v1/cloud/machines/{machine}/previews/refresh",
             "POST /v1/cloud/machines/{machine}/previews/{port}/links",
+            "/v1/cloud/machines/{machine}/previews/{port}",
         ],
+        state: State::Works,
+    },
+    Verb {
+        id: "browser",
+        line: "Browse: `cmux browser` (or the browser_* tools; the cmux-browser skill) drives this \
+machine's own browser: open pages, read and drive them, screenshots.",
+        cli: &["browser"],
+        // `*` at the end: every tool with that prefix (the browser tools grow; one entry).
+        mcp: &["browser_*"],
+        socket: &[],
+        platform: &[],
+        state: State::Works,
+    },
+    Verb {
+        id: "computer-use",
+        line: "Use this machine's desktop: the cmux-computer-use tools (screenshot, list_windows, \
+click, type_text); `cmux computer-use status` says what is on.",
+        cli: &["computer-use"],
+        mcp: &[],
+        socket: &[],
+        platform: &[],
         state: State::Works,
     },
     Verb {
@@ -297,12 +319,17 @@ pub fn cli_route(words: &[&str]) -> CliRoute {
 
 /// Whether the `cmux` MCP server may offer and run tool `name` on a Cloud machine.
 pub fn mcp_allows(name: &str) -> bool {
-    VERBS.iter().any(|v| v.state == State::Works && v.mcp.contains(&name))
+    VERBS.iter().any(|v| v.state == State::Works && v.mcp.iter().any(|m| mcp_matches(m, name)))
+}
+
+/// Whether table entry `entry` names MCP tool `name`: exactly, or by prefix when it ends in `*`.
+fn mcp_matches(entry: &str, name: &str) -> bool {
+    entry.strip_suffix('*').map_or(entry == name, |prefix| name.starts_with(prefix))
 }
 
 /// The refusal for MCP tool `name` on a Cloud machine: why, when it is a verb not available yet.
 pub fn mcp_missing(name: &str) -> Option<&'static str> {
-    VERBS.iter().find(|v| v.mcp.contains(&name)).and_then(|v| match v.state {
+    VERBS.iter().find(|v| v.mcp.iter().any(|m| mcp_matches(m, name))).and_then(|v| match v.state {
         State::Missing(why) => Some(why),
         State::Works => None,
     })

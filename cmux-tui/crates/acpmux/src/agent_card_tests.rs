@@ -137,11 +137,21 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
         "move-chat",
         "rename-chat",
         "preview",
+        "browser",
         "message-agent",
         "folders",
         "apps",
     ];
     assert_eq!(ids(Place::Cloud, &[]), verbs);
+    // The machine's own desktop shows with its server, once, on the Cloud line.
+    let desktop = ids(Place::Cloud, &[crate::computer_use::mcp::SERVER_NAME]);
+    assert_eq!(desktop.iter().filter(|id| **id == "computer-use").count(), 1, "{desktop:?}");
+    let card = render(
+        &facts(Place::Cloud),
+        &enabled(Place::Cloud, &servers(&[crate::computer_use::mcp::SERVER_NAME])),
+        &no_forks(),
+    );
+    assert!(!card.contains("the person's Mac screen"), "{card}");
     let local =
         ids(Place::Local, &[agent_tools::CMUX_SERVER, crate::computer_use::mcp::SERVER_NAME]);
     assert_eq!(local, vec!["browser", "rich-output", "computer-use", "move"]);

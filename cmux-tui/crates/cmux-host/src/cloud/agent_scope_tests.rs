@@ -97,6 +97,8 @@ fn the_named_verbs_are_all_there() {
         "rename-workspace",
         "preview",
         "message-agent",
+        "browser",
+        "computer-use",
     ] {
         assert!(VERBS.iter().any(|v| v.id == id), "{id}");
     }
@@ -118,6 +120,9 @@ fn the_cli_routes_by_the_table() {
     assert_eq!(cli_route(&["github", "credential", "get"]), CliRoute::Plumbing);
     assert_eq!(cli_route(&["agent", "hook", "emit"]), CliRoute::Plumbing);
     assert_eq!(cli_route(&[]), CliRoute::Plumbing);
+    // The machine's own browser and desktop (the image's agent tools, probed at every bake).
+    assert_eq!(cli_route(&["browser", "repl", "eval"]), CliRoute::Verb("browser"));
+    assert_eq!(cli_route(&["computer-use", "status"]), CliRoute::Verb("computer-use"));
     assert_eq!(cli_route(&["vm", "resize", "dev"]), CliRoute::Refused);
     assert_eq!(cli_route(&["workspace", "list"]), CliRoute::Refused);
     assert_eq!(cli_route(&["machine"]), CliRoute::Refused);
@@ -143,5 +148,42 @@ fn plumbing_never_shadows_a_verb() {
                 "{spelling} is both plumbing and a verb"
             );
         }
+    }
+}
+
+#[test]
+fn the_machines_own_browser_tools_run_over_mcp() {
+    // A bake's agent tools probe calls browser_repl_eval through the cmux MCP server; refusing
+    // it there turned six image bakes red (2026-12-01).
+    for name in
+        ["browser_repl_eval", "browser_repl_open", "browser_back", "browser_devices_add_custom"]
+    {
+        assert!(super::mcp_allows(name), "{name}");
+    }
+    assert!(super::mcp_allows("machine_info"));
+    assert!(!super::mcp_allows("browser"), "the prefix needs its underscore");
+    assert!(!super::mcp_allows("workspace_list"));
+    assert!(super::mcp_missing("workspace_rename").is_some());
+    assert!(super::mcp_missing("browser_repl_eval").is_none());
+}
+
+#[test]
+fn the_browser_host_repl_tools_run_on_a_cloud_machine() {
+    // From #72168: every `browser.repl.*` operation of the browser host's catalog is an MCP tool
+    // the Cloud scope lets through, so a new one cannot be refused by omission.
+    let catalog: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/browser-host-operations.json"
+    )))
+    .expect("the checked-in catalog");
+    let ops = catalog["operations"].as_object().expect("operations");
+    let names: Vec<String> = ops
+        .keys()
+        .filter(|name| name.starts_with("browser.repl."))
+        .map(|name| name.replace('.', "_"))
+        .collect();
+    assert!(names.iter().any(|n| n == "browser_repl_eval"), "{names:?}");
+    for name in names {
+        assert!(super::mcp_allows(&name), "{name} runs on a Cloud machine");
     }
 }
