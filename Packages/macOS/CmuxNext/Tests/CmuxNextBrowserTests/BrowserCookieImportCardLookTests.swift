@@ -147,7 +147,9 @@ import WebKit
         #expect(glass.glassVariant == toast.glassVariant, "the window toasts' glass (Debug Settings > Toasts)")
         #expect(glass.material == toast.material, "the window toasts' material on this Mac")
         #expect((glass.rimView != nil) == (toast.rimView != nil), "the window toasts' rim")
-        #expect(glass.cornerRadius == SurfaceRole.toast.cornerRadius)
+        // Its answers are buttons: the corner rounds from theirs, plus the card's padding (Lawrence 2026-11-15:
+        // "all dialogs needs concentric padding with buttons inside").
+        #expect(glass.cornerRadius == Metrics.buttonContainer(padding: BrowserCookieImportCard.padding).outerRadius)
         #expect(glass.samplesBehindWindow, "the blur (macOS 14 and 15) samples the page behind the overlay window")
     }
 
