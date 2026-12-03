@@ -19,7 +19,8 @@ public nonisolated struct AppsPageConfirmations {
     }
 
     /// The sheet for `op` with `params`, or nil when the call needs none. `detail` is the
-    /// listing (`name`, `scopes: [{scope, reason, risk, optional}]`); without it the sheet names
+    /// listing (`name`, `scopes: [{scope, reason, risk, optional, granted_on_install}]`); the install
+    /// and update sheets list only the rows the install grants. Without it the sheet names
     /// the app id.
     ///
     /// `fromPage` is the App Store page, where the person's Install click is the consent (Leo,
@@ -32,15 +33,17 @@ public nonisolated struct AppsPageConfirmations {
         let app = params["app"]?.stringValue ?? ""
         let name = detail?["name"]?.stringValue ?? app
         let scopes = (detail?["scopes"]?.arrayValue ?? []).compactMap(Scope.init)
+        // What the install grants (the daemon's `granted_on_install`): the card names no more.
+        let granted = scopes.filter(\.grantedOnInstall)
         switch op {
         case "cmux.apps.install":
             let optional = params["grant_optional"]?.boolValue ?? false
             if fromPage, !optional, params["deploy"] == nil { return nil }
-            return PageConfirmation(kind: .install, name: name, scopes: scopes.filter { optional || !$0.optional }.map(\.sheet),
+            return PageConfirmation(kind: .install, name: name, scopes: granted.filter { optional || !$0.optional }.map(\.sheet),
                                     detail: sourceLine(detail), deployTarget: params["deploy"]?["target"]?.stringValue,
                                     bind: boundCommit(detail))
         case "cmux.apps.update":
-            return PageConfirmation(kind: .update, name: name, scopes: scopes.filter { !$0.optional }.map(\.sheet), detail: sourceLine(detail))
+            return PageConfirmation(kind: .update, name: name, scopes: granted.filter { !$0.optional }.map(\.sheet), detail: sourceLine(detail))
         case "cmux.apps.uninstall":
             return PageConfirmation(kind: .uninstall, name: name)
         case "cmux.apps.set":
@@ -78,12 +81,15 @@ public nonisolated struct AppsPageConfirmations {
     private struct Scope {
         let sheet: PageConfirmation.Scope
         let optional: Bool
+        /// The install grants it; a daemon from before the mark sends none: listed as before.
+        let grantedOnInstall: Bool
 
         init?(_ value: JSONValue) {
             guard let scope = value["scope"]?.stringValue else { return nil }
             sheet = PageConfirmation.Scope(scope: scope, reason: value["reason"]?.stringValue ?? "",
                                            risk: value["risk"]?.stringValue ?? "standard")
             optional = value["optional"]?.boolValue ?? false
+            grantedOnInstall = value["granted_on_install"]?.boolValue ?? true
         }
     }
 }
