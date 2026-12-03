@@ -14,8 +14,15 @@ import Testing
         defaults.set(true, forKey: DeveloperOptions.relayOnlyKey)
         defaults.set("scroll,tui", forKey: DeveloperOptions.terminalDemoPhasesKey)
         defaults.set(true, forKey: "cmuxMobile.setupComplete")
+        defaults.set("today", forKey: "devswitch.tabs.history")
+        defaults.set("b", forKey: "devswitch.some.lane")
+        defaults.set("today", forKey: "tabs-history-style")
 
         DeveloperOptions.removeStoredValues(from: defaults)
+
+        // Every developer switch goes too, catalog or not: feature code reads them in any build.
+        #expect(DevSwitches.storedKeys(in: defaults).isEmpty)
+        #expect(defaults.object(forKey: "tabs-history-style") == nil)
 
         for key in DeveloperOptions.storedKeys {
             #expect(defaults.object(forKey: key) == nil, "\(key) survived")
