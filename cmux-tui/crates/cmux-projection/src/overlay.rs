@@ -985,6 +985,16 @@ impl Overlay {
     fn ino_of(&self, path: &str, node: &Node) -> u64 {
         let mut inner = self.lock();
         let Node::Upper(stat) = node else { return self.name_ino(&mut inner, path) };
+        // `node` was read before the lock: another thread may have deleted or moved the file
+        // since, and a number given to a name that no longer holds it would stay behind for the
+        // next file of that name. So read the name again under the lock.
+        let Ok(now) = self.upper.stat(path) else {
+            // Gone: a number nothing keeps, for the caller's answer about the file it saw.
+            let ino = inner.next;
+            inner.next += 1;
+            return ino;
+        };
+        let stat = if (now.dev, now.ino) == (stat.dev, stat.ino) { stat } else { &now };
         // A folder has no other names, however many links its `..` entries make.
         let nlink = if stat.is_dir() { 1 } else { stat.nlink };
         Self::upper_ino(self, &mut inner, path, (stat.dev, stat.ino), nlink)
