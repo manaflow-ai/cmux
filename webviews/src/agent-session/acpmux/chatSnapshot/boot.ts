@@ -7,7 +7,7 @@
 // here and opens as before; one written at another size draws the pane's chrome only (shared.ts
 // `fitsChromeOnly`).
 import { paintSnapshot } from "./paint";
-import { askEarlyOpen } from "./earlyOpen";
+import { askEarlyOpen, reportCopyShown } from "./earlyOpen";
 import {
   SNAPSHOT_BOOT_GLOBAL,
   SNAPSHOT_GLOBAL,
@@ -34,7 +34,12 @@ function boot(): void {
       !paintSnapshot(document, value, {
         // The live side as it is when the copy's sheet loaded: the bundle may have started since.
         wanted: () => !(globals[SNAPSHOT_LIVE_GLOBAL] as SnapshotLive | undefined)?.drawn,
-        shown: () => (globals[SNAPSHOT_LIVE_GLOBAL] as SnapshotLive | undefined)?.painted?.(),
+        // The bundle's hook when it is in; else the host hears it now, not once the bundle loaded.
+        shown: () => {
+          const painted = (globals[SNAPSHOT_LIVE_GLOBAL] as SnapshotLive | undefined)?.painted;
+          if (painted) painted();
+          else reportCopyShown();
+        },
       })
     )
       globals[SNAPSHOT_MISS_GLOBAL] = misfit(value, document) ?? "engine";

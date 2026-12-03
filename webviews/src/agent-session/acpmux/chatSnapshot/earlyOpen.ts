@@ -74,6 +74,26 @@ function call(method: string, params: Record<string, unknown>, id: number): Prom
   return Promise.resolve({ ok: false as const });
 }
 
+/// The global the boot script sets once it told the host the drawn copy shows (``reportCopyShown``).
+export const COPY_PAINT_REPORTED_GLOBAL = "__cmuxCopyPaintReported";
+
+/// Tells the host the chat's drawn copy shows (`pane.painted {copy}`), from the boot script, the moment it
+/// does: the host keeps its cover (a reload's, a new document's, the first open's loading state) up until a
+/// paint report, and the bundle's own report (live.ts `reportChatSnapshot`) waits for the bundle to load.
+/// After a health reload on a loaded Mac that took 35 s and 70 s, a blank cover and its spinner over a page
+/// that had drawn the chat already (Leo's NIGHTLY, 2026-12-01 04:55Z `reload-cover-ended first_paint_ms`;
+/// Leo: "where you could instead just simply like not flicker the spinner like that. Just show what should
+/// be there."). False on a page the app does not host, or a parked spare.
+export function reportCopyShown(): boolean {
+  const globals = self as unknown as Record<string, unknown>;
+  if (globals[COPY_PAINT_REPORTED_GLOBAL] || globals.__cmuxPageParked === true) return false;
+  const { page, agent } = handlers();
+  if (!page && !agent) return false;
+  globals[COPY_PAINT_REPORTED_GLOBAL] = true;
+  void call("pane.painted", { drewKeptTail: true, copy: true }, EARLY_CALL_ID - 1).catch(() => undefined);
+  return true;
+}
+
 /// Asks the handshake and the socket now, on a page the app hosts. Not on a parked spare (no routes
 /// yet; it holds every call until the claim, pageClient.ts) or a page that asked already.
 export function askEarlyOpen(now: () => number = () => performance.now()): void {
