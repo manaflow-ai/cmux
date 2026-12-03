@@ -256,8 +256,7 @@ fn a_hookless_agy_session_is_kept_after_a_signal_and_forgotten_after_it_quits() 
     let (harness, pid_file, quit_file) = hookless_agy_harness("respawn-agy-hookless-end");
     let name = "agy-hookless-end";
     let (terminal_id, _incarnation, surface) = start_default_shell(&harness, name);
-    let has_session =
-        |agent: Option<&str>| agent.is_some_and(|agent| agent.contains(AGY_SESSION));
+    let has_session = |agent: Option<&str>| agent.is_some_and(|agent| agent.contains(AGY_SESSION));
 
     send_line(&harness.socket, surface, "agy --dangerously-skip-permissions");
     wait_for_screen(&harness.socket, surface, "agy-running");
@@ -282,7 +281,5 @@ fn a_hookless_agy_session_is_kept_after_a_signal_and_forgotten_after_it_quits() 
         std::thread::sleep(Duration::from_millis(50));
     }
     fs::write(&quit_file, "").unwrap();
-    wait_for_relaunch_agent(&harness, &terminal_id, "agy quit on its own", |agent| {
-        agent.is_none()
-    });
+    wait_for_relaunch_agent(&harness, &terminal_id, "agy quit on its own", |agent| agent.is_none());
 }

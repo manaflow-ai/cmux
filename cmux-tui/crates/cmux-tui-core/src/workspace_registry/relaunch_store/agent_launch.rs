@@ -101,7 +101,7 @@ pub(crate) fn agent_launch_from_job(
 
 /// Programs that run a CLI's script file rather than launch the CLI by name:
 /// a word before the program word that is one of these is not a wrapper.
-const INTERPRETERS: &[&str] = &[
+pub(super) const INTERPRETERS: &[&str] = &[
     "node", "bun", "deno", "npx", "bunx", "sh", "bash", "zsh", "dash", "ksh", "fish", "env",
     "python", "python3", "ruby", "perl",
 ];
@@ -335,7 +335,7 @@ fn stored_args(harness: &str, args: Vec<String>) -> Vec<String> {
 /// JS entry an npm install runs under `node` (`.../claude-code/cli.js`,
 /// `.../codex.js`), or the binary Muse Code's `muse` launcher `exec`s
 /// (`~/.local/bin/muse-bin-1.4.14-R7309.1`).
-fn is_program(harness: &str, argument: &str) -> bool {
+pub(super) fn is_program(harness: &str, argument: &str) -> bool {
     let name = Path::new(argument).file_name().and_then(|name| name.to_str()).unwrap_or_default();
     name == harness_program(harness)
         || name == format!("{harness}.js")
