@@ -242,7 +242,7 @@ import Testing
     }
 
     /// A message deleted for me never comes back through a live change that lands below a
-    /// detached window: not in the window, not on the device.
+    /// detached window: not in the window, not in the snapshot of the newest, not on the device.
     @Test func aDeletedMessageStaysOffTheDeviceWhileDetached() async throws {
         let (backend, store, cache) = try await loadedStore(total: 400, pages: 8)
         defer { cache.removeAll() }
@@ -255,6 +255,8 @@ import Testing
         edited.text = "edited after delete"
         store.apply(.message(edited, eventSeq: 401))
         cache.flush()
+        // Neither the snapshot of the newest (what a later open shows first) nor the device's rows.
+        #expect(cache.cached("k")?.messages.contains { $0.id == "m300" } == false)
         let stored = await cache.newer("k", afterSeq: 299, limit: 1)
         #expect(stored?.messages.first?.id != "m300")
         try await readNewerToTheEnd(store)
