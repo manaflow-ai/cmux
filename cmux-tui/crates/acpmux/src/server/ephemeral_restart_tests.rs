@@ -1,4 +1,5 @@
-#![cfg(acpmux_tests_server)]
+// The running turn waits on a FIFO (libc::mkfifo), which Windows has no form of.
+#![cfg(all(acpmux_tests_server, unix))]
 //! A connection the daemon's own restart closes leaves its ephemeral sessions, turn and all, to
 //! the next daemon (`ephemeral.rs` `kept_for_next_daemon`); a client that leaves still purges
 //! them. A lane host, 2026-12-01: a self-update restart closed the connections of two `acpmux run

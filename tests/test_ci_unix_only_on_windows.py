@@ -348,6 +348,22 @@ class Quiet(unittest.TestCase):
         """), [])
 
 
+class BuildScriptCfgs(unittest.TestCase):
+    def test_acpmux_shard_cfgs_count_as_set(self):
+        self.assertEqual(scan("""
+            #[cfg(all(test, acpmux_tests_server))]
+            mod tests {
+                fn f() { use std::os::unix::fs::PermissionsExt; }
+            }
+        """), ["`std::os::unix` is unix-only"])
+
+    def test_names_match_acpmux_build_rs(self):
+        build = (ROOT / "cmux-tui/crates/acpmux/build.rs").read_text()
+        shards = re.search(r"const SHARDS: \[&str; \d+\] = \[([^\]]*)\]", build).group(1)
+        names = {f"acpmux_tests_{s}" for s in re.findall(r'"(\w+)"', shards)}
+        self.assertEqual(uow.BUILD_SCRIPT_CFG_NAMES, names)
+
+
 class Speed(unittest.TestCase):
     def test_real_acpmux_under_budget(self):
         # The gate's budget: it reads acpmux, cmux-fault, cmux-tui-core and cmux-tui (about 6,000 files, 80 MB; with cmux-host and cmux-browser-host, every crate cmux-tui-windows-check builds) in
