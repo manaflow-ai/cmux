@@ -231,6 +231,13 @@ public final class AndroidEmulatorController: Sendable {
         var format = Android_Emulation_Control_ImageFormat()
         format.format = .png
         let image: Android_Emulation_Control_Image = try await channel.unary("getScreenshot", format)
+        // The emulator answers with an empty image while its display is off.
+        guard !image.image.isEmpty else {
+            throw EmulatorGRPCError(
+                code: EmulatorGRPCError.unavailable,
+                message: "The display is off. Wake it (cmux android key power) and retry."
+            )
+        }
         return image.image
     }
 
@@ -249,9 +256,10 @@ public final class AndroidEmulatorController: Sendable {
         let _: Google_Protobuf_Empty = try await channel.unary("sendTouch", event)
     }
 
-    /// Runs `body` after a press and always lifts the finger at `release`, even when `body`
-    /// is cancelled or throws. The lift runs in an unstructured task so a cancelled caller
-    /// cannot cancel it.
+    /// Runs `body`, which starts with the press, and always lifts the finger at `release`
+    /// when it fails or is cancelled, including when the press itself fails: the emulator
+    /// may have applied a press whose reply was lost. The lift runs in an unstructured task
+    /// so a cancelled caller cannot cancel it.
     private func withPressedTouch(
         releaseAt release: @escaping @Sendable () -> (x: Int, y: Int),
         _ body: () async throws -> Void
@@ -266,16 +274,16 @@ public final class AndroidEmulatorController: Sendable {
     }
 
     public func tap(x: Int, y: Int) async throws {
-        try await touch(x: x, y: y, pressed: true)
         try await withPressedTouch(releaseAt: { (x, y) }) {
+            try await touch(x: x, y: y, pressed: true)
             try await Task.sleep(for: .milliseconds(40))
             try await touch(x: x, y: y, pressed: false)
         }
     }
 
     public func longPress(x: Int, y: Int, duration: Duration = .milliseconds(800)) async throws {
-        try await touch(x: x, y: y, pressed: true)
         try await withPressedTouch(releaseAt: { (x, y) }) {
+            try await touch(x: x, y: y, pressed: true)
             try await Task.sleep(for: duration)
             try await touch(x: x, y: y, pressed: false)
         }
@@ -286,9 +294,9 @@ public final class AndroidEmulatorController: Sendable {
         let steps = max(8, total / 16)
         let endX = Int(end.x.rounded()), endY = Int(end.y.rounded())
         let pause = Duration.milliseconds(total / steps)
-        try await touch(x: Int(start.x.rounded()), y: Int(start.y.rounded()), pressed: true)
-        // Once the finger is down, any failure or cancellation still lifts it.
+        // From the press on, any failure or cancellation still lifts the finger.
         try await withPressedTouch(releaseAt: { (endX, endY) }) {
+            try await touch(x: Int(start.x.rounded()), y: Int(start.y.rounded()), pressed: true)
             try await Task.sleep(for: pause)
             for step in 1...steps {
                 let fraction = Double(step) / Double(steps)
