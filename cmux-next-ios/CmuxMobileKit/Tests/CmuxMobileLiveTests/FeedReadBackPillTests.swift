@@ -57,7 +57,11 @@ import UIKit
         // The asks are the list's last rows, so the offset is clamped at its end: the row at the top is
         // one of them (e31 on an iPhone 17 Pro), whichever it is.
         let before = Self.topRow(table)
-        try #require(before.flatMap { Int($0.dropFirst()) }.map { $0 < 40 } == true, "the reader is not at the asks: \(before ?? "none") at the top")
+        // Typed steps, not one chain in the macro: the chain timed out the type checker in a combined build.
+        let beforeName: String = before ?? "none"
+        let beforeNumber: Int? = before.flatMap { (name: String) -> Int? in Int(name.dropFirst()) }
+        let atTheAsks: Bool = beforeNumber.map { (number: Int) -> Bool in number < 40 } ?? false
+        try #require(atTheAsks, "the reader is not at the asks: \(beforeName) at the top")
         let deadline = Date().addingTimeInterval(10)
         while store.olderOnDisk == 200 || store.isLoadingOlder, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(16))

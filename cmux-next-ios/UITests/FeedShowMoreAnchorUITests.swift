@@ -19,7 +19,7 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
 
         // The Finished filter: plain events only (no ask cards), most with long bodies.
         app.buttons["Finished"].firstMatch.tap()
-        let list = app.tables["feed.list"]
+        let list = app.collectionViews["feed.list"]
         let bar = app.navigationBars["Feed"]
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         let tabBarTop = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame.minY : list.frame.maxY

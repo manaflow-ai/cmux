@@ -16,7 +16,7 @@ is `-cmux-mobile-paged-lab DIRECTION:SCENARIO` (`CmuxMobileShell/PagedListLabRoo
 | No blank edge on a fling | The next page is asked for 2 screens before the edge (`UIScrollView.pagedScreensToEdge`), on every scroll step and after every update | `test*FlingsMeetRowsWithoutHitches`: >90 rows read during flings |
 | `.up` opens at, and stays on, the newest row | Each layout pass of a following list re-pins to the bottom (keyboard, rotation, a sent row, a row that grew). A short list sits at the bottom (top inset). A reader in the middle keeps the bottom edge's distance when the height changes | `testUpStaysOnNewestThroughKeyboardAndSend`, `testUpLiveRowsKeepAReaderAboveInPlace` |
 | Every state | First page: loading, failed (read again on its own, `AutoRetry`; past the quiet bound it says why, with no button), empty. Edge: more/loading (spinner), failed + Try Again, end (optional label). The spinner and the end are one height (52 pt); the failed state is taller (its message, then Try Again). An edge that changes state on screen moves no row being read: in an `.up` list read at its oldest end the edge grows upward, its Try Again stays in view | `testLoadingFirstPage`, `testFirstPageFailureRetriesOnItsOwn`, `testEmpty`, `testEdgeFailureThenTryAgain`, `testEndOfList`, `PagedListEdgeStateTests` |
-| Bounded memory | Cells are reused (O(rows on screen) views). The height cache is pruned to live rows on every update. With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
+| Bounded memory | Cells are reused (O(rows on screen) views). Row heights are kept per text size (three sizes) in an LRU table bounded by `heightCap(rows:)` (four times the rows held, at least 1000); a row that leaves keeps its height (and the value it was measured for) up to `absentHeightCap(rows:)` (as many as the rows held, at least 250), so a cleared filter measures nothing again ("Heights per text size"). With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
 | No layout shift in any frame, under load | The per-frame shift measure ("Stress bench") fails a frame where the row being read moved for a reason other than the scroll | `PagedListStressUITests` (direction × speed × load), the `ios-pagedlist` bench |
 | New rows at the newest end slide in | A critically damped spring on the display link ("New rows at the newest end") | `testUpStaysOnNewestThroughKeyboardAndSend`, `testDownNewRowSlidesInAtTheTop` (slide frames > 5) |
 | The rows ride a composer and the keyboard | `pagedBottomAccessory` pins any view to `keyboardLayoutGuide`; the list's bottom edge is its top ("Bottom edge", "Bottom accessory") | `testUpComposerRidesTheKeyboardMidList` |
@@ -63,10 +63,9 @@ spinner at the side still reading. A screen that keeps a small section as its ow
 (a few rows at most, which it can bound, such as recovery panels) passes it as another section; it is not
 counted in the window and must stay bounded on its own.
 
-Not yet (owner: the PagedList library, next PR): an animated slide when a row moves between sections at
-rest at the top; holding reorders until a scroll ends; a per-row context menu (`pagedContextMenu`); row
-heights kept per text size (`textSizeChanged` empties them today); holding updates while the list is off
-screen; edit mode (EditButton's delete circles, `.onDelete`) for Settings Devices.
+Moves between sections at rest at the top, reorders held until a scroll ends, the row context menu,
+heights per text size, updates held off screen and edit mode are in "Holding updates", "Heights per
+text size" and "Context menu and edit mode" below.
 
 ## Bottom edge
 
@@ -95,6 +94,13 @@ A screen with no accessory and no newest-rows indicator keeps the plain list (no
 past the home indicator and behind the keyboard, so no row shows under or below the composer; without
 `background:` the view draws its own (or none). The host ignores only the keyboard and the bottom
 container safe area when an accessory is set, so the rows still stop under a navigation bar or banner.
+`.pagedBottomInset(room)` keeps room under the last row clear (a floating button over the list's
+bottom): it is part of the list's bottom inset, added to an accessory's, so the last row scrolls clear of
+it and `PagedListControl.visibleBottom` and `scrollTo(_:at: .visible)` end above it. The list's bottom
+inset is the library's only while there is an accessory or a room: a list with neither (a host with only
+a newest-rows indicator, or a plain list) leaves the screen's own bottom inset alone (the Feed's inset
+for an open reply's keyboard), and when the last of them goes the inset the library set goes back to 0,
+once.
 
 ## New rows at the newest end
 
@@ -173,6 +179,106 @@ the list's first layout pass draws the rows (or the empty state) and a sheet sli
 shown, as a refresh does. A windowed model keeps only its window of the page in memory, as with any
 page. A source that reads over the network leaves it nil (the default) and keeps the async first
 page. Tests: `PagedListFirstPageTests`.
+
+## Scrolling from the screen
+
+`PagedListControl<ID>` (one per list, `@State`, attached with `.pagedControl(_:)`) lets a screen move
+its list: `scrollTo(id, at: .top | .center | .visible, animated:, completion:)` and read
+`visibleBottom` and `frame(of:)` (both measured from the top of the list's bounds, which sits under
+the bars: the visible area starts at the list's top content inset, so a row under the bars can have a
+positive `minY`). The completion runs once with
+`.arrived`, `.interrupted` (a finger, the status bar's scroll to top, the newest-rows jump, another
+scroll; a scroll asked while a finger is on the list, the newest-rows slide runs, or from the completion
+of a scroll a finger or the jump interrupted is refused this way, as is a jump that rows sizing on the
+way kept from reaching the row) or `.notHeld` (the list doesn't show
+that row, or was released mid-scroll). `scrollTo` never
+loads a row and never retries: on `.notHeld` the screen brings the row in first (a windowed model's
+reader) and calls `scrollTo` again once the list shows it.
+An animated scroll rides a spring whose target is read each frame, so rows that land or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
+the shift measure counts it as explained, and the place it ends at is kept.
+
+### Moving the reader
+
+`PagedListModel.readingID` is the row the list last reported being read (a windowed model; nil before
+it reports one, after `showNewest()`, and always for an unbounded model). A screen that swaps the
+list's rows out for a while (a search) keeps it and scrolls back to it after. `model.focus(on: id)`
+brings row `id` into a windowed model's window, around its middle, and makes it the reader: the row
+comes back from disk first; until it does the list keeps the rows it shows (their edges spin), never
+an empty list. For about a second, and until the list reports the row, the reports of other rows don't
+move the window off it. The screen then scrolls to it with `PagedListControl.scrollTo`; a `.notHeld`
+(the row had not landed yet) is asked again on a later turn. It returns false for a row the model hasn't read (its page is still to come) and true,
+moving nothing, for an unbounded model.
+
+### A finger began dragging
+
+`.pagedOnDragBegan { }` runs when a finger starts dragging the list (`scrollViewWillBeginDragging`),
+not for the list's own slides or a scroll the screen asked for: a screen that started work on a row's
+touch-down (a terminal's attach ahead) lets it go when the press turns into a scroll. `pagedProbe`'s
+`scrolling` is the bench's hook; screens use this one.
+
+## UIKit rows
+
+`.pagedUIKitRows({ item in UIContentConfiguration }, height: { item, width in CGFloat? })` draws a
+plain list's rows with the screen's own UIKit content configuration (its content view is reused in
+place as rows scroll) at the height the screen gives for the width, with no hosting view and no
+SwiftUI sizing pass per row; a nil height is measured by Auto Layout. For rows the screen lays out
+itself, off the main thread (the Feed's TextKit rows). `row` is not used for them, the rows draw their
+own pressed state, and an `.insetGrouped` list ignores it. `height` is for the row's full width; a row
+showing its delete control while the list edits is measured by Auto Layout instead. Swipe actions, the context menu and edit mode
+work as for SwiftUI rows.
+
+## Moves the list didn't make
+
+An offset set at rest by no one in the list (a screen's `scrollToItem`, VoiceOver's three-finger page, a
+rig's display link, a UI test's scroll) is the reader's move, as a finger's is: whether the list follows
+its newest row is taken again from where it now is, and the next layout pass takes the place again
+instead of putting the old one back, so rows that arrive next leave the reader where they moved to (I8-3).
+Not counted: a single move while the newest-rows slide runs (UIKit settling a row mid-slide), a move while a
+screen scroll or the list's own reads run, and UIKit's
+moves for a geometry change (the list's size or insets differ from its last own layout pass), which keep the reader
+as before. Not counted either: a move while the list is off screen or not loaded yet, or one that lands in the
+same turn as a size or inset change (that pass keeps the reader); and a move at rest in the same pass as a
+bottom-edge move (the keyboard) takes the new place without riding the edge. Moves away from the newest row
+on three frames in a row while the slide runs (a rig's display link, an app's auto-scroll starting at the top)
+stop the slide and count as the reader's: the slide would fold each one in and never settle. A move at rest
+while a correction for a row that sized itself above is still owed is not counted (it may be UIKit paying
+it); the next pass keeps the reader, and a rig's next step counts. Tests:
+`PagedListOutsideMoveTests`.
+
+## Holding updates
+
+- **Off screen.** A list with a screen pushed over it is never diffed (only a text size change or
+  edit mode turning on or off lays it out again, to size its rows): the latest update
+  waits and applies as it comes back, before the first frame it draws.
+- **Reorders while scrolling** (`.pagedHoldsReorders()`): an update that shows the same rows in another
+  order or other sections (a row into or out of Needs You, a pin) waits while a finger or a fling moves
+  the list; the rows' values and the headers update in place. It lands in one pass when the list rests
+  (the scroll's end callbacks, or a 0.1 s rest check for a scroll that ends with none). At rest at the
+  top the rows slide to their places (none with Reduce Motion); below it the row being read stays put.
+  Rows that arrive or leave apply at once.
+
+## Heights per text size
+
+Each row's measured height is kept per text size (the cell's own trait), for the value and width it was
+measured at: a text size change and back measures nothing again. The three sizes shown last are kept.
+A row the list stops showing keeps its height, so a search or filter that is cleared measures no row
+again. Such a row's entry keeps the value it was measured for, so rows the list no longer holds are
+capped separately at `absentHeightCap(rows:)` (as many as it holds, at least 250) per size: a windowed
+model's spilled values are not kept in memory here beyond that. Each size has a full-width table and an edit-mode one, each bounded
+by `heightCap(rows:)` (four times the rows held, at least 1000); the heights used longest ago go first.
+A row showing its delete control (edit mode) is narrower: its height is kept apart from the full-width
+one, and entering or leaving edit mode sizes rows again with the reader kept in place.
+
+## Context menu and edit mode
+
+`.pagedContextMenu { item in UIMenu? }` builds a row's long-press menu from its value as the menu
+opens (nil: no menu for that row). `.pagedEditable { item in Bool }` makes the screen's `EditButton`
+show the delete control on the rows it accepts, which reveals their trailing swipe actions. While a
+row's `.pagedContextMenu` menu is open (not a row's own SwiftUI `.contextMenu`), a reorder waits as it does under a finger (`.pagedHoldsReorders()`) and lands when
+the menu closes; a scroll asked from the screen, the status bar's scroll to top and the newest-rows slide hold them the
+same way until they end. A list with no
+`.pagedContextMenu` answers none of UIKit's menu methods, so rows with their own SwiftUI `.contextMenu`
+keep theirs.
 
 ## Stress bench
 

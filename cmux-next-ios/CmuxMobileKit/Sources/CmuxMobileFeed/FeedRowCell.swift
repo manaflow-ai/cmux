@@ -788,10 +788,11 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         return !body.bounds.contains(row.convert(point, to: body))
     }
 
-    private func enclosingTable() -> UITableView? {
+    /// The list the row is in (PagedList's collection view, or a table).
+    private func enclosingTable() -> UIScrollView? {
         var view = superview
-        while let current = view, !(current is UITableView) { view = current.superview }
-        return view as? UITableView
+        while let current = view, !(current is UITableView || current is UICollectionView) { view = current.superview }
+        return view as? UIScrollView
     }
 
     /// Opens a link as a tap on it does: a cmux link in the app, a web link in Safari.

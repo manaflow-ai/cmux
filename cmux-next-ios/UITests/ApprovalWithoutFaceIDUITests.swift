@@ -18,7 +18,7 @@ final class ApprovalWithoutFaceIDUITests: XCTestCase {
         app.launch()
         app.passFirstRunSetup()
 
-        let list = app.tables["feed.list"]
+        let list = app.collectionViews["feed.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 30), "the Feed's table\n\(app.debugDescription)")
         let permission = list.cells["feed.row.f-permission"]
         XCTAssertTrue(permission.waitForExistence(timeout: 10), "a permission row\n\(app.debugDescription)")

@@ -33,8 +33,12 @@ import UIKit
 /// under load took 40-118 s (feed15-red-2 c4876285); a timer could not know when placing ends. The
 /// measure starts with the load. `CMUX_MOBILE_FEED_STRESS_HEADER=S`
 /// shows and clears the Feed's refresh error every S seconds once the load starts: the header
-/// changes height away from the top. The reading is the table's accessibility label:
+/// changes height away from the top. The reading is the list's accessibility label:
 /// `shift samples=… shifted=… max=… arrivals=…`.
+///
+/// The list is the Feed's table or its PagedList collection view: either way the probe reads the event
+/// rows from the list's own row geometry (`rowTops`), each as its `feed.row.<id>` identifier and its top
+/// in the list's content, and counts arrivals by the list's row count (`rowCount`).
 @MainActor
 final class FeedShiftProbe {
     static let shared = FeedShiftProbe()
@@ -47,7 +51,11 @@ final class FeedShiftProbe {
     private var started = false
     static let headerEvery: TimeInterval? = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_STRESS_HEADER"].flatMap(Double.init)
 
-    private weak var table: UITableView?
+    private weak var table: UIScrollView?
+    /// The list's event rows, each as `feed.row.<id>` and its top in the list's content.
+    private var rowTops: () -> [(String, CGFloat)] = { [] }
+    /// How many event rows the list holds (arrivals are counted by its growth).
+    private var rowCount: () -> Int = { 0 }
     private var token: FrameClock.Token?
     private var measuring = false
     private var isCorrecting = false
@@ -75,8 +83,25 @@ final class FeedShiftProbe {
 
     /// The Feed's table: the measure starts when the test's signal comes.
     func attach(_ table: UITableView) {
+        attach(table, rowCount: { [weak table] in
+            guard let table, table.numberOfSections > 1 else { return 0 }
+            return table.numberOfRows(inSection: 1)
+        }, rowTops: { [weak table] in
+            table?.visibleCells.compactMap { cell in
+                guard let id = cell.accessibilityIdentifier, id.hasPrefix("feed.row.") else { return nil }
+                return (id, cell.frame.minY)
+            } ?? []
+        })
+    }
+
+    /// The Feed's list (its PagedList collection view, or the table): the measure starts when the test's
+    /// signal comes. `rowTops`: the event rows on screen, `feed.row.<id>` and each one's top in the list's
+    /// content; `rowCount`: the event rows the list holds.
+    func attach(_ table: UIScrollView, rowCount: @escaping () -> Int, rowTops: @escaping () -> [(String, CGFloat)]) {
         guard Self.enabled, self.table == nil else { return }
         self.table = table
+        self.rowCount = rowCount
+        self.rowTops = rowTops
         lastOffset = table.contentOffset.y
         // A Darwin notification, which a UI test can post across processes. The callback may come
         // on any thread; it hops to the main actor. The probe is a process-long singleton, so the
@@ -160,9 +185,7 @@ final class FeedShiftProbe {
         }
     }
 
-    private func rows(_ table: UITableView) -> Int {
-        table.numberOfSections > 1 ? table.numberOfRows(inSection: 1) : 0
-    }
+    private func rows(_ table: UIScrollView) -> Int { rowCount() }
 
     private func frame(at now: CFTimeInterval) {
         guard let table else { return }
@@ -174,10 +197,7 @@ final class FeedShiftProbe {
         let maxOffset = table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom
         let atEdge = top <= 0.5 || table.contentOffset.y >= maxOffset - 0.5
         let visibleTop = table.contentOffset.y + table.adjustedContentInset.top
-        let rows = table.visibleCells.compactMap { cell -> (String, CGFloat)? in
-            guard let id = cell.accessibilityIdentifier, id.hasPrefix("feed.row."), cell.frame.minY >= visibleTop - 0.5 else { return nil }
-            return (id, cell.frame.minY)
-        }
+        let rows = rowTops().filter { $0.1 >= visibleTop - 0.5 }
         let named = watched.flatMap { name in rows.first { $0.0 == name } }
         let read = named ?? rows.min { $0.1 < $1.1 }
         // The rows above the read row: none of them may move either (SH-11).
@@ -195,17 +215,29 @@ final class FeedShiftProbe {
         }
         guard let read, let last, last.id == read.0, !atEdge else { return }
         let screenY = read.1 - table.contentOffset.y
+        // A frame against the deceleration counts only when the read row moved on screen with it.
+        let against = Self.againstSeen(againstShift, rowMove: screenY - last.screenY)
+        if against > 0 { againstFrames += 1 }
         // The row's on-screen move, against the scroll's: content scrolled by `explained` moves rows by its negative.
-        let shift = max(abs((screenY - last.screenY) + explained), againstShift)
+        let shift = max(abs((screenY - last.screenY) + explained), against)
         samples += 1
         if shift > 0.5 { shiftedFrames += 1 }
         if shift > maxShift { maxShift = shift }
         if samples % 10 == 0 || shift > 0.5 { publish() }
     }
 
+    /// A frame the deceleration rule flagged (`against`, its size) as the reader saw it: it counts only when
+    /// the read row moved more than half a point on screen in it (`rowMove`). A deceleration that only ran
+    /// slower than the last frame (UIKit's clock, a short or dropped frame, a held main thread) with the row
+    /// still moved nothing the reader looks at.
+    nonisolated static func againstSeen(_ against: CGFloat, rowMove: CGFloat) -> CGFloat {
+        guard against > 0, abs(rowMove) > 0.5 else { return 0 }
+        return against
+    }
+
     /// A decelerating frame's move against the deceleration (a reversal, or a drop below half the
     /// last frame's move): its size, else 0. Logs each decelerating frame's velocity.
-    private func checkDeceleration(_ table: UITableView, at now: CFTimeInterval) -> CGFloat {
+    private func checkDeceleration(_ table: UIScrollView, at now: CFTimeInterval) -> CGFloat {
         defer { decelMove = 0 }
         guard table.isDecelerating, !table.isTracking else {
             lastDecel = nil
@@ -223,7 +255,6 @@ final class FeedShiftProbe {
                 let dropped = abs(before) > 240 && abs(v) < abs(before) * 0.5
                 if reversed || dropped {
                     against = abs(move - before * CGFloat(now - previous.at))
-                    againstFrames += 1
                 }
                 log.notice("FEEDSHIFT decel t=\(now, format: .fixed(precision: 3)) move=\(Double(move), format: .fixed(precision: 2)) v=\(Double(v), format: .fixed(precision: 1)) prev_v=\(Double(before), format: .fixed(precision: 1))\(against > 0 ? " AGAINST" : "", privacy: .public)")
             }

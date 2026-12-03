@@ -28,7 +28,7 @@ final class FeedRowGlitchUITests: XCTestCase {
         app.launch()
         _ = feedChipsAfterSetup(app)
         app.buttons["Finished"].firstMatch.tap()
-        let list = app.tables["feed.list"]
+        let list = app.collectionViews["feed.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         let barBottom = app.navigationBars["Feed"].frame.maxY
         let tabBarTop = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame.minY : list.frame.maxY
@@ -91,7 +91,7 @@ final class FeedRowGlitchUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", "dark"]
         app.launch()
         _ = feedChipsAfterSetup(app)
-        let list = app.tables["feed.list"]
+        let list = app.collectionViews["feed.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         let quote = list.buttons.matching(NSPredicate(format: "label BEGINSWITH 'In reply to your message'")).firstMatch
         XCTAssertTrue(quote.waitForExistence(timeout: 10), "a quote of your message\n\(app.debugDescription)")
