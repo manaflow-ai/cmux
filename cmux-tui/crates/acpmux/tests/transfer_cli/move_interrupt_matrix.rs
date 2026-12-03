@@ -92,7 +92,10 @@ async fn settle(sides: &[Side; 2], id: &str) -> Result<(usize, Duration), String
             for side in sides {
                 let mut rpc = Rpc::connect(&side.daemon.socket).await;
                 let info = rpc.call("_acpmux/info", json!({"sessionIds": [id], "row": true})).await;
-                rows.push(info["rows"][0].clone());
+                let r = &info["rows"][0];
+                rows.push(json!({"id": r["sessionId"], "status": r["status"], "moving": r["moving"],
+                    "movedTo": r["movedTo"], "lane": r["lane"]["state"], "events": r["eventCount"],
+                    "residency": r["residency"]["resident"], "hidden": r["hidden"], "keys": r.as_object().map(|o| o.keys().filter(|k| k.contains("mov") || k.contains("rans") || k.contains("park") || k.contains("clos")).cloned().collect::<Vec<_>>())}));
             }
             return Err(format!(
                 "no live chat {SETTLE:?} after the cut (lost or stuck moving); rows {}",
