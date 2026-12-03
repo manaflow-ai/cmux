@@ -105,18 +105,63 @@ def sample(app: App) -> dict:
 
 def switch(app: App, out: str, label: str, key: str, modifiers: list[str], duration_ms: int, repeat: int = 1, interval_ms: float | None = None) -> dict:
     app.rpc("debug.workspace_switch", {"action": "start"})
-    params = {"action": "frame_strip", "key": key, "modifiers": modifiers, "duration_ms": duration_ms, "scale": 0.4, "above": True,
+    params = {"action": "frame_strip", "key": key, "modifiers": modifiers, "duration_ms": duration_ms, "scale": 0.3, "above": True,
               "dir": os.path.join(out, f"frames-{label}")}
     if repeat > 1:
         params.update({"repeat": repeat, "repeat_interval_ms": interval_ms or 40})
     strip = app.rpc("debug.new_tab", params, timeout=60)
-    time.sleep(0.5)  # sleep-ok: a cold switch reports once its content shows
+    time.sleep(1.5)  # sleep-ok: a cold switch reports once its content shows
     switches = app.rpc("debug.workspace_switch", {"action": "stop"}).get("switches") or []
     frames = [{"ms": f.get("ms"), "blank_panes": f.get("blank_panes"), "content_blank": f.get("content_blank"), "file": f.get("file")}
               for f in strip.get("frames") or [] if (f.get("ms") or 0) >= -50]
     kept = {k: strip.get(k) for k in KEEP if k in strip}
     kept["blank_pane_sum"] = sum(int(f["blank_panes"] or 0) for f in frames)  # panes x frames shown blank
     return {"strip": kept, "frames": frames, "switches": switches[-repeat:] if switches else []}
+
+
+def brakes(app: App, rig: "Rig", heavy: list[dict], lines: int, rest_ms: float) -> dict:
+    """The brakes live: a memory pressure warning lets every warm-up go and a rest under it premounts nothing; 6 rests
+    that never lead to a show turn premounted views off until a rest's row is opened."""
+    out: dict = {}
+    state = lambda: {k: v for k, v in sample(app).items() if k != "attached_keys"}
+
+    def rest(row):
+        app.rpc("debug.pointer_hover", {"row": row["store"]})
+        time.sleep(rest_ms / 1000)  # sleep-ok: the rest under test (dwell 100 ms, then the mount step)
+        app.rpc("debug.pointer_hover", {})
+
+    # Two workspaces never shown, so a rest premounts a view (a shown one is parked: it only gets content).
+    fresh = [rig.heavy_workspace(f"fresh{i}", lines, None) for i in range(2)]
+    time.sleep(3)  # sleep-ok: the shells print
+    rows = {r["title"]: r for r in rows_by_title(app)}  # a row's store key is not its ws_ id: match by name
+    targets = [rows[f"fresh{i}"] for i, ws in enumerate(fresh) if ws and f"fresh{i}" in rows]
+    out["fresh"] = fresh
+    rest(targets[0])
+    out["rest_normal"] = state()
+    out["pressure_warning"] = app.rpc("debug.hibernation.pressure", {"level": "warning"})
+    time.sleep(0.5)  # sleep-ok: the pressure event reaches the window
+    out["after_warning"] = state()
+    rest(targets[1] if len(targets) > 1 else heavy[2])
+    out["rest_under_warning"] = state()
+    out["pressure_normal"] = app.rpc("debug.hibernation.pressure", {"level": "normal"})
+    time.sleep(0.5)  # sleep-ok: the level is read again
+    print(f"BENCH-PREWARM-BRAKE pressure views {out['rest_normal']['prewarm']['views']} -> {out['after_warning']['prewarm']['views']} "
+          f"attached {out['rest_normal']['attached_ahead']} -> {out['after_warning']['attached_ahead']}; rest under warning views={out['rest_under_warning']['prewarm']['views']} "
+          f"budget={out['rest_under_warning']['prewarm']['budget']}", flush=True)
+
+    for row in heavy[3:9]:  # six rests, no click
+        rest(row)
+    time.sleep(33)  # sleep-ok: WorkspacePrewarmBudget.grace: each unopened rest is a miss
+    out["after_misses"] = state()
+    rest(heavy[-2])
+    out["rest_after_misses"] = state()
+    app.action("goToWorkspace", workspace=heavy[-2]["store"])  # the guess came true
+    time.sleep(0.5)  # sleep-ok: the show
+    out["after_hit"] = state()
+    w = lambda key: out[key]["prewarm"]
+    print(f"BENCH-PREWARM-BRAKE accuracy misses={w('after_misses').get('misses_in_a_row')} mounts_on={w('after_misses').get('mounts_on')} "
+          f"rest_views={w('rest_after_misses').get('views')} after_hit mounts_on={w('after_hit').get('mounts_on')}", flush=True)
+    return out
 
 
 def main():
@@ -130,12 +175,17 @@ def main():
     parser.add_argument("--lines", type=int, default=6000)
     parser.add_argument("--tabs", type=int, default=6)
     parser.add_argument("--dwell-ms", type=float, default=1200)
-    parser.add_argument("--strip-ms", type=int, default=2500)
+    parser.add_argument("--strip-ms", type=int, default=1400)  # longer strips' analysis passes the app's 15 s call deadline
     parser.add_argument("--url", default="https://example.com/")
+    parser.add_argument("--brakes", action="store_true", help="PR builds: live memory pressure and accuracy brakes after the grace")
     args = parser.parse_args()
     os.makedirs(args.out, exist_ok=True)
     app = App(args.socket, args.cli, args.tmpdir)
     rig = Rig(app, daemon_socket(app))
+    def save():  # after every phase: a run the app does not finish still leaves its numbers
+        with open(os.path.join(args.out, "report.json"), "w") as handle:
+            json.dump(report, handle, indent=1)
+
     report: dict = {"label": args.label, "args": vars(args), "samples": [], "step": [], "tabs": [], "sweep": None, "grace": None}
     print(f"BENCH-PREWARM-SETUP daemon={rig.daemon}", flush=True)
 
@@ -164,9 +214,10 @@ def main():
     time.sleep(args.dwell_ms / 1000)  # sleep-ok: the rest under test
     for index in range(1, len(heavy)):
         entry = {"index": index, **switch(app, args.out, f"step-{index:02d}", "]", ["control", "command"], args.strip_ms)}
-        time.sleep(max(0, args.dwell_ms / 1000 - args.strip_ms / 1000))  # sleep-ok: the rest (the strip already waited)
+        time.sleep(max(0, args.dwell_ms / 1000 - args.strip_ms / 1000 - 1.5))  # sleep-ok: the rest (the strip and its report already waited)
         entry["after"] = sample(app)
         report["step"].append(entry)
+        save()
         report["samples"].append({"phase": f"step-{index}", **entry["after"]})
         s, w = entry["strip"], (entry["switches"] or [{}])[-1]
         print(f"BENCH-PREWARM-STEP {index} kind={w.get('kind')} commit_ms={w.get('commit_end_ms')} settled_ms={s.get('settled_ms')} "
@@ -179,9 +230,10 @@ def main():
         time.sleep(args.dwell_ms / 1000)  # sleep-ok: the rest
         for index in range(1, args.tabs):
             entry = {"index": index, **switch(app, args.out, f"tab-{index:02d}", "tab", ["control"], args.strip_ms)}
-            time.sleep(max(0, args.dwell_ms / 1000 - args.strip_ms / 1000))  # sleep-ok: the rest
+            time.sleep(max(0, args.dwell_ms / 1000 - args.strip_ms / 1000 - 1.5))  # sleep-ok: the rest
             entry["after"] = sample(app)
             report["tabs"].append(entry)
+            save()
             report["samples"].append({"phase": f"tab-{index}", **entry["after"]})
             s = entry["strip"]
             print(f"BENCH-PREWARM-TAB {index} settled_ms={s.get('settled_ms')} first_change_ms={s.get('first_change_ms')} blank={s.get('blank')} "
@@ -207,8 +259,10 @@ def main():
     report["grace"] = report["samples"][-1]
     print(f"BENCH-PREWARM-GRACE footprint_mb={report['grace']['footprint_mb']} attached_ahead={report['grace']['attached_ahead']}", flush=True)
 
-    with open(os.path.join(args.out, "report.json"), "w") as handle:
-        json.dump(report, handle, indent=1)
+    if args.brakes:
+        report["brakes"] = brakes(app, rig, heavy, min(args.lines, 2000), 700)
+        save()
+    save()
     print("BENCH-PREWARM-DONE", flush=True)
     return 0
 
