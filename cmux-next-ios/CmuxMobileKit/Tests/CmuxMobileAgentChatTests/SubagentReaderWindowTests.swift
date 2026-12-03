@@ -19,7 +19,7 @@ import UIKit
         let store = AgentChatStore(source: SmoothChatTests.Silent())
         store.nextFrame = nil
         store.makeSubagentSpill = { _ in RowSpill(directory: folder.appending(path: "older"), pageSize: SubagentWindow.pageRows, maxRows: 100_000) }
-        store.makeSubagentNewerSpill = { _ in RowSpill(directory: folder.appending(path: "newer"), pageSize: SubagentWindow.pageRows, maxRows: 100_000) }
+        store.makeSubagentNewerSpill = { _ in RowSpill(directory: folder.appending(path: "newer-\(UUID().uuidString)"), pageSize: SubagentWindow.pageRows, maxRows: 100_000) }
         store.apply(.subagent(AgentSubagentChange(id: "s", name: "Probe", task: "Check the transport", state: .running,
                                                   at: ChatTranscriptSourceTests.at)))
         for n in 0..<count { store.apply(.subagentUpdate(subagentID: "s", SubagentWindowTests.item(n))) }
@@ -136,7 +136,15 @@ import UIKit
         defer { try? FileManager.default.removeItem(at: folder) }
         await Self.scrollUp(store, toOnDisk: 1500)
         try #require(store.subagentNewerItemsOnDisk("s") > 0)
+        // The list asks for newer pages while the jump waits for the one on its way: every load
+        // that starts before the jump moves the newer disk must land first.
         store.loadNewerSubagentItems("s")
+        let jump = Task { @MainActor in await store.showNewestSubagentItems("s") }
+        for _ in 0 ..< 200 where !store.subagentShowsNewest("s") {
+            await Task.yield()
+            store.loadNewerSubagentItems("s")
+        }
+        #expect(await jump.value)
         await store.showNewestSubagentItemsNow("s")
         #expect(store.subagentShowsNewest("s"))
         #expect(store.subagentNewerItemsOnDisk("s") == 0)
@@ -182,6 +190,24 @@ import UIKit
         await store.showNewestSubagentItemsNow("s")
         #expect(Self.total(store) == 4500)
         #expect(await Self.readAll(store) == SubagentWindowTests.expected(4500), "an item went missing after the jump")
+    }
+
+    @Test func aRunningCallBehindTheWindowKeepsItsUpdatesAndTheCapHoldsOnceItEnds() async throws {
+        let (store, folder) = Self.windowed(1000, running: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        await Self.scrollUp(store, toOnDisk: 400)
+        try #require(!store.subagentShowsNewest("s"))
+        let live = ACPToolCall(id: "live", title: "Run tests", kind: .execute, status: .inProgress)
+        store.apply(.subagentUpdate(subagentID: "s", .toolCall(live)))
+        for n in 1000..<2000 { store.apply(.subagentUpdate(subagentID: "s", SubagentWindowTests.item(n))) }
+        #expect(store.subagent("s")?.items.contains { $0.id == "c-live" } == true, "the running call went to disk")
+        store.apply(.subagentUpdate(subagentID: "s", .toolCallUpdate(ACPToolCallUpdate(toolCallId: "live", status: .completed))))
+        let calls = try #require(store.subagent("s")).items.filter { $0.id == "c-live" }
+        #expect(calls.count == 1, "the update found the call in memory")
+        if case .tool(let call) = calls.first { #expect(!call.isRunning, "the call took its update") }
+        for n in 2000..<2100 { store.apply(.subagentUpdate(subagentID: "s", SubagentWindowTests.item(n))) }
+        #expect(Self.held(store) <= AgentChatStore.subagentRowsCap, "held \(Self.held(store)) rows once the call ended")
+        #expect(Self.total(store) == 2101)
     }
 
     @Test func aLiveItemBelowTheReaderStaysInMemoryAndTakesItsUpdate() async throws {

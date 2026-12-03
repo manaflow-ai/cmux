@@ -1624,11 +1624,14 @@ public final class AgentChatStore {
     /// A newer disk for subagent `id`: each segment in its own folder beside the one
     /// `makeSubagentNewerSpill` names.
     private func makeSubagentNewer(_ id: String) -> SubagentNewer {
-        let make = makeSubagentNewerSpill
+        // One base per window; each segment a folder of its own beside it, named for this window
+        // (a later window's segments never share a folder an earlier one's discard still resets).
+        let base = makeSubagentNewerSpill(id)
+        let window = UUID().uuidString
         return SubagentNewer { n in
-            let base = make(id)
+            guard n > 1 else { return base }
             let folder = base.directory.deletingLastPathComponent()
-                .appending(path: "\(base.directory.lastPathComponent)-\(n)", directoryHint: .isDirectory)
+                .appending(path: "\(base.directory.lastPathComponent)-\(window)-\(n)", directoryHint: .isDirectory)
             return RowSpill(directory: folder, pageSize: base.pageSize, maxRows: base.maxRows)
         }
     }

@@ -113,8 +113,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
         if !store.subagentShowsNewest(subagentID) {
             let store = store, id = subagentID
             Task { @MainActor in
-                // (A move refused while an older page landed is asked again once it has.)
-                for _ in 0 ..< 3 where !store.subagentShowsNewest(id) { await store.showNewestSubagentItemsNow(id) }
+                await store.showNewestSubagentItemsNow(id)
                 if store.subagentOverWindow(id) { store.trimSubagentWindow(id) }
             }
             return
