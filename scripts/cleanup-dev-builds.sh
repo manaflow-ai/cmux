@@ -211,7 +211,7 @@ printf 'cleanup-dev-builds  (mode: %s)\n\n' "$([[ $apply -eq 1 ]] && echo APPLY 
 if (( ${#plan_skip[@]} > 0 )); then
     printf 'skipping:\n'
     for entry in ${plan_skip[@]+"${plan_skip[@]}"}; do
-        IFS='|' read -r tag bytes reason <<< "$entry"
+        IFS='|' read -r tag bytes reason < <(printf '%s\n' "$entry")
         printf '  %-40s %10s  (%s)\n' "$tag" "$(human_bytes "$bytes")" "$reason"
     done
     echo
@@ -224,7 +224,7 @@ fi
 
 printf 'would delete:\n'
 for entry in ${plan_delete[@]+"${plan_delete[@]}"}; do
-    IFS='|' read -r tag bytes <<< "$entry"
+    IFS='|' read -r tag bytes < <(printf '%s\n' "$entry")
     printf '  %-40s %10s\n' "$tag" "$(human_bytes "$bytes")"
 done
 printf '\ntotal reclaimable: %s across %d tag(s)\n' "$(human_bytes "$total_bytes")" "${#plan_delete[@]}"
@@ -237,7 +237,7 @@ fi
 echo
 echo 'applying...'
 for entry in ${plan_delete[@]+"${plan_delete[@]}"}; do
-    IFS='|' read -r tag _ <<< "$entry"
+    IFS='|' read -r tag _ < <(printf '%s\n' "$entry")
     while IFS= read -r p; do
         if [[ -e "$p" || -L "$p" ]]; then
             rm -rf -- "$p"

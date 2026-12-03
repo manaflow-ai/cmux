@@ -57,7 +57,7 @@ run() {
 }
 expect() {
   local what="$1" want_status="$2" pattern="$3"
-  if [ "$status" -ne "$want_status" ] || ! grep -Eq -- "$pattern" <<<"$out"; then
+  if [ "$status" -ne "$want_status" ] || ! grep -Eq -- "$pattern" < <(printf '%s\n' "$out"); then
     echo "FAIL: $what (exit $status, want $want_status, pattern $pattern)" >&2
     printf '%s\n' "$out" >&2
     exit 1
@@ -128,7 +128,7 @@ run --dry-run
 # fast-tier.py builds and runs every cargo entry with CARGO_FAST_PROFILE (#64972): cmux-tui-core's test library at opt-level 0.
 cargo_fast="--config profile\\.dev\\.package\\.cmux-tui-core\\.opt-level=0"
 expect "dry run builds a Swift package once" 0 "^BUILD swift build --build-tests --package-path Packages/Shared/CmuxHomeRender$"
-if [ "$(grep -c '^BUILD swift build' <<<"$out")" -ne 1 ]; then echo "FAIL: one build per Swift package" >&2; printf '%s\n' "$out" >&2; exit 1; fi
+if [ "$(grep -c '^BUILD swift build' < <(printf '%s\n' "$out"))" -ne 1 ]; then echo "FAIL: one build per Swift package" >&2; printf '%s\n' "$out" >&2; exit 1; fi
 expect "dry run plans each Swift package's tests once, outside the cap" 0 "^BUILD swift test --skip-build --list-tests --package-path Packages/Shared/CmuxHomeRender$"
 expect "dry run tests each Swift entry against the built package" 0 "^RUN tokens: swift test --skip-build --package-path Packages/Shared/CmuxHomeRender --filter MotionTokenTests$"
 expect "dry run builds cargo test binaries once, outside the cap" 0 "^BUILD cargo test --locked ${cargo_fast} --no-run -p cmux-motion \\(in cmux-tui\\)$"
@@ -142,10 +142,10 @@ expect "dry run runs a lib entry against its library tests" 0 "^RUN core: cargo 
 # each runs and builds only its kinds, and a kind with no entry is refused.
 run --dry-run --kind cargo
 expect "--kind cargo runs the cargo entry" 0 "^RUN clock: cargo test --locked ${cargo_fast} -p cmux-motion"
-if grep -q "swift" <<<"$out"; then echo "FAIL: --kind cargo built or ran a Swift entry" >&2; printf '%s\n' "$out" >&2; exit 1; fi
+if grep -q "swift" < <(printf '%s\n' "$out"); then echo "FAIL: --kind cargo built or ran a Swift entry" >&2; printf '%s\n' "$out" >&2; exit 1; fi
 run --dry-run --kind swift --kind script
 expect "--kind swift runs the Swift entries" 0 "^RUN tokens: swift test"
-if grep -q "cargo" <<<"$out"; then echo "FAIL: --kind swift built or ran a cargo entry" >&2; printf '%s\n' "$out" >&2; exit 1; fi
+if grep -q "cargo" < <(printf '%s\n' "$out"); then echo "FAIL: --kind swift built or ran a cargo entry" >&2; printf '%s\n' "$out" >&2; exit 1; fi
 run --dry-run --kind script
 expect "a --kind with no entry is a bad registry, not an empty pass" 2 "no entry of kind script"
 registry "{\"entries\": [$(entry ok pass.sh), {\"name\": \"other\", \"kind\": \"cargo\", \"path\": \"crate\", \"package\": \"core\", \"owner\": \"op-test\"}]}"
@@ -225,7 +225,7 @@ assert all(b["seconds"] >= 2.5 for b in builds if b["name"] != "Pkg test plan"),
 PY
 FAKE_CARGO_BUILD_FAILS=1 PATH="$tmp/slowbin:$PATH" run
 expect "a cargo build failure fails the tier" 1 "^FAST-TIER FAIL build:crate core: the tests do not build"
-if grep -q "^FAST-TIER PASS" <<<"$out"; then echo "FAIL: entries ran after a failed build" >&2; printf '%s\n' "$out" >&2; exit 1; fi
+if grep -q "^FAST-TIER PASS" < <(printf '%s\n' "$out"); then echo "FAIL: entries ran after a failed build" >&2; printf '%s\n' "$out" >&2; exit 1; fi
 
 # Swift reports a compiler diagnostic before it finishes compiling the remaining
 # files. The build process and its children must stop at that first error.
@@ -334,7 +334,7 @@ EOF2
 chmod +x "$tmp/excerptbin/swift"
 PATH="$tmp/excerptbin:$PATH" run
 expect "a warning excerpt naming error: does not stop the Swift build" 0 "^\[Pkg\] build finished after the excerpt$"
-if grep -q "^FAST-TIER FAIL build:Pkg" <<<"$out"; then echo "FAIL: a warning excerpt failed the build" >&2; printf '%s\n' "$out" >&2; exit 1; fi
+if grep -q "^FAST-TIER FAIL build:Pkg" < <(printf '%s\n' "$out"); then echo "FAIL: a warning excerpt failed the build" >&2; printf '%s\n' "$out" >&2; exit 1; fi
 
 # --changed-files (a pull request's diff) runs only the entries, and builds only the packages, the change
 # reaches; the post-merge batch runs the rest (note-559). These read the repository's own registry and graphs.
@@ -347,10 +347,10 @@ scoped() {
 }
 scoped README.md
 expect "a change that reaches no entry skips them all" 0 "^FAST-TIER SKIP matrix core .*post-merge batch runs it"
-if grep -q "^BUILD\|^RUN" <<<"$out"; then echo "FAIL: a change that reaches no entry built or ran one" >&2; printf '%s\n' "$out" >&2; exit 1; fi
+if grep -q "^BUILD\|^RUN" < <(printf '%s\n' "$out"); then echo "FAIL: a change that reaches no entry built or ran one" >&2; printf '%s\n' "$out" >&2; exit 1; fi
 scoped scripts/cmux-next/tests/test_perf_completeness.py
 expect "a script change runs its script entry" 0 "^RUN perf completeness: "
-if grep -q "^BUILD cargo" <<<"$out"; then echo "FAIL: a script-only change built the cargo tests" >&2; printf '%s\n' "$out" >&2; exit 1; fi
+if grep -q "^BUILD cargo" < <(printf '%s\n' "$out"); then echo "FAIL: a script-only change built the cargo tests" >&2; printf '%s\n' "$out" >&2; exit 1; fi
 scoped cmux-tui/crates/cmux-layout-reducer/src/lib.rs
 expect "a crate change runs the entries that compile it" 0 "^RUN sidebar layout reducer: cargo test"
 expect "a crate change builds the cargo tests" 0 "^BUILD cargo test --locked ${cargo_fast} --no-run -p cmux-layout-reducer"

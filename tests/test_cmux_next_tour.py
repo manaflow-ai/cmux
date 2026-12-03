@@ -135,6 +135,27 @@ sys.exit(tour.main())
 '''
 
 
+# tour.py's CLI on a runner whose screen no route can capture: no screencapture route, no capture helper and no
+# window video, as on the Linux CI runners. Without it the probe on a Mac with a Screen Recording grant (an agent's
+# laptop) captured that Mac's real display, found the "direct" route, and the snapshot-error tests got a display
+# capture mode instead of the app window's (2 reds in AppWindowCaptureTests and EveryWindowCaptureTests).
+NO_ROUTE_LAUNCHER = r'''import sys
+sys.path.insert(0, sys.argv[1])
+import tour
+tour.HELPER_CANDIDATES = ()
+_init = tour.Session.__init__
+def no_routes(self):
+    _init(self)
+    self.capture_routes = []
+tour.Session.__init__ = no_routes
+def no_video(self):
+    self.reason = "no screen in this test"
+    return False
+tour.WindowVideo.start = no_video
+sys.argv = [tour.__file__] + sys.argv[2:]
+sys.exit(tour.main())
+'''
+
 def executable(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -167,7 +188,9 @@ class AppWindowCaptureTests(unittest.TestCase):
         env = {key: value for key, value in os.environ.items() if not key.startswith("CMUX_")}
         env.update(PATH=f"{self.root / 'bin'}{os.pathsep}{env.get('PATH', '')}", FAKE_LOG=str(self.log), **extra)
         out = self.root / "out"
-        argv = [sys.executable, str(SCRIPT)]
+        launcher = self.root / "no-route.py"
+        launcher.write_text(NO_ROUTE_LAUNCHER, encoding="utf-8")
+        argv = [sys.executable, str(launcher), str(SCRIPT.parent)]
         if screen_route:
             route, launcher = self.root / "route", self.root / "launch.py"
             executable(route, FAKE_ROUTE)
