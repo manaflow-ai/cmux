@@ -13,6 +13,9 @@ public actor DaemonClient {
     /// Set once the channel ended; later waits fail with it.
     private var ended: (any Error)?
     private var buffer = Data()
+    /// When the channel last delivered bytes: progress for ``requestReceiving`` (a large reply
+    /// arrives as many chunks before its line ends).
+    private var lastReceivedAt: ContinuousClock.Instant?
     private var readTask: Task<Void, Never>?
     /// Unsolicited daemon events (terminal output, tree notifications, etc.).
     /// Terminal clients pass a finite capacity so a slow renderer applies link
@@ -25,6 +28,8 @@ public actor DaemonClient {
     /// The `LinkError` code of a request whose deadline passed.
     public static let replyTimeout = "reply_timeout"
     public static let defaultDeadline: Duration = .seconds(15)
+    /// The longest a ``requestReceiving`` request may take while its reply keeps arriving.
+    public static let receiveCeiling: Duration = .seconds(180)
 
     public struct ReceivedLine: Sendable {
         public let data: Data
@@ -79,6 +84,42 @@ public actor DaemonClient {
         let id = nextRequestID()
         let line = try line(id: id, cmd: cmd, params: params)
         return try await perform(id: id, line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock)
+    }
+
+    /// `requestOrdered` for a reply that may be large (a whole workspace tree, the personal
+    /// order): its deadline counts from the last bytes the channel received, not from the
+    /// start, up to `ceiling` in all. A big reply still arriving over a slow link (a TURN
+    /// relay on cellular) is not cut at `stall` and asked for again: on 2026-12-02 a 1.3 MB
+    /// `list-workspaces` took longer than 15 s every time, each retry queued another 1.3 MB
+    /// behind it, and the list never went live (New Workspace stayed gray).
+    public func requestReceiving(_ cmd: String, params: [String: Any] = [:],
+                                 stall: Duration = DaemonClient.defaultDeadline,
+                                 ceiling: Duration = DaemonClient.receiveCeiling) async throws -> ReceivedLine {
+        start()
+        let id = nextRequestID()
+        let line = try line(id: id, cmd: cmd, params: params)
+        try Task.checkCancellation()
+        if let ended { throw ended }
+        expected.insert(id)
+        let armedAt = ContinuousClock.now
+        deadlines[id] = Task { await self.expireWithoutReceiving(id, armedAt: armedAt, stall: stall, ceiling: ceiling) }
+        let write = Task { await self.send(line, ids: [id]) }
+        defer { write.cancel() }
+        return try await reply(id)
+    }
+
+    private func expireWithoutReceiving(_ id: String, armedAt: ContinuousClock.Instant, stall: Duration,
+                                        ceiling: Duration) async {
+        while true {
+            let progressAt = max(armedAt, lastReceivedAt ?? armedAt)
+            let due = min(progressAt + stall, armedAt + ceiling)
+            do { try await Task.sleep(until: due, clock: .continuous) } catch { return }
+            guard !Task.isCancelled else { return }
+            let now = ContinuousClock.now
+            let latest = max(armedAt, lastReceivedAt ?? armedAt)
+            if now - latest >= stall || now - armedAt >= ceiling { break }
+        }
+        fail(id: id, error: LinkError(code: Self.replyTimeout, message: "reply timed out"))
     }
 
     /// Closes the channel (the Mac drops its daemon connection) and fails
@@ -270,6 +311,7 @@ public actor DaemonClient {
                 #if DEBUG
                 ReceivedByteCount.shared.add(chunk.count)
                 #endif
+                if !chunk.isEmpty { lastReceivedAt = .now }
                 buffer.append(chunk)
                 while let newline = buffer.firstIndex(of: 0x0A) {
                     let line = buffer[buffer.startIndex..<newline]
