@@ -19,10 +19,15 @@
 //! Listing is on unless `agents.desktopSessions.enabled` is false in the settings file (Leo,
 //! 2026-12-01: "acpmux/cmux should be able to see the desktop sessoins, at least the top visible
 //! ones/recent ones"): it reads the registry entry and the transcript, never a key or a token.
-//! Delivery into a Claude Code session is off unless the session itself asked for a name with
-//! `acpmux register NAME` (`hub/register.rs`: that one session is then bridged whatever the
-//! settings say), or `agents.desktopBridge.enabled` is true in the settings file (the peer key
-//! below). A listed session with neither is view only, and its row says so (`bridge.send`).
+//! A listed session takes messages under its own name, as Claude Code sessions take each
+//! other's (Leo, 2026-12-01: "well... can't they tho? cuz you can defo recieve messages from
+//! claude cli sessions. why cant they just/we just/acpmux/cmux just do that?"): with no
+//! registration, the delivery opens with the peer key Claude Code publishes for its peers
+//! ([`delivers`]), the key a Claude CLI session's own `SendMessage` uses. A session that
+//! registered (`acpmux register NAME`, `hub/register.rs`) is reached with its own token instead,
+//! whatever the settings say. `agents.desktopSessions.enabled` false turns listing and delivery
+//! off together; `agents.desktopBridge.enabled` true still adds the entrypoints it names. A
+//! listed session is view only (`bridge.send`) only while neither reaches it.
 //!
 //! Which token a delivery opens with. Claude Code documents the inbox for "a script or hook to
 //! post into a session" (code.claude.com/docs/en/cross-session-messaging, "The session's inbox
@@ -34,9 +39,9 @@
 //! each later delivery opens with it while the same process runs. The message line is the
 //! `{"type":"user","message":{"role":"user","content":...}}` line Claude Code's own `--debug` log
 //! prints for injecting into the inbox, the shape of its documented stream-json input. Without a
-//! registered token (the bridge setting's listing) the delivery opens with the peer key Claude
+//! registered token (a listed session, [`delivers`]) the delivery opens with the peer key Claude
 //! Code publishes beside the registry entry, as before: that file is not documented, so a chat
-//! only the setting bridged says so in `acpmux ls` (`bridge.token=peer-key`).
+//! reached that way says so in `acpmux ls` (`bridge.token=peer-key`).
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -96,6 +101,15 @@ pub fn enabled() -> bool {
 pub fn listing_enabled() -> bool {
     let settings = crate::user_settings::read();
     bridge_on(&settings) || sessions_on(&settings)
+}
+
+/// Whether a listed Claude Code session takes a message with no registration, opened with the
+/// peer key its registry entry publishes: wherever it is listed. A Claude CLI session reaches
+/// the same session this way with its own `SendMessage`, so acpmux's senders do too (Leo,
+/// 2026-12-01: "why cant they just/we just/acpmux/cmux just do that?"). One read of the
+/// settings file.
+pub fn delivers() -> bool {
+    listing_enabled()
 }
 
 fn bridge_on(settings: &crate::user_settings::Settings) -> bool {

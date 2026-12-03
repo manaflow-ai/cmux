@@ -151,7 +151,8 @@ fn a_live_claude_desktop_session_is_a_view_only_row_by_default() {
     assert_eq!(row.tags["bridge"], "claude");
     assert_eq!(row.tags["origin"], "claude-desktop");
     assert_eq!(row.tags["bridge.send"], "view-only");
-    // With the bridge setting on it takes prompts, so its row does not say view only.
+    // With peer-key delivery on (the default: `claude_peers::delivers`) it takes prompts, so its
+    // row does not say view only.
     let bridged = ClaudeDesktop.live(&homes, &both_apps(), true);
     assert!(bridged[0].tags.get("bridge.send").is_none(), "{:?}", bridged[0].tags);
     // Nothing was written into the app's folder, and no key file was asked for.

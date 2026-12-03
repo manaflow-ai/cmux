@@ -131,14 +131,16 @@ How it degrades:
   own rules; acpmux reports what it wrote, not what the model read.
 - A live Claude desktop session is listed with no setting (`agents.desktopSessions.enabled`, on
   by default; Codex desktop threads too): a row of `acpmux ls` and the sidebar under the
-  session's own name, read from its registry entry and transcript. Until it registers it is
-  view only: its row carries `bridge.send=view-only`, and a send to it gets the read-only
-  refusal. Nothing is read to reach it. A Codex desktop thread takes a send through Codex's own
-  queue.
-- A chat only the bridge setting listed (`agents.desktopBridge.enabled`, no register) still uses
-  the peer key Claude Code publishes beside its registry entry. That file is not documented, so
-  register is the supported path, and listing alone never opens it. Register itself refuses a
-  shell without `CLAUDE_CODE_MESSAGING_TOKEN` (`register.no_token`).
+  session's own name, read from its registry entry and transcript. A send to that name goes
+  into its inbox with no register (Leo, 2026-12-01: "cuz you can defo recieve messages from
+  claude cli sessions. why cant they just/we just/acpmux/cmux just do that?"), opened with the
+  peer key Claude Code publishes beside its registry entry, the key a Claude CLI session's own
+  `SendMessage` uses; the delivery says so (`bridge.token=peer-key`). Once the session
+  registers, its own token is used instead (Claude Code runs a message opened with it even in
+  `bypassPermissions`, where it may hold a peer's). A Codex desktop thread takes a send through
+  Codex's own queue. With `agents.desktopSessions.enabled` false, nothing is listed or
+  delivered unless the session registered.
+- Register itself refuses a shell without `CLAUDE_CODE_MESSAGING_TOKEN` (`register.no_token`).
 
 ## Tests
 

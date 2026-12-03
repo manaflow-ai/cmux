@@ -147888,7 +147888,7 @@
       },
       "help" : {
         "key" : "settings.agents.desktopSessions.enabled.help",
-        "text" : "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Codex chats take messages. A Claude chat is view only until it registers a name."
+        "text" : "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name."
       },
       "kept_on_reset_all" : false,
       "key" : "agents.desktopSessions.enabled",

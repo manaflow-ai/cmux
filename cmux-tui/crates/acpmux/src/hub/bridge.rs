@@ -456,7 +456,8 @@ impl Hub {
         let chat_id = session.id.clone();
         tokio::task::spawn_blocking(move || -> Result<Target, Option<Unreached>> {
             // A registered chat is bridged whatever the settings say (`register.rs`). Any other
-            // only while listed: Codex by its queue, Claude only by `by_setting` (the peer key).
+            // only while listed: Codex by its queue, Claude by `by_setting` (the peer key, as a
+            // Claude CLI session's own `SendMessage` opens it).
             if !registered && !crate::claude_peers::listing_enabled() {
                 return Err(None);
             }
@@ -475,7 +476,7 @@ impl Hub {
                 return Ok(Target::Codex { home: homes.codex, thread });
             }
             let by_setting = |p: &crate::claude_peers::Peer| {
-                crate::claude_peers::enabled()
+                crate::claude_peers::delivers()
                     && p.entrypoint.as_ref().is_some_and(|e| listed.contains(e))
             };
             if registered {

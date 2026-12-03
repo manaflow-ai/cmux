@@ -10,9 +10,11 @@
 //! from the app's own plain record of them. An app with no such record on disk has none here.
 //!
 //! What takes a prompt (`bridge.rs`): a Codex thread, through Codex's own queue; a Claude Code
-//! session that registered (`acpmux register`, the token Claude Code documents), or any listed
-//! one while `agents.desktopBridge.enabled` is on (the peer key). A Claude session with neither
-//! is view only and its row says so (tag `bridge.send=view-only`): nothing is read to reach it. A Claude desktop
+//! session that registered (`acpmux register`, the token Claude Code documents), and any other
+//! listed one by the peer key, as a Claude CLI session's `SendMessage` reaches it (Leo,
+//! 2026-12-01: "cuz you can defo recieve messages from claude cli sessions. why cant they
+//! just/we just/acpmux/cmux just do that?"). Its name is the chat's own ([`name_of`]). A Claude
+//! session neither reaches is view only and its row says so (tag `bridge.send=view-only`). A Claude desktop
 //! chat and a Codex desktop chat so reach each other: each one's `acpmux send` to the other is
 //! bound to its own bridged chat ([`Hub::stamp_bridged_sender`]) and delivered into the other app.
 //!
@@ -85,7 +87,7 @@ pub(super) trait DesktopApp: Send + Sync {
     /// The folder whose entries change when one of its sessions opens or closes.
     fn folder(&self, homes: &HarnessHomes) -> PathBuf;
     /// Its live sessions that `listed` (the entrypoints or originators the settings list) names.
-    /// `peer_key`: the bridge setting is on, so a Claude session takes prompts unregistered.
+    /// `peer_key`: a Claude session takes prompts unregistered ([`crate::claude_peers::delivers`]).
     /// Blocking: it reads the app's files.
     fn live(&self, homes: &HarnessHomes, listed: &[String], peer_key: bool) -> Vec<Row>;
 }
@@ -108,7 +110,7 @@ impl DesktopApp for ClaudeDesktop {
             .filter(|p| p.entrypoint.as_ref().is_some_and(|e| listed.contains(e)))
             .map(|peer| {
                 let mut tags = tags_of(&peer);
-                // Unregistered and no bridge setting: nothing acpmux may use reaches it.
+                // Unregistered and no peer-key delivery: nothing acpmux may use reaches it.
                 if let (false, Some(map)) = (peer_key, tags.as_object_mut()) {
                     map.insert(
                         crate::claude_peers::SEND_TAG.to_owned(),
@@ -263,7 +265,7 @@ impl Hub {
             let homes = homes.clone();
             move || {
                 let listed = crate::claude_peers::listed_entrypoints();
-                app.live(&homes, &listed, crate::claude_peers::enabled())
+                app.live(&homes, &listed, crate::claude_peers::delivers())
             }
         })
         .await
@@ -342,7 +344,7 @@ impl Hub {
 
 impl Hub {
     /// Keeps a listed chat's `bridge.send` tag true to the settings as they are now: set while
-    /// nothing reaches the session (`listing` says view only), gone once the bridge setting is
+    /// nothing reaches the session (`listing` says view only), gone once peer-key delivery is
     /// on or the session registered. Only a chat the bridge listed for this app carries it.
     fn refresh_send_tag(&self, shown: &super::Session, listing: &Listing<'_>) {
         let tag = crate::claude_peers::SEND_TAG;
