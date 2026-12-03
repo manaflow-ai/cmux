@@ -134,3 +134,11 @@ fn wake_place_keeps_a_chat_created_with_a_machine_pin_where_it_started() {
     assert!(d.past_cap, "7 live against a cap of 6");
     assert_eq!((d.to, d.stays), (None, Some("pinned to this machine")));
 }
+
+#[test]
+fn wake_place_create_redirect_never_starts_a_create_on_a_paused_host() {
+    use super::admission_redirect::{Reason, pick_with};
+    let v = json!({"pick": "far", "why": "far: 4 cores free", "hosts": []});
+    assert!(pick_with(&v, Reason::OverCap, 13, Some(12), |_| false).is_some());
+    assert!(pick_with(&v, Reason::OverCap, 13, Some(12), |h| h == "far").is_none());
+}

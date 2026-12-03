@@ -202,8 +202,23 @@ pub(crate) fn pick(
     live: usize,
     max: Option<u64>,
 ) -> Option<Placed> {
+    pick_with(verdict, reason, live, max, crate::fleet_pause::refuses)
+}
+
+/// [`pick`], with `paused` saying which hosts the fleet pause refuses: a create never starts on
+/// one (a paused host's model route is down, so a chat placed there dies at its first turn).
+pub(crate) fn pick_with(
+    verdict: &Value,
+    reason: Reason,
+    live: usize,
+    max: Option<u64>,
+    paused: impl Fn(&str) -> bool,
+) -> Option<Placed> {
     let why = super::admission_scale_up::room_elsewhere(verdict)?;
     let host = verdict.get("pick").and_then(Value::as_str)?.to_owned();
+    if paused(&host) {
+        return None;
+    }
     if verdict.pointer("/shadow/would_defer").and_then(Value::as_bool) == Some(true) {
         return None;
     }

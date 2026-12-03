@@ -428,6 +428,7 @@ impl Hub {
                         .tags
                         .get(crate::subrouter_priority::TAG) // fleet-only-ok: as above
                         .map(|t| t.value.clone()),
+                    pin_here: false,
                 };
                 let side = match with_inline_creation(
                     self.clone(),
