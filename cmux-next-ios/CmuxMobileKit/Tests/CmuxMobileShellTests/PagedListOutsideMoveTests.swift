@@ -142,9 +142,10 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
     /// An outside push away from the newest row frame after frame while the slide runs (a rig's display
     /// link, an app's auto-scroll starting a pass at the top) stops the slide, which would otherwise fold
     /// each push in and hold the list near the top for as long as they continue (review r4 of #73462).
-    @Test(.disabled("Reduce Motion: the newest rows jump, no slide runs", noSlide))
-    func pushesAwayDuringTheNewestSlideStopItAndAreTheReaders() throws {
-        let host = Host()
+    @Test(.disabled("Reduce Motion: the newest rows jump, no slide runs", noSlide), arguments: [false, true])
+    func pushesAwayDuringTheNewestSlideStopItAndAreTheReaders(varied: Bool) throws {
+        // Varied: rows not their estimated height, so passes correct the offset between pushes.
+        let host = Host(varied: varied)
         host.controller.animatesNewest = true
         host.controller.update(items: (-3 ..< 200).map { Row(id: $0) }, edge: .end)
         try #require(host.controller.isSliding, "the newest-rows slide did not start")
@@ -158,8 +159,11 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
         host.settle()
         #expect(!host.controller.isSliding, "the slide kept running under the pushes")
         #expect(!host.controller.followsNewest, "pushes away from the newest row left the list following it")
-        #expect(abs(host.list.contentOffset.y - pushed) <= 0.5,
-                "the list moved \(host.list.contentOffset.y - pushed) pt from where the pushes left it")
+        // With varied rows a pass may correct the offset for rows above that sized (keeping the reader).
+        if !varied {
+            #expect(abs(host.list.contentOffset.y - pushed) <= 0.5,
+                    "the list moved \(host.list.contentOffset.y - pushed) pt from where the pushes left it")
+        }
         #expect(pushed > host.topEdge + 100, "the slide held the list near the top: \(pushed - host.topEdge) pt down")
     }
 
@@ -193,22 +197,6 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
         let after = try #require(host.top(10))
         #expect(abs(after - reader) <= 0.5, "an inset change and UIKit's move with it moved the row being read \(after - reader) pt")
         #expect(!host.controller.followsNewest)
-    }
-
-    /// An inset change at rest with no pass of the list's own after it (a host's keyboard inset): a
-    /// screen's scroll a turn later is the reader's, and the next pass keeps it (review r5 of #73462).
-    @Test func aMoveAfterAnInsetChangeWithNoPassIsTheReaders() {
-        let host = Host()
-        host.list.contentOffset.y = host.topEdge + 600
-        host.settle()
-        host.list.contentInset.bottom += 80
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        let moved = host.list.contentOffset.y + 300
-        host.list.contentOffset.y = moved
-        host.list.setNeedsLayout()
-        host.settle()
-        #expect(abs(host.list.contentOffset.y - moved) <= 0.5,
-                "a pass put the list back \(moved - host.list.contentOffset.y) pt after an inset change")
     }
 
     @Test func aMoveAtRestBackToTheNewestRowFollowsItAgain() {

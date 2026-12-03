@@ -203,7 +203,9 @@ as before. Not counted either: a move while the list is off screen or not loaded
 same turn as a size or inset change (that pass keeps the reader); and a move at rest in the same pass as a
 bottom-edge move (the keyboard) takes the new place without riding the edge. Moves away from the newest row
 on three frames in a row while the slide runs (a rig's display link, an app's auto-scroll starting at the top)
-stop the slide and count as the reader's: the slide would fold each one in and never settle. Tests:
+stop the slide and count as the reader's: the slide would fold each one in and never settle. A move at rest
+while a correction for a row that sized itself above is still owed is not counted (it may be UIKit paying
+it); the next pass keeps the reader, and a rig's next step counts. Tests:
 `PagedListOutsideMoveTests`.
 
 ## Holding updates

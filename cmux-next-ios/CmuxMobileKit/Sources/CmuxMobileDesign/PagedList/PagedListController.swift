@@ -1876,6 +1876,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // Outside steps away from the newest end while the newest-rows slide runs: the spring folds
         // each one in and never settles while they continue (review r4 of #73462).
         var pushedAway = false
+        // A move that is someone's (the finger, the reader's at rest) or no one's but not a push away
+        // ends a run of pushes; the list's own corrections and steps between them do not.
+        var breaksPushes = false
         if corrections > 0 {
             // Putting the reader back: not part of the scroll.
             note("c", delta)
@@ -1894,6 +1897,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // several rows' corrections one at a time or together).
             note("p", delta)
         } else if userMove {
+            breaksPushes = true
             explainedMoves += 1
             let kind = (querying > 0 ? "Q" : "") + (scrollView.isDragging ? "d" : scrollView.isTracking ? "t" : "u")
             if let request = collectionView.offsetRequest {
@@ -1915,6 +1919,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             ledger.explain(delta)
             explainedMoves += 1
             movedAtRest = true
+            breaksPushes = true
             note("R", delta)
         } else if isPushAwayFromSlide(delta, to: y) {
             pushedAway = true
@@ -1935,11 +1940,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 note("n", delta)
             }
         } else {
+            breaksPushes = true
             note("n", delta)
         }
-        // The pushes count only while nothing else moves the list between them: the slide's own steps
-        // ("o") come between every two and do not break the run.
-        if !pushedAway, ownMoves == 0 || corrections > 0 { awayPushes = 0 }
+        // The slide's own steps ("o") and the list's corrections for rows that sized ("c", a pass's) come
+        // between pushes and do not break the run (a run more than a few frames apart starts again).
+        if breaksPushes, !pushedAway { awayPushes = 0 }
         let moved = movedAtRest
         // The place kept is where the reader moved the list: the next pass takes it, not puts back the
         // old one (marked before pull-to-refresh, whose inset change can run a pass at once).
@@ -2035,15 +2041,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
         pullToRefresh?.scrolled()
         didLayout()
-        // An inset change at rest may run no pass of the list's own after it (a host's keyboard inset,
-        // pull-to-refresh closing its slot): the geometry is taken on the next turn, after UIKit's
-        // follow-up move of the offset in this one, so a screen's scroll after it is still the reader's.
-        DispatchQueue.main.async { [weak self] in
-            // Only the insets: a size change still waits for the list's own pass.
-            guard let self, self.collectionView.laying == 0,
-                  self.collectionView.bounds.size == self.geometryAtPass.size else { return }
-            self.geometryAtPass = (self.collectionView.bounds.size, self.collectionView.adjustedContentInset)
-        }
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
