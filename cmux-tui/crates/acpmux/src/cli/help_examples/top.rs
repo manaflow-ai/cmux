@@ -103,6 +103,19 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "gh-content",
+        &[
+            (
+                "Which content write a gh call is",
+                "acpmux gh-content -- pr comment 12 --body-file note.md",
+            ),
+            (
+                "Did the write gh just ran make anything",
+                "acpmux gh-content --empty-out out.json -- api graphql -f query=@m.graphql",
+            ),
+        ],
+    ),
+    (
         "gh-read",
         &[
             (

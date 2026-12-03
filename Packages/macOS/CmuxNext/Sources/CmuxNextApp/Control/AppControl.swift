@@ -39,7 +39,10 @@ final class AppControl {
         layoutCounters: { DebugLayoutCounters.handle($0) },
         tabSwitch: { DebugTabSwitch.timer.handle($0, key: "switches") },
         workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") },
-        inputLatency: PerfProbes.foundation { [probe = PerfInputLatencyProbe()] in probe.handle($0) }, driveScroll: PerfProbes.foundation { [driver = PerfScrollDriver()] in driver.handle($0) })
+        inputLatency: PerfProbes.foundation { [probe = PerfInputLatencyProbe()] in probe.handle($0) }, driveScroll: PerfProbes.foundation { [driver = PerfScrollDriver()] in driver.handle($0) },
+        driveKeys: PerfProbes.foundation { [driver = keyDriver] in driver.handle($0) })
+    /// `perf.drive.keys`' driver; `start` gives it the focused chat's composer.
+    private let keyDriver = PerfKeyDriver()
     #if DEBUG || CMUX_BENCH_HOOKS
     /// `debug.key` sequences' player (one sequence at a time), owned here, not by a static.
     private let keySequencePlayer = DebugKeySequencePlayer()
@@ -73,12 +76,7 @@ final class AppControl {
         watchdog.attach(board: mainWork.budget.board, recordTaskBudgets: recordsTaskBudgets)
         watchdog.busy.setHelperSource { AppProcesses.chromiumHelpers() }
         // Input explains CPU use to the busy watchdog (one atomic add per event).
-        inputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown,
-                                                                   .leftMouseDragged, .rightMouseDragged, .scrollWheel,
-                                                                   .mouseMoved, .magnify, .swipe]) { event in
-            ExpectedActivity.shared.note(.input)
-            return event
-        }
+        inputMonitor = ExpectedActivity.shared.monitorInput()
     }
 
     func start(registry: ActionRegistry, settings: SettingsController, launch: LaunchIdentity, services: AppServices, afterFirstFrame: @escaping @MainActor () async -> Void) async throws {
@@ -158,6 +156,7 @@ final class AppControl {
         // Frames, hangs, layout counters and switch times in Release too, off by default (PerfProbes):
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
         service.router.register(perfProbes.methods())
+        keyDriver.focusComposer = { [weak services] in services?.windows.active?.focusedPane?.shownChat.map { $0.focusComposer(); return true } ?? false }
         // A browser tab's and its popups' pending prompts in Release too (BrowserPromptsControl), for login-flow checks on a NIGHTLY.
         service.router.register(BrowserPromptsControl.methods(services)); DebugTimings.markLaunch("control.release_methods")
         // Diagnostics for tagged DEV builds; a release build registers none (ControlRouter drops them: Configuration.allowsDebugMethods).

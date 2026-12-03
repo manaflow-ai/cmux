@@ -99,6 +99,8 @@ python3 tests/test_cmux_next_classic_to_next.py
 python3 scripts/cmux-next/check-daemon-capabilities-fresh.py
 # App capability references are listed
 python3 -I scripts/cmux-next/check-app-capability-references.py --repo .
+# Test stand-in daemons advertise what their commands need
+python3 -I scripts/cmux-next/check-fixture-daemon-capabilities.py --repo .
 # Capability texts never say update the app
 bash scripts/cmux-next/tests/capability-text.test.sh
 # Settings source copies

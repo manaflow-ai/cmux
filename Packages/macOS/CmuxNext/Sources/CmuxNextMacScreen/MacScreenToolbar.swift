@@ -418,6 +418,7 @@ final class MacScreenToolbarView: MacScreenThemedView {
             recordItem.submenu = recordMenu()
             menu.addItem(recordItem)
         }
+        MacScreenRemoteTerminalMenu.add(to: menu, model: model, actions: actions, window: window)
         if model.viewerLook.style.toolbarAutoHide, model.topBarReveal.rules.autoHide, model.topBarReveal.rules.pin {
             // The bar fades while live; this keeps it up for this tab (the handle and ⌃⌥⎋ bring a faded one back).
             menu.addItem(.separator())

@@ -304,9 +304,50 @@ jobs:
               (( older_open || newer_open )) || break
             done
           }
+          # newest-same-key:begin
+          # The newest feat-cmux-next commit after COMMIT that still has COMMIT's key and has a run: "commit id status
+          # url attempt conclusion", or nothing. Walks first-parent toward the tip until the key changes (at most
+          # SAME_KEY_SPAN commits), then lists runs newest first (at most SAME_KEY_LOOKUPS listings).
+          # 2026-11-30 (ci250k): whole-run second attempts of cmux-tui artifacts cost about 3,105 min/day, 93
+          # attempts; 36 of them (996 min) re-ran a coalesced feat-cmux-next run (built nothing), e.g. run
+          # 46315079365, about 236 min. Coalescing leaves every push of a window green and empty, so requests for
+          # several commits of one tree each re-ran their own run and built the same key twice or more. Every
+          # request for the key now re-runs the same run, the newest one: a second request finds it in progress
+          # (active above) or its re-run refused as already running (below), and builds nothing more.
+          newest_same_key_run() {
+            local span="${SAME_KEY_SPAN:-40}" lookups="${SAME_KEY_LOOKUPS:-8}" c found i
+            local -a newer=() same=()
+            mapfile -t newer < <(git rev-list --first-parent --reverse "$COMMIT..$TIP" | sed -n "1,${span}p")
+            for c in ${newer[@]+"${newer[@]}"}; do
+              [[ -n "$c" ]] || break
+              prefetch_key_inputs "$c"
+              [[ "$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$c" 2>/dev/null || true)" == "$key" ]] || break
+              same+=("$c")
+            done
+            for ((i = ${#same[@]} - 1; i >= 0; i--)); do
+              (( lookups-- > 0 )) || return 0
+              found="$(run_of "${same[i]}")" || return 1
+              if [[ -n "$found" ]]; then
+                printf '%s\t%s\n' "${same[i]}" "$found"
+                return 0
+              fi
+            done
+          }
+          # newest-same-key:end
           # same-key-neighbour:end
-          latest="$(run_of "$COMMIT")"
+          # A newer push with the same key serves the request: its run is the one to (re-)run, never an older one.
+          # With none, the commit's own run, then a same-key neighbour's (above), so a tree with no other producer
+          # still builds.
+          latest=""
           run_commit="$COMMIT"
+          newest="$(newest_same_key_run)"
+          if [[ -n "$newest" ]]; then
+            run_commit="${newest%%$'\t'*}"
+            latest="${newest#*$'\t'}"
+            echo "$run_commit, newer than $COMMIT on feat-cmux-next, has the same key $key and a run; that run serves the request."
+          else
+            latest="$(run_of "$COMMIT")"
+          fi
           if [[ -z "$latest" ]]; then
             neighbour="$(same_key_neighbour_run)"
             if [[ -n "$neighbour" ]]; then
@@ -330,6 +371,15 @@ jobs:
           # (scripts/ci/cmux_tui_tree_request_rerun.py).
           # A run whose build leg failed on a Rust compile error is not re-run: the same source fails the same way.
           how="$(RUN_ID="$run_id" python3 scripts/ci/cmux_tui_tree_request_rerun.py --attempt "${run_attempt:-1}" --conclusion "${run_conclusion:-}")"
+          # Another request for this key may have re-run it first: then it is publishing, not a failure, and not a
+          # second build.
+          rerun_or_report() {
+            gh api -X POST "$1" >/dev/null && return 0
+            [[ "$(gh api "repos/$REPOSITORY/actions/runs/$run_id" --jq .status)" != completed ]] || exit 1
+            echo "cmux-tui artifacts run $run_id for $run_commit is already re-running."
+            report publishing "$run_url"
+            exit 0
+          }
           case "$how" in
             compile-error)
               echo "::error::cmux-tui artifacts run $run_id for $run_commit failed a build leg on a Rust compile error; a re-run builds the same source and fails the same way, so it is not re-run. The next push of a new tree builds it; re-run it by hand (gh run rerun $run_id) if the error was the runner's. Read why it fails: $run_url"
@@ -340,9 +390,9 @@ jobs:
               report failed "$run_url"
               exit 1 ;;
             failed-jobs)
-              gh api -X POST "repos/$REPOSITORY/actions/runs/$run_id/rerun-failed-jobs" >/dev/null ;;
+              rerun_or_report "repos/$REPOSITORY/actions/runs/$run_id/rerun-failed-jobs" ;;
             full)
-              gh api -X POST "repos/$REPOSITORY/actions/runs/$run_id/rerun" >/dev/null ;;
+              rerun_or_report "repos/$REPOSITORY/actions/runs/$run_id/rerun" ;;
             *) echo "::error::unexpected re-run decision '$how'"; exit 1 ;;
           esac
           echo "Re-ran cmux-tui artifacts run $run_id ($how, after attempt $run_attempt: $run_conclusion) for $run_commit."

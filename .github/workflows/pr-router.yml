@@ -152,6 +152,7 @@ jobs:
             scripts/cmux-next/cmux-tui-tree-inputs.txt
             ci/steps.toml
             ci/steps.d/
+            ci/test-reads.txt
             .github/workflows/
             .gitmodules
             scripts/ci/github_refusal.py
@@ -423,12 +424,27 @@ jobs:
       # `cmux/ios-fast` (pr_router.py ios_status): success at once on a head that touches nothing iOS builds, so a
       # ruleset can require it; pending on an iOS-affecting head until ios-fast-status posts its verdict. Leo,
       # 2026-11-26 22:32Z: "how can those breaks be prevented in the future?"
+      # The pool secrets are pushed by the key home every 15 min with 40 min to go; when its pushes stop, both answer
+      # 401 and a spent job-token hour leaves no one to post (2026-11-30 04:20Z-06:41Z: 7 ios fast verdict status
+      # reds, rerun green). The cmux-bot App's own hour, minted here, is the spare that needs no push.
+      - name: Mint the cmux-bot spare token
+        id: status-spare-token
+        if: ${{ github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_BOT_APP_ID != '' && (steps.route.outputs.ios_status != '' || steps.route.outputs.ui_status != '') }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write
       - name: Post the iOS fast verdict status
         if: ${{ steps.route.outputs.ios_status != '' && github.event.pull_request.head.repo.full_name == github.repository }}
         timeout-minutes: 3
         continue-on-error: true
         env:
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -443,7 +459,7 @@ jobs:
         timeout-minutes: 3
         continue-on-error: true
         env:
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -655,6 +671,16 @@ jobs:
     permissions:
       contents: read
 
+  first-run-decisions-check:
+    name: first run decisions check
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'first-run-decisions-check.yml') }}
+    uses: ./.github/workflows/first-run-decisions-check.yml
+    # pull-requests: write is the post job's, which puts the count in the PR's cmux status comment.
+    permissions:
+      contents: read
+      pull-requests: write
+
   cmux-next-cef-shim-compile:
     name: cmux next cef shim compile
     needs: route
@@ -830,6 +856,7 @@ jobs:
             scripts/ci/deadline_http.py
             ci/steps.toml
             ci/steps.d/
+            ci/test-reads.txt
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false

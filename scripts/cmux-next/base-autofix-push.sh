@@ -199,6 +199,33 @@ settings_inputs_same() { # <made-at> <tip>
   [[ -n "$made" && "$made" == "$stamp" ]] || return 1
   git diff --quiet "$1" "$2" -- scripts/cmux-next/regenerate-settings-exports.sh 2>/dev/null
 }
+# The phone API contract (phone-api.json and its surface, base-autofix.sh 5b2) is a function of the files
+# cmux-mobile-host's phone_api_contract test reads and the code it runs: the two protocol IRs, hostd's allow
+# lists, the lowering, the compat checker, and their workspace's lock and toolchain. Its area
+# (autofix-areas.sh phoneapi) is wider: the whole acpmux crate, whose source moves with nearly every merge.
+# A contract made from a repair tree whose real inputs are the tip's is exactly what the tip would make,
+# however much acpmux source moved. 2026-11-30: run 46484315465 regenerated it for #69418's _meta.acpmux
+# abiMin and machine, ~25 acpmux merges landed during the run, the area move held it, the window cancelled
+# every run after, and committed_contract_is_generated_and_compatible stayed red on every iOS pull request
+# (cmux#70325). Fails closed: a diff that can't be read counts as moved.
+phoneapi_inputs=(
+  cmux-tui/spec/sdk-schema.json
+  cmux-tui/crates/acpmux/spec/acpmux-protocol.json
+  cmux-tui/crates/cmux-api-compat
+  cmux-next-ios/rust/crates/cmux-mobile-host
+  cmux-next-ios/rust/crates/cmux-mobile-api
+  ':(exclude)cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json'
+  ':(exclude)cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.surface.json'
+  cmux-next-ios/rust/crates/cmux-mobile-link
+  cmux-next-ios/rust/Cargo.toml
+  cmux-next-ios/rust/Cargo.lock
+  cmux-next-ios/rust/rust-toolchain.toml
+  cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive
+  scripts/cmux-next/base-autofix.sh
+)
+phoneapi_inputs_same() { # <repair> <tip>
+  git diff --quiet --no-renames "$1" "$2" -- "${phoneapi_inputs[@]}" 2>/dev/null
+}
 
 held=""
 # CMUX_BASE_AUTOFIX_HELD names a file that gets the held files, one per line,
@@ -379,6 +406,12 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       && settings_inputs_same "$settings_from" "$tip"; then
       echo "The settings exports' inputs are unchanged on ${tip:0:12} (its sources give the source stamp of ${settings_from:0:12}); they are not held for the settings area's move."
       moved_areas="$(grep -vx settings <<<"$moved_areas" || true)"
+    fi
+    if grep -qx phoneapi <<<"$moved_areas" \
+      && grep -qE '^cmux-next-ios/rust/crates/cmux-mobile-api/phone-api(\.surface)?\.json$' <<<"$todo" \
+      && phoneapi_inputs_same "$repair" "$tip"; then
+      echo "The phone API contract's inputs are the same on ${tip:0:12} as in this repair; it is not held for the phoneapi area's move."
+      moved_areas="$(grep -vx phoneapi <<<"$moved_areas" || true)"
     fi
     # A bad SETTINGS_MADE_AT is a workflow defect: the exports wait and the run fails with an error.
     if [[ -n "$settings_unproven" ]]; then

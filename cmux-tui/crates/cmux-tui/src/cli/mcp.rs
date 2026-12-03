@@ -463,7 +463,7 @@ impl Backend for LiveBackend {
         use super::cloud_host_call::{Answer, carried_session, carry, forwarded};
         let params = forwarded(operation, params)?;
         // An app that answers `system.identify` owns this daemon and places the chat itself.
-        if self.caller_terminal().is_some() || self.identity().is_ok() {
+        if self.caller_terminal().is_some() || matches!(self.identity(), Ok(Some(_))) {
             return None;
         }
         let session = carried_session(|key| std::env::var(key).ok(), false)?;

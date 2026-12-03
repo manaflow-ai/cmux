@@ -72,6 +72,16 @@ impl ProtocolRange {
         (top >= self.min.max(other.min)).then_some(top)
     }
 
+    /// Whether two builds can frame a link to each other today. Every build encodes CMXR frames at
+    /// its newest version (`WireFrame::encode`), so a link works only when each side decodes the
+    /// other's newest: this range holds the peer's `max` and the peer's range holds ours. An
+    /// overlap is not enough until encode writes the negotiated version; then this becomes
+    /// [`ProtocolRange::common`]. Until then a mismatch is refused before the link starts, typed,
+    /// instead of failing on the first frame.
+    pub const fn frames_interoperate(self, peer: Self) -> bool {
+        self.contains(peer.max) && peer.contains(self.max)
+    }
+
     /// Checks a peer's range against this one: the version to speak, or the typed refusal.
     pub fn negotiate(self, peer: Self) -> Result<u8, VersionIncompatible> {
         self.common(peer).ok_or(VersionIncompatible { ours: self, theirs: peer })

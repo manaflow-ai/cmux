@@ -368,8 +368,8 @@ jobs:
         timeout-minutes: 40
         env:
           CMUX_INTERNAL_SPARSE_ARCHIVE: '1'
-          # Xcode's compilation cache (testflight-build.sh): the fleet CAS on a fleet Mac. IOS_INTERNAL_COMPILATION_CACHE=0 turns it off.
-          CMUX_MOBILE_COMPILATION_CACHE: ${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '0') == '0' && '0' || '1' }}
+          # Xcode's compilation cache (testflight-build.sh): the fleet CAS on a fleet Mac. On unless repo variable IOS_INTERNAL_COMPILATION_CACHE=0 (unset reads '1'; a bare unset var compares equal to '0').
+          CMUX_MOBILE_COMPILATION_CACHE: ${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '1') == '0' && '0' || '1' }}
           MARKETING: ${{ steps.stamp.outputs.marketing }}
           BUILD_NUMBER: ${{ steps.stamp.outputs.build_number }}
         run: |

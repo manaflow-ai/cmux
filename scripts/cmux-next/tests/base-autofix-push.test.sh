@@ -674,6 +674,32 @@ for input in cmux-tui/spec/sdk-schema.json cmux-tui/spec/api-compat.json \
   [[ "$(remote_show "$surface")" == old ]] || fail "daemon surface was written from stale $input"
 done
 
+# The phone API contract lands past acpmux source moves that leave its real inputs (the acpmux IR, the SDK
+# schema, hostd's lists) as the repair made them, and waits when one of those moved. 2026-11-30: run
+# 46484315465 regenerated it, ~25 acpmux merges held it, and the base stayed red (cmux#70325).
+setup_phone_api() {
+  setup
+  phone=cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json
+  ir=cmux-tui/crates/acpmux/spec/acpmux-protocol.json
+  (cd "$tmp/lane" && git pull -q --ff-only origin feat && mkdir -p "$(dirname "$phone")" "$(dirname "$ir")" \
+    && echo stale > "$phone" && echo ir-v2 > "$ir" && git add -A && git commit -q -m "lane: acpmux IR v2" \
+    && git push -q origin feat)
+  (cd "$tmp/bot" && git fetch --no-recurse-submodules -q origin feat && git reset -q --hard FETCH_HEAD)
+  base="$(git -C "$tmp/bot" rev-parse HEAD)"
+  (cd "$tmp/bot" && echo "made from ir-v2" > "$phone" && git commit -q -am "chore(next): base autofix at ${base:0:12}")
+}
+setup_phone_api
+lane_push cmux-tui/crates/acpmux/src/server/requests.rs '// an acpmux change the IR does not see'
+run > "$tmp/out" 2>&1 || fail "the phone contract did not land past an acpmux source move: $(cat "$tmp/out")"
+[[ "$(remote_show "$phone")" == "made from ir-v2" ]] || fail "the phone contract was held by an acpmux move outside its inputs"
+grep -q "phone API contract's inputs are the same" "$tmp/out" || fail "the run does not say why the contract landed"
+for input in "$ir" cmux-tui/spec/sdk-schema.json cmux-next-ios/rust/crates/cmux-mobile-host/src/policy.rs; do
+  setup_phone_api
+  lane_push "$input" changed
+  if run > "$tmp/out" 2>&1; then fail "the phone contract landed after its input $input changed"; fi
+  [[ "$(remote_show "$phone")" == stale ]] || fail "the phone contract was written from a stale $input"
+done
+
 # A held Cargo lock is made again on the moved tip, never left stale there: #67155 moved cmux-rd-host and left
 # cmux-tui/Cargo.lock stale; run 46267761313 fixed it, every base push in the next half hour moved a manifest,
 # the lock was held, and swift_parity --locked on the tip's stale lock refused the whole repair. The fake

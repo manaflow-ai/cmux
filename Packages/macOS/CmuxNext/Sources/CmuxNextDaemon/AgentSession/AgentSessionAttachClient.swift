@@ -399,30 +399,29 @@ public actor AgentSessionAttachClient {
     /// an agent that start never took. An older daemon would warm the plain agent instead, so none is sent to it.
     public static let prewarmClaudeAuthCapability = "agent-session-prewarm-claude-auth-v1"
 
-    /// Warms the agent a coming ``start(cwd:harness:homeConfirmed:personKey:ownerLink:model:permissionMode:startMode:credentials:)``
-    /// of this tab will run, on the owner's own Cloud VM. The hint uses the start's launch inputs (``startParams``), so
-    /// the machine's acpmux keys the warmed agent as that start's `session/new`. A start with different inputs starts cold.
-    /// Binds nothing and answers whether acpmux took the hint.
-    /// Saved API keys and Claude setup tokens go only to the bound start so withdrawal can reach them.
-    /// Only over the owner answer of the link (``ownedConnection(_:check:)``), as the start: never to a teammate's machine.
+    /// Warms the agent a coming ``start(...)`` will run on the owner's own Cloud VM, keyed by the same ``startParams`` (a different start runs cold).
+    /// Saved API keys and Claude tokens prewarm only with a connection binding for withdrawal; never sent to a teammate's machine.
     public func prewarm(cwd: String?, harness: String?, ownerLink: @escaping OwnerLink, model: String? = nil, permissionMode: String? = nil,
                         startMode: String? = nil, credentials: [String: String]? = nil, launchEndpoint: LaunchEndpoint? = nil,
-                        claudeAuth: ClaudeAuth? = nil) async throws -> Bool {
-        guard mode == .attach, !Self.needsKeyWithdrawal(launchEndpoint, credentials),
-              credentials?["ANTHROPIC_AUTH_TOKEN"] == nil, credentials?["CLAUDE_CODE_OAUTH_TOKEN"] == nil else { return false }
+                        credentialConnection: String? = nil, claudeAuth: ClaudeAuth? = nil) async throws -> Bool {
+        let needsBinding = Self.needsKeyWithdrawal(launchEndpoint, credentials) || credentials?["ANTHROPIC_AUTH_TOKEN"] != nil || credentials?["CLAUDE_CODE_OAUTH_TOKEN"] != nil
+        guard mode == .attach, launchEndpoint == nil, !needsBinding || credentialConnection?.contains(":") == true else { return false }
         let (transport, served, callerOwnsVM) = try await ownedConnection(ownerLink) { served in
             guard served.start, model == nil || served.model else {
                 throw AgentSessionAttachError(code: Self.startUnsupported, message: "the daemon does not serve this start")
             }
         }
         guard callerOwnsVM, !Self.needsSubscriptionCapability(credentials) || served.subscriptionCredentials,
+              !needsBinding || (served.boundCredentials && served.credentialReattach),
               claudeAuth == nil || (credentials == nil && served.vmKind) else { return false }
+        let connection = credentialConnection.map { served.boundCredentials ? $0 : String($0.prefix(while: { $0 != ":" })) }
         let params = Self.startParams(cwd: cwd, harness: harness, homeConfirmed: false, personKey: nil,
                                       servesKeyedReason: served.keyedReason, callerOwnsVM: callerOwnsVM, servesVMKind: served.vmKind,
                                       model: model, servesModel: served.model, servesPermissionMode: served.permissionMode, permissionMode: permissionMode,
                                       startMode: startMode, servesStartMode: served.startMode,
                                       servesCredentials: served.credentials, credentials: credentials, servesBoundCredentials: served.boundCredentials,
-                                      servesEndpointCredentials: served.endpointCredentials, launchEndpoint: launchEndpoint, claudeAuth: claudeAuth)
+                                      servesEndpointCredentials: served.endpointCredentials, launchEndpoint: launchEndpoint,
+                                      credentialConnection: served.credentialReattach ? connection : nil, claudeAuth: claudeAuth)
         let data = try await call("agent-session-prewarm", params, timeout: requestTimeout, on: transport)
         return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["accepted"] as? Bool == true
     }

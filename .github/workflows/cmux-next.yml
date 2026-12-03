@@ -2177,6 +2177,12 @@ jobs:
         continue-on-error: true
         run: python3 -I scripts/cmux-next/check-app-capability-references.py --repo .
 
+      # Why: note-fixture-capabilities
+      - name: Test stand-in daemons advertise what their commands need
+        id: fixture-daemon-capabilities
+        continue-on-error: true
+        run: python3 -I scripts/cmux-next/check-fixture-daemon-capabilities.py --repo .
+
       # Why: note-168
       - name: Capability texts never say update the app
         id: capability-text
@@ -2295,6 +2301,7 @@ jobs:
             ${{ steps.app-ffi-pin.outcome }}|Check the app FFI pin
             ${{ steps.daemon-capabilities-fresh.outcome }}|Daemon capabilities export is fresh
             ${{ steps.app-capability-references.outcome }}|App capability references are listed
+            ${{ steps.fixture-daemon-capabilities.outcome }}|Test stand-in daemons advertise what their commands need
             ${{ steps.pushed-commits.outcome }}|Pushed commits add no violations
         run: |
           v="$(GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 /usr/bin/git cat-file blob "$GITHUB_SHA:scripts/ci/cmux_next_checks_verdict.sh")"

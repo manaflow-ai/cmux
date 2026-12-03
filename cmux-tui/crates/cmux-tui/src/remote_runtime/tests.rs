@@ -2926,6 +2926,7 @@ async fn reconnect_bootstraps_an_ssh_candidate_not_attempted_initially() {
         npm_bootstrap_version: crate::distribution::NPM_BOOTSTRAP_VERSION.map(str::to_owned),
         build_identity: Some(crate::build_identity::identity().into()),
         remote_protocol: cmux_remote_protocol::REMOTE_PROTOCOL_VERSION,
+        remote_protocol_min: None,
         os: "test".into(),
         arch: "test".into(),
         capabilities: Vec::new(),

@@ -236,6 +236,10 @@ impl SessionGate for ConfiguredSessionGate {
             let joined_elsewhere = crate::machine_record::joined_from_another_device();
             match decide(&consent, account.as_deref(), joined_elsewhere) {
                 Decision::Admit => {
+                    // Every admitted circuit is a way into this machine's terminals (New
+                    // Workspace, Screen Sharing's Open Terminal and Run Command): its record
+                    // names the machine that asked, here, under the `audit` target.
+                    tracing::info!(target: "audit", host = %host, "session circuit admitted");
                     let socket = std::env::var_os(crate::launch_credential::SESSION_SOCKET_ENV)
                         .filter(|s| !s.is_empty())
                         .map(PathBuf::from)
