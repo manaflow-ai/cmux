@@ -228,7 +228,9 @@ the shift measure counts it as explained, and the place it ends at is kept.
 - **A scroll from code** (a screen's, VoiceOver's, an auto-scroller's, the list rig's): an offset move no one
   in the list made (no finger, fling, correction, slide or layout of its own) counts as the reader scrolling
   for 0.1 s, so reorders wait as under a finger and the rest check lands them, and it decides whether the
-  list follows its newest row as a finger's scroll does (outside the list's own slide) (the list it replaced did the
+  list follows its newest row as a finger's scroll does: only a move at rest with the list's size and
+  insets as its last pass left them, no slide, seek or owed correction (UIKit's own move for a keyboard,
+  an inset or a frame never ends following; `PagedListFollowGeometryTests`) (the list it replaced did the
   same; listperf otherwise measured every live reorder landing mid-scroll).
 
 ## Heights per text size
