@@ -148,7 +148,9 @@ jobs:
 
       - name: Validate the local and fast guard runner
         if: ${{ matrix.group == 'ci' }}
-        run: python3 tests/test_ci_run_guards.py
+        run: |
+          python3 tests/test_ci_run_guards.py
+          python3 tests/test_ci_guards_local_venv.py
 
       - name: Validate the deleted-test guard
         if: ${{ matrix.group == 'ci' }}
