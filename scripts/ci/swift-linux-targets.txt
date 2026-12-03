@@ -35,8 +35,6 @@ Packages/Shared/CmuxLiveCode  CmuxLiveCode
 Packages/Shared/CmuxLiveCode  CmuxLiveCodeTests
 Packages/Shared/CmuxPagePushBound  CmuxPagePushBound
 Packages/Shared/CmuxPagePushBound  CmuxPagePushBoundTests
-Packages/Shared/CmuxSentryTelemetry  CmuxSentryReporting
-Packages/Shared/CmuxSentryTelemetry  CmuxSentryReportingTests
 Packages/Shared/CmuxSentryTelemetry  CmuxSentryScrubbing
 Packages/Shared/CmuxSentryTelemetry  CmuxSentryScrubbingTests
 Packages/Shared/CmuxSpinner  CmuxSpinner
@@ -51,7 +49,6 @@ Packages/Shared/CmuxTheme  CmuxTheme
 Packages/Shared/CmuxTheme  CmuxThemeTests
 Packages/Shared/CmuxVNC  CmuxVNC
 Packages/Shared/CmuxVNC  CmuxVNCDemoServer
-Packages/Shared/CmuxVNC  CmuxVNCIntegrationTests
 Packages/Shared/CmuxVNC  CmuxVNCTests
 Packages/Shared/CmuxVisibleRows  CmuxVisibleRows
 Packages/Shared/CmuxVisibleRows  CmuxVisibleRowsTesting
