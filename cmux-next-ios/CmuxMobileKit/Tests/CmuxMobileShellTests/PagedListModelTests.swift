@@ -333,10 +333,10 @@ struct PagedListModelGuardTests {
         for id in 0 ..< 1500 { await step(id) }
         let down = model.windowMoves
         // A move each read-ahead's worth of rows (50), no more often: each one is a list update.
-        let step = PagedListMemory.readAhead(window: 200)
-        #expect(down >= 1300 / step && down <= 1500 / step, "the window moved \(down) times over 1500 rows")
+        let every = PagedListMemory.readAhead(window: 200)
+        #expect(down >= 1300 / every && down <= 1500 / every, "the window moved \(down) times over 1500 rows")
         // The reader turns back toward the newest rows: the rows ahead are on that side now.
-        for id in stride(from: 1499, through: 0, by: -1) { await step(id) }
+        for id in (0 ..< 1500).reversed() { await step(id) }
         #expect(model.windowMoves > down, "the window did not follow the reader back")
         #expect(waited.isEmpty, "moves that waited on the disk at rows \(waited.prefix(10))")
         #expect(model.items.first?.id == 0)
