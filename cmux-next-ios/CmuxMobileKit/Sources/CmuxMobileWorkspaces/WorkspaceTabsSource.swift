@@ -1415,6 +1415,19 @@ public final class WorkspaceTabsSource: TabsDataSource {
         terminal.attachAhead(for: tab, in: workspace)
     }
 
+    /// `id` was left while its page may still be drawn beside the strip's new tab: its card is
+    /// taken again from that page (a terminal's still off the main thread, a browser's snapshot)
+    /// and an agent card catches up with its chat, so the quick slide's frozen preview of it is
+    /// the tab as it was left, not as the grid last saw it.
+    public func refreshCardStill(for id: TabsKitTab.ID) {
+        guard let tab = workspaceTab(id) else { return }
+        switch tab.kind {
+        case .terminal: terminal.refreshCardStill(for: tab)
+        case .agent: cardFeeds[id]?.catchUp()
+        case .browser, .simulator: snapshotPage(id)
+        }
+    }
+
     /// The overview scrolled under the finger that touched a card: that tab is not opening.
     public func letGoWarmAhead() {
         terminal.letGoAttachAhead()
@@ -2797,6 +2810,7 @@ struct AccessoryFloor: ViewModifier {
 struct WorkspaceTabCard: View {
     let source: WorkspaceTabsSource
     @Environment(\.tabsKitCardPageSize) private var kitPageSize
+    @Environment(\.tabsKitFrozenPreview) private var frozenPreview
     let tabID: String
     let insets: EdgeInsets
 
@@ -2855,6 +2869,7 @@ struct WorkspaceTabCard: View {
                     // terminal's text 60 pt too high under the top bar, and the paged strip's swipe
                     // shows the neighbor's card at full size before its live page takes over.
                     .environment(\.workspaceTabCardInsets, insets)
+                    .environment(\.workspaceTabCardPrefersFrame, frozenPreview)
             case .browser:
                 if let model = source.nativeBrowser(tab) {
                     BrowserCard(model: model, insets: insets)
@@ -2995,5 +3010,8 @@ struct TabGroupChip: View {
 extension EnvironmentValues {
     /// The live page's insets, for a tab card laid out as its page is (`WorkspaceTabCard`).
     @Entry public var workspaceTabCardInsets: EdgeInsets?
+    /// The card is a frozen preview of its page (TabsKit's quick slide dock): a terminal shows its
+    /// page's own last frame where it has one, never the Mac's screen as plain text over it.
+    @Entry public var workspaceTabCardPrefersFrame = false
 }
 

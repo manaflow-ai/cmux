@@ -149,6 +149,68 @@ struct QuickSlideMathTests {
         #expect((f.magnification - 1) * f.radius <= 0.6 * 361 + 0.001)
     }
 
+    // MARK: Dock edge scroll (50+ tabs)
+
+    @Test func aFewTabsFitTheScreenAndNeverScroll() {
+        for count in [3, 13, 22] {
+            let d = QuickSlideDockScroll(start: 16, viewport: 361, count: count)
+            #expect(d.maxScroll == 0)
+            #expect(d.track.length == 361)
+            #expect(d.centered(on: count - 1) == 0)
+        }
+    }
+
+    @Test func manyTabsMakeATrackLongerThanTheScreen() {
+        let d = QuickSlideDockScroll(start: 16, viewport: 361, count: 51)
+        #expect(d.track.length == 51 * QuickSlideDockScroll.minCell)
+        #expect(d.maxScroll == d.track.length - 361)
+        // Fully scrolled, the last tab and New Tab are on the screen, inside the right edge zone.
+        let last = d.track.center(of: 50) - d.maxScroll
+        #expect(last <= 16 + 361 && last > 16 + 361 - QuickSlideEdgeScroll.zone)
+        // Opened on a middle tab: that tab is in the middle of the screen.
+        #expect(abs(d.track.center(of: 25) - d.centered(on: 25) - (16 + 361 / 2)) < 0.001)
+        #expect(d.centered(on: 0) == 0 && d.centered(on: 50) == d.maxScroll)
+    }
+
+    @Test func theFisheyeSpreadIsAShareOfTheScreenNotTheTrack() {
+        let d = QuickSlideDockScroll(start: 16, viewport: 361, count: 201)
+        let f = QuickSlideFisheye.make(count: 201, start: 16, length: d.track.length, viewport: 361)
+        #expect((f.magnification - 1) * f.radius <= 0.6 * 361 + 0.001)
+        #expect(f.radius <= 361)
+    }
+
+    @Test func edgeScrollOnlyInTheZonesDeeperIsFasterAndItAccelerates() {
+        let w: CGFloat = 393
+        #expect(QuickSlideEdgeScroll.depth(finger: w / 2, width: w) == 0)
+        #expect(QuickSlideEdgeScroll.depth(finger: 2, width: w) < -0.9)
+        #expect(QuickSlideEdgeScroll.depth(finger: w - 2, width: w) > 0.9)
+        let shallow = QuickSlideEdgeScroll.velocity(depth: 0.2, held: 0)
+        let deep = QuickSlideEdgeScroll.velocity(depth: 1, held: 0)
+        let held = QuickSlideEdgeScroll.velocity(depth: 1, held: 1)
+        #expect(shallow > 0 && deep > shallow && held > deep)
+        #expect(QuickSlideEdgeScroll.velocity(depth: -1, held: 0) == -deep)
+        #expect(QuickSlideEdgeScroll.velocity(depth: 1, held: 60) <= QuickSlideEdgeScroll.fastest)
+        // Held at the edge, 200 tabs are crossed in about two seconds.
+        let d = QuickSlideDockScroll(start: 16, viewport: 361, count: 201)
+        var scroll: CGFloat = 0, t = 0.0
+        while scroll < d.maxScroll, t < 10 {
+            scroll = d.clamp(scroll + QuickSlideEdgeScroll.velocity(depth: 1, held: t) / 120)
+            t += 1.0 / 120
+        }
+        #expect(t < 2.5)
+    }
+
+    // MARK: Frozen preview budget
+
+    @Test func previewsKeepTheScreensScaleWhileTheyFitAndShrinkPastIt() {
+        let card = CGSize(width: 181, height: 380)
+        #expect(QuickSlidePreviewBudget.scale(count: 12, card: card, display: 3) == 3)
+        let fifty = QuickSlidePreviewBudget.scale(count: 50, card: card, display: 3)
+        #expect(fifty < 3 && fifty >= QuickSlidePreviewBudget.floor)
+        #expect(QuickSlidePreviewBudget.cost(count: 50, card: card, scale: fifty) <= QuickSlidePreviewBudget.bytes + 50 * 4 * 600)
+        #expect(QuickSlidePreviewBudget.scale(count: 5000, card: card, display: 3) == QuickSlidePreviewBudget.floor)
+    }
+
     // MARK: Frame stats
 
     @Test func frameStatsSummarizeIntervalsAndHitches() {
