@@ -241,35 +241,184 @@ import UIKit
         #expect(list.visibleRowIDs.contains("a-t62"), "Jump to latest shows the newest turn: \(list.visibleRowIDs.suffix(3))")
     }
 
-    /// Review r2 of #73143, finding 6: an older page lands above a reader scrolled up while a turn
-    /// streams below them. The layout's own correction and PagedList's anchor both run then.
-    @Test func anOlderPageWhileATurnStreamsBelowMovesNothingTheReaderReads() async throws {
+    /// An older page's rows land at their estimates and take their native layouts later (in
+    /// pieces, the slower the host the later): the rows above the reader grow then, and the row
+    /// being read stays where it is.
+    @Test func aRowAboveTheReaderLaidOutLateMovesNothingTheyRead() async throws {
         let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
         defer { transcript.window.isHidden = true }
+        let list = transcript.controller.transcriptList
+        let layouts = list.lookup.layouts
+        transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 3, animated: false)
+        await transcript.settle()
+        // The older page's rows wait for their off-main layouts, as on a slow host: they land at
+        // their estimates, PagedList keeps the reader through that apply, then the layouts land.
+        layouts.hold = { _ in true }
+        transcript.store.apply(.earlierPage((0 ..< 30).flatMap { SmoothChatTests.turn($0) }, hasEarlier: false))
+        await transcript.settle()
+        let before = try #require(transcript.reading())
+        let readerTop = try #require(list.layout.top(of: before.id))
+        let waiting = list.layout.items.filter { !$0.exact && (list.layout.top(of: $0.id) ?? .infinity) < readerTop }
+        try #require(layouts.heldCount > 0 && !waiting.isEmpty,
+                     "no row above the reader waits for its layout (held \(layouts.heldCount), estimated \(waiting.count))")
+        let size = transcript.scroll.contentSize.height
+        let applies = list.applies
+        layouts.releaseHeld()
+        // The transcript's own signal: every held layout landed (`pending` empties when a batch lands).
+        for _ in 0 ..< 300 where layouts.pending > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+        try #require(layouts.pending == 0, "the held layouts never landed")
+        await transcript.settle()
+        let grew = transcript.scroll.contentSize.height - size
+        try #require(abs(grew) > 1, "the rows laid out kept their estimated heights: the test changes nothing")
+        let top = try #require(list.layout.top(of: before.id), "the row being read left the list")
+        let moved = abs((top - transcript.scroll.contentOffset.y) - before.y)
+        #expect(moved <= 0.5, "rows above the reader taking their real height (\(grew) pt, PagedList applies \(list.applies - applies)) moved the row being read \(moved) pt")
+    }
+
+    /// A slow host's order, on demand: each older page lands with its native layouts still out,
+    /// a turn streams below the reader, the layouts land while it goes on streaming. Nothing of
+    /// it may move the row being read (the stream-and-prepend test moved it 161 to 165 pt on a few
+    /// M4 Pro hosts, by chance).
+    @Test func olderPagesLaidOutLateWhileATurnStreamsBelowMoveNothingTheReaderReads() async throws {
+        let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
+        defer { transcript.window.isHidden = true }
+        let list = transcript.controller.transcriptList
+        let layouts = list.lookup.layouts
         transcript.store.apply(.batch(SmoothChatTests.turn(90, finished: false)))
         await transcript.settle()
         transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 3, animated: false)
         await transcript.settle()
         let before = try #require(transcript.reading())
+        var log: [String] = []
+        func moved(_ step: String) -> CGFloat {
+            let y = list.layout.top(of: before.id).map { $0 - transcript.scroll.contentOffset.y } ?? .infinity
+            log.append("\(step): readerY=\(String(format: "%.2f", y)) applies=\(list.applies) "
+                + "held=\(layouts.heldCount) pending=\(layouts.pending) exact=\(list.layout.items.filter(\.exact).count)/\(list.layout.items.count)")
+            return abs(y - before.y)
+        }
+        func stream(_ tag: String) {
+            for n in 0 ..< 10 {
+                transcript.store.apply(.update(.agentMessageChunk(text: " token \(tag)-\(n)\n\n- item \(n)", messageId: "m90")))
+            }
+        }
         var worst: CGFloat = 0
+        var heldAny = 0
+        for page in 0 ..< 3 {
+            layouts.hold = { [weak list] id in list?.lookup.rows[id]?.turnID != "t90" }
+            let first = 30 - (page + 1) * 10
+            transcript.store.apply(.earlierPage((first ..< first + 10).flatMap { SmoothChatTests.turn($0) }, hasEarlier: page < 2))
+            await transcript.settle()
+            worst = max(worst, moved("page \(page) landed, layouts held"))
+            stream("\(page)a")
+            await transcript.settle()
+            worst = max(worst, moved("page \(page) streamed"))
+            heldAny = max(heldAny, layouts.heldCount)
+            layouts.releaseHeld()
+            stream("\(page)b")
+            worst = max(worst, moved("page \(page) released, streamed again"))
+            for _ in 0 ..< 300 where layouts.pending > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            try #require(layouts.pending == 0, "page \(page): the held layouts never landed")
+            await transcript.settle()
+            worst = max(worst, moved("page \(page) layouts landed"))
+        }
+        Attachment.record(log.joined(separator: "\n"), named: "late-layouts-stream-trace.txt")
+        try #require(heldAny > 0, "no layout was held: the test changes nothing")
+        #expect(worst <= 0.5, "older pages laid out late moved the row being read \(worst) pt\n\(log.joined(separator: "\n"))")
+    }
+
+    /// A memory warning while older pages land above a reader and a turn streams below (a loaded
+    /// host's simulator sends them, and the stream-and-prepend test moved the reader 161 to 165 pt
+    /// only on slow runs): the turns above the reader go to disk, and the row being read stays.
+    @Test func aMemoryWarningWhilePagesLandAndATurnStreamsMovesNothingTheReaderReads() async throws {
+        let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
+        defer { transcript.window.isHidden = true }
+        let list = transcript.controller.transcriptList
+        transcript.store.apply(.batch(SmoothChatTests.turn(90, finished: false)))
+        await transcript.settle()
+        transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 3, animated: false)
+        await transcript.settle()
+        let before = try #require(transcript.reading())
+        var log: [String] = []
+        func moved(_ step: String) -> CGFloat {
+            let y = list.layout.top(of: before.id).map { $0 - transcript.scroll.contentOffset.y }
+            log.append("\(step): readerY=\(y.map { String(format: "%.2f", $0) } ?? "gone") offset=\(String(format: "%.1f", transcript.scroll.contentOffset.y)) "
+                + "applies=\(list.applies) layout=\(list.layout.items.count) turns=\(transcript.store.turns.first?.id ?? "-")..\(transcript.store.turns.last?.id ?? "-") "
+                + "disk=\(transcript.store.turnsOnDisk) loadingEarlier=\(transcript.store.isLoadingEarlier)")
+            return y.map { abs($0 - before.y) } ?? .infinity
+        }
+        var worst: CGFloat = 0
+        var spilled = 0
         for page in 0 ..< 3 {
             for n in 0 ..< 20 {
                 transcript.store.apply(.update(.agentMessageChunk(text: " token \(page)-\(n)\n\n- item \(n)", messageId: "m90")))
             }
             let first = 30 - (page + 1) * 10
             transcript.store.apply(.earlierPage((first ..< first + 10).flatMap { SmoothChatTests.turn($0) }, hasEarlier: page < 2))
+            worst = max(worst, moved("page \(page) landed in the store"))
+            let disk = transcript.store.turnsOnDisk
+            list.relieveMemoryPressure()
+            spilled += transcript.store.turnsOnDisk - disk
+            worst = max(worst, moved("page \(page) memory warning"))
             await transcript.settle()
-            let list = transcript.controller.transcriptList
-            let top = try #require(list.layout.top(of: before.id),
-                                   "page \(page): the row being read left the list (turns \(transcript.store.turns.first?.id ?? "-")...\(transcript.store.turns.last?.id ?? "-"), shown \(list.visibleRowIDs.prefix(3)), offset \(transcript.scroll.contentOffset.y) of \(transcript.scroll.contentSize.height))")
-            let moved = abs((top - transcript.scroll.contentOffset.y) - before.y)
-            if moved > 0.5 {
-                Attachment.record("page \(page): moved \(moved) pt; shown \(list.visibleRowIDs.prefix(3)); offset \(transcript.scroll.contentOffset.y) of \(transcript.scroll.contentSize.height); following \(transcript.surface.following); turns \(transcript.store.turns.first?.id ?? "-")...\(transcript.store.turns.last?.id ?? "-")", named: "stream-prepend-\(page).txt")
+            worst = max(worst, moved("page \(page) settled"))
+        }
+        Attachment.record(log.joined(separator: "\n"), named: "memory-warning-trace.txt")
+        try #require(spilled > 0, "the memory warnings sent no turn to disk: the test changes nothing\n\(log.joined(separator: "\n"))")
+        #expect(worst <= 0.5, "a memory warning while pages landed moved the row being read \(worst) pt\n\(log.joined(separator: "\n"))")
+    }
+
+    /// Review r2 of #73143, finding 6: an older page lands above a reader scrolled up while a turn
+    /// streams below them. The layout's own correction and PagedList's anchor both run then.
+    @Test func anOlderPageWhileATurnStreamsBelowMovesNothingTheReaderReads() async throws {
+        let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
+        defer { transcript.window.isHidden = true }
+        let list = transcript.controller.transcriptList
+        // Every step is logged (a page landing, the stream appending, each frame's reader position,
+        // and what PagedList says it did), pass or fail, so two hosts compare step by step.
+        var log: [String] = []
+        let probe = PagedListProbe()
+        probe.pageLanded = { shift, rows in log.append("  probe pageLanded shift=\(String(format: "%.2f", shift)) rows=\(rows)") }
+        probe.landingDetail = { shift, detail in log.append("  probe landingDetail shift=\(String(format: "%.2f", shift)) \(detail)") }
+        probe.shiftDetail = { shift, detail in log.append("  probe shiftDetail shift=\(String(format: "%.2f", shift)) \(detail)") }
+        list.paged.probe = probe
+        func state(_ step: String, _ reading: String? = nil) {
+            let y = reading.flatMap { list.layout.top(of: $0) }.map { $0 - transcript.scroll.contentOffset.y }
+            log.append("\(step): offset=\(String(format: "%.1f", transcript.scroll.contentOffset.y)) size=\(String(format: "%.1f", transcript.scroll.contentSize.height)) "
+                + "readerY=\(y.map { String(format: "%.2f", $0) } ?? "-") applies=\(list.applies) shown=\(list.shownIDs.count) "
+                + "layout=\(list.layout.items.count) cv=\(list.collectionView.numberOfItems(inSection: 0)) exact=\(list.layout.items.filter(\.exact).count) "
+                + "turns=\(transcript.store.turns.first?.id ?? "-")..\(transcript.store.turns.last?.id ?? "-") loadingEarlier=\(transcript.store.isLoadingEarlier) "
+                + "following=\(transcript.surface.following) tracking=\(transcript.scroll.isTracking) decel=\(transcript.scroll.isDecelerating)")
+        }
+        transcript.store.apply(.batch(SmoothChatTests.turn(90, finished: false)))
+        await transcript.settle()
+        transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 3, animated: false)
+        await transcript.settle()
+        let before = try #require(transcript.reading())
+        log.append("reader \(before.id) at y=\(String(format: "%.2f", before.y))")
+        state("start", before.id)
+        var worst: CGFloat = 0
+        for page in 0 ..< 3 {
+            for n in 0 ..< 20 {
+                transcript.store.apply(.update(.agentMessageChunk(text: " token \(page)-\(n)\n\n- item \(n)", messageId: "m90")))
             }
+            state("page \(page) streamed", before.id)
+            let first = 30 - (page + 1) * 10
+            transcript.store.apply(.earlierPage((first ..< first + 10).flatMap { SmoothChatTests.turn($0) }, hasEarlier: page < 2))
+            state("page \(page) landed in the store", before.id)
+            for frame in 0 ..< 8 {
+                try? await Task.sleep(for: .milliseconds(20))
+                transcript.controller.view.layoutIfNeeded()
+                CATransaction.flush()
+                state("page \(page) frame \(frame)", before.id)
+            }
+            let top = try #require(list.layout.top(of: before.id),
+                                   "page \(page): the row being read left the list\n\(log.joined(separator: "\n"))")
+            let moved = abs((top - transcript.scroll.contentOffset.y) - before.y)
             worst = max(worst, moved)
         }
+        Attachment.record(log.joined(separator: "\n"), named: "stream-prepend-trace.txt")
         #expect(transcript.store.turns.first?.id == "t0")
-        #expect(worst <= 0.5, "an older page while a turn streamed moved the row being read \(worst) pt")
+        #expect(worst <= 0.5, "an older page while a turn streamed moved the row being read \(worst) pt (trace attached)")
     }
 }
 #endif
