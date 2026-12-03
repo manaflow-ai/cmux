@@ -480,9 +480,9 @@ extension WindowManager {
     /// before any observer or frame; the observation loop above covers
     /// machine list and Cloud load changes.
     func reconcileMembership() {
-        var live: [String] = []
-        var cloud: [[String]] = []
-        for daemon in services.machines.daemons {
+        let daemons = services.machines.daemons, index = daemons.workspaceIndex()
+        var live: [String] = [], cloud: [[String]] = []
+        for daemon in daemons {
             installWorkspaceListHook(on: daemon)
             let ids = registry.orderBuild { Self.orderedIDs(of: daemon, machines: services.machines, doc: services.sidebarDoc) }
             for id in ids {
@@ -492,7 +492,7 @@ extension WindowManager {
             // Only the ids that resolve to this machine: a VM made from another's snapshot keeps its
             // workspace keys, and a window holding the other machine's copy does not open this one.
             if services.machines.session(daemon.machineID) != nil {
-                cloud.append(ids.filter { services.machines.workspace(id: $0)?.1 === daemon })
+                cloud.append(ids.filter { index[$0]?.1 === daemon })
             }
         }
         let liveSet = Set(live)
@@ -502,7 +502,7 @@ extension WindowManager {
         // incognito window it came from, never to a normal one.
         let registered = registry.value
         for id in live where registered.owner(of: id) == nil && placements[id] == nil {
-            let tabs = services.workspace(id: id)?.screens.flatMap(\.panes).flatMap(\.tabs).map(\.id) ?? []
+            let tabs = index[id]?.0.screens.flatMap(\.panes).flatMap(\.tabs).map(\.id) ?? []
             if let home = tabs.lazy.compactMap({ self.incognitoTabHomes[$0] }).first(where: { registered.window($0)?.isOpen == true }) {
                 placements[id] = home
             }
@@ -510,17 +510,17 @@ extension WindowManager {
         // Before the ephemeral placements: one there is not the person opening the machine, and an
         // unopened machine's ephemeral workspace opens no incognito window either.
         claims.background.formIntersection(claims.pending.keys)
-        let unopened = Self.unopenedCloudWorkspaces(cloud, opensMachine: opensMachine) { registered.owner(of: $0) != nil || (placements[$0] != nil && !claims.background.contains($0)) }
+        let unopened = Self.unopenedCloudWorkspaces(cloud, opensMachine: { index[$0]?.0.holdsOnlyAgentChats != true }) { registered.owner(of: $0) != nil || (placements[$0] != nil && !claims.background.contains($0)) }
         // A background create's claim never places a held workspace (#28609): opening its machine does.
         for id in unopened where claims.background.remove(id) != nil { (claims.pending[id], placements[id]) = (nil, nil); claims.quiet.remove(id) }
-        placements.merge(EphemeralWorkspaces.placements(self, live: live.filter { !unopened.contains($0) }, placements: placements)) { claimed, _ in claimed }
+        placements.merge(EphemeralWorkspaces.placements(self, live: live.filter { !unopened.contains($0) }, placements: placements) { index[$0]?.0.ephemeral == true }) { claimed, _ in claimed }
         // While an ephemeral workspace is being created here, a new
         // unflagged one of this daemon may be it before its flag arrived:
         // it waits for the create's claim instead of joining a normal window; so does one awaiting its first tab (FirstTabHold).
         // So does one claimed for the launch window before the restore (`awaitsRestore`).
         let held: Set<String> = FirstTabHold.held(liveSet).union(unopened).union(services.agentTabs.frontedChats.workspaceIDs).union(pendingEphemeralWindows.isEmpty && agentIncognito.creating.isEmpty ? [] : live.filter { id in
             registered.owner(of: id) == nil && placements[id] == nil
-                && services.machines.workspace(id: id).map { $0.1 === services.daemon } == true
+                && index[id].map { $0.1 === services.daemon } == true
         }).union(placements.compactMap { id, window in liveSet.contains(id) && awaitsRestore(window) ? id : nil })
         for id in claims.pending.keys where liveSet.contains(id) && !held.contains(id) { claims.pending[id] = nil; claims.background.remove(id) } // background ⊆ pending (above)
         // A claimed workspace is selected in its window, unless it was
@@ -532,7 +532,7 @@ extension WindowManager {
         }
         for id in claims.quiet where liveSet.contains(id) && !held.contains(id) { claims.quiet.remove(id) }
         let members = before.windows.flatMap(\.workspaceIDs)
-        let dead = Set(members.filter(isDead))
+        let dead = Set(members.filter { isDead($0, workspaceIsLive: index[$0] != nil) })
         settleRestoreClosed()
         let fallback = launchWindowID ?? closedLaunchWindowID ?? UUID().uuidString.lowercased()
         transition(select: preferred, gesture: false, order: live) { registry in // a delta: never the person's gesture, whatever run is current
@@ -581,8 +581,8 @@ extension WindowManager {
 
     /// True when `id` is known gone: its machine is loaded and lacks it, or
     /// it was never seen and every machine that could hold it has loaded.
-    func isDead(_ id: String) -> Bool {
-        if claims.pending[id] != nil || services.machines.workspace(id: id) != nil { return false }
+    func isDead(_ id: String, workspaceIsLive: Bool? = nil) -> Bool {
+        if claims.pending[id] != nil || (workspaceIsLive ?? (services.machines.workspace(id: id) != nil)) { return false }
         if let machine = seenMachine[id] {
             // Its machine connected and loaded without it: gone. Connecting or paused: it waits.
             if let daemon = services.machines.daemon(machine: machine) { return daemon.store.isLoaded }
