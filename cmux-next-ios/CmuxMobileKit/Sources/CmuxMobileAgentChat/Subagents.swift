@@ -4,7 +4,7 @@ import Foundation
 /// cmux-tui/crates/acpmux/src/subagents.rs): native ACP subagent sessions and
 /// Codex collaboration calls alike. `items` is its own transcript.
 public struct AgentSubagent: Identifiable, Hashable, Sendable {
-    public enum State: String, Hashable, Sendable {
+    public enum State: String, Hashable, Sendable, Codable {
         case running, completed, failed, cancelled, disconnected
 
         public var label: String {
@@ -228,12 +228,6 @@ extension Array where Element == TurnItem {
                 call.apply(update)
                 if !call.isRunning, call.endedAt == nil { call.endedAt = Date() }
                 self[index] = .tool(call)
-            }
-        case .plan(let entries):
-            if let index = firstIndex(where: { if case .plan = $0 { true } else { false } }), case .plan(let id, _) = self[index] {
-                self[index] = .plan(id: id, entries: entries)
-            } else if !entries.isEmpty {
-                append(.plan(id: UUID().uuidString, entries: entries))
             }
         default:
             break
