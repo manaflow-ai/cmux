@@ -90,3 +90,35 @@ import Testing
         #expect(f.board.blocksInput(f.mouse(.mouseMoved, at: f.onPage), keyWindow: f.window), "the page sees no hover of its own")
     }
 }
+
+/// The agent's card on its page (`BrowserAgentLeaseCard` on `PageFloatingOverlays`): it opens from the
+/// badge (the agent's name) to "a12 is using this tab" and Take Over under the pointer. On cmux-lawrence-2
+/// (2026-12-03) its words showed as "i": the card kept the badge's width and the label gave way.
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct BrowserAgentLeaseCardTests {
+    @Test func theCardGrowsToShowItsWholeTextWhenItOpens() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let content = try #require(window.contentView)
+        content.wantsLayer = true
+        let page = NSView(frame: content.bounds)
+        content.addSubview(page)
+        let overlays = PageFloatingOverlays(page: page, notifications: NotificationCenter())
+        let card = BrowserAgentLeaseCard()
+        defer {
+            let panel = WindowOverlayHost.existingHost(for: window)?.panel
+            window.close()
+            panel?.close()
+        }
+        overlays.add(card, placement: .topCenter)
+        card.show(.init(agent: "a12", color: .systemPink, mode: .badge))
+        overlays.sync()
+        let badge = card.frame.width
+        for mode in [BrowserAgentLeaseCard.Mode.takeOver, .agentWaits] {
+            card.show(.init(agent: "a12", color: .systemPink, mode: mode))
+            overlays.sync()
+            #expect(card.frame.width > badge, "\(mode): the card kept the badge's width")
+            #expect(card.frame.width >= card.fittingSize.width - 0.5, "\(mode): its text was cut (\(card.frame.width) < \(card.fittingSize.width))")
+        }
+    }
+}
