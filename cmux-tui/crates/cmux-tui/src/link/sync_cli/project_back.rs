@@ -47,7 +47,7 @@ use sha2::{Digest as _, Sha256};
 use super::local::{self, GitDirs};
 use super::place::{self, Dir, Expected, Transaction};
 use super::pull::Staging;
-use super::{Back, git_back, merge, names};
+use super::{Back, git_back, merge, names, project_base};
 
 /// How long a Bring Back dial waits for the machine's answer line.
 const ANSWER_WAIT: Duration = Duration::from_secs(120);
@@ -63,6 +63,10 @@ pub(crate) struct Recorded {
     pub name: String,
     pub remote: String,
     pub local: PathBuf,
+    /// Wall clock (ns since epoch) when the folder listing began; used by [`project_base`] to
+    /// detect Mac edits that kept size and mtime.
+    #[serde(default)]
+    pub listed_at_ns: Option<i64>,
 }
 
 fn records_dir() -> anyhow::Result<PathBuf> {
@@ -79,8 +83,12 @@ pub(crate) fn record(name: &str, remote: &str, local: &Path, encoded: &[u8]) -> 
     let temp = dir.join(format!(".{name}.manifest.{}", std::process::id()));
     std::fs::write(&temp, encoded)?;
     std::fs::rename(&temp, &manifest)?;
-    let recorded =
-        Recorded { name: name.to_owned(), remote: remote.to_owned(), local: local.to_path_buf() };
+    let recorded = Recorded {
+        name: name.to_owned(),
+        remote: remote.to_owned(),
+        local: local.to_path_buf(),
+        listed_at_ns: project_base::listing_started(),
+    };
     std::fs::write(dir.join(format!("{name}.json")), serde_json::to_vec(&recorded)?)?;
     Ok(())
 }
@@ -404,11 +412,20 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
 
     let planned_at = Instant::now();
     let touched = way_back::touched(&manifest, &changed.upper, &changed.whiteouts);
-    let mac: BTreeMap<String, MacStat> =
-        touched.iter().filter_map(|path| Some((path.clone(), mac_stat(&root, path)?))).collect();
+    let listed_at = project_base::listed_at(found, &records_dir()?);
+    let mut mac: BTreeMap<String, MacStat> = touched
+        .iter()
+        .filter_map(|path| Some((path.clone(), mac_stat(&root, path, listed_at)?)))
+        .collect();
+    let (rechecked, mut base_digests) =
+        project_base::recheck(socket, &found.name, &root, &manifest, &mut mac)?;
     let mut plan =
         way_back::plan(&manifest, &changed.upper, &changed.whiteouts, &mac, &names::folded_path);
     let ignored = keep_ignored_home(&root, &manifest, &mut plan)?;
+    // Snapshot hashes of every file we plan to overwrite or delete BEFORE fetching over the
+    // network, so an edit made on this Mac during the fetch can never be overwritten.
+    let root_dir = Dir::open(&root)?;
+    let mut pre_expected = snapshot_expected(&root_dir, &plan)?;
     let plan_ms = ms(planned_at);
 
     // The bytes: what the plan writes or keeps beside, and each repository's git files.
@@ -492,10 +509,26 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
     }
 
     // Each repository's changes as one diff against its base commit, and the preflight `git apply
-    // --3way` makes: a conflict whose file merges cleanly against the base becomes a write.
-    let diffs = diff_stage(&root, &found.name, &staging, &received, &manifest, &mac, &mut plan)?;
+    // --3way` makes: a conflict whose file merges cleanly against the verified base becomes a write.
+    let diffs = diff_stage(
+        socket,
+        &root,
+        &root_dir,
+        &found.name,
+        &staging,
+        &received,
+        &manifest,
+        &mac,
+        &mut base_digests,
+        &mut pre_expected,
+        &mut plan,
+    )?;
 
-    let applied = apply(&root, &staging, &received, &manifest, &plan)?;
+    // Re-check planned writes/deletes against our pre-fetch snapshot so any Mac edit that landed
+    // during the fetch is demoted to a conflict (Mac kept, Cloud beside) instead of overwritten.
+    demote_changed_during_fetch(&root, &root_dir, &mut plan, &pre_expected)?;
+
+    let applied = apply(&root, &staging, &received, &manifest, &plan, &pre_expected)?;
     let mut moved = Vec::new();
     for (folder, git_plan) in &git_plans {
         git_plan.fetch(folder)?;
@@ -580,6 +613,9 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
         "dropped": dropped,
         "edited_since": edited_since,
         "freed_bytes": freed_bytes,
+        "rechecked": {"files": rechecked.files, "bytes": rechecked.bytes,
+                      "changed_here": rechecked.changed, "no_base": rechecked.no_base,
+                      "ms": rechecked.ms},
         "timings": {"listed_ms": listed_ms, "plan_ms": plan_ms, "fetched_ms": fetched_ms,
                     "applied_ms": applied_ms, "total_ms": ms(started)},
     })))
@@ -601,13 +637,18 @@ struct Change {
 /// merged file, an overlapping one stays a conflict (the machine's version beside it). Files
 /// outside git, and repositories whose base moved, keep the manifest plan alone. The diffs, as
 /// `{"repo", "base", "patch", "files"}`.
+#[allow(clippy::too_many_arguments)]
 fn diff_stage(
+    socket: &Path,
     root: &Path,
+    root_dir: &Dir,
     name: &str,
     staging: &Staging,
     received: &Path,
     manifest: &Manifest,
     mac: &BTreeMap<String, MacStat>,
+    base_digests: &mut BTreeMap<String, String>,
+    pre_expected: &mut BTreeMap<String, Expected>,
     plan: &mut Plan,
 ) -> anyhow::Result<Vec<Value>> {
     let mut by_repo: BTreeMap<String, Vec<Change>> = BTreeMap::new();
@@ -695,7 +736,30 @@ fn diff_stage(
         diffs.push(json!({"repo": if repo.is_empty() { "." } else { repo.as_str() }, "base": base,
                           "patch": patch_path, "files": changes.len()}));
 
-        // The preflight's three-way for paths this Mac changed too.
+        // Fetch any missing cached base digests for ChangedOnMac conflicts in this repo so we can
+        // cryptographically verify whether HEAD:<path> was the projection's true starting base.
+        let need_bases: Vec<String> = changes
+            .iter()
+            .filter(|change| {
+                plan.conflicts
+                    .iter()
+                    .any(|c| c.path == change.path && c.why == way_back::Why::ChangedOnMac)
+                    && !base_digests.contains_key(&change.path)
+            })
+            .map(|change| change.path.clone())
+            .collect();
+        if let Some(fetched) = project_base::bases_of(socket, name, &need_bases) {
+            for (path, digest) in need_bases.into_iter().zip(fetched) {
+                if let Some(digest) = digest {
+                    base_digests.insert(path, digest);
+                }
+            }
+        }
+
+        // The preflight's three-way for paths this Mac changed too. Only merge against HEAD:<path>
+        // when HEAD:<path> is proven to match the projection's starting version; a file that was
+        // already dirty on this Mac before Move to Cloud stays a conflict so neither side's edit
+        // or revert is silently overwritten.
         for change in &changes {
             let Some(conflict) = plan.conflicts.iter().find(|c| c.path == change.path) else {
                 continue;
@@ -708,6 +772,20 @@ fn diff_stage(
             let Ok(base_bytes) =
                 git_back::checked(git_back::local(&folder).args(["cat-file", "blob", &spec]))
             else {
+                continue;
+            };
+            if !head_matches_projection_base(
+                &folder,
+                &base,
+                &change.inside,
+                &change.path,
+                &base_bytes,
+                manifest,
+                base_digests,
+            ) {
+                continue;
+            }
+            let Ok(here_before_merge) = expected_here(root_dir, &change.path) else {
                 continue;
             };
             let base_file = staging.0.join(format!("merge-base-{}", merged.len()));
@@ -731,6 +809,7 @@ fn diff_stage(
                 .context("cannot run git")?;
             if output.status.code() == Some(0) {
                 std::fs::write(file, &output.stdout)?;
+                pre_expected.insert(change.path.clone(), here_before_merge);
                 merged.push((change.path.clone(), now.mode));
             }
         }
@@ -749,8 +828,182 @@ fn diff_stage(
     Ok(diffs)
 }
 
+/// Whether `HEAD:<inside>` (`base_bytes`) was actually the file the projection started from.
+/// Uses the manifest hash or machine's cached base digest when available; otherwise verifies that
+/// the unchanged `.git/index` entry matches `HEAD`'s blob OID and the manifest's size and mtime.
+fn head_matches_projection_base(
+    folder: &Path,
+    head_commit: &str,
+    inside: &str,
+    path: &str,
+    base_bytes: &[u8],
+    manifest: &Manifest,
+    base_digests: &BTreeMap<String, String>,
+) -> bool {
+    let Some(index) = manifest.resolve(path) else { return false };
+    let Some(entry) = manifest.entry(index) else { return false };
+    if entry.kind != Kind::File || entry.size != base_bytes.len() as u64 {
+        return false;
+    }
+    let head_sha256 = hex(&Sha256::digest(base_bytes));
+    if let Some(hash) = manifest.hash(index) {
+        return hex(hash) == head_sha256;
+    }
+    if let Some(digest) = base_digests.get(path) {
+        return *digest == head_sha256;
+    }
+    // No cached digest (e.g. machine overwrote with O_TRUNC without reading). Since
+    // `git_base_known` already verified `.git/HEAD` and `.git/index` have not moved since the
+    // projection started, a file clean at HEAD has index blob == HEAD blob and index stat ==
+    // manifest stat.
+    let spec = format!("{head_commit}:{inside}");
+    let Ok(head_oid) =
+        git_back::checked(git_back::local(folder).args(["rev-parse", "-q", "--verify", &spec]))
+    else {
+        return false;
+    };
+    let head_oid = String::from_utf8_lossy(&head_oid).trim().to_owned();
+    let Ok(debug_out) =
+        git_back::checked(git_back::local(folder).args(["ls-files", "-s", "--debug", "--", inside]))
+    else {
+        return false;
+    };
+    let debug_text = String::from_utf8_lossy(&debug_out);
+    let mut lines = debug_text.lines();
+    let Some(first) = lines.next() else { return false };
+    let mut fields = first.split_whitespace();
+    let (_mode, Some(index_oid), Some("0")) = (fields.next(), fields.next(), fields.next()) else {
+        return false;
+    };
+    if index_oid != head_oid {
+        return false;
+    }
+    let (mut idx_mtime_ns, mut idx_size) = (None, None);
+    for line in lines {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("mtime:") {
+            let mut parts = rest.trim().split(':');
+            if let (Some(sec), Some(nsec)) = (parts.next(), parts.next())
+                && let (Ok(sec), Ok(nsec)) = (sec.parse::<i64>(), nsec.parse::<i64>())
+            {
+                idx_mtime_ns = Some((sec, nsec));
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("size:") {
+            if let Some(size_str) = rest.split_whitespace().next()
+                && let Ok(size) = size_str.parse::<u64>()
+            {
+                idx_size = Some(size);
+            }
+        }
+    }
+    let Some(idx_size) = idx_size else { return false };
+    if idx_size != entry.size {
+        return false;
+    }
+    let Some((sec, nsec)) = idx_mtime_ns else { return false };
+    if sec == 0 && nsec == 0 {
+        return false;
+    }
+    if nsec == 0 {
+        entry.mtime_ns / 1_000_000_000 == sec
+    } else {
+        sec.saturating_mul(1_000_000_000).saturating_add(nsec) == entry.mtime_ns
+    }
+}
+
+/// Captures SHA-256 and permissions of every Mac file that `plan` expects to overwrite or delete,
+/// taken before the network fetch so concurrent Mac edits cannot be overwritten.
+fn snapshot_expected(root: &Dir, plan: &Plan) -> anyhow::Result<BTreeMap<String, Expected>> {
+    let mut out = BTreeMap::new();
+    for delete in plan.deletes.iter().filter(|delete| delete.kind == Kind::File) {
+        if let Ok(expected) = expected_here(root, &delete.path) {
+            out.insert(delete.path.clone(), expected);
+        }
+    }
+    for write in plan.writes.iter().filter(|write| write.replaces == Some(Kind::File)) {
+        if let Ok(expected) = expected_here(root, &write.path) {
+            out.insert(write.path.clone(), expected);
+        }
+    }
+    Ok(out)
+}
+
+/// Re-verifies planned writes and deletes against `pre_expected` after the network fetch. Any
+/// file edited, deleted, or created on this Mac in the meantime is demoted to a conflict so
+/// neither side's edit is lost.
+fn demote_changed_during_fetch(
+    root_path: &Path,
+    root: &Dir,
+    plan: &mut Plan,
+    pre_expected: &BTreeMap<String, Expected>,
+) -> anyhow::Result<()> {
+    let mut kept_writes = Vec::with_capacity(plan.writes.len());
+    for write in std::mem::take(&mut plan.writes) {
+        if write.kind == Kind::File {
+            if write.replaces == Some(Kind::File) {
+                let now = expected_here(root, &write.path).ok();
+                let before = pre_expected.get(&write.path);
+                match (before, now) {
+                    (Some(b), Some(n)) if b.sha256 == n.sha256 => {}
+                    (_, None) => {
+                        plan.conflicts.push(way_back::Conflict {
+                            path: write.path,
+                            why: way_back::Why::GoneOnMac,
+                            beside: true,
+                        });
+                        continue;
+                    }
+                    _ => {
+                        plan.conflicts.push(way_back::Conflict {
+                            path: write.path,
+                            why: way_back::Why::ChangedOnMac,
+                            beside: true,
+                        });
+                        continue;
+                    }
+                }
+            } else if write.replaces.is_none()
+                && std::fs::symlink_metadata(root_path.join(&write.path)).is_ok()
+            {
+                plan.conflicts.push(way_back::Conflict {
+                    path: write.path,
+                    why: way_back::Why::MadeOnBoth,
+                    beside: true,
+                });
+                continue;
+            }
+        }
+        kept_writes.push(write);
+    }
+    plan.writes = kept_writes;
+
+    let mut kept_deletes = Vec::with_capacity(plan.deletes.len());
+    for delete in std::mem::take(&mut plan.deletes) {
+        if delete.kind == Kind::File {
+            let now = expected_here(root, &delete.path).ok();
+            let before = pre_expected.get(&delete.path);
+            match (before, now) {
+                (Some(b), Some(n)) if b.sha256 == n.sha256 => {}
+                (_, None) => continue,
+                _ => {
+                    plan.conflicts.push(way_back::Conflict {
+                        path: delete.path,
+                        why: way_back::Why::DeletedHereChangedThere,
+                        beside: false,
+                    });
+                    continue;
+                }
+            }
+        }
+        kept_deletes.push(delete);
+    }
+    plan.deletes = kept_deletes;
+    plan.conflicts.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(())
+}
+
 /// This Mac's path, stat'ed without following a link at its end; None when missing.
-fn mac_stat(root: &Path, relative: &str) -> Option<MacStat> {
+fn mac_stat(root: &Path, relative: &str, listed_at: Option<i64>) -> Option<MacStat> {
     let path = root.join(relative);
     let meta = std::fs::symlink_metadata(&path).ok()?;
     let kind = if meta.is_dir() {
@@ -772,6 +1025,8 @@ fn mac_stat(root: &Path, relative: &str) -> Option<MacStat> {
         mode,
         mtime_ns: meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec()),
         link,
+        touched: kind == Kind::File
+            && project_base::touched_since(listed_at, meta.ctime(), meta.ctime_nsec()),
     })
 }
 
@@ -877,7 +1132,7 @@ fn git_base_known(root: &Path, manifest: &Manifest, repo: &str, dirs: &GitDirs) 
     files.iter().all(|file| {
         let relative = format!("{prefix}/{file}");
         let listed = manifest.resolve(&relative).and_then(|index| manifest.entry(index));
-        match (listed, mac_stat(root, &relative)) {
+        match (listed, mac_stat(root, &relative, None)) {
             (None, None) => true,
             (Some(entry), Some(now)) => {
                 entry.kind == now.kind && entry.size == now.size && entry.mtime_ns == now.mtime_ns
@@ -899,7 +1154,7 @@ struct Applied {
 }
 
 /// SHA-256 of this Mac's file at `relative` and its permissions, as a transaction checks it.
-fn expected_here(root: &Dir, relative: &str) -> anyhow::Result<Expected> {
+pub(super) fn expected_here(root: &Dir, relative: &str) -> anyhow::Result<Expected> {
     let (parent, name) =
         place::parent_of(root, relative)?.with_context(|| format!("{relative} is gone here"))?;
     let mut file = parent.open_file(&name)?;
@@ -921,17 +1176,10 @@ fn apply(
     received: &Path,
     manifest: &Manifest,
     plan: &Plan,
+    expected: &BTreeMap<String, Expected>,
 ) -> anyhow::Result<Applied> {
     let root = Dir::open(root_path)?;
     let mut applied = Applied::default();
-    // Each check before the transaction moves anything: hashes of what it replaces or deletes.
-    let mut expected: BTreeMap<String, Expected> = BTreeMap::new();
-    for delete in plan.deletes.iter().filter(|delete| delete.kind == Kind::File) {
-        expected.insert(delete.path.clone(), expected_here(&root, &delete.path)?);
-    }
-    for write in plan.writes.iter().filter(|write| write.replaces == Some(Kind::File)) {
-        expected.insert(write.path.clone(), expected_here(&root, &write.path)?);
-    }
     let expected_of = |path: &str| {
         expected.get(path).with_context(|| format!("{path} was not checked before the change"))
     };
@@ -1067,7 +1315,7 @@ pub(super) fn field<'a>(answer: &'a Value, pointer: &str) -> &'a Value {
 
 /// One Bring Back dial: `line` (with an id added) and `body`, then the machine's answer line,
 /// refused unless ok; the stream after it.
-fn dial(
+pub(super) fn dial(
     socket: &Path,
     line: &Value,
     body: &[u8],

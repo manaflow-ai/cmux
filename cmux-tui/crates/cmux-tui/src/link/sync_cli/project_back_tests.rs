@@ -63,6 +63,7 @@ fn detach_record_preserves_manual_names_and_disambiguates_shared_folders() {
         name: name.to_owned(),
         remote: "/remote/shared".into(),
         local: "/local/shared".into(),
+        listed_at_ns: None,
     };
     let manual = record("manual");
     assert_eq!(detach_record([manual.clone()].into_iter(), None).unwrap(), manual);
@@ -124,6 +125,7 @@ fn a_folder_moved_more_than_once_comes_back_from_the_projection_it_serves_else_t
         name: name.to_owned(),
         remote: "/remote/probe".into(),
         local: "/local/probe".into(),
+        listed_at_ns: None,
     };
     // A move whose machine was deleted before Bring Back left its record (oldest first here).
     let stale = record("chat-move-p153e26cb1e2512a6-18ecb371360a72a0");
@@ -135,4 +137,77 @@ fn a_folder_moved_more_than_once_comes_back_from_the_projection_it_serves_else_t
     assert_eq!(pick(all.clone(), Some("chat-move-gone")), Some(newest));
     assert_eq!(pick(vec![stale.clone()], None), Some(stale));
     assert_eq!(pick(Vec::new(), Some("x")), None);
+}
+
+#[test]
+fn demote_changed_during_fetch_preserves_mac_edits_deletes_and_new_files() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("edit.txt"), "before").unwrap();
+    std::fs::write(root.path().join("gone.txt"), "before").unwrap();
+    std::fs::write(root.path().join("del.txt"), "before").unwrap();
+
+    let dir = Dir::open(root.path()).unwrap();
+    let mut plan = Plan {
+        writes: vec![
+            way_back::Write {
+                path: "edit.txt".into(),
+                kind: Kind::File,
+                mode: 0o644,
+                link: None,
+                replaces: Some(Kind::File),
+            },
+            way_back::Write {
+                path: "gone.txt".into(),
+                kind: Kind::File,
+                mode: 0o644,
+                link: None,
+                replaces: Some(Kind::File),
+            },
+            way_back::Write {
+                path: "new.txt".into(),
+                kind: Kind::File,
+                mode: 0o644,
+                link: None,
+                replaces: None,
+            },
+        ],
+        deletes: vec![way_back::Delete { path: "del.txt".into(), kind: Kind::File }],
+        ..Plan::default()
+    };
+    let pre = snapshot_expected(&dir, &plan).unwrap();
+
+    // Simulate concurrent Mac changes during the network fetch.
+    std::fs::write(root.path().join("edit.txt"), "mac edit during fetch").unwrap();
+    std::fs::remove_file(root.path().join("gone.txt")).unwrap();
+    std::fs::write(root.path().join("new.txt"), "mac created during fetch").unwrap();
+    std::fs::write(root.path().join("del.txt"), "mac edit before delete").unwrap();
+
+    demote_changed_during_fetch(root.path(), &dir, &mut plan, &pre).unwrap();
+    assert!(plan.writes.is_empty(), "{plan:?}");
+    assert!(plan.deletes.is_empty(), "{plan:?}");
+    assert_eq!(
+        plan.conflicts,
+        [
+            way_back::Conflict {
+                path: "del.txt".into(),
+                why: way_back::Why::DeletedHereChangedThere,
+                beside: false,
+            },
+            way_back::Conflict {
+                path: "edit.txt".into(),
+                why: way_back::Why::ChangedOnMac,
+                beside: true,
+            },
+            way_back::Conflict {
+                path: "gone.txt".into(),
+                why: way_back::Why::GoneOnMac,
+                beside: true,
+            },
+            way_back::Conflict {
+                path: "new.txt".into(),
+                why: way_back::Why::MadeOnBoth,
+                beside: true,
+            },
+        ]
+    );
 }
