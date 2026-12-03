@@ -84,6 +84,18 @@ open iPhone PRs (`try.sh list`) with their build state and installs one through 
 PROTOCOL.md). That Mac needs the script linked once: `ln -s <checkout>/cmux-next-ios/scripts/try.sh ~/.config/cmux/try.sh`
 (or `CMUX_MOBILE_TRY_SH`), with gh signed in and the cmux-ci client installed.
 
+## Developer switches: two variants in one build
+
+Where two lanes build the same thing differently, one DEBUG/Demo build carries both and a switch picks
+one at runtime. A switch is a String in `UserDefaults.standard` under `devswitch.<name>` (dotted, e.g.
+`tabs.history`); feature code reads it with `@AppStorage("devswitch.<name>")` and treats a missing or
+unknown value as its default. Adding one is one entry in `DevSwitches.all`
+(`CmuxMobileKit/Sources/CmuxMobileModel/DevSwitches.swift`). Flip it from Settings > Developer > Switches,
+the link `cmux-dev://switch?name=NAME&value=VALUE` (`&reset=1`, or `?reset=1` for all), or the Mac:
+`scripts/switch.sh [--tag TAG] [--sim UDID | --device UDID] list | get NAME | set NAME VALUE | reset [NAME]`.
+It applies live, without navigating. Builds without the Developer page ignore the link and remove every
+stored switch at launch.
+
 ## Hand-off command
 
 This is the ["Finishing a task"](../skills/cmux-dev-workflow/references/finishing-a-task.md) hand-off for the
