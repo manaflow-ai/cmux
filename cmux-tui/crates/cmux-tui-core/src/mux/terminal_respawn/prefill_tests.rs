@@ -217,7 +217,46 @@ fn an_agy_session_resumes_its_conversation_on_its_own_model() {
     };
     assert_eq!(
         resume_command("antigravity", id, Some(&launch)).as_deref(),
-        Some(format!("agy --conversation {id} --model 'Claude Opus 5.5 (Medium)' --effort=low --sandbox").as_str()),
+        Some(
+            format!(
+                "agy --conversation {id} --model 'Claude Opus 5.5 (Medium)' --effort=low --sandbox"
+            )
+            .as_str()
+        ),
         "without a known model the flags it started with stay"
+    );
+}
+
+#[test]
+fn an_agy_model_from_its_conversation_replaces_the_started_model_and_effort() {
+    let launch = AgentLaunch {
+        args: strings(&[
+            "--model",
+            "Claude Opus 5.5 (Medium)",
+            "--dangerously-skip-permissions",
+            "--effort=low",
+            "--effort",
+            "max",
+            "--sandbox",
+        ]),
+        env: vec![],
+        wrapper: strings(&["sr2"]),
+    };
+    assert_eq!(
+        resume_command_on("antigravity", "c1", Some(&launch), Some("Gemini 4 Neon (High)"))
+            .as_deref(),
+        Some(
+            "sr2 agy --conversation c1 --model 'Gemini 4 Neon (High)' \
+             --dangerously-skip-permissions --sandbox"
+        )
+    );
+    assert_eq!(
+        resume_command_on("antigravity", "c1", None, Some("Gemini 4 Neon (High)")).as_deref(),
+        Some("agy --conversation c1 --model 'Gemini 4 Neon (High)'")
+    );
+    // The model never reaches another harness.
+    assert_eq!(
+        resume_command_on("claude", "c1", None, Some("Gemini 4 Neon (High)")).as_deref(),
+        Some("claude --resume c1")
     );
 }
