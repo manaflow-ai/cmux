@@ -39,8 +39,8 @@
 //!   daemon's acpmux would take the chat `manifest` describes, asked before
 //!   the source freezes or copies anything and before any folder copy:
 //!   `_acpmux/transfer_preflight {manifest, guard}` with the guard a receive
-//!   would carry (no `cwd`: the host's own roots, `$HOME/work` on a Cloud
-//!   host, `$HOME` elsewhere), the same machine kind gate, and the answer
+//!   would carry (no `cwd`: `$HOME/work` on a Cloud host, none elsewhere,
+//!   where the root is the chat's own folder), the same machine kind gate, and the answer
 //!   `{takes: true, env_lacking?}`, or the refusal the receive would give
 //!   (`agent_transfer.refused`, acpmux's code and words). An acpmux older
 //!   than the question answers `{unasked: true}`. Nothing is written.
@@ -825,7 +825,9 @@ enum Prepared {
     /// `_acpmux/transfer_preflight`.
     Preflight {
         manifest: Map<String, Value>,
-        guard: Value,
+        /// None: a host that is not a Cloud host, asked before the chat's folder exists there
+        /// (acpmux refuses a guard rooted at the home folder, and no other root is known yet).
+        guard: Option<Value>,
     },
     /// `epoch` is None for a move this daemon does not hold (`move_epoch`).
     Commit {
@@ -992,7 +994,7 @@ fn prepare(mux: &Mux, client: u64, verb: Verb) -> Result<Prepared, Failure> {
             let host = transfers.host().ok_or(Refusal::Unavailable)?;
             host_gate(mux, client, vm_word(&vm_kind))?;
             let guard = match cwd {
-                Some(cwd) => guard_for(&host, &cwd)?.0,
+                Some(cwd) => Some(guard_for(&host, &cwd)?.0),
                 None => host_guard(&host)?,
             };
             Prepared::Preflight { manifest, guard }
@@ -1083,22 +1085,21 @@ fn guard_for(host: &AgentTransferHost, cwd: &str) -> Result<(Value, String), Fai
     Ok((guard, text(&folder)?))
 }
 
-/// The guard a receive on `host` would carry, before the chat's folder exists here: the host's
-/// own root (`$HOME/work` on a Cloud host, under peer control; `$HOME` elsewhere, under web
-/// control). The control is what acpmux judges a chat's policy and mode by.
-fn host_guard(host: &AgentTransferHost) -> Result<Value, Failure> {
+/// The guard a receive on a Cloud `host` would carry before the chat's folder exists there:
+/// `$HOME/work` under peer control, the control acpmux judges a chat's policy and mode by. None
+/// on any other host: its root is the chat's own folder, not known yet, and acpmux refuses a
+/// guard rooted at the home folder (`transfer.guard`), so the question goes without one.
+fn host_guard(host: &AgentTransferHost) -> Result<Option<Value>, Failure> {
+    if !host.cloud {
+        return Ok(None);
+    }
     let home = std::fs::canonicalize(&host.home).map_err(|_| Refusal::Unavailable)?;
-    let (control, root) = if host.cloud {
-        let root = std::fs::canonicalize(home.join("work"))
-            .ok()
-            .filter(|root| root.is_dir())
-            .ok_or(Refusal::OutsideRoots)?;
-        ("peer", root)
-    } else {
-        ("web", home)
-    };
+    let root = std::fs::canonicalize(home.join("work"))
+        .ok()
+        .filter(|root| root.is_dir())
+        .ok_or(Refusal::OutsideRoots)?;
     let root = root.to_str().map(str::to_owned).ok_or(Refusal::BadRequest)?;
-    Ok(json!({"control": control, "roots": [root]}))
+    Ok(Some(json!({"control": "peer", "roots": [root]})))
 }
 
 /// An acpmux receive or transfer id (a UUID): 1 to 128 of `[A-Za-z0-9_-]`.
@@ -1184,7 +1185,10 @@ fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failu
             Ok(json!({"session": session, "tab": tab, "info": kept}))
         }
         Prepared::Preflight { manifest, guard } => {
-            let params = json!({"manifest": manifest, "guard": guard});
+            let mut params = json!({"manifest": manifest});
+            if let Some(guard) = guard {
+                params.insert("guard", guard);
+            }
             match link.call("_acpmux/transfer_preflight", params, CALL_TIMEOUT) {
                 Ok(answer) => {
                     let mut out = json!({"takes": *answer.field("takes") == json!(true)});

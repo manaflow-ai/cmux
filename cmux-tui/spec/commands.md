@@ -12029,9 +12029,9 @@ Move to Cloud runs before any machine update, folder copy or freeze).
 `{session, tab, info}`: the tab's chat's `_acpmux/info` fields a target
 judges (`harness`, `family`, `ownershipEpoch`, `manifestEnv`). Read-only.
 `{id, cmd:"agent-transfer-preflight", manifest, cwd?, vm_kind?}` (target)
-applies the receive's machine kind gate and guard (without `cwd`, the
-host's own root: `$HOME/work` on a Cloud host, `$HOME` elsewhere), sends
-`_acpmux/transfer_preflight {manifest, guard}` and answers `{takes: true,
+applies the receive's machine kind gate and guard (without `cwd`:
+`$HOME/work` on a Cloud host, no guard elsewhere), sends
+`_acpmux/transfer_preflight {manifest, guard?}` and answers `{takes: true,
 env_lacking?}`, or the refusal the receive would give
 (`agent_transfer.refused` with acpmux's code and words). An acpmux older
 than the question answers `{unasked: true}`. Nothing is written.
