@@ -369,8 +369,8 @@ impl Hub {
                 if credential.is_some() {
                     return Err(super::credentials::credential_needed());
                 }
-                self.prepare_claude_move_without_credential(&mut meta).await?;
-                steps.step("claude_login");
+                self.prepare_move_without_credential(&mut meta).await?;
+                steps.step("provider_login");
             }
         }
         steps.step("meta");
@@ -576,9 +576,7 @@ impl Hub {
         Ok(session)
     }
 
-    /// A Claude binding held by the source cannot launch here. Restore the destination's
-    /// usual Claude launch only when its own configured route or login is ready.
-    async fn prepare_claude_move_without_credential(
+    pub(super) async fn prepare_move_without_credential(
         &self,
         meta: &mut SessionMeta,
     ) -> Result<(), RpcError> {
@@ -594,9 +592,13 @@ impl Hub {
             .map_err(|_| unavailable())?;
             (profile, config.defaults_for(&meta.harness))
         };
-        if crate::config::derive_family(&meta.harness, &profile) != "claude" {
-            return Err(unavailable());
-        }
+        use crate::agent_login::{self as login, Agent, Cli, Machine};
+        let agent = match crate::config::derive_family(&meta.harness, &profile).as_str() {
+            "claude" => Agent::Claude,
+            "codex" => Agent::Codex,
+            "gemini" => Agent::Gemini,
+            _ => return Err(unavailable()),
+        };
         meta.credential_connection = None;
         meta.credential_model = None;
         meta.credential_withdrawn = false;
@@ -607,22 +609,49 @@ impl Hub {
             .await
             .map_err(|_| unavailable())?;
         let env = crate::agent::resolved_profile_env(&launch).map_err(|_| unavailable())?;
-        if ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
-            .iter()
-            .any(|key| env.get(*key).is_some_and(|value| !value.trim().is_empty()))
-        {
+        let keys: &[&str] = match agent {
+            Agent::Claude => {
+                &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
+            }
+            Agent::Codex => &["OPENAI_API_KEY"],
+            Agent::Gemini => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+            _ => return Err(unavailable()),
+        };
+        if keys.iter().any(|key| env.get(*key).is_some_and(|value| !value.trim().is_empty())) {
             return Ok(());
         }
-        if !crate::claude_cloud_auth::launches_claude_itself(&launch.argv) {
+        let (program, args) = launch.argv.split_first().ok_or_else(unavailable)?;
+        let native = match agent {
+            Agent::Claude => crate::claude_cloud_auth::launches_claude_itself(&launch.argv),
+            Agent::Codex => crate::codex_app_server::is_profile_launch(&launch.argv),
+            Agent::Gemini => {
+                Path::new(program).file_name().and_then(|name| name.to_str()) == Some("gemini")
+            }
+            _ => false,
+        };
+        if !native {
             return Err(unavailable());
         }
-        let cli = crate::agent_login::Cli { program: launch.argv[0].clone(), globals: vec![], env };
-        let machine = crate::agent_login::Machine {
-            root: self.vm_marker_root(),
-            home: dirs::home_dir().unwrap_or_default(),
+        let globals = if agent == Agent::Codex {
+            crate::cli::harness_login::codex_globals(args).to_vec()
+        } else {
+            Vec::new()
         };
-        let status =
-            crate::agent_login::claude_status(&machine, &cli).await.map_err(|_| unavailable())?;
+        let program = if agent == Agent::Codex {
+            env.get("CODEX_PATH").filter(|path| !path.is_empty()).unwrap_or(program)
+        } else {
+            program
+        };
+        let cli = Cli { program: program.clone(), globals, env };
+        let machine =
+            Machine { root: self.vm_marker_root(), home: dirs::home_dir().unwrap_or_default() };
+        let status = match agent {
+            Agent::Claude => login::claude_status(&machine, &cli).await,
+            Agent::Codex => login::codex_status(&machine, &cli).await,
+            Agent::Gemini => login::google_oauth_status(&machine, &cli, agent),
+            _ => return Err(unavailable()),
+        }
+        .map_err(|_| unavailable())?;
         if status["signedIn"] == true || status["apiKey"] == true {
             Ok(())
         } else {
