@@ -11,7 +11,7 @@ import Testing
 /// terminal under it (awk printed an empty `got-`). A key that is not a chord and missed the
 /// dialog blocking where it landed goes to the dialog keyboard (`CmuxDialogKeys`), never to the view
 /// under it. A key elsewhere, a chord, and a key for the dialog's own controls keep their routes.
-@MainActor @Suite(.serialized, .closesItsWindows) struct BlockingDialogMissedKeyTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct BlockingDialogMissedKeyTests {
     private final class TabView: NSView {
         var keys: [String] = []
         override var acceptsFirstResponder: Bool { true }

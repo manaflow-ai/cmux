@@ -55,16 +55,16 @@ import Testing
         #expect(bar.displayedText == "half typed", "tab A's typing came back: \(bar.displayedText)")
     }
 
-    @Test func theFindPillAndItsQueryComeBackWithTheirTab() async {
+    @Test func theFindBarAndItsQueryComeBackWithTheirTab() async {
         let pane = Pane()
         defer { pane.tearDown() }
         await pane.show(pane.a)
         pane.chrome.showFindBar()
-        pane.chrome.findBar.pill.query = "needle"
+        pane.chrome.findBar.query = "needle"
         await pane.show(pane.b)
-        #expect(pane.chrome.shownFindBar == nil, "tab B has no find pill")
+        #expect(pane.chrome.shownFindBar == nil, "tab B has no find bar")
         await pane.show(pane.a)
-        #expect(pane.chrome.shownFindBar?.pill.query == "needle", "tab A's find pill and query came back")
+        #expect(pane.chrome.shownFindBar?.query == "needle", "tab A's find bar and query came back")
     }
 
     @Test func designModeAndTheHiddenOmnibarArePerTab() async {
