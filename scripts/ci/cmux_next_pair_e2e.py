@@ -726,6 +726,10 @@ def main():
                                     pwd.getpwuid(os.getuid()).pw_dir)
             write_mac_session(store, account["refresh_token"])
             note("- account: the step's agent session (cmux-ci run --sign-in agent), on the Mac and the phone")
+        # The last run's phone (a --hold pair's, still open) keeps its identity in the simulator's
+        # Keychain across the reinstall below, so it would dial this Mac the second it registers and be
+        # paired before the pairing wait starts: that wait never saw a pairing (pair 1, 2026-12-03).
+        subprocess.run(simctl + ["terminate", a.udid, a.bundle_id], capture_output=True)
         app_out = Stream([exe], os.path.join(a.out, "mac-app.log"), env=env)
         app = app_out.proc
         streams.append(app_out)
