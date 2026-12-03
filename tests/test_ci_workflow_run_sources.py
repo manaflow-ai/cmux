@@ -75,6 +75,15 @@ PINNED_JOB_NAMES = (
 # to find another workflow's runs. The file still has to exist.
 RUNS_BY_PATH = re.compile(r"actions/workflows/([A-Za-z0-9._-]+\.ya?ml)/runs")
 
+# Workflows whose runs a lookup reads on main (`?branch=main`), where the file
+# lives, while this branch carries no copy. Each entry says why. Only shrinks:
+# an entry whose file is back in .github/workflows, or that no workflow looks
+# up any more, fails until removed.
+ON_MAIN_ONLY = {
+    "seed-derived-data.yml": "main's DerivedData seed; #53395 deleted this branch's copy (it cannot fire off main), "
+    "and cas-replay.yml's B1 reads main's newest seed run (#70986)",
+}
+
 
 def load(path: Path) -> dict:
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -159,14 +168,21 @@ def check_pinned_job_names(documents: dict[Path, dict], failures: list[str]) -> 
 
 def check_runs_lookups_by_path(documents: dict[Path, dict], failures: list[str]) -> None:
     known = {path.name for path in documents}
+    looked_up: set[str] = set()
     for path in documents:
         text = path.read_text(encoding="utf-8")
         for filename in sorted(set(RUNS_BY_PATH.findall(text))):
-            if filename not in known:
+            looked_up.add(filename)
+            if filename not in known and filename not in ON_MAIN_ONLY:
                 failures.append(
                     f"{path.relative_to(ROOT).as_posix()}: looks up runs of "
                     f"{filename}, which is not a workflow in .github/workflows"
                 )
+    for filename in sorted(ON_MAIN_ONLY):
+        if filename in known:
+            failures.append(f"ON_MAIN_ONLY names {filename}, which is a workflow here again: drop the entry")
+        elif filename not in looked_up:
+            failures.append(f"ON_MAIN_ONLY names {filename}, which no workflow looks up: drop the entry")
 
 
 def test_pr_ci_does_not_cancel_independent_jobs() -> None:

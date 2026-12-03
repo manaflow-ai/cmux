@@ -7,6 +7,11 @@ bun "$host/js/build.ts" --check
 bun "$host/tools/gen-cmux-global.ts" --check
 bun "$root/samples/apps/build.ts" --check
 bun "$root/examples/extensions/build.ts" --check
+# The examples' GitHub links install from the extension-examples branch (publish-extension-examples.yml):
+# lay that tree out from the scripts build.ts just packed, and check every example's runtime.main is in it.
+published="$(mktemp -d)"
+trap 'rm -rf "$published"' EXIT
+bun "$root/examples/extensions/publish.ts" "$published"
 (cd "$host/js" && bun test)
 (cd "$host/app-test" && bun test)
 (cd "$root/samples/apps" && bun test)

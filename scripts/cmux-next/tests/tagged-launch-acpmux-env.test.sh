@@ -44,6 +44,6 @@ grep -qx "ACPMUX_SOCKET=/tmp/isolated/acpmux.sock" "$tmp/open.env" || fail "an e
 clean="$(awk '/^  OPEN_CLEAN_ENV=\(/ { inside = 1 } inside { print } inside && /^  \)/ { exit }' "$scripts/reload.sh")"
 [[ -n "$clean" ]] || fail "reload.sh has no OPEN_CLEAN_ENV list"
 for name in ACPMUX_HOME ACPMUX_SOCKET ACPMUX_ENV ACPMUX_SESSION_ID ACPMUX_SESSION_NAME; do
-  grep -q -- "-u ${name}\$" <<< "$clean" || fail "reload.sh's OPEN_CLEAN_ENV keeps the agent's $name"
+  grep -q -- "-u ${name}\$" < <(printf '%s\n' "$clean") || fail "reload.sh's OPEN_CLEAN_ENV keeps the agent's $name"
 done
 echo "tagged-launch-acpmux-env: ok"

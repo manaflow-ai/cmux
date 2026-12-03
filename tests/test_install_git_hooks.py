@@ -1999,7 +1999,8 @@ mkdir -p node_modules/.bin
     # An agent's push gate runs the clone's installed checks copy. post-merge refreshes it only when a checkout is
     # fast-forwarded to exactly feat-cmux-next; agents fetch and rebase in worktrees, so their copy stayed at the
     # last pull (2026-10-28: the per-symbol compile trailer rule landed and no agent ran it). pre-push refreshes the
-    # copy from the fetched feat-cmux-next before a push to it.
+    # copy from the fetched feat-cmux-next before any push to manaflow-ai/cmux: agents push feature branches, and a
+    # refresh only on a push to feat-cmux-next let the SwiftLint fix #72925 miss every one of them (2026-12-02).
     CANONICAL = "https://github.com/manaflow-ai/cmux.git"
 
     def commit_all(self, message):
@@ -2010,9 +2011,11 @@ mkdir -p node_modules/.bin
     def installed_checks(self):
         return self.common_dir() / "cmux-git-hooks" / "cmux-next-checks"
 
-    def refresh(self, remote_ref="refs/heads/feat-cmux-next", url=None):
+    def refresh(self, remote_ref="refs/heads/feat-cmux-next", url=None, local_sha=None):
+        """Run the installed refresh_checks.py as pre-push does, for a push of LOCAL_SHA (HEAD by default) to
+        REMOTE_REF of URL (the canonical remote by default)."""
         hook_dir = self.common_dir() / "cmux-git-hooks"
-        head = self.git("rev-parse", "HEAD").stdout.strip()
+        head = local_sha or self.git("rev-parse", "HEAD").stdout.strip()
         python3 = (hook_dir / "python3-path").read_text(encoding="utf-8").strip()
         return subprocess.run([python3, "-I", str(hook_dir / "refresh_checks.py"), "--hook-dir", str(hook_dir),
                                "--repo", str(self.repo), "--remote-url", url or self.CANONICAL],
@@ -2106,9 +2109,9 @@ mkdir -p node_modules/.bin
         (self.repo / "file").write_text("x\n")
         return hook_dir / "pre-push", log, self.commit_all("a commit to push")
 
-    def push_hook(self, hook, head, **settings):
+    def push_hook(self, hook, head, url="https://example.invalid/x.git", **settings):
         env = dict(self.env, CMUX_PREPUSH_QUEUE_DIR=str(self.root), **settings)
-        return subprocess.run([str(hook), "origin", "https://example.invalid/x.git"], cwd=self.repo, env=env, text=True,
+        return subprocess.run([str(hook), "origin", url], cwd=self.repo, env=env, text=True,
                               input=f"refs/heads/topic {head} refs/heads/topic {'0' * 40}\n", capture_output=True,
                               timeout=120)
 
@@ -2151,6 +2154,103 @@ mkdir -p node_modules/.bin
             (hook.parent / "cmux_next_prepush_gate.py").read_text() + "# a new gate\n")
         self.assertEqual(self.push_hook(hook, head).returncode, 0)
         self.assertEqual(len(self.runs(log)), 4, "a new gate must judge the push again")
+
+    def test_a_refresh_after_the_pass_lookup_judges_the_push_again(self):
+        # Review of #73074: the hook looked the pass up before the refresh ran, and a hit skipped the gate. A push that
+        # passed under a stale checks copy (SwiftLint gave no verdict before #72925) was not judged again on an exact
+        # retry, though the refresh had just installed a newer copy; #73074 made that reachable from every push.
+        # feat-cmux-next's gate is a stub that logs, so what a refresh writes beside the copy logs too.
+        log = self.root / "gate-runs"
+        gate = self.repo / "scripts/cmux-next/prepush-gate.py"
+        gate.write_text(f"open({str(log)!r}, 'a').write('gate\\n')\n")
+        self.git("remote", "add", "origin", self.CANONICAL)
+        base = self.commit_all("feat-cmux-next, its gate a stub that logs")
+        self.git("update-ref", "refs/remotes/origin/feat-cmux-next", base)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        hook = self.common_dir() / "cmux-git-hooks" / "pre-push"
+        (hook.parent / "web_lint_prepush.py").write_text("")
+        (self.repo / "file").write_text("x\n")
+        head = self.commit_all("a commit to push")
+
+        def push():  # the same refs each time, to the canonical remote, so the refresh runs
+            pushed = self.push_hook(hook, head, url=self.CANONICAL, CMUX_PREPUSH_LOAD_FOR_TEST="0")
+            self.assertEqual(pushed.returncode, 0, pushed.stderr)
+            return pushed.stderr
+
+        def advance(message, path, text):  # feat-cmux-next moves on beside the pushed branch: its merge base stays
+            self.git("checkout", "-q", "--detach", "refs/remotes/origin/feat-cmux-next")
+            (self.repo / path).write_text(text)
+            commit = self.commit_all(message)
+            self.git("checkout", "-q", "main")
+            self.git("update-ref", "refs/remotes/origin/feat-cmux-next", commit)
+            return commit
+
+        push()
+        self.assertIn("not judged again", push())
+        self.assertEqual(self.runs(log), ["gate"])
+        # A newer rule alone: the refresh moves the link, and the gate beside it is the same bytes.
+        newer = advance("a newer rule", "scripts/cmux-next/compile_trailer.py", "RULE = 'newer'\n")
+        retried = push()
+        self.assertIn(f"refreshed the cmux-next checks to feat-cmux-next {newer[:12]}", retried)
+        self.assertIn("judging them again", retried)
+        self.assertIn("hook times: queue ", retried, "the hit skipped the queue, and the judging run took no turn")
+        self.assertNotIn("not judged again", retried)
+        self.assertEqual(self.runs(log), ["gate"] * 2, "the refreshed copy did not judge the retry")
+        self.assertIn("not judged again", push(), "the pass the refreshed checks recorded answers the next retry")
+        # A gate fix: the refresh moves the link and rewrites the gate.
+        fixed = advance("a gate fix", "scripts/cmux-next/prepush-gate.py", gate.read_text() + "# the gate fix\n")
+        retried = push()
+        self.assertIn(f"refreshed the cmux-next checks to feat-cmux-next {fixed[:12]}", retried)
+        self.assertIn("judging them again", retried)
+        self.assertIn("hook times: queue ", retried)
+        self.assertEqual(self.runs(log), ["gate"] * 3, "the refreshed gate did not judge the retry")
+        self.assertIn("not judged again", push())
+        self.assertEqual(self.runs(log), ["gate"] * 3)
+
+    def test_an_entry_point_rewritten_after_the_pass_lookup_judges_the_push_again(self):
+        # The gate and the helpers a refresh writes beside the copy count as well as the link: whatever rewrites one
+        # between the lookup and the checks, the push is judged again. A refresh rewrites them only with the copy, so a
+        # clone-local extra (it runs between the two) stands in for it here, with the link left as it was: each call
+        # logs itself, and the first call after the test arms it rewrites the gate.
+        hook, log, head = self.stub_checks()
+        settings = dict(CMUX_PREPUSH_LOAD_FOR_TEST="0")
+        gate, armed = hook.parent / "cmux_next_prepush_gate.py", self.root / "armed"
+        calls, extra = self.root / "extra-calls", self.root / "rewrite-the-gate"
+        extra.write_text(f"#!/bin/sh\necho call >> {shlex.quote(str(calls))}\n"
+                         f"[ -e {shlex.quote(str(armed))} ] || exit 0\nrm -f {shlex.quote(str(armed))}\n"
+                         f"printf '# rewritten\\n' >> {shlex.quote(str(gate))}\n")
+        extra.chmod(0o755)
+        self.git("config", "--add", "cmux.prePushExtra", str(extra))
+        self.assertEqual(self.push_hook(hook, head, **settings).returncode, 0)
+        self.assertEqual(len(self.runs(log)), 2)
+        # A run whose hit skipped the queue takes its turn: the hook runs again, its extras with it.
+        armed.write_text("")
+        again = self.push_hook(hook, head, **settings)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertFalse(armed.exists(), "the extra never rewrote the gate")
+        self.assertIn("judging them again", again.stderr)
+        self.assertIn("hook times: queue ", again.stderr)
+        self.assertEqual(len(self.runs(log)), 4, "a gate rewritten after the lookup did not judge the push")
+        self.assertEqual(len(self.runs(calls)), 3, "the hit's run and its queued turn each run the extras once")
+        self.assertIn("not judged again", self.push_hook(hook, head, **settings).stderr)
+        self.assertEqual(len(self.runs(log)), 4)
+        self.assertEqual(len(self.runs(calls)), 4)
+        # A run that already holds a turn (the queue's child) judges in place: no second turn, no second extras call.
+        armed.write_text("")
+        held = self.push_hook(hook, head, CMUX_PREPUSH_QUEUE_HELD="0", **settings)
+        self.assertEqual(held.returncode, 0, held.stderr)
+        self.assertIn("judging them again", held.stderr)
+        self.assertEqual(len(self.runs(log)), 6, "a queued run whose hit was dropped did not judge the push")
+        self.assertEqual(len(self.runs(calls)), 5, "a queued run took another turn")
+
+    def test_the_hook_watches_every_entry_point_a_refresh_writes(self):
+        # pre-push compares, after the refresh, each file refresh_checks.py writes beside the copy (ENTRY_POINTS); one
+        # added there and not to PASS_ENTRY_POINTS would be rewritten without the pass cache seeing it.
+        hook = (SOURCE / "scripts/git-hooks/pre-push").read_text(encoding="utf-8")
+        listed = re.search(r"^PASS_ENTRY_POINTS=\(([^)]*)\)$", hook, re.MULTILINE)
+        self.assertIsNotNone(listed, "pre-push has no PASS_ENTRY_POINTS list")
+        self.assertEqual(sorted(listed.group(1).split()), sorted(_load_refresh_checks().ENTRY_POINTS.values()))
 
     def test_a_loaded_host_leaves_the_ci_layers_to_ci_and_its_pass_answers_only_a_loaded_run(self):
         hook, log, head = self.stub_checks()
@@ -2323,16 +2423,108 @@ mkdir -p node_modules/.bin
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((hook_dir / "github_release_download.py").read_bytes(), helper.read_bytes())
 
-    def test_refresh_leaves_other_pushes_and_lookalike_remotes_alone(self):
+    def test_refresh_leaves_lookalike_remotes_alone(self):
+        # A push to a lookalike remote, or a fetched feat-cmux-next from one, never refreshes, whatever ref it sends;
+        # the same push of any ref to the canonical remote does (a topic branch's included).
         self.stale_install()
-        for result in (self.refresh(remote_ref="refs/heads/topic"),
-                       self.refresh(url="https://attacker.invalid/github.com/manaflow-ai/cmux")):
+        for result in (self.refresh(url="https://attacker.invalid/github.com/manaflow-ai/cmux"),
+                       self.refresh(remote_ref="refs/heads/topic",
+                                    url="https://attacker.invalid/github.com/manaflow-ai/cmux")):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'old'\n")
         self.git("remote", "set-url", "origin", "https://attacker.invalid/github.com/manaflow-ai/cmux")
-        result = self.refresh()
+        for result in (self.refresh(), self.refresh(remote_ref="refs/heads/topic")):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'old'\n")
+        self.git("remote", "set-url", "origin", self.CANONICAL)
+        result = self.refresh(remote_ref="refs/heads/topic")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'old'\n")
+        self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'new'\n",
+                         "a topic push to the canonical remote did not refresh the checks")
+
+    def test_a_feature_branch_push_refreshes_a_stale_checks_copy(self):
+        # 2026-12-02: the gate fix #72925 (SwiftLint run with Xcode's DEVELOPER_DIR) landed on feat-cmux-next, but
+        # refresh_checks.py refreshed only on a push to feat-cmux-next. Agents push feature branches, so their pushes
+        # kept running the stale copy and passed with SwiftLint crashed and unjudged. A feature-branch push to the
+        # canonical remote brings the copy, and the gate beside it, up to the fetched feat-cmux-next.
+        _old, new = self.stale_install()
+        gate = self.common_dir() / "cmux-git-hooks" / "cmux_next_prepush_gate.py"
+        gate.write_text("# the gate from before the fix\n")
+        result = self.refresh(remote_ref="refs/heads/fix/some-feature")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'new'\n",
+                         "a feature-branch push kept the stale checks copy")
+        self.assertEqual((self.installed_checks() / ".source").read_text().split()[0], new)
+        self.assertIn(new[:12], result.stdout + result.stderr)
+        self.assertEqual(gate.read_bytes(), (SOURCE / "scripts/cmux-next/prepush-gate.py").read_bytes(),
+                         "a feature-branch push kept the stale gate")
+        again = self.refresh(remote_ref="refs/heads/fix/some-feature")  # current: nothing to do
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(again.stdout + again.stderr, "")
+
+    def branch_with_its_own_checks(self, start):
+        """A side branch from START whose commit changes the rule and the gate; returns its sha."""
+        self.git("checkout", "-q", "--", ".")
+        self.git("checkout", "-q", "-b", "feature", start)
+        (self.repo / "scripts/cmux-next/compile_trailer.py").write_text("RULE = 'feature'\n")
+        gate = self.repo / "scripts/cmux-next/prepush-gate.py"
+        gate.write_text(gate.read_text() + "# the branch's own gate\n")
+        return self.commit_all("the branch's own rule and gate")
+
+    def test_a_pushed_branch_never_installs_its_own_checks(self):
+        # Review of #73074: a refresh runs on a push of any ref now, so whatever the push sends must never be where the
+        # copy comes from. A branch that changes a rule and the gate, pushed by its own sha, gets the fetched
+        # feat-cmux-next's copy and gate, never its own.
+        _old, new = self.stale_install()
+        feature = self.branch_with_its_own_checks(new)
+        result = self.refresh(remote_ref="refs/heads/feature", local_sha=feature)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'new'\n",
+                         "the pushed branch's own rule reached the checks copy")
+        self.assertEqual((self.installed_checks() / ".source").read_text().split()[0], new)
+        gate = self.common_dir() / "cmux-git-hooks" / "cmux_next_prepush_gate.py"
+        self.assertEqual(gate.read_bytes(), (SOURCE / "scripts/cmux-next/prepush-gate.py").read_bytes(),
+                         "the pushed branch's own gate reached the hook folder")
+
+    def test_an_install_from_a_branch_s_own_commit_is_replaced_by_the_next_push(self):
+        # Review of #73074: setup.sh in a worktree whose branch changed a check on top of the fetched feat-cmux-next
+        # stamped the branch's commit, and a copy whose commit contains the fetched feat-cmux-next is kept (never back
+        # to an older rule), so the branch's own checks judged its pushes until feat-cmux-next moved. An install
+        # stamps only a commit the fetched feat-cmux-next contains; the next push replaces any other copy.
+        _old, new = self.stale_install()
+        self.assertEqual(self.refresh().returncode, 0)  # the copy is feat-cmux-next's: new
+        feature = self.branch_with_its_own_checks(new)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'feature'\n")
+        self.assertEqual((self.installed_checks() / ".source").read_text().split(), ["worktree"],
+                         "an install from a commit feat-cmux-next does not contain was stamped as reviewed")
+        result = self.refresh(remote_ref="refs/heads/feature", local_sha=feature)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(new[:12], result.stdout + result.stderr)
+        self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'new'\n",
+                         "the branch's own install kept judging its pushes")
+        self.assertEqual((self.installed_checks() / ".source").read_text().split()[0], new)
+        gate = self.common_dir() / "cmux-git-hooks" / "cmux_next_prepush_gate.py"
+        self.assertEqual(gate.read_bytes(), (SOURCE / "scripts/cmux-next/prepush-gate.py").read_bytes())
+        # An install at the fetched feat-cmux-next itself stays stamped by its commit (the never-back rule keeps it).
+        self.git("checkout", "-q", "--detach", new)
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual((self.installed_checks() / ".source").read_text().split()[0], new)
+        # Two canonical remotes fetched at different times (review of #73151): an install at the newer one's
+        # feat-cmux-next is reviewed too, and the next push keeps it, never sending it back to the older one, which is
+        # the first remote and the one a refresh reads.
+        (self.repo / "scripts/cmux-next/compile_trailer.py").write_text("RULE = 'newest'\n")
+        newest = self.commit_all("the newest rule, fetched by the second remote only")
+        self.git("remote", "add", "upstream", "git@github.com:manaflow-ai/cmux.git")
+        self.git("update-ref", "refs/remotes/upstream/feat-cmux-next", newest)
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual((self.installed_checks() / ".source").read_text().split()[0], newest)
+        kept = self.refresh()
+        self.assertEqual(kept.returncode, 0, kept.stderr)
+        self.assertEqual(kept.stdout + kept.stderr, "")
+        self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'newest'\n",
+                         "an install at the newer canonical remote's feat-cmux-next went back to the older one's")
 
     def test_refresh_never_goes_back_to_an_older_feat_cmux_next(self):
         old, new = self.stale_install()

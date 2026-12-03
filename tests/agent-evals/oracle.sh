@@ -61,7 +61,7 @@ case "$task" in
     ;;
   group-workspaces)
     for topic in api web; do
-      g=$(j workspace group create --name "${topic^^}" | jq -r .value.id)
+      g=$(j workspace group create --name "$(printf '%s' "$topic" | tr '[:lower:]' '[:upper:]')" | jq -r .value.id)
       j workspace list | jq -r --arg p "$topic:" '.[] | select(.name | startswith($p)) | .id' | while read -r ws; do
         j workspace group "$g" add --workspace "$ws" > /dev/null
       done

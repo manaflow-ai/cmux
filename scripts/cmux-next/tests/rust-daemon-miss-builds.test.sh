@@ -24,6 +24,12 @@ mkdir -p "$src/scripts/lib"; cp "$ROOT/scripts/lib/rust-targets.sh" "$src/script
 mkdir -p "$src/cmux-tui/crates/cmux-tailnet"; cp "$ROOT/cmux-tui/crates/cmux-tailnet/go-version" "$src/cmux-tui/crates/cmux-tailnet/"
 echo '[package]' > "$src/cmux-tui/crates/acpmux/Cargo.toml"
 echo '[package]' > "$src/Native/OptChat/optchat-chief/Cargo.toml"
+# A checkout with no ghostty-next submodule: build-acpmux.sh initializes it before Cargo (#69122). The stub
+# stands in for scripts/ci/init-submodule.sh (no network) and leaves the build.zig ghostty-vt-sys needs.
+cat > "$src/scripts/ci/init-submodule.sh" <<'EOF'
+#!/usr/bin/env bash
+mkdir -p "$1" && : > "$1/build.zig"
+EOF
 printf '[toolchain]\nchannel = "1.95.0"\n' > "$src/cmux-tui/rust-toolchain.toml"
 git_q init "$src"; git_q -C "$src" add -A; git_q -C "$src" commit -m one
 
