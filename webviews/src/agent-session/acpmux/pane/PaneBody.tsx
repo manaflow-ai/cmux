@@ -37,7 +37,9 @@ import { historyPages } from "../queue/historyPages";
 import type { AllChatsPage } from "../newtab/allChatsListModel";
 import { newTabScreenActions } from "../newtab/screenActions";
 import { cloudSendAgent } from "../cloudModePick";
-import { cloudAgentPick, cloudStartPick, rememberedCloudAgentPick } from "../cloudAgentPick";
+import { cloudAgentPick, cloudStartPick } from "../cloudAgentPick";
+import type { CloudLastPick } from "../cloudLastPick";
+import type { NewChatModeBucket } from "../newChatMode";
 import { jumpSide } from "../jumpPlace";
 import type { ComposerPlace } from "../composerPlace.experiment";
 import { StyleSwitch } from "../newtab/StyleSwitch";
@@ -209,7 +211,6 @@ export type PaneBodyDeps = NewTabShown &
     reviewing: boolean;
     inspectorOpen: boolean;
     summaryCard: ReturnType<typeof useSummaryCard>;
-    previewBeside: boolean;
     jumpPlaceArm: "center" | "end" | "start" | "corner";
     composerPlaceArm: ComposerPlace;
     trayHandle: TrayHandleSide;
@@ -271,6 +272,8 @@ export type PaneBodyDeps = NewTabShown &
     cloudSendHeld: boolean;
     cloudPageHeld: boolean;
     cloudRetryFolder: React.RefObject<{ cwd: string } | { home: true } | undefined>;
+    cloudLast: CloudLastPick | undefined;
+    modeFor: (bucket: NewChatModeBucket, harness: string | undefined) => string | undefined;
     sendToCloud: SendToCloud;
     sandboxing: boolean;
     startSandbox: (text: string, attachmentCount: number, harness: string | undefined) => string | boolean;
@@ -344,7 +347,6 @@ export type PaneBodyDeps = NewTabShown &
     setReplaying: React.Dispatch<React.SetStateAction<string | undefined>>;
     folds: Folds;
     minimapVisible: boolean;
-    columnEndReserve: number;
     noDismissRegistry: {
       recap: React.NamedExoticComponent<RowProps>;
       memoryOffer: React.NamedExoticComponent<RowProps>;
@@ -554,7 +556,6 @@ export function drawPaneBody({
   reviewing,
   inspectorOpen,
   summaryCard,
-  previewBeside,
   jumpPlaceArm,
   composerPlaceArm,
   trayHandle,
@@ -605,6 +606,8 @@ export function drawPaneBody({
   cloudSendHeld,
   cloudPageHeld,
   cloudRetryFolder,
+  cloudLast,
+  modeFor,
   sendToCloud,
   sandboxing,
   startSandbox,
@@ -663,7 +666,6 @@ export function drawPaneBody({
   setReplaying,
   folds,
   minimapVisible,
-  columnEndReserve,
   noDismissRegistry,
   toggleActivity,
   showsChatView,
@@ -904,7 +906,6 @@ export function drawPaneBody({
                 : undefined
           }
           data-summary={summaryCard.column ? "inline" : "popover"}
-          data-cu-preview={previewBeside ? "" : undefined}
           // The jump stack's place and side (jumpPlace.css): the whole stack moves together.
           data-jump-place={jumpPlaceArm}
           data-jump-side={jumpSide(jumpPlaceArm, trayHandle)}
@@ -1069,18 +1070,22 @@ export function drawPaneBody({
                                   // Cloud's own pick, with its mode, never this Mac's.
                                   ...(() => {
                                     const family = snapshot.catalog.find((entry) => entry.id === harness)?.family;
-                                    const pick = cloudStartPick({
-                                      harness,
-                                      ...(model ? { model } : {}),
-                                      ...(family ? { family } : {}),
-                                    });
+                                    const pick = cloudStartPick(
+                                      {
+                                        harness,
+                                        ...(model ? { model } : {}),
+                                        ...(family ? { family } : {}),
+                                      },
+                                      cloudLast ?? null,
+                                    );
                                     return {
                                       ...cloudSendAgent(
                                         snapshot.catalog.find((entry) => entry.id === pick.harness)?.family ??
                                           pick.harness,
                                         pick.harness,
                                         pick.model,
-                                        (cloudAgentPick() ?? rememberedCloudAgentPick()) !== undefined,
+                                        (cloudAgentPick() ?? cloudLast) !== undefined,
+                                        modeFor("cloud", pick.harness) ?? null,
                                       ),
                                       ...(pick.effort && pick.effort !== "default" ? { effort: pick.effort } : {}),
                                     };
@@ -1374,8 +1379,6 @@ export function drawPaneBody({
                   // A replay draws under its chat's view too (conversation/viewFolds.ts), as the live transcript.
                   expanded={folds}
                   showMinimap={minimapVisible}
-                  // It draws in the same .acpmux-main, so its column ends where the live one's does.
-                  endReserve={columnEndReserve}
                   minimapBeside={chatMinimapBeside}
                   registry={noDismissRegistry}
                   onToggleActivity={toggleActivity}

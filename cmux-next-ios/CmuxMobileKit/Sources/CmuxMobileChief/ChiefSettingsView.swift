@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxConversationCore
 import CmuxMobileDesign
-import CmuxMobileModel
 import CmuxSpinner
 import OSLog
 import SwiftUI
@@ -37,8 +36,6 @@ public struct ChiefSettingsView: View {
     @State private var stopNote: String?
     @State private var muted: Bool
     @State private var receipts: Bool
-    /// ``ChiefAIConsent``: off, the next send asks again.
-    @State private var aiConsent = ChiefAIConsent.isGranted
     /// The window's top safe inset (the status bar): Messages' avatar top.
     @State private var windowSafeTop: CGFloat = Self.lastWindowSafeTop
     /// The header row's top at rest, in the window (the list runs under the
@@ -75,7 +72,6 @@ public struct ChiefSettingsView: View {
             // Messages' Find My slot: the account's Cloud machine (hidden unless it pays and one ran).
             ChiefComputerSection(computer: computer)
             notificationsSection
-            aiSection
             #if DEBUG
             diagnosticsSection
             #endif
@@ -216,8 +212,6 @@ public struct ChiefSettingsView: View {
             return session.isWorking ? String(localized: "Working in cmux Cloud") : String(localized: "Runs in cmux Cloud")
         }
         guard hasControl else {
-            // The Mac's link up (the shared ``MacPresence``): it is Chief, not the Mac, that is missing.
-            if session.macPresence.isUp { return session.unavailableReason ?? String(localized: "Chief isn't answering on your Mac") }
             return session.unavailableReason ?? String(localized: "Not connected to your Mac")
         }
         let mac = session.macName ?? String(localized: "your Mac")
@@ -354,26 +348,6 @@ public struct ChiefSettingsView: View {
         .listRowBackground(ChiefInfoGeometry.card)
     }
 
-    /// App Review 5.1.2(i) and 1.2: the AI sharing the person agreed to, which they can
-    /// withdraw here, and a way to report a reply.
-    private var aiSection: some View {
-        Section {
-            Toggle(String(localized: "mobile.chief.aiConsent.toggle", defaultValue: "Share Messages with AI", bundle: .module),
-                   isOn: $aiConsent)
-                .tint(Color(uiColor: .systemGreen))
-                .accessibilityIdentifier("chief.settings.aiConsent")
-                .onChange(of: aiConsent) { _, on in ChiefAIConsent.set(on) }
-            Button(ChiefReport.title) { ChiefReport.open(conversationID: session.conversationID) }
-                .accessibilityIdentifier("chief.settings.report")
-        } footer: {
-            Text(String(format: String(localized: "mobile.chief.aiConsent.footer",
-                                       defaultValue: "Chief's replies come from third-party AI models: %@. With sharing off, Chief asks before your next message. %@",
-                                       bundle: .module),
-                        ChiefAIConsent.providers, ChiefReport.footer))
-        }
-        .listRowBackground(ChiefInfoGeometry.card)
-    }
-
     // MARK: Actions
 
     @State private var retrying = false
@@ -484,7 +458,6 @@ public struct ChiefSettingsView: View {
         if let backend = error as? ConversationBackendError, backend.code == -1 { return backend.message }
         // No answer from the Mac is not Chief refusing (the old copy blamed Chief for a dropped link).
         switch ChiefEngineProblem(error) {
-        // retry-prompt-ok: a failed settings change or stop the person made
         case .macUnreachable: return String(localized: "Can't reach your Mac. Make sure it's awake and connected, then try again.")
         case .chiefBusy: return String(localized: "mobile.chief.busy", defaultValue: "Chief is busy. Try again.", bundle: .module)
         default: break

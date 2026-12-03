@@ -4,7 +4,6 @@ import ImageIO
 import QuickLookThumbnailing
 import SwiftUI
 import UIKit
-import Synchronization
 import WebKit
 
 /// What a grid tile shows for an artifact (SPEC 19, as in the ChatGPT Library): a picture
@@ -110,10 +109,6 @@ enum ArtifactThumbnail: Equatable, @unchecked Sendable {
 @MainActor
 final class HTMLSnapshotter: NSObject, WKNavigationDelegate {
     static let limit = 2
-    nonisolated static let aliveWebViews = Atomic<Int>(0)
-    nonisolated static let madeWebViews = Atomic<Int>(0)
-    nonisolated static var liveWebViewCount: Int { aliveWebViews.load(ordering: .relaxed) }
-    nonisolated static var webViewsCreated: Int { madeWebViews.load(ordering: .relaxed) }
     private static var running = 0
     /// Tiles waiting for a slot, oldest first. A tile scrolled away (its task cancelled)
     /// leaves at once instead of holding its place until the grid rests.
@@ -127,12 +122,7 @@ final class HTMLSnapshotter: NSObject, WKNavigationDelegate {
     /// (the tiles on screen).
     private static var paused = false
 
-    /// Pooled off-screen web views reused across HTML thumbnails (capped at `limit`).
-    private static var idleWebViews: [SnapshotWebView] = []
-    private static var memoryObserverInstalled = false
-
     private var finished: CheckedContinuation<Bool, Never>?
-    private var processTerminated = false
     /// Ends a load that never finishes (a stalled external resource), so its slot comes back.
     private var timeout: Task<Void, Never>?
     static let loadTimeout: Duration = .seconds(5)
@@ -191,56 +181,14 @@ final class HTMLSnapshotter: NSObject, WKNavigationDelegate {
         }
     }
 
-    private static func ensureMemoryObserver() {
-        guard !memoryObserverInstalled else { return }
-        memoryObserverInstalled = true
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil,
-            queue: .main
-        ) { _ in
-            MainActor.assumeIsolated { trimIdleWebViews() }
-        }
-    }
-
-    static func trimIdleWebViews() {
-        idleWebViews.removeAll()
-    }
-
-    private static let viewport = CGRect(origin: .zero, size: ArtifactThumbnail.pixelSize)
-
-    private static func checkoutWebView() -> SnapshotWebView {
-        ensureMemoryObserver()
-        if let web = idleWebViews.popLast() {
-            web.frame = viewport
-            return web
-        }
+    private func snapshot(html: String, displayScale: CGFloat) async -> UIImage? {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         // No scripts in a thumbnail: a static first paint is enough.
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-        return SnapshotWebView(frame: viewport, configuration: configuration)
-    }
-
-    private static func returnWebView(_ web: SnapshotWebView) {
-        web.stopLoading()
-        web.navigationDelegate = nil
-        if idleWebViews.count < limit {
-            idleWebViews.append(web)
-        }
-    }
-
-    private func snapshot(html: String, displayScale: CGFloat) async -> UIImage? {
-        let web = Self.checkoutWebView()
+        // width-allow: an offscreen web view only snapshotted to `pixelSize`, never on screen
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 390), configuration: configuration)
         web.navigationDelegate = self
-        defer {
-            if processTerminated {
-                web.stopLoading()
-                web.navigationDelegate = nil
-            } else {
-                Self.returnWebView(web)
-            }
-        }
         let loaded = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                 finished = continuation
@@ -279,13 +227,6 @@ final class HTMLSnapshotter: NSObject, WKNavigationDelegate {
 
     nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         MainActor.assumeIsolated { resume(false) }
-    }
-
-    nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        MainActor.assumeIsolated {
-            processTerminated = true
-            resume(false)
-        }
     }
 
     private func resume(_ ok: Bool) {
@@ -328,32 +269,6 @@ extension ArtifactMemo where Value == ArtifactThumbnail {
 public enum ArtifactThumbnailCacheLifecycle {
     public static func clearForSignOut() {
         ArtifactThumbnail.cache.clear()
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                HTMLSnapshotter.trimIdleWebViews()
-                WebPreviewPool.shared.trim()
-            }
-        } else {
-            Task { @MainActor in
-                HTMLSnapshotter.trimIdleWebViews()
-                WebPreviewPool.shared.trim()
-            }
-        }
-    }
-}
-
-private final class SnapshotWebView: WKWebView {
-    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
-        super.init(frame: frame, configuration: configuration)
-        HTMLSnapshotter.aliveWebViews.add(1, ordering: .relaxed)
-        HTMLSnapshotter.madeWebViews.add(1, ordering: .relaxed)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    deinit {
-        HTMLSnapshotter.aliveWebViews.subtract(1, ordering: .relaxed)
     }
 }
 #endif
