@@ -86,4 +86,29 @@ struct PagedListShiftLedgerTests {
         #expect(ledger.explained == 0)
         #expect(ledger.pending == 0)
     }
+
+    /// A correction the layout made in UIKit's own work after a pass, which UIKit paid there too (the
+    /// layer's layout), is settled: the person's next step is theirs, not taken as UIKit paying it
+    /// (review r3 of #45778, finding L8).
+    @Test func aCorrectionPaidInsideTheLayersLayoutLeavesTheNextStepToThePerson() {
+        var ledger = PagedListShiftLedger()
+        ledger.corrected(22, item: 10)
+        ledger.settle(22)
+        #expect(ledger.pending == 0)
+        // The finger's next step, the same way: the person's own. (`pays` mutates the ledger, so it
+        // runs before the expectation: #expect cannot call a mutating member.)
+        let paidByUIKit = ledger.pays(12)
+        #expect(!paidByUIKit)
+    }
+
+    @Test func settlingNeverGoesPastWhatIsPendingOrTheOtherWay() {
+        var ledger = PagedListShiftLedger()
+        ledger.corrected(22, item: 10)
+        ledger.settle(-22)
+        #expect(ledger.pending == 22)
+        ledger.settle(10)
+        #expect(ledger.pending == 12)
+        ledger.settle(40)
+        #expect(ledger.pending == 0)
+    }
 }

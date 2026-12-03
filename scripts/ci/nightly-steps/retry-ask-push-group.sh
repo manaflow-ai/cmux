@@ -22,7 +22,7 @@ fi
 # main's tick to promote the newest buildable commit instead: its push run takes the group's pending place and builds
 # it. Only a failed commit that is still the tip (likely a flake) is retried as itself. An unread tip, or a tick that
 # cannot be asked, retries as before.
-read -r -a backoff <<< "${RETRY_BACKOFF_SECONDS:-30 60 120 240}"
+read -r -a backoff < <(printf '%s\n' "${RETRY_BACKOFF_SECONDS:-30 60 120 240}")
 attempt=0
 asked_tick=
 while :; do

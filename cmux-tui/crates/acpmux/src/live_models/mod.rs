@@ -9,7 +9,9 @@
 //!   adapter, which reports bare ids without efforts or speed tiers.
 //!
 //! Each probe is one short-lived child, killed as soon as the list arrives,
-//! under its own deadline ([`PROBE_TIMEOUT`]). The hub runs every probe at
+//! under its own deadline ([`PROBE_TIMEOUT`]), which this daemon keeps. The
+//! child runs in a process group of its own that dies with this daemon
+//! however the daemon ends ([`Probe`]). The hub runs every probe at
 //! once beside the ACP probes (`hub/live_models.rs`). The last good list per
 //! harness is kept under `$ACPMUX_HOME/live-models/` ([`Cache`]), keyed by the
 //! program's real path, size and modification time, so a restarted daemon
@@ -124,10 +126,21 @@ pub async fn codex_rate_limits(
 }
 
 /// A probe child: line-oriented JSON on stdin and stdout, stderr dropped.
+///
+/// Unix: the child and whatever it starts run in a process group of their own
+/// (`cmux_process::ChildGroup`). Its watchdog kills the group when this daemon
+/// ends by any path: its `process::exit` after "stopped", a panic, a crash or
+/// SIGKILL, none of which drops the probe, so `kill_on_drop` never fires. Its
+/// deadline lives in this daemon (`probe_as`), so nothing else ended an orphan:
+/// on 2026-12-01 a daemon in a restart loop left ~97 `claude` probes (~12 GB)
+/// running. The kill takes the whole group too: a wrapper's `claude` (a
+/// launcher that runs it as a child) outlived a kill of the direct child.
 pub(crate) struct Probe {
     child: Child,
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
+    #[cfg(unix)]
+    group: cmux_process::ChildGroup,
 }
 
 impl Probe {
@@ -191,10 +204,21 @@ impl Probe {
             |e| anyhow!(e),
         )
         .await?;
+        // Its watchdog starts first, so the child never runs without one.
+        #[cfg(unix)]
+        let group = cmux_process::ChildGroup::new().context("a process group for the probe")?;
+        #[cfg(unix)]
+        cmd.process_group(group.id());
         let mut child = cmd.spawn().with_context(|| format!("cannot start {program}"))?;
         let stdin = child.stdin.take().ok_or_else(|| anyhow!("{program} has no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("{program} has no stdout"))?;
-        Ok(Self { child, stdin, lines: BufReader::new(stdout).lines() })
+        Ok(Self {
+            child,
+            stdin,
+            lines: BufReader::new(stdout).lines(),
+            #[cfg(unix)]
+            group,
+        })
     }
 
     /// Writes one JSON line.
@@ -216,7 +240,11 @@ impl Probe {
         }
     }
 
+    /// Ends the child and, on Unix, every process left in its group; the drop
+    /// reaps the group's watchdog.
     async fn kill(mut self) {
+        #[cfg(unix)]
+        let _ = self.group.signal(libc::SIGKILL);
         let _ = self.child.kill().await;
     }
 }

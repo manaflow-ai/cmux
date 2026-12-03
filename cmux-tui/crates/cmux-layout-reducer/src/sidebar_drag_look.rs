@@ -157,7 +157,9 @@ pub fn respond(request: &Request) -> Reply {
                     }
                     if wanted.contains(id.as_str()) {
                         reply.moving.push(Moving { section: s, node: n, member: None });
-                        loose[s] += 1;
+                        if let Some(count) = loose.get_mut(s) {
+                            *count += 1;
+                        }
                     }
                 }
                 Node::Group { id, parent, collapsed, archived, workspaces, item_archived } => {
@@ -216,10 +218,9 @@ pub fn respond(request: &Request) -> Reply {
     let mut index: HashMap<u32, usize> = HashMap::new();
     let mut broken: HashSet<u32> = HashSet::new();
     let mut i = 0;
-    while i < rows.len() {
-        let id = rows[i];
+    while let Some(&id) = rows.get(i) {
         let mut j = i + 1;
-        while j < rows.len() && rows[j] == id {
+        while rows.get(j) == Some(&id) {
             j += 1;
         }
         if let std::collections::hash_map::Entry::Vacant(e) = index.entry(id) {
@@ -234,8 +235,8 @@ pub fn respond(request: &Request) -> Reply {
     reply.section_rows = runs;
     reply.empties_a_section = loose
         .iter()
-        .enumerate()
-        .any(|(s, &count)| count > 0 && request.sections[s].nodes.len() == count);
+        .zip(&request.sections)
+        .any(|(&count, section)| count > 0 && section.nodes.len() == count);
     reply.loose_leaving = loose
         .iter()
         .enumerate()
@@ -244,9 +245,9 @@ pub fn respond(request: &Request) -> Reply {
         .collect();
     reply.groups = group_order
         .into_iter()
-        .map(|id| {
-            let (section, node) = groups[id];
-            Place { id: id.to_string(), section, node }
+        .filter_map(|id| {
+            let &(section, node) = groups.get(id)?;
+            Some(Place { id: id.to_string(), section, node })
         })
         .collect();
     let sorted = |set: HashSet<&str>| {

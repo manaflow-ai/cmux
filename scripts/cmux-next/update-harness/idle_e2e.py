@@ -312,7 +312,11 @@ def main():
         marks = Marks(marks_path)
         env = {"HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
                "SHELL": "/bin/zsh", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1",
-               "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_DEV_BACKEND_MODE": "local", "CMUX_NEXT_CONFIG_FILE": config}
+               "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_DEV_BACKEND_MODE": "local", "CMUX_NEXT_CONFIG_FILE": config,
+               # The draft goes to the chat's own page window (type_keys: debug.key key_window page), which exists
+               # only with in-tree Chromium pages off, and they are on by default (scripts/cmux-next/in_tree_mode.py;
+               # update-idle-e2e.sh copies only this folder, so the check below is written out here).
+               "CMUX_IN_TREE_PAGES": "0"}
         binary = os.path.join(v1, "Contents/MacOS", i1["CFBundleExecutable"])
         app = subprocess.Popen([binary], env=env, cwd=os.path.join(work, "cwd"), stdin=subprocess.DEVNULL,
                                stdout=open(os.path.join(out, "v1.log"), "w"), stderr=subprocess.STDOUT, start_new_session=True)
@@ -326,6 +330,17 @@ def main():
             raise SystemExit(f"v1's control socket {sock} did not open")
         if not first(marks.read(), "updater_created", pid=v1_pid):
             raise SystemExit("v1 did not start the harness updater (a bench or DEBUG build with the harness keys?)")
+        cef = rpc(sock, "debug.cef", timeout=20)
+        # None: a build from before in-tree pages (no `in_tree` field), whose pages are child windows, as the control
+        # side of update-idle-e2e.sh can be. An answer with no result is unread and refused.
+        if isinstance(cef, dict) and cef.get("ok") and isinstance(cef.get("result"), dict):
+            result["in_tree"] = cef["result"].get("in_tree")
+        else:
+            result["in_tree"] = f"unread: {(cef.get('error') if isinstance(cef, dict) else None) or 'no result'}"[:200]
+        # An engine without the in-tree calls (unsupported_fork: ...) keeps page windows too.
+        if result["in_tree"] not in ("off", None) and not str(result["in_tree"]).startswith("unsupported_fork"):
+            raise SystemExit(f"v1 runs in-tree pages (debug.cef in_tree={result['in_tree']!r}, {cef!r:.200}), so the "
+                             "draft has no page window to type into: launch with CMUX_IN_TREE_PAGES=0")
 
         # The input clock the idle install reads (DEBUG / CMUX_BENCH_HOOKS hook).
         touch_input(sock, result, "launch")
