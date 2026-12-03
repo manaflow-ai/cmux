@@ -129,7 +129,8 @@ fn a_call_without_a_timeout_waits_for_the_hand_back() {
         l.as_ref().is_some_and(|l| l.state == LeaseState::UserDriving)
     });
     std::thread::scope(|scope| {
-        let waiting = scope.spawn(|| first.call("input.key", &json!({"targetId": "W", "timeoutMs": 0})));
+        let waiting =
+            scope.spawn(|| first.call("input.key", &json!({"targetId": "W", "timeoutMs": 0})));
         wait_for_lease(&app, "W", "waiting", |l| l.as_ref().is_some_and(|l| l.waiting));
         user(&app, "hand_back", "W");
         let woken = waiting.join().unwrap().unwrap_err();
