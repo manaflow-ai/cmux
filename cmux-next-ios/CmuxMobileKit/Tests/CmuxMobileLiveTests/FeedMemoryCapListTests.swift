@@ -253,33 +253,50 @@ import UIKit
         update()
         await quiet()
         let table = try #require(list.collectionView)
-        // To the list's end (its last row is a fold line: the stack's older events are folded under
-        // it): the rows near it ask for the next page (the list's own request).
+        // The list came up at its top, so the window went back to the newest `memoryLimit` events
+        // (`restoreWindow`). The reader goes to the list's end, again each round as a reader reads on
+        // (its last row may be a fold line: the stack's older events folded under it): the rows near
+        // it ask for the next page, which grows the window to the cap, then slides it.
         let disk = store.olderOnDisk
-        let rows = table.numberOfRows(inSection: 1)
-        try #require(rows > 0)
-        table.scrollToRow(at: IndexPath(row: rows - 1, section: 1), at: .bottom, animated: false)
-        await quiet()
-        let before = try #require(FeedReadBackPillTests.topRow(table), "no row at the top")
-        // The list asks again as it shows what the store holds; a few rounds of that.
-        var states: [String] = []
-        var tops: [String] = []
-        for _ in 0..<4 {
+        func toEnd() async {
+            let rows = table.numberOfRows(inSection: 1)
+            guard rows > 0 else { return }
+            table.scrollToRow(at: IndexPath(row: rows - 1, section: 1), at: .bottom, animated: false)
+            await quiet()
+        }
+        func round() async {
             update()
             await quiet()
             list.scrollViewDidEndDecelerating(table)
             await quiet()
+        }
+        var states: [String] = []
+        var moved: [String] = []
+        var dropped: [String] = []
+        for _ in 0..<12 where store.newerOnDisk == 0 {
+            await toEnd()
+            guard let top = FeedReadBackPillTests.topRow(table) else { continue }
+            await round()
             states.append("\(store.olderOnDisk)/\(store.newerOnDisk)/\(store.items.first?.id ?? "-")")
-            tops.append(FeedReadBackPillTests.topRow(table) ?? "none")
+            if store.item(id: top) == nil { dropped.append(top) }
+            if let now = FeedReadBackPillTests.topRow(table), now != top { moved.append("\(top)->\(now)") }
         }
         #expect(store.olderOnDisk < disk, "the list never read the next page")
+        #expect(store.newerOnDisk > 0, "nothing slid: the reader reached the end without a slide; \(states); edges: \(list.edgeLog.suffix(12))")
         #expect(store.items.count <= FeedStore.memoryCap)
-        // The reader is still: the window settles.
-        #expect(states.suffix(2).first == states.last, "the window kept moving: \(states); edges: \(list.edgeLog.suffix(12))")
-        // The reader's rows are still there, and their row never moved.
-        #expect(store.item(id: before) != nil, "the slide dropped \(before), the reader's row")
-        #expect(tops.allSatisfy { $0 == before }, "the reader's row moved: \(tops), not \(before)")
-        #expect(store.newerOnDisk > 0, "nothing slid: the test did not reach the end; \(states); edges: \(list.edgeLog.suffix(12))")
+        // The slide drops only events above the reader's bound: the rows the reader is on stay,
+        // and their row never moves.
+        #expect(dropped.isEmpty, "a slide dropped the reader's row: \(dropped)")
+        #expect(moved.isEmpty, "the reader's row moved: \(moved)")
+        // The reader is still: the window settles (no page back and forth between the edges).
+        let before = FeedReadBackPillTests.topRow(table)
+        var still: [String] = []
+        for _ in 0..<3 {
+            await round()
+            still.append("\(store.olderOnDisk)/\(store.newerOnDisk)/\(store.items.first?.id ?? "-")")
+        }
+        #expect(still.suffix(2).first == still.last, "the window kept moving: \(still); edges: \(list.edgeLog.suffix(12))")
+        #expect(FeedReadBackPillTests.topRow(table) == before, "the reader's row moved at rest: \(FeedReadBackPillTests.topRow(table) ?? "none"), not \(before ?? "none")")
     }
 }
 #endif
