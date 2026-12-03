@@ -3002,6 +3002,126 @@
           }
         }
       }
+    },
+    "mobile.agentChat.elevation.private": {
+      "comment": "Sudo card: where the password goes",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent never sees your password; it goes only to sudo on the Mac, for this one command."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent sieht dein Passwort nie; es geht nur an sudo auf dem Mac, für diesen einen Befehl."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’agent ne voit jamais votre mot de passe ; il va uniquement à sudo sur le Mac, pour cette seule commande."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El agente nunca ve tu contraseña; solo va a sudo en el Mac, para este único comando."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェントにパスワードが見えることはありません。このコマンドのためだけに Mac の sudo に渡されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "에이전트는 암호를 볼 수 없습니다. 이 명령 하나를 위해 Mac의 sudo에만 전달됩니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理永远看不到你的密码；它只会交给 Mac 上的 sudo，仅用于这一条命令。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理程式永遠看不到你的密碼；它只會交給 Mac 上的 sudo，僅用於這一條指令。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يرى الوكيل كلمة مرورك أبدًا؛ تُرسل فقط إلى sudo على الـ Mac لهذا الأمر وحده."
+          }
+        }
+      }
+    },
+    "mobile.agentChat.elevation.limit": {
+      "comment": "Sudo card note: %1$@ is the time limit (e.g. 10 min), %2$@ the password note",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stops after %1$@ · %2$@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stoppt nach %1$@ · %2$@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "S’arrête après %1$@ · %2$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se detiene tras %1$@ · %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@で停止 · %2$@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 후 중지 · %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@后停止 · %2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@後停止 · %2$@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يتوقف بعد %1$@ · %2$@"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

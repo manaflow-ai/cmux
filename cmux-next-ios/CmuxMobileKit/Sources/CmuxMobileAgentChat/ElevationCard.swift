@@ -71,10 +71,10 @@ public struct ElevationCard: View {
     /// The Mac card's note line: the time limit in its largest unit ("Stops after 10 min", never
     /// "600 s"), then where the password goes.
     private var note: String {
-        let base = "The agent never sees your password; it goes only to sudo on the Mac, for this one command."
+        let base = String(localized: "mobile.agentChat.elevation.private", defaultValue: "The agent never sees your password; it goes only to sudo on the Mac, for this one command.", bundle: .module)
         guard let seconds = ask.timeoutSecs, seconds > 0 else { return base }
         let limit = Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated))
-        return "Stops after \(limit) · " + base
+        return String(localized: "mobile.agentChat.elevation.limit", defaultValue: "Stops after \(limit) · \(base)", bundle: .module)
     }
 
     private func approve() {
