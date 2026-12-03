@@ -5,7 +5,9 @@
 use std::path::Path;
 
 use super::super::super::sync_cli::size_cap;
-use super::{floor_disk, grown_disk_gib, needed_disk, needed_size, planned_size, run};
+use super::{
+    floor_disk, footprint_size, grown_disk_gib, needed_disk, needed_size, planned_size, run,
+};
 
 fn write(top: &Path, relative: &str, bytes: usize) {
     let path = top.join(relative);
@@ -64,6 +66,44 @@ fn a_big_plain_folder_with_no_repositories_goes_on() {
     assert_eq!(answer["estimate"]["mode"], "first_pass", "{answer}");
     assert_eq!(answer["estimate"]["why"], "files", "{answer}");
     assert_eq!(answer["needed_size"], "sm", "{answer}");
+}
+
+/// A projected folder is mounted whole and read on demand, so the machine's size follows the whole
+/// folder (`folder_files`, `folder_bytes`, a listing cut short), not the first pass that sizes its
+/// disk: an ordinary repository keeps `sm` (the warm spare), a large one asks `md`, a very large one
+/// or one whose listing stopped `lg`, never more.
+#[test]
+fn a_projected_folder_wants_a_size_for_the_whole_folder() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let (_root, top) = canonical();
+    write(&top, "src/main.rs", 10);
+    let base = super::super::super::sync_cli::estimate::of_folder(&top).unwrap();
+    let with = |files: u64, bytes: u64, complete: bool| {
+        let mut estimate = base.clone();
+        (estimate.folder_files, estimate.folder_bytes, estimate.complete) =
+            (files, bytes, complete);
+        footprint_size(&estimate)
+    };
+    assert_eq!(with(1, 10, true), None);
+    assert_eq!(with(200_000, 8 * GIB, true), None);
+    assert_eq!(with(200_001, GIB, true), Some("md"));
+    assert_eq!(with(10, 8 * GIB + 1, true), Some("md"));
+    assert_eq!(with(1_000_000, 20 * GIB, true), Some("md"));
+    assert_eq!(with(1_000_001, GIB, true), Some("lg"));
+    assert_eq!(with(10, 20 * GIB + 1, true), Some("lg"));
+    assert_eq!(with(10, 10, false), Some("lg"), "a listing cut short holds more than it counted");
+    assert_eq!(with(u64::MAX, u64::MAX, false), Some("lg"), "never past the Pro plan's largest");
+}
+
+/// The answer says whether the folder is projected and, when it is, the size its footprint wants.
+#[test]
+fn the_answer_names_the_projection_and_its_footprint() {
+    let (_root, top) = canonical();
+    write(&top, "notes/a.txt", 10);
+    let answer = run(top.to_str().unwrap());
+    let projected = answer["projected"].as_bool().expect("projected is named");
+    assert_eq!(projected, super::super::super::sync_cli::project::enabled(), "{answer}");
+    assert!(answer["footprint_size"].is_null(), "a small folder keeps the chat size: {answer}");
 }
 
 #[test]

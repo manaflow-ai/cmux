@@ -362,7 +362,7 @@ final class CEFPaneHost {
         }
         if let visible = visibleTab, !visible.awaitsWindowMove, visible !== active, let id = visible.browserID {
             lastActivated = id
-            activateInChromium(id)
+            hostView.inTree.movingPage { _ = runtime.shim?.tabActivate(id) }
         }
         // The shown tab's page-shown and geometry steps, out of Chromium's creation stack (this
         // runs inside OnAfterCreated): a tab queued while the window was being built, or the
@@ -430,6 +430,13 @@ final class CEFPaneHost {
         tab.reachedFirstRealPage(settled: true)
         tab.replayEarlyEvents()
         tab.inheritDelegates(from: opener)
+        // Chromium made a foreground tab this window's active tab, and a page window draws its active tab: the
+        // opener's pane, its tab still selected, showed the new page (blank while it loads) until the new tab's own
+        // tab came, and the opener was a hidden page meanwhile, so closing the new tab came back to a blank page area
+        // (Lawrence, 2026-12-01, Gmail: "i think we unload websites way too fast"). As for a popup: the pane shows its
+        // own tab again on the next turn (this may run inside Chromium's tab insertion, which forbids tab strip
+        // changes), and the new tab takes the window when its tab shows (`present`).
+        Task { @MainActor [weak self] in self?.reactivateVisibleTab() }
         opener?.emit(.adoptTab(tab, disposition))
     }
 

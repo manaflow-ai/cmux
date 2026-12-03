@@ -167,9 +167,9 @@ final class CEFInTreeHosting {
     }
 
     /// Runs `body` with Core Animation's implicit actions off in this thread's current transaction, then puts the
-    /// setting back. No transaction of its own, so nothing commits before the run-loop turn's own commit. For every fork
-    /// call that moves the page's views (``CEFInTreePageView/quietActionKeys``) and, with `active`, a pane's tab show,
-    /// whose Chromium activation runs the fork's adoption inside it (`CEFPaneHost.showBrowser`).
+    /// setting back. No transaction of its own, so nothing commits before the run-loop turn's own commit. For this
+    /// hosting's fork calls that move the page's views (``CEFInTreePageView/quietActionKeys``) and, with `active`,
+    /// ``movingPage(_:)``.
     @discardableResult
     static func withoutImplicitActions<T>(if active: Bool = true, _ body: () throws -> T) rethrows -> T {
         guard active else { return try body() }
@@ -177,6 +177,17 @@ final class CEFInTreeHosting {
         CATransaction.setDisableActions(true)
         defer { CATransaction.setDisableActions(was) }
         return try body()
+    }
+
+    /// Runs `body`, a call that makes one of this host's tabs Chromium's active tab (`tab_activate`, each of
+    /// `CEFPaneHost`'s), with implicit actions off while the page is in tree: Chromium's activation runs the fork's
+    /// adoption inside it (`-inTreeAdopt` moves the incoming page's views into this host), and an implicit action faded
+    /// the page in at every tab show. A tab that joins with activate (`tab_add`) or moves in (`tab_move_to_window`) is
+    /// adopted inside that call, unwrapped (cmux's own attach runs inside `tab_add`): the container's insertion and the
+    /// page's actions map cover it. In tree off, `body` runs as before.
+    @discardableResult
+    func movingPage<T>(_ body: () throws -> T) rethrows -> T {
+        try Self.withoutImplicitActions(if: isInTree, body)
     }
 
     private func request() {
