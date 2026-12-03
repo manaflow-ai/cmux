@@ -1,4 +1,22 @@
-#if os(iOS)
+    private var isMoving: Bool {
+        menuOpen || seek != nil || scrollingToTop || spring.isRunning
+            || (!endingScroll && (collectionView.isTracking || collectionView.isDecelerating || codeScrolls))
+    }
+
+    /// The list rig scrolls from code, which sets no dragging flag (``ListApplyProbe/codeDrivenScroll``):
+    /// while it runs, a list whose offset another caller moved in the last 0.1 s is scrolling, so its
+    /// reorders wait as under a finger (WorkspacesListController's `isScrolling`). Without it listperf
+    /// measured every live reorder landing mid-scroll on PagedList and never on the list it replaced.
+    private var codeScrolls: Bool {
+        #if DEBUG
+        ListApplyProbe.shared.codeDrivenScroll && CACurrentMediaTime() - lastCodeScroll < Self.codeScrollWindow
+        #else
+        false
+        #endif
+    }
+    /// When the offset last moved by another caller than the list (no finger, no fling).
+    private var lastCodeScroll: CFTimeInterval = 0
+    static var codeScrollWindow: CFTimeInterval { 0.1 }#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -300,6 +318,9 @@ struct PagedListSizing {
     /// Every size the view gives the layout, with the attributes the layout had for it: UIKit may
     /// move the offset for it outside a layout pass (a cell it prepares ahead of the scroll).
     var sized: ((UICollectionViewLayoutAttributes, CGFloat) -> Void)?
+    /// Whether the value this view draws is its row's value now (nil: not a row). A row redrawn in place
+    /// redraws only the cells on screen; a cell prepared ahead draws the new value as it shows.
+    var isCurrent: (() -> Bool)?
 
     func fit(_ attributes: UICollectionViewLayoutAttributes, textSize: UIContentSizeCategory,
              measure: (UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
@@ -965,6 +986,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         var sizing = PagedListSizing()
         sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
+        sizing.isCurrent = { [weak self] in self?.items[id] == item }
         if cachesHeights {
             sizing.knownHeight = { [weak self] width, size in
                 guard let self else { return nil }
@@ -1237,6 +1259,20 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard newOrder != order || newShape != shape || !changed.isEmpty || !changedHeads.isEmpty
             || edgeChanged || newerEdgeChanged || !loaded else { return }
         let rowsChanged = newOrder != order || newShape != shape
+        // Only rows' values changed (nothing came, went or moved; no header, footer or edge changed):
+        // the rows on screen take their new value in place, as WorkspacesListController did. No
+        // snapshot, no diff, no layout pass here and no anchor: a row whose height changes asks the
+        // layout again on its own, which keeps the reader as for any row that sizes (the layout's
+        // correction above the reader's top edge, `keepReader` at rest, `holdAcrossPass` under a
+        // scroll). A `reconfigureItems` snapshot for each live value re-solved the list's layout and
+        // put the reader back on every update, a busy Mac's every tick.
+        if loaded, !rowsChanged, !slides, changedHeads.isEmpty, !edgeChanged, !newerEdgeChanged {
+            items = next
+            applies += 1
+            inPlaceApplies += 1
+            for id in changed { redrawInPlace(id) }
+            return
+        }
         let distanceBefore = distanceToNewest
 
         // Rows that arrived at the newest end: the rows now on the newest side of the old newest row.
@@ -1367,6 +1403,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// Whether `.end` shows a row (an end label).
     var edgeHasEndView = false
+
+    /// Updates that changed only rows' values, drawn in place (tests).
+    private(set) var inPlaceApplies = 0
+
+    /// Draws row `id`'s new value into its cell, when one shows it. A cell not on screen draws it as it
+    /// is filled, or as it comes into view (``collectionView(_:willDisplay:forItemAt:)``: a cell the
+    /// collection view prepared ahead still holds the old value).
+    private func redrawInPlace(_ id: CellID) {
+        guard case .row(let rowID) = id, let indexPath = dataSource.indexPath(for: id),
+              let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewCell & PagedListSizingView else { return }
+        configure(cell, rowID)
+    }
 
     /// Draws the headers and footers of `ids` again (their text or info changed) and has the layout
     /// size them again, inside the update that keeps the reader in place.
@@ -1994,6 +2042,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let delta = y - lastOffsetY
         lastOffsetY = y
         let userMove = scrollView.isTracking || scrollView.isDecelerating || scrollingToTop
+        if !scrollView.isTracking, !scrollView.isDecelerating, corrections == 0, ownMoves == 0, !updating,
+           collectionView.laying == 0, collectionView.layingLayer == 0, !spring.isRunning {
+            lastCodeScroll = CACurrentMediaTime()
+        }
+        if !scrollView.isTracking, !scrollView.isDecelerating, corrections == 0, ownMoves == 0, !updating, !keeping,
+           collectionView.laying == 0, collectionView.layingLayer == 0, !spring.isRunning {
+            lastCodeScroll = CACurrentMediaTime()
+        }
         let personMoves = (scrollView.isTracking || scrollView.isDecelerating) && corrections == 0 && ownMoves == 0
             && !updating && collectionView.laying == 0 && collectionView.layingLayer == 0 && !spring.isRunning
         if corrections > 0 {
@@ -2201,8 +2257,23 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// A finger on the list or a fling, outside a scroll's own end callbacks.
     private var isMoving: Bool {
         menuOpen || seek != nil || scrollingToTop || spring.isRunning
-            || (!endingScroll && (collectionView.isTracking || collectionView.isDecelerating))
+            || (!endingScroll && (collectionView.isTracking || collectionView.isDecelerating || codeScrolls))
     }
+
+    /// The list rig scrolls from code, which sets no dragging flag (``ListApplyProbe/codeDrivenScroll``):
+    /// while it runs, a list whose offset another caller moved in the last 0.1 s is scrolling, so its
+    /// reorders wait as under a finger (WorkspacesListController's `isScrolling`). Without it, listperf
+    /// measured every live reorder landing mid-scroll on PagedList, and none on the list it replaced.
+    private var codeScrolls: Bool {
+        #if DEBUG
+        ListApplyProbe.shared.codeDrivenScroll && CACurrentMediaTime() - lastCodeScroll < Self.codeScrollWindow
+        #else
+        false
+        #endif
+    }
+    /// When another caller than the list (no finger, no fling) last moved its offset.
+    private var lastCodeScroll: CFTimeInterval = 0
+    static var codeScrollWindow: CFTimeInterval { 0.1 }
     /// A row's context menu is open (from `willDisplayContextMenu` until it closes): reorders wait.
     private(set) var menuOpen = false
 
@@ -2561,6 +2632,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        // A cell prepared ahead of the scroll before its row's value changed in place
+        // (``redrawInPlace(_:)``) draws the value the row has now.
+        if let row = cell as? UICollectionViewCell & PagedListSizingView, row.sizing.isCurrent?() == false,
+           let id = rowID(at: indexPath) {
+            configure(row, id)
+        }
         guard canEdit != nil || !editableIDs.isEmpty else { return }
         refreshEditAccessory(cell, at: indexPath)
     }

@@ -258,15 +258,21 @@ final class ListReaderWatchProbe: NSObject {
         }
     }
 
-    /// The first row at least half below the bars (PagedList's reading row
-    /// rule); nil at the top of the list.
+    /// The row PagedList anchors (`PagedListController.readingRowID`, its `captureAnchor`): the first
+    /// row whose top shows below the bars. A row the top edge cuts is not the reader, whatever share
+    /// of it shows: the list keeps the row after it in place, so the cut row's own height change
+    /// moves only what is above the edge. Nil at the top of the list.
     private func reader(_ list: UICollectionView, order: [String], frame: (String) -> CGRect?) -> String? {
         let top = list.contentOffset.y + list.adjustedContentInset.top
         guard top > 0.5 else { return nil }
-        let visible = list.bounds
+        return Self.reader(top: top, bottom: list.bounds.maxY, order: order, frame: frame)
+    }
+
+    /// The first of `order` whose top is at or below `top` and above `bottom` (the anchor rule).
+    static func reader(top: CGFloat, bottom: CGFloat, order: [String], frame: (String) -> CGRect?) -> String? {
         for id in order {
-            guard let rect = frame(id), rect.maxY > visible.minY, rect.minY < visible.maxY else { continue }
-            if rect.midY > top { return id }
+            guard let rect = frame(id), rect.maxY > top, rect.minY < bottom else { continue }
+            if rect.minY >= top - 0.5 { return id }
         }
         return nil
     }
