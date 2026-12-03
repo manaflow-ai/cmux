@@ -59,10 +59,10 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     func beginThumbnail() -> BrowserPictureRequest
 
     /// Whether a ``beginThumbnail()`` asked in the turn the page hides is answered after the hide. False for a
-    /// Chromium page in cmux's own view tree (in-tree pages): such a page draws only while it shows, so the picture
-    /// would wait for its next show, and until then Chromium keeps a page with a picture pending "hidden but
-    /// painting" (its document hidden, its animation frames, timers and media running, a freeze refused). The
-    /// default is true.
+    /// Chromium page in cmux's own view tree (in-tree pages): a switch can hide, show and hide it again, after which
+    /// the picture often waits for its next show, and until then Chromium keeps a page with a picture pending "hidden
+    /// but painting" (its document hidden, its animation frames, timers and media running, hibernation's freeze mostly
+    /// not taking). The default is true.
     var picturesAtHide: Bool { get }
 
     /// Evaluates a script and returns its completion value.

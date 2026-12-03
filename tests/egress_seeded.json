@@ -86,6 +86,9 @@
   "cmux_projection::s3": {
    "test": "cmux-tui/crates/cmux-projection/tests/seeded_secret.rs::the_s3_secret_key_never_leaves_only_its_signature_does"
   },
+  "cmux_relay::wake": {
+   "none": "one signed POST of the slot name, the issuer and the client's already-verified Connect ticket to the operator-named CMUX_RELAY_WAKE_URL (cmux_egress::allow_named): the ticket is the payload by design, signed with the relay's own ticket key (only the HMAC rides, in x-cmux-relay-signature, never the key); no cookie, authorization or bearer header, prompt or person text"
+  },
   "cmux_server::cloud_http_transport": {
    "test": "cmux-tui/crates/cmux-server/tests/seeded_secret.rs::the_poster_sends_its_bearer_only_in_authorization"
   },

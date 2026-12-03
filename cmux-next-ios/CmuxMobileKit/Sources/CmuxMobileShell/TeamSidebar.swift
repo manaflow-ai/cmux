@@ -33,12 +33,11 @@ struct TeamSidebar: View {
                     ForEach(store.teams) { team in
                         row(team)
                     }
-                    if store.teams.isEmpty, !shell.auth.hasKnownTeams, store.awaitsAccountData {
-                        // placeholder-ok: This account has never returned a team list.
+                    if store.teams.isEmpty, store.awaitsAccountData {
+                        // Teams still loading: never "No teams".
                         CmuxSpinner(label: Text("Loading teams…"))
                             .padding(.horizontal, theme.metrics.sideMargin)
                             .padding(.vertical, 8)
-                            .placeholderBound("teams.loading", .milliseconds(2000))
                             .accessibilityIdentifier("sidebar.teams.loading")
                     } else if store.teams.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
