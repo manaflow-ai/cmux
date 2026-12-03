@@ -29,7 +29,7 @@ struct ControlStaleHopCoalescingTests {
         _ = ControlTopology(store: store, selectedTab: { _ in nil }, cache: cache, scope: ControlAppFactScope(shown: []))
         _ = cache.tabTitles.titles(store.workspaces) { workspace in
             var titles: [String: String] = [:]
-            for screen in workspace.screens { for pane in screen.panes { for tab in pane.tabs { titles[tab.id] = tab.title } } }
+            for screen in workspace.screens { for pane in screen.panes { for tab in pane.tabs { titles[tab.id] = tab.titleText } } }
             return titles
         }
     }
