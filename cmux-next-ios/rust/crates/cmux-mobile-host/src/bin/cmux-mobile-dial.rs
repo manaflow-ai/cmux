@@ -5,6 +5,7 @@
 //!            [--drop-wireguard] [--proxy-only]
 //!            [--exclude-cgnat] [--bytes N] [--daemon] [--pings N] [--no-turn]
 //!            [--no-turn-prewarm] [--relay] [--init-after-gather] [--tunnel-after-gather]
+//!            [--remember-udp] [--dial-twice]
 //!   cmux-mobile-dial --local --mac MAC_DEVICE_ID [--local-addr HOST:PORT]... [...]
 //!
 //! `--local` (ultra-connectivity P7) dials with no Worker and no internet:
@@ -54,6 +55,10 @@
 //! is not timed), and once ICE answers a WireGuard dial's TURN allocation
 //! starts beside the rest of the open (`EarlyTurn`, as a redial's does beside
 //! its reconnect). `--no-turn-prewarm` leaves the allocation to the dial.
+//! `--remember-udp` dials as the app does, remembering per network whether
+//! UDP answered (`DialOptions::remember_udp`). `--dial-twice` dials once
+//! untimed first (with `--remember-udp`, the dial that teaches the network)
+//! and prints the second dial's line.
 //! `ice_fetch_ms` is `/v1/ice`'s time and `connect_ms` the time from its
 //! answer to link up, so `ice_fetch_ms + connect_ms` stays the link up time
 //! (now with ICE and signaling overlapped); `timings` count from the start of
@@ -99,6 +104,8 @@ struct Args {
     relay: bool,
     init_after_gather: bool,
     tunnel_after_gather: bool,
+    remember_udp: bool,
+    dial_twice: bool,
 }
 
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
@@ -124,6 +131,7 @@ fn parse() -> Result<Args> {
     let (mut hold_seconds, mut probe_ms, mut watch_net, mut dead_after_ms) = (0.0, 200, false, 0);
     let mut device_file = None;
     let (mut relay, mut init_after_gather, mut tunnel_after_gather) = (false, false, false);
+    let (mut remember_udp, mut dial_twice) = (false, false);
     while let Some(arg) = args.next() {
         let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
         match arg.as_str() {
@@ -148,6 +156,8 @@ fn parse() -> Result<Args> {
             "--network-probe-ms" => network_probe_ms = value()?.parse()?,
             "--no-input-lane" => no_input_lane = true,
             "--no-turn-prewarm" => no_turn_prewarm = true,
+            "--remember-udp" => remember_udp = true,
+            "--dial-twice" => dial_twice = true,
             "--daemon" => daemon = true,
             "--stock-ice-waits" => stock_ice_waits = true,
             "--local" => local = true,
@@ -215,6 +225,8 @@ fn parse() -> Result<Args> {
         relay,
         init_after_gather,
         tunnel_after_gather,
+        remember_udp,
+        dial_twice,
     })
 }
 
@@ -362,6 +374,7 @@ fn dial_options(args: &Args, timeline: &cmux_mobile_link::Timeline) -> Result<Di
         input_lane: !args.no_input_lane,
         timeline: timeline.clone(),
         stock_ice_waits: args.stock_ice_waits,
+        remember_udp: args.remember_udp,
         init_after_gather: args.init_after_gather,
         tunnel_after_gather: args.tunnel_after_gather,
         turn_tls_roots: args.turn_ca.as_deref().map(turn_roots).transpose()?,
@@ -756,6 +769,12 @@ async fn main() -> Result<()> {
     let args = parse()?;
     let mut failed = false;
     for kind in args.transports.clone() {
+        if args.dial_twice {
+            // Untimed; with --remember-udp, the dial that teaches this network.
+            if let Err(error) = run(&args, kind).await {
+                eprintln!("learning dial: {error:#}");
+            }
+        }
         match run(&args, kind).await {
             Ok(result) => println!("{result}"),
             Err(error) => {

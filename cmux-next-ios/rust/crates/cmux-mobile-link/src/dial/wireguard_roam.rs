@@ -1131,7 +1131,7 @@ impl Session {
         if asked > 0 && self.control.send(Control::Gather { stun, reflexive: reflexive_tx }).is_err() {
             return;
         }
-        let (stun_side, turn_side) = stun_turn_link();
+        let (stun_side, turn_side) = stun_turn_link(false);
         let reflexive = async {
             let mut clock = StunClock::new(asked > 0, Some(stun_side));
             let mut found: Vec<SocketAddr> = Vec::new();
@@ -2148,6 +2148,8 @@ pub async fn network_changed() -> Vec<(String, Timeline)> {
     crate::egress::network_changed();
     // Relay placement's netcheck is measured again on the new network.
     crate::netcheck::network_changed();
+    // And whether it carries UDP is not known yet.
+    crate::dial::udp_memory::network_changed();
     let sessions = live();
     let roams =
         sessions.iter().map(|session| async move { (session.session_id.clone(), session.roam().await) });
@@ -2256,9 +2258,9 @@ pub fn simulate_blackout(session_id: Option<&str>, dialer: bool, dark: bool) -> 
     hit
 }
 
-/// Debug and tests: the TCP or TLS stream of one side's TURN allocation
-/// (of `session_id`, or of every session) dies, as when a middlebox resets
-/// it. The session takes a new allocation. Returns how many sessions it hit.
+/// Debug and tests: the relay socket of one side (of `session_id`, or of
+/// every session) dies, as when a proxy resets it. The session joins the
+/// relay again. Returns how many sessions it hit.
 #[doc(hidden)]
 pub fn simulate_relay_loss(session_id: Option<&str>, dialer: bool) -> usize {
     live()
@@ -2525,6 +2527,10 @@ async fn reassert_on_relay(session: &Arc<Session>, shared: &Arc<RelayShared>) {
     }
 }
 
+/// Debug and tests: the TCP or TLS stream of one side's TURN allocation
+/// (of `session_id`, or of every session) dies, as when a middlebox resets
+/// it. The session takes a new allocation. Returns how many sessions it hit.
+#[doc(hidden)]
 pub fn simulate_turn_loss(session_id: Option<&str>, dialer: bool) -> usize {
     let mut hit = 0;
     for session in live() {
