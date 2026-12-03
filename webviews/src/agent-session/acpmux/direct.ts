@@ -8027,14 +8027,24 @@ export class AcpmuxDirectClient {
       });
     cut = unspanned(cut);
     // Never above the view's oldest row (`setKeepFrom`): cutting past it left under a screen, the view reread
-    // it and the next record shed it again (~7/s at 60 chunks, 2,000 lines/s). However many records that row
-    // and those under it hold: a fold (a long turn's "Worked for", a command that streamed thousands of output
-    // lines) draws them in a few rows, and a count cut under it left the view bare above them until a page came
-    // back (https://github.com/manaflow-ai/cmux/issues/73317). The view moves on as rows come; the next shed
-    // cuts there. keepAt: held index of the view row's oldest record; rows with no id (fold, date line, header,
-    // turns.ts) match by start time; a row matched by neither keeps nothing (the count cuts).
+    // it and the next record shed it again (~7/s at 60 chunks, 2,000 lines/s). Within `HELD_KEPT` extra records;
+    // past that the count cuts, so a running turn's rows (a never-ending coordinator's prompt at the view's top,
+    // its steps folded under it) keep memory flat. A row of a turn that ended is kept however many records it
+    // holds while the turn after it is young: that turn's "Worked for" fold draws thousands of records in a few
+    // rows, and a count cut under it left the view bare above them until a page came back
+    // (https://github.com/manaflow-ai/cmux/issues/73317). It no longer grows, and the next shed cuts below where
+    // the view moved. keepAt: held index of the view row's oldest record; rows with no id (fold, date line,
+    // header, turns.ts) match by start time; a row matched by neither keeps nothing (the count cuts).
     const keepAt = this.keepFromRow === undefined ? undefined : this.keepFromIndex(this.keepFromRow, this.keepFromAt);
-    if (keepAt !== undefined && cut > 0 && keepAt < cut) cut = unspanned(keepAt);
+    if (keepAt !== undefined && cut > 0 && keepAt < cut) {
+      const kept = unspanned(keepAt);
+      const running =
+        this.turnRunning() && this.turnOpenedSeq !== undefined
+          ? firstHeldFrom(this.events, this.turnOpenedSeq)
+          : this.events.length;
+      const ended = kept < running && this.events.length - running <= HELD_RECORDS;
+      if (ended || cut - kept <= HELD_KEPT) cut = kept;
+    }
     // Moved: clean turn start, else its prompt opens.
     if (cut > 0 && cut !== chosen)
       opener = startsTurn(this.events[cut]!) && endsTurnBefore(this.events, cut) ? undefined : this.openerBefore(cut);
@@ -17491,8 +17501,11 @@ export class AcpmuxDirectClient {
     if (!this.canPageOlder()) return Promise.resolve();
     // A following view declines read-ahead of shed records: each page refolded the held window and the
     // next record shed it again (~7/s at 60 chunks, 2,000 lines/s: a third of the main thread). Scrolling
-    // up stops following; `through` and `chat.history` still read.
-    if (ahead && this.following && this.shedFollowingGeneration === this.selectionGeneration) return Promise.resolve();
+    // up stops following; `through` and `chat.history` still read. A read for a band in sight (not `ahead`:
+    // VirtualTranscript `onLoadOlder` `near`, a turn's end) still reads, and holds the next count shed off
+    // for `HELD_KEPT` records (`shedRetryAt`), so a running turn sheds and refills at most once a shed's span.
+    const shedWhileFollowing = this.following && this.shedFollowingGeneration === this.selectionGeneration;
+    if (ahead && shedWhileFollowing) return Promise.resolve();
     // An ask while a page is still landing is for the page after it (the view asked with the rows that
     // page brought): read it once that one settles. Handing back the in-flight read settled this ask
     // with nothing, so the view waited out its recheck (VirtualTranscript.tsx OLDER_RECHECK_MS, 500 ms)
@@ -17532,6 +17545,9 @@ export class AcpmuxDirectClient {
       })
       .finally(() => {
         if (this.loadingOlder === loading) this.loadingOlder = undefined;
+        // Counted from what the page brought.
+        if (shedWhileFollowing && generation === this.selectionGeneration)
+          this.shedRetryAt = Math.max(this.shedRetryAt, this.events.length + HELD_KEPT);
       });
     this.loadingOlder = loading;
     return loading;

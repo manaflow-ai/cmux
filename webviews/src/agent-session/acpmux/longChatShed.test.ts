@@ -416,3 +416,21 @@ test("a shed keeps every record of the view's oldest row, however far back past 
     chat.cleanup();
   }
 }, 300_000);
+
+test("a turn that never ends, its prompt at the view's top, still sheds: the kept row's span stays capped (#73317)", async () => {
+  // The running turn's prompt is the view's oldest row (its steps fold under it): a row of a running turn keeps
+  // only `HELD_KEPT` past the count cut, so the turn's records never pile up.
+  const chat = await streamed(neverEnding, 16_000, (keepFrom, _pane, snapshot) => {
+    const prompt = snapshot.rows.find((row) => row.text === "coordinate");
+    if (prompt) keepFrom(String(prompt.id), Number(prompt.at));
+    return false;
+  });
+  try {
+    const { HELD_KEPT } = await import("./direct");
+    expect(chat.sheds).toBeGreaterThan(1);
+    // A shed that keeps the view's row retries `HELD_RETRY` records later: flat, within a shed's span.
+    expect(chat.pane.events.length).toBeLessThanOrEqual(chat.HELD_RECORDS + HELD_KEPT);
+  } finally {
+    chat.cleanup();
+  }
+}, 300_000);
