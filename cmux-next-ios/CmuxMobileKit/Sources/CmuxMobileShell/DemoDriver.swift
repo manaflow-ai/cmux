@@ -296,9 +296,17 @@ struct DemoDriver {
             if name == "ws-browser-idle", let w = shell.store.workspaces.firstIndex(where: { $0.id == "ws-cmux" }),
                let t = shell.store.workspaces[w].tabs.firstIndex(where: { $0.id == tab }) {
                 // The page CMUX_MOBILE_DEMO_BROWSER_URL names (setup's intro screenshot shows
-                // cmux.com, Aziz 2026-12-02), else a dev server on the Mac.
-                let url = ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_BROWSER_URL"].flatMap { URL(string: $0) }
+                // cmux.com, Aziz 2026-12-02), else a dev server on the Mac. CMUX_MOBILE_DEMO_BROWSER_QUERY
+                // adds a query a fleet `shots` scene can't spell (it allows no `?`): `demo` holds
+                // cmux.com's typed headline still, so the light and dark pictures say the same.
+                let env = ProcessInfo.processInfo.environment
+                var url = env["CMUX_MOBILE_DEMO_BROWSER_URL"].flatMap { URL(string: $0) }
                     ?? URL(string: "http://localhost:4321")
+                if let query = env["CMUX_MOBILE_DEMO_BROWSER_QUERY"], let base = url,
+                   var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) {
+                    parts.query = query
+                    url = parts.url ?? base
+                }
                 let host = url?.host() ?? "localhost"
                 shell.store.workspaces[w].tabs[t].title = host == "localhost" ? "Preview" : host
                 shell.store.workspaces[w].tabs[t].subtitle = url?.port.map { "\(host):\($0)" } ?? host

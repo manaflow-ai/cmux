@@ -8,7 +8,8 @@ import XCTest
 /// picture is not taken here: it is a real Codex session on a Mac, opened from a simulator.
 /// The asset catalog's copies have the clean 9:41 status bar, which a UI test can't set: the same
 /// scene as a fleet `shots` step, e.g. `cmux-next-ios-sim.sh shots statusbar=clean
-/// browser=SHOT_WAIT=15,CMUX_MOBILE_DEMO_BROWSER_URL=https://cmux.com/?demo,-cmux-mobile-demo,ws-browser-idle`.
+/// browser=SHOT_WAIT=15,CMUX_MOBILE_DEMO_BROWSER_URL=https://cmux.com,CMUX_MOBILE_DEMO_BROWSER_QUERY=demo,
+/// -cmux-mobile-demo,ws-browser-idle`.
 final class OnboardingTourShotsUITests: UIStateCaptureCase {
     @MainActor
     func testTourScreens() {
