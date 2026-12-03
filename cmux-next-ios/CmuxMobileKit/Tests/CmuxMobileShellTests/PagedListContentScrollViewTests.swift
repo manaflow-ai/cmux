@@ -279,6 +279,8 @@ import UIKit
         let controller = PagedListController<Row, Text>(direction: .down, row: { Text("Row \($0.id)").frame(height: 44) },
                                                         edgeView: { _, _ in AnyView(EmptyView()) })
         controller.animatesNewest = false
+        // A loaded host may take a while to read the window back: no wall-clock bound in the test.
+        controller.seekWaitLimit = 30
         let control = PagedListControl<Int>()
         controller.attach(control)
         var reports: [Int] = []

@@ -207,10 +207,13 @@ list doesn't hold the row or has no cell for it.
 
 The list names itself its screen's content scroll view (`setContentScrollView(_:for:)`) for `.top`
 and `.bottom` as it enters a window: the navigation bar's search drawer and scroll edge and the tab
-bar's minimize on scroll follow it. Each controller from the list's own (the library's host, with an
-accessory) up to its screen (the hosting controller in the navigation stack, a presented one, the
-window's root) is told, unless it already names a scroll view (a chat's keyboard dock keeps its own).
-A list that left the window hands the place to the one that comes in (a search's own list).
+bar's minimize on scroll follow it. It tells the library's own host controller (a list with an accessory)
+and the first controller above it, never further up: a page in a container (TabsKit's pages) names only
+its page, and the container's screen keeps its own. A controller that names another scroll view of its
+own, on screen in its view, on either edge keeps both edges (a chat's keyboard dock). A stale view (off
+screen, or outside that controller's view) or another list is replaced: the newest list wins (a search's
+own list). A list leaving the window hands the place to another list still on screen in that
+controller's view (an animated swap), or clears it.
 
 ### Moving the reader
 

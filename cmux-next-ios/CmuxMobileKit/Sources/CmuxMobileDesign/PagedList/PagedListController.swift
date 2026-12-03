@@ -2359,7 +2359,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 completion: ((PagedListScrollResult) -> Void)?) {
         seekRequests += 1
         let request = seekRequests
-        endWaitingSeek(.interrupted)
+        // A new scroll replaces a waiting one without reporting the old reader in between.
+        endWaitingSeek(.interrupted, reports: false)
         endSeek(.interrupted)
         // The ended scroll's completion asked for another one (running, or already ended): that one
         // wins, this one ends here.
@@ -2486,11 +2487,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     /// Ends the scroll that waits for its row, once.
-    private func endWaitingSeek(_ result: PagedListScrollResult) {
+    private func endWaitingSeek(_ result: PagedListScrollResult, reports: Bool = true) {
         guard let ended = waitingSeek else { return }
         waitingSeek = nil
-        // The reader is the list's again: report where it is.
-        if seek == nil, let id = readingRowID() { report(id) }
+        // The reader is the list's again: report where it is (not when another scroll takes over).
+        if reports, seek == nil, let id = readingRowID() { report(id) }
         ended.completion?(result)
     }
 
