@@ -571,6 +571,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private let hosted: ChatHostedRegistrations
     /// Each row's draw stamp (``ChatTranscriptRowItem``).
     private var stamps: [String: Int] = [:]
+    /// The last stamp given: stamps only grow, so a row that left and came back while PagedList
+    /// held an update never matches the stamp it held for it.
+    private var lastStamp = 0
     /// Rows shown before the session was replaced (`show(store:)`): redrawn with a new cell.
     private var switched: Set<String> = []
     /// The first reload after a session was replaced drops the old session's stamps.
@@ -1306,12 +1309,19 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         switched = []
         // Each changed row gets a new stamp: PagedList sees it as changed and asks `redraw` what to do.
-        for id in changed { stamps[id, default: 0] &+= 1 }
+        for id in changed {
+            lastStamp &+= 1
+            stamps[id] = lastStamp
+        }
         // Off screen PagedList holds this update (`PagedListController.update`): nothing is applied or
         // laid out until it comes back, and then only the latest update applies.
         // (PagedList's own state, not this list's `loaded`: a replaced session reloads from scratch
         // while PagedList, already showing rows, still holds the update.)
-        let heldOffScreen = pagedApplied && collectionView.window == nil
+        var heldOffScreen = pagedApplied && collectionView.window == nil
+        // Nothing PagedList would see changed (the same rows, no row redrawn: a native layout
+        // landed with a row's real height) and no update held before: PagedList holds nothing and
+        // calls no `willApply` on return, so the layout takes the items now (no row comes or goes).
+        if heldOffScreen, !redrawHeld, ids == shownIDs, changed.isEmpty { heldOffScreen = false }
         if heldOffScreen || redrawHeld {
             // Every reload's redraws meanwhile are kept: the update that applies carries all of their
             // changed rows, and a row one reload had to reload (a new cell type, a replaced session)
@@ -1357,7 +1367,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             layout.invalidateLayout()
         }
         if !pendingInPlace.isEmpty {
-            // PagedList applied nothing for them (no change it saw): drawn here all the same.
+            // PagedList applied nothing for them: a row engine list draws a stamp change in place
+            // itself (`redraw`), so this runs when PagedList saw no change (a row whose stamp it
+            // already held). Drawn here all the same.
             willApply()
         }
         loaded = true
