@@ -24,10 +24,13 @@ struct AgentChatMoveTests {
     @Test func movesClearOnAHigherEpochAChangedPlaceOrTheCeiling() {
         let start = ContinuousClock.now
         var moves = AgentChatMoves()
-        #expect(moves.begin(Self.chat("a"), .toCloud, at: start))
-        #expect(!moves.begin(Self.chat("a"), .toCloud, at: start))
-        #expect(moves.begin(Self.chat("b", movedTo: "vm", epoch: 2), .toLocal, at: start))
-        #expect(moves.begin(Self.chat("c"), .toCloud, at: start))
+        let began = [
+            moves.begin(Self.chat("a"), .toCloud, at: start),
+            moves.begin(Self.chat("a"), .toCloud, at: start),
+            moves.begin(Self.chat("b", movedTo: "vm", epoch: 2), .toLocal, at: start),
+            moves.begin(Self.chat("c"), .toCloud, at: start),
+        ]
+        #expect(began == [true, false, true, true])
         moves.settle([Self.chat("a"), Self.chat("b", movedTo: "vm", epoch: 2)], at: start + .seconds(10))
         #expect(moves["a"] == .toCloud && moves["b"] == .toLocal)
         moves.settle([Self.chat("a", epoch: 1), Self.chat("b", epoch: 2)], at: start + .seconds(20))
