@@ -112,19 +112,23 @@ final class GalleryChatsBackend: AgentChatsBackend {
     static let searchScenarios: Set<String> = ["search", "oldmac", "searchfail"]
 
     /// The search scenarios' Mac: 10,000 chats, newest first, one a minute; the oldest is the far match.
-    @ObservationIgnored private lazy var many: [AgentChatListing] = {
-        let topics = ["refactor the parser", "fix the flaky test", "write release notes", "tune the cache",
-                      "review the API", "port the sidebar", "trim the bundle", "profile startup"]
-        let harnesses = ["claude", "codex", "claude", "gemini"]
-        return (0..<10_000).reversed().map { n in
-            AgentChatListing(id: String(format: "seed-%05d", n),
-                             title: n == 0 ? "Kumquat ledger migration" : "Seeded chat \(n): \(topics[n % topics.count])",
-                             harness: harnesses[n % harnesses.count], cwd: "/Users/aziz/src/app\(n % 7)",
-                             status: n % 97 == 3 ? "running" : "idle",
-                             updatedAt: Date(timeIntervalSinceReferenceDate: 815_000_000 - Double(10_000 - n) * 60),
-                             archived: [1, 2, 9000].contains(n))
-        }
-    }()
+    @ObservationIgnored private lazy var many: [AgentChatListing] = (0..<10_000).reversed().map(Self.seeded)
+
+    private static let topics = ["refactor the parser", "fix the flaky test", "write release notes", "tune the cache",
+                                 "review the API", "port the sidebar", "trim the bundle", "profile startup"]
+    private static let harnesses = ["claude", "codex", "claude", "gemini"]
+
+    /// Chat `n` of the search scenarios' Mac (0 is the oldest).
+    private static func seeded(_ n: Int) -> AgentChatListing {
+        let id = String(format: "seed-%05d", n)
+        let title: String = n == 0 ? "Kumquat ledger migration" : "Seeded chat \(n): \(topics[n % topics.count])"
+        let minutesAgo = Double(10_000 - n) * 60
+        let updated = Date(timeIntervalSinceReferenceDate: 815_000_000 - minutesAgo)
+        let status: String = n % 97 == 3 ? "running" : "idle"
+        let archived = n == 1 || n == 2 || n == 9000
+        return AgentChatListing(id: id, title: title, harness: harnesses[n % harnesses.count], cwd: "/Users/aziz/src/app\(n % 7)",
+                                status: status, updatedAt: updated, archived: archived)
+    }
 
     func searchesAgentChats(on macID: String) -> Bool { scenario == "search" || scenario == "searchfail" }
 
