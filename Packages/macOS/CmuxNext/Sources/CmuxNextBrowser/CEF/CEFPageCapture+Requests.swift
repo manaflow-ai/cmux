@@ -152,9 +152,11 @@ extension CEFPageCapture {
     /// The steps' Open System Settings. The helper asks macOS first: that costs nothing when macOS already decided, and
     /// when its answer was reset (or a rebuilt DEV helper is new to it) it shows macOS's prompt and lists the helper in
     /// System Settings, so the steps never point at a list without it. The request stays held, under the same notice,
-    /// until the person comes back.
+    /// until the person comes back. A worker that ended meanwhile (the helper was quit and reopened from System
+    /// Settings) is started again first, so the ask is never skipped.
     private func openSettings(_ request: ScreenShareRequest, stage: BrowserHelperGrantStage) async {
-        let granted = await screenRecordingGranted(request: true)
+        var granted: Bool?
+        if await startWorker() { granted = await screenRecordingGranted(request: true) }
         if granted != nil { askedMacOS = true }
         guard !request.isFinished else { return }
         if granted == true {
