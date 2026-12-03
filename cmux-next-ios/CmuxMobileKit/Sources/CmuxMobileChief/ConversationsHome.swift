@@ -44,6 +44,9 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// The rows on the shared ``PagedList``: a windowed model (MEM-CAP) over a source of the rows.
     @State private var rowsList = HomeRowsList()
     @State private var query = ""
+    /// The connection toast's height: the rows reach under the bars, so the header leaves this room
+    /// at the top for it, as the old List's inset did.
+    @State private var bannerHeight: CGFloat = 0
     @State private var homeRetries = 0
     /// The New Chief name prompt is up.
     @State private var namingChief = false
@@ -313,7 +316,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         // Kept rows while the Mac is not live: Workspaces' connection toast over them (the user,
         // 2026-11-13: "reuse the toast strategy"). It takes its own room and covers no row; a
         // swipe hides it. With nothing kept, the empty state says it instead.
-        .cmuxMobileBanner(homeBanner, retry: { Task { await retryHome() } })
+        .cmuxMobileBanner(homeBanner, retry: { Task { await retryHome() } }, height: $bannerHeight)
         .onChange(of: connectionStatus?.kind, initial: true) { old, kind in
             // VoiceOver hears that Home is not live when it stops being live (also on arriving
             // with the Mac already away), not on each retry.
@@ -513,7 +516,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
 
     /// The header shows: the pinned grid, or the Cloud Chief's status card.
     private func hasHeader(tiles: [HomeTile], searching: Bool) -> Bool {
-        !tiles.isEmpty || (!searching && (sources.creatingChief != nil || sources.offCard != nil
+        bannerHeight > 0.5 || !tiles.isEmpty || (!searching && (sources.creatingChief != nil || sources.offCard != nil
             || sources.cloudStatus != nil || sources.changeError != nil))
     }
 
@@ -521,6 +524,9 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// refused change).
     @ViewBuilder private func header(tiles: [HomeTile], searching: Bool) -> some View {
         VStack(spacing: 0) {
+            // The connection toast's room: it floats under the bar, over a list that reaches under
+            // the bars, so at rest it covers no tile or row.
+            if bannerHeight > 0.5 { Color.clear.frame(height: bannerHeight) }
             if !tiles.isEmpty {
                 // Messages' three across every phone (359 pt on a 375 pt iPhone to 424 pt on a 440 pt
                 // one: a 112 pt minimum fits three, never four); a wider screen (an unfolded
