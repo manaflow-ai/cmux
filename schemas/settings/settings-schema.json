@@ -1359,6 +1359,7 @@
           {
             "key" : "chat.0",
             "rows" : [
+              "agentPane.display.transcriptLook",
               "agentPane.display.detail",
               "agentPane.display.sendPop",
               "agentPane.display.sendScrollsToTop",
@@ -1570,7 +1571,6 @@
           {
             "key" : "settings.group.agentChat",
             "rows" : [
-              "agentPane.display.transcriptLook",
               "agentPane.newChatsIn",
               "agentPane.sessionWorktrees",
               "agentPane.savedPrompts",
