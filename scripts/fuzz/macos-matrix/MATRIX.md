@@ -96,7 +96,7 @@ frame at times, so a quit whose keys did not arrive falls back to the same Quit 
 so (`quit_by`).
 
 ```bash
-vm.sh --majors 14,15,26,27 --suite basics nightly          # the newest NIGHTLY DMG from the feed
+vm.sh --majors 14,14.0,15,26,27 --suite basics nightly     # the newest NIGHTLY DMG from the feed
 vm.sh --majors 14 --suite basics cmux-nightly-next.dmg     # a DMG, .app or .zip
 ```
 
@@ -106,26 +106,44 @@ launch took about 30 s in the VM; Cmd+Q, Cmd+Q quit every time. The gate run on 
 lanes) passed and left no VM or process behind. A harness fault (OCR, VNC, a CLI reply) with no failed check
 and no crash report is NO-VERDICT, never FAIL (`harness_error` in result.json).
 
+The same build ended at launch on **macOS 14.0** (23A339, image `14.0`, the floor): SIGSEGV in
+`swift_getObjectType` when the first window became key. 14.0's text cursor accessory
+(`-[TUINSCursorUIController updateParentWindowIfNeeded]`) sends `-addChildWindow:ordered:` a nil child, and
+ShellWindow's Swift override read it as a window; 14.8.7 sends none. NIGHTLY 4680960600301 (before
+9f7896516a74, which made the override ask the child's type) launched on 14.0 and passed every check but
+`terminal` (that build's pinned dock column refused the tab). The fix takes the child as optional, and
+`scripts/cmux-next/check-appkit-nil-arguments.py` refuses a nonnull override. So the matrix pins the floor
+release as well as the newest 14.x: a fix release changes AppKit too.
+
 ### The nightly gate
 
-`scripts/ci/nightly-steps/macos-matrix-gate.sh` runs the basics suite on the DMG that the nightly would
-publish, in nightly.yml's `nightly-next-one` and `verify-final-dmg-nightly`, after the fresh-home launch smoke
-and before publish. A major that fails a check or writes a crash report on both of two attempts fails the job,
-so nothing of the build is published. It runs two VMs at a time and is bounded by `NIGHTLY_MATRIX_SECONDS`
-(2400). It checks the majors whose pinned image the nightly Mac holds, in `NIGHTLY_MATRIX_TART_HOME` (default
-`/Users/Shared/cmux-macos-matrix/tart-home`), with Tart from `NIGHTLY_MATRIX_TART_BIN`, PATH, or
-`/Users/Shared/cmux-macos-matrix/tools/tart-*/`. A host without them checks nothing and holds nothing (a
-warning): provision a nightly Mac with
+nightly.yml's `macos-matrix-nightly` job runs `scripts/ci/nightly-steps/macos-matrix-gate.sh` on the VM host's own
+runner. The job starts with the run and fetches the largest image while the build is compiled and signed. The job
+that builds the DMG uploads the exact DMG it publishes as an artifact ("Hand the final DMG to the macOS matrix job"),
+and the gate then checks it one macOS at a time:
 
-```bash
-root=/Users/Shared/cmux-macos-matrix; mkdir -p "$root/tools" "$root/tart-home"
-# Tart: the release images.json names, unpacked to $root/tools/tart-<version>/
-for ref in $(python3 -c 'import json; [print(i["ref"] + "@" + i["digest"]) for i in json.load(open("images.json"))["images"]]'); do
-  TART_HOME="$root/tart-home" "$root"/tools/tart-*/tart.app/Contents/MacOS/tart pull --concurrency 12 "$ref"
-done
-```
+1. fetch the major's pinned image (`ref@digest` from `images.json`) into a Tart home of its own,
+   `/Users/Shared/cmux-macos-matrix/cache/<major>`, with 4 download streams. The fetch is refused when the free disk
+   would go under 100 GB with the image on it (`macos_matrix_gate.py need-gb`: the measured unpacked size in
+   `images_disk_on_host_kb`, plus 8 GB for the clone's writes);
+2. run the basics suite on it; a FAIL runs a second time on the same image;
+3. delete the clone and that Tart home, then go on to the next major.
 
-Each image takes about 30 GB on disk (about 130 GB for the four).
+Tart is the `images.json` release, downloaded once to `/Users/Shared/cmux-macos-matrix/tools/tart-<version>/` and
+checked against its sha256. Nothing else on the host needs provisioning.
+
+**Publication waits for a pass** (Lawrence, 2026-12-03: "nightly publish waits on that job's verdict").
+nightly-next-one's "Wait for the macOS matrix job's verdict" runs before the Sparkle key and every publish step, and
+publish-nightly needs the job's `verdict` output to be `pass` (and the build it publishes to be the one checked).
+Anything else publishes nothing: a FAIL on both attempts, a crash report, an image that could not be fetched or would
+cross the disk floor, a VM that did not boot, a harness fault, the 120-minute bound, a matrix job that failed, was
+cancelled or skipped, or is not in the run, and no verdict within the wait's 180 minutes. A cannot-run stops the
+remaining majors; a FAIL does not, so one nightly names every macOS it breaks. Evidence (a screenshot per check,
+`result.json`, the vm.sh log, crash reports) is the run's `macos-matrix-<attempt>` artifact.
+
+The 27.2 image unpacks to 34.7 GB (`images_disk_on_host_kb`). One checked nightly downloads about 120 GB and takes
+about 90 minutes, so the matrix bounds how often a nightly can publish. The decisions, the limits and the trade-off
+are in `docs/ci/nightly-workflow-notes/2026-12-03-macos-matrix-nightly.md`.
 
 ### Onboarding suite (ON1)
 

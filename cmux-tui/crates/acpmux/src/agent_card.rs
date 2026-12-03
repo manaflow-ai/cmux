@@ -311,8 +311,8 @@ const CAPABILITIES: &[Capability] = &[
         id: "background",
         server: Some(crate::acpmux_mcp_names::SERVER_NAME),
         places: &[],
-        line: "Run long jobs in the background (bg_start, bg_output) and keep working.",
-        detail: "bg_start runs a command detached; it survives a restart, and bg_output reads it.",
+        line: "Run long jobs in the background (bg_start, bg_output, bg_stop) and keep working.",
+        detail: "bg_start runs a command detached; it survives a restart, bg_output reads it and bg_stop (or `acpmux bg stop ID`) stops it.",
     },
     Capability {
         id: "helpers",

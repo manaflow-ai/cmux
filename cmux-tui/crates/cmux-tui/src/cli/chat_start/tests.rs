@@ -938,9 +938,11 @@ fn slow_app(
     let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     let answers = Arc::new(Mutex::new(answers.into_iter()));
     let seen = Arc::new(Mutex::new(Vec::new()));
+    let answered = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (done, stop) = std::sync::mpsc::channel::<()>();
     let app = {
         let seen = Arc::clone(&seen);
+        let answered = Arc::clone(&answered);
         std::thread::spawn(move || {
             listener.set_nonblocking(true).unwrap();
             let mut served = Vec::new();
@@ -953,7 +955,8 @@ fn slow_app(
                     continue;
                 };
                 stream.set_nonblocking(false).unwrap();
-                let (answers, seen) = (Arc::clone(&answers), Arc::clone(&seen));
+                let (answers, seen, answered) =
+                    (Arc::clone(&answers), Arc::clone(&seen), Arc::clone(&answered));
                 served.push(std::thread::spawn(move || {
                     let mut reader = BufReader::new(stream.try_clone().unwrap());
                     let mut writer = stream;
@@ -968,6 +971,7 @@ fn slow_app(
                         seen.lock().unwrap().push(request);
                         let Some((delay, answer)) = answers.lock().unwrap().next() else { return };
                         std::thread::sleep(delay);
+                        answered.store(true, std::sync::atomic::Ordering::SeqCst);
                         if writeln!(writer, "{answer}").is_err() {
                             return;
                         }
@@ -980,13 +984,15 @@ fn slow_app(
             seen.lock().unwrap().clone()
         })
     };
-    (socket, App { done, app }, dir)
+    (socket, App { done, app, answered }, dir)
 }
 
 /// A running [`slow_app`]; [`finish`] stops it.
 struct App {
     done: std::sync::mpsc::Sender<()>,
     app: std::thread::JoinHandle<Vec<Value>>,
+    /// Set just before the app writes an answer to an ask (not a `PONG`).
+    answered: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 fn connected(socket: &std::path::Path) -> std::os::unix::net::UnixStream {
@@ -1036,7 +1042,9 @@ fn an_app_that_refuses_while_busy_is_asked_again() {
 }
 
 /// An app that keeps refusing past the whole wait starts nothing: the answer is a retryable
-/// error, not a chat started here when the person's setting may name a Cloud VM.
+/// error, not a chat started here when the person's setting may name a Cloud VM. The read window
+/// (how long before the app's liveness ping) is 250 ms: with 50 ms, a refusal or a `PONG` a loaded
+/// host held past it read as an app that is gone (no setting), 1 run in 5 at 32 test threads.
 #[test]
 fn an_app_that_never_answers_starts_nothing() {
     let busy = json!({ "ok": false, "error": { "code": "timeout", "message": "no reply" } });
@@ -1044,8 +1052,8 @@ fn an_app_that_never_answers_starts_nothing() {
     let (socket, app, _dir) = slow_app(answers);
     let read = read_setting(
         &mut connected(&socket),
-        Duration::from_millis(50),
-        Duration::from_millis(300),
+        Duration::from_millis(250),
+        Duration::from_millis(600),
     );
     finish(app);
     let error = read.unwrap_err();
@@ -1056,22 +1064,26 @@ fn an_app_that_never_answers_starts_nothing() {
 /// An app that answers its liveness ping but never this ask is held to the whole wait: the read
 /// gives up at `total` with `app.setting_unanswered`, not when (or if) the app replies. Before, a
 /// pending ask waited as long as pings were answered, so `cmux chat` could hang forever.
+///
+/// The app answers at 3 s; the read must end before that answer, which is the event this checks
+/// (`returned` is set before the app writes). Its windows are 250 ms within a 1 s wait (three
+/// pings): with 50 ms, a `PONG` a loaded host held past one window read as an app that is gone (no
+/// setting), 2 runs in 5 at 32 test threads; and a 2 s bound on the read's time is gone.
 #[test]
 fn an_app_that_answers_pings_but_not_the_ask_is_held_to_the_wait() {
     let value = json!({ "ok": true, "result": { "value": "cloud" } });
     let (socket, app, _dir) = slow_app(vec![(Duration::from_secs(3), value)]);
-    let began = std::time::Instant::now();
     let read = read_setting(
         &mut connected(&socket),
-        Duration::from_millis(50),
-        Duration::from_millis(300),
+        Duration::from_millis(250),
+        Duration::from_secs(1),
     );
-    let took = began.elapsed();
+    let answered_meanwhile = app.answered.load(std::sync::atomic::Ordering::SeqCst);
     finish(app);
     let error = read.unwrap_err();
     assert_eq!(error["code"], "app.setting_unanswered", "{error}");
     assert_eq!(error["retryable"], true, "{error}");
-    assert!(took < Duration::from_secs(2), "gave up after {took:?}, not at the 300 ms wait");
+    assert!(!answered_meanwhile, "the read waited for the app's answer, not the 1 s wait");
 }
 
 /// A refusal that will not pass (an app with no `settings.get`) and an unset key are no setting.
