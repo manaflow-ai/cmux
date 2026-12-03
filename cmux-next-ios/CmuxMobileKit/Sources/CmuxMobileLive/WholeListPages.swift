@@ -1,0 +1,113 @@
+import Foundation
+
+/// The whole `list-workspaces` tree read as pages (`list-workspaces-page-v1`), never as one reply.
+///
+/// A Mac's whole tree is one JSON line: 1.3 MB at 295 workspaces (2026-12-02), about 18–60 s over a
+/// TURN relay at 20–75 KB/s. The phone's 15 s reply deadline cut it every time, it asked again
+/// with the link still full of the last answer, and the Workspaces list never got past the first
+/// window: 9 rows, every one pinned, as the daemon bounds a page at 64 KiB of rows. Read as
+/// pages, each answer is at most 64 KiB plus one row, and the link carries the phone's other
+/// requests (a terminal's attach) between them instead of behind one long line.
+///
+/// A page carries no `tree_revision` (a part of the tree is not a tree to hold), so the joined
+/// tree has none either: the next list after it sends `known: {}` and reads the tree again.
+extension WorkspaceSync {
+    /// The rows a page asks for: the daemon's 64 KiB bound ends each page first.
+    nonisolated static let wholeListPageLimit = 100_000
+    /// Reads again from the first page when the workspaces changed while the pages were read
+    /// (a page past a moved row may repeat or skip one), at most this many times.
+    nonisolated static let wholeListAttempts = 3
+    /// A runaway bound: a tree of 64 KiB pages this many long is past any real Mac.
+    nonisolated static let wholeListMaxPages = 4096
+
+    /// `list-workspaces` with `params` (a JSON object's bytes) as one tree. Without `pages`, the one
+    /// request as before.
+    /// With them: the first page (with `params`' `known`, so a current tree still answers
+    /// `unchanged` in O(1)), then each page from its `next`, joined into the whole reply's shape
+    /// with no `total`, `next` or `tree_revision`. An error, `unchanged` or a whole-tree answer
+    /// comes back as the daemon sent it.
+    nonisolated static func wholeList(params: Data, pages: Bool,
+                                      request: @Sendable (Data) async throws -> Data) async throws -> Data {
+        guard pages else { return try await request(params) }
+        var fields = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] ?? [:]
+        fields["limit"] = wholeListPageLimit
+        let first = try JSONSerialization.data(withJSONObject: fields)
+        var attempt = 0
+        while true {
+            attempt += 1
+            let reply = try await request(first)
+            guard let start = Page(reply), start.next != nil else { return reply }
+            var rows = start.workspaces
+            var last = start
+            var position = 0
+            var count = 1
+            while let next = last.next {
+                guard next > position, count < wholeListMaxPages else {
+                    throw DaemonReplyError(message: "list-workspaces pages did not advance", code: nil)
+                }
+                position = next
+                let reply = try await request(JSONSerialization.data(withJSONObject: ["limit": wholeListPageLimit, "after": next]))
+                guard let page = Page(reply) else {
+                    // An error line throws as the daemon's; anything else is not a page.
+                    try check(reply)
+                    throw DaemonReplyError(message: "list-workspaces page is not a page", code: nil)
+                }
+                rows += page.workspaces
+                last = page
+                count += 1
+            }
+            if last.registryID != start.registryID || last.generation != start.generation
+                || last.workspaceRevision != start.workspaceRevision {
+                guard attempt >= wholeListAttempts else { continue }
+            }
+            return start.joined(rows)
+        }
+    }
+
+    /// One `list-workspaces` page's reply.
+    struct Page {
+        var object: [String: Any]
+        var data: [String: Any]
+        var wrapped: Bool
+        var workspaces: [[String: Any]]
+        var next: Int?
+        var registryID: String?
+        var generation: String?
+        var workspaceRevision: Int?
+
+        /// Nil for an error line, `unchanged`, or a reply with no `workspaces`.
+        init?(_ reply: Data) {
+            guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
+                  object["ok"] as? Bool != false else { return nil }
+            let data = object["data"] as? [String: Any]
+            let fields = data ?? object
+            guard fields["unchanged"] as? Bool != true, let workspaces = fields["workspaces"] as? [[String: Any]] else { return nil }
+            self.object = object
+            self.data = fields
+            wrapped = data != nil
+            self.workspaces = workspaces
+            next = fields["next"] as? Int
+            registryID = fields["registry_id"] as? String
+            generation = fields["generation"] as? String
+            workspaceRevision = fields["workspace_revision"] as? Int
+        }
+
+        /// This page's reply holding `rows`, each workspace once (by `key`, else `id`), as a whole tree.
+        func joined(_ rows: [[String: Any]]) -> Data {
+            var seen: Set<String> = []
+            var unique: [[String: Any]] = []
+            unique.reserveCapacity(rows.count)
+            for row in rows {
+                let id = (row["key"] as? String) ?? (row["id"] as? Int).map { "#\($0)" }
+                if let id, !seen.insert(id).inserted { continue }
+                unique.append(row)
+            }
+            var fields = data
+            fields["workspaces"] = unique
+            for key in ["next", "total", "tree_revision"] { fields.removeValue(forKey: key) }
+            var whole = object
+            if wrapped { whole["data"] = fields } else { whole = fields }
+            return (try? JSONSerialization.data(withJSONObject: whole)) ?? Data()
+        }
+    }
+}

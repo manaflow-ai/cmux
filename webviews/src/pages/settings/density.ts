@@ -78,28 +78,10 @@ const REFERENCE_TOKENS: Record<string, number> = {
 };
 
 const CHROME_OMNIBAR_HEIGHT = 34;
+const CHROME_TOOLBAR_GAP = 6;
 const DEFAULT_STRIP_PADDING = 5;
+const DEFAULT_OMNIBAR_CAP_HEIGHT = 11;
 const DEFAULT_STAR_PLATE_SIZE = 28;
-/** Swift/Rust `CHROME_OMNIBAR` (cmux-design-core `tokens/density/tokens.rs`): Default's location bar and suggestion
- *  popup are Google Chrome 156's (Chrome parity program, 2026-12-02). */
-const CHROME_OMNIBAR: Record<string, number> = {
-  omnibarHeight: CHROME_OMNIBAR_HEIGHT,
-  omnibarCornerRadius: CHROME_OMNIBAR_HEIGHT / 2,
-  omnibarFontSize: 14,
-  omnibarIconLeading: 5,
-  omnibarTextGap: 8,
-  omnibarPopupIconLeading: 12,
-  omnibarPopupTextGap: 14,
-  omnibarIconViewSize: 24,
-  omnibarIconSize: 16,
-  omnibarPopupCornerRadius: 16,
-  omnibarPopupTopOutset: 5,
-  omnibarPopupSideOutset: 6,
-  omnibarPopupRowHeight: 40,
-  omnibarPopupRowGap: 0,
-  omnibarPopupRowCornerRadius: 20,
-  omnibarPopupBottomPadding: 10,
-};
 /** Swift `DensityPreset.starGlyphSides`: the half-point star sides that draw whole rows at 2x. */
 const STAR_GLYPH_SIDES: Record<string, number> = {
   ultraCompact: 21,
@@ -128,22 +110,30 @@ function preset(id: string, name: string, nameKey: string, factor: number, row: 
   tokens.sidebarRowHeight = row - half(2 * factor);
   tokens.browserRowHeight = row;
   tokens.tabStripHeight = row + 2 * half(3 * factor);
-  // Default and the densities above it take Default's strip padding (5 pt) times their factor (Swift `DensityPreset`), the one
-  // gap above and under the tabs, from them to the omnibar and under it. Ultra-compact and Compact keep 3 pt times theirs.
+  // Default and the densities above it take Default's Chrome spacing times their factor (Swift `DensityPreset`): the strip
+  // padding (Default's 5 pt) and the omnibar row's gap (Chrome's 6 pt). Ultra-compact and Compact keep 3 pt times theirs.
   if (factor >= 1) {
     // Spacious's half-point bar takes half-point gaps (Swift `DensityPreset.spaciousGapNudge`).
     const nudge = id === "spacious" ? 0.5 : 0;
     tokens.browserRowGap = half(DEFAULT_STRIP_PADDING * factor) + nudge;
     tokens.tabStripHeight = row + 2 * tokens.browserRowGap;
+    tokens.omnibarRowGap = half(CHROME_TOOLBAR_GAP * factor) + nudge;
   }
-  // Default's toolbar glyphs are Compact's (Swift `DensityPreset.omnibarScaleFactor`); its location bar and popup are
-  // Chrome 156's (`CHROME_OMNIBAR`).
+  // Compact's tabs sit a point further from the omnibar than their strip padding (Swift `DensityPreset`, `tabToOmnibarGap`).
+  if (id === "compact") tokens.tabToOmnibarGap = half(3 * factor) + 1;
+  // Default's omnibar is Compact's (Swift `DensityPreset.omnibarScaleFactor`), on Chrome's 34 pt bar
+  // (Swift `DensityPreset.chromeOmnibarHeight`) rounded at Helium's 8 on 28.
   if (id === "cozy") {
     Object.assign(tokens, omnibarTokens(preset("compact", "", "", 0.9, 28).tokens!));
     // Its toolbar buttons and star plate keep Compact's padding (Swift `DensityPreset`): Compact's 28 pt buttons, a 28 pt plate.
     tokens.omnibarButtonSize = tokens.omnibarHeight!;
     tokens.omnibarStarPlateSize = DEFAULT_STAR_PLATE_SIZE;
-    Object.assign(tokens, CHROME_OMNIBAR);
+    tokens.omnibarHeight = CHROME_OMNIBAR_HEIGHT;
+    tokens.omnibarCornerRadius = half((CHROME_OMNIBAR_HEIGHT * 8) / 28);
+    // Its URL capitals are 11 pt, a point over Compact's (Swift `DensityPreset.defaultOmnibarCapHeight`).
+    tokens.omnibarFontSize = (DEFAULT_OMNIBAR_CAP_HEIGHT - 0.31) / 0.70459;
+    // Its search glyph is a little taller than Compact's: Compact's box plus a point (Swift `DensityPreset`).
+    tokens.omnibarIconSize = tokens.omnibarIconSize! + 1;
   }
   // Each built-in's bookmark star side (Swift `DensityPreset.starGlyphSides`).
   if (STAR_GLYPH_SIDES[id] !== undefined) tokens.omnibarStarGlyphSize = STAR_GLYPH_SIDES[id]!;
