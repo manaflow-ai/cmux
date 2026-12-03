@@ -244,6 +244,7 @@
 #                          events-burst (events-500, then 2000 records in 1 s)
 #                          events-filter (events-500 at 20 records/s while "tool_call"
 #                          is typed into Filter and cleared, repeating)
+#                          ws-10000 (10,000 workspaces, one pass at 8000 pt/s: MEM-CAP)
 #                          ws-heavy-live feed-live ws-2000 (the first two: a
 #                          busy Mac on the real live path, ListStressSettings
 #                          CMUX_MOBILE_LIST_FLOOD)
@@ -269,8 +270,12 @@
 #             reps=N       repetitions of every case (1-5, default 1)
 #             seconds=S    seconds sampled per case (10-1800, default 30)
 #             cases=A,B    cases by label (default: every case but drift-30m,
-#                          hidden-terminals-4 and the running-chat ones):
+#                          hidden-terminals-4, the running-chat ones and the
+#                          ws-10000 ones):
 #                          idle-home idle-home-5000 idle-chat-400 tabs-10
+#                          idle-ws-10000 scroll-ws-10000 (10,000 workspaces held, then
+#                          scrolled top to bottom and back at 8000 pt/s, always
+#                          sampled 120 s: the Workspaces list's MEM-CAP)
 #                          scroll-chat-200 stream-chat background-home drift-30m
 #                          hidden-terminals-4 (4 warm terminal tabs streaming,
 #                          hidden behind the workspaces list)
@@ -625,6 +630,7 @@ listperf_table=(
   "ws-heavy-live   workspaces  LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 LIST_FLOOD_BURST=500 LIST_PASSES=3 LIST_SPEED=2400"
   "feed-live       feed        LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 FEED_STRESS=320 LIST_PASSES=2 LIST_SPEED=2400"
   "ws-2000         workspaces  LIST_COUNT=2000 LIST_PASSES=1"
+  "ws-10000        workspaces  LIST_COUNT=10000 LIST_PASSES=1 LIST_SPEED=8000"
   "coord-sim       chat        LIST_EVENTS=coord-sim LIST_PASSES=3"
 )
 listperf_base="" listperf_reps=2
@@ -654,6 +660,8 @@ fi
 energy_table=(
   "idle-home        home    idle        -     LIST_COUNT=20 LIST_PASSES=0"
   "idle-home-5000   home    idle        -     LIST_COUNT=5000 LIST_PASSES=0"
+  "idle-ws-10000    workspaces idle     -     LIST_COUNT=10000 LIST_PASSES=0"
+  "scroll-ws-10000  workspaces scroll   120   LIST_COUNT=10000 LIST_PASSES=1 LIST_SPEED=8000"
   "idle-chat-400    chat    idle        -     LIST_COUNT=400 LIST_PASSES=0"
   "tabs-10          tabs    idle        -     LIST_COUNT=10 LIST_PASSES=0"
   "hidden-terminals-4 terminals stream -    LIST_COUNT=4 LIST_STREAM=1 LIST_PASSES=0"
@@ -1711,9 +1719,11 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # Guard: tests/test_ios_sim_kit_build_test_split.py.
   # A stale precompiled module in the kept dd-test is cleared and the build runs ONE more time, as dd and dd-ui are
   # built again: the FFI header this step rebuilt changed under dd-test's modules ("CmuxMobileLinkFFIFFI.h has been
-  # modified since the module file ... (size changed from expected 307661 to 307670)", steps 5c6e1116 and 7e3195c5
-  # on aws-m4pro-7, 2026-11-30) and the suite died at compile time with no test run. Any other failure is the
-  # verdict. xcodebuild refuses a result bundle path that exists. Guard: tests/test_ios_sim_warm_dd.py.
+  # modified since the module file ... (size changed from expected 307661 to 307670)", step 7e3195c5 on aws-m4pro-7
+  # slot-3; 306641 to 307670 in step 5c6e1116 on cmux29 slot-1; 2026-11-30) and the suite died at compile time with
+  # no test run. No test runs inside this loop (test-without-building runs after it), so a stale-module line in its
+  # log is the build's own. A clear the helper refuses leaves no clean retry, and the second build is the last,
+  # whatever it says. Any other failure is the verdict. Tested by tests/test_ios_sim_warm_dd.py (ci-guards.yml).
   kit_xcb=(-scheme CmuxMobileKit-Package -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO
     -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"})
   kit_build_t0=$SECONDS
@@ -1724,10 +1734,24 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
     if [[ $test_status -eq 0 || $kit_try -eq 2 ]] || ! "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/test.log"; then
       break
     fi
+    if ! bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-test"; then
+      note "- stale precompiled modules in $dd_root/dd-test: the clear was refused; no clean retry"
+      break
+    fi
     note "- stale precompiled modules in $dd_root/dd-test: cleared, built again"
-    bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-test"
   done
   compile_close
+  # A last build still stopped by stale modules (stale again after the clear, or the clear refused) has no verdict:
+  # any error in it may be the stale state's. In step 5c6e1116 the stale header also failed the FFI bindings that
+  # import it ("CmuxMobileLinkFFI.swift:29738:9: error: cannot find 'uniffi_..._checksum_func_harness_tuck' in
+  # scope"), and the same step's dd built once cleared. So no test ran, and a run on a cleared dd-test gives the
+  # verdict. The note quotes the line the helper matched and goes to the step log, where the controller's
+  # stale_modules signature (hq build-fleet/cmd/controller/fleet_alerts.go) reads it: the step is a host fault, not a
+  # red test result that stops the ref's other simulator steps. The tail printed below may not carry the line: in
+  # step 7e3195c5 it sat about 100 lines above the log's end.
+  if [[ $test_status -ne 0 ]] && kit_stale_line="$("$root/scripts/cmux-next/stale-pcm-retry-needed.sh" --print "$work/test.log")"; then
+    note "- kit tests did not run (stale precompiled modules in $dd_root/dd-test): $kit_stale_line"
+  fi
   kit_build_s=$((SECONDS - kit_build_t0))
   kit_test_s=0
   if [[ $test_status -eq 0 ]]; then

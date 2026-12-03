@@ -504,11 +504,56 @@
   width: calc(var(--cmux-control-height, 24px) * 2 * var(--acpmux-video-ratio, 1));
   min-width: 0;
 }
-/* An image, a PDF, a video or a file: the strip's own chip (composerAttachments.css). A thumbnail or
-   a video's poster is as tall as two control rows so it sits in a line of text; an image that could
-   not be drawn keeps the strip's tile, which has room for its note, Retry and ×. */
+/* An image, a PDF, a video or a file: the strip's own chip (composerAttachments.css). A video's
+   poster is as tall as two control rows so it sits in a line of text; an image that could not be
+   drawn keeps the strip's tile, which has room for its note, Retry and ×. */
 .acpmux-md-inline-chip[data-chip="strip"] .acpmux-attachment-image:not(.acpmux-attachment-image-failed) {
   --acpmux-attach-height: calc(var(--cmux-control-height, 24px) * 2);
+}
+/* An image in the text is a picture of all of it, as Messages draws one in its field: its own shape
+   (imageWork.ts thumbRatio, 0.4:1 to 4:1), at most --acpmux-inline-image-height tall and
+   --acpmux-inline-image-width wide, so a wide screenshot is a whole wide strip and a tall one a
+   whole narrow one, never a two-line crop of its middle. Its height comes from its width bound and
+   its shape (--acpmux-thumb-ratio, set on the picture and on a loading chip), so its box is final
+   before it decodes. `contain`: a shape not known yet letterboxes the picture, never crops it. */
+.acpmux-md-inline-chip {
+  --acpmux-inline-image-height: 120px; /* imageWork.ts INLINE_THUMB_HEIGHT */
+  --acpmux-inline-image-width: 320px;
+}
+.acpmux-md-inline-chip[data-chip="strip"]
+  .acpmux-attachment-image:not(.acpmux-attachment-image-failed, .acpmux-attachment-pending, [data-video-shape]) {
+  --acpmux-thumb-width: auto;
+  width: auto;
+  height: auto;
+}
+.acpmux-md-inline-chip[data-chip="strip"]
+  .acpmux-attachment-image:not(.acpmux-attachment-image-failed, [data-video-shape])
+  img:not(.acpmux-attachment-instant) {
+  min-width: 0;
+  max-width: var(--acpmux-inline-image-width);
+  height: min(
+    var(--acpmux-inline-image-height),
+    calc(var(--acpmux-inline-image-width) / var(--acpmux-thumb-ratio, 1))
+  );
+  object-fit: contain;
+}
+/* An image in the text whose picture is still on its way (attachmentIntake.tsx `data-glyph`): its
+   glyph in the box the picture lands in, a square until its shape is known. */
+.acpmux-md-inline-chip[data-chip="strip"] .acpmux-attachment-image[data-glyph] {
+  max-width: var(--acpmux-inline-image-width);
+  height: min(
+    var(--acpmux-inline-image-height),
+    calc(var(--acpmux-inline-image-width) / var(--acpmux-thumb-ratio, 1))
+  );
+  aspect-ratio: var(--acpmux-thumb-ratio, 1);
+}
+/* A loading image in the text whose header gave its shape: the box its picture lands in. */
+.acpmux-md .acpmux-md-inline-chip[data-state="loading"][data-sized] {
+  max-width: var(--acpmux-inline-image-width);
+  height: min(
+    var(--acpmux-inline-image-height),
+    calc(var(--acpmux-inline-image-width) / var(--acpmux-thumb-ratio, 1))
+  );
 }
 /* A text file's page card in the text: as tall as a thumbnail there, two lines over its label. */
 .acpmux-md-inline-chip[data-chip="strip"] .acpmux-text-card {

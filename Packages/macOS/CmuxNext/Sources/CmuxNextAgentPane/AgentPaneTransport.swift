@@ -42,14 +42,14 @@ import CmuxPagePushBound
     }
     /// Whether nobody can see the pane (``pageSight``).
     public var pageUnseen: Bool { pageSight.unseen }
-
     /// What the page hears now: other chats' rows (``AcpmuxPaneSocket/setAsleep(_:)``) and its chat's stream
     /// (``AcpmuxPaneSocket/setHidden(_:)``). A frozen page hears neither: any push would thaw it.
     func syncSight() {
-        let frozen = beforePageWork != nil
-        socket?.setAsleep(frozen || pageSight.unseen)
-        socket?.setHidden(frozen || pageSight.hidden)
+        let frozen = beforePageWork != nil; let asleep = frozen || pageSight.unseen
+        socket?.setAsleep(asleep); socket?.setHidden(frozen || pageSight.hidden)
+        AcpmuxVisibilitySync.sync(remoteWire: remoteWire, sentFirst: sentFirst, socket: socket, asleep: asleep, lastNotified: &lastNotifiedAsleep)
     }
+    var lastNotifiedAsleep: Bool?
     /// Tests: runs on the main actor after a pass's frames were read off it and before the main
     /// actor decides the next one, where a reconnect can land. Nil in the app.
     var afterAnalyze: (@MainActor () async -> Void)?
@@ -432,7 +432,7 @@ import CmuxPagePushBound
         pickCredit.clear()
         signInPageCredit.clear()
         decisions.reset()
-        sentFirst = false
+        sentFirst = false; lastNotifiedAsleep = nil
         promptRelay = AgentPanePromptRelay(connection, journal: promptJournal)
         let ids = AcpmuxRequestIds(promptAccepted: promptRelay?.forget)
         requestIds = ids

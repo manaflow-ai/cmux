@@ -154,7 +154,7 @@ parser.add_argument("--move-shapes", default=",".join(MOVE_SHAPES), help="rows o
 parser.add_argument("--gate", action="store_true", help="exit 1 when a move fails its verdict (--moves)")
 parser.add_argument("--app-env", action="append", default=[], metavar="NAME=VALUE",
                     help="an env var for the launched app, repeatable: an A/B of an app switch on one bench build "
-                         "(CMUX_CEF_RESIZE_FENCE=0); the report's app_env lists them")
+                         "(CMUX_CEF_RESIZE_FENCE=1: the resize fence, off by default); the report's app_env lists them")
 parser.add_argument("--motion-kind", action="append", default=[], metavar="NAME=on|off",
                     help="a DesignSettings switch set after launch through debug.motion kind, repeatable: an A/B of a "
                          "default-off setting on one bench build (sideSlidePageHold=on); the report's motion_kind lists them")
@@ -162,7 +162,7 @@ parser.add_argument("--diag-arm", action="append", default=[], metavar="NAME[@CE
                     help="a diagnostic arm, repeatable: after the matrix, the app relaunches with these env vars (and once "
                          "with none, the `control` arm) and measures --diag-cell's --diag-transitions only. Its rows go "
                          "to the report's `diagnostic_arms`, never to cells, verdicts, flatness or worst, so no score "
-                         "reads them (instant-splits: CMUX_CEF_RESIZE_FENCE=0 on the browser close stall). NAME@CELL/T,T measures "
+                         "reads them (instant-splits: CMUX_CEF_RESIZE_FENCE=1 against the default, off, on the browser close stall). NAME@CELL/T,T measures "
                          "that cell's transitions instead (each such scope gets its own `control@CELL` arm), e.g. "
                          "keepattached@s9-browser-w30/divider_drag:CMUX_CEF_DRAG_KEEP_ATTACHED=1")
 parser.add_argument("--diag-cell", default="s9-browser-w10", help="the one cell the diagnostic arms measure")

@@ -19,6 +19,10 @@ import Testing
 /// sends `ensure_home` itself, `HomeService.ensureHomeWorkspace`, the call `home.start()` makes on
 /// connect) until the restore has ended, or has waited for Home for a few seconds, whichever is
 /// first. The front window must show the saved workspace and tab, and no workspace may be made.
+///
+/// The same holds when the relaunch's `ensure_home` fails, so it names no Home (dev build
+/// itp-setting-58: a Home-only relaunch made and focused a New Tab "workspace-1"): the restored
+/// tree still lists Home, and the launch rule counts it (`launch::fresh_landing`, `home_listed`).
 @MainActor @Suite(.closesItsWindows, .serialized, .timeLimit(.minutes(6)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct RelaunchBeforeHomeEnsuredTests {
     /// What the front window showed at quit.
@@ -29,9 +33,15 @@ struct RelaunchBeforeHomeEnsuredTests {
         var workspaces: Set<String>
     }
 
+    /// How the relaunch's Home comes. `late`: its `ensure_home` is sent once the restore ended, or
+    /// once it has run 3 s (a restore that waits for Home), as after #44491. `failed`: its
+    /// `ensure_home` fails before the restore starts and names no Home, while the daemon is
+    /// connected and could ensure Home (so the launch does not wait for one).
+    private enum RelaunchHome { case late, failed }
+
     /// The saved front is a workspace of the person's own (a terminal tab).
     @Test func aRelaunchBeforeHomeIsEnsuredReopensTheSavedWorkspace() async throws {
-        try await Self.relaunchHoldingHome { before in
+        try await Self.relaunch(home: .late) { before in
             let window = try #require(before.windows.active)
             let workspace = try #require(await before.windows.createWorkspace(into: window.state.id))
             try await Self.until({ window.state.workspaceID == workspace && window.focusedPane?.currentTabKey != nil },
@@ -41,20 +51,31 @@ struct RelaunchBeforeHomeEnsuredTests {
 
     /// The saved front is Home, the person's only workspace (the case the fleet runs hit).
     @Test func aRelaunchBeforeHomeIsEnsuredReopensHome() async throws {
-        try await Self.relaunchHoldingHome { before in
-            let window = try #require(before.windows.active)
-            let home = try #require(before.home.homeWorkspace)
-            try await Self.until({ window.state.workspaceID == home.id }, report: { Self.report(before) })
-            try #require(before.daemon.store.workspaces.needsFirstWorkspace(leftover: [], home: before.home.homeWorkspaceID),
-                         "fixture: Home is not the only workspace: \(Self.report(before))")
-        }
+        try await Self.relaunch(home: .late) { try await Self.frontOnHomeAlone($0) }
+    }
+
+    /// The saved front is Home, the person's only workspace, and the relaunch's `ensure_home`
+    /// fails (dev build itp-setting-58). Before the rule counted a listed Home, the tree of Home
+    /// alone read as empty with no Home ensured, and the launch made a New Tab workspace and
+    /// revealed it over the saved front.
+    @Test func aRelaunchWhoseEnsureHomeFailedReopensHome() async throws {
+        try await Self.relaunch(home: .failed) { try await Self.frontOnHomeAlone($0) }
+    }
+
+    /// The front window on Home, the tree's only workspace.
+    private static func frontOnHomeAlone(_ before: AppServices) async throws {
+        let window = try #require(before.windows.active)
+        let home = try #require(before.home.homeWorkspace)
+        try await until({ window.state.workspaceID == home.id }, report: { report(before) })
+        try #require(before.daemon.store.workspaces.needsFirstWorkspace(leftover: [], home: before.home.homeWorkspaceID),
+                     "fixture: Home is not the only workspace: \(report(before))")
     }
 
     /// First launch (Home ensured before restore, as the app did before #44491), `front` sets the
-    /// front window, save and quit keeping the daemon; then a relaunch with Home held back, checked.
-    private static func relaunchHoldingHome(front: (AppServices) async throws -> Void) async throws {
+    /// front window, save and quit keeping the daemon; then a relaunch whose Home comes as `home` says, checked.
+    private static func relaunch(home: RelaunchHome, front: (AppServices) async throws -> Void) async throws {
         try await withDaemon { launcher in
-            let before = try await launch(launcher, holdingHome: false)
+            let before = try await launch(launcher, home: nil)
             var saved: Saved?
             let seeded = await capture {
                 try await front(before)
@@ -69,7 +90,7 @@ struct RelaunchBeforeHomeEnsuredTests {
             try seeded.get()
             let front = try #require(saved)
 
-            let after = try await launch(launcher, holdingHome: true)
+            let after = try await launch(launcher, home: home)
             let restored = await capture {
                 let window = try #require(after.windows.controller(for: front.window), "the front window did not come back: \(report(after))")
                 #expect(window.state.workspaceID == front.workspace,
@@ -87,10 +108,10 @@ struct RelaunchBeforeHomeEnsuredTests {
         }
     }
 
-    /// The app's services on `launcher`'s daemon, once restore ended and Home is known. Not
-    /// `holdingHome`: `ensure_home` is in flight before the restore starts. `holdingHome`: it is
-    /// sent once the restore ended, or once it has run 3 s (a restore that waits for Home).
-    private static func launch(_ launcher: DaemonLauncher, holdingHome: Bool) async throws -> AppServices {
+    /// The app's services on `launcher`'s daemon, once restore ended and Home is listed. No `home`
+    /// (the first launch): `ensure_home` is in flight before the restore starts. Else as
+    /// ``RelaunchHome`` says.
+    private static func launch(_ launcher: DaemonLauncher, home: RelaunchHome?) async throws -> AppServices {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         services.home.ensure.ensuresAtLaunch = true // as AppDelegate: the launch starts Home, maybe after its first frame
@@ -101,12 +122,28 @@ struct RelaunchBeforeHomeEnsuredTests {
         }
         let local = services.machines.local
         do {
-            if !holdingHome {
+            switch home {
+            case nil:
                 try await until({ local.supports(DaemonCapability.workspaceKind.rawValue) && local.connection != nil }, within: .seconds(90))
                 services.home.ensureHomeWorkspace(try #require(local.connection))
+            case .failed:
+                try await until({ local.supports(DaemonCapability.workspaceKind.rawValue) && local.connection != nil }, within: .seconds(90))
+                // The app's own `ensure_home` (`HomeService.ensureHomeWorkspace`) on a connection that is not
+                // connected: the request fails (`DaemonError.notConnected`) and takes the error branch, which
+                // marks it answered with no Home named, as a daemon error or a dropped reply does.
+                let unconnected = DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil),
+                                                   endpointProvider: launcher.endpointProvider)
+                services.home.ensureHomeWorkspace(unconnected)
+                try await until({ services.home.ensure.answered && !services.home.ensure.inFlight }, within: .seconds(30),
+                                report: { services.home.homeWorkspaceStep })
+                await unconnected.close()
+                try #require(services.home.homeWorkspaceID == nil && services.home.homeWorkspaceStep.hasPrefix("failed"),
+                             "fixture: ensure_home did not fail: \(services.home.homeWorkspaceStep)")
+            case .late:
+                break
             }
             services.windows.restoreWhenLoaded()
-            if holdingHome {
+            if home == .late {
                 var restoringSince: ContinuousClock.Instant?
                 try await until({
                     if services.windows.restoring, restoringSince == nil { restoringSince = .now }

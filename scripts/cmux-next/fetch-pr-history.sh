@@ -16,6 +16,7 @@
 # merge commit's history (all of feat-cmux-next) took 823 s median there for action-areas.
 #
 # Each fetch gets three tries; a fetch that still fails fails the script, as the checkout it replaces did.
+# bash32-parse: skip (cmux-next-pr-autofix.yml's Linux jobs run it; ${a[-1]})
 set -euo pipefail
 merge="${1:?usage: $0 MERGE_SHA BASE_SHA HEAD_SHA [REMOTE]}"
 base="${2:?usage: $0 MERGE_SHA BASE_SHA HEAD_SHA [REMOTE]}"
