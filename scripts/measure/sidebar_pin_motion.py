@@ -5,7 +5,7 @@ Lawrence 2026-12-01: "pin animation is bad, esp how it goes from right to left l
 sidebar-pin-motion.sh) is launched with the bench launcher (bench_launch.BenchApp); the CLI makes four workspaces;
 then, inside one recording of the app's own recorder (`debug.motion` record_*: ScreenCaptureKit, every composited
 frame, no Screen Recording grant needed for its own windows), the bottom workspace (the first made, under the three
-newer ones) is pinned with Pin/Unpin Workspace from the command palette (Cmd-Shift-P, the title typed, Return:
+newer ones; the second made is pinned first, so Pinned already holds a tile) is pinned with Pin/Unpin Workspace from the command palette (Cmd-Shift-P, the title typed, Return:
 `debug.key`, a person's path, so the change is the user's and may move rows; a CLI or socket action shows in place),
 held, then unpinned the same way.
 
@@ -84,6 +84,11 @@ def main(argv=None) -> int:
             write()
             return 3
         target = workspaces[0]
+        # One workspace is pinned before the film, as in Lawrence's recording: the filmed pin adds a tile to a Pinned
+        # block that is already there (the first pin opens the block itself, which never drew the grow).
+        if len(workspaces) > 1:
+            result["prepinned"] = rpc("action.run", {"action": "palette.toggleWorkspacePin", "target": f"workspace:{workspaces[1]}",
+                                                     "args": {"pinned": True}})
         cli("workspace", target, "focus")  # the palette's Pin/Unpin Workspace runs on the selected workspace
         time.sleep(2.5)  # bench: the new rows' entrances end and the CLI's selection is no longer a recent intent
         movie = os.path.join(args.out, "pin-unpin.mov")

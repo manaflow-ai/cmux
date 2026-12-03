@@ -44,6 +44,9 @@ final class ListStressRig: NSObject {
     private var liveTick: (tick: Int, row: String) = (0, "")
     /// `CMUX_MOBILE_LIST_FLOOD=N`: the fake busy Mac on the real live path.
     private var flood: LiveFloodRig?
+    /// `CMUX_MOBILE_LIST_READER_WATCH=1`: whether the row being read moves while the person does not
+    /// move the list ("list.reader.watch", `ListReaderWatch`).
+    private var readerWatch: ListReaderWatchProbe?
     let log = Logger(subsystem: "dev.cmux.mobile", category: "frames")
 
     init(settings: ListStressSettings, shell: ShellModel) {
@@ -83,8 +86,7 @@ final class ListStressRig: NSObject {
             }
             rig.log.notice("FRAMELOG list-stress holding \(screen, privacy: .public)")
             if ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_SCROLL_PROBE"] == "1" { rig.startScrollProbe() }
-            // The capture suites shoot the held screen on this mark, not after a fixed pause.
-            LaunchMarks.shared.markWhenStill("list_hold")
+            if ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_READER_WATCH"] == "1" { rig.startReaderWatch() }
             if settings.pullTrace, let scroll = rig.findScrollView(horizontal: false) { rig.tracePull(scroll) }
             return
         }
@@ -136,16 +138,6 @@ final class ListStressRig: NSObject {
             await openTerminals()
         case "chat", "diff", "artifacts":
             guard let ws = store.workspace(id: "ws-cmux") else { return }
-            if screen == "chat", let path = settings.events {
-                // A heavy coordinator's records (coord-sim) instead of the mock agent's replayed turns.
-                let url = URL(fileURLWithPath: path)
-                let history = settings.eventsHistory
-                let mock = AgentSessionDirectory.shared.makeSource
-                AgentSessionDirectory.shared.makeSource = { summary in
-                    summary.id == "t-codex-stress"
-                        ? CoordSimReplaySource(summary: summary, url: url, history: history) : mock(summary)
-                }
-            }
             store.requestOpen(tabID: "t-codex-stress", in: ws.id)
             var opened = ws
             // Codex: no waiting question on open, so the transcript is the replayed history.
@@ -496,6 +488,13 @@ final class ListStressRig: NSObject {
         link.add(to: .main, forMode: .common)
         probeLink = link
         probeStep()
+    }
+
+    /// Watches the list on screen (found again each frame until it shows) for the reader moving.
+    func startReaderWatch() {
+        let probe = ListReaderWatchProbe { [weak self] in self?.findScrollView(horizontal: false) }
+        probe.start()
+        readerWatch = probe
     }
 
     @objc private func probeStep() {

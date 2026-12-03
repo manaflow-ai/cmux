@@ -52,9 +52,6 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 }
             .overlay(alignment: .bottom) { DoneUndoBar(store: store) }
             .overlay(alignment: .top) { newPill }
-            #if DEBUG
-            .overlay(alignment: .bottomLeading) { if FeedWebCensusProbe.isEnabled { FeedWebCensusProbe() } }
-            #endif
             .background(Color.cmuxMobileBackground)
             .navigationTitle("Feed")
             .navigationBarTitleDisplayMode(.inline)
@@ -83,11 +80,6 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(1.5))
                     DemoDirector.shared.post(.feedScroll(toEvent: event))
-                    // CMUX_MOBILE_FEED_SHOT_STACK=<event id>: then opens the stack that event leads.
-                    if let stack = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOT_STACK"], !stack.isEmpty {
-                        try? await Task.sleep(for: .seconds(1))
-                        DemoDirector.shared.post(.feedStack(event: stack, expanded: true))
-                    }
                 }
             }
             #endif
@@ -137,11 +129,12 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             if let refreshError = store.refreshError {
                 refreshErrorRow(refreshError)
             }
-            switch FeedEmptyBody.resolve(isEmpty: store.visibleItems.isEmpty, sync: store.syncState,
-                                         filter: store.filter, known: store.hasKnownData) {
-            case .connecting: connectingState
-            case .noEvents: noEventsState
-            case nil: EmptyView()
+            if store.visibleItems.isEmpty {
+                if store.syncState == .connecting {
+                    connectingState
+                } else {
+                    emptyState
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -250,10 +243,9 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
         }
         .padding(.top, 160)
         .accessibilityIdentifier("feed.connecting")
-        .placeholderBound("feed.connecting", .milliseconds(0))
     }
 
-    private var noEventsState: some View {
+    private var emptyState: some View {
         VStack(spacing: 6) {
             Image(systemName: store.filter == .all ? "bubble.left.and.text.bubble.right" : "line.3.horizontal.decrease")
                 .font(.system(size: 28))
@@ -288,7 +280,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
         case .feedSwipeAction(let id, let action):
             swipe.demoPerform = (id, action)
             swipe.demoSerial += 1
-        case .feedExpand, .feedReply, .answerQuestion, .feedStack:
+        case .feedExpand, .feedReply, .answerQuestion:
             list.demo(command)
         default:
             break
@@ -434,18 +426,3 @@ private struct DoneUndoBar: View {
     }
 }
 #endif
-
-/// What an empty Feed shows under its chips: before the Mac has answered, a spinner and
-/// "Connecting to your Mac…", not "Nothing yet".
-enum FeedEmptyBody: Equatable {
-    case connecting, noEvents
-
-    /// `known`: the account's cached snapshot or a live result already said what the Feed holds,
-    /// so an empty Feed is truly empty even while the Mac reconnects.
-    static func resolve(isEmpty: Bool, sync: FeedStore.SyncState, filter: FeedFilter,
-                        known: Bool = false) -> FeedEmptyBody? {
-        guard isEmpty else { return nil }
-        if sync == .connecting, !known { return .connecting }
-        return .noEvents
-    }
-}

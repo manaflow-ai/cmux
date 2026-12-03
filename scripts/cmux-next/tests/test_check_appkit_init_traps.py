@@ -9,6 +9,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path (`python3 -I` puts no script folder on sys.path): it drops inherited
+# GIT_DIR / GIT_INDEX_FILE / GIT_CONFIG redirects and turns off git's background maintenance in temp repos.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), '..', '..', '..', 'tests', "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 _spec = importlib.util.spec_from_file_location(
     "appkit_init_traps", Path(__file__).resolve().parents[1] / "check-appkit-init-traps.py"
@@ -240,6 +248,123 @@ final class OuterBadWithSafeInner: NSTextView {
             hits = checker.check_root(root)
             self.assertEqual(len(hits), 1)
             self.assertIn("Bad.swift", hits[0])
+
+    def test_menu_item_with_own_designated_init_fails_copy_trap(self) -> None:
+        # -[NSMenuItem copyWithZone:] (and -[NSMenu copyWithZone:] for every item) sends -init to the item's
+        # class, which forwards to initWithTitle:action:keyEquivalent:. A subclass with its own designated init
+        # has a trap stub there, so `item.copy()` or copying its menu aborts (probed on macOS 27).
+        trapping = """\
+nonisolated final class SwitcherMenuItem: NSMenuItem {
+    let handler: (() -> Void)?
+
+    init(title: String, handler: (() -> Void)?) {
+        self.handler = handler
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
+
+    @objc func fire() { handler?() }
+}
+"""
+        hits = self.check(trapping)
+        self.assertEqual(len(hits), 1)
+        self.assertIn(":1:", hits[0])
+        self.assertIn("SwitcherMenuItem: NSMenuItem", hits[0])
+        self.assertIn("init(title:action:keyEquivalent:)", hits[0])
+        self.assertIn("copy", hits[0])
+
+    def test_other_copyable_appkit_classes_fail_copy_trap(self) -> None:
+        cases = [
+            ("final class M: NSMenu { init(x: Int) { super.init(title: \"\") }\n required init(coder: NSCoder) { fatalError() } }\n",
+             "init(title:)"),
+            ("final class T: NSToolbarItem { init(x: Int) { super.init(itemIdentifier: .init(\"x\")) } }\n",
+             "init(itemIdentifier:)"),
+            ("final class S: NSShadow { init(x: Int) { super.init() }\n required init?(coder: NSCoder) { nil } }\n",
+             "init()"),
+            ("final class B: NSBezierPath { init(x: Int) { super.init() }\n required init?(coder: NSCoder) { nil } }\n",
+             "init()"),
+        ]
+        for src, designated in cases:
+            with self.subTest(designated=designated):
+                hits = self.check(src)
+                self.assertEqual(len(hits), 1, hits)
+                self.assertIn(f"`{designated}`", hits[0])
+
+    def test_menu_item_declaring_only_init_coder_fails_copy_trap(self) -> None:
+        # Writing `init(coder:)` is a designated init too: the class stops inheriting init(title:action:keyEquivalent:).
+        src = """\
+final class CoderOnly: NSMenuItem {
+    required init(coder: NSCoder) { super.init(coder: coder) }
+}
+"""
+        hits = self.check(src)
+        self.assertEqual(len(hits), 1, hits)
+        self.assertIn("init(title:action:keyEquivalent:)", hits[0])
+
+    def test_copyable_safe_shapes_pass(self) -> None:
+        safe = """\
+final class ConvenienceItem: NSMenuItem {
+    private var handler: (() -> Void)?
+    convenience init(title: String, handler: @escaping () -> Void) {
+        self.init(title: title, action: #selector(fire), keyEquivalent: "")
+        self.handler = handler
+    }
+    @objc func fire() { handler?() }
+}
+final class OverridingItem: NSMenuItem {
+    var handler: (() -> Void)?
+    init(handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: "", action: nil, keyEquivalent: "")
+    }
+    override init(title string: String, action selector: Selector?, keyEquivalent charCode: String) {
+        super.init(title: string, action: selector, keyEquivalent: charCode)
+    }
+    required init(coder: NSCoder) { super.init(coder: coder) }
+}
+final class PlainItem: NSMenuItem {
+    override func copy(with zone: NSZone? = nil) -> Any { super.copy(with: zone) }
+}
+final class GoodShadow: NSShadow {
+    override init() { super.init() }
+    required init?(coder: NSCoder) { super.init(coder: coder) }
+}
+"""
+        self.assertEqual(self.check(safe), [])
+
+    def test_menu_item_subclass_of_project_menu_item_fails_transitively(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = root / "Packages/macOS/CmuxNext/Sources/M/BaseItem.swift"
+            base.parent.mkdir(parents=True)
+            base.write_text("open class BaseItem: NSMenuItem {}\n")
+            sub = root / "Packages/macOS/CmuxNext/Sources/M/SubItem.swift"
+            sub.write_text(
+                "final class SubItem: BaseItem {\n"
+                "    init(x: Int) { super.init(title: \"\", action: nil, keyEquivalent: \"\") }\n"
+                "    required init(coder: NSCoder) { fatalError() }\n"
+                "}\n"
+            )
+            hits = checker.check_root(root)
+            self.assertEqual(len(hits), 1, hits)
+            self.assertIn("SubItem: BaseItem -> NSMenuItem", hits[0])
+
+    def test_shared_and_ios_mac_ui_packages_are_scanned(self) -> None:
+        # MessagesLab (Packages/Shared) ships inside cmux-next; Packages/iOS holds Mac UI targets too.
+        bad = "final class Bad: NSTextView { init() { super.init(frame: .zero) } }\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+            for rel in ("Packages/Shared/Lab/Sources/L/Bad.swift", "Packages/iOS/Conv/Sources/MacUI/Bad.swift"):
+                path = root / rel
+                path.parent.mkdir(parents=True)
+                path.write_text(bad)
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            hits = checker.check_root(root)
+            self.assertEqual(len(hits), 2, hits)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail on Swift AppKit subclasses that trigger `_swift_stdlib_reportUnimplementedInitializer` (SIGTRAP).
 
-# guard-inputs: Packages/macOS/**/*.swift
+# guard-inputs: Packages/macOS/**/*.swift Packages/Shared/**/*.swift Packages/iOS/**/*.swift
 
 In Objective-C, AppKit's convenience initializers dispatch back to `self`'s designated initializer:
   - `NSTextView.init(frame:)` / `init()` / `init(usingTextLayoutManager:)` -> `[self initWithFrame:textContainer:]`
@@ -9,6 +9,12 @@ In Objective-C, AppKit's convenience initializers dispatch back to `self`'s desi
   - `NSCell` (and subclasses) `init()` -> `[self initTextCell:@""]`
   - `NSViewController.init()` -> `[self initWithNibName:nil bundle:nil]`
   - `NSWindowController.init()` -> `[self initWithWindow:nil]`
+
+AppKit's copies do the same: `-[NSMenuItem copyWithZone:]` (and `-[NSMenu copyWithZone:]` for each of its items)
+sends `-init` to the item's own class, which forwards to `initWithTitle:action:keyEquivalent:`; NSMenu's copy reaches
+`initWithTitle:`, NSToolbarItem's (the customization palette) `initWithItemIdentifier:`, NSShadow's and NSBezierPath's
+`init`. So for those classes any custom designated init is enough to trap, whatever `super.init` it calls
+(manaflow-ai/cmux#72444 class sweep).
 
 When a Swift subclass defines a custom designated `init(...)`, Swift stops inheriting the superclass's
 designated initializers and synthesizes a trap stub (`_swift_stdlib_reportUnimplementedInitializer` ->
@@ -22,6 +28,12 @@ overriding `init(frame:textContainer:)`.
 
 Fix: either use `convenience init()` calling `self.init(...)` (inheriting all designated initializers,
 as `OmnibarFieldEditor` does) or override the superclass's designated initializer(s).
+
+Fix for a copy path: make the custom init `convenience` (stored properties take defaults; override
+`copy(with:)` to carry them), or override the designated initializer the copy reaches.
+
+Scans tracked Swift under Packages/macOS, Packages/Shared (MessagesLab ships in cmux-next) and Packages/iOS
+(its Mac UI targets).
 
 Usage:
   python3 -I scripts/cmux-next/check-appkit-init-traps.py [--root REPO] [--changed-range BASE..TIP] [FILE ...]
@@ -37,6 +49,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+SCAN_ROOTS = ("Packages/macOS", "Packages/Shared", "Packages/iOS")
 SKIP_DIRS = {".build", ".swiftpm", "DerivedData", "node_modules", ".git"}
 
 
@@ -185,7 +198,39 @@ RULES: tuple[Rule, ...] = (
     ),
 )
 
-ALL_SUPERCLASSES = frozenset().union(*(rule.superclasses for rule in RULES))
+_OVERRIDE = r"\boverride\s+(?:(?:public|open|package|internal|nonisolated|@MainActor)\s+)*init\s*\(\s*"
+
+
+@dataclass(frozen=True)
+class CopyRule:
+    designated_name: str
+    required_override: re.Pattern[str]
+    path: str
+
+
+# AppKit classes whose copy sends -init to `[self class]`, which forwards to this designated initializer
+# (each probed on macOS 27: a subclass with its own designated init aborts in copy()).
+COPY_RULES: dict[str, CopyRule] = {
+    "NSMenuItem": CopyRule(
+        "init(title:action:keyEquivalent:)",
+        re.compile(_OVERRIDE + r"title\b[^)]*\baction\b[^)]*\bkeyEquivalent\b"),
+        "-[NSMenuItem copyWithZone:] / -[NSMenu copyWithZone:] -> -init",
+    ),
+    "NSMenu": CopyRule(
+        "init(title:)",
+        re.compile(_OVERRIDE + r"title\b[^,)]*\)"),
+        "-[NSMenu copyWithZone:] -> -init",
+    ),
+    "NSToolbarItem": CopyRule(
+        "init(itemIdentifier:)",
+        re.compile(_OVERRIDE + r"itemIdentifier\b"),
+        "-[NSToolbarItem copyWithZone:] (customization palette)",
+    ),
+    "NSShadow": CopyRule("init()", re.compile(_OVERRIDE + r"\)"), "-[NSShadow copyWithZone:] -> -init"),
+    "NSBezierPath": CopyRule("init()", re.compile(_OVERRIDE + r"\)"), "-[NSBezierPath copyWithZone:] -> -init"),
+}
+
+ALL_SUPERCLASSES = frozenset().union(*(rule.superclasses for rule in RULES), COPY_RULES)
 SUPERCLASS_TO_RULE: dict[str, Rule] = {
     sup: rule for rule in RULES for sup in rule.superclasses
 }
@@ -440,6 +485,31 @@ def resolve_rule(
     return None
 
 
+def resolve_copy_rule(sup: str, class_map: dict[str, list[ClassInfo]]) -> tuple[CopyRule, str] | None:
+    """The copy rule of `sup`'s AppKit base, walking project Swift superclasses. Trap stubs are per class, so an
+    intermediate class that overrides the designated init does not cover a subclass with its own init."""
+    cur = sup
+    seen: set[str] = set()
+    while cur and cur not in seen:
+        seen.add(cur)
+        rule = COPY_RULES.get(cur)
+        if rule is not None:
+            return rule, cur
+        if cur in SUPERCLASS_TO_RULE:
+            return None
+        candidates = class_map.get(cur)
+        if not candidates or len(candidates) != 1:
+            return None
+        cur = candidates[0].superclass
+    return None
+
+
+def own_designated_inits(own_body: str) -> list[tuple[str, ...]]:
+    """Parameter labels of the non-convenience initializers declared in a class body. `init(coder:)` counts: any
+    designated init, that one too, stops Swift inheriting the superclass's designated initializers."""
+    return [init_param_labels(param_text) for param_text, _start, _body in iter_designated_inits(own_body)]
+
+
 def hits_in_source(
     text: str,
     rel: str,
@@ -468,6 +538,18 @@ def hits_in_source(
             continue
         body_start = open_brace + 1
         own_body = blank_nested_types(code[body_start:close_brace])
+        copy_resolved = resolve_copy_rule(sup, lookup)
+        if copy_resolved is not None and own_designated_inits(own_body):
+            copy_rule, appkit_base = copy_resolved
+            if not copy_rule.required_override.search(own_body):
+                line = code.count("\n", 0, match.start()) + 1
+                lineage = sup if sup == appkit_base else f"{sup} -> {appkit_base}"
+                findings.append(
+                    f"{rel}:{line}: `{cls}: {lineage}` declares its own designated init, so AppKit's copy "
+                    f"({copy_rule.path}) reaches the unimplemented `{copy_rule.designated_name}` (SIGTRAP via "
+                    f"_swift_stdlib_reportUnimplementedInitializer); make the init `convenience` (properties take "
+                    f"defaults, `copy(with:)` carries them) or override `{copy_rule.designated_name}`"
+                )
         if "super" not in own_body:
             continue
         for _param_text, init_body_start, init_body in iter_designated_inits(own_body):
@@ -495,12 +577,12 @@ def hits_in_source(
 
 
 def tracked_macos_swift_files(root: Path) -> list[tuple[Path, str]] | None:
-    """Return tracked `Packages/macOS/**/*.swift` files when `root` is a git checkout, else None."""
+    """Return tracked Swift files under SCAN_ROOTS when `root` is a git checkout, else None."""
     if not (root / ".git").exists():
         return None
     try:
         out = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z", "--", "Packages/macOS"],
+            ["git", "-C", str(root), "ls-files", "-z", "--", *SCAN_ROOTS],
             check=True,
             capture_output=True,
         ).stdout.decode("utf-8", "replace")
@@ -532,19 +614,20 @@ def swift_files(root: Path, explicit: list[str]) -> list[tuple[Path, str]]:
     if tracked is not None:
         return tracked
 
-    macos_dir = root / "Packages" / "macOS"
-    if not macos_dir.is_dir():
-        return []
     out = []
-    for dirpath, dirnames, filenames in os.walk(macos_dir):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-        for name in sorted(filenames):
-            if not name.endswith(".swift"):
-                continue
-            abs_path = Path(dirpath) / name
-            rel = abs_path.relative_to(root).as_posix()
-            out.append((abs_path, rel))
-    return out
+    for scan_root in SCAN_ROOTS:
+        scan_dir = root / scan_root
+        if not scan_dir.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(scan_dir):
+            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+            for name in sorted(filenames):
+                if not name.endswith(".swift"):
+                    continue
+                abs_path = Path(dirpath) / name
+                rel = abs_path.relative_to(root).as_posix()
+                out.append((abs_path, rel))
+    return sorted(out, key=lambda pair: pair[1])
 
 
 def changed_files_in_range(root: Path, changed_range: str) -> set[str]:
@@ -558,7 +641,7 @@ def changed_files_in_range(root: Path, changed_range: str) -> set[str]:
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"check-appkit-init-traps: refused: git diff {changed_range} failed ({error})", file=sys.stderr)
         sys.exit(2)
-    return {p for p in out.split("\0") if p.endswith(".swift") and p.startswith("Packages/macOS/")}
+    return {p for p in out.split("\0") if p.endswith(".swift") and p.startswith(tuple(f"{r}/" for r in SCAN_ROOTS))}
 
 
 def check_root(
@@ -575,7 +658,7 @@ def check_root(
     else:
         targets = all_files
 
-    # Build transitive class map across all Packages/macOS Swift files when any target has a non-AppKit superclass.
+    # Build transitive class map across all scanned Swift files when any target has a non-AppKit superclass.
     target_texts: list[tuple[str, str]] = []
     needs_transitive = False
     for path, rel in targets:
@@ -608,8 +691,8 @@ def check_root(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=ROOT, help="Repository root (default: repo containing this script)")
-    parser.add_argument("--changed-range", default="", help="Only check changed Packages/macOS Swift files in BASE..TIP")
-    parser.add_argument("files", nargs="*", help="Optional Swift files to check instead of scanning Packages/macOS")
+    parser.add_argument("--changed-range", default="", help="Only check changed Swift files under the scanned packages in BASE..TIP")
+    parser.add_argument("files", nargs="*", help="Optional Swift files to check instead of scanning the packages")
     args = parser.parse_args(argv)
     findings = check_root(args.root, args.files, changed_range=args.changed_range)
     for finding in findings:

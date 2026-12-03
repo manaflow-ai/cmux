@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 import CmuxNextDesign
 import CmuxNextWakeups
 import Foundation
@@ -60,6 +60,40 @@ extension AgentPaneView {
         return true
     }
 
+    /// Anchors a native New Tab omnibar menu (Extensions, Browser Profile, More) to the clicked
+    /// button's CSS rect in viewport pixels on the next main turn so the bridge call returns first.
+    func presentNewTabToolbarMenu(_ button: AgentPaneNewTabToolbarButton, rect: CGRect) -> Bool {
+        guard window != nil, model.onNewTabToolbarMenu != nil else { return false }
+        let zoom = uiPointerPageZoom
+        let scaled = CGRect(
+            x: rect.minX * zoom,
+            y: rect.minY * zoom,
+            width: max(1, rect.width * zoom),
+            height: max(1, rect.height * zoom)
+        )
+        let frame = isFlipped
+            ? scaled
+            : CGRect(x: scaled.minX, y: bounds.height - scaled.maxY, width: scaled.width, height: scaled.height)
+        let anchor = toolbarMenuAnchor ?? ToolbarMenuAnchorView()
+        toolbarMenuAnchor = anchor
+        if anchor.superview !== self { addSubview(anchor) }
+        anchor.frame = frame
+        MainDelivery().later { [weak self, weak anchor] in
+            guard let self, let anchor, self.window != nil, anchor.window != nil,
+                  let context = self.model.onNewTabToolbarMenu?() else { return }
+            _ = self.toolbarMenuPresenter.present(button, context: context, anchor: anchor)
+        }
+        return true
+    }
+
+    /// Opens a New Tab bar menu (Extensions, Browser Profile, More) under `anchor`, a button of the native bar
+    /// over the page (``AgentPaneTopBar``). False when the page has no menu context (not a New Tab page).
+    @discardableResult
+    public func presentNewTabToolbarMenu(_ button: AgentPaneNewTabToolbarButton, anchor: NSView) -> Bool {
+        guard anchor.window != nil, let context = model.onNewTabToolbarMenu?() else { return false }
+        return toolbarMenuPresenter.present(button, context: context, anchor: anchor)
+    }
+
     private static func menuBarSubmenu(_ id: NSUserInterfaceItemIdentifier, in menu: NSMenu?) -> NSMenu? {
         for item in menu?.items ?? [] {
             if item.identifier == id, let submenu = item.submenu { return submenu }
@@ -73,4 +107,8 @@ extension AgentPaneView {
               let data = try? JSONSerialization.data(withJSONObject: event) else { return }
         evaluateScript("window.dispatchEvent(new CustomEvent('cmux-popup', {detail: \(String(decoding: data, as: UTF8.self))}))")
     }
+}
+
+private final class ToolbarMenuAnchorView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

@@ -21,6 +21,13 @@ name: cmux Dev try build (ahead)
 # a0a4b2d1 a refused submit, client exit 1, was read as a device app that did not build.)
 
 on:
+  # GitHub accepts a dispatch only for a workflow it has registered, and a dispatch-only file off the default branch
+  # never registers again once its other triggers are gone (tests/test_ci_workflows_registered.py). This push,
+  # limited to this file on feat-cmux-next, keeps it registered; the job's `if` skips that run, so it submits nothing.
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - .github/workflows/cmux-next-ios-try-ahead.yml
   workflow_dispatch:
 
 permissions: {}
