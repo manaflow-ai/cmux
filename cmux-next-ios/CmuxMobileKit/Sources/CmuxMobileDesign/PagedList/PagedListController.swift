@@ -1102,13 +1102,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let probeCount = given.reduce(0) { $0 + $1.items.count }
         let probeSame = probeCount == order.count
         let (a0, i0, h0, m0, r0, me0) = (applies, inPlaceApplies, heldReorders, membershipApplies, restores, rowMeasures)
+        let ha0 = heldArrivalsAbove
         defer {
             let kind: String
             probeCounts["n.restores", default: 0] += restores - r0
             probeMs["n.restores", default: 0] += 0
             probeCounts["n.measures", default: 0] += rowMeasures - me0
             probeMs["n.measures", default: 0] += 0
-            if heldReorders > h0 { kind = "held" } else if inPlaceApplies > i0 { kind = "inplace" } else if membershipApplies > m0 {
+            if heldArrivalsAbove > ha0 { kind = "heldAbove" } else if heldReorders > h0 { kind = "held" } else if inPlaceApplies > i0 { kind = "inplace" } else if membershipApplies > m0 {
                 kind = "edit" + (probeMoving ? "Moving" : "Rest")
             } else if applies > a0 {
                 kind = (probeSame ? "snapSame" : "snapMembership") + (probeMoving ? "Moving" : "Rest")
@@ -1135,6 +1136,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         heldAway = nil
         var slides = false
+        if holdsReorders, loaded, !isMoving { probeCounts["why.notMoving", default: 0] += 1; probeMs["why.notMoving", default: 0] += 0 }
+        if holdsReorders, loaded, isMoving, followsNewest { probeCounts["why.follows", default: 0] += 1; probeMs["why.follows", default: 0] += 0 }
+        if !holdsReorders { probeCounts["why.noHolds", default: 0] += 1; probeMs["why.noHolds", default: 0] += 0 }
         if holdsReorders, loaded, isReorder(given) {
             if isMoving {
                 // The rows keep their places under the finger (their values and the headers' text
@@ -2646,10 +2650,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// the row being read (above the reader's top edge, out of view); rows it no longer has are out of
     /// view too. Held while the list moves, it lands at rest like a reorder.
     private func arrivesOnlyAboveReader(_ given: [PagedListSection<Item>]) -> Bool {
+        let ok = arrivesOnlyAboveReaderImpl(given)
+        if !ok { probeCounts["why.\(probeWhy)", default: 0] += 1; probeMs["why.\(probeWhy)", default: 0] += 0 }
+        return ok
+    }
+    private var probeWhy = ""
+    private func arrivesOnlyAboveReaderImpl(_ given: [PagedListSection<Item>]) -> Bool {
         let shownSections = shape.compactMap { part -> String? in
             if case .rows(let id, _, _) = part.key { id } else { nil }
         }
-        guard given.map(\.id) == shownSections else { return false }
+        guard given.map(\.id) == shownSections else { probeWhy = "sections"; return false }
         var position: [Item.ID: Int] = [:]
         var arrivals: [Item.ID] = []
         for section in given {
@@ -2658,7 +2668,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 if items[item.id] == nil { arrivals.append(item.id) }
             }
         }
-        guard !arrivals.isEmpty else { return false }
+        guard !arrivals.isEmpty else { probeWhy = "noArrivals"; return false }
         querying += 1
         defer { querying -= 1 }
         let top = readerTop
@@ -2671,11 +2681,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             reading = at
             break
         }
-        guard let reading, arrivals.allSatisfy({ (position[$0] ?? reading) < reading }) else { return false }
+        guard let reading else { probeWhy = "noReading"; return false }
+        guard arrivals.allSatisfy({ (position[$0] ?? reading) < reading }) else { probeWhy = "belowReader"; return false }
         for id in order where position[id] == nil {
             guard let indexPath = dataSource.indexPath(for: .row(id)),
                   let rect = collectionView.layoutAttributesForItem(at: indexPath)?.frame,
-                  rect.maxY <= top + 0.5 || rect.minY >= bottom else { return false }
+                  rect.maxY <= top + 0.5 || rect.minY >= bottom else { probeWhy = "leavesInView"; return false }
         }
         return true
     }
