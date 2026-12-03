@@ -585,9 +585,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         // never lays out at the Mac's width and then reflows. A grid that already is the phone's,
         // or a projected page, passes straight through, and the shown grid and alternate screen
         // are the page's own from here.
+        // The shell ended while it waited ("[Detached]" is among them): no claim will bring
+        // another grid, so its last screen goes as it is, with nothing held.
+        let final = ended
         for event in kept.events {
             switch event {
-            case .output, .paintMark, .hostGrid, .alternateScreen: show(event)
+            case .output, .paintMark, .hostGrid, .alternateScreen: if final { deliver([event]) } else { show(event) }
             default: handler(event)
             }
         }
