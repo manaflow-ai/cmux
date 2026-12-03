@@ -11,6 +11,11 @@ import UIKit
 /// (`PagedListUITests/testWindowedHugeListKeepsMemoryBounded`, 54-317 pt in one frame; stress
 /// `testUpFastHugeWindowed` 22-44 pt, `testDownFastHugeWindowed` 74-108 pt:
 /// `trail=d-3.9,K-0.1,m+74.3 decelerating=true pending=74.3`).
+///
+/// These pin the rule in every frame of a simulated fling. A unit-test host sizes the rows inside the
+/// pass (they pass on the base 7a8a333d too); the path the fleet hit, a cell UIKit prepared ahead of a
+/// real deceleration and sized outside a pass, needs a real fling: `PagedListUITests` and
+/// `PagedListStressUITests` reproduce it (red on the base).
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1))) struct PagedListFlingCorrectionTests {
     struct Row: Identifiable, Equatable {
