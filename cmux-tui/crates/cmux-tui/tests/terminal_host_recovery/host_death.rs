@@ -438,6 +438,9 @@ mod dead_host_restart;
 #[path = "terminal_respawn.rs"]
 mod terminal_respawn;
 
+#[path = "program_resume.rs"]
+mod program_resume;
+
 #[path = "output_store.rs"]
 mod output_store;
 

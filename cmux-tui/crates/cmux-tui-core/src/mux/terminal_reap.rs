@@ -426,6 +426,9 @@ impl Mux {
             if let Err(error) = registry.prune_terminal_resume_commands() {
                 self.report_internal_diagnostic(format!("resume command prune failed: {error}"));
             }
+            if let Err(error) = registry.prune_program_resume(program_resume::now_ms()) {
+                self.report_internal_diagnostic(format!("program resume prune failed: {error}"));
+            }
             registry.kept_terminals()?
         };
         unplaced.retain(|terminal_id| {

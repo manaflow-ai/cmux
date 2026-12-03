@@ -27,6 +27,7 @@ home-channels	page	a full tab page
 icon-picker	review	a picker opened from native chrome
 keybindings	page	a full tab page
 markdown	page	a full tab page
+mission-control	page	a full tab page: every session as a grid of tiles (wow-20 idea 8, #64483); a tab, never an overlay or popover
 onboarding	page	a full tab page
 passwords	page	a full tab page
 server-cards	review	cards hosted in native chrome
