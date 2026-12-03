@@ -331,7 +331,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
                 if let link = requests.linkTitles.title(for: tab.url, showing: item.title, untitled: Strings.untitledBrowser), loading() { item.title = link }
             }
             browserIcon(key: tab.id, recordFavicon: incognito ? nil : tab.faviconURL, recordURL: tab.url, known: (tab, incognito)).apply(to: &item)
-            BrowserTabMarks.apply(to: &item, tab: tab.id, state: services.cache.existingBrowser(tab.id)?.tab.state, store: daemon.store)
+            BrowserTabMarks.apply(to: &item, tab: tab.id, state: services.cache.existingBrowser(tab.id)?.tab.state, leases: services.browserHost?.leaseBoard, store: daemon.store)
         }
         // `tabs.shellIconTheme` machine: a shell tab draws its machine's icon (a remote terminal's: the machine it runs on).
         let shellMachine = tab.kind == .remoteTerminal ? tab.remote.flatMap { services.machines.daemon(session: $0.sessionID)?.machineID } : daemon.machineID
@@ -484,7 +484,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         let ownsView = guestTerminal?.key == key || elsewhere // not the cache's surface: the ledger never hears of it
         if case .browser(let entry) = content {
             (entry.tab as? CEFTab)?.willShow(inPane: BrowserPaneID(rawValue: "pane-\(state.map { String(describing: $0.id) } ?? "-")-\(paneKey)")) // its pane's Chromium window
-            _ = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(entry.tab, state: entry.state) }
+            _ = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(entry.tab, state: entry.state, leaseBoard: services.browserHost?.leaseBoard) }
         }
         let morph = AgentPaneView.showOmnibarRow(content, key: key, after: rowBefore, machine: daemon.machineID, services: services) // a New Tab page shows a browser tab's own omnibar row; between the two, the row morphs
         DebugTabSwitch.mark(self, "content"); if let content { DebugTabSwitch.kind(self, content.kind.rawValue) }

@@ -15,8 +15,6 @@ public import Observation
 @MainActor
 @Observable
 public final class BrowserAgentLeaseBoard {
-    public static let shared = BrowserAgentLeaseBoard()
-
     /// One tab's lease, as the page and its tab show it.
     public struct Lease: Equatable, Sendable {
         /// The agent's name (its cursor tag's text).
@@ -91,7 +89,7 @@ public final class BrowserAgentLeaseBoard {
 
     /// `chrome` shows pages: the guard checks it while an agent drives its tab.
     func track(_ chrome: BrowserChromeView) {
-        let presenter = chromes[ObjectIdentifier(chrome)]?.presenter ?? BrowserAgentLeasePresenter(chrome: chrome)
+        let presenter = chromes[ObjectIdentifier(chrome)]?.presenter ?? BrowserAgentLeasePresenter(chrome: chrome, board: self)
         chromes[ObjectIdentifier(chrome)] = WeakChrome(chrome: chrome, presenter: presenter)
         chromes = chromes.filter { $0.value.chrome != nil }
     }

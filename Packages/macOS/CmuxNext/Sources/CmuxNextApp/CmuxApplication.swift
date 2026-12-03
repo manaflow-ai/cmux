@@ -68,9 +68,8 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
     var leftButtonObserver: ((NSEvent) -> Void)?
     /// Set once by `AppServices`: a key-down, before anything handles it.
     var keyDownObserver: ((NSEvent) -> Void)?
-    /// Set once by `AppBrowserHost`: true when a person's event must not reach its page, because an
-    /// agent drives that page (`BrowserAgentLeaseBoard.blocksInput`). Asked after the key router, right
-    /// before AppKit delivers the event; the app's own synthetic input (an agent's page command) passes.
+    /// Set once by `AppBrowserHost`: true keeps a person's event off a page an agent drives (`BrowserAgentLeaseBoard.blocksInput`);
+    /// only Take Over gives the page to the person. A kept click still reaches `mouseDownObserver` (link hints, chords).
     var pageInputGuard: ((NSEvent, NSWindow?) -> Bool)?
     /// Where the left mouse-down in dispatch went down (screen coordinates), taken before AppKit
     /// dispatched it: a titlebar press's window drag has moved the window by the time it returns.
@@ -156,10 +155,8 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
         if event.type == .keyDown, FindPillView.forwardArrowKeyDown(event, in: keyWindow ?? event.window) { return }
         if event.type == .keyUp || event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown, keyUpOrClickInterceptor?(event) == true { return }
         if fullScreenTitlebarPresses.take(event, in: event.window) { return }
-        // A page an agent drives takes none of the person's input; only its Take Over does (Lawrence 2026-12-03).
-        if !currentEventIsSynthetic, let pageInputGuard, pageInputGuard(event, keyWindow) {
-            // A click kept off the page is still a click: it ends link hints and a waiting chord.
-            if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown { mouseDownObserver?(event) }
+        if !currentEventIsSynthetic, pageInputGuard?(event, keyWindow) == true {
+            if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) { mouseDownObserver?(event) }
             return
         }
         if event.type == .leftMouseDown || event.type == .leftMouseUp {

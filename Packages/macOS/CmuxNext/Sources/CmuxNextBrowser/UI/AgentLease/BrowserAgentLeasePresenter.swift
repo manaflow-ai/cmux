@@ -9,10 +9,13 @@ import CmuxNextDesign
 @MainActor
 final class BrowserAgentLeasePresenter {
     private weak var chrome: BrowserChromeView?
+    /// The board that keeps this presenter (it owns it, so weak).
+    private weak var board: BrowserAgentLeaseBoard?
     private var observation: ObservationLoop?
 
-    init(chrome: BrowserChromeView) {
+    init(chrome: BrowserChromeView, board: BrowserAgentLeaseBoard) {
         self.chrome = chrome
+        self.board = board
     }
 
     /// The card on `chrome`'s page, if an agent's lease shows there.
@@ -31,8 +34,7 @@ final class BrowserAgentLeasePresenter {
     }
 
     private func render() {
-        guard let chrome else { return }
-        let board = BrowserAgentLeaseBoard.shared
+        guard let chrome, let board else { return }
         let tabID = chrome.tab.id.rawValue
         guard let lease = board.lease(for: tabID) else {
             if let card = Self.card(on: chrome) { chrome.pageOverlays.remove(card) }
@@ -45,7 +47,7 @@ final class BrowserAgentLeasePresenter {
         } else {
             lease.agentWaits ? .agentWaits : .handBack
         }
-        let card = Self.card(on: chrome) ?? makeCard(on: chrome)
+        let card = Self.card(on: chrome) ?? makeCard(on: chrome, board: board)
         card.show(.init(agent: lease.agent, color: color, mode: mode))
         let refusals = board.refusedInputs[tabID] ?? 0
         if card.answeredTab != tabID {
@@ -66,15 +68,14 @@ final class BrowserAgentLeasePresenter {
         chrome.syncPageOverlays()
     }
 
-    private func makeCard(on chrome: BrowserChromeView) -> BrowserAgentLeaseCard {
+    private func makeCard(on chrome: BrowserChromeView, board: BrowserAgentLeaseBoard) -> BrowserAgentLeaseCard {
         let card = BrowserAgentLeaseCard()
-        let board = BrowserAgentLeaseBoard.shared
-        card.onTakeOver = { [weak chrome] in
-            guard let chrome else { return }
+        card.onTakeOver = { [weak chrome, weak board] in
+            guard let chrome, let board else { return }
             board.run(.takeOver, on: chrome.tab.id.rawValue)
         }
-        card.onHandBack = { [weak chrome] in
-            guard let chrome else { return }
+        card.onHandBack = { [weak chrome, weak board] in
+            guard let chrome, let board else { return }
             board.run(.handBack, on: chrome.tab.id.rawValue)
         }
         chrome.pageOverlays.add(card, placement: .topCenter)
