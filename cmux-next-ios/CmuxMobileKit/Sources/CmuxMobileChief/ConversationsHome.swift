@@ -44,6 +44,9 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// The rows on the shared ``PagedList``: a windowed model (MEM-CAP) over a source of the rows.
     @State private var rowsList = HomeRowsList()
     @State private var query = ""
+    /// The connection toast's height: the rows reach under the bars, so the header leaves this room
+    /// at the top for it, as the old List's inset did.
+    @State private var bannerHeight: CGFloat = 0
     @State private var homeRetries = 0
     /// The New Chief name prompt is up.
     @State private var namingChief = false
@@ -286,10 +289,11 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         let stamp = MessagesStamp()
         let list = list
         let chiefs = chiefs
-        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let searching = !trimmedQuery.isEmpty
         let tiles = pinnedTiles(list, chiefs: chiefs)
         let rows = items(list, chiefs: chiefs, stamp: stamp)
-        let model = rowsList.model(for: HomeRowsList.Key(macID: homeMacID, query: searching ? query : "", macListIn: feed.rows != nil), items: rows)
+        let model = rowsList.model(for: HomeRowsList.Key(macID: homeMacID, query: searching ? trimmedQuery : "", macListIn: feed.rows != nil), items: rows)
         let footer = footerContent(searching: searching, hasTiles: !tiles.isEmpty, hasRows: !rows.isEmpty)
         homeList(model, tiles: tiles, searching: searching, footer: footer, rowsShown: !rows.isEmpty)
         // Each change of the rows is told to the list (in place, a slide in at the top, or the pill).
@@ -312,7 +316,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         // Kept rows while the Mac is not live: Workspaces' connection toast over them (the user,
         // 2026-11-13: "reuse the toast strategy"). It takes its own room and covers no row; a
         // swipe hides it. With nothing kept, the empty state says it instead.
-        .cmuxMobileBanner(homeBanner, retry: { Task { await retryHome() } })
+        .cmuxMobileBanner(homeBanner, retry: { Task { await retryHome() } }, height: $bannerHeight)
         .onChange(of: connectionStatus?.kind, initial: true) { old, kind in
             // VoiceOver hears that Home is not live when it stops being live (also on arriving
             // with the Mac already away), not on each retry.
@@ -434,13 +438,14 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         if !footer.isEmpty {
             list = list.pagedFooter(id: footer) { footerView(footer) }
         }
-        if rowsShown {
-            // A Chief that posts while the reader is away from the top is counted here, never moved
-            // into view (SH-11); at the top it slides in under the grid.
-            list = list.pagedNewestIndicator { newest in
-                NewRowsPill(newest, identifier: "home.newPill") {
-                    $0 == 1 ? String(localized: "1 new conversation") : String(localized: "\($0) new conversations")
-                }
+        // A Chief that posts while the reader is away from the top is counted here, never moved
+        // into view (SH-11); at the top it slides in under the grid. Always set, also with no rows
+        // (the pill shows only while the reader is away and something arrived): with an indicator
+        // the list is the host's one collection view, so rows coming or going never swap it for
+        // another, which lost the search drawer's content scroll view and the scroll position.
+        list = list.pagedNewestIndicator { newest in
+            NewRowsPill(newest, identifier: "home.newPill") {
+                $0 == 1 ? String(localized: "1 new conversation") : String(localized: "\($0) new conversations")
             }
         }
         // R1/R2: rows this phone kept, until the Mac's own rows replace them.
@@ -475,7 +480,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
             .padding(.trailing, 16)
         }
         .buttonStyle(.cmuxPressFill)
-        .contextMenu {
+        .modifier(HomeRowContextMenu(enabled: item.kind != .otherCloud) {
             switch item.kind {
             case .row:
                 HomeRowMenu(id: item.id, isMacChief: item.isMacChief, macChief: sources.mac, isPinned: item.isPinned,
@@ -484,7 +489,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
             case .macChief: CallChiefItem(chief: sources.mac)
             case .otherCloud: EmptyView()
             }
-        }
+        })
         .accessibilityIdentifier(item.identifier)
     }
 
@@ -493,16 +498,16 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         item.swipes.map { swipe in
             switch swipe {
             case .markRead:
-                PagedListAction("Read", systemImage: "message", tint: .blue) { feed.markRead(item.id) }
+                PagedListAction(String(localized: "Read"), systemImage: "message", tint: .blue) { feed.markRead(item.id) }
             case .markUnread:
-                PagedListAction("Unread", systemImage: "message.badge", tint: .blue) { feed.setMarkedUnread(true, item.id) }
+                PagedListAction(String(localized: "Unread"), systemImage: "message.badge", tint: .blue) { feed.setMarkedUnread(true, item.id) }
             case .pin, .unpin:
-                PagedListAction(swipe == .pin ? "Pin" : "Unpin", systemImage: swipe == .pin ? "pin" : "pin.slash", tint: .orange) {
+                PagedListAction(swipe == .pin ? String(localized: "Pin") : String(localized: "Unpin"), systemImage: swipe == .pin ? "pin" : "pin.slash", tint: .orange) {
                     theme.haptics.selection()
                     feed.setPinned(swipe == .pin, item.id)
                 }
             case let .alerts(hidden):
-                PagedListAction(hidden ? "Show Alerts" : "Hide Alerts", systemImage: hidden ? "bell" : "bell.slash", tint: .indigo) {
+                PagedListAction(hidden ? String(localized: "Show Alerts") : String(localized: "Hide Alerts"), systemImage: hidden ? "bell" : "bell.slash", tint: .indigo) {
                     theme.haptics.selection()
                     let chief = item.kind == .cloud ? sources.cloud : sources.mac
                     chief.setMuted(!chief.isMuted)
@@ -513,7 +518,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
 
     /// The header shows: the pinned grid, or the Cloud Chief's status card.
     private func hasHeader(tiles: [HomeTile], searching: Bool) -> Bool {
-        !tiles.isEmpty || (!searching && (sources.creatingChief != nil || sources.offCard != nil
+        bannerHeight > 0.5 || !tiles.isEmpty || (!searching && (sources.creatingChief != nil || sources.offCard != nil
             || sources.cloudStatus != nil || sources.changeError != nil))
     }
 
@@ -523,13 +528,16 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                         creatingChief: sources.creatingChief, offCard: sources.offCard,
                         cloudStatus: sources.cloudStatus, cloudAction: HomeHeaderInput.action(sources.cloudAction),
                         changeError: sources.changeError, otherChiefs: sources.cloudChiefs.count > 1,
-                        isChanging: sources.isChanging, primaryName: primaryName)
+                        isChanging: sources.isChanging, primaryName: primaryName, bannerHeight: bannerHeight)
     }
 
     /// The pinned grid, then the one status card under it (creating, off, the Cloud status or a
     /// refused change).
     @ViewBuilder private func header(tiles: [HomeTile], searching: Bool) -> some View {
         VStack(spacing: 0) {
+            // The connection toast's room: it floats under the bar, over a list that reaches under
+            // the bars, so at rest it covers no tile or row.
+            if bannerHeight > 0.5 { Color.clear.frame(height: bannerHeight) }
             if !tiles.isEmpty {
                 // Messages' three across every phone (359 pt on a 375 pt iPhone to 424 pt on a 440 pt
                 // one: a 112 pt minimum fits three, never four); a wider screen (an unfolded
@@ -1055,6 +1063,8 @@ struct HomeHeaderInput: Hashable {
     var otherChiefs: Bool
     var isChanging: Bool
     var primaryName: String
+    /// The connection toast's room at the header's top.
+    var bannerHeight: CGFloat = 0
 
     static func action(_ action: ChiefSources.CloudAction?) -> Action? {
         switch action {
@@ -1063,6 +1073,16 @@ struct HomeHeaderInput: Hashable {
         case .retry: .retry
         case nil: nil
         }
+    }
+}
+
+/// A row's context menu, or none: an empty `.contextMenu` still lifts the row on a long press.
+struct HomeRowContextMenu<Menu: View>: ViewModifier {
+    let enabled: Bool
+    @ViewBuilder let menu: () -> Menu
+
+    func body(content: Content) -> some View {
+        if enabled { content.contextMenu { menu() } } else { content }
     }
 }
 

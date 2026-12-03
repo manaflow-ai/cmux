@@ -44,6 +44,7 @@ import UIKit
         change("other chiefs") { $0.otherChiefs = true }
         change("changing") { $0.isChanging = true }
         change("primary name") { $0.primaryName = "Renamed Chief" }
+        change("toast room") { $0.bannerHeight = 52 }
         for (name, input) in changes {
             #expect(AnyHashable(input) != AnyHashable(Self.base), "changing \(name) kept the header's id, so it would show late")
         }
