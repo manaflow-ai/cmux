@@ -3038,6 +3038,7 @@ jobs:
             /.gitmodules
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/git_fetch_retry.py
             /scripts/ci/cmux-next-steps/fast-tier-fleet-mac-submit.sh
             /scripts/ci/reset-stale-submodules.sh
           sparse-checkout-cone-mode: false
@@ -3053,7 +3054,6 @@ jobs:
       - name: Run the fast tier's Swift suites on the build fleet
         id: client
         env:
-          # A Linux waiter holds no Mac, so it waits out a full fleet queue instead of handing the suites to one.
           QUEUE_WAIT: ${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' && 2400 || 1200 }}
           # Why: note-192
           REF: ${{ github.sha }}
@@ -3938,6 +3938,7 @@ jobs:
             /.gitmodules
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/git_fetch_retry.py
             /scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh
             /scripts/ci/reset-stale-submodules.sh
           sparse-checkout-cone-mode: false
@@ -4504,6 +4505,7 @@ jobs:
             /.gitmodules
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/git_fetch_retry.py
             /scripts/ci/cmux-next-steps/daemon-test-fleet-wait.sh
             /scripts/ci/reset-stale-submodules.sh
           sparse-checkout-cone-mode: false
@@ -5762,6 +5764,7 @@ jobs:
             /.gitmodules
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/git_fetch_retry.py
             /scripts/ci/cmux-next-steps/release-compile-fleet-wait.sh
             /scripts/ci/reset-stale-submodules.sh
           sparse-checkout-cone-mode: false
@@ -6211,6 +6214,7 @@ jobs:
             /.gitmodules
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/git_fetch_retry.py
             /scripts/ci/cmux-next-steps/dev-release-fleet-wait.sh
             /scripts/ci/reset-stale-submodules.sh
           sparse-checkout-cone-mode: false
