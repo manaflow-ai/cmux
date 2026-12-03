@@ -1041,6 +1041,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             self.heldArrivals = 0
             self.heldHeight = 0
             self.newest.arrived = 0
+            self.resetPushes()
             self.probe?.slid?(frames)
         }
         newest.jump = { [weak self] in self?.jumpToNewest() }
@@ -1573,7 +1574,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         } else if arrivals > 0 {
             if follows {
                 if animates {
-                    spring.run(from: collectionView.contentOffset.y)
+                    runSlide(from: collectionView.contentOffset.y)
                 } else {
                     scrollToNewest()
                 }
@@ -1583,7 +1584,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 // drag that starts instead counts them on the indicator.
                 heldArrivals += arrivals
                 probe?.held?(arrivals)
-                spring.run(from: collectionView.contentOffset.y, jump: !animates)
+                runSlide(from: collectionView.contentOffset.y, jump: !animates)
             } else {
                 newest.arrived += arrivals
             }
@@ -1940,9 +1941,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let reading = collectionView.isTracking || collectionView.isDecelerating || scrollingToTop || seek != nil
         guard loaded, !reading, !followsNewest, !hostHoldsPlace, !spring.isRunning, collectionView.window != nil else {
             kept = nil
+            placeStale = false
             return
         }
-        if let kept { restore(kept) }
+        if let kept, !placeStale { restore(kept) }
+        placeStale = false
         takePlace()
     }
 
@@ -1952,6 +1955,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // can carry the row the last pass read past the top edge) or inside a pass (before the pass's
         // own reading) would keep a row the restore no longer reads.
         takePassReading()
+        placeStale = false
         kept = followsNewest ? nil : captureAnchor()
         if case .row(let id)? = kept?.id {
             probe?.readingID = AnyHashable(id)
@@ -2066,7 +2070,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if UIAccessibility.isReduceMotionEnabled || !animatesNewest {
             scrollToNewest()
         } else {
-            spring.run(from: collectionView.contentOffset.y)
+            runSlide(from: collectionView.contentOffset.y)
         }
     }
 
@@ -2088,7 +2092,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // out (rows above that sized outside a pass): holding them against the corrected offset
         // would correct a second time.
         let drawnOffset = ledger.takeDrawnOffset(collectionView.contentOffset.y)
-        let scrolling = collectionView.isTracking || collectionView.isDecelerating
+        // A move at rest the reader made (``placeStale``) is held across this pass like a scroll's step.
+        let scrolling = collectionView.isTracking || collectionView.isDecelerating || placeStale
         let sliding = direction == .down && spring.isRunning
         guard loaded, !updating, !keeping, !laying,
               sliding || (scrolling && !followsNewest && !spring.isRunning) else { return }
@@ -2128,7 +2133,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             return
         }
         laying = true
-        defer { laying = false }
+        defer {
+            laying = false
+            // Only a pass of the list's own layout: a pass run from the inset callback comes before
+            // UIKit's own follow-up move of the offset.
+            if collectionView.laying > 0 {
+                geometryAtPass = (collectionView.bounds.size, collectionView.adjustedContentInset)
+            }
+        }
         // Inside an update that keeps the reader with its own anchor, the update places them once its
         // layout is done; this pass only sizes (the bottom gap below). The bottom edge's move waits for
         // the next pass, which answers it.
@@ -2174,7 +2186,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if direction == .up, followsNewest {
             if !collectionView.isDecelerating, !spring.isRunning, !arriving { stayOnNewest(edgeMove: edgeMove) }
             kept = nil
-        } else if let edgeMove, pinning == .ridesBottomEdge, !followsNewest, let kept, !keeping {
+            placeStale = false
+        } else if let edgeMove, pinning == .ridesBottomEdge, !followsNewest, !placeStale, let kept, !keeping {
             // The bottom edge moved (the keyboard, a composer that grew): what the reader sees goes
             // with it, as in Messages.
             keeping = true
@@ -2239,6 +2252,15 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // paid, and left pending it took the person's next steps the same way for UIKit's, which
             // the pass then undid (review of 39dd5d0c on #45778: the list stuck under the finger).
             ledger.reset()
+            return
+        }
+        // A run of outside pushes against the slide is still open: the interval stays open with it, so
+        // the run is measured whole, explained by the scroll if it completes (the reader's) or as a
+        // shift if it breaks. Bounded: a run lasts at most two push gaps.
+        // What is owed for rows that sized ends at this pass all the same, as in a list with no measure:
+        // it decides what the next move is, which a measure must not change.
+        if pushRunOpen {
+            ledger.closeCorrections()
             return
         }
         let width = collectionView.bounds.width
@@ -2429,8 +2451,15 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var paid = false
         lastOffsetY = y
         let userMove = scrollView.isTracking || scrollView.isDecelerating || scrollingToTop
+        var movedAtRest = false
         let personMoves = (scrollView.isTracking || scrollView.isDecelerating) && corrections == 0 && ownMoves == 0
             && !updating && collectionView.laying == 0 && collectionView.layingLayer == 0 && !spring.isRunning
+        // Outside steps away from the newest end while the newest-rows slide runs: the spring folds
+        // each one in and never settles while they continue (review r4 of #73462).
+        var pushedAway = false
+        // A move that is someone's (the finger, the reader's at rest) or no one's but not a push away
+        // ends a run of pushes; the list's own corrections and steps between them do not.
+        var breaksPushes = false
         if corrections > 0 {
             // Putting the reader back: not part of the scroll.
             note("c", delta)
@@ -2450,6 +2479,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             paid = true
             note("p", delta)
         } else if userMove {
+            breaksPushes = true
             explainedMoves += 1
             let kind = (querying > 0 ? "Q" : "") + (scrollView.isDragging ? "d" : scrollView.isTracking ? "t" : "u")
             if let request = collectionView.offsetRequest {
@@ -2464,13 +2494,53 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 ledger.explain(delta)
                 note(kind, delta)
             }
+        } else if isReadersMoveAtRest(delta) {
+            // At rest, by no one in the list, with its geometry as its last pass left it: a screen's
+            // or VoiceOver's scroll, a rig's display link (I8-3). It is the reader's move: whether the
+            // list follows its newest row is taken again now, and the place it keeps at its next pass.
+            ledger.explain(delta)
+            explainedMoves += 1
+            movedAtRest = true
+            breaksPushes = true
+            // Still a move no one in the list made: reorders wait until it rests, as below.
+            lastUnexplainedMove = CACurrentMediaTime()
+            note("R", delta)
+        } else if isPushAwayFromSlide(delta, to: y) {
+            pushedAway = true
+            // Frame after frame: a push more than a few frames after the last starts a new run.
+            let now = CACurrentMediaTime()
+            if now - lastAwayPush > pushGap { resetPushes() }
+            awayPushes += 1
+            ledger.hold(delta)
+            lastAwayPush = now
+            if awayPushes >= pushesThatStopTheSlide {
+                // Pushed away frame after frame (a rig's display link, an app's own auto-scroll): the
+                // slide gives way and the move is the reader's. One stray step (UIKit's own, mid-slide)
+                // is not.
+                // The run is the reader's: all its pushes (the measure keeps the interval open while a
+                // run is, `pushRunOpen`).
+                ledger.explainHeld()
+                stopSlideForOutsideMoves()
+                explainedMoves += 1
+                movedAtRest = true
+                note("P", delta)
+            } else {
+                note("n", delta)
+            }
         } else {
             // A move no one in the list made: a screen's scroll from code, VoiceOver, an auto-scroller.
             // The reader's, as a finger's is: reorders wait until it rests (``isMoving``).
             lastUnexplainedMove = CACurrentMediaTime()
+            breaksPushes = true
             note("n", delta)
         }
-        pullToRefresh?.scrolled()
+        // The slide's own steps ("o") and the list's corrections for rows that sized ("c", a pass's) come
+        // between pushes and do not break the run (a run more than a few frames apart starts again).
+        if breaksPushes, !pushedAway { resetPushes() }
+        let moved = movedAtRest
+        // The place kept is where the reader moved the list: the next pass takes it, not puts back the
+        // old one (marked before pull-to-refresh, whose inset change can run a pass at once).
+        if moved { placeStale = true }
         // Only the person's moves decide whether the list follows its newest row: the list's own
         // slide or a correction under a resting finger is not them leaving it.
         if hostFollows, !userMove, !paid, corrections == 0, ownMoves == 0, !updating, !keeping,
@@ -2479,9 +2549,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // reader's place is kept from here, never put back where it was.
             takePlace()
         }
-        if personMoves, hostFollows {
+        if personMoves || moved, hostFollows {
             if onReading != nil, let id = readingRowID() { report(id) }
-        } else if personMoves {
+        } else if personMoves || moved {
             let wasFollowing = followsNewest
             // At the end of the rows shown is the newest row only when the list holds it: a windowed
             // list's newer-edge spinner is not followed (its rows come from disk, not live).
@@ -2490,12 +2560,69 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             if followsNewest, !wasFollowing { newest.arrived = 0 }
             if onReading != nil, let id = readingRowID() { report(id) }
         }
+        pullToRefresh?.scrolled()
         updateAway()
         readAheadIfNear()
         forward?.scrollViewDidScroll?(scrollView)
         // The host decides in its own scroll handling whether the reader left the newest row.
         syncHostFollows()
     }
+
+    /// A move of the offset at rest that the list didn't make and UIKit didn't make for a geometry
+    /// change: the list's size or insets differ from its last pass, and that pass keeps the reader.
+    /// (A row that sized itself outside a pass is the ledger's, ``PagedListShiftLedger``; a clamp after
+    /// the content shrank happens inside a pass or an update.)
+    private func isReadersMoveAtRest(_ delta: CGFloat) -> Bool {
+        abs(delta) > 0.01 && loaded && collectionView.window != nil && !spring.isRunning && seek == nil
+            && querying == 0 && !scrollingToTop && abs(ledger.pending) < 0.5
+            && collectionView.bounds.size == geometryAtPass.size && collectionView.adjustedContentInset == geometryAtPass.insets
+    }
+    /// A move by no one in the list, while the newest-rows slide runs, that takes the offset further
+    /// from where the slide is headed (with the geometry as the last pass left it).
+    private func isPushAwayFromSlide(_ delta: CGFloat, to y: CGFloat) -> Bool {
+        guard abs(delta) > 0.01, spring.isRunning, loaded, collectionView.window != nil, seek == nil,
+              querying == 0, !scrollingToTop, !collectionView.isTracking, abs(ledger.pending) < 0.5,
+              collectionView.bounds.size == geometryAtPass.size,
+              collectionView.adjustedContentInset == geometryAtPass.insets else { return false }
+        let goal = newestOffset
+        return abs(y - goal) > abs(y - delta - goal)
+    }
+    /// Outside steps in a row that pushed the offset away from the running slide's goal.
+    private var awayPushes = 0
+    private var lastAwayPush: CFTimeInterval = 0
+    private let pushesThatStopTheSlide = 3
+    /// A run of pushes has begun and may still complete.
+    private var pushRunOpen: Bool {
+        spring.isRunning && awayPushes > 0 && awayPushes < pushesThatStopTheSlide
+            && CACurrentMediaTime() - lastAwayPush <= pushGap
+    }
+    /// Several display frames at 60 Hz, so a driver that hitches a frame or two keeps its run (a test on
+    /// a busy simulator may allow more).
+    var pushGap: CFTimeInterval = 0.1
+    private func resetPushes() {
+        awayPushes = 0
+        ledger.dropHeld()
+    }
+    /// Starts the newest-rows slide (or carries it on): a run of pushes from an earlier slide does not
+    /// count toward this one.
+    private func runSlide(from offset: CGFloat, jump: Bool = false) {
+        if !spring.isRunning { resetPushes() }
+        spring.run(from: offset, jump: jump)
+    }
+    /// Ends the newest-rows slide where an outside move left it: rows it held count as new.
+    private func stopSlideForOutsideMoves() {
+        spring.stop()
+        resetPushes()
+        if heldArrivals > 0 {
+            newest.arrived += heldArrivals
+            heldArrivals = 0
+        }
+    }
+
+    /// The place kept is from before the reader's move at rest: the next pass takes it again.
+    private var placeStale = false
+    /// The list's size and insets as its last layout pass (from `layoutSubviews`) left them.
+    private var geometryAtPass: (size: CGSize, insets: UIEdgeInsets) = (.zero, .zero)
 
     /// The row being read, by a hit test at the reader's top edge (cheap enough for every scroll step):
     /// the row there, or the row after it when the top edge cuts it and that row's top shows, as
@@ -2577,7 +2704,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard loaded, followsNewest, !spring.isRunning, abs(newestOffset - offset) > 0.5,
               direction == .up || offset > newestOffset else { return }
         if animatesNewest, !UIAccessibility.isReduceMotionEnabled {
-            spring.run(from: collectionView.contentOffset.y)
+            runSlide(from: collectionView.contentOffset.y)
         } else {
             scrollToNewest()
         }
@@ -3090,6 +3217,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     var isSeeking: Bool { seek != nil }
     /// A scroll waits for its row to be held (tests).
     var isWaitingToSeek: Bool { waitingSeek != nil }
+    /// The newest-rows slide runs (tests).
+    var isSliding: Bool { spring.isRunning }
 
     // MARK: Context menu and editing
 
