@@ -70,7 +70,7 @@ open class ComposerReturnTextView: UITextView {
     /// characters (70-100 ms per key, in stacks of `NSTextLayoutFragment _layout`,
     /// `CTTypesetterCreateWithAttributedStringAndOptions` and `_UITextLayoutFragmentView
     /// drawRect` with no composer code on them; Leo, 2026-11-24: "for really lo gb text
-    /// messages actually, it lags"; ComposerTypingLagUITests' one-paragraph cells).
+    /// messages actually, it lags").
     /// TextKit 1 lays lines out from the edit on, only as far as the field shows
     /// (`allowsNonContiguousLayout`), and draws only the lines that changed.
     /// Nil (TextKit 2, the system's default) under `-cmux-mobile-composer-textkit2`, the
@@ -90,8 +90,8 @@ open class ComposerReturnTextView: UITextView {
     }
 
     #if DEBUG
-    /// `-cmux-mobile-composer-textkit2`: composers on TextKit 2, as before
-    /// (ComposerTypingLagUITests' `testLongTextMatrixTextKit2`).
+    /// `-cmux-mobile-composer-textkit2`: composers on TextKit 2, as before, so a typing
+    /// bench can compare the two text systems in one build.
     public static let usesTextKit2 = CommandLine.arguments.contains("-cmux-mobile-composer-textkit2")
     #endif
 
