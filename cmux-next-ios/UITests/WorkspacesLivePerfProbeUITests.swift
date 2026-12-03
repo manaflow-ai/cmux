@@ -11,8 +11,12 @@ final class WorkspacesLivePerfProbeUITests: XCTestCase {
     /// ws-10000 as listperf runs it (one pass at 8000 pt/s, about 63 s), to compare its rates with
     /// ws-2000's (listperf: about 100 hitch ms/s against 27).
     @MainActor func testWs10000() { run(count: 10000, liveHz: 0, name: "ws-10000", passes: 1, speed: 8000, seconds: 75) }
+    /// (d): each window-move edit alternates diff and reload (`CMUX_MOBILE_PL_RELOAD_AB=1`), same run.
+    @MainActor func testWs2000ReloadAB() { run(count: 2000, liveHz: 0, name: "ws-2000-ab", reloadAB: true) }
+    @MainActor func testWs10000ReloadAB() { run(count: 10000, liveHz: 0, name: "ws-10000-ab", passes: 1, speed: 8000, seconds: 75, reloadAB: true) }
+    @MainActor func testWs500Live8ReloadAB() { run(count: 500, liveHz: 8, name: "ws-500-live8-ab", reloadAB: true) }
 
-    @MainActor private func run(count: Int, liveHz: Int, name: String, passes: Int = 6, speed: Int? = nil, seconds: TimeInterval = 22) {
+    @MainActor private func run(count: Int, liveHz: Int, name: String, passes: Int = 6, speed: Int? = nil, seconds: TimeInterval = 22, reloadAB: Bool = false) {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
@@ -21,6 +25,7 @@ final class WorkspacesLivePerfProbeUITests: XCTestCase {
         if liveHz > 0 { app.launchEnvironment["CMUX_MOBILE_LIST_LIVE_HZ"] = "\(liveHz)" }
         app.launchEnvironment["CMUX_MOBILE_LIST_PASSES"] = "\(passes)"
         if let speed { app.launchEnvironment["CMUX_MOBILE_LIST_SPEED"] = "\(speed)" }
+        if reloadAB { app.launchEnvironment["CMUX_MOBILE_PL_RELOAD_AB"] = "1" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
         app.launch()
         let choose = app.scrollViews["setup.teams.choose"]

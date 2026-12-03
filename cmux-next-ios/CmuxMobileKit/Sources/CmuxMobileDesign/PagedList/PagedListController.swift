@@ -1159,6 +1159,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var probeStart: CFTimeInterval?
     /// Why the update before this one's full path left the edit (`no.*`), for `fullWhy.*`.
     private var probeRefusal = ""
+    private var probeShiftMax: [String: CGFloat] = [:]
+    private var probeAB = false
+    private func probeABFlip() -> Bool { probeAB.toggle(); return probeAB }
     private func probeAdd(_ key: String, _ count: Int, _ ms: Double) {
         probeCounts[key, default: 0] += count
         probeMs[key, default: 0] += ms
@@ -1572,7 +1575,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             return false
         }
         // The edit's phases (`ph.eM.*` moving, `ph.eR.*` at rest), committed once it is an edit.
-        let eTag = "e" + (isMoving ? "M" : "R")
+        // PROBE (d): `CMUX_MOBILE_PL_RELOAD_AB=1` alternates the edit's apply between the diff (`d`) and a
+        // reload of the same snapshot (`z`), the reader placed by the edit's own offset either way.
+        let reloads = ProcessInfo.processInfo.environment["CMUX_MOBILE_PL_RELOAD_AB"] == "1" && probeABFlip()
+        let eTag = "e" + (isMoving ? "M" : "R") + (ProcessInfo.processInfo.environment["CMUX_MOBILE_PL_RELOAD_AB"] == "1" ? (reloads ? "z" : "d") : "")
         var eT = CACurrentMediaTime()
         var ePhases: [(String, Double)] = []
         func ePhase(_ name: String) {
@@ -1633,8 +1639,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let readOffset = plan.readOffset
         ePhase("state")
         let (ac0, ams0) = (PLProbeL.counts, PLProbeL.ms)
-        dataSource.apply(plan.snapshot, animatingDifferences: false)
+        let visibleBefore = collectionView.indexPathsForVisibleItems.count
+        if reloads {
+            dataSource.applySnapshotUsingReloadData(plan.snapshot)
+        } else {
+            dataSource.apply(plan.snapshot, animatingDifferences: false)
+        }
         ePhase("apply")
+        probeAdd("ph.\(eTag).visible", visibleBefore, 0)
         for (key, n) in PLProbeL.counts where n != (ac0[key] ?? 0) {
             probeAdd("ph.\(eTag).A.\(key)", n - (ac0[key] ?? 0), (PLProbeL.ms[key] ?? 0) - (ams0[key] ?? 0))
         }
@@ -1662,10 +1674,23 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             .flatMap { collectionView.layoutAttributesForItem(at: $0)?.frame }
             .map { $0.minY - collectionView.contentOffset.y - readOffset }
         querying -= 1
+        probeAdd("ph.\(eTag).missX100", Int((abs(miss ?? 0) * 100).rounded()), abs(miss ?? 0))
+        if miss == nil { probeAdd("ph.\(eTag).missNil", 1, 0) }
         if let miss, abs(miss) > 0.25 {
             restores += 1
+            probeAdd("ph.\(eTag).restore", 1, 0)
             correctOffset(by: miss)
         }
+        // The reader's shift on screen across the whole edit (window coordinates, after any restore).
+        querying += 1
+        let shiftNow = dataSource.indexPath(for: plan.reading.id)
+            .flatMap { collectionView.layoutAttributesForItem(at: $0)?.frame }
+            .map { collectionView.convert(CGPoint(x: 0, y: $0.minY), to: nil).y - plan.reading.windowY }
+        querying -= 1
+        let shiftAbs = abs(shiftNow ?? 0)
+        probeAdd("ph.\(eTag).shiftX100", Int((shiftAbs * 100).rounded()), shiftAbs)
+        if shiftAbs > 0.5 { probeAdd("ph.\(eTag).shifted", 1, shiftAbs) }
+        if shiftAbs > probeShiftMax[eTag, default: 0] { probeShiftMax[eTag] = shiftAbs; probeCounts["ph.\(eTag).shiftMaxX100"] = Int((shiftAbs * 100).rounded()); probeMs["ph.\(eTag).shiftMaxX100"] = shiftAbs }
         placing = false
         updating = false
         kept = nil
