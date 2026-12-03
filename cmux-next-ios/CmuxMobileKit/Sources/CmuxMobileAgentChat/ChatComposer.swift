@@ -667,9 +667,12 @@ struct ChatComposer: View {
         .padding(.horizontal, 12)
     }
 
+    /// `@` candidates from `AgentChatStore.mentionArtifacts`, which reads the transcript untracked
+    /// (frames streaming in never re-render the composer) and rescans it at most once a second.
+    /// Collected here from `store.turns`, every streamed frame re-rendered the composer and walked
+    /// the whole transcript, twice per body, while a mention was typed.
     private func mentionMatches(_ mention: ComposerMention) -> [TerminalArtifact] {
-        let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd)
-        return ComposerMention.candidates(mention.query, in: collected.artifacts)
+        ComposerMention.candidates(mention.query, in: store.mentionArtifacts().artifacts)
     }
 
     /// `@` file picker (acpmux `MentionMenu`): files this session referenced.
