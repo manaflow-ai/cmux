@@ -91,19 +91,22 @@ import Testing
     /// their bytes stay flat past the cap however many chats there are.
     @Test func memoryIsFlatAsTheChatCountGrows() {
         var rows: [(count: Int, kept: Int, live: Int, bytes: Int)] = []
+        var report: [String] = []
         for count in [16, 32, 64, 128, LeoChatShape.count, 500, 1000] {
             let run = Self.simulate(count: count)
             rows.append((count, run.kept, run.liveSources, run.bytes))
-            print("recent-chat-cap: chats \(count) kept \(run.kept) live sources \(run.liveSources) held bytes \(run.bytes)")
+            report.append("recent-chat-cap: after, chats \(count) kept \(run.kept) live sources \(run.liveSources) held bytes \(run.bytes)")
             withExtendedLifetime(run.directory) {}
         }
         // Before: no cap (every chat touched stays loaded and attaches on every link up).
         for count in [LeoChatShape.count, 500] {
             let before = Self.simulate(count: count, limit: 1_000_000)
-            print("recent-chat-cap: before, chats \(count) kept \(before.kept) live sources \(before.liveSources) held bytes \(before.bytes)")
+            report.append("recent-chat-cap: before, chats \(count) kept \(before.kept) live sources \(before.liveSources) held bytes \(before.bytes)")
             #expect(before.kept == count)
             withExtendedLifetime(before.directory) {}
         }
+        print(report.joined(separator: "\n"))
+        Attachment.record(report.joined(separator: "\n"), named: "recent-chat-cap.txt")
         let pinned = LeoChatShape.pinnedCount
         for row in rows {
             #expect(row.kept <= RecentChatCap.defaultLimit + pinned, "at most a few dozen plus pinned at \(row.count) chats")
