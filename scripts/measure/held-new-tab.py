@@ -231,7 +231,9 @@ when each row measured what it names; 2 when a row did not (an INVALID row, a fi
 valid row; 1 when the preflight failed or a round has no valid row (the run ends after that round); 3 when it
 cannot run as asked (no report file then). See `exit_code`.
 With --letter-cases N the tool runs, after the rows, N cases of each form of new-tab-letters.py (a letter after a
-New Tab key, as key sequences in a page's window): the report's `letter_cases`. A case changes no exit code. With
+New Tab key, as key sequences in a page's window): the report's `letter_cases`. Those keys need the page's own
+window, so a run with letter cases launches with in-tree pages off (CMUX_IN_TREE_PAGES=0, the report's `in_tree`),
+and its cases are `not_run` when the app reports another mode. A case changes no exit code. With
 --letter-only the session is made and the cases run with no row: the cases are then the run's only work, so a run
 in which no case ran (the run ended before them, or each form is NOT RUN) has a failure for it and exit 1.
 --letter-only with no --letter-cases, or a count below 0: NOT RUN (exit 3) before a launch.
@@ -245,6 +247,7 @@ SPEC = importlib.util.spec_from_file_location("burst_bench", os.path.join(NEXT, 
 BENCH = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BENCH)  # it puts scripts/cmux-next on sys.path
 import bench_launch  # noqa: E402
+import in_tree_mode  # noqa: E402
 import tag_teardown  # noqa: E402
 STRESS = BENCH.load("perf_stress_session", "perf-stress-session.py")
 BENCH.KEY["t"], BENCH.ACTIONS["t"] = 17, "newTab.default"
@@ -1506,8 +1509,12 @@ def launch(opts, form):
     """One launch of the app in the key form `form`, the act that makes it the active app (`activate`) and its
     preflight: (the app, what the report says of it). Raises PreflightFailed (the app is stopped then; a
     SecondInstance is one) or the launcher's LaunchError."""
-    app = bench_launch.BenchApp(os.path.abspath(opts.app), out=opts.out,
-                                env={**LAUNCH_ENV, **({"CMUX_NEXT_NO_ACTIVATE": None} if form == "activate" else {})})
+    # The letter cases key the page's own window (new-tab-letters.py: debug.key key_window page), which exists only with
+    # in-tree pages off, and they are on by default: a run with letter cases launches off (the rows adapt to either).
+    env = {**LAUNCH_ENV, **({"CMUX_NEXT_NO_ACTIVATE": None} if form == "activate" else {})}
+    if opts.letter_cases:
+        in_tree_mode.apply("off", env)
+    app = bench_launch.BenchApp(os.path.abspath(opts.app), out=opts.out, env=env)
     app.launch()
     engine = page_engine(app.rpc)
     print(f"PREFLIGHT page engine: engine={engine['engine']} " + (f"({engine['why']})" if "why" in engine else
@@ -1803,7 +1810,12 @@ def run_rows(opts, app, signposts, report, form):
             return
     if opts.letter_cases:
         # After the rows, in the session that they left (new-tab-letters.py, LIMITS). A case changes no exit code.
-        report["letter_cases"] = LETTERS.Letters(builder, app.rpc, STRESS.wait).run(opts.letter_cases, budget_s=opts.letter_budget_s)
+        in_tree = in_tree_mode.read(lambda method: app.rpc(method, None, 20))
+        report["in_tree"] = in_tree_mode.record("off", in_tree)
+        problem = in_tree_mode.mismatch("off", in_tree)
+        report["letter_cases"] = ({"not_run": f"{problem}: the letter cases key the page's own window"} if problem else
+                                  LETTERS.Letters(builder, app.rpc, STRESS.wait).run(opts.letter_cases,
+                                                                                    budget_s=opts.letter_budget_s))
 
 
 def main():

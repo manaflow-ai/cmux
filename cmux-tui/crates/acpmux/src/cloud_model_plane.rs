@@ -219,9 +219,8 @@ fn cache() -> std::sync::MutexGuard<'static, Option<Answer>> {
 }
 
 /// One lookup of `host`, never from the cache, waiting at most [`RESOLVE_WAIT`]; its answer is
-/// kept for the next spawns ([`Answer`]). The lookup asks for the same target as
-/// `codex_cloud_auth::host_resolves`; this one is blocking (spawns fill their env synchronously),
-/// so it runs on its own thread.
+/// kept for the next spawns ([`Answer`]). The target is `codex_cloud_auth::lookup_target`'s; the
+/// lookup is blocking (spawns fill their env synchronously), so it runs on its own thread.
 fn lookup_now(host: &str) -> bool {
     let target = crate::codex_cloud_auth::lookup_target(host.to_owned());
     let (tx, rx) = std::sync::mpsc::channel();

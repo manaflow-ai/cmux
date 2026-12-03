@@ -94,7 +94,7 @@ import PackageDescription
 //     rule and snapshot stream; the App opens the tabs and runs the kill action)
 //   CmuxNextAgentPane -> Design, Actions, Dictation, CCmuxAppFFI (WKWebView host for the React agent pane and the acpmux
 //     handshake; the page talks to acpmux itself; no daemon; the page frames' duplicate-key check in Rust)
-//   CmuxNextAgentCursor -> CmuxAgentCursor (vendored; agent cursor commands from input events and the layout)
+//   CmuxNextAgentCursor -> CmuxAgentCursor (vendored), CmuxAgentCursorKit (the shared cursor); input events to commands
 //   CmuxNextAgentCursorVisibility -> CCmuxAppFFI, AgentCursor (visibility of a cursor target: snapshot in,
 //     visible / hidden anchor / not drawn out, from cmux-focus-core's rules through the typed app FFI call;
 //     no AppKit; the App builds the snapshot from the live models)
@@ -197,7 +197,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 181758d1ca4ce4eed4df3de2ccf7b551b011a97e88e9f9ca608b2ccbcec4b157
+// app-ffi-pin-checksum: 26fb4456bc99300d19e959db3fd8765df36499d7e0fe571fb160bc1a0316d9f4
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -1411,13 +1411,14 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         // Agent cursor (plans/cmux-next/agent-cursor.md, R130): maps published
         // automation.input events through the live layout to cursor commands
-        // for the window overlay. No layers, no timers; the App supplies the
-        // resolver and the layer host.
+        // for the window overlay, drawn by the shared agent cursor
+        // (Packages/Shared/CmuxAgentCursorKit, the one Computer Use draws).
         .target(
             name: "CmuxNextAgentCursor",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextDesign",
                 .product(name: "CmuxAgentCursor", package: "CmuxAgentCursor"),
+                .product(name: "CmuxAgentCursorKit", package: "CmuxAgentCursorKit"),
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -2688,6 +2689,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextTerminalFind",
                 "CmuxNextTerminalGeometry",
                 "CmuxNextWakeups",
+                .product(name: "CmuxAgentCursorKit", package: "CmuxAgentCursorKit"),
                 .product(name: "CmuxGhosttyKit", package: "CmuxGhosttyKit"),
             ],
             resources: [
@@ -3361,6 +3363,7 @@ let package = !targetsLinux ? Package(
         .package(path: "../../Shared/CmuxAgentBrands"),
         // Vendored from manaflow-ai/cmux-cua at CMUX_CUA_PINNED_SHA (scripts/cmux_agent_cursor_vendor.py).
         .package(path: "../../Shared/CmuxAgentCursor"),
+        .package(path: "../../Shared/CmuxAgentCursorKit"),
         .package(path: "../../Shared/CmuxHomeCore"),
         // The one Chief list rule, shared with the iPhone's Home.
         .package(path: "../../Shared/CmuxChiefList"),

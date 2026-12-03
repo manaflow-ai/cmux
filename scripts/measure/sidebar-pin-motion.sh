@@ -19,10 +19,8 @@ for arg in "$@"; do
 done
 [[ -z "$build" || "$build" =~ ^[0-9a-f]{7,40}$ ]] || { echo "sidebar-pin-motion.sh: build=SHA" >&2; exit 2; }
 [[ "$(uname -s)" == Darwin ]] || { echo "sidebar-pin-motion.sh: runs on a Mac" >&2; exit 2; }
-report="$root/.build/sidebar-pin-motion"
-rm -rf "$report"
-mkdir -p "$report"
 tmp="$(mktemp -d)"
+report="$root/.build/sidebar-pin-motion"  # finish reads it: set in the block mktemp-trap.test.py runs alone
 finish() {
   tar -czf "$report/report.tgz" -C "$report" --exclude report.tgz . 2>/dev/null || true
   measure_remove_scratch "$tmp"
@@ -30,6 +28,8 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+rm -rf "$report"
+mkdir -p "$report"
 echo "SPM host=$(scutil --get ComputerName 2>/dev/null || hostname) macos=$(sw_vers -productVersion) harness_rev=$(git rev-parse HEAD) build=${build:-harness}"
 tag="pinmotion"
 git submodule update --init --depth 1 ghostty ghostty-next >/dev/null

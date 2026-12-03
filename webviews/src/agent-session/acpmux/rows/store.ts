@@ -647,6 +647,11 @@ export class ChatRowStore {
     this.sids.delete(sid);
   }
 
+  /// The sids held now.
+  sidsHeld(): string[] {
+    return [...this.sids.keys()];
+  }
+
   has(sid: string): boolean {
     return this.sids.has(sid);
   }
