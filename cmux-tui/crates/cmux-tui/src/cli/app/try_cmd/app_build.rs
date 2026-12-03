@@ -257,27 +257,15 @@ pub(super) struct Staged {
     pub replaces_try: bool,
 }
 
-pub(super) fn stage(
+/// The published app of `payload`, downloaded (or taken from the store), unpacked into this try's own folder
+/// under the store's `stage/`, and its CMUXCommit checked against the commit: `(that folder, the app)`. The app
+/// keeps the build's own identity and seal; [`stage`] gives it this app's, beside.rs a side instance's.
+pub(super) fn unpack(
     store: &Store,
     payload: &AppPayload,
     base: &str,
-    target: &Path,
     phases: &mut live::Phases,
-) -> Result<Staged, String> {
-    let installed = info_plist(target)?;
-    let original = original_path(store, target);
-    let replaces_try = installed.contains_key(MARKER);
-    let source = if replaces_try {
-        info_plist(&original).map_err(|_| {
-            format!(
-                "{} is an in-place try but its original is not kept at {}; reinstall the app, then try again",
-                target.display(),
-                original.display()
-            )
-        })?
-    } else {
-        installed
-    };
+) -> Result<(PathBuf, PathBuf), String> {
     let t = Instant::now();
     let zip = fetch_zip(store, payload, base)?;
     phases.add("download", t);
@@ -302,6 +290,34 @@ pub(super) fn stage(
             payload.commit
         ));
     }
+    phases.add("unpack", t);
+    Ok((root, app))
+}
+
+pub(super) fn stage(
+    store: &Store,
+    payload: &AppPayload,
+    base: &str,
+    target: &Path,
+    phases: &mut live::Phases,
+) -> Result<Staged, String> {
+    let installed = info_plist(target)?;
+    let original = original_path(store, target);
+    let replaces_try = installed.contains_key(MARKER);
+    let source = if replaces_try {
+        info_plist(&original).map_err(|_| {
+            format!(
+                "{} is an in-place try but its original is not kept at {}; reinstall the app, then try again",
+                target.display(),
+                original.display()
+            )
+        })?
+    } else {
+        installed
+    };
+    let (root, app) = unpack(store, payload, base, phases)?;
+    let t = Instant::now();
+    let build = info_plist(&app)?;
     let mut marker = plist::Dictionary::new();
     marker.insert("commit".into(), payload.commit.clone().into());
     for (from, to) in [("CMUXCommit", "original_commit"), ("CFBundleVersion", "original_version")] {
