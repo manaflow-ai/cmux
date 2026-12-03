@@ -30,6 +30,7 @@ import { isRunPart } from "../conversation/runPartId";
 import { type QueueDrawn } from "./drawnHeight";
 import { OlderRowFade } from "./OlderRowFade";
 import { rowDomId } from "./rowDomId";
+import { rowGist } from "../conversation/rowGist";
 import { OFFSCREEN_ROW_CLASS, onceRendered } from "../conversation/offscreenRows";
 
 /// What a row's content draws from (the registry component's props, and the component).
@@ -461,6 +462,8 @@ export const RowFrame = React.memo(function RowFrame({
       aria-current={active ? "true" : undefined}
       {...rowTabStop}
       aria-label={speaker(kind, t)}
+      // The message's first line (conversation/rowGist.ts): an AX client finds the row by its words.
+      aria-description={rowGist(row)}
       aria-posinset={index + 1}
       // `aria-setsize` is not here: the transcript writes it to the mounted nodes, so a row that arrives
       // does not change a prop on every other one (TranscriptView, `setSize`).

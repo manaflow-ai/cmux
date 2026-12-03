@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { type AnyRouter, createLink } from "@tanstack/react-router";
+import { type ComponentProps, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createLink, type AnyRouter } from "@tanstack/react-router";
 import { useSettingsState } from "../context";
 import { categoryRows, shownSidebarSections, type Category, type SidebarSection } from "../categories";
 import { settingsFileName } from "../format";
@@ -98,6 +98,8 @@ export function SectionList({ current, onSelect }: { current: string | null; onS
         activeOptions={{ exact: true }}
         activeProps={{}}
         className="section-link"
+        // WebKit exposes the DOM id as the link's AX identifier: an agent driving the app finds it.
+        id={`settings-section-${category.id}`}
         draggable={false}
         data-section-link={category.id}
         currentPage={category.id === current}

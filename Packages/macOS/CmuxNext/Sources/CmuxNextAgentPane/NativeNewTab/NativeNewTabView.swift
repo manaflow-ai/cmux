@@ -154,6 +154,7 @@ public final class NativeNewTabView: NSView, NSTextFieldDelegate {
                 // A row out of the list holds no action and no place under the field.
                 view.isHidden = true
                 view.activate = { _ in }
+                view.setAccessibilityIdentifier(nil)
                 view.frame = .zero
                 continue
             }
@@ -161,6 +162,8 @@ public final class NativeNewTabView: NSView, NSTextFieldDelegate {
             view.isHidden = false
             view.show(NativeNewTabRowContent(row, strings: strings, home: model.page.home), selected: index == selected, images: faviconImages)
             view.activate = { [weak model] event in model?.activate(row, event: event) }
+            // An AX client (VoiceOver, an agent driving the app) finds the row by its stable id.
+            view.setAccessibilityIdentifier(NativeNewTabRowView.accessibilityID(row.id))
         }
         divider.isHidden = rows.isEmpty
         if rows != shownRows {
