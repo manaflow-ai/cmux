@@ -416,6 +416,12 @@ public final class TerminalModel {
         // Attached again: a held composer send went out (or was dropped, which says so
         // first); a later drop must never put already-sent text back.
         if connection.isAttached { heldComposerSend = nil }
+        // A new tab's keys typed before its Mac made it go once the terminal is attached.
+        if connection.isAttached, !inputForAttach.isEmpty {
+            let typed = inputForAttach
+            inputForAttach = Data()
+            session.send(typed)
+        }
         switch event {
         case .output:
             // The bytes are scanned once per display frame (`scanOutput`).
@@ -829,6 +835,8 @@ public final class TerminalModel {
         }
     }
 
+    /// Keys waiting for the first attach (`sendOnceAttached`).
+    @ObservationIgnored var inputForAttach = Data()
     /// A composer send made while the terminal is not attached (a blip): the
     /// session holds its keys, and drops them if the terminal does not come
     /// back in time. Its text, with when it was sent, comes back then.

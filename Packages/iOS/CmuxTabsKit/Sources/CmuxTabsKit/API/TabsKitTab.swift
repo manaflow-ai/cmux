@@ -33,11 +33,18 @@ public struct TabsKitTab: Identifiable, Hashable, Sendable {
     /// the bar to the top of the screen with no seam. Nil: the page draws no band (it runs
     /// under the bar as it is, as with the strip off).
     public var pageColor: Color?
+    /// The identity of the tab's views (its page, its row above the toolbar, its chip): `id`
+    /// unless the tab took over another's views. A tab opened on this device before its backend
+    /// made it shows at once under a local id; when the backend's tab arrives with its own id it
+    /// keeps the local one here, so the page on screen stays the same view and nothing moves.
+    public var viewID: ID
 
     public init(id: ID, kind: TabsKitTabKind, title: String, subtitle: String = "", systemImage: String = "globe",
                 address: TabsKitAddress, navigation: TabsKitNavigationState = TabsKitNavigationState(),
-                features: TabsKitTabFeatures = .web, statusBarStyle: TabsKitStatusBarStyle? = nil, pageColor: Color? = nil) {
+                features: TabsKitTabFeatures = .web, statusBarStyle: TabsKitStatusBarStyle? = nil, pageColor: Color? = nil,
+                viewID: ID? = nil) {
         self.id = id
+        self.viewID = viewID ?? id
         self.kind = kind
         self.title = title
         self.subtitle = subtitle

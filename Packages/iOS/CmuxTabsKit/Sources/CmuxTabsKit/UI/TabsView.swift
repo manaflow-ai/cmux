@@ -289,6 +289,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // picked over. Any other tab becoming active just takes the strip off the chip.
             if let from = newTabPickedFrom, old == from, let new { slideIntoNewTab(from: from, to: new) }
             if parkedOnNewTab { leaveNewTabPage() }
+            // A new browser tab opens with its address field up, as Safari's does.
+            if let new, zoomState.phase == .page, source.takeAddressEditingRequest(for: new) { beginEditing() }
             if zoomState.phase == .overview { activeChangedOnGrid = true }
             guard zoomState.phase == .overview, let new, new != staticCardID else { return }
             if let old, old == staticCardID { source.resumeLiveContent(old) }
@@ -334,7 +336,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 // Above the toolbar, riding the keyboard while it is up. With live pages beside
                 // the active one, each has its own, laid out with its page and sliding with it,
                 // so the row a landing shows was there (and measured) before.
-                ForEach(livePageTabs) { tab in
+                ForEach(livePageTabs, id: \.viewID) { tab in
                     let isActive = tab.id == activeID
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
@@ -524,7 +526,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // The active tab's page, and with the paged strip the live pages beside it
             // (`livePageTabs`), each at its own place in the row: one view per tab, kept as the
             // active tab changes, so landing on a page moves nothing in it.
-            ForEach(livePageTabs) { tab in
+            ForEach(livePageTabs, id: \.viewID) { tab in
                 let isActive = tab.id == activeID
                 ZStack(alignment: .topLeading) {
                     // Held still while the zoom moves (`DormantGate`): it gets

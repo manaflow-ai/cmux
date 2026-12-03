@@ -90,6 +90,11 @@ public protocol TerminalTabContent: AnyObject {
     func attachAhead(for tab: WorkspaceTab, in workspace: Workspace)
     /// The touch became a scroll: let go of what ``attachAhead(for:in:)`` started.
     func letGoAttachAhead()
+    /// A tab opened on this phone before its Mac made it (`WorkspaceTab.isProvisional`) is now
+    /// `tab`, the Mac's: its host, page and composer move to `tab`'s id as they are (the page
+    /// on screen does not change), and it attaches to the Mac's terminal. What was typed while
+    /// it waited goes to that terminal.
+    func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace)
 }
 
 extension TerminalTabContent {
@@ -110,6 +115,7 @@ extension TerminalTabContent {
     public func observeOutput(_ owner: AnyObject, _ handler: @escaping @MainActor (String?, String) -> Void) {}
     public func attachAhead(for tab: WorkspaceTab, in workspace: Workspace) {}
     public func letGoAttachAhead() {}
+    public func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace) {}
 }
 
 /// A page menu row a terminal tab adds.

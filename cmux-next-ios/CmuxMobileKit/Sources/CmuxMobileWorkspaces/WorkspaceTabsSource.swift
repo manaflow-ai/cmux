@@ -13,7 +13,7 @@ import OSLog
 import SwiftUI
 import UIKit
 
-private let tabsLog = Logger(subsystem: "dev.cmux.mobile", category: "tabs")
+let tabsLog = Logger(subsystem: "dev.cmux.mobile", category: "tabs")
 
 /// Drives one workspace's `TabsView`: the workspace's tabs (agent chats,
 /// terminals, browsers) as TabsKit tabs, opening on the tab the open asked for, else
@@ -55,6 +55,21 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Tabs this screen itself removed (closed, moved, archived, closed by the Mac's group close):
     /// never held.
     @ObservationIgnored var removedHere: Set<String> = []
+    /// New tabs opened here before their Mac made them (WorkspaceTabsSource+NewTabNow.swift), by
+    /// local id, in the order they opened.
+    @ObservationIgnored var newTabsNow: [String: NewTabNow] = [:]
+    @ObservationIgnored var newTabsNowOrder: [String] = []
+    /// The workspace's tabs when the first of them opened: a tab the Mac lists that is not here
+    /// is one of theirs, hidden until its answer says which.
+    @ObservationIgnored var newTabsNowBaseline: Set<String>?
+    /// The Mac's tab id to the local tab it took over: its views keep the local identity.
+    @ObservationIgnored var newTabViewIDs: [String: String] = [:]
+    /// The Mac's tab id to the tab it was picked over, until the Mac lists it in a pane.
+    @ObservationIgnored var newTabPanes: [String: String] = [:]
+    /// Local tabs the Mac refused, with why: the tab shows Try Again (observed).
+    var newTabNowFailures: [String: String] = [:]
+    /// A browser tab opened here whose address field opens for typing once it shows.
+    @ObservationIgnored var addressEditingRequest: String?
     @ObservationIgnored let store: AppStore
     @ObservationIgnored let terminal: any TerminalTabContent
     @ObservationIgnored let sessions: AgentSessionDirectory
@@ -325,7 +340,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // Taken outside this rebuild (an action), so the next open starts where this screen is left.
             Task { @MainActor [store] in store.takeRequestedTab(published.id) }
         }
-        let workspace = holdSelectedTab(in: published, linked: linked)
+        let workspace = holdSelectedTab(in: withNewTabsNow(published), linked: linked)
         workspaceSnapshot = workspace
         let identity = workspace.map { WorkspaceIdentity(macID: $0.macID, title: $0.title, directory: $0.directory, branch: $0.branch,
                                                          screens: $0.screens) }
@@ -512,6 +527,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     func kitTab(_ tab: WorkspaceTab, in workspace: Workspace) -> TabsKitTab {
+        var kit = kitFields(tab, in: workspace)
+        // A Mac tab that took over a tab opened here keeps that tab's views: nothing moves.
+        if let viewID = newTabViewIDs[tab.id] { kit.viewID = viewID }
+        return kit
+    }
+
+    private func kitFields(_ tab: WorkspaceTab, in workspace: Workspace) -> TabsKitTab {
         switch tab.kind {
         case .agent:
             // A new session takes its title from the agent, or its first prompt, after a turn.
@@ -544,6 +566,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             let isNative = native.isNative(tab: tab.id, macID: workspace.macID)
             let model: (any BrowserTabState)? = isNative
                 ? native.existingModel(tab: tab.id, macID: workspace.macID)
+                : tab.isProvisional ? browsers[tab.id]
                 : (streamed.model(tab: tab.id, url: tab.url, macID: workspace.macID) ?? browsers[tab.id])
             // A new tab's about:blank is no address: the field reads "Search or enter website",
             // never "about:blank" (VoiceOver read it after a navigation, parity finding 4).
@@ -931,6 +954,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
             Task { await launchAgentTeams(teams) }
             return nil
         }
+        // The paged strip's pick opens its tab here now; the Mac's takes it over (+NewTabNow).
+        if opensNewTabsNow, let kind = Self.openableNow(option), creator != nil {
+            if let id = openNewTabNow(option, kind: kind) { openedTab = id }
+            return nil
+        }
         // One tab at a time; a second request says so instead of doing nothing (full verify D8).
         if let pending = pendingTabTitle {
             tabsLog.info("tab request \(option.id, privacy: .public) while \(pending, privacy: .public) is opening")
@@ -956,13 +984,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     /// Asks the Mac for the tab and waits for it. Nothing is added here before the Mac
     /// answers; a refusal shows a toast and changes nothing.
-    func requestTab(_ option: TabsKitNewTabOption) async -> TabsKitTab.ID? {
-        guard let workspace else {
-            show("This workspace is no longer on \(macName).")
+    /// `provisional`: the local tab (+NewTabNow) the Mac's tab takes over; a refusal shows on it,
+    /// not as a toast.
+    func requestTab(_ option: TabsKitNewTabOption, openingAs provisional: String? = nil) async -> TabsKitTab.ID? {
+        func refuse(_ text: String) {
+            if let provisional { newTabNowFailures[provisional] = text } else { show(text) }
+        }
+        guard let workspace = store.workspace(id: workspaceID) else {
+            refuse("This workspace is no longer on \(macName).")
             return nil
         }
         guard let creator, !creator.backend.tabKinds(on: workspace.macID).isEmpty else {
-            show("Connect to \(macName) first.")
+            refuse("Connect to \(macName) first.")
             return nil
         }
         let kind = Self.kind(of: option)
@@ -975,11 +1008,17 @@ public final class WorkspaceTabsSource: TabsDataSource {
             tabsLog.notice("new tab \(tab.id, privacy: .public) (\(option.id, privacy: .public)) listed by the Mac \(Int((Self.uptime - asked) * 1000), privacy: .public) ms after the pick")
         } catch let error as WorkspaceCreationError where error.isForPerson {
             tabsLog.error("tab request refused on \(self.macName, privacy: .public): \(error.message, privacy: .public)")
-            show(named(error.message))
+            refuse(named(error.message))
             CmuxMobileTheme.standard.haptics.error()
             return nil
         } catch {
-            show(TabNotice(action: .open(optionTitle: option.title), macName: macName, reason: Self.message(error)))
+            let notice = TabNotice(action: .open(optionTitle: option.title), macName: macName, reason: Self.message(error))
+            if provisional != nil {
+                tabsLog.error("tab request refused on \(self.macName, privacy: .public): \(notice.detail, privacy: .public)")
+                refuse(notice.text)
+            } else {
+                show(notice)
+            }
             CmuxMobileTheme.standard.haptics.error()
             return nil
         }
@@ -988,6 +1027,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
             store.appendTab(tab, to: workspaceID)
         }
         let id = tab.id
+        if let provisional {
+            // Gone meanwhile (the person closed it): the Mac's tab stays a tab like any other.
+            guard newTabsNow[provisional] != nil else { refreshTabs(); return id }
+            if tab.kind == .browser, streamed.isLive { placeNewBrowserTab(tab, announce: false) }
+            bindNewTabNow(provisional, to: tab)
+            return id
+        }
         if tab.kind == .browser, !streamed.isLive, browsers[id] == nil { _ = storeLocalBrowser(id, url: tab.url) }
         if tab.kind == .browser, streamed.isLive { placeNewBrowserTab(tab, announce: true) }
         refreshTabs()
@@ -1110,6 +1156,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// streamed from the Mac while linked, else a local web view.
     func browser(_ tab: WorkspaceTab) -> any BrowserTabState {
         let macID = store.workspace(id: workspaceID)?.macID
+        if tab.isProvisional { return localBrowser(tab) }
         if let model = native.model(tab: tab.id, macID: macID) { return model }
         if let model = streamed.model(tab: tab.id, url: tab.url, macID: macID) {
             // The page's links that open a new tab or window open one beside it (the model
@@ -1192,6 +1239,41 @@ public final class WorkspaceTabsSource: TabsDataSource {
     private func dropLocalBrowser(_ id: String) {
         browsers.removeValue(forKey: id)?.tearDown()
         browserUseOrder.removeValue(forKey: id)
+    }
+
+    /// A browser tab opened here (+NewTabNow): its page, blank, ready for an address.
+    func openLocalBrowser(_ id: String) { _ = storeLocalBrowser(id, url: nil) }
+
+    /// The local tab `from`'s page is the Mac's tab `to`'s: kept when the page is this phone's,
+    /// let go when the Mac streams it.
+    func moveLocalBrowser(from: String, to: String) {
+        guard browsers[from] != nil else { return }
+        if streamed.isLive { return dropLocalBrowser(from) }
+        browsers[to] = browsers.removeValue(forKey: from)
+        browserUseOrder[to] = browserUseOrder.removeValue(forKey: from)
+    }
+
+    /// The local tab `from`'s chat composer (text, focus, attachments) is the Mac's tab `to`'s,
+    /// and so is its draft.
+    func moveSurface(from: String, to: String) {
+        guard let surface = surfaces.removeValue(forKey: from) else { return }
+        surfaces[to] = surface
+        guard let drafts, let macID = store.workspace(id: workspaceID)?.macID else { return }
+        let old = ComposerDraftStore.key(macID: macID, tabID: from)
+        let key = ComposerDraftStore.key(macID: macID, tabID: to)
+        drafts.clear(old)
+        drafts.save(surface.text, for: key)
+        surface.onTextChange = { [weak drafts] text in drafts?.save(text, for: key) }
+        // The local chat goes; the Mac's chat is made for the tab on its next read.
+        sessions.invalidate(id: from, macID: macID)
+    }
+
+    /// A local tab closed before its Mac made it: its composer, page and chat go.
+    func surfacesDrop(_ id: String) {
+        surfaces.removeValue(forKey: id)
+        dropLocalBrowser(id)
+        dropDraft(id)
+        if let macID = store.workspace(id: workspaceID)?.macID { sessions.invalidate(id: id, macID: macID) }
     }
 
     private func enforceBrowserCap(sparing protectedID: String?) {
@@ -1616,6 +1698,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     public func navigate(_ id: TabsKitTab.ID, to text: String) {
         guard let tab = workspaceTab(id), tab.kind == .browser else { return }
+        if tab.isProvisional { noteNewTabAddress(id, text) }
         browser(tab).navigate(to: text)
     }
 
@@ -2607,6 +2690,8 @@ struct WorkspaceTabPage: View {
             ScreenSharingTabPage(source: source, context: context)
         } else if let tab = source.entry(tabID)?.tab, let workspace = source.listedWorkspace {
             page(tab, workspace)
+                // A tab opened here that its Mac refused: why, and Try Again (+NewTabNow).
+                .overlay { if tab.isProvisional { NewTabNowFailure(source: source, tabID: tab.id) } }
                 .onAppear {
                     source.remember(context.safeAreaInsets, pageSize: context.pageSize)
                     source.pageAppeared(tabID)
