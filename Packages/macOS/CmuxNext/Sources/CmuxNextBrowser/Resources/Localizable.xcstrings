@@ -26472,6 +26472,137 @@
         }
       }
     },
+    "browser.protectedMedia.learnedInWebKit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opened in WebKit: this site’s protected media does not play in Chromium. It opens in WebKit from now on (Settings > Browser > Sites Moved to WebKit)."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "فُتح في WebKit: لا تعمل الوسائط المحمية لهذا الموقع في Chromium. سيُفتح في WebKit من الآن فصاعدًا (الإعدادات > المتصفح > مواقع نُقلت إلى WebKit)."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otvoreno u WebKitu: zaštićeni mediji ove stranice ne rade u Chromiumu. Od sada se otvara u WebKitu (Postavke > Preglednik > Stranice premještene u WebKit)."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åbnet i WebKit: dette websteds beskyttede medier kan ikke afspilles i Chromium. Det åbnes fremover i WebKit (Indstillinger > Browser > Websteder flyttet til WebKit)."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "In WebKit geöffnet: Die geschützten Medien dieser Website laufen nicht in Chromium. Sie öffnet sich ab jetzt in WebKit (Einstellungen > Browser > Zu WebKit verschobene Websites)."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Abierto en WebKit: el contenido protegido de este sitio no se reproduce en Chromium. A partir de ahora se abre en WebKit (Ajustes > Navegador > Sitios movidos a WebKit)."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ouvert dans WebKit : les médias protégés de ce site ne se lisent pas dans Chromium. Il s’ouvre désormais dans WebKit (Réglages > Navigateur > Sites déplacés vers WebKit)."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aperto in WebKit: i contenuti protetti di questo sito non vengono riprodotti in Chromium. D’ora in poi si apre in WebKit (Impostazioni > Browser > Siti spostati in WebKit)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "WebKitで開きました：このサイトの保護されたメディアはChromiumでは再生できません。今後はWebKitで開きます（設定 > ブラウザ > WebKitに移したサイト）。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បានបើកនៅក្នុង WebKit៖ មេឌៀដែលបានការពាររបស់គេហទំព័រនេះមិនចាក់នៅក្នុង Chromium ទេ។ ចាប់ពីពេលនេះវាបើកនៅក្នុង WebKit (ការកំណត់ > កម្មវិធីរុករក > គេហទំព័រដែលបានផ្លាស់ទៅ WebKit)។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "WebKit에서 열림: 이 사이트의 보호된 미디어는 Chromium에서 재생되지 않습니다. 이제부터 WebKit에서 열립니다(설정 > 브라우저 > WebKit으로 옮긴 사이트)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åpnet i WebKit: dette nettstedets beskyttede medier spilles ikke av i Chromium. Det åpnes i WebKit fra nå av (Innstillinger > Nettleser > Nettsteder flyttet til WebKit)."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otwarto w WebKit: chronione multimedia tej witryny nie działają w Chromium. Od teraz otwiera się w WebKit (Ustawienia > Przeglądarka > Witryny przeniesione do WebKit)."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aberto no WebKit: a mídia protegida deste site não toca no Chromium. De agora em diante ele abre no WebKit (Ajustes > Navegador > Sites movidos para o WebKit)."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Открыто в WebKit: защищённые медиа этого сайта не воспроизводятся в Chromium. Теперь он открывается в WebKit (Настройки > Браузер > Сайты, перенесённые в WebKit)."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เปิดใน WebKit แล้ว: สื่อที่มีการป้องกันของเว็บไซต์นี้เล่นใน Chromium ไม่ได้ ต่อจากนี้จะเปิดใน WebKit (การตั้งค่า > เบราว์เซอร์ > เว็บไซต์ที่ย้ายไป WebKit)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "WebKit'te açıldı: bu sitenin korumalı medyası Chromium'da oynatılamıyor. Bundan sonra WebKit'te açılır (Ayarlar > Tarayıcı > WebKit'e taşınan siteler)."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Відкрито в WebKit: захищені медіа цього сайту не відтворюються в Chromium. Відтепер він відкривається в WebKit (Налаштування > Браузер > Сайти, перенесені до WebKit)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Đã mở trong WebKit: nội dung được bảo vệ của trang này không phát được trong Chromium. Từ giờ trang sẽ mở trong WebKit (Cài đặt > Trình duyệt > Trang đã chuyển sang WebKit)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已在 WebKit 中打开：此网站的受保护媒体无法在 Chromium 中播放。今后它会在 WebKit 中打开（设置 > 浏览器 > 已移至 WebKit 的网站）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已在 WebKit 中開啟：此網站的受保護媒體無法在 Chromium 中播放。今後它會在 WebKit 中開啟（設定 > 瀏覽器 > 已移至 WebKit 的網站）。"
+          }
+        }
+      }
+    },
     "browser.beforeUnload.leaveTitle": {
       "extractionState": "manual",
       "localizations": {
