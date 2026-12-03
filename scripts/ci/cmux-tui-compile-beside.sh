@@ -11,6 +11,9 @@
 #           as an annotation. The caller's stop-linux-legs-on-compile-red job then cancels the legs, which build the
 #           same source and would fail on the same error.
 #   other   no verdict (a busy fleet, a lost runner, no client): red=false with a notice. Never cancels a leg.
+# It also writes `verdict=compiles|red|none` (exit 0, exit 1, other): stop-linux-legs-on-compile-red runs on a
+# verdict and passes on `compiles`, so a base run that compiles supersedes an older red one. While it ran only on a red
+# its every other run was `skipped`, and base-red readers kept a 2026-12-02 compile red for a day after it was fixed.
 # Always exits 0: the verdict is the output. Leo, 2026-12-01: "why dont we run fast compile checks in PARALLEL to
 # compiles?"
 # A stale lock no leg reads is head-check's red (head_compile.py blames its merge) but not the legs': head-compile.sh is
@@ -34,10 +37,15 @@ HEAD_COMPILE_QUEUE_TIMEOUT="${HEAD_COMPILE_QUEUE_TIMEOUT:-300}" HEAD_COMPILE_TIM
 tail -n 200 "$log"
 took=$(( SECONDS - started ))
 red=false
+verdict=none
 case "$status" in
-  0) echo "::notice title=cmux-tui compiles::${sha:0:12} compiles on the warm target (${took} s, beside the build legs)" ;;
+  0)
+    verdict=compiles
+    echo "::notice title=cmux-tui compiles::${sha:0:12} compiles on the warm target (${took} s, beside the build legs)"
+    ;;
   1)
     red=true
+    verdict=red
     # The first coded rustc error, else the stale lock a leg reads, else the first error line: what the legs would have
     # reported much later. Not the first stale line: cargo-locks sorts them, and a lock no leg reads may come first.
     stale=""
@@ -52,5 +60,5 @@ case "$status" in
   *) echo "::notice title=no fast compile verdict::the warm compile check of ${sha:0:12} gave no verdict (exit ${status}, ${took} s); the build legs go on" ;;
 esac
 rm -f "$log"
-[[ -z "${GITHUB_OUTPUT:-}" ]] || echo "red=$red" >> "$GITHUB_OUTPUT"
+[[ -z "${GITHUB_OUTPUT:-}" ]] || printf 'red=%s\nverdict=%s\n' "$red" "$verdict" >> "$GITHUB_OUTPUT"
 exit 0

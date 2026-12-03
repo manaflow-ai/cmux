@@ -323,7 +323,25 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         (self.dir / "github-output").unlink(missing_ok=True)
         done = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-tui-compile-beside.sh"), "f" * 40, "a" * 40],
                               capture_output=True, text=True, env=env, timeout=60)
-        return done, (self.dir / "github-output").read_text().strip()
+        lines = (self.dir / "github-output").read_text().split()
+        self.verdict = next((line for line in lines if line.startswith("verdict=")), None)
+        return done, next((line for line in lines if line.startswith("red=")), "")
+
+    # stop-linux-legs-on-compile-red runs on `verdict` and passes on `compiles`: while it ran only on a red, every
+    # later base run skipped it and base-red readers kept run 46958724245's compile red (2026-12-02) for a day.
+    def test_the_verdict_output_tells_compiles_red_and_none_apart(self):
+        for case, want in (((0, ""), "verdict=compiles"), ((1, RAN_RED), "verdict=red"), ((1, REFUSED), "verdict=none")):
+            with self.subTest(want=want):
+                self.compile_beside(self.env(case))
+                self.assertEqual(self.verdict, want)
+
+    def test_the_stop_job_runs_and_passes_when_the_commit_compiles(self):
+        flow = (ROOT / ".github/workflows/cmux-tui-artifacts.yml").read_text()
+        job = flow[flow.index("  stop-linux-legs-on-compile-red:"):]
+        job = job[:job.index("\n  # ", 1)]
+        self.assertIn("needs.compile-check-fleet.outputs.verdict == 'compiles'", job)
+        self.assertIn('if [[ "$RED" != "true" ]]; then', job)
+        self.assertIn("verdict: ${{ steps.check.outputs.verdict }}", flow)
 
     def test_a_refused_step_is_no_verdict_never_red(self):
         done = self.head_compile("linux", self.env((1, REFUSED)))
