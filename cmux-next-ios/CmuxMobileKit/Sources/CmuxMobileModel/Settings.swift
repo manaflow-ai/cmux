@@ -209,6 +209,11 @@ public final class SettingsStore {
     public var keyClicks: Bool { didSet { save(keyClicks, "keyClicks") } }
     /// Read by the terminal composer (`CmuxMobilePreferences.terminalJumpToBottom`).
     public var terminalJumpToBottom: Bool { didSet { save(terminalJumpToBottom, "terminalJumpToBottom") } }
+    /// Read by the terminal composer, which also toggles it from its + menu
+    /// (`CmuxMobilePreferences.terminalComposerAutocorrect`).
+    public var terminalComposerAutocorrect: Bool {
+        didSet { save(terminalComposerAutocorrect, "terminalComposerAutocorrect") }
+    }
     /// Read by the terminal (`CmuxMobilePreferences.predictiveEcho`) through the same key.
     public var predictiveEcho: Bool { didSet { save(predictiveEcho, "predictiveEcho") } }
     /// Settings → Browser → Open New Pages. Read by the workspace tabs
@@ -263,6 +268,8 @@ public final class SettingsStore {
         // (CmuxMobilePreferences.terminalJumpToBottom reads the key the same way).
         terminalJumpToBottom = defaults.object(forKey: "cmuxMobile.settings.terminalJumpToBottom") == nil
             ? true : defaults.bool(forKey: "cmuxMobile.settings.terminalJumpToBottom")
+        terminalComposerAutocorrect = defaults.object(forKey: "cmuxMobile.settings.terminalComposerAutocorrect") == nil
+            ? false : defaults.bool(forKey: "cmuxMobile.settings.terminalComposerAutocorrect")
         predictiveEcho = bool("predictiveEcho", true)
         browserOpenDefault = string("browserOpenDefault").flatMap(BrowserOpenDefault.init(rawValue:)) ?? BrowserOpenDefault.fallback
         // The earlier "Ultra mode on cellular" switch: on reads as Always.
