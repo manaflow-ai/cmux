@@ -8,6 +8,13 @@ head merged with the base (run 46362082838, job 141659536478). That compile fail
 (04:21Z) had removed methods #69330 newly called. The base did not compile for about 3.5 h with no owner, until
 cmux#69482.
 
+The Swift test-target compile is a commit status, not a check run: the fast gate's `compile (Swift test targets,
+build fleet)` hands off to the build fleet and goes green at once, and the controller posts the verdict later as
+`cmux-next/test-compile` (COMPILE_STATUSES). cmux#71827 merged at 10:49:30Z on 2026-12-01; that status was queued at
+10:49:31Z and failed at 11:49:10Z, and #72148 (15:08:41Z, failed 15:32:56Z) the same: CmuxNext's test targets did not
+compile and no CmuxNext suite ran on any head until the fix forward. Such a status reads as a run here
+(`status_runs`), so a red one pages like a red check run, and the wait outlasts its queue (MERGED_COMPILE_WAIT_S).
+
 This runs on each merge (.github/workflows/cmux-next-merged-before-compile.yml):
 
 1. Read the head's `compile (...)` check runs. Any that was red, or still queued or running, at the merge is late.
@@ -37,10 +44,17 @@ import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_pages  # noqa: E402
 
 # cmux-next-fast-gates.yml's compile jobs (check-run names carry no workflow prefix).
 COMPILE = re.compile(r"^compile \(")
+# Compile verdicts the build fleet posts as commit statuses (scripts/ci/fleet_compile_result.py's handoff).
+COMPILE_STATUSES = frozenset({"cmux-next/test-compile"})
+STATUS_RED = {"failure", "error"}
 RED = {"failure", "timed_out", "cancelled", "action_required", "startup_failure"}
 MARKER = "<!-- cmux-next-merged-before-compile -->"
 PAGE_MARKER = "merged-before-compile-page"
@@ -56,13 +70,38 @@ def newest_by_name(runs: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str, 
     out: dict[str, Mapping[str, Any]] = {}
     for run in runs:
         name = str(run.get("name") or "")
-        if not COMPILE.match(name):
+        if not COMPILE.match(name) and name not in COMPILE_STATUSES:
             continue
         key = (str(run.get("started_at") or ""), int(run.get("id") or 0))
         old = out.get(name)
         if old is None or key > (str(old.get("started_at") or ""), int(old.get("id") or 0)):
             out[name] = run
     return out
+
+
+def status_runs(statuses: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """COMPILE_STATUSES commit statuses as check-run-shaped records: each status post is one attempt (a pending post
+    is still running), so `newest_by_name` keeps the newest post of each context and the rest of the file reads it
+    as a run. A status post's time is both its start and, once it is not pending, its end."""
+    out: list[dict[str, Any]] = []
+    for st in statuses:
+        context = str(st.get("context") or "")
+        if context not in COMPILE_STATUSES:
+            continue
+        state, at = str(st.get("state") or ""), str(st.get("created_at") or st.get("updated_at") or "")
+        done = state != "pending"
+        out.append({"name": context, "status": "completed" if done else "in_progress",
+                    "conclusion": ("failure" if state in STATUS_RED else "success") if done else None,
+                    "started_at": at, "completed_at": at if done else None, "id": int(st.get("id") or 0),
+                    "html_url": str(st.get("target_url") or "")})
+    return out
+
+
+def compile_runs(client: Any, sha: str) -> list[Mapping[str, Any]]:
+    """The head's compile gates: its check runs, plus its compile statuses when the client reads statuses."""
+    runs = list(client.check_runs(sha))
+    statuses = getattr(client, "statuses", None)
+    return runs + status_runs(statuses(sha)) if statuses else runs
 
 
 def late_compiles(runs: Iterable[Mapping[str, Any]], merged_at: str) -> dict[str, str]:
@@ -169,13 +208,20 @@ class GitHub:
             raise RuntimeError(f"gh api {' '.join(args)}: {done.stderr.strip()[:300]}")
         return json.loads(done.stdout or "null")
 
+    def _items(self, route: str) -> list[Mapping[str, Any]]:
+        """Every item of a GitHub list, one bounded page per `gh api` call (scripts/ci/gh_pages.py): the gh quota
+        wrapper refuses an unbounded paginating call. A list past the page cap raises (a ValueError), never a short
+        list read as whole."""
+        return gh_pages.items(self._gh, route)
+
     def check_runs(self, sha: str) -> list[Mapping[str, Any]]:
-        pages = self._gh(f"repos/{self.repo}/commits/{sha}/check-runs?per_page=100", "--paginate", "--slurp")
-        return [run for page in pages or [] for run in (page or {}).get("check_runs", [])]
+        return self._items(f"repos/{self.repo}/commits/{sha}/check-runs")
+
+    def statuses(self, sha: str) -> list[Mapping[str, Any]]:
+        return self._items(f"repos/{self.repo}/commits/{sha}/statuses")
 
     def comments(self, number: int) -> list[Mapping[str, Any]]:
-        pages = self._gh(f"repos/{self.repo}/issues/{number}/comments?per_page=100", "--paginate", "--slurp")
-        return [c for page in pages or [] for c in page or []]
+        return self._items(f"repos/{self.repo}/issues/{number}/comments")
 
     def open_prs(self) -> list[Mapping[str, Any]]:
         return self._gh(f"repos/{self.repo}/pulls?state=open&base=feat-cmux-next&sort=created&direction=desc"
@@ -215,16 +261,19 @@ def act(pr: Mapping[str, Any], client: Any, *, wait_s: int, poll_s: int = 60, ac
     """Run the steps for one merged pull request. Returns what happened: "green", "acked", "reverted",
     "revert-failed" or "late-green"."""
     number, sha, merged_at = int(pr["number"]), pr["head"]["sha"], str(pr["merged_at"])
-    late = late_compiles(client.check_runs(sha), merged_at)
+    late = late_compiles(compile_runs(client, sha), merged_at)
     if not late:
         log(f"#{number}: every compile gate was green or skipped at the merge ({merged_at})")
         return "green"
     log(f"#{number} merged at {merged_at} with compile gates not green: {late}")
     deadline = now() + wait_s
-    runs = client.check_runs(sha)
+    runs = compile_runs(client, sha)
+    # A handed-off compile's status can appear just after the merge (cmux#71827: 1 s later): late too.
+    late = {**late_compiles(runs, merged_at), **late}
     while still_running(runs, late) and now() < deadline:
         sleep(poll_s)
-        runs = client.check_runs(sha)
+        runs = compile_runs(client, sha)
+        late = {**late_compiles(runs, merged_at), **late}
     red = ended_red(runs, late)
     if not red:
         log(f"#{number}: the late compiles ended green or are still running: {still_running(runs, late)}")
@@ -255,19 +304,48 @@ def act(pr: Mapping[str, Any], client: Any, *, wait_s: int, poll_s: int = 60, ac
     return "revert-failed"
 
 
+def gate(pr: Mapping[str, Any], client: Any, output: str | None = None) -> int:
+    """The workflow's warm-pool gate: need=false only when every compile gate was green or skipped at the merge.
+
+    The check job holds the cmux-bot App key, so it runs on a one-job secret JIT VM; on 2026-12-01 (02-08Z) it
+    started 136 of them in 6 h, a median 5.6 min queue each, and a merge whose compiles were green ends in act's
+    first read. This makes that read (the job token's checks: read) on the warm pool. need=true when a compile was
+    late; a read that fails says so and writes nothing, so the check job runs as before (fail open)."""
+    output = output if output is not None else os.environ.get("GITHUB_OUTPUT")
+    if not pr.get("merged"):
+        need, why = False, "not merged"
+    else:
+        try:
+            late = late_compiles(compile_runs(client, pr["head"]["sha"]), str(pr["merged_at"]))
+        except (RuntimeError, ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError) as error:
+            print(f"::warning::merged-before-compile gate could not read the compiles ({error}); the check runs")
+            return 0
+        need = bool(late)
+        why = f"late at the merge: {late}" if late else "every compile gate was green or skipped at the merge"
+    if output:
+        with open(output, "a", encoding="utf-8") as handle:
+            handle.write(f"need={'true' if need else 'false'}\n")
+    print(f"need={'true' if need else 'false'}: #{pr.get('number')} {why}", flush=True)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--event", required=True, help="the pull_request event JSON ($GITHUB_EVENT_PATH)")
     ap.add_argument("--repo", required=True)
     ap.add_argument("--bot", default=os.environ.get("MERGED_COMPILE_BOT", "github-actions[bot]"),
                     help="the login the page is posted as (its own comments never ack)")
-    ap.add_argument("--wait-s", type=int, default=int(os.environ.get("MERGED_COMPILE_WAIT_S", "2700")))
+    ap.add_argument("--wait-s", type=int, default=int(os.environ.get("MERGED_COMPILE_WAIT_S", "4800")))
     ap.add_argument("--ack-wait-s", type=int, default=int(os.environ.get("MERGED_COMPILE_ACK_WAIT_S", ACK_WAIT_S)))
     ap.add_argument("--poll-s", type=int, default=60)
     ap.add_argument("--base-dir", default=".", help="a full feat-cmux-next checkout the revert is made and pushed in")
+    ap.add_argument("--gate", action="store_true",
+                    help="one check-runs read; write need=true|false to GITHUB_OUTPUT: whether any compile was late")
     a = ap.parse_args(argv)
     with open(a.event, encoding="utf-8") as fh:
         pr = json.load(fh)["pull_request"]
+    if a.gate:
+        return gate(pr, GitHub(a.repo, a.bot, a.base_dir))
     if not pr.get("merged"):
         print("not merged: nothing to check")
         return 0

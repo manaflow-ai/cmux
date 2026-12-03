@@ -576,6 +576,9 @@ cat > "$B/scripts/cmux-next/check-daemon-capabilities.sh" <<'STUB'
 #!/usr/bin/env bash
 c=$(grep '^install ' "$STUB_LOG" | tail -1); echo "caps ${c#install }" >> "$STUB_LOG"; [[ "${c#install }" != "${STUB_CAPS_FAIL:-none}" ]]
 STUB
+# The contract check (scripts/ci/app_client_contract.py) passes: these cases are about the wait.
+mkdir -p "$B/scripts/ci"
+printf 'import sys\nif sys.argv[1] == "digest": print("d" * 64)\n' > "$B/scripts/ci/app_client_contract.py"
 chmod +x "$B/scripts/cmux-next/"*.sh "$B/scripts/"*.sh
 bundle() { # [VAR=value...] -> status; outputs in $TMP/bundle-out, calls in $TMP/bundle-log
   : > "$TMP/bundle-out"; : > "$TMP/bundle-log"; status=0
@@ -588,7 +591,7 @@ bundle STUB_EXACT="$own"
 check '[[ $status == 0 ]] && grep -qx "commit=$own" "$TMP/bundle-out" && grep -qx "key=$key" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -q "^await wait=240 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
   "the bundle installs the build commit's tree when it is already published"
 bundle
-check '[[ $status == 0 ]] && grep -qx "commit=$base" "$TMP/bundle-out" && grep -qx "key=$base_key" "$TMP/bundle-out" && grep -qx "tree=fallback" "$TMP/bundle-out" && grep -qx "version build-universal/Build/Products/Release/cmux.app $base $base_key" "$TMP/bundle-log" && grep -q "^await wait=240 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log" && grep -q "bundling the newest published tree" "$TMP/bundle-stdout"' \
+check '[[ $status == 0 ]] && grep -qx "commit=$base" "$TMP/bundle-out" && grep -qx "key=$base_key" "$TMP/bundle-out" && grep -qx "tree=fallback" "$TMP/bundle-out" && grep -qx "version build-universal/Build/Products/Release/cmux.app $base $base_key" "$TMP/bundle-log" && grep -q "^await wait=240 unreadable=2 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log" && grep -q "bundling the newest published tree" "$TMP/bundle-stdout"' \
   "a tree still unpublished after the bounded wait bundles the fallback tree, and says which"
 # Run 45825165164 (cec1e3c, 2026-11-26): the tip's tree published 24 min after the one look, and the
 # NIGHTLY shipped a client 75 commits behind its app. A tree that publishes within the bounded wait ships.
@@ -600,14 +603,18 @@ check '[[ $status == 0 ]] && grep -qx "tree=fallback" "$TMP/bundle-out" && grep 
   "CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS=0 keeps the single look"
 bundle CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS=soon
 check '[[ $status == 2 ]]' "a fallback wait that is not whole seconds is refused"
+# With no fallback tree in hand an unreadable runs list keeps the wait going inside the step's budget
+# (unreadable=0, no bound; #70953): NIGHTLY 46565402781 (2026-12-01) failed after two 403 reads while its
+# own commit's artifacts run was building the tree. The two-unreadable bound is only for a wait that has a
+# fallback tree to bundle.
 bundle TREE_FALLBACK="" STUB_WAIT_EXACT="$app"
-check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -Eq "^await wait=(1800|179[0-9]) unreadable=2 rebuild_ends=unset " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
+check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -Eq "^await wait=(1800|179[0-9]) unreadable=0 rebuild_ends=unset " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
   "with no fallback tree the bundle waits for the build commit's tree within the step's budget and checks"
 # NIGHTLY 46157002388 (2026-11-28) held the signing Mac past 50 min in this step: the no-fallback wait
 # used await-tree-client.sh's own bound. With no tree in the step's 1800 s budget, none to fall back to
 # and no publisher it could request, it fails.
 bundle TREE_FALLBACK=""
-check '[[ $status == 1 ]] && grep -Eq "^await wait=(1800|179[0-9]) unreadable=2 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
+check '[[ $status == 1 ]] && grep -Eq "^await wait=(1800|179[0-9]) unreadable=0 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
   "with no fallback tree and no tree in the budget the step fails instead of waiting on"
 bundle CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS=0 STUB_LATE_EXACT="$app" STUB_INSTALL_FAIL="$base"
 check '[[ $status == 1 ]] && [[ $(grep -c "^await wait=0 " "$TMP/bundle-log") == 2 ]] && ! grep -q "^await wait=[1-9]" "$TMP/bundle-log"' \

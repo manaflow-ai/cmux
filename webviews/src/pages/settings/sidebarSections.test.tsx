@@ -10,6 +10,7 @@ const restore = installDom();
 afterAll(() => restore());
 const { renderPage } = await import("./testing");
 const { categories, sidebarSections } = await import("./categories");
+const { arrangeGroups } = await import("./rowLevels");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -36,7 +37,9 @@ test("the sidebar sections hold every category once, in category order", () => {
 
 test("no card holds more than 16 rows", () => {
   const long = categories.flatMap((category) =>
-    category.groups.filter((group) => group.rows.length > 16).map((group) => `${category.id}/${group.key}`),
+    arrangeGroups(category.id, category.groups)
+      .filter((group) => group.rows.length > 16)
+      .map((group) => `${category.id}/${group.key}`),
   );
   expect(long).toEqual([]);
 });
@@ -44,13 +47,14 @@ test("no card holds more than 16 rows", () => {
 test("the sidebar draws each section's header above its categories", async () => {
   page = await renderPage({ path: "/settings/general" });
   const shown = sidebar(page.container);
-  expect(shown[0]).toEqual({ header: null, links: ["general", "customize", "updates"] });
-  expect(shown.find((section) => section.links.includes("agents"))).toEqual({
-    header: "AI",
-    links: ["chat", "agents", "chief", "models", "cloud", "automations"],
-  });
-  // Every page is in the sidebar once, those under More too (closed, they are inert until opened).
-  expect(shown.flatMap((section) => section.links)).toEqual(categories.map((category) => category.id));
+  expect(shown).toEqual([
+    { header: "Personal", links: ["general", "accounts", "privacy", "devices", "mobile"] },
+    { header: "Look and Feel", links: ["appearance", "sidebar", "tabs", "chat"] },
+    { header: "Tools", links: ["terminal", "editor", "browser"] },
+    { header: "AI & Cloud", links: ["agents", "chief", "models", "cloud", "computerUse"] },
+    { header: "System", links: ["notifications", "keyboard", "import", "developer", "development", "updates"] },
+  ]);
+  expect(page.container.querySelector('[data-sidebar-section="more"]')).toBeNull();
   // A header labels its group for VoiceOver and is never a link a click or Tab lands on.
   const header = page.container.querySelector(".sidebar-section-title")!;
   expect(header.closest("a")).toBeNull();
@@ -59,22 +63,19 @@ test("the sidebar draws each section's header above its categories", async () =>
   expect(group.getAttribute("aria-labelledby")).toBe(header.id);
 });
 
-test("outside DEV builds Development is gone and its section keeps the rest", async () => {
+test("outside DEV builds Development is absent from the sidebar", async () => {
   page = await renderPage({
     path: "/settings/general",
     setup: (provider) => provider.setHost({ ...provider.host, dev_build: false }),
   });
   const links = sidebar(page.container).flatMap((section) => section.links);
   expect(links).not.toContain("development");
-  expect(links).toContain("experimental");
-  // More counts the pages it holds in this build.
-  const more = page.container.querySelector('[data-sidebar-section="more"]')!;
-  expect(more.querySelector(".sidebar-more-count")?.textContent).toBe(
-    String(more.querySelectorAll("[data-section-link]").length),
-  );
+  expect(links).not.toContain("mcpServers");
+  expect(links).toHaveLength(22);
+  expect(page.container.querySelector('[data-sidebar-section="more"]')).toBeNull();
 });
 
-test("a click on the category already shown takes its page back to the top; another category does not", async () => {
+test("clicking the current category or switching to another category scrolls the content back to the top", async () => {
   page = await renderPage({ path: "/settings/general" });
   const content = page.container.querySelector<HTMLElement>(".content")!;
   const tops: number[] = [];
@@ -82,5 +83,5 @@ test("a click on the category already shown takes its page back to the top; anot
   await act(async () => page!.container.querySelector<HTMLElement>('[data-section-link="general"]')!.click());
   expect(tops).toEqual([0]);
   await act(async () => page!.container.querySelector<HTMLElement>('[data-section-link="updates"]')!.click());
-  expect(tops).toEqual([0]);
+  expect(tops).toEqual([0, 0]);
 });

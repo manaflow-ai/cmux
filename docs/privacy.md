@@ -112,7 +112,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `ai-gateway.vercel.sh` | connects | the Vercel AI Gateway API, when you add Vercel AI Gateway in Settings > Models | your prompts, the files and output the agent sends, and your Vercel AI Gateway key; the key alone when Settings reads its model list | when you add Vercel AI Gateway in Settings > Models, or an agent uses your Vercel AI Gateway key | remove the Vercel AI Gateway key in Settings > Models |
 | `aiplatform.googleapis.com` | connects | Google Vertex AI, when you give an agent (Gemini, Antigravity) a Google Cloud Vertex key | your prompts, the files and output the agent sends, and your Google Cloud key | when an agent uses your Vertex key | remove the Google Cloud key |
 | `antigravity-cli-auto-updater-974169037036.us-central1.run.app` | connects | the Antigravity CLI installer reads its release manifest here (Google's own script runs this request, not cmux) | a plain download request, no account data | when you install Antigravity | don't install Antigravity |
-| `antigravity.google` | connects | the Antigravity CLI installer's script (`antigravity.google/cli/install.sh`), which `acpmux harness install antigravity` fetches | a plain download request, no account data | when you install Antigravity from the agent picker or `acpmux harness install antigravity` | don't install Antigravity |
+| `antigravity.google` | connects | the Antigravity CLI installer's script (`antigravity.google/cli/install.sh`), which `acpmux harness install antigravity` fetches; Settings > Models also opens its setup docs here | a plain download request, no account data | when you install Antigravity from the agent picker or `acpmux harness install antigravity` | don't install Antigravity |
 | `api-staging.chatmux.dev` | connects | cmux's chat relay API on staging, only when chosen | your chatmux session's messages and your account token | only when you choose staging | release builds use production unless you choose staging |
 | `api.*.wdev.cmux.dev` | connects | the API of a cmux developer's preview stack, only when the iPhone app's backend override names one | the iPhone app's API requests and account token | only when the iPhone app's backend override names one | clear the backend override |
 | `api.anthropic.com` | connects | the Anthropic API, when you use an Anthropic key or sign in a Cloud machine's Claude | your prompts, the files and output the agent sends, and your Anthropic key | when an agent uses your Anthropic key or sign-in | remove the Anthropic key or sign-in |
@@ -218,6 +218,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `open.bigmodel.cn` | connects | the Zhipu BigModel API (Z.ai in mainland China), when you add it in Settings > Models | your prompts, the files and output the agent sends, and your Zhipu BigModel key; the key alone when Settings reads its model list | when you add Zhipu BigModel in Settings > Models, or an agent uses your Zhipu BigModel key | remove the Zhipu BigModel key in Settings > Models |
 | `openaccess-api.clevelandart.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
 | `openaccess-cdn.clevelandart.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
+| `openclaw.ai` | connects | the OpenClaw installer's script (`openclaw.ai/install.sh`), which Install runs on a Mac without npm (with npm, Install uses the npm registry); a failed install also asks openclaw.ai whether the network is back | a plain download request, no account data | when you install OpenClaw from the agent picker or the Harnesses page | don't install OpenClaw |
 | `opencode.ai` | connects | OpenCode's config schema and installer, when you install OpenCode | a download request for the schema and installer | when you install OpenCode | don't install OpenCode |
 | `openrouter.ai` | connects | OpenRouter's sign-in service, when you connect an OpenRouter account; Settings also opens its API key page in your browser | the sign-in's one-time code for your OpenRouter key | when you connect OpenRouter | disconnect OpenRouter in Settings > Models |
 | `presence.cmux.dev` | connects | update channel push: tells the app a new build is out | an update-channel subscription, no account data | while the app runs, to learn a new build is out | no setting yet |
@@ -374,6 +375,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `developer.mozilla.org` | opens | a site the address bar suggests before it is in your history |
 | `wikipedia.org` | opens | a site the address bar suggests; also a search keyword's site |
 | `en.wikipedia.org` | opens | a search engine, when you search with it |
+| `en.m.wikipedia.org` | opens | sample pages the iPhone page-history gallery loads, only in a debug build launched with `-cmux-mobile-tab-history`; release builds don't have the gallery |
 | `notion.so` | opens | a site the address bar suggests before it is in your history |
 | `twitch.tv` | opens | a site the address bar suggests before it is in your history |
 
@@ -478,6 +480,10 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `cognitiveservices.azure.com` | identifier | an Azure AI host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
 | `services.ai.azure.com` | identifier | an Azure AI Foundry host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
 | `api.llama.com` | identifier | Meta's Llama API host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `api.linear.app` | identifier | the host a Cloud chat's `LINEAR_API_KEY` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
+| `api.perplexity.ai` | identifier | the host a Cloud chat's `PERPLEXITY_API_KEY` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
+| `api.together.xyz` | identifier | the host a Cloud chat's `TOGETHER_API_KEY` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
+| `api.vercel.com` | identifier | the host a Cloud chat's `VERCEL_TOKEN` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
 
 ### Samples and placeholders
 
@@ -513,8 +519,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `prior.app` | not-a-host | the app bundle `cmux app try` sets aside |
 | `replaced.app` | not-a-host | the app bundle `cmux app try` sets aside when it replaces a copy |
 | `undone.app` | not-a-host | the app bundle `cmux app try undo` sets aside |
-| `runner-fork-guard.sh` | not-a-host | a script file name in the VM pool runner |
-| `runner-guest.sh` | not-a-host | a script file name in the VM pool runner |
 | `task.ai` | not-a-host | a symbol or icon name |
 | `argument.app` | not-a-host | a localized string key |
 | `toast.detail.io` | not-a-host | a localized string key |

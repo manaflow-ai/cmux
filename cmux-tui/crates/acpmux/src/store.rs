@@ -31,6 +31,7 @@ pub use superseded::{Superseded, starts_prompt};
 mod kind_heads;
 mod kind_index;
 mod sealed_segments;
+mod segment_kinds;
 mod segment_starts;
 #[cfg(test)]
 pub(crate) use kind_heads::KEYED_KINDS;
@@ -939,6 +940,8 @@ pub struct LocalStore {
     /// A log's sync on its close failed (`SegmentWriter::close`): its lines may be lost on the
     /// disk. The journal store then keeps every line in its journal (`store/journal_store.rs`).
     sync_failed: std::sync::atomic::AtomicBool,
+    /// The closes an append syncs after the writers' lock (`store/segment_writer.rs`).
+    closes: segment_writer::ClosesUnderWay,
     /// [`Store::unlisted`]: folders whose `session.json` is there and did not read.
     unlisted: Mutex<std::collections::BTreeSet<String>>,
     /// One lock per chat ([`cold::ChatLocks`]), held by every change that removes one of the
@@ -965,6 +968,8 @@ pub struct LocalStore {
     kind_index_checks: kind_index::Checked,
     /// Each segment's first seq, once read (`store/segment_starts.rs`).
     pub(crate) segment_starts: segment_starts::SegmentStarts,
+    /// The kinds of the segments a read back walked whole (`store/segment_kinds.rs`).
+    segment_kinds: segment_kinds::SegmentKinds,
     segment_table: segment_table::SegmentTable,
     #[cfg(test)]
     pub(crate) meta_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -998,6 +1003,7 @@ impl LocalStore {
             open_logs: open_logs::now(),
             sealed: Default::default(),
             sync_failed: Default::default(),
+            closes: Default::default(),
             unlisted: Default::default(),
             cold: Default::default(),
             cold_tag: format!("{}x{}", std::process::id(), uuid::Uuid::now_v7().simple()),
@@ -1008,6 +1014,7 @@ impl LocalStore {
             kind_heads: Default::default(),
             kind_index_checks: Default::default(),
             segment_starts: Default::default(),
+            segment_kinds: Default::default(),
             segment_table: Default::default(),
             #[cfg(test)]
             meta_saves: Default::default(),
@@ -1309,44 +1316,8 @@ pub(crate) mod disk_fault;
 #[cfg(test)]
 pub(crate) mod test_write_fault;
 
-/// [`LocalStore::history_writer`]'s segment `000000`.
-struct SegmentZero {
-    /// Taken by `commit`.
-    file: Option<std::io::BufWriter<File>>,
-    tmp: PathBuf,
-    path: PathBuf,
-    dir: PathBuf,
-}
-
-impl HistoryWriter for SegmentZero {
-    fn write(&mut self, record: &EventRecord) -> Result<()> {
-        let Some(file) = self.file.as_mut() else { anyhow::bail!("history segment committed") };
-        serde_json::to_writer(&mut *file, record)?;
-        file.write_all(b"\n")?;
-        Ok(())
-    }
-    fn commit(mut self: Box<Self>) -> Result<()> {
-        let Some(file) = self.file.take() else { anyhow::bail!("history segment committed") };
-        let file = file.into_inner().map_err(|e| anyhow::anyhow!("{e}"))?;
-        file.sync_all()?;
-        crate::home_fs::rename(&self.tmp, &self.path)?;
-        sync_directory(&self.dir)?;
-        // `events/`, and the chat's folder, may be new (a fork with no record of its own yet): the
-        // folders that name them are synced too, or a power loss could keep the meta that drops the
-        // reference and lose the history it now stands for (review of #37020).
-        for made in self.dir.ancestors().skip(1).take(2) {
-            sync_directory(made)?;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for SegmentZero {
-    /// One never committed leaves nothing; a committed one was renamed away.
-    fn drop(&mut self) {
-        let _ = crate::home_fs::remove_file(&self.tmp);
-    }
-}
+mod segment_zero;
+use segment_zero::SegmentZero;
 
 impl Store for LocalStore {
     fn list(&self) -> Result<Vec<SessionMeta>> {
@@ -1525,7 +1496,7 @@ impl Store for LocalStore {
         let tmp = dir.join("000000.ndjson.history");
         let _ = crate::home_fs::remove_file(&tmp);
         let file = std::io::BufWriter::with_capacity(256 * 1024, open_private_append(&tmp)?);
-        Ok(Some(Box::new(SegmentZero { file: Some(file), tmp, path, dir })))
+        Ok(Some(Box::new(SegmentZero { store: self, file: Some(file), tmp, path, dir })))
     }
 
     /// Reads only past `after`: a segment whose successor starts at or before `after + 1`
@@ -2132,6 +2103,7 @@ impl Store for LocalStore {
         self.kind_heads.forget(id);
         self.kind_index_checks.forget(id);
         self.segment_starts.forget(id);
+        self.segment_kinds.forget(id);
         self.segment_table.forget(id);
         let dir = self.dir(id);
         // macOS returns ENOTEMPTY when a file lands mid-removal; retry briefly.
@@ -2267,6 +2239,8 @@ mod journal_write_back_tests;
 #[cfg(test)]
 mod torn_append_tests;
 
+#[cfg(test)]
+mod deferred_close_tests;
 #[cfg(test)]
 mod held_home_reads_tests;
 

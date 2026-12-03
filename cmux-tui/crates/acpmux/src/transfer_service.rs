@@ -20,7 +20,7 @@ use crate::hub::transfer_pull::{MAX_FRAME, PageSource, TransferDial};
 use crate::hub::{Hub, transfer_park};
 #[cfg(test)]
 use crate::hub_carrier::{CAPACITY_WAITS, capacity_refusal, dial_past_capacity};
-use crate::hub_carrier::{CircuitService, HubStream, ServiceRefusal, TransferGate};
+use crate::hub_carrier::{CircuitLane, CircuitService, HubStream, ServiceRefusal, TransferGate};
 use crate::rpc::RpcError;
 
 /// How long one page request waits for its answer.
@@ -54,6 +54,8 @@ pub async fn read_frame<R: AsyncRead + Unpin>(io: &mut R) -> Option<Value> {
 /// (`hub/transfer_park.rs`); a circuit that closes before that answer leaves the move unknown.
 pub async fn serve_pages<S: AsyncRead + AsyncWrite + Unpin>(hub: &Arc<Hub>, from: &str, mut io: S) {
     let mut answering: Option<(String, Answer)> = None;
+    // The move this circuit answered (`moved`): its target tells its listing after.
+    let mut moved_id: Option<String> = None;
     while let Some(request) = read_frame(&mut io).await {
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         let method = request.get("method").and_then(Value::as_str).unwrap_or("");
@@ -68,7 +70,15 @@ pub async fn serve_pages<S: AsyncRead + AsyncWrite + Unpin>(hub: &Arc<Hub>, from
                 }
                 Parked::Answered(answered) => answered,
             },
-            "moved" => transfer_park::take_moved(&mut answering, &params),
+            "moved" => {
+                let id = answering.as_ref().map(|(id, _)| id.clone());
+                let took = transfer_park::take_moved(&mut answering, &params);
+                if took.is_ok() {
+                    moved_id = id;
+                }
+                took
+            }
+            "listed" => transfer_park::note_listed(from, moved_id.as_deref(), &params),
             _ => hub.transfer_source_page(from, method, &params).await,
         };
         let answer = match answered {
@@ -147,7 +157,9 @@ impl TransferGate for ConfiguredTransferGate {
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
         // Beside the carrier's handshake (the platform's list of this person's machines): this
         // machine's own read of the hub's book must list the dialer too.
-        if hub.mesh_book_machine(from).is_none() {
+        // A miss in the last read asks for a fresh one first: the source may have restarted or
+        // joined after it (`Hub::mesh_book_find_fresh`).
+        if hub.mesh_book_machine_fresh(from).await.is_none() {
             return Err(ServiceRefusal::new(
                 "machine.unlisted",
                 "this machine's hub book does not list the asking machine for its account",
@@ -158,9 +170,29 @@ impl TransferGate for ConfiguredTransferGate {
 
     async fn serve(&self, from: String, io: tokio::io::DuplexStream) {
         if let Some(hub) = self.hub.upgrade() {
+            warm_return(&hub, &from);
             serve_pages(&hub, &from, io).await;
         }
     }
+}
+
+/// A machine that pulls a move's pages from this one may send the chat back: its return move
+/// has this machine dial it on the same lane. Every circuit is opened by its dialer only
+/// (`hub_carrier_mux.rs`), so that dial found no circuit and set one up inside the move, the
+/// 2026-12-01 00:48Z probe's return pre-copy 1950 ms against the outbound one's 1296. Opened
+/// now in the background (not held: it idles out as any), the return dial rides it.
+fn warm_return(hub: &Arc<Hub>, from: &str) {
+    let Some(carrier) = hub.hub_carrier.get() else { return };
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+    let lane = CircuitLane::of(CircuitService::TransferSource);
+    let from = from.to_owned();
+    runtime.spawn(async move {
+        match carrier.warm_circuit(&from, lane).await {
+            Ok(Some(_)) => tracing::debug!(daemon = from, "transfer: warmed the return circuit"),
+            Ok(None) => {}
+            Err(e) => tracing::debug!(daemon = from, "transfer: no return circuit: {e}"),
+        }
+    });
 }
 
 /// The page requests of one circuit, from the target's side.
