@@ -124,6 +124,7 @@ fn carries_say_what_moves_truthfully() {
         has_draft: true,
         branch: Some("lane/x".into()),
         dirty_files: 3,
+        harness: None,
     };
     let kinds: Vec<_> = carries(&cargo).iter().map(|c| (c.kind, c.how)).collect();
     assert_eq!(
