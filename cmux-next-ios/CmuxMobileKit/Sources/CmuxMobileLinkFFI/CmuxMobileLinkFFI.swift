@@ -8280,6 +8280,14 @@ public protocol TerminalPredictionProtocol: AnyObject, Sendable {
     func setFullScreenApps(on: Bool)  -> Bool
     
     /**
+     * The link dropped with the session holding the keys typed meanwhile
+     * (`held`), or came back with them going out now: what is drawn stays
+     * through the redial instead of being taken down. Answers whether the
+     * overlay must be drawn again.
+     */
+    func setLinkHeld(held: Bool, nowUs: UInt64)  -> Bool
+    
+    /**
      * 0 disabled, 1 local surface, 2 listening, 3 link fast enough, 4
      * alternate screen, 5 suspended, 6 predicting.
      */
@@ -8512,6 +8520,22 @@ open func setFullScreenApps(on: Bool) -> Bool  {
     uniffi_cmux_mobile_link_ffi_fn_method_terminalprediction_set_full_screen_apps(
             self.uniffiCloneHandle(),
         FfiConverterBool.lower(on),$0
+    )
+})
+}
+    
+    /**
+     * The link dropped with the session holding the keys typed meanwhile
+     * (`held`), or came back with them going out now: what is drawn stays
+     * through the redial instead of being taken down. Answers whether the
+     * overlay must be drawn again.
+     */
+open func setLinkHeld(held: Bool, nowUs: UInt64) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_terminalprediction_set_link_held(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(held),
+        FfiConverterUInt64.lower(nowUs),$0
     )
 })
 }
@@ -27467,6 +27491,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_terminalprediction_set_full_screen_apps() != 2710) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_terminalprediction_set_link_held() != 52898) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_terminalprediction_status() != 9701) {

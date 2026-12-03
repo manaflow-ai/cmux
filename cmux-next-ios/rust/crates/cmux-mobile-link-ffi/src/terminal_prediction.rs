@@ -119,6 +119,14 @@ impl TerminalPrediction {
         self.engine().missed_output(at(now_us))
     }
 
+    /// The link dropped with the session holding the keys typed meanwhile
+    /// (`held`), or came back with them going out now: what is drawn stays
+    /// through the redial instead of being taken down. Answers whether the
+    /// overlay must be drawn again.
+    pub fn set_link_held(&self, held: bool, now_us: u64) -> bool {
+        self.engine().set_link_held(held, at(now_us))
+    }
+
     /// The grid or the font changed under the glyphs with no output lost (a
     /// resize): what is drawn goes, and what the engine knows of the screen
     /// stays.

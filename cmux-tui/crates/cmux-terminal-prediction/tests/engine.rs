@@ -1828,3 +1828,96 @@ fn a_layout_change_after_the_first_prompt_still_learns_it() {
     session.type_key("g");
     assert_eq!(session.drawn(), "g");
 }
+
+// The link redialing (`set_link_held`): Leo, 2026-11-30, "it doesn't hide
+// hitches well enough". Keys typed while the phone redials its Mac are held
+// by the session and sent on the new connection; their glyphs stay drawn.
+
+#[test]
+fn keys_typed_while_the_link_redials_show_at_once_and_stay_drawn() {
+    let mut session = armed_session();
+    session.engine.set_link_held(true, session.clock);
+    session.type_key("g");
+    session.type_key("i");
+    session.type_key("t");
+    assert_eq!(session.drawn(), "git");
+
+    // Past the stalled-echo lifetime (1.5 s), still drawn: the link is down,
+    // not the key swallowed.
+    session.advance(ms(5_000));
+    session.engine.tick(session.clock);
+    assert_eq!(session.drawn(), "git");
+    assert_eq!(session.status(), Status::Predicting);
+}
+
+#[test]
+fn held_glyphs_go_at_the_sessions_key_hold() {
+    let mut session = armed_session();
+    session.engine.set_link_held(true, session.clock);
+    session.type_key("x");
+    let typed_at = session.clock;
+    assert_eq!(session.engine.next_expiry(), Some(typed_at + ms(10_000)));
+    session.advance(ms(10_001));
+    session.engine.tick(session.clock);
+    assert_eq!(session.drawn(), "");
+}
+
+#[test]
+fn glyphs_in_flight_when_the_link_drops_stay_drawn() {
+    let mut session = armed_session();
+    session.type_key("a");
+    session.engine.set_link_held(true, session.clock + ms(1));
+    session.advance(ms(3_000));
+    session.engine.tick(session.clock);
+    assert_eq!(session.drawn(), "a");
+}
+
+#[test]
+fn the_held_keys_echo_after_the_link_returns_confirms_them_without_counting_the_stall() {
+    let mut session = armed_session();
+    let before = session.engine.observed_echo_latency().unwrap();
+    session.engine.set_link_held(true, session.clock);
+    session.type_key("o");
+    session.type_key("k");
+    session.advance(ms(4_000));
+    session.engine.set_link_held(false, session.clock);
+    assert_eq!(session.drawn(), "ok");
+
+    session.remote("o");
+    session.remote("k");
+    assert_eq!(session.first_standing(), Some(Standing::Confirmed));
+    let after = session.engine.observed_echo_latency().unwrap();
+    assert!(after < before * 2, "a 4 s outage is not a round trip: {before:?} -> {after:?}");
+
+    session.advance(ms(5));
+    session.engine.presented_frame(session.clock);
+    assert_eq!(session.drawn(), "");
+    // Still armed: the next key shows at once.
+    session.type_key("!");
+    assert_eq!(session.drawn(), "!");
+}
+
+#[test]
+fn after_the_link_returns_an_unanswered_key_ages_out_as_before() {
+    let mut session = armed_session();
+    session.engine.set_link_held(true, session.clock);
+    session.type_key("z");
+    session.advance(ms(4_000));
+    session.engine.set_link_held(false, session.clock);
+    session.advance(ms(1_400));
+    session.engine.tick(session.clock);
+    assert_eq!(session.drawn(), "z");
+    session.advance(ms(200));
+    session.engine.tick(session.clock);
+    assert_eq!(session.drawn(), "");
+}
+
+#[test]
+fn a_dropped_key_while_held_withdraws_its_glyph() {
+    let mut session = armed_session();
+    session.engine.set_link_held(true, session.clock);
+    session.type_key("q");
+    session.advance(ms(2_000));
+    session.engine.missed_output(session.clock);
+    assert_eq!(session.drawn(), "");
+}
