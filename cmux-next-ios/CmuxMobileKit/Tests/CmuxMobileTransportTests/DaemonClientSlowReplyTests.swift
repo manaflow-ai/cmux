@@ -52,13 +52,13 @@ import Testing
         let identify = try await channel.waitForRequest("identify")
         let list = try await channel.waitForRequest("list-workspaces")
         let personal = try await channel.waitForRequest("list-personal")
-        channel.push(Data(#"{"id":"\#(identify)","ok":true}"#.utf8 + "\n".utf8))
-        channel.push(Data(#"{"id":"\#(list)","ok":true}"#.utf8 + "\n".utf8))
+        channel.push(Data((#"{"id":"\#(identify)","ok":true}"# + "\n").utf8))
+        channel.push(Data((#"{"id":"\#(list)","ok":true}"# + "\n").utf8))
         // `list-personal` is not answered: the head comes back anyway.
         let (head, rest) = await split.value
         #expect(head.count == 2)
         #expect(head.allSatisfy { (try? $0.get()) != nil })
-        channel.push(Data(#"{"id":"\#(personal)","ok":true}"#.utf8 + "\n".utf8))
+        channel.push(Data((#"{"id":"\#(personal)","ok":true}"# + "\n").utf8))
         let tail = await rest.value
         #expect(tail.count == 1)
         #expect((try? tail[0].get()) != nil)
