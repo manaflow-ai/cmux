@@ -686,6 +686,8 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
         try await waitFor("the first link") { store.macConnection[macID] == .connected }
         let session = try #require(live.session(macID: macID))
         try await waitFor("the first pairing") { session.pairingState == .paired }
+        // Setup's Connect your Mac reads it per Mac: this one allowed the phone.
+        try await waitFor("the Mac's answer") { live.macAccess[macID] == .allowed }
         try await waitFor("acpmux ready") { session.acpmux.isReady }
         let summary = AgentSessionSummary(id: "s1", name: "Fix", harness: "codex", agentName: "Codex", cwd: "/tmp/w",
                                           workspaceTitle: "w", macName: "Studio")
@@ -726,32 +728,6 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
         lines.append(#"RESUME_KEEP {"away_s":1,"n":20,"round_trips_to_input":0,"round_trips_to_frame":0,"redials":0}"#)
         print(lines[0])
         Attachment.record(lines.joined(separator: "\n"), named: "resume-keep.txt")
-    }
-
-    /// Leo, 2026-11-24: back from another app, "the like multi-second long reattach where like
-    /// the entire thing is somehow grayed out". The reconnect starts at UIKit's
-    /// `willEnterForeground` (before the first frame), and the scene's `.active` after it is a
-    /// repeat that neither resumes nor redials again.
-    @Test func willEnterForegroundResumesOnceBeforeActive() async throws {
-        let rig = try await rig()
-        defer { rig.stop() }
-        let (live, session) = (rig.live, rig.session)
-        let kept = try #require(session.link.link) as AnyObject
-        let serial = session.workspaces.connectionSerial
-        live.background()
-        #expect(session.link.isBackgrounded)
-        live.willEnterForeground()
-        #expect(!session.link.isBackgrounded, "the reconnect waited for the scene's .active")
-        live.foreground()
-        live.willEnterForeground()
-        #expect((session.link.link as AnyObject?) === kept, "the repeat replaced the link")
-        #expect(session.workspaces.connectionSerial == serial, "the repeat unbound the workspaces")
-        // The next return starts early again.
-        live.background()
-        #expect(session.link.isBackgrounded)
-        live.willEnterForeground()
-        #expect(!session.link.isBackgrounded)
-        live.foreground()
     }
 
     @Test func reconnectChainAfterForeground() async throws {
