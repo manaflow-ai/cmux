@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import socket
 import subprocess
 import sys
@@ -23,6 +24,42 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 PEERS = {f"peer{n}": 51 + n for n in range(1, 5)}
 ROLES = {"long": 100_000, "short": 50, "composer": 51, **PEERS}
+NIGHTLY_ID = "com.cmuxterm.app.nightly"
+NIGHTLY_TEAM = "7WLXT3NR37"
+NIGHTLY_REQUIREMENT = (
+    f'anchor apple generic and identifier "{NIGHTLY_ID}" '
+    'and certificate 1[field.1.2.840.113635.100.6.2.6] exists '
+    'and certificate leaf[field.1.2.840.113635.100.6.1.13] exists '
+    f'and certificate leaf[subject.OU] = "{NIGHTLY_TEAM}"'
+)
+
+
+def signed_nightly(app):
+    """Verify the sealed bundle and read the code identity of this architecture."""
+    def codesign(*args):
+        try:
+            return subprocess.run(["/usr/bin/codesign", *args, str(app)], check=True,
+                                  capture_output=True, text=True, timeout=120).stderr
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError(f"Nightly signature verification failed: {(exc.stderr or '').strip()}") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("Nightly signature verification timed out") from exc
+
+    codesign("--verify", "--deep", "--strict")
+    codesign("--verify", "-R=" + NIGHTLY_REQUIREMENT)
+    fields = dict(line.split("=", 1) for line in codesign("--display", "--verbose=4").splitlines() if "=" in line)
+    cdhash = fields.get("CDHash", "")
+    if (fields.get("Identifier") != NIGHTLY_ID or fields.get("TeamIdentifier") != NIGHTLY_TEAM
+            or not re.fullmatch("[0-9a-f]{40}", cdhash)):
+        raise RuntimeError("Nightly signature has no matching bundle ID, team and code hash")
+    return {"bundle_id": NIGHTLY_ID, "team_id": NIGHTLY_TEAM, "cdhash": cdhash}
+
+
+def verify_copy(copy_app, source, root, signature):
+    app = copy_app(source, root)
+    if signed_nightly(app) != signature:
+        raise RuntimeError("scratch Nightly code signature does not match the installed build")
+    return app
 
 
 def rpc(path, method, params, timeout=20):
@@ -178,6 +215,8 @@ def run(fleet, receipt):
         raise RuntimeError("refusing to read placement with launch overrides")
     if smoke.live_copies(info["CFBundleIdentifier"]):
         raise RuntimeError("refusing to launch beside a running Nightly")
+    signature = signed_nightly(app)
+    copy_app = smoke.copy_app
 
     with tempfile.TemporaryDirectory(prefix="chat-place-") as scratch:
         daemon = fleet.Daemon(acpmux, scratch)
@@ -188,12 +227,12 @@ def run(fleet, receipt):
             def prepare(env):
                 env.update(ACPMUX_HOME=daemon.home, ACPMUX_SOCKET=daemon.sock)
 
-            def read_placement(_process, path, _env, app_copy, _out, _report):
+            def read_placement(process, path, _env, app_copy, _out, _report):
                 with (app_copy / "Contents/Info.plist").open("rb") as handle:
                     copied = plistlib.load(handle)
                 if (copied.get("CMUXCommit"), copied.get("CFBundleVersion")) != stamp:
                     raise RuntimeError("installed Nightly moved before the copy was launched")
-                receipt.update(app_commit=stamp[0], app_version=stamp[1])
+                receipt.update(app_commit=stamp[0], app_version=stamp[1], app_signature=signature, app_pid=process.pid)
                 peers = {role: chats[role]["session"] for role in PEERS}
                 acp = base.Acp(daemon.sock, timeout=5)
                 try:
@@ -202,10 +241,13 @@ def run(fleet, receipt):
                               lambda: peer_snapshot(acp, peers))
                 finally:
                     acp.close()
+                if process.poll() is not None:
+                    raise RuntimeError("signed scratch Nightly exited during the placement read")
                 return []
 
             smoke.PREPARE_HOME = prepare
             smoke.AFTER_RENDER = read_placement
+            smoke.copy_app = lambda source, root: verify_copy(copy_app, source, root, signature)
             receipt["launch_exit"] = smoke.main(["--app", str(app), "--seconds", "5", "--startup-timeout", "120"])
         finally:
             daemon.stop()
@@ -217,7 +259,7 @@ def main():
     spec = importlib.util.spec_from_file_location("chats_felt_fleet", HERE / "chats-felt-fleet.py")
     fleet = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fleet)
-    receipt = {"schema": "chat-renderer-placement/v2", "kind": "placement-only"}
+    receipt = {"schema": "chat-renderer-placement/v3", "kind": "placement-only"}
     try:
         refusal = fleet.fleet_refusal() if sys.platform == "darwin" else "requires a macOS fleet worker"
         if refusal:

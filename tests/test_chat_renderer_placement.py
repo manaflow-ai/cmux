@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -19,6 +20,38 @@ def page(browser, tab, *clients):
 
 def helper(client, pid):
     return {"client": client, "pid": pid}
+
+
+class SignedNightlyTests(unittest.TestCase):
+    def test_verifies_seal_and_developer_id_before_reading_code_hash(self):
+        app = Path("/Applications/cmux NIGHTLY.app")
+        cdhash = "abc1234567" * 4
+        display = SimpleNamespace(stderr=f"Identifier={PROBE.NIGHTLY_ID}\nTeamIdentifier={PROBE.NIGHTLY_TEAM}\nCDHash={cdhash}\n")
+        with patch.object(PROBE.subprocess, "run", side_effect=[Mock(), Mock(), display]) as run:
+            self.assertEqual(PROBE.signed_nightly(app), {"bundle_id": PROBE.NIGHTLY_ID, "team_id": PROBE.NIGHTLY_TEAM,
+                                                        "cdhash": cdhash})
+        args = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(args[0], ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)])
+        self.assertEqual(args[1], ["/usr/bin/codesign", "--verify", "-R=" + PROBE.NIGHTLY_REQUIREMENT, str(app)])
+        self.assertTrue(all(call.kwargs["check"] for call in run.call_args_list))
+
+    def test_rejects_invalid_or_incomplete_signature(self):
+        with patch.object(PROBE.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "codesign", stderr="invalid seal")):
+            with self.assertRaisesRegex(RuntimeError, "invalid seal"):
+                PROBE.signed_nightly(Path("Nightly.app"))
+        with patch.object(PROBE.subprocess, "run", return_value=SimpleNamespace(stderr="Signature=adhoc\n")):
+            with self.assertRaisesRegex(RuntimeError, "no matching bundle ID"):
+                PROBE.signed_nightly(Path("Nightly.app"))
+
+    def test_rejects_different_signed_copy_before_launch(self):
+        signature = {"cdhash": "installed"}
+        source, root, copy = Path("original.app"), Path("scratch"), Path("scratch/original.app")
+        copier = Mock(return_value=copy)
+        with patch.object(PROBE, "signed_nightly", side_effect=[{"cdhash": "different"}, signature]) as verify:
+            with self.assertRaisesRegex(RuntimeError, "does not match"):
+                PROBE.verify_copy(copier, source, root, signature)
+            self.assertEqual(PROBE.verify_copy(copier, source, root, signature), copy)
+        self.assertTrue(all(call.args == (copy,) for call in verify.call_args_list))
 
 
 class PlacementTests(unittest.TestCase):
