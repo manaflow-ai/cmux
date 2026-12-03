@@ -1,0 +1,245 @@
+#if os(iOS) && DEBUG
+@testable import CmuxMobileDesign
+import SwiftUI
+import Testing
+import UIKit
+
+/// The top of a `.down` list read at its newest end (verify/paged-list.md, "The top edge"; lib request
+/// I9-3). Home on PagedList measured a 120 pt unexplained shift at its top (fleet step f2090f9e,
+/// `trail=n+60.0`, `insetTop=0.0`): the list sat inside the safe area, so the navigation bar's search
+/// drawer collapsing moved the list's frame up 60 pt while the search's tuck scrolled it another 60.
+/// These pin the three rules that keep that top still: the list goes under the bars; at its newest end
+/// it rides its top edge (a drawer, a banner, the refresh slot); and its header changing height there
+/// slides like rows arriving, never pushing the rows below in one frame.
+@MainActor
+@Suite(.serialized) struct PagedListTopEdgeTests {
+    struct Row: Identifiable, Equatable {
+        let id: Int
+    }
+
+    struct RowView: View {
+        let row: Row
+        var body: some View {
+            Text("Row \(row.id)").frame(maxWidth: .infinity, minHeight: 60, maxHeight: 60, alignment: .leading)
+        }
+    }
+
+    /// The header's height, read by its view on each draw (Home's tiles showing a preview bubble).
+    @MainActor final class Chrome {
+        var headerHeight: CGFloat = 480
+    }
+
+    @MainActor final class Host {
+        let window: UIWindow
+        let controller: PagedListController<Row, RowView>
+        let chrome = Chrome()
+        let probe = PagedListProbe()
+        var rows = (0 ..< 100).map { Row(id: $0) }
+        var worst: CGFloat = 0
+        var worstDetail = ""
+        var samples = 0
+        var list: PagedListCollectionView { controller.collectionView }
+
+        init(header: Bool) {
+            window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            let root = UIViewController()
+            window.rootViewController = root
+            controller = PagedListController(direction: .down, row: { RowView(row: $0) },
+                                             edgeView: { _, _ in AnyView(EmptyView()) })
+            if header {
+                let chrome = chrome
+                controller.listHeader = {
+                    AnyView(Color.clear.frame(height: chrome.headerHeight).accessibilityIdentifier("lab.tiles"))
+                }
+            }
+            controller.collectionView.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+            root.view.addSubview(controller.collectionView)
+            window.makeKeyAndVisible()
+            probe.frameShift = { [weak self] shift in
+                guard let self else { return }
+                self.samples += 1
+                if abs(shift) > abs(self.worst) { self.worst = shift }
+            }
+            probe.shiftDetail = { [weak self] shift, detail in
+                guard let self, abs(shift) >= abs(self.worst) else { return }
+                self.worstDetail = detail
+            }
+            controller.probe = probe
+            controller.update(items: rows, edge: .end)
+            settle()
+        }
+
+        /// Lets layout passes and display frames run, until the list rests at its newest end (the
+        /// slide on its spring takes about 0.35 s) when `atTop`.
+        func settle(atTop: Bool = false) {
+            var resting = 0
+            for pass in 0 ..< 150 {
+                list.layoutIfNeeded()
+                CATransaction.flush()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                guard pass >= 8 else { continue }
+                guard atTop else { return }
+                resting = abs(fromTop) < 0.5 ? resting + 1 : 0
+                if resting >= 5 { return }
+            }
+        }
+
+        func measure() {
+            worst = 0
+            worstDetail = ""
+            samples = 0
+        }
+
+        /// How far the list is from its newest end (0: the newest rows are right under its top edge).
+        var fromTop: CGFloat { list.contentOffset.y + list.adjustedContentInset.top }
+
+        /// A row arrives at the top, as a Chief that posts does on Home.
+        func arrive(_ id: Int) {
+            rows.insert(Row(id: id), at: 0)
+            controller.update(items: rows, edge: .end)
+        }
+
+        func headerHeight() -> CGFloat? {
+            list.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame.height
+        }
+    }
+
+    /// Home's header (about 480 pt, its tiles growing or shrinking by a preview bubble) changes height
+    /// while the reader rests at the top following the newest rows and rows arrive: no frame moves a
+    /// row being read without the list's own slide, and the list ends at its new top with the header
+    /// at its new height. On base the rows under the header jumped by each change (it started at the
+    /// reader's top edge, so no correction kept them).
+    @Test func aHeaderResizingAtTheNewestEndSlidesLikeArrivals() throws {
+        let host = Host(header: true)
+        defer { host.window.isHidden = true }
+        #expect(abs(host.fromTop) < 0.5, "the list starts at its newest end (\(host.fromTop) pt from it)")
+        #expect(host.controller.followsNewest)
+        host.measure()
+        for step in 0 ..< 8 {
+            host.chrome.headerHeight += step.isMultiple(of: 2) ? 60 : -60
+            host.controller.redrawChrome()
+            host.settle(atTop: true)
+            if step.isMultiple(of: 3) {
+                host.arrive(1000 + step)
+                host.settle(atTop: true)
+            }
+        }
+        host.settle(atTop: true)
+        #expect(host.samples > 8, "the measure judged \(host.samples) intervals")
+        #expect(abs(host.worst) <= 0.5, "a row being read moved \(host.worst) pt: \(host.worstDetail)")
+        #expect(abs(host.fromTop) < 0.5, "the list ended \(host.fromTop) pt from its new top")
+        let header = try #require(host.headerHeight())
+        #expect(abs(header - host.chrome.headerHeight) < 0.5, "the header is \(header) pt, not its \(host.chrome.headerHeight)")
+        #expect(host.controller.followsNewest, "the list still follows its newest rows")
+    }
+
+    /// A drawer or a banner that opens over the top of a list read at its newest end (the top inset
+    /// grows): the newest rows go down with the edge, nothing covers them. The search's tuck (the list
+    /// scrolled by the drawer's height, then the drawer collapses by as much, as `PullDownSearch` does
+    /// on launch): the rows go up with the edge and no further. On base the tuck measured as a shift of
+    /// the drawer's height (`n+54`).
+    @Test func theNewestRowsRideTheTopEdge() {
+        let host = Host(header: false)
+        defer { host.window.isHidden = true }
+        #expect(abs(host.fromTop) < 0.5)
+        host.measure()
+
+        // The drawer opens: 54 pt more at the top.
+        host.list.contentInset.top += 54
+        host.settle()
+        #expect(abs(host.fromTop) < 0.5, "the newest rows are \(host.fromTop) pt from the top edge after it moved down")
+        #expect(abs(host.worst) <= 0.5, "a row being read moved \(host.worst) pt as the drawer opened: \(host.worstDetail)")
+
+        // The tuck: scrolled by the drawer's height, and the drawer collapses in the same turn.
+        host.measure()
+        host.list.contentOffset.y += 54
+        host.list.contentInset.top -= 54
+        host.settle()
+        #expect(abs(host.fromTop) < 0.5, "the newest rows are \(host.fromTop) pt from the top edge after the tuck")
+        #expect(abs(host.worst) <= 0.5, "a row being read moved \(host.worst) pt in the tuck: \(host.worstDetail)")
+        #expect(host.controller.followsNewest)
+    }
+
+    /// A reader away from the newest end is not carried by the top edge: the rows they read stay
+    /// where they are on screen when a banner opens above them.
+    @Test func aReaderAwayDoesNotRideTheTopEdge() throws {
+        let host = Host(header: false)
+        defer { host.window.isHidden = true }
+        host.list.tracksInTests = true
+        for _ in 0 ..< 3 {
+            let minY = try #require(host.list.layoutAttributesForItem(at: IndexPath(item: 40, section: 0))?.frame.minY)
+            host.list.contentOffset.y = minY - host.list.adjustedContentInset.top
+            host.settle()
+        }
+        host.list.tracksInTests = false
+        host.settle()
+        #expect(!host.controller.followsNewest)
+        let before = try #require(host.list.layoutAttributesForItem(at: IndexPath(item: 41, section: 0)).map { host.list.convert($0.frame.origin, to: nil).y })
+        host.list.contentInset.top += 54
+        host.settle()
+        let after = try #require(host.list.layoutAttributesForItem(at: IndexPath(item: 41, section: 0)).map { host.list.convert($0.frame.origin, to: nil).y })
+        #expect(abs(after - before) <= 0.5, "the row being read moved \(after - before) pt when the top edge moved")
+    }
+
+    /// The list goes under the navigation bar, as SwiftUI's `List` and the Feed's and Workspaces' lists
+    /// do: its frame starts at the window's top and UIKit insets its rows by the bars, so a search
+    /// drawer that collapses changes its inset, not its frame. Both hostings: the plain list, and the
+    /// host a newest-rows indicator brings. A banner the screen puts over the list (`safeAreaInset`,
+    /// as `cmuxMobileBanner`) still insets the rows: it covers none.
+    @Test(arguments: zip([false, true, false, true], [false, false, true, true]))
+    func theListGoesUnderTheNavigationBar(indicator: Bool, banner: Bool) async throws {
+        let rows = (0 ..< 40).map { Row(id: $0) }
+        let list = PagedList(direction: .down, items: rows, phase: .loaded, edge: .end, loadMore: {}, retry: {}) { row in
+            RowView(row: row)
+        } empty: {
+            EmptyView()
+        }
+        let shown = indicator ? list.pagedNewestIndicator { newest in PagedListNewestPill(newest, direction: .down) } : list
+        let bannerHeight: CGFloat = banner ? 50 : 0
+        let host = UIHostingController(rootView: NavigationStack {
+            shown
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if banner { Color.orange.frame(height: bannerHeight) }
+                }
+                .navigationTitle("Home")
+                .navigationBarTitleDisplayMode(.inline)
+        })
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        var found: PagedListCollectionView?
+        for _ in 0 ..< 60 {
+            try? await Task.sleep(for: .milliseconds(16))
+            window.layoutIfNeeded()
+            CATransaction.flush()
+            found = Self.list(in: host.view)
+            if let found, found.numberOfSections > 0 { break }
+        }
+        let collection = try #require(found, "the PagedList draws its collection view")
+        let frame = collection.convert(collection.bounds, to: nil)
+        let navigationBar = try #require(Self.navigationBar(in: window), "the screen has a navigation bar")
+        let bar = navigationBar.convert(navigationBar.bounds, to: nil).maxY
+        #expect(bar > 40, "the navigation bar ends at \(bar) pt")
+        #expect(frame.minY <= 0.5, "the list starts \(frame.minY) pt down the window, not under the bar")
+        #expect(abs(collection.adjustedContentInset.top - (bar + bannerHeight)) <= 0.5,
+                "the rows are inset \(collection.adjustedContentInset.top) pt, not by the bars' \(bar) and the banner's \(bannerHeight)")
+        // The first row shows right under the bar (and the banner).
+        let first = try #require(collection.layoutAttributesForItem(at: IndexPath(item: 0, section: 0)))
+        let firstTop = collection.convert(first.frame.origin, to: nil).y
+        #expect(abs(firstTop - (bar + bannerHeight)) <= 0.5, "the first row's top is at \(firstTop), the bar and banner end at \(bar + bannerHeight)")
+    }
+
+    private static func navigationBar(in view: UIView) -> UINavigationBar? {
+        if let bar = view as? UINavigationBar, !bar.isHidden { return bar }
+        for sub in view.subviews { if let bar = navigationBar(in: sub) { return bar } }
+        return nil
+    }
+
+    private static func list(in view: UIView) -> PagedListCollectionView? {
+        if let list = view as? PagedListCollectionView { return list }
+        for sub in view.subviews { if let list = list(in: sub) { return list } }
+        return nil
+    }
+}
+#endif
