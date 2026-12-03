@@ -207,9 +207,13 @@ the shift measure counts it as explained, and the place it ends at is kept.
 - **Live values.** An update that changes only rows' values (no row comes, leaves or moves, no header,
   footer or edge changes) draws the changed rows in place, in the cells on screen and the ones the
   collection view prepared ahead: no snapshot, no diff, no layout pass and no reader anchor for it (a
-  cell it misses takes the new value as it shows). A row whose height changes sizes on its own, and the
-  reader stays put as for any row that sizes. An `.up` list on its newest row under a finger, a fling or
-  its slide takes the snapshot path instead, which keeps its newest row's bottom.
+  cell it misses takes the new value as it shows), and the
+  reader stays put. A changed row on screen whose new value draws at another height (read from the
+  height cache, else measured) takes the snapshot path instead, in every state (at rest, under a finger or
+  a fling, mid-slide): the row sizes inside that update, which keeps the reader with its anchor. Left to
+  UIKit's own self-sizing, the size landed outside any pass and moved the rows read. An `.up` list on its
+  newest row under a finger, a fling or its slide takes the snapshot path too, which keeps its newest
+  row's bottom.
   A `reconfigureItems` snapshot per value made a busy Mac's Workspaces list re-solve its layout and put
   the reader back on every tick (`PagedListLiveValuesTests`).
 - **Rows that come or go out of view.** An update where up to 8 rows arrive or leave, every one above
@@ -223,7 +227,12 @@ the shift measure counts it as explained, and the place it ends at is kept.
   22 s) (`PagedListMembershipTests`; tests count `fullApplies`, `membershipApplies`, `restores`).
 - **A scroll from code** (a screen's, VoiceOver's, an auto-scroller's, the list rig's): an offset move no one
   in the list made (no finger, fling, correction, slide or layout of its own) counts as the reader scrolling
-  for 0.1 s, so reorders wait as under a finger and the rest check lands them (the list it replaced did the
+  for 0.1 s, so reorders wait as under a finger and the rest check lands them, and it decides whether the
+  list follows its newest row as a finger's scroll does: only a move at rest with the list's size and
+  insets as its last pass left them, no slide, seek or owed correction (UIKit's own move for a keyboard,
+  an inset or a frame never ends following; `PagedListFollowGeometryTests`). The same move reports the
+  row being read (`onReading`), so a windowed model moves its window with a VoiceOver or code scroll
+  (`PagedListCodeScrollWindowTests`: 2,000 rows read to the end from code, never more than the window held) (the list it replaced did the
   same; listperf otherwise measured every live reorder landing mid-scroll).
 
 ## Heights per text size
