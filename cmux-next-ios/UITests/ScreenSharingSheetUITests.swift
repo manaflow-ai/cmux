@@ -79,7 +79,8 @@ final class ScreenSharingSheetUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", appearance]
         app.launch()
-        app.passFirstRunSetup()
+        let choose = app.scrollViews["setup.teams.choose"]
+        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
         let row = app.buttons["workspace.row.ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()

@@ -21,7 +21,7 @@ import Testing
             }
         }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", owner: MockMacLink())
+        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac")
         await sync.refresh()
         let before = try #require(sync.tree)
         let count = requests.count
@@ -37,6 +37,6 @@ import Testing
         #expect(changedIDs == ["one"])
         #expect(requests.count == count)
         await sync.daemon?.close()
-        await sync.unbind()
+        await sync.bind(nil, macID: "mac")
     }
 }

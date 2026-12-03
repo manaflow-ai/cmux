@@ -377,6 +377,46 @@ jobs:
           job: api-workerd-${{ matrix.shard }}
           key: ${{ steps.inputs.outputs.key }}
 
+  # CMUX-1163, shadow mode only: which Vitest test files this pull request's change can reach (import closure), set
+  # against the whole suite that still gates it. Writes the selected count, the full count and every file that failed
+  # in the full run without being selected to the job summary. Never fails the run and gates nothing.
+  # Leo, 2026-12-02: "Yes, we can go deeper into tests and such".
+  vitest-affected-shadow:
+    needs: [api-workerd, test]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: Select, then compare with the full run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+          FULL_RAN: ${{ needs.api-workerd.result != 'skipped' || needs.test.result != 'skipped' }}
+        run: |
+          set +e
+          d="$RUNNER_TEMP/vitest-shadow"; mkdir -p "$d/logs"
+          python3 -I scripts/ci/vitest_affected_shadow.py plan --base "$BASE_SHA" --head "$HEAD_SHA" > "$d/plan.json" || { echo "plan failed; shadow skipped"; exit 0; }
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" --paginate \
+              --jq '.jobs[] | select(.conclusion=="failure" and (.name | test("api-workerd|^test"))) | .id'); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$d/logs/$id.log" 2>/dev/null
+          done
+          flag=; [ "$FULL_RAN" = true ] || flag=--no-full-run
+          python3 -I scripts/ci/vitest_affected_shadow.py report --plan "$d/plan.json" --log "$d"/logs/*.log $flag >> "$GITHUB_STEP_SUMMARY" 2>/dev/null \
+            || python3 -I scripts/ci/vitest_affected_shadow.py report --plan "$d/plan.json" $flag >> "$GITHUB_STEP_SUMMARY"
+          tail -n +3 "$GITHUB_STEP_SUMMARY" | head -12
+          exit 0
+
   test:
     # Runs after the API Worker shards whatever they end with, and fails on a red shard (its last step), so the
     # `test` check that the deploys and prod-promote.ts read still covers the whole suite.

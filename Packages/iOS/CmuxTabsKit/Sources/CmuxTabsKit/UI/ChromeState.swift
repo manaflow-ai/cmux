@@ -18,8 +18,6 @@ final class ChromeState {
     /// Horizontal finger offset of a toolbar tab swipe.
     var swipeOffset: CGFloat = 0
     var swiping = false
-    /// The tab the current toolbar swipe last warmed (`TabsDataSource.warmAhead`).
-    @ObservationIgnored var swipeWarmed: String?
 
     /// Accumulated finger travel for the current drag direction.
     @ObservationIgnored private var dragTravel: CGFloat = 0
