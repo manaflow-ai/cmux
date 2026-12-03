@@ -197,8 +197,24 @@ pub fn resume_agents() -> bool {
 /// the wrong type, asks nothing: the person's choice is unknown, and an offer
 /// they may have refused must not come back.
 pub fn agent_resume_ask_from_config_text(text: &str, agent: &str) -> bool {
-    let _ = (text, agent);
-    true
+    let text = text.trim_start_matches('\u{feff}');
+    if text.trim().is_empty() {
+        return true;
+    }
+    let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else { return false };
+    let read = |key: &str| {
+        document.get(key).or_else(|| document.pointer(&format!("/{}", key.replace('.', "/"))))
+    };
+    let asks = match read("sessions.askAgentResume") {
+        None | Some(Value::Null) => true,
+        Some(Value::Bool(on)) => *on,
+        Some(_) => false,
+    };
+    asks && match read("sessions.agentResumeNeverAsk") {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(never)) => !never.iter().any(|id| id.as_str() == Some(agent)),
+        Some(_) => false,
+    }
 }
 
 /// [`agent_resume_ask_from_config_text`] of the settings file, read at each

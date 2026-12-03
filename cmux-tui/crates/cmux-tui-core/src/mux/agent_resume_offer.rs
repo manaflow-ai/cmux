@@ -44,8 +44,18 @@ pub(crate) fn offers_enabled() -> bool {
 /// word (`exec`, `command`, `nohup`, `env`, `time`, `noglob`), with its
 /// quotes removed. `None` for an empty line.
 pub(crate) fn program_word(line: &str) -> Option<String> {
-    let _ = line;
-    None
+    const PREFIXES: &[&str] = &["exec", "command", "nohup", "env", "time", "noglob", "builtin"];
+    line.split_whitespace()
+        .map(|word| word.trim_matches(|character| character == '\'' || character == '"'))
+        .find(|word| {
+            !word.is_empty()
+                && !PREFIXES.contains(word)
+                && !word.split_once('=').is_some_and(|(name, _)| {
+                    !name.is_empty()
+                        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                })
+        })
+        .map(str::to_string)
 }
 
 impl Mux {

@@ -30,8 +30,12 @@ const SHIMMED: &[&str] = &["claude", "codex"];
 /// the word's file name is a provider's binary (`agy`, `/opt/bin/gemini`),
 /// and the provider is not one the cmux shims hook. Pure: no file is read.
 pub fn resume_offer_agent(program: &str) -> Option<ResumeOfferAgent> {
-    let _ = (program, SHIMMED, display_name(""));
-    None
+    let name = Path::new(program).file_name()?.to_str()?;
+    let provider = PROVIDERS.iter().find(|provider| provider.binary == name)?;
+    if SHIMMED.contains(&provider.id) {
+        return None;
+    }
+    Some(ResumeOfferAgent { id: provider.id, name: display_name(provider.id) })
 }
 
 /// Whether provider `id` has hooks to turn on in this user's home: its
@@ -50,8 +54,18 @@ pub fn resume_offer_needed(_id: &str) -> bool {
 
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(super) fn needs_offer(id: &str, context: &Context) -> bool {
-    let _ = (id, context, conflict_row as fn(_, _) -> _, provider_status as fn(_, _, _) -> _);
-    false
+    let Some(provider) = PROVIDERS.iter().copied().find(|provider| provider.id == id) else {
+        return false;
+    };
+    if SHIMMED.contains(&provider.id) {
+        return false;
+    }
+    let path = context.provider_path(provider);
+    if conflict_row(provider, &path).is_some() {
+        return false;
+    }
+    let from_env_override = context.provider_path_from_env_override(provider);
+    matches!(provider_status(provider, &path, from_env_override), Ok(("absent" | "partial", _)))
 }
 
 /// The agent's own name (not translated: a product name).
