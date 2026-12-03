@@ -1340,7 +1340,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if let anchor, used != nil {
             var moved = abs(collectionView.contentOffset.y - placedFrom) > 0.01
             var passes = 0
-            while moved, passes < 3 {
+            while moved, passes < 0 {
                 passes += 1
                 landingSettles += 1
                 collectionView.layoutIfNeeded()
