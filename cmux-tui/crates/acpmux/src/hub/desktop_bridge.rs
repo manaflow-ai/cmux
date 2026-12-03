@@ -451,6 +451,6 @@ pub(super) fn codex_tags_of(thread: &Thread) -> Value {
     tags
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "desktop_bridge_tests.rs"]
 mod tests;

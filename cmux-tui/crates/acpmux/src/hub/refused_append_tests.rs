@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! Rework stage 3, C3: an event the store refused is not broadcast, and the chat's `last_seq`
 //! does not move past it. Viewers used to see an event no log held, which a later catch-up from
 //! the log contradicted.

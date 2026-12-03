@@ -89,6 +89,6 @@ impl DisplayAwake {
     pub fn touch(&mut self) {}
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "awake_tests.rs"]
 mod tests;

@@ -8,7 +8,6 @@ use super::*;
 
 /// The schema this client reads. A newer one is still shown (its `lines` are the words to say);
 /// an answer with no `schema` is not an answer.
-#[cfg(test)]
 pub(super) const SCHEMA: &str = "acpmux.move-interrupts.v1";
 
 /// The holder's answer, `None` when it is older than the question.
@@ -46,7 +45,6 @@ pub(super) fn text(name: &str, answer: Option<&Value>, dry_run: bool) -> Vec<Str
     out
 }
 
-// unix only: the stand-in daemon listens on a unix socket.
-#[cfg(all(test, acpmux_tests_cli, unix))]
+#[cfg(test)]
 #[path = "session_move_interrupts_tests.rs"]
 mod tests;

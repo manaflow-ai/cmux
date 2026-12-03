@@ -57,8 +57,7 @@ public final class ChiefBrainKeeper {
     /// does not.
     @discardableResult
     public func ensure(asked: Bool) -> Bool {
-        let reply: HomeRules.KeeperEnsureReply? = try? HomeRules.chiefBrain(
-            "keeper_ensure", HomeRules.KeeperEnsureRequest(asked: asked, keeper: view()))
+        let reply: KeeperEnsureReply? = try? HomeRules.chiefBrain("keeper_ensure", KeeperEnsureRequest(asked: asked, keeper: view()))
         return reply.map(run) ?? false
     }
 
@@ -66,38 +65,40 @@ public final class ChiefBrainKeeper {
     /// where Swift made them only on the branch that needed them; both are small local reads.
     /// `needsCanStart`: false for an answer that does not read it (`keeper_is_running`), which skips
     /// the executable checks.
-    private func view(needsCanStart: Bool = true) -> HomeRules.KeeperView {
+    private func view(needsCanStart: Bool = true) -> KeeperView {
         // concurrency-allow: one small stat per ask
         let marker = FileManager.default.fileExists(atPath: home.shutdownMarker.path)
         let canStart = needsCanStart && watch?.isStopped != true && HomeBrainHost.canStart()
-        return HomeRules.KeeperView(canStart: canStart, shutdownMarker: marker,
-                                    starting: starting, hasWatch: watch != nil, watchStopped: watch?.isStopped == true,
-                                    watchWatching: watch?.isWatching == true, runningPid: ChiefHostStop.runningHostPID(home: home))
+        return KeeperView(canStart: canStart, shutdownMarker: marker,
+                          starting: starting, hasWatch: watch != nil, watchStopped: watch?.isStopped == true,
+                          watchWatching: watch?.isWatching == true, runningPid: ChiefHostStop.runningHostPID(home: home))
     }
 
     /// Runs an ensure answer's effects in order; whether a host is starting or watched afterwards.
-    private func run(_ reply: HomeRules.KeeperEnsureReply) -> Bool {
+    private func run(_ reply: KeeperEnsureReply) -> Bool {
         for effect in reply.effects {
-            switch effect {
-            case .removeShutdownMarker:
+            switch effect.kind {
+            case "removeShutdownMarker":
                 try? FileManager.default.removeItem(at: home.shutdownMarker)
-            case let .watch(pid):
-                watch?.watch(pid)
-            case .dropWatch:
+            case "watch":
+                if let pid = effect.pid { watch?.watch(pid) }
+            case "dropWatch":
                 // A watch that gave up (a host that kept dying) is armed again by this ask. It is
                 // stopped before it goes: a launch that printed no pid leaves its lock sources armed
                 // while ``ChiefBrainWatch/isWatching`` is false, and a watch that is only dropped runs
                 // no cancel handler, so those descriptors would live until the app quits.
                 watch?.stop()
                 watch = nil
-            case .start:
+            case "start":
                 start()
+            default:
+                logger.error("chief brain keeper: unknown effect \(effect.kind, privacy: .public)")
             }
         }
         switch reply.answer {
-        case .yes: return true
-        case .ifStarted: return starting
-        case .no: return false
+        case "yes": return true
+        case "ifStarted": return starting
+        default: return false
         }
     }
 
@@ -107,7 +108,7 @@ public final class ChiefBrainKeeper {
     /// Whether this home's brain host runs or is starting: one this app watches, or one
     /// another process started (it holds the home's lock).
     public var isRunning: Bool {
-        let reply: KeeperRunningReply? = try? HomeRules.chiefBrain("keeper_is_running", HomeRules.KeeperRequest(keeper: view(needsCanStart: false)))
+        let reply: KeeperRunningReply? = try? HomeRules.chiefBrain("keeper_is_running", KeeperRequest(keeper: view(needsCanStart: false)))
         return reply?.running ?? false
     }
 
@@ -116,8 +117,7 @@ public final class ChiefBrainKeeper {
     /// or is starting. A watch that gave up (a host that kept dying) is armed again only by an
     /// ask, never by a chat's retries, which would relaunch a crashing host every few seconds.
     public func ensureForChat() -> Bool {
-        let reply: HomeRules.KeeperEnsureReply? = try? HomeRules.chiefBrain(
-            "keeper_ensure_for_chat", HomeRules.KeeperRequest(keeper: view()))
+        let reply: KeeperEnsureReply? = try? HomeRules.chiefBrain("keeper_ensure_for_chat", KeeperRequest(keeper: view()))
         return reply.map(run) ?? false
     }
 
@@ -128,9 +128,9 @@ public final class ChiefBrainKeeper {
     /// a page gets the same answer; the daemon starts every other Chief's
     /// brain on the same rule (cmux-tui chief_brains.rs `woken_by`).
     public func ask(after message: ConversationMessage, in summary: ConversationSummary?) {
-        let participants = summary?.participants.map { HomeRules.ChiefBrainParticipant(id: $0.id, kind: $0.kind.rawValue) }
-        let request = HomeRules.KeeperAskRequest(author: message.author, participants: participants, keeper: view())
-        guard let reply: HomeRules.KeeperAskReply = try? HomeRules.chiefBrain("keeper_ask", request),
+        let participants = summary?.participants.map { ChiefBrainParticipant(id: $0.id, kind: $0.kind.rawValue) }
+        let request = KeeperAskRequest(author: message.author, participants: participants, keeper: view())
+        guard let reply: KeeperAskReply = try? HomeRules.chiefBrain("keeper_ask", request),
               reply.asks, let ensure = reply.ensure else { return }
         _ = run(ensure)
     }
@@ -158,23 +158,22 @@ public final class ChiefBrainKeeper {
     private func watchHost(_ host: HomeBrainHost, pid: pid_t?) {
         // Quit came while this start ran: the host must not outlive the quit.
         let stopped = watch?.isStopped == true
-        let request = HomeRules.KeeperAfterStartRequest(
+        let request = KeeperAfterStartRequest(
             pid: pid, hasWatch: watch != nil, watchStopped: stopped,
             pidIsHost: stopped && pid.map { ChiefHostStop.isChiefHost($0) || ChiefHostStop.isFilesHostLauncher($0) } == true)
-        let after: HomeRules.KeeperAfterStart? = try? HomeRules.chiefBrain("keeper_after_start", request)
-        let watchPid: pid_t?
-        switch after {
-        case let .terminate(pid):
-            kill(pid, SIGTERM)
+        let after: KeeperAfterStart? = try? HomeRules.chiefBrain("keeper_after_start", request)
+        switch after?.kind {
+        case "terminate":
+            if let pid = after?.pid { kill(pid, SIGTERM) }
             return
-        case let .createWatch(pid):
-            watchPid = pid
-        case let .watch(pid):
+        case "createWatch":
+            break
+        case "watch":
             // Known gap: a launch whose pid the shell did not print, before the
             // host holds the lock, leaves nothing to watch until the next ask.
-            watch?.watch(pid)
+            watch?.watch(after?.pid)
             return
-        case .nothing, nil:
+        default:
             return
         }
         let watch = ChiefBrainWatch(home: home, restart: { [weak self] in
@@ -183,7 +182,7 @@ public final class ChiefBrainKeeper {
             return await launch(host, connection: connection)
         }, watching: { [weak self] pid in self?.hostChanged?(pid) })
         self.watch = watch
-        watch.watch(watchPid)
+        watch.watch(after?.pid)
     }
 
     private func launch(_ host: HomeBrainHost, connection: DaemonConnection) async -> pid_t? {
@@ -199,6 +198,61 @@ public final class ChiefBrainKeeper {
     }
 }
 
+/// `chief_brain::keeper::KeeperView`.
+private nonisolated struct KeeperView: Encodable {
+    var canStart: Bool
+    var shutdownMarker: Bool
+    var starting: Bool
+    var hasWatch: Bool
+    var watchStopped: Bool
+    var watchWatching: Bool
+    var runningPid: Int32?
+}
+
+private nonisolated struct KeeperRequest: Encodable {
+    var keeper: KeeperView
+}
+
+private nonisolated struct KeeperEnsureRequest: Encodable {
+    var asked: Bool
+    var keeper: KeeperView
+}
+
+/// `chief_brain::keeper::EnsureReply`; effects flat, `kind` names the case.
+private nonisolated struct KeeperEnsureReply: Decodable {
+    nonisolated struct Effect: Decodable {
+        var kind: String
+        var pid: Int32?
+    }
+
+    var answer: String
+    var effects: [Effect]
+}
+
 private nonisolated struct KeeperRunningReply: Decodable {
     var running: Bool
+}
+
+private nonisolated struct KeeperAskRequest: Encodable {
+    var author: String
+    var participants: [ChiefBrainParticipant]?
+    var keeper: KeeperView
+}
+
+private nonisolated struct KeeperAskReply: Decodable {
+    var asks: Bool
+    var ensure: KeeperEnsureReply?
+}
+
+private nonisolated struct KeeperAfterStartRequest: Encodable {
+    var pid: Int32?
+    var hasWatch: Bool
+    var watchStopped: Bool
+    var pidIsHost: Bool
+}
+
+/// `chief_brain::keeper::AfterStart`, flat.
+private nonisolated struct KeeperAfterStart: Decodable {
+    var kind: String
+    var pid: Int32?
 }

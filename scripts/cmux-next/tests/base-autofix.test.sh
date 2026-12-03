@@ -217,29 +217,7 @@ echo old > "$ir/$spec/acpmux-protocol.json"; echo old > "$ir/$spec/acpmux-abi.su
 cat > "$tmp/cargobin/cargo" <<'SH'
 #!/bin/sh
 printf '%s\n' "$PWD $ACPMUX_PROTOCOL_BLESS $*" > "$CARGO_ARGS"
-if [ -n "$BUILD_KILLED" ]; then
-  echo "error: could not compile \`acpmux\` (lib test)"
-  echo "Caused by: process didn't exit successfully: rustc (signal: 9, SIGKILL: kill)"
-  exit 101
-fi
-if [ -n "$BUILD_ERROR" ]; then
-  echo "error[E0425]: cannot find function \`unix_socket_path_fits\` in this scope"
-  echo "  --> crates/acpmux/src/lib.rs:1:1"
-  echo
-  echo "error: could not compile \`acpmux\` (lib test) due to 1 previous error"
-  exit 101
-fi
 echo new > crates/acpmux/spec/acpmux-protocol.json
-if [ -n "$SLOW_TERM_SAYS_COMPILE" ]; then
-  stopped() {
-    echo "error: could not compile \`acpmux\` (lib test)"
-    echo "Caused by: process did not exit successfully: rustc (signal: 15, SIGTERM: termination signal)"
-    exit 101
-  }
-  trap stopped TERM
-  sleep 60 & wait $!
-fi
-[ -z "$SLOW" ] || exec sleep 60
 if [ -n "$ABI_BREAK" ]; then
   echo "thread 'protocol::tests::protocol_abi_breaks_have_rules' panicked at crates/acpmux/src/protocol/tests.rs:266:5:"
   exit 101
@@ -253,80 +231,12 @@ CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt "$i
 ABI_BREAK=1 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the bless fails"
 [[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "an uncovered ABI break must leave both files as they were"
 grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*panicked at' "$tmp/out" || fail "an uncovered ABI break must be reported"
-# A lib test that never built is not an ABI break (run 46301641807: a killed rustc on a runner that lost GitHub
-# read as one): the report names the build, and rustc's errors reach the log.
-BUILD_KILLED=1 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the lib test build is killed"
-[[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "a killed build must leave both files as they were"
-grep -q '^left: acpmux lib test build stopped with no compile error.*SIGKILL' "$tmp/out" || fail "a killed build must be reported as one: $(cat "$tmp/out")"
-! grep -q 'ABI break' "$tmp/out" || fail "a killed build must not be reported as an ABI break"
-BUILD_ERROR=1 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the lib test does not build"
-grep -q '^left: acpmux lib test does not build.*E0425' "$tmp/out" || fail "a compile error must be reported as one: $(cat "$tmp/out")"
-grep -q -- '--> crates/acpmux/src/lib.rs:1:1' "$tmp/out" || fail "the compile error's text must reach the log"
-! grep -q 'ABI break' "$tmp/out" || fail "a compile error must not be reported as an ABI break"
-# A cold bless past CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S is stopped and left like a failed one (run 46301641807: 32
-# minutes compiling acpmux's tests on a JIT runner).
-start=$(date +%s)
-SLOW=1 CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S=2 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the bless runs past its budget"
-(( $(date +%s) - start < 20 )) || fail "a bless past its budget must be stopped"
-[[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "a bless past its budget must leave both files as they were"
-grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*ran past its 2s budget' "$tmp/out" || fail "a bless past its budget must be reported: $(cat "$tmp/out")"
-# A budget kill whose cargo also says "could not compile" (rustc stopped by the timeout's TERM) is the budget,
-# not a killed runner.
-start=$(date +%s)
-SLOW=1 SLOW_TERM_SAYS_COMPILE=1 CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S=2 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when a budget kill stops rustc"
-(( $(date +%s) - start < 20 )) || fail "a bless past its budget must be stopped"
-grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*ran past its 2s budget' "$tmp/out" || fail "a budget kill that stops rustc must be reported as the budget: $(cat "$tmp/out")"
-! grep -q 'stopped with no compile error' "$tmp/out" || fail "a budget kill must not read as a killed runner"
 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed blessing the IR"
 grep -qx "$ir/cmux-tui 1 test --locked -p acpmux --lib -- protocol::" "$tmp/cargo-args" || fail "the bless must be acpmux's protocol tests in cmux-tui: $(cat "$tmp/cargo-args")"
 for f in acpmux-protocol.json acpmux-abi.surface.json; do
   [[ "$(cat "$ir/$spec/$f")" == new ]] || fail "$f must be blessed"
   grep -q "^fixed: blessed $spec/$f" "$tmp/out" || fail "a blessed $f must be reported"
 done
-# --phone-api regenerates the phone's API contract with cmux-mobile-host's phone_api_contract test (#54186 changed
-# the acpmux protocol at the skipped tier and left phone-api.json stale on feat-cmux-next). A stand-in cargo plays
-# the test: it writes both files, and fails like the compat check when PHONE_BREAK says a break has no rule; then
-# both files are put back and the break is left to a person.
-pa="$tmp/pa"; pdir=cmux-next-ios/rust/crates/cmux-mobile-api
-mkdir -p "$pa/$pdir" "$pa/cmux-next-ios/rust/crates/cmux-mobile-host" "$tmp/pabin"
-printf '[package]\nname = "cmux-mobile-host"\n' > "$pa/cmux-next-ios/rust/crates/cmux-mobile-host/Cargo.toml"
-echo old > "$pa/$pdir/phone-api.json"; echo old > "$pa/$pdir/phone-api.surface.json"
-cat > "$tmp/pabin/cargo" <<'SH'
-#!/bin/sh
-printf '%s\n' "$PWD $CMUX_UPDATE_PHONE_API $*" > "$CARGO_ARGS"
-echo new > crates/cmux-mobile-api/phone-api.json
-if [ -n "$PHONE_BREAK" ]; then
-  echo "thread 'committed_contract_is_generated_and_compatible' panicked at crates/cmux-mobile-host/tests/phone_api_contract.rs:84:5:"
-  exit 101
-fi
-echo new > crates/cmux-mobile-api/phone-api.surface.json
-SH
-chmod +x "$tmp/pabin/cargo"
-git -C "$pa" init -q && git -C "$pa" add -A && git -C "$pa" -c user.name=t -c user.email=t@t commit -qm fixture
-rm -f "$tmp/pa-args"
-CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed without --phone-api"
-[[ ! -e "$tmp/pa-args" ]] || fail "the phone API must be regenerated only with --phone-api"
-PHONE_BREAK=1 CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt --phone-api "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the contract test fails"
-[[ -z "$(git -C "$pa" status --porcelain)" ]] || fail "an uncovered phone API break must leave both files as they were"
-grep -q '^left: phone_api_contract fails with CMUX_UPDATE_PHONE_API=1 .*panicked at' "$tmp/out" || fail "an uncovered phone API break must be reported"
-CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt --phone-api "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed regenerating the phone API"
-grep -qx "$pa/cmux-next-ios/rust 1 test --locked -p cmux-mobile-host --test phone_api_contract" "$tmp/pa-args" || fail "the regeneration must be cmux-mobile-host's contract test in cmux-next-ios/rust: $(cat "$tmp/pa-args")"
-for f in phone-api.json phone-api.surface.json; do
-  [[ "$(cat "$pa/$pdir/$f")" == new ]] || fail "$f must be regenerated"
-  grep -q "^fixed: regenerated $pdir/$f" "$tmp/out" || fail "a regenerated $f must be reported"
-done
-# The phoneapi area follows the contract's inputs, including the acpmux spec 5b regenerates in the same run.
-for path in cmux-tui/crates/acpmux/spec/acpmux-protocol.json cmux-tui/spec/sdk-schema.json cmux-next-ios/rust/crates/cmux-mobile-host/src/api.rs cmux-next-ios/rust/Cargo.lock; do
-  grep -qx 'phoneapi=true' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"$path")" || fail "$path must turn the phoneapi repair on"
-done
-grep -qx 'phoneapi=false' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"cmux-next-ios/rust/crates/cmux-mobile-tailnet/src/lib.rs")" || fail "an unrelated iOS crate must not turn the phoneapi repair on"
-# Both bots pass the phoneapi area on as --phone-api: the pull request's own autofix makes the change carry its
-# contract (#59376 went red at 65a872b1 and b6f7f3ed on another merge's drift), the base autofix is the backstop.
-for wf in cmux-next-pr-autofix.yml cmux-next-base-autofix.yml; do
-  grep -qF 'PHONEAPI: ${{ steps.areas.outputs.phoneapi }}' "$ROOT_DIR/.github/workflows/$wf" || fail "$wf must pass the phoneapi area on"
-done
-grep -qF 'args+=(--phone-api)' "$ROOT_DIR/.github/workflows/cmux-next-pr-autofix.yml" || fail "the PR autofix must run --phone-api"
-grep -qF 'args+=(--phone-api)' "$ROOT_DIR/scripts/cmux-next/base-autofix-repair.sh" || fail "the base repair must run --phone-api"
 # A regenerated settings schema grows schemas/settings/published-keys.txt with cmux-config's writer (step 5c):
 # run 45924857630's schema gate refused a repair for 11 new keys the record lacked. A stand-in cargo plays the
 # writer: it appends NEW_KEY, and fails when KEYS_FAIL says so; then the record is put back and left to a person.

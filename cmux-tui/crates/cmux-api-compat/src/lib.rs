@@ -37,7 +37,6 @@ pub mod fixtures;
 pub mod handshake;
 pub mod json_schema;
 pub mod pointer;
-pub mod registry;
 mod schema;
 mod stream;
 mod trie;

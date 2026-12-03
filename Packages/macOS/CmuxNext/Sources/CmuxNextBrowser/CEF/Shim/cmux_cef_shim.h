@@ -819,12 +819,6 @@ CMUX_SHIM_EXPORT int cmux_shim_set_password_fill(int browser_id, int enabled);
 // NotAllowedError. Its popups start in its mode. Returns 0 when the fork
 // lacks the call or the tab is gone.
 CMUX_SHIM_EXPORT int cmux_shim_tab_set_webauthn_mode(int browser_id, int refuse);
-// Records the tab's later visits as an agent's (is_agent 1) or the person's (0)
-// (fork API 37, cmux_tab_set_history_actor; RFD 0125 D5): an agent's visits stay
-// in history but add no visited link and never count for Most Visited, so a
-// link only the agent opened keeps its unvisited color in the person's pages.
-// Its popups start marked. Returns 0 when the fork lacks the call or the tab is gone.
-CMUX_SHIM_EXPORT int cmux_shim_tab_set_history_actor(int browser_id, int is_agent);
 // Profile (Touch ID) passkeys of profile_cache_path (fork API 18,
 // cmux_profile_passkeys_list / cmux_profile_passkey_delete; the Passwords
 // page, plans/cmux-next/passwords.md 1.4). Metadata only, never key

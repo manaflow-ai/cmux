@@ -1604,6 +1604,6 @@ fn unlink_saved_file(directory: Option<&std::fs::File>, name: &str) -> Result<()
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "embedded_tests.rs"]
 mod tests;

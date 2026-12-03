@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! `set_mode` to the mode the chat already runs (a start's, a wake's or a policy's set of the
 //! same mode) tells the harness but logs no `mode` record (idle-gpu-disk; Leo, 2026-11-18: "disk
 //! growth too i feel like").

@@ -259,14 +259,3 @@ fn a_not_run_first_reply_is_not_still_running() {
     assert!(has_not_run(&error));
     assert!(!still_running(&error));
 }
-
-#[test]
-fn all_to_here_picks_only_the_chats_on_cloud() {
-    let facts = facts(&[machine("vm-1", "dev")]);
-    let sessions = cloud_sessions(&facts);
-    assert_eq!(sessions, [CLOUD_CHAT]);
-    let routes: Vec<_> =
-        sessions.iter().map(|s| route("local", None, s, &facts).expect("a route")).collect();
-    assert!(matches!(&routes[0], Route::BringBack { machine, .. } if machine.id == "vm-1"));
-    assert!(cloud_sessions(&Facts::default()).is_empty(), "no app: acpmux's --all-idle");
-}

@@ -115,14 +115,6 @@
       "status": "build"
     },
     {
-      "id": "window-rules-wire-types",
-      "generator": "cmux-tui/bindings/codegen/swift_ffi/generate.py",
-      "outputs": [
-        "Packages/macOS/CmuxNext/Sources/CmuxNextWindowRules/*.generated.swift"
-      ],
-      "status": "build"
-    },
-    {
       "id": "daemon-capabilities",
       "generator": "scripts/cmux-next/gen-daemon-capabilities.py",
       "outputs": [
@@ -137,7 +129,6 @@
       "id": "backdrop-art-entries",
       "generator": "scripts/cmux-next/art/generate_backdrop_art.py",
       "outputs": [
-        "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropArt.swift",
         "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropArt+Entries.swift"
       ],
       "inputs": [

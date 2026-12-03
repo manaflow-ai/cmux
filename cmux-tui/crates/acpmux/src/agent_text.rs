@@ -212,6 +212,6 @@ fn scan(line: &str, found: &mut Detected) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "agent_text_tests.rs"]
 mod tests;

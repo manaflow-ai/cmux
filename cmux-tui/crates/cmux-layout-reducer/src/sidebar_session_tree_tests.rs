@@ -155,31 +155,3 @@ fn reveal_opens_only_the_folds_above_the_row() {
     );
     assert_eq!(folds.revealed("c", &live, &[ids(&["c"])]), None, "no parent in that list");
 }
-
-/// The openable and repository requests as SidebarPullRequestItem (RustSessionTree.swift) sends them.
-#[test]
-fn the_app_openable_and_repository_requests_answer_as_it_reads_them() {
-    use serde_json::json;
-    let ask = |value: serde_json::Value| respond(serde_json::from_value(value).expect("decodes"));
-    let url = "https://github.com/manaflow-ai/cmux/pull/21823";
-    assert_eq!(ask(json!({"op": "openable", "url": url})), json!({"openable": true}));
-    let enterprise = "https://git.corp.example/o/r/pull/3";
-    assert_eq!(ask(json!({"op": "openable", "url": enterprise})), json!({"openable": false}));
-    assert_eq!(
-        ask(json!({"op": "openable", "url": enterprise, "enterpriseHost": "GIT.corp.example"})),
-        json!({"openable": true})
-    );
-    assert_eq!(
-        ask(json!({"op": "openable", "url": enterprise, "enterpriseHost": ""})),
-        json!({"openable": false})
-    );
-    assert_eq!(
-        ask(json!({"op": "repository", "url": url})),
-        json!({"repository": "manaflow-ai/cmux"})
-    );
-    assert_eq!(
-        ask(json!({"op": "repository", "url": "https://github.com/o/r/issues/3"})),
-        json!({"repository": ""})
-    );
-    assert_eq!(ask(json!({"op": "repository", "url": "nonsense"})), json!({"repository": ""}));
-}

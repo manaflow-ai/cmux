@@ -401,9 +401,8 @@ pub async fn handle(
     if m == method::MUX_MEDIA_OPEN {
         let home = dirs::home_dir();
         let raw_path = params.get("path").and_then(Value::as_str).unwrap_or_default();
-        let path =
-            expand_reply_path(raw_path, &session.read_meta(|m| m.cwd.clone()), home.as_deref());
-        let mut roots = vec![session.read_meta(|m| m.cwd.clone()), PathBuf::from("/tmp")];
+        let path = expand_reply_path(raw_path, &session.meta().cwd, home.as_deref());
+        let mut roots = vec![session.meta().cwd.clone(), PathBuf::from("/tmp")];
         if let Some(home) = &home {
             roots.push(home.clone());
         }
@@ -632,6 +631,6 @@ mod sys {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 #[path = "media_read_tests.rs"]
 mod tests;

@@ -47,11 +47,11 @@
   width: var(--acpmux-customize-bar-dot);
   height: var(--acpmux-customize-bar-dot);
   border-radius: 50%;
-  background: var(--cmux-accent, var(--ds-color-accent));
+  background: var(--cmux-accent, #3b82f6);
 }
 
 .acpmux-customize-bar-dot[data-state="applied"] {
-  background: var(--cmux-success, var(--ds-color-success));
+  background: var(--cmux-success, #22c55e);
 }
 
 .acpmux-customize-bar-parts {
@@ -104,7 +104,7 @@
   gap: var(--ds-space-1, 4px);
   padding: var(--grid-half-step) var(--ds-space-2, 8px);
   border: none;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--acpmux-row-hover);
   color: var(--agent-text);
   font: inherit;

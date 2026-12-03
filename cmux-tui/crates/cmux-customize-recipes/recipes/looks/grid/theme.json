@@ -4,7 +4,7 @@
 // no wallpaper; every height on the 8 px grid.
 {
   "name": "Grid",
-  "description": "Black and white with a yellow accent.",
+  "description": "Black page, white ink, 1 px rules, signal-yellow accent, zero corners, no glass.",
 
   "appearance.theme": "Builtin Dark",
   // The window, sidebar and pages take this theme too, over an App Theme of your own.

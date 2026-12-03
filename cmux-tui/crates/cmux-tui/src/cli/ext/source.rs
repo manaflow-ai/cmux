@@ -43,12 +43,9 @@ pub(super) fn parse(raw: &str, cwd: &Path) -> Result<Source, String> {
         None => (raw, None),
     };
     let (base, tail) = split_tree(spec);
-    // The registry's ref form (`github.com/OWNER/NAME@COMMIT`, the community catalog's `ref` and
-    // `install_app`) is an https URL written without its scheme.
-    let base = with_https(base);
     // Messages echo the source without any login or token in it.
     let raw = redact_login(raw);
-    let mut repo = machine_repo::parse(&base).map_err(|invalid| {
+    let mut repo = machine_repo::parse(base).map_err(|invalid| {
         match invalid {
             Invalid::Unrecognized => format!(
                 "{raw}: give an extension folder, OWNER/NAME on GitHub, or an https git URL (a GitHub /tree/REF/PATH link works too)"
@@ -90,19 +87,6 @@ pub(super) fn redact_login(url: &str) -> String {
         }
     }
     url.to_string()
-}
-
-/// `HOST/OWNER/NAME[@REF]` (a first part with a dot, no scheme, no `:`) as `https://HOST/...`;
-/// anything else as it is. `OWNER/NAME` keeps meaning GitHub: an owner never holds a dot.
-fn with_https(base: &str) -> std::borrow::Cow<'_, str> {
-    let path = base.split('@').next().unwrap_or(base);
-    let parts: Vec<&str> = path.split('/').collect();
-    let hosted = !base.contains("://")
-        && !path.contains(':')
-        && parts.len() >= 3
-        && parts.first().is_some_and(|host| host.contains('.'))
-        && parts.iter().all(|part| !part.is_empty());
-    if hosted { format!("https://{base}").into() } else { base.into() }
 }
 
 /// A GitHub `/tree/` link split into the repository and the path after `tree`. Other forms are

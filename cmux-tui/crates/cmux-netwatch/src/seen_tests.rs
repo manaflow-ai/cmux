@@ -108,7 +108,7 @@ fn an_hour_of_address_churn_costs_a_constant_few_changes() {
         events.push((Duration::from_secs(half * 30 + 15), base.clone()));
     }
     let (mut before, mut after) = (0u32, 0u32);
-    let mut now = base;
+    let mut now = base.clone();
     let mut events = events.into_iter().peekable();
     let end = Duration::from_secs(3600);
     let mut tick = Duration::ZERO;

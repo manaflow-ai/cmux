@@ -2,133 +2,133 @@
   "sourceLanguage" : "en",
   "strings" : {
     "cloudStart.stage.clone" : {
-      "comment" : "Agent pane: the quiet line under the person's message while a seed or copy puts a folder of this Mac onto a new Cloud chat's machine (a GitHub repository says it clones instead)",
+      "comment" : "Agent pane: the quiet line under the person's message while a new Cloud chat copies or clones the project onto its machine",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copying your folder"
+            "value" : "Copying your project"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "جارٍ نسخ مجلدك"
+            "value" : "جارٍ نسخ مشروعك"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kopiranje vašeg foldera"
+            "value" : "Kopiranje vašeg projekta"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kopierer din mappe"
+            "value" : "Kopierer dit projekt"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dein Ordner wird kopiert"
+            "value" : "Dein Projekt wird kopiert"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copiando tu carpeta"
+            "value" : "Copiando tu proyecto"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copie de votre dossier"
+            "value" : "Copie de votre projet"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copia della tua cartella"
+            "value" : "Copia del tuo progetto"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "フォルダをコピーしています"
+            "value" : "プロジェクトをコピーしています"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "កំពុងចម្លងថតរបស់អ្នក"
+            "value" : "កំពុងចម្លងគម្រោងរបស់អ្នក"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "폴더를 복사하는 중"
+            "value" : "프로젝트를 복사하는 중"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kopierer mappen din"
+            "value" : "Kopierer prosjektet ditt"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kopiowanie Twojego folderu"
+            "value" : "Kopiowanie Twojego projektu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copiando sua pasta"
+            "value" : "Copiando seu projeto"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Копирование вашей папки"
+            "value" : "Копирование вашего проекта"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "กำลังคัดลอกโฟลเดอร์ของคุณ"
+            "value" : "กำลังคัดลอกโปรเจกต์ของคุณ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Klasörünüz kopyalanıyor"
+            "value" : "Projeniz kopyalanıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Копіювання вашої папки"
+            "value" : "Копіювання вашого проєкту"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đang sao chép thư mục của bạn"
+            "value" : "Đang sao chép dự án của bạn"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在复制你的文件夹"
+            "value" : "正在复制你的项目"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在複製你的資料夾"
+            "value" : "正在複製你的專案"
           }
         }
       }

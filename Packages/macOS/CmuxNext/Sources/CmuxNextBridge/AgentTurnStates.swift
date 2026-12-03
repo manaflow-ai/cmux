@@ -295,10 +295,6 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
     /// title (`includingPrompt` false) stays the chat's own.
     public static func title(_ summary: [String: Any], includingPrompt: Bool = true) -> String? {
         if includingPrompt, let given = AgentSessionIdentity.displayName(summary) { return given }
-        // A fork's title is the name its chat showed (acpmux titles.rs `KEPT`): it names the tab before the
-        // fork's `<name>-fork` handle, so a fork, a model change that forks the chat in its tab included,
-        // keeps the chat's name (Lucas, 2026-11-28).
-        if includingPrompt, let kept = keptTitle(summary) { return kept }
         guard includingPrompt, let name = sessionName(summary) else { return chatTitle(summary, includingPrompt: includingPrompt) }
         return isOpaqueName(name) ? chatTitle(summary, includingPrompt: true) ?? name : name
     }
@@ -333,23 +329,12 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
             // may feed durable workspace auto-naming; an absent source is an
             // older daemon and is intentionally treated as unknown.
             let source = summary["titleSource"] as? String
-            guard let source, ["harness", "generated", "adopted", keptTitleSource].contains(source) || isRenamed(summary) else { return nil }
+            guard let source, ["harness", "generated", "adopted"].contains(source) || isRenamed(summary) else { return nil }
         }
         if let title = summary["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return promptGist(title)
         }
         return includingPrompt ? (summary["lastPrompt"] as? String).flatMap(promptGist) : nil
-    }
-
-    /// acpmux's `titleSource` of a fork's title, the name its chat showed (titles.rs `KEPT`).
-    public static let keptTitleSource = "kept"
-
-    /// A fork's kept title (``keptTitleSource``), trimmed; nil for any other title.
-    static func keptTitle(_ summary: [String: Any]) -> String? {
-        guard summary["titleSource"] as? String == keptTitleSource,
-              let title = (summary["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !title.isEmpty else { return nil }
-        return title
     }
 
     /// The prefix of every session name a Chief's presets make (optchat-chief `optchat-sub-…`,
@@ -462,9 +447,6 @@ public final class AgentTurnStateStore {
     @Observable @MainActor
     final class Session {
         var state: AgentTurnState?
-        /// A remote chat's (``AgentTurnStateStore/noteRemote(_:host:machine:)``) live page wires, by each wire's
-        /// token: its ``state`` holds only while one is attached, and goes when the last one detaches.
-        @ObservationIgnored var remoteWires: Set<String> = []
         /// Each acpmux peer's row of this session id (chats of other machines), by peer.
         var peers: [String: AgentPeerRow] = [:]
         /// The last message (expanded sidebar rows, cx-13w3.1).

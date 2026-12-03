@@ -10,11 +10,6 @@
       "name": "session serve supervisor",
       "swift": { "builder": "superviseArguments", "machine": "vm_0123456789abcdefghij", "service": "mux", "socket": "/tmp/cmux-link-0123456789ab.sock" },
       "argv": ["carrier", "supervise", "--machine", "vm_0123456789abcdefghij", "--socket", "/tmp/cmux-link-0123456789ab.sock"]
-    },
-    {
-      "name": "session supervisor hub (every serve's supervisor as one session; CloudCarrierHub)",
-      "swift": { "builder": "hubArguments", "machine": "vm_0123456789abcdefghij", "service": "mux", "socket": "/tmp/cmux-link-0123456789ab.sock" },
-      "argv": ["carrier", "supervise-hub"]
     }
   ]
 }

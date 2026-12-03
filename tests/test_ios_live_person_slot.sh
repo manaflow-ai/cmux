@@ -13,8 +13,6 @@ trap 'rm -rf "$WORK"' EXIT
 export HOME="$WORK/home" IOS_LIVE_ROOT="$WORK/home/ios-live" FAKE_SIM="$WORK/sim.json" FAKE_LOG="$WORK/calls.log"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_NOSYSTEM=1
 unset IOS_LIVE_SLOT IOS_LIVE_PERSON IOS_LIVE_LOCKED
-# The warm keeper (warm_tick) would build a free slot for real; its off switch is checked at the end.
-export IOS_LIVE_WARM_SLOTS=0
 mkdir -p "$HOME" "$WORK/bin"
 : >"$FAKE_LOG"
 
@@ -246,20 +244,5 @@ out="$(IOS_LIVE_PERSON=aziz bash "$HOST_SH" status)"
 out="$(bash "$HOST_SH" people)"
 [[ "$out" == aziz$'\t'*Booted* ]] || fail "people: $out"
 pass "status lists the restarts and the device's RSS; people lists aziz"
-
-# --- lease take prefers a slot that is already built; `built` takes only such a slot ---------------------
-printf '{"base": "%s", "bundle_id": "dev.cmux.test"}\n' "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" >"$IOS_LIVE_ROOT/slots/2/state.json"
-n="$(bash "$HOST_SH" slot-take agent-y 20 | tail -n 1)"
-[[ "$n" == 2 ]] || fail "take did not prefer the built slot 2 (slot 1 held, 3 never built): got $n"
-rc=0; bash "$HOST_SH" slot-take agent-z 20 built >/dev/null 2>&1 || rc=$?
-[[ "$rc" == 3 ]] || fail "take built with no free built slot: rc $rc, not 3"
-n="$(bash "$HOST_SH" slot-take agent-z 20 | tail -n 1)"
-[[ "$n" == 3 ]] || fail "take with no built slot left did not fall to the free slot 3: got $n"
-pass "lease take prefers a built slot; built-only answers 3 when there is none"
-
-# --- the warm keeper stays off with IOS_LIVE_SUPERVISE=0 --------------------------------------------------
-IOS_LIVE_WARM_SLOTS=1 IOS_LIVE_SUPERVISE=0 bash "$HOST_SH" supervise >/dev/null 2>&1
-[[ ! -e "$IOS_LIVE_ROOT/logs/warm.stamp" ]] || fail "the warm keeper ran with IOS_LIVE_SUPERVISE=0"
-pass "the warm keeper is off with IOS_LIVE_SUPERVISE=0"
 
 echo "PASS: ios-live person slots and supervision"

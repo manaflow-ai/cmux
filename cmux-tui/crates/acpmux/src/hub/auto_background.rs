@@ -178,7 +178,7 @@ impl Hub {
         child: &ChildAgent,
         after: std::time::Duration,
     ) {
-        let params = json!({"sessionId": session.read_meta(|m| m.agent_session_id.clone())});
+        let params = json!({"sessionId": session.meta().agent_session_id});
         loop {
             let ask = child.request(crate::claude_stdio::FOREGROUND_WORK, params.clone());
             let Ok(Ok(answer)) = tokio::time::timeout(FOREGROUND_ASK, ask).await else { return };
@@ -276,6 +276,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "auto_background_tests.rs"]
 mod tests;

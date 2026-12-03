@@ -1,5 +1,5 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
-import { useCallback, useDeferredValue, useEffect, useRef, useState, lazy, Suspense } from "react";
+import { useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
 import { useSettingsRouter, useSettingsState, useStore, useRowState } from "../context";
 import { installKeyboard, runPageCommand } from "../keyboard";
 import { CLOUD_MODELS_FOCUS, parseLocation, sectionHref } from "../router";
@@ -19,19 +19,13 @@ import { managedOf, valueOf } from "../store";
 import { ReadOnlyNotice } from "./ReadOnlyBanner";
 import { SearchField } from "./SearchField";
 import { TryOnSlot } from "./TryOnBar";
-import { doctorTreatment } from "../customizeDoctor";
+import { DoctorNoticeSlot } from "./CustomizeDoctorCard";
 import { SearchResults } from "./SearchResults";
 import { SectionList } from "./SectionList";
 import { ScrollArea } from "../../../ui/ScrollArea";
 import { whenPageShown } from "../../shared/paintGate";
 import { glassControlsOn } from "../glassControls";
 import { configureKeyStyle, KEY_STYLE_KEY, SHORTCUT_LAYOUT_KEY } from "../../../ui/keyStyle";
-
-/// The doctor's banner lives in ./DoctorNotice, its own chunk read when drawn, so the page's startup
-/// script carries no card (lazyCards.test.ts).
-const DoctorNoticeSlot = lazy(() =>
-  import("./DoctorNotice").then(({ DoctorNoticeSlot }) => ({ default: DoctorNoticeSlot })),
-);
 
 /**
  * The page (P1): the search field and the categories in the sidebar at the window's left, the
@@ -206,11 +200,7 @@ export function SettingsApp() {
         <div className="column">
           <ReadOnlyNotice connected={state.connected} loaded={state.loaded} readable={state.readable} />
           <TryOnSlot />
-          {doctorTreatment() === "banner" && (
-            <Suspense fallback={null}>
-              <DoctorNoticeSlot place="banner" />
-            </Suspense>
-          )}
+          <DoctorNoticeSlot place="banner" />
           {searching ? <SearchResults query={shownQuery} /> : <Outlet />}
         </div>
       </main>

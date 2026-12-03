@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import handler from "../src/index.ts"
 import { memoryStore, type DeviceInput } from "../src/store.ts"
 import { userHubName, type TeamHub } from "../src/team-hub.ts"
-import { token, worker, waitDeadline } from "./helpers.ts"
+import { token, worker } from "./helpers.ts"
 
 /**
  * Build spaces (PROTOCOL.md "Build spaces"): a dev build sends `X-Cmux-Build-Space: dev:<slug>`, nightly and
@@ -54,7 +54,7 @@ const connectIn = async (space: string, tok: string, teamId: string, deviceId: s
     ws,
     frames: [],
     until: async (pred) => {
-      const deadline = waitDeadline()
+      const deadline = Date.now() + 3000
       while (!pred(s)) {
         if (Date.now() > deadline) throw new Error(`timed out; frames: ${JSON.stringify(s.frames)}`)
         await new Promise((r) => setTimeout(r, 20))

@@ -1,5 +1,4 @@
 import AppKit
-import ImageIO
 import UniformTypeIdentifiers
 
 /// cmux: a Home attachment dragged out of the transcript, to Finder, the Desktop or another app
@@ -30,34 +29,20 @@ final class HomeAttachmentDrag: NSObject, NSDraggingSource, NSFilePromiseProvide
         return NSFilePromiseProvider(fileType: type.identifier, delegate: self)
     }
 
-    /// The drag image when the drag starts: the file type's icon, with no read of the file, so
-    /// the drag starts in the press's turn whatever the picture's size. An image's own picture
-    /// replaces it once ``picture(file:size:)`` read it off the main thread.
+    /// The drag image: the picture itself for an image (at most 240 pt on its long side), else
+    /// the file type's icon.
     func preview(file: URL?, size: CGSize) -> NSImage {
-        let type = UTType(filenameExtension: ((file?.lastPathComponent ?? fileName) as NSString).pathExtension) ?? .data
+        if let file, let type = UTType(filenameExtension: file.pathExtension), type.conforms(to: .image),
+           let image = NSImage(contentsOf: file), image.size.width > 0, image.size.height > 0 {
+            let side = min(240, max(size.width, size.height, 64))
+            let scale = side / max(image.size.width, image.size.height)
+            image.size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            return image
+        }
+        let type = UTType(filenameExtension: (fileName as NSString).pathExtension) ?? .data
         let icon = NSWorkspace.shared.icon(for: type)
         icon.size = CGSize(width: 64, height: 64)
         return icon
-    }
-
-    /// The picture of an image `file`, at most 240 pt on its long side, decoded off the main
-    /// thread at that size (a downsampled thumbnail, not the full picture); nil for another file
-    /// or one that cannot be read.
-    static func picture(file: URL, size: CGSize) async -> NSImage? {
-        guard let type = UTType(filenameExtension: file.pathExtension), type.conforms(to: .image) else { return nil }
-        let side = min(240, max(size.width, size.height, 64))
-        return await Task.detached(priority: .userInitiated) { () -> NSImage? in
-            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: side * 2,
-            ]
-            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-                  cg.width > 0, cg.height > 0 else { return nil }
-            let scale = side / CGFloat(max(cg.width, cg.height))
-            return NSImage(cgImage: cg, size: CGSize(width: CGFloat(cg.width) * min(scale, 1), height: CGFloat(cg.height) * min(scale, 1)))
-        }.value
     }
 
     // MARK: NSDraggingSource

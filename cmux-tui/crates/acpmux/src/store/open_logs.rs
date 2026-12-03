@@ -53,6 +53,6 @@ impl super::LocalStore {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "open_logs_tests.rs"]
 mod tests;

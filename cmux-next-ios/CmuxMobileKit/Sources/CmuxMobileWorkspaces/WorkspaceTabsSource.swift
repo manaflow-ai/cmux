@@ -542,14 +542,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
         beginTab(Self.option(.agent(start)))
     }
 
-    public func titleAction(for kitTab: TabsKitTab) -> TabsKitMenuItem? {
-        guard let workspace, let tab = workspaceTab(kitTab.id), tab.kind == .terminal,
-              !showsChatFace(tab, in: workspace),
-              let action = terminal.titleAction(for: tab, in: workspace) else { return nil }
-        return TabsKitMenuItem(id: "terminal.fitToPhone", title: action.title, systemImage: action.systemImage,
-                               isEnabled: action.isEnabled, isSelected: action.isSelected, action: action.perform)
-    }
-
     func kitTab(_ tab: WorkspaceTab, in workspace: Workspace) -> TabsKitTab {
         switch tab.kind {
         case .agent:
@@ -565,7 +557,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             )
         case .terminal:
             let directory = tab.subtitle ?? workspace.directory
-            // "Reattaching…" replaces the directory in the pill only after a slow reattach (P5).
+            // "Can't connect" or "Mac offline" replaces the directory in the pill only after the quiet bound (P5);
+            // a reattach still under way says nothing (Leo, 2026-11-24).
             let status = terminal.statusSubtitle(for: tab)
             return TabsKitTab(
                 id: tab.id, kind: .terminal, title: tab.title, subtitle: directory,
@@ -2984,11 +2977,8 @@ struct WorkspaceTabAccessory: View {
             case .agent:
                 AgentChatBottomStack(store: source.chatStore(tab, workspace), surface: source.surface(tab.id))
             case .terminal where source.showsChatFace(tab, in: workspace):
-                // The regular chat's composer; its prompts are typed into the terminal
-                // (`terminalChatStore`). No key bar over the chat (the terminal face has it).
-                if let store = source.terminalChatStore(tab, in: workspace) {
-                    AgentChatBottomStack(store: store, surface: source.surface("\(tab.id)#chat"))
-                }
+                // A View Only chat takes no prompt: no key bar over it (the terminal face has it).
+                EmptyView()
             case .terminal:
                 let context = context
                 source.terminal.accessory(for: tab, in: workspace, context: TerminalTabContext(

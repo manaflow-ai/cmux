@@ -127,25 +127,7 @@ fn owned_socket(path: &Path) -> bool {
         m.file_type().is_socket() && m.uid() == unsafe { libc::geteuid() }
     })
 }
-/// Windows: the daemon's AF_UNIX socket file (`cmux::local_socket`, uds_windows), not a link put
-/// in its place, owned by this process's token user, the same owner rule `cmux::local_socket`'s
-/// same-user connect applies when the circuit connects (`hub_carrier`). A socket file is itself a reparse point
-/// (`IO_REPARSE_TAG_AF_UNIX`), so the refusal is by tag: std's `is_symlink` is a symlink or
-/// junction tag, which is never followed here.
-#[cfg(windows)]
-fn owned_socket(path: &Path) -> bool {
-    let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
-    if meta.is_dir() || meta.file_type().is_symlink() {
-        return false;
-    }
-    let (Ok(me), Ok(owner)) =
-        (cmux::local_socket::win::current_identity(), cmux::local_socket::win::owner_of(path))
-    else {
-        return false;
-    };
-    cmux::local_socket::owner_allowed(&owner, &me.user_sid).is_ok()
-}
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 fn owned_socket(_path: &Path) -> bool {
     false
 }
@@ -259,6 +241,6 @@ impl SessionGate for ConfiguredSessionGate {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "session_service_tests.rs"]
 mod tests;

@@ -5,7 +5,6 @@ import CmuxMobileDesign
 import CmuxScreenKit
 import CmuxScreenKitUI
 public import SwiftUI
-import UIKit
 import CmuxSpinner
 
 private let theme = CmuxMobileTheme.standard
@@ -220,18 +219,10 @@ struct ScreenSharingMacRow: View {
 
     private var available: Bool { mac.online && mac.macScreenShared && access != .none }
 
-    /// The SF Symbol of the kind of Mac it is (a MacBook, a Mac mini), from its device-hub record
-    /// (`HubDevice.glyph`, cmux-device-kind's table); the desktop icon every Mac drew before when it
-    /// never said or this iOS lacks the symbol.
-    static func glyph(of mac: HubDevice) -> String {
-        if let symbol = mac.glyph?.symbol, UIImage(systemName: symbol) != nil { return symbol }
-        return "desktopcomputer"
-    }
-
     var body: some View {
         Button { connect(nil) } label: {
             HStack(spacing: 12) {
-                Image(systemName: Self.glyph(of: mac))
+                Image(systemName: "desktopcomputer")
                     .font(theme.type.rowTitle)
                     .foregroundStyle(available ? theme.colors.label : theme.colors.label2)
                     .frame(width: 28)
@@ -331,7 +322,7 @@ struct ScreenSharingViewerScreen: View {
     @ViewBuilder private var card: some View {
         switch viewer.phase {
         case .idle, .requesting, .approved:
-            EmptyState(symbol: "desktopcomputer", title: "Connecting to \(viewer.hostName)…",
+            EmptyState(symbol: "desktopcomputer", title: "Opening \(viewer.hostName)'s screen…",
                        secondaryTitle: "Cancel", secondary: close)
                 .placeholderBound("screenSharing.connecting", .milliseconds(2000))
         case .waitingForApproval:
@@ -340,8 +331,7 @@ struct ScreenSharingViewerScreen: View {
         case .streaming:
             EmptyState(symbol: "desktopcomputer", title: "Starting the screen…", secondaryTitle: "Close", secondary: close)
         case .reconnecting:
-            EmptyState(symbol: "arrow.triangle.2.circlepath", title: "Reconnecting to \(viewer.hostName)…",
-                       message: "The Mac is still reachable. Reconnecting this screen…", secondaryTitle: "Close", secondary: close)
+            EmptyState(symbol: "desktopcomputer", title: "Starting the screen…", secondaryTitle: "Close", secondary: close)
         case .declined:
             EmptyState(symbol: "hand.raised.slash", title: "\(viewer.hostName) declined",
                        // retry-prompt-ok: asking again puts Allow / Deny in front of the person at the Mac again.

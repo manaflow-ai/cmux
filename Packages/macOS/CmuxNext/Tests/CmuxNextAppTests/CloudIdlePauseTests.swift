@@ -1,6 +1,6 @@
 import CmuxNextActions
 import CmuxNextAgentPane
-@testable import CmuxNextDaemon
+import CmuxNextDaemon
 @testable import CmuxNextApp
 import CmuxNextCloud
 import CmuxNextCompat
@@ -24,8 +24,6 @@ struct CloudIdlePauseTests {
         let session = MachineIconTests.cloudMachine(services, id: "vm-idle-\(UUID().uuidString.prefix(8))")
         session.machine.status = .paused
         session.machine.pauseReason = reason
-        // A list omission removes a machine only once its own record says it is gone (not_found).
-        services.cloud.confirm.recordReader = { _ in throw CloudAppOpFailure(code: "cmux.cloud.not_found", message: "no such machine in this team") }
         return (services, AppActionContext(services: services), session)
     }
 
@@ -163,22 +161,6 @@ struct CloudIdlePauseTests {
         #expect(SectionHeaderRowView.statusWords(.paused) == "Paused")
     }
 
-    /// The provider froze the machine while the app's link to it still reads up (the idle pause, or `cmux vm pause`:
-    /// closing a link to a frozen machine waits on it): the header and the chat's link word say Paused, not
-    /// connected, so the chat rests instead of asking the frozen machine again and again (cmux#57136).
-    @Test func aPausedMachineWhoseLinkStillReadsUpReadsPaused() throws {
-        let f = Self.pausedMachine(reason: .idle)
-        let json = #"{"app":"cmux-tui","protocol":1,"session":"s-vm","generation":"g1","capabilities":[]}"#
-        let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(json.utf8))
-        f.session.daemon.store.connectionState = .connected(identity)
-        #expect(CloudCreationRows.machine(f.session, compatibility: nil, updates: DaemonUpdateBoard()).status == .pausedIdle)
-        #expect(SidebarBridge.paneLink(f.session.machineID, in: f.services.machines)?.link == "paused")
-        #expect(AppControl.cloudMachineRow(f.session, f.services.machines)["daemon"] == .string("paused"), "machine list says paused, not connected")
-        f.session.machine.status = .running
-        #expect(CloudCreationRows.machine(f.session, compatibility: nil, updates: DaemonUpdateBoard()).status == .connected)
-        #expect(AppControl.cloudMachineRow(f.session, f.services.machines)["daemon"] == .string("connected"))
-    }
-
     @Test func aPausedMachinesCreationRowHasNoSpinner() throws {
         let f = Self.pausedMachine(reason: .idle)
         let creation = CloudMachineCreation(windowID: nil, session: f.session)
@@ -297,7 +279,7 @@ struct CloudIdlePauseTests {
     /// that machine (the list was read before the machine showed in it). It does not remove or
     /// disconnect the machine: the newer read saw it. A list asked later still removes it.
     @Test(.timeLimit(.minutes(1)))
-    func anOlderListWithoutTheMachineDoesNotRemoveANewerRecord() async throws {
+    func anOlderListWithoutTheMachineDoesNotRemoveANewerRecord() throws {
         let f = Self.pausedMachine(reason: nil)
         let session = f.session, cloud = f.services.cloud
         let olderList = cloud.beginRecordRead(), status = cloud.beginRecordRead(machineID: f.session.machineID)
@@ -309,7 +291,7 @@ struct CloudIdlePauseTests {
         #expect(f.services.machines.session(session.machineID) === session, "the newer read's machine stays")
 
         cloud.reconcile([], read: cloud.beginRecordRead())
-        try await Self.waitUntil { f.services.machines.session(session.machineID) == nil } // a newer list removes it once its record is not_found
+        #expect(f.services.machines.session(session.machineID) == nil, "a newer list removes it")
     }
 
     /// A list must not remove a session while a newer Machine Status read is still outstanding:
@@ -385,19 +367,19 @@ struct CloudIdlePauseTests {
 
     /// A failed or cancelled Machine Status read has no future record to preserve.
     @Test(.timeLimit(.minutes(1)))
-    func aFailedRecordReadDoesNotKeepAnOmittedMachine() async throws {
+    func aFailedRecordReadDoesNotKeepAnOmittedMachine() throws {
         let f = Self.pausedMachine(reason: nil)
         let cloud = f.services.cloud
         let list = cloud.beginRecordRead()
         let status = cloud.beginRecordRead(machineID: f.session.machineID)
         cloud.finishRecordRead(status)
         cloud.reconcile([], read: list)
-        try await Self.waitUntil { f.services.machines.session(f.session.machineID) == nil }
+        #expect(f.services.machines.session(f.session.machineID) == nil)
     }
 
     /// A failed read must release a removal already deferred by an earlier list.
     @Test(.timeLimit(.minutes(1)))
-    func aFailedRecordReadFinishesAnAlreadyDeferredRemoval() async throws {
+    func aFailedRecordReadFinishesAnAlreadyDeferredRemoval() throws {
         let f = Self.pausedMachine(reason: nil)
         let cloud = f.services.cloud
         let list = cloud.beginRecordRead()
@@ -405,13 +387,13 @@ struct CloudIdlePauseTests {
         cloud.reconcile([], read: list)
         #expect(f.services.machines.session(f.session.machineID) === f.session)
         cloud.finishRecordRead(status)
-        // Failure retries the removal without waiting for another refresh.
-        try await Self.waitUntil { f.services.machines.session(f.session.machineID) == nil }
+        #expect(f.services.machines.session(f.session.machineID) == nil,
+                "failure retries the removal without waiting for another refresh")
         #expect(f.session.linkPhase == .idle)
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aStatusReadForAnotherMachineDoesNotDelayRemoval() async throws {
+    func aStatusReadForAnotherMachineDoesNotDelayRemoval() throws {
         let f = Self.pausedMachine(reason: nil)
         let cloud = f.services.cloud
         let other = MachineIconTests.cloudMachine(f.services, id: "vm-other")
@@ -421,14 +403,14 @@ struct CloudIdlePauseTests {
         let status = cloud.beginRecordRead(machineID: other.machineID)
 
         cloud.reconcile([other.machine], read: list)
-        // B's pending status must not keep omitted A registered.
-        try await Self.waitUntil { f.services.machines.session(f.session.machineID) == nil }
+        #expect(f.services.machines.session(f.session.machineID) == nil,
+                "B's pending status must not keep omitted A registered")
         #expect(f.services.machines.session(other.machineID) === other)
         cloud.finishRecordRead(status)
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func removalWaitsUntilEveryNewerReadForThatMachineFinishes() async throws {
+    func removalWaitsUntilEveryNewerReadForThatMachineFinishes() throws {
         let f = Self.pausedMachine(reason: nil)
         let cloud = f.services.cloud
         let list = cloud.beginRecordRead()
@@ -438,7 +420,7 @@ struct CloudIdlePauseTests {
         cloud.finishRecordRead(first)
         #expect(f.services.machines.session(f.session.machineID) === f.session)
         cloud.finishRecordRead(second)
-        try await Self.waitUntil { f.services.machines.session(f.session.machineID) == nil }
+        #expect(f.services.machines.session(f.session.machineID) == nil)
     }
 
     @Test(.timeLimit(.minutes(1)))

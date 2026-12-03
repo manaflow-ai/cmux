@@ -275,8 +275,7 @@ fi
 share_extension="$APP_PATH/Contents/PlugIns/$SHARE_EXTENSION"
 if [[ -d "$share_extension" ]]; then
   /usr/bin/codesign --verify --strict --verbose=2 "$share_extension"
-  # Read whole, then match: `codesign | grep -q` under pipefail fails when grep's early exit SIGPIPEs codesign.
-  [[ "$(/usr/bin/codesign -d --entitlements :- "$share_extension" 2>/dev/null || true)" == *com.apple.security.app-sandbox* ]] || {
+  /usr/bin/codesign -d --entitlements :- "$share_extension" 2>/dev/null | grep -q "com.apple.security.app-sandbox" || {
     echo "error: $SHARE_EXTENSION is not signed with the App Sandbox; macOS would not load it" >&2
     exit 1
   }
@@ -304,7 +303,7 @@ APP_ID="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" \
   /dev/stdin <<<"$(plutil -convert xml1 -o - "$APP_ENTITLEMENTS")" 2>/dev/null || true)"
 
 if [[ -n "$APP_ID" ]]; then
-  [[ "$(/usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>&1 || true)" == *"$APP_ID"* ]] || {
+  /usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>&1 | grep -q "$APP_ID" || {
     echo "error: signed app missing application-identifier $APP_ID" >&2
     exit 1
   }

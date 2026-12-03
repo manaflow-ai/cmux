@@ -225,13 +225,13 @@ fn mark_client_attached_with_lease_policy(
     require_lease: bool,
 ) -> anyhow::Result<MarkedClientAttach> {
     let lease = if require_lease {
-        Some(mux.control_clients().attach_surface_with_required_lease(
+        Some(mux.control_clients.attach_surface_with_required_lease(
             client,
             surface,
             stream.clone(),
         )?)
     } else {
-        mux.control_clients().attach_surface(client, surface, stream.clone())?
+        mux.control_clients.attach_surface(client, surface, stream.clone())?
     };
     if let Some((cols, rows)) = initial_size {
         let cols = cols.max(1);
@@ -241,7 +241,7 @@ fn mark_client_attached_with_lease_policy(
         let mut previous_view_size = None;
         let resize = if let Some(lease) = lease.as_deref() {
             let _lifecycle = mux.lock_client_sizing_lifecycle();
-            match mux.control_clients().prepare_view_resize(client, surface, lease, (cols, rows))? {
+            match mux.control_clients.prepare_view_resize(client, surface, lease, (cols, rows))? {
                 ViewResizePreparation::GeometryOwner { update, previous_view_size: previous } => {
                     previous_view_size = Some(previous);
                     mux.resize_surface_for_prepared_control_client_with_completion(
@@ -276,7 +276,7 @@ fn mark_client_attached_with_lease_policy(
         }
         .inspect_err(|_| {
             if let (Some(lease), Some(previous)) = (lease.as_deref(), previous_view_size) {
-                mux.control_clients().restore_view_size(client, surface, lease, previous);
+                mux.control_clients.restore_view_size(client, surface, lease, previous);
             }
             cleanup_failed_attach(mux, client, surface, stream.id);
         })?;
@@ -348,7 +348,7 @@ pub(super) fn wait_for_initial_browser_resize(
 }
 
 fn announce_client_attached(mux: &Mux, client: u64) -> anyhow::Result<bool> {
-    if let Some((transport, name, kind)) = mux.control_clients().announce_attached(client)? {
+    if let Some((transport, name, kind)) = mux.control_clients.announce_attached(client)? {
         mux.emit(MuxEvent::ClientAttached { client, transport, name, kind });
         return Ok(true);
     }
@@ -368,7 +368,7 @@ pub(super) fn attach_response(
     if let Some(lease) = lease {
         response.insert("lease", json!(lease));
     }
-    if mux.control_clients().supports_capability(client, SHARED_SIZING_CAPABILITY)
+    if mux.control_clients.supports_capability(client, SHARED_SIZING_CAPABILITY)
         && let Some(participant) = mux.terminal_view_participant_id(surface, client)
         && let Some(state) = mux.terminal_size_state(surface)
     {
@@ -386,7 +386,7 @@ pub(super) fn commit_client_attach(
     changed: Option<(Option<String>, Option<String>)>,
     rollback: Option<crate::mux::ClientSizeRollback>,
 ) -> anyhow::Result<()> {
-    mux.control_clients().commit_surface(client, surface, stream, rollback)?;
+    mux.control_clients.commit_surface(client, surface, stream, rollback)?;
     // Attaching is activity: the view joins the terminal's sizing engine and,
     // once it has a viewport, takes the grid under the default policy. The
     // attaching client reads the resulting state from the attach response.
@@ -429,7 +429,7 @@ pub(super) fn commit_client_attach_and_start_worker(
 
 pub(super) fn cleanup_failed_attach(mux: &Mux, client: u64, surface: SurfaceId, stream: u64) {
     let _lifecycle = mux.lock_client_sizing_lifecycle();
-    let detached = mux.control_clients().detach_surface(client, surface, stream);
+    let detached = mux.control_clients.detach_surface(client, surface, stream);
     if detached.final_stream {
         mux.remove_surface_size_client(surface, client);
     } else if let Some(replacement) = detached.geometry_replacement {
@@ -446,7 +446,7 @@ pub(super) fn rollback_failed_attach(
 ) {
     let detached = {
         let _lifecycle = mux.lock_client_sizing_lifecycle();
-        mux.control_clients().detach_surface(client, surface, stream)
+        mux.control_clients.detach_surface(client, surface, stream)
     };
     if detached.final_stream {
         // A failed first attach is one transaction: restore the geometry that
@@ -466,7 +466,7 @@ pub(super) fn rollback_failed_attach(
 
 pub(super) fn detach_committed_attach(mux: &Mux, client: u64, surface: SurfaceId, stream: u64) {
     let lifecycle = mux.lock_client_sizing_lifecycle();
-    let detached = mux.control_clients().detach_surface(client, surface, stream);
+    let detached = mux.control_clients.detach_surface(client, surface, stream);
     if detached.final_stream {
         mux.remove_surface_size_client(surface, client);
     } else if let Some(replacement) = detached.geometry_replacement {

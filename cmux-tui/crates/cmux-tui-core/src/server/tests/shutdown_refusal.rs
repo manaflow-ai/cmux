@@ -14,7 +14,7 @@ fn a_request_after_the_shutdown_began_is_refused_as_not_executed() {
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     mux.request_daemon_shutdown();

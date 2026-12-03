@@ -459,14 +459,7 @@ export type FallbackDecision<Row> =
  * the spend is checked.
  * Only called once the caller's own account list came back empty.
  */
-/** Account kinds the house route may serve other teams with: never a subscription login (`anthropic_oauth`). */
-export const FALLBACK_ACCOUNT_KINDS: ReadonlySet<string> = new Set(["anthropic_api_key", "bedrock"]);
-
-export function fallbackAccountKindAllowed(kind: string | null | undefined): boolean {
-  return typeof kind === "string" && FALLBACK_ACCOUNT_KINDS.has(kind);
-}
-
-export async function decideClaudeFallback<Row extends { readonly id: string; readonly kind: string }>(
+export async function decideClaudeFallback<Row extends { readonly id: string }>(
   dependencies: ClaudeFallbackDependencies<Row> | undefined,
   caller: FallbackCaller,
   model: (() => string | null) | undefined,
@@ -496,13 +489,6 @@ export async function decideClaudeFallback<Row extends { readonly id: string; re
   }
   const row = await dependencies.loadAccount(config.accountId, signal);
   if (!row || row.id.toLowerCase() !== config.accountId) return { kind: "none" };
-  // Other teams' traffic must never run on a Claude subscription login:
-  // Anthropic's terms forbid a platform to "route requests through [...] plan
-  // credentials on behalf of their users" (cmuxterm-hq
-  // docs/findings/2026-11-29-autocloud-subscription-login-terms.md). Only an
-  // API key or Bedrock row, both under the Commercial Terms, may serve here;
-  // a misconfigured id serves nothing, like an id with no row.
-  if (!fallbackAccountKindAllowed(row.kind)) return { kind: "none" };
   if (!reserveCents) return { kind: "row", row, spentCents, capCents };
   // After the last read: the check and the hold run in one tick.
   const admission = admitFallback(dependencies.spend, reserveCents, { teamId: caller.teamId, accountId: config.accountId, capCents, spentCents, todayCents });

@@ -18,10 +18,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 : "${SNAPSHOT:?SNAPSHOT (sh-...) is required}" "${TAG:?TAG is required}" "${OUT_DIR:?OUT_DIR is required}"
 : "${R2_BUCKET:=cmux-fleet-artifacts}"
-# R2_PRESIGNED_URLS: instead of a key, a JSON object of presigned URLs by "NAME METHOD" for exactly the objects below
-# (cloud-vm-image-roll.yml's qcow2-grant job mints an expiring write token in billing-e2e and presigns them, because
-# no key this job's environment holds can write cmux-fleet-artifacts).
-if [ -z "${R2_PRESIGNED_URLS:-}" ] && { [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ] || [ -z "${R2_ENDPOINT:-}" ]; }; then
+if [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ] || [ -z "${R2_ENDPOINT:-}" ]; then
   echo "::warning title=qcow2 export::no R2 credentials in this run; nothing exported"
   exit 0
 fi
@@ -37,13 +34,7 @@ if [ -n "$missing" ]; then
 fi
 
 prefix="cmux-vm-image/$TAG"
-presign() {
-  if [ -n "${R2_PRESIGNED_URLS:-}" ]; then
-    jq -er --arg k "$1 $2" '.[$k] // error("no presigned URL for \($k)")' <<<"$R2_PRESIGNED_URLS"
-  else
-    python3 "$root/scripts/ci/r2-presign.py" --endpoint-url "$R2_ENDPOINT" --bucket "$R2_BUCKET" --key "$prefix/$1" --method "$2" --expires 7200
-  fi
-}
+presign() { python3 "$root/scripts/ci/r2-presign.py" --endpoint-url "$R2_ENDPOINT" --bucket "$R2_BUCKET" --key "$prefix/$1" --method "$2" --expires 7200; }
 
 # Probe the key first, from this runner: a key that cannot write this bucket fails here in seconds, with R2's reason,
 # not after the export VM has spent minutes on the tarball (roll 45690843632: 403 on the guest's PUT).
@@ -58,17 +49,6 @@ rm -f "$probe" "$probe.out"
 (cd "$root/web" && QCOW2_ROOTFS_PUT_URL="$(presign rootfs.tar.zst PUT)" \
   bun ../images/cmux-vm/qcow2-export.ts --snapshot "$SNAPSHOT" --tag "$TAG" --out-dir "$OUT_DIR") | tee "$OUT_DIR/qcow2-export.out"
 read -r _ tar_sha _ < <(grep '^ROOTFS_TAR ' "$OUT_DIR/qcow2-export.out" | tail -1)
-
-# QCOW2_SKIP=1: the rootfs tarball is the whole export (a cmux-vmd host builds its ext4 from it with
-# scripts/cmux-vmd/host-artifacts.sh rootfs); the qcow2 build, over an hour on a pool runner, is skipped.
-if [ "${QCOW2_SKIP:-0}" = 1 ]; then
-  jq -n --arg tag "$TAG" --arg snapshot "$SNAPSHOT" --arg bucket "$R2_BUCKET" --arg rootfs "$prefix/rootfs.tar.zst" \
-    --arg rootfs_sha256 "$tar_sha" '{tag: $tag, snapshot_id: $snapshot, bucket: $bucket, qcow2: null, rootfs_tar: {key: $rootfs, sha256: $rootfs_sha256}}' \
-    > "$OUT_DIR/qcow2.json"
-  cat "$OUT_DIR/qcow2.json"
-  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "- rootfs only: \`$R2_BUCKET/$prefix/rootfs.tar.zst\`, sha256 \`$tar_sha\`, from snapshot \`$SNAPSHOT\`" >> "$GITHUB_STEP_SUMMARY"
-  exit 0
-fi
 
 work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/qcow2-$TAG"
 mkdir -p "$work"

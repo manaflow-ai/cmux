@@ -490,7 +490,7 @@ impl Hub {
     pub(crate) fn starter_of(&self, web: bool, caller: Option<&str>) -> Option<String> {
         let id = caller.filter(|_| !web)?;
         let s = self.resolve(id).ok().filter(|s| s.id == id)?;
-        (!s.read_meta(|m| m.remote_origin)).then(|| s.id.clone())
+        (!s.meta().remote_origin).then(|| s.id.clone())
     }
 
     /// A `_acpmux/presets` write without the person (module docs, (b)): no
@@ -643,10 +643,7 @@ impl Hub {
             found = last();
         }
         if let Some(line) = found {
-            e.message = format!(
-                "agent process closed ({}): {line}",
-                session.read_meta(|m| m.harness.clone())
-            );
+            e.message = format!("agent process closed ({}): {line}", session.meta().harness);
         }
         e
     }

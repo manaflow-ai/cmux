@@ -30,29 +30,14 @@ it), `guesses` (a tool call that came back an error, such as a denied tool, an u
 a failed command, not counting `ext dev`) and `devRuns`. Every source read and every guess is a docs
 bug: `docsBugs` is their sum, and `--max-docs-bugs N` fails a page past N.
 
-`--model-stub` runs the same agent, Claude Code, against the shared model stub
-(tests/fixtures/model-stub/model_stub.py) on loopback with a made-up login instead of a real model
-(Leo: "id rather we just remove all the true calls to models"). The stub plays what a model that
-followed the prompt does: it reads `cmux customize docs SURFACE` (the surface the prompt names),
-writes the page's answer from tests/fixtures/model-stub/customize-prompts/PAGE/ with Claude Code's
-Write tool, runs `cmux ext dev --once --headless --json`, and says done. So the run still proves
-the harness (Claude Code's permissions, the tools the prompt allows, the trace counts), that every
-prompt's surface has docs in this client, and that a folder like the docs' example passes this
-client's `ext dev` and the page's prompt-check; it no longer grades how well a real model reads
-the prompt. Each row records `stubRequests` and fails unless every model request carried the
-made-up login (the stub logs its SHA-256, cred_sha256).
-
 Exit 0 when every page passes, 1 when one fails, 2 when a tool is missing.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import os
 import re
-import secrets
 import shutil
 import subprocess
 import sys
@@ -69,12 +54,6 @@ PROMPTS = ROOT / "skills" / "cmux-extension-author" / "prompts"
 COMMAND_CHECKS = {"command standup note": check_palette, "composer /review": check_composer}
 SHOWS = re.compile(r'shows "([^"]+)"')
 PROMPT_BLOCK = re.compile(r"```text\n(.*?)\n```", re.S)
-DOCS_SURFACE = re.compile(r"`cmux customize docs ([a-z][a-z-]*)`")
-STUB = ROOT / "tests" / "fixtures" / "model-stub" / "model_stub.py"
-STUB_ANSWERS = ROOT / "tests" / "fixtures" / "model-stub" / "customize-prompts"
-# What Claude Code must not take a login from when it runs against the stub.
-REAL_LOGIN_ENV = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
-                  "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "ANTHROPIC_CUSTOM_HEADERS")
 TIMEOUT_S = 600
 
 PROMPT = """You are in an empty folder. Build the cmux extension this page describes, in this folder,
@@ -130,77 +109,7 @@ def trace(stream: str, folder: Path) -> tuple[dict, str]:
     return counts, said
 
 
-def stub_script(page: Path, prompt: str, folder: Path) -> dict:
-    """The model stub's script for one prompt: read the docs it names, write the page's answer, check it, say done."""
-    answer = STUB_ANSWERS / page.stem
-    files = sorted(f for f in answer.rglob("*") if f.is_file()) if answer.is_dir() else []
-    if not files:
-        raise ValueError(f"no stub answer in {answer.relative_to(ROOT)}")
-    surface = DOCS_SURFACE.search(prompt)
-    if not surface:
-        raise ValueError("the prompt names no `cmux customize docs SURFACE`")
-    steps: list[dict] = [{"shell": f"cmux customize docs {surface.group(1)}"}]
-    for f in files:
-        rel = f.relative_to(answer)
-        if rel.parent != Path("."):
-            steps.append({"shell": f"mkdir -p {rel.parent}"})
-        steps.append({"tool": {"name": "Write", "input": {"file_path": str(folder / rel),
-                                                          "content": f.read_text(encoding="utf-8")}}})
-    steps.append({"shell": "cmux ext dev --once --headless --json"})
-    steps.append({"text": f"done: the model stub wrote {len(files)} files from {answer.relative_to(ROOT)}."})
-    return {"version": 1, "steps": steps}
-
-
-def start_stub(script: dict, work: Path) -> tuple[subprocess.Popen, str, Path]:
-    """The shared model stub on loopback for one page; returns the process, its URL and its request log."""
-    (work / "script.json").write_text(json.dumps(script), encoding="utf-8")
-    ready, log = work / "ready.json", work / "requests.jsonl"
-    stub = subprocess.Popen(
-        [sys.executable, str(STUB), "--port", "0", "--script", str(work / "script.json"),
-         "--log", str(log), "--ready-file", str(ready)],
-        stdout=subprocess.DEVNULL, stderr=open(work / "stub.err", "w"))
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        if ready.is_file() and ready.stat().st_size:
-            try:
-                return stub, json.loads(ready.read_text())["url"], log
-            except (ValueError, KeyError):
-                pass
-        if stub.poll() is not None:
-            break
-        time.sleep(0.1)
-    stub.kill()
-    raise RuntimeError(f"the model stub did not start: {(work / 'stub.err').read_text()[-500:]}")
-
-
-def stub_env(url: str, token: str, config: Path) -> dict:
-    """Claude Code's environment against the stub: a made-up login, no real one, its own empty config."""
-    env = {k: v for k, v in os.environ.items() if k not in REAL_LOGIN_ENV}
-    env.update({"ANTHROPIC_BASE_URL": url, "ANTHROPIC_AUTH_TOKEN": token, "CLAUDE_CONFIG_DIR": str(config),
-                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"})
-    return env
-
-
-def stub_verdict(log: Path, token: str) -> tuple[int, str | None]:
-    """How many model requests the stub answered, and why the row fails (None: every one carried the login)."""
-    rows = []
-    if log.is_file():
-        for line in log.read_text(encoding="utf-8").splitlines():
-            try:
-                rows.append(json.loads(line))
-            except ValueError:
-                continue
-    model = [r for r in rows if r.get("protocol") == "anthropic"]
-    if not any(not r.get("side") for r in model):
-        return len(model), "Claude Code sent the model stub no turn request"
-    want = hashlib.sha256(token.encode()).hexdigest()
-    other = [r for r in model if r.get("cred_sha256") != want]
-    if other:
-        return len(model), f"{len(other)} of {len(model)} model requests did not carry the made-up login"
-    return len(model), None
-
-
-def run_model(prompt: str, folder: Path, model: str, env: dict | None = None) -> tuple[int, str, dict]:
+def run_model(prompt: str, folder: Path, model: str) -> tuple[int, str, dict]:
     started = time.monotonic()
     argv = [
         "claude", "-p", prompt,
@@ -212,7 +121,7 @@ def run_model(prompt: str, folder: Path, model: str, env: dict | None = None) ->
         "--max-turns", "30",
     ]
     try:
-        done = subprocess.run(argv, cwd=folder, capture_output=True, text=True, timeout=TIMEOUT_S, env=env)
+        done = subprocess.run(argv, cwd=folder, capture_output=True, text=True, timeout=TIMEOUT_S)
         code, stream, stderr = done.returncode, done.stdout or "", done.stderr or ""
     except subprocess.TimeoutExpired as expired:
         code, stream = 124, expired.stdout.decode() if isinstance(expired.stdout, bytes) else (expired.stdout or "")
@@ -275,14 +184,9 @@ def main() -> int:
     parser.add_argument("--headless", action="store_true", help="check with ext dev --once --headless (no cmux)")
     parser.add_argument("--keep", action="store_true", help="keep each page's folder and print it")
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--model-stub", action="store_true",
-                        help="run Claude Code against the shared model stub with a made-up login (--prompts only)")
     parser.add_argument("--max-docs-bugs", type=int, default=None,
                         help="fail a page whose agent read source or guessed more than N times")
     args = parser.parse_args()
-    if args.model_stub and not args.prompts:
-        print("ext-recipe-cold-model: --model-stub has answers for the prompts only (pass --prompts)", file=sys.stderr)
-        return 2
 
     for tool in ("claude", "cmux"):
         if not shutil.which(tool):
@@ -315,35 +219,9 @@ def main() -> int:
             prompt = block.group(1) + "\nDo not install packages. End with one line: done, or what stopped you.\n"
         else:
             prompt = PROMPT.format(page=text)
-        stub_why = None
-        if args.model_stub:
-            work = Path(tempfile.mkdtemp(prefix=f"stub-{page.stem}-"))
-            try:
-                script = stub_script(page, prompt, folder)
-            except ValueError as error:
-                print(f"ext-recipe-cold-model: {page.name}: {error}", file=sys.stderr)
-                return 2
-            stub, url, log = start_stub(script, work)
-            token = "stub-" + secrets.token_hex(16)
-            (work / "claude-config").mkdir()
-            try:
-                model_exit, said, counts = run_model(prompt, folder, args.model,
-                                                     stub_env(url, token, work / "claude-config"))
-            finally:
-                stub.terminate()
-                stub.wait(timeout=10)
-            counts["stubRequests"], stub_why = stub_verdict(log, token)
-            if args.keep:
-                counts["stubLog"] = str(log)
-            else:
-                shutil.rmtree(work, ignore_errors=True)
-        else:
-            model_exit, said, counts = run_model(prompt, folder, args.model)
-        row = {"recipe": page.stem, "model": "model-stub" if args.model_stub else args.model,
-               "modelExit": model_exit, "said": said, **counts}
+        model_exit, said, counts = run_model(prompt, folder, args.model)
+        row = {"recipe": page.stem, "model": args.model, "modelExit": model_exit, "said": said, **counts}
         row.update(check(folder, expectation, args.no_daemon_ok, args.headless, prompts=args.prompts))
-        if stub_why and row["passed"]:
-            row["passed"], row["why"] = False, stub_why
         if row["passed"] and args.max_docs_bugs is not None and counts["docsBugs"] > args.max_docs_bugs:
             row["passed"] = False
             row["why"] = f"{counts['docsBugs']} source reads or guesses (at most {args.max_docs_bugs})"

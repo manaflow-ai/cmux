@@ -8,10 +8,8 @@ import Foundation
 /// ``generatedTitle(for:)``, ``sessionName(for:)``, ``displayName(for:)``) then answer for it as for a local chat,
 /// so the tab strip and workspace auto-naming take one path for both.
 ///
-/// Records are keyed by host and session (session ids are each daemon's own) and hold names and the chat's turn state
-/// (its summary's `indicator`, cmux#66240): the page's wire hands on every change the chat's machine pushes, so a Cloud
-/// chat's sidebar row and tab spin exactly while its turn runs, with no poll. The state holds only while a page wire is
-/// attached (``wireKey``): the last wire to detach (``detachedKey``) clears it, so a lost link never leaves a spinner.
+/// Records are keyed by host and session (session ids are each daemon's own) and hold names only: a remote
+/// chat's turn state stays its machine's (``isWorking(_:isChatMachine:)`` reads the acpmux peers' rows).
 ///
 /// Another machine's summary is untrusted input. Only the name fields are read (``remoteFields``; never its icon,
 /// whose inline image bytes this Mac would decode), each capped before parsing, and every name kept is plain text
@@ -27,13 +25,6 @@ extension AgentTurnStateStore {
     static func remoteKey(host: String, session: String) -> String { host + "\u{0}" + session }
     /// The host of a ``remoteKey(host:session:)``.
     static func remoteHost(of key: String) -> String { String(key.prefix { $0 != "\u{0}" }) }
-
-    /// The note's token of the page wire that read it (`RemoteAcpmuxWire.wireKey`): this Mac's own word, never the remote's.
-    public static let wireKey = "cmuxWire"
-    /// A note that the wire of ``wireKey`` detached (`RemoteAcpmuxWire.detachedKey`): it carries no names.
-    public static let detachedKey = "cmuxDetached"
-    /// The `indicator` values a remote summary's turn state is read from (``AgentTurnState/of(summary:)``); any other is none.
-    nonisolated static let remoteIndicators: Set<String> = ["input", "working", "failed", "lost", "done"]
 
     /// The summary fields a remote chat's names are read from; any other is dropped.
     static let remoteFields = ["sessionId", "title", "titleSource", "lastPrompt", "name", "harness", "family", "displayName"]
@@ -132,15 +123,6 @@ extension AgentTurnStateStore {
         let summary = Self.remoteSummary(untrusted)
         guard let localHost, let session = summary["sessionId"] as? String, Self.isRemoteSessionID(session), Self.isRemoteHost(host),
               !machine.isEmpty, host != localHost, !mirroredHosts.contains(host) else { return }
-        let key = Self.remoteKey(host: host, session: session)
-        let wire = untrusted[Self.wireKey] as? String
-        if untrusted[Self.detachedKey] as? Bool == true {
-            // A detach writes no names and makes no record; only the machine that noted the chat clears its state.
-            guard let wire, remoteHostMachines[host] == machine, let record = remoteSessions[key] else { return }
-            record.remoteWires.remove(wire)
-            if record.remoteWires.isEmpty, record.state != nil { record.state = nil }
-            return
-        }
         switch remoteHostMachines[host] {
         case machine?: break
         case nil:
@@ -158,6 +140,7 @@ extension AgentTurnStateStore {
             }
             return
         }
+        let key = Self.remoteKey(host: host, session: session)
         let record: Session
         if let held = remoteSessions[key] {
             record = held
@@ -184,13 +167,6 @@ extension AgentTurnStateStore {
             record.identity = identity
             record.iconArt = nil
         }
-        // The turn state only from a summary that says it (an older page's note carries names only) and a live wire.
-        if let wire, let indicator = untrusted["indicator"] as? String {
-            record.remoteWires.insert(wire)
-            let state = Self.remoteIndicators.contains(indicator)
-                ? AgentTurnState.of(summary: ["indicator": indicator, "unread": untrusted["unread"] as? Bool == true]) : nil
-            if record.state != state { record.state = state }
-        }
     }
 
     /// Drops every noted name of `host`; each of its readers reads its chat as unnamed.
@@ -204,8 +180,6 @@ extension AgentTurnStateStore {
             record?.generatedTitle = nil
             record?.sessionName = nil
             record?.identity = nil
-            record?.state = nil
-            record?.remoteWires = []
         }
     }
 

@@ -53,6 +53,12 @@ struct PaneOpen {
 }
 
 impl PaneOpens {
+    /// The open arguments `app`'s pane mounts get now, if an open lasts.
+    #[cfg(test)]
+    pub fn args(&self, app: &str) -> Option<&Value> {
+        self.by_app.get(app).map(|o| &o.args)
+    }
+
     /// Forgets `key` without dismissing its open: the same mount id is
     /// mounted again (a Reload) and binds again.
     pub fn detach(&mut self, key: &MountKey) {

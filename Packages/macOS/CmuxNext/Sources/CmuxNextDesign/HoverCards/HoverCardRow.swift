@@ -250,7 +250,7 @@ private extension Array where Element == String {
 @MainActor
 public final class HoverCardAccessoryView: NSView {
     public static let maxBars = 12
-    public static let dotSize: CGFloat = 8
+    private static let dotSize: CGFloat = 8
     private static let ringSize: CGFloat = 13
     private static let ringWidth: CGFloat = 2
     private static let barWidth: CGFloat = 2

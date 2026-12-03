@@ -16,9 +16,8 @@
 //!   speaks, so the app signs and opens with this same device.
 //!
 //! A machine that is not joined, or whose join record was copied from another box, runs none of
-//! it: no socket, no process. The daemon reads the join again when its credential file changes
-//! (a kqueue watch on the home's entries, with no timer: an idle daemon read it every minute), or
-//! every [`JOIN_CHECK_EVERY`] where it cannot watch, and at once when `share-host status` finds a join the last check did not
+//! it: no socket, no process. The daemon reads the join again every [`JOIN_CHECK_EVERY`] (two
+//! small file reads), and at once when `share-host status` finds a join the last check did not
 //! ([`state::status_now`], [`recheck`]): a machine joined while the daemon runs (`acpmux machine
 //! join` with no daemon restart) starts its share host then, with no restart (Leo: "if you have
 //! indeed connected a machine, you should be able to just screen share onto it freely").
@@ -37,8 +36,6 @@ mod channel;
 #[cfg(unix)]
 mod helper;
 #[cfg(unix)]
-mod hub_read;
-#[cfg(unix)]
 mod link;
 #[cfg(unix)]
 pub(crate) mod linux;
@@ -53,7 +50,7 @@ mod state;
 #[cfg(unix)]
 mod verbs;
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod tests;
 
 /// The pids the session records of `home` name, read only: a daemon that came through a restart's
@@ -108,55 +105,6 @@ static RECHECK: tokio::sync::Notify = tokio::sync::Notify::const_new();
 #[cfg(unix)]
 pub(crate) fn recheck() {
     RECHECK.notify_one();
-}
-
-/// Waits for the next join check of a daemon whose join is `watched` ([`watch_join`]).
-#[cfg(unix)]
-pub(crate) async fn next_join_check(watched: bool) {
-    join_check_on(&RECHECK, watched).await;
-}
-
-/// [`next_join_check`] on `recheck`: a test waits on its own, since the daemon's is one per
-/// process and any test whose `share-host status` finds a join stores a wake in it.
-#[cfg(unix)]
-async fn join_check_on(recheck: &tokio::sync::Notify, watched: bool) {
-    if watched {
-        recheck.notified().await;
-    } else {
-        tokio::select! {
-            () = tokio::time::sleep(JOIN_CHECK_EVERY) => {}
-            () = recheck.notified() => {}
-        }
-    }
-}
-
-/// A watch on the join's files in `home`; `on_change` runs when the join may have changed.
-#[cfg(target_os = "macos")]
-pub(crate) fn watch_join(
-    home: &Path,
-    on_change: impl FnMut() + Send + 'static,
-) -> Option<crate::agent_host::record_watch::DirWatch> {
-    let file = home.join(crate::machine_record::CREDENTIAL_FILE);
-    let mut last = join_stamp(&file);
-    let mut on_change = on_change;
-    // The home's entries: the credential is written by rename (`write_atomic`) and removed by a
-    // leave. Other entries' changes wake the watch's thread, not the check.
-    crate::agent_host::record_watch::DirWatch::start(&[home.to_path_buf()], move || {
-        let now = join_stamp(&file);
-        if now != last {
-            last = now;
-            on_change();
-        }
-        false
-    })
-}
-
-/// What the join check reads changed when this did: the credential file's identity, size and time.
-#[cfg(target_os = "macos")]
-fn join_stamp(file: &Path) -> Option<(u64, u64, u64, i64, i64)> {
-    use std::os::unix::fs::MetadataExt;
-    let m = std::fs::symlink_metadata(file).ok()?;
-    Some((m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
 }
 
 /// Waits for the next join check: `every`, or sooner on a [`recheck`].
@@ -336,18 +284,10 @@ pub(crate) fn start(scope: &cmux_scope::Scope) {
     // Its own scope inside the hub's, held by the waiting task until the daemon stops: the host
     // it starts is joined and cancelled with the daemon as one started here would be.
     let host = scope.child("share-host");
-    // A join comes by its file (or a `share-host status` that finds it, [`recheck`]): checked then,
-    // not every minute. Without a watch (it could not start, or off macOS) the check keeps its tick.
-    #[cfg(target_os = "macos")]
-    let watch = watch_join(&home, recheck);
-    #[cfg(not(target_os = "macos"))]
-    let watch: Option<()> = None;
-    let watched = watch.is_some();
     scope.spawn_until_cancelled("share-host-join-wait", async move {
-        let _watch = watch;
         let mut said = why;
         let hub = loop {
-            next_join_check(watched).await;
+            next_check(JOIN_CHECK_EVERY).await;
             match machine_hub(&home, true) {
                 Ok(hub) => break hub,
                 Err(why) if why != said => {

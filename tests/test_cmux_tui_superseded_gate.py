@@ -96,8 +96,7 @@ class SupersededGateTest(unittest.TestCase):
         self.assertEqual(theirs["env"]["GH_TOKEN"], "${{ env.CI_POOL_GH_TOKEN || github.token }}")
         self.assertTrue(theirs["env"]["GH_TOKEN_SPARES"].endswith("${{ github.token }}"))
         self.assertTrue(all("secrets." not in str(v) for v in mine["env"].values()))
-        # The github.com checkout (a host-mirror serve may run first: .github/actions/mirror-checkout).
-        checkout = next(s for s in gate["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]
+        checkout = gate["steps"][0]["with"]
         self.assertIn(SCRIPT, checkout["sparse-checkout"])
         self.assertEqual(gate["outputs"]["stale"], "${{ steps.stale.outputs.stale }}")
 

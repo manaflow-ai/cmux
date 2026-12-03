@@ -12,7 +12,7 @@ fn a_run_keeps_when_it_saw_the_build_and_its_last_wait_past_the_swap() {
     let l = Look::next(None, Seen::Current, T);
     assert_eq!(l.to_json(), json!({"outcome": "current", "at": T}));
     let l = Look::next(Some(l), Seen::Busy("turn".into()), T + 15_000);
-    let l = Look::next(Some(l), Seen::Failed("download"), T + 30_000);
+    let l = Look::next(Some(l), Seen::Failed, T + 30_000);
     let l = Look::next(Some(l), Seen::Held("connect-hold".into()), T + 45_000);
     assert_eq!(
         l.to_json(),
@@ -31,10 +31,7 @@ fn a_run_keeps_when_it_saw_the_build_and_its_last_wait_past_the_swap() {
     let l = Look::next(Some(l), Seen::Swapped("ba9876543210ff".into()), T + 120_000);
     assert_eq!(l.seen_at, Some(T + 120_000));
     assert_eq!(l.waited, None);
-    assert_eq!(
-        l.swapped,
-        Some(Swap { commit: "ba9876543210".into(), at: T + 120_000, turns_lost: None })
-    );
+    assert_eq!(l.swapped, Some(Swap { commit: "ba9876543210".into(), at: T + 120_000 }));
 }
 
 #[test]
@@ -66,12 +63,9 @@ fn a_pending_update_names_the_swap_its_check_did_not_save() {
     assert_eq!(l.outcome, "swapped");
     assert_eq!(l.seen_at, Some(T));
     assert_eq!(l.waited.as_deref(), Some("busy:turn"));
-    assert_eq!(
-        l.swapped,
-        Some(Swap { commit: "0123456789ab".into(), at: T + 20_000, turns_lost: None })
-    );
+    assert_eq!(l.swapped, Some(Swap { commit: "0123456789ab".into(), at: T + 20_000 }));
     // A look that saved the swap is kept as it is.
-    let later = Look::next(Some(l), Seen::Failed("download"), T + 40_000);
+    let later = Look::next(Some(l), Seen::Failed, T + 40_000);
     assert_eq!(Look::with_pending(Some(later.clone()), A, T + 20_000), later);
     // A machine whose updater never checked before the flip.
     assert_eq!(Look::with_pending(None, A, T).seen_at, Some(T));
@@ -102,7 +96,6 @@ fn report_reads_the_state_and_the_pending_file() {
         cmux_tui_hook: String::new(),
         old_cmux_tui: String::new(),
         started_at: T / 1000 + 20,
-        turns_at_restart: Some(vec!["s1".into()]),
     };
     super::super::save_pending(&paths, &pending).unwrap();
     let block = report(&paths).unwrap();
@@ -122,10 +115,7 @@ fn a_flip_reports_whether_its_build_stayed_and_later_checks_keep_it() {
     // The flip's check did not live to save its swap: settling fills it in.
     let busy = Look::next(None, Seen::Busy("turn".into()), T);
     let up = Look::settle(Some(busy), A, T + 5_000, Settle::Updated, T + 60_000);
-    assert_eq!(
-        up.swapped,
-        Some(Swap { commit: A[..12].to_owned(), at: T + 5_000, turns_lost: None })
-    );
+    assert_eq!(up.swapped, Some(Swap { commit: A[..12].to_owned(), at: T + 5_000 }));
     assert_eq!(
         up.to_json()["settled"],
         json!({"commit": &A[..12], "outcome": "updated", "at": T + 60_000})
@@ -154,59 +144,4 @@ fn the_report_carries_the_settled_flip() {
     let report = report(&paths).unwrap();
     assert_eq!(report["settled"]["commit"], &A[..12]);
     assert_eq!(report["settled"]["outcome"], "updated");
-}
-
-#[test]
-fn the_swap_carries_turns_lost_once_counted_and_only_for_its_own_build() {
-    let up = Look::settle(None, A, T, Settle::Updated, T + 30_000);
-    assert!(up.to_json()["swapped"].get("turns_lost").is_none(), "absent until counted");
-    let counted = up.clone().with_turns_lost(A, Some(0));
-    assert_eq!(counted.to_json()["swapped"]["turns_lost"], 0);
-    // Later checks keep it with the swap.
-    let later = Look::next(Some(counted.clone()), Seen::Current, T + 90_000);
-    assert_eq!(later.swapped, counted.swapped);
-    // Another build's count does not land on this swap.
-    let other = up.clone().with_turns_lost("ffffffffffffffff", Some(3));
-    assert_eq!(other.swapped, up.swapped);
-    // The next flip starts uncounted.
-    let next = Look::next(Some(counted), Seen::Swapped("fedcba9876543210".into()), T + 99_000);
-    assert_eq!(next.swapped.unwrap().turns_lost, None);
-}
-
-// The lead (2026-11-29): "make the guest updater write its failing step to
-// its state". A failed look names its step; the line itself never leaves.
-#[test]
-fn a_failed_check_names_its_step_and_no_text() {
-    let l = Look::next(
-        None,
-        Seen::Failed(failed_step("the restart gate: connect hold, 299 s left")),
-        T,
-    );
-    assert_eq!(l.to_json(), json!({"outcome": "failed", "reason": "restart-gate", "at": T}));
-    let cases = [
-        ("1048576 bytes free; the update needs 239540480 and room to spare", "disk-space"),
-        ("downloading https://files.cmux.com/x: curl: (6) Could not resolve host", "download"),
-        ("https://files.cmux.com/x is 3 bytes, not the channel's 4", "download"),
-        ("the channel was not read in time: curl: (7) Failed to connect", "channel-read"),
-        ("curl: (28) Connection timed out after 20001 milliseconds", "channel-read"),
-        ("another update check runs", "lock"),
-        ("the restart gate: a bind is in flight (its mark lapses in 9 s)", "restart-gate"),
-        ("staged past the bound", "bound"),
-        ("building profile 2: No space left on device", "profile"),
-        ("recording the update: Permission denied", "record"),
-        ("arming the guard: systemd-run did not run", "guard"),
-        ("flipping to profile 2: busy", "flip"),
-        ("the updater stopped", "stopped"),
-        ("/var/lib/cmux/self-update/download: Read-only file system (os error 30)", "download-dir"),
-        ("the channel's build is older than this one", "older"),
-        ("something new", "other"),
-    ];
-    for (why, step) in cases {
-        assert_eq!(failed_step(why), step, "{why}");
-        // The platform's census takes it (cmux-platform Census.ts REASON_CODE).
-        assert!(step.len() <= 40 && step.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
-    }
-    // A later check that does not fail drops the step.
-    let l = Look::next(Some(l), Seen::Current, T + 1);
-    assert_eq!(l.reason, None);
 }

@@ -95,26 +95,14 @@ CHECK
         self.assertFalse((self.root / ".build/go-1.27.1").exists())
         self.assertFalse(self.capture.exists())
 
-    def test_host_go_at_or_past_the_pin_is_used_without_downloading(self):
-        for version in ("go1.27.1", "go1.27.3", "go1.28"):
-            with self.subTest(version=version):
-                self.tool("go", f'#!/bin/sh\necho "go version {version} darwin/arm64"\n')
-                result = self.run_helper()
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertFalse((self.root / "checksum").exists())
-                env = json.loads(self.capture.read_text())
-                self.assertEqual(env["PATH"], str(self.bin))
-                self.assertEqual(env["GOTOOLCHAIN"], "auto")
-
-    def test_host_go_older_than_the_pin_takes_the_pinned_release_not_a_toolchain_switch(self):
-        # A GOTOOLCHAIN=auto switch writes golang.org/toolchain read-only into .build/go-path, which broke
-        # the next job's actions/checkout on a reused runner (punch-pair-staging run 46468739474).
-        for version in ("go1.26.10", "go1.27.0", "go1.27"):
-            with self.subTest(version=version):
-                self.tool("go", f'#!/bin/sh\necho "go version {version} darwin/arm64"\n')
-                result = self.run_helper()
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertTrue((self.root / ".build/go-1.27.1/go/bin/go").is_file())
+    def test_existing_recent_go_uses_auto_without_downloading(self):
+        self.tool("go", '#!/bin/sh\necho "go version go1.26.10 darwin/arm64"\n')
+        result = self.run_helper()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / "checksum").exists())
+        env = json.loads(self.capture.read_text())
+        self.assertEqual(env["PATH"], str(self.bin))
+        self.assertEqual(env["GOTOOLCHAIN"], "auto")
 
     def test_old_go_without_toolchain_selection_uses_job_install(self):
         self.tool("go", '#!/bin/sh\necho "go version go1.20.1 darwin/arm64"\n')

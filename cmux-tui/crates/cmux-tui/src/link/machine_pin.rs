@@ -35,7 +35,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         .map(|runtime| {
             runtime.block_on(cmux_remote::pinned_linux_pin(
                 CLOUD_ARCH,
-                crate::build_identity::identity(),
+                cmux_build_identity::BUILD_IDENTITY,
             ))
         });
     let line = match resolved {

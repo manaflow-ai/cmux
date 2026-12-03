@@ -4,8 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { ElevationCard } from "./ElevationCard";
-import { commandLine } from "./elevationCommand";
+import { commandLine, ElevationCard } from "./ElevationCard";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

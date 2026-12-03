@@ -12,13 +12,12 @@
 //! a handle, not a title, so it is titled like any chat (Leo, 2026-10-30, on a
 //! sidebar of lane names: "eg a lot of these subtitles are bad").
 //!
-//! A fork keeps the name its chat showed (`KEPT`, [`fork_title`]): a model change that forks the
-//! chat in its tab, an edit and resend, and Fork Conversation into a new tab all show the chat's
-//! own name, never a `-fork` handle or a new title (Lucas, 2026-11-28: "it actually doesnt rename the
-//! chat to something new if it user forks (changes models)"). No first prompt and no harness title
-//! replaces it; a rename by hand does. A fork made by an older build opened under its parent's title
-//! with a fork mark (`INHERITED`, "Plan the picnic (fork)", #50024), which its first prompt may refine
-//! (`FORK_ASKED`, #50098); those keep that path.
+//! A fork opens under its parent's title with a fork mark (`INHERITED`, "Plan the picnic (fork)"),
+//! in its tab, the sidebar and `acpmux ls` at once, never untitled (#50024). Its first prompt may
+//! refine that title: the title command reads the parent's title with it (`FORK_ASKED`), so the
+//! fork is never named after its first prompt alone ("No codewords appear anywhere in this"), and
+//! no harness title made from that prompt replaces it (pi titled forks after acpmux's sender
+//! banner, #50098).
 
 use super::*;
 use cmux_json::JsonSet as _;
@@ -38,10 +37,7 @@ pub(super) const NAMED: &str = "named";
 /// Started under a name (`session/new` with `name`: `--name`, a lane): the name stays its
 /// handle, and its first prompt and then a generated title title it, as for an unnamed chat.
 pub(super) const LAUNCHED: &str = "launched";
-/// A fork's title: the name its chat showed ([`fork_title`]). Clients show it before the fork's handle,
-/// and no prompt or harness title replaces it.
-pub(super) const KEPT: &str = "kept";
-/// An older build's fork title, its parent's with [`FORK_MARK`], until its first prompt.
+/// A fork's title, its parent's with [`FORK_MARK`] ([`fork_title`]), until its first prompt.
 pub(super) const INHERITED: &str = "inherited";
 /// A fork's first prompt came: the title command is asked to refine the inherited title from it.
 const FORK_PROMPT: &str = "forkPrompt";
@@ -50,73 +46,29 @@ const FORK_ASKED: &str = "forkAsked";
 /// What a fork's title adds to its parent's: once, a fork of a fork is not "(fork) (fork)".
 pub(super) const FORK_MARK: &str = " (fork)";
 
-/// A fork's title and source as it is made: the name its chat shows (`shown_name`), `KEPT`, or none
-/// when the chat shows no name of its own yet (its first prompt then titles the fork, as for any chat).
+/// A fork's title and source as it is made: its parent's title with [`FORK_MARK`], or none when the
+/// parent has none yet (its first prompt then titles it, as for any chat). A probe's line ("Reply
+/// with only: OK", the parent's placeholder) is no title to inherit.
 pub(super) fn fork_title(parent: &SessionMeta) -> (Option<String>, Option<String>) {
-    match shown_name(parent) {
-        Some(name) => (Some(name), Some(KEPT.to_owned())),
-        None => (None, None),
-    }
+    inherited_title(parent.title.as_deref())
 }
 
-/// The name a chat shows in its tab and the sidebar, as the clients choose it (sessionList.ts
-/// `sessionTitle`, AgentTurnStates.swift `title`): the name it was given (a valid handle), a kept
-/// title, the session name when a person or launcher gave it (not `claude-3`, `codex-fork`, a raw
-/// id or an opaque one, `session_name::opaque_reason`), else its title. A probe's line is no name.
-pub(super) fn shown_name(m: &SessionMeta) -> Option<String> {
-    let usable = |text: &str| {
-        let text = text.trim();
-        (!text.is_empty() && !crate::probe_prompt::is_probe(text)).then(|| text.to_owned())
+fn inherited_title(parent: Option<&str>) -> (Option<String>, Option<String>) {
+    let Some(title) = parent.map(str::trim).filter(|t| !t.is_empty()) else {
+        return (None, None);
     };
-    if let Some(handle) = m.handle.as_deref().filter(|h| crate::session_handle::valid(h)) {
-        return Some(handle.to_owned());
+    if crate::probe_prompt::is_probe(title) {
+        return (None, None);
     }
-    let title = m.title.as_deref().and_then(usable);
-    if m.title_source.as_deref() == Some(KEPT) && title.is_some() {
-        return title;
-    }
-    let bare = m.name.rsplit('/').next().unwrap_or(&m.name);
-    let generated = |agent: Option<&str>| {
-        agent.filter(|a| !a.is_empty()).is_some_and(|agent| {
-            bare.strip_prefix(agent).is_some_and(|rest| {
-                rest.is_empty()
-                    || (rest.starts_with('-')
-                        && rest[1..].split('-').all(|part| {
-                            part == "fork"
-                                || (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-                        }))
-            })
-        })
-    };
-    let raw_id = is_raw_id(bare);
-    // A Chief's machine names (`optchat-sub-…`) are no one's name (sessionList.ts `isOpaqueName`).
-    if !m.name.trim().is_empty()
-        && !bare.starts_with("optchat-")
-        && !generated(Some(m.harness.as_str()))
-        && !generated(m.family.as_deref())
-        && !raw_id
-        && crate::session_name::opaque_reason(bare).is_none()
-    {
-        return Some(m.name.clone());
-    }
-    title
-}
-
-/// A session or thread UUID, or a Claude tool call id, where a name should be (sessionList.ts `isRawId`).
-fn is_raw_id(text: &str) -> bool {
-    let head = text.split('/').next().unwrap_or(text);
-    let uuid = head.len() == 36
-        && head.char_indices().all(|(i, c)| {
-            if matches!(i, 8 | 13 | 18 | 23) { c == '-' } else { c.is_ascii_hexdigit() }
-        });
-    uuid || text.rsplit('/').next().is_some_and(|last| last.starts_with("toolu_") && last.len() > 6)
+    let base = title.strip_suffix(FORK_MARK).unwrap_or(title).trim_end();
+    (Some(format!("{base}{FORK_MARK}")), Some(INHERITED.to_owned()))
 }
 
 /// Whether a harness may title the chat now. A fork's inherited title, or one its first prompt is
 /// refining, is the chat's history's name: a harness title then comes from the fork's first
 /// prompt alone (#50098), so it does not replace it.
 pub(super) fn takes_harness_title(source: Option<&str>) -> bool {
-    !matches!(source, Some(KEPT) | Some(INHERITED) | Some(FORK_PROMPT) | Some(FORK_ASKED))
+    !matches!(source, Some(INHERITED) | Some(FORK_PROMPT) | Some(FORK_ASKED))
 }
 
 /// A title request is out for the chat (a first prompt's, or a fork's refining one).
@@ -189,7 +141,6 @@ fn renamed_source(source: &mut Option<String>) -> bool {
         None | Some(PROMPT)
             | Some(ASKED)
             | Some(LAUNCHED)
-            | Some(KEPT)
             | Some(INHERITED)
             | Some(FORK_PROMPT)
             | Some(FORK_ASKED)
@@ -808,6 +759,6 @@ fn is_thin_prompt(prompt: &str) -> bool {
         })
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "titles_tests.rs"]
 mod tests;

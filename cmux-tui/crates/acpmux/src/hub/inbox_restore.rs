@@ -25,7 +25,7 @@ impl Hub {
     /// read on each restart's first prompt, a cost that grew with the chat (cmux#51494: 85 ms
     /// of a 4 GB chat's first send after a restart, 157 ms after the next, 3 ms at 1 MB).
     pub(in crate::hub) fn restore_inbox(&self, session: &Session) {
-        let mut point = self.read_inbox_point(session);
+        let point = self.read_inbox_point(session);
         // Every record through `through` is in the journal: a point saved at it skips them.
         let through = self.settled_seq(session);
         let carry = self.inbox_point_saves(session);
@@ -48,15 +48,13 @@ impl Hub {
         // read it.
         let mut removed: std::collections::HashSet<String> =
             point.as_ref().map(|p| p.removed.iter().cloned().collect()).unwrap_or_default();
-        let mut answered: std::collections::HashMap<
-            String,
-            std::sync::Arc<super::super::queue::Answer>,
-        > = Default::default();
-        // The senders read so far, each held once: a chat's messages come from a few senders,
-        // and a copy per message held 169 MB of a 709 MB start (heap sample, 2,020 chats).
-        let mut senders: Vec<std::sync::Arc<Value>> = Vec::new();
+        let mut answered: std::collections::HashMap<String, super::super::queue::Answer> =
+            Default::default();
         let kinds = Self::INBOX_KINDS;
         let mut visit = |e: EventRecord| {
+            if carry && e.seq <= through {
+                seen.push(e.clone());
+            }
             counts.restore(&e);
             let ids = || {
                 let ids = e.msg.get("promptIds").and_then(Value::as_array).cloned();
@@ -71,15 +69,13 @@ impl Hub {
                     let from_session =
                         e.msg.get("fromSession").and_then(Value::as_str).map(str::to_owned);
                     let stored_sender = e.msg.get("sender");
-                    let sender = match stored_sender {
-                        Some(s) => intern_sender(&mut senders, s),
-                        None => crate::prompt_provenance::sender_record(
+                    let sender = stored_sender.cloned().unwrap_or_else(|| {
+                        crate::prompt_provenance::sender_record(
                             provenance.as_ref(),
                             from_session.as_deref(),
                             None,
                         )
-                        .into(),
-                    };
+                    });
                     let thread = field("threadId").to_owned();
                     let thread = if stored_sender.is_none() {
                         legacy_thread_key(provenance.as_ref(), field("from"), thread)
@@ -104,12 +100,6 @@ impl Hub {
                         waited: e.msg.get(crate::prompt_provenance::WAITED)
                             == Some(&Value::Bool(true)),
                         gather: super::super::cold_wake::requested(provenance.as_ref()),
-                        supersede: e
-                            .msg
-                            .get("supersede")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                        watch_due: super::super::cold_wake::due_wake(provenance.as_ref()),
                         at: e.at,
                         within: crate::prompt_provenance::within(provenance.as_ref()),
                         text: field("text").to_owned(),
@@ -150,7 +140,7 @@ impl Hub {
                 }
                 "inbox_answered" => {
                     if let Some((notice, answer)) = answered_record(&e.msg) {
-                        answered.insert(notice, std::sync::Arc::new(answer));
+                        answered.insert(notice, answer);
                     }
                 }
                 "inbox_read" => read.extend(ids()),
@@ -165,21 +155,15 @@ impl Hub {
                 }
                 _ => {}
             }
-            // Moved in once the record is read, not cloned first: a chat's point holds every
-            // record its inbox is built from, and a clone of each at every chat's restore held
-            // the whole history twice at once.
-            if carry && e.seq <= through {
-                seen.push(e);
-            }
             true
         };
         // The point's records first, in their log order, then the log past it. And what was
         // changed here but is not in the journal yet (`scan_for_rebuild`).
-        let scanned = match point.as_mut() {
+        let scanned = match &point {
             Some(p) => {
-                for e in std::mem::take(&mut p.records) {
+                p.records.iter().cloned().for_each(|e| {
                     visit(e);
-                }
+                });
                 self.scan_for_rebuild_after(session, p.seq, kinds, &mut visit)
             }
             None => self.scan_for_rebuild(session, kinds, &mut visit),
@@ -555,50 +539,5 @@ impl Hub {
             self.surge_after_read(session, Some(thread));
         }
         json!({"sessionId": session.id, "threadId": thread, "label": label(&label_key), "messages": messages})
-    }
-}
-
-/// How many distinct senders a restore keeps to share; past it, the oldest is let go (a later
-/// message from it gets its own copy, as every message did before).
-const SENDERS_SHARED: usize = 32;
-
-/// `sender` held once across a restore's messages: the one already read when it is equal, else
-/// a new one kept for the messages after it.
-fn intern_sender(
-    senders: &mut Vec<std::sync::Arc<Value>>,
-    sender: &Value,
-) -> std::sync::Arc<Value> {
-    if let Some(at) = senders.iter().position(|s| **s == *sender) {
-        let shared = senders.remove(at);
-        senders.push(shared.clone());
-        return shared;
-    }
-    if senders.len() == SENDERS_SHARED {
-        senders.remove(0);
-    }
-    let shared = std::sync::Arc::new(sender.clone());
-    senders.push(shared.clone());
-    shared
-}
-
-#[cfg(all(test, acpmux_tests_hub))]
-mod intern_sender_tests {
-    use super::*;
-
-    #[test]
-    fn equal_senders_share_one_value() {
-        let mut senders = Vec::new();
-        let a = json!({"label": "lane-1", "relay": {"by": "mesh-hub"}});
-        let b = json!({"label": "lane-2"});
-        let first = intern_sender(&mut senders, &a);
-        let other = intern_sender(&mut senders, &b);
-        let again = intern_sender(&mut senders, &a.clone());
-        assert!(std::sync::Arc::ptr_eq(&first, &again));
-        assert!(!std::sync::Arc::ptr_eq(&first, &other));
-        assert_eq!(senders.len(), 2);
-        for i in 0..SENDERS_SHARED + 4 {
-            intern_sender(&mut senders, &json!({ "label": i }));
-        }
-        assert_eq!(senders.len(), SENDERS_SHARED);
     }
 }

@@ -61,11 +61,4 @@ declare module "bun:test" {
   export const test: TestFunction;
 }
 
-/**
- * The Bun globals the tests use. Every Bun API a test calls is declared here: a test that calls one this leaves out
- * fails `bun run typecheck` for every web PR. Child processes go through tests/helpers/run-child.ts, never Bun's
- * synchronous spawn (tests/no-sync-child-process.test.ts).
- */
-declare const Bun: {
-  TOML: { parse(input: string): unknown };
-};
+declare const Bun: { TOML: { parse(input: string): unknown } };

@@ -237,16 +237,6 @@ class TimelineTests(unittest.TestCase):
             plan = clips.timeline(SPEC, frames, "crop", still=True)
         self.assertEqual(plan, [(Path("f0.png"), clips.MIN_SECONDS)])
 
-    def test_clip_steps_that_wait_past_the_cap_are_refused_before_any_tour_runs(self):
-        long = {**SPEC, "steps": [{"title": "Scene", "wait": 2}, {"title": "Install", "wait": 5, "clip": True},
-                                  {"title": "Set", "wait": 3, "clip": True}]}
-        self.assertTrue(any("clip steps wait 8 s" in p for p in clips.spec_problems(long)))
-        fits = {**long, "steps": [{**s, "wait": min(s["wait"], 3)} for s in long["steps"]]}
-        self.assertFalse(any("clip steps wait" in p for p in clips.spec_problems(fits)))
-        # Every shipped spec fits: theme-flourishes (8 s), living-wallpapers (10 s), share-menu-to-chat (8 s)
-        # and ios-feed-hides-closed-tabs (14 s) never could.
-        self.assertEqual([p for p in clips.check() if "clip steps wait" in p], [])
-
     def test_a_clip_past_eight_seconds_is_refused(self):
         frames = [bytes([i * 7 % 256] * 64) for i in range(40)]
         with self.assertRaisesRegex(clips.ClipError, "at most 8"):
@@ -275,45 +265,6 @@ class HighlightTests(unittest.TestCase):
             (highlights / "other.md").unlink()
             (highlights / "sidebar-archive.md").write_text(f"title: T\nclip: {URL}?x=1 | {SHA}\n\nBody.\n")
             self.assertTrue(any("lives at" in p for p in clips.check(specs, highlights)))  # release-notes.py drops it
-
-    def test_check_base_refuses_a_new_or_improved_highlight_nothing_can_picture(self):
-        # workspace-row-mark-read-unread (#66177): an Improved highlight with no spec, no clip or gallery line and
-        # no webviews/ change reached the nightly with no picture and no before/after.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp, "repo")
-            notes = repo / "release-notes/next"
-            (notes / "highlights").mkdir(parents=True)
-            (notes / "clips").mkdir(parents=True)
-            git(repo, "init", "-q")
-            git(repo, "config", "user.email", "t@example.com")
-            git(repo, "config", "user.name", "t")
-            (notes / "highlights/old.md").write_text("title: Old\ncategory: improved\n\nBody.\n")
-            git(repo, "add", ".")
-            git(repo, "commit", "-q", "-m", "base")
-            base = git(repo, "rev-parse", "HEAD")
-            for name, head in {"menu": "category: improved", "fresh": "", "fixed": "category: fixed",
-                               "named": "category: new\ngallery: pages.home/default",
-                               "clipped": f"category: new\nclip: {URL} | {SHA}", "specced": "category: improved"}.items():
-                (notes / f"highlights/{name}.md").write_text(f"title: {name}\n{head}\n\nBody.\n".replace("\n\n\n", "\n\n"))
-            (notes / "clips/specced.json").write_text(json.dumps(SPEC))
-            (repo / "Sources").mkdir()
-            (repo / "Sources/Menu.swift").write_text("// the menu\n")
-            git(repo, "add", ".")
-            git(repo, "commit", "-q", "-m", "head")
-            problems = clips.pictureless(base, "HEAD", repo)
-            self.assertEqual([p.split(":")[0] for p in problems], ["fresh.md", "menu.md"])
-            self.assertIn("release-notes/next/clips/menu.json", problems[1])
-            self.assertIn("its before", problems[1])
-            # A webviews/ source change lets the gallery infer a state; a test file alone does not.
-            (repo / "webviews/src").mkdir(parents=True)
-            (repo / "webviews/src/Menu.test.tsx").write_text("test\n")
-            git(repo, "add", ".")
-            git(repo, "commit", "-q", "-m", "test only")
-            self.assertEqual(len(clips.pictureless(base, "HEAD", repo)), 2)
-            (repo / "webviews/src/Menu.tsx").write_text("menu\n")
-            git(repo, "add", ".")
-            git(repo, "commit", "-q", "-m", "webview")
-            self.assertEqual(clips.pictureless(base, "HEAD", repo), [])
 
     def test_publish_wants_ocr_and_uploads_nothing_without_it(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -447,21 +398,6 @@ class NightlyTourTests(unittest.TestCase):
         with mock.patch("sys.stderr", io.StringIO()):  # no whats-new/ on the branch
             self.assertIsNone(clips.pr_media_files(get=lambda path: root[:1]))
         self.assertIs(clips.listed(None, clips.failure_marker), clips.failure_marker)
-
-    def test_pr_media_git_files_reads_the_branch_tree_without_the_rest_api(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            remote = self.history(tmp)
-            git(remote, "checkout", "-q", "-b", "pr-media")
-            self.commit(remote, "clips", 1_800_000_000, {
-                "whats-new/fade/clip-auto-after.webp": "x",
-                "whats-new/tab/clip-auto-before.failed.json": "{}",
-                "other/ignored.txt": "y"})
-            files = clips.pr_media_git_files(remote=str(remote))
-            self.assertEqual(files, {"whats-new/fade/clip-auto-after.webp",
-                                     "whats-new/tab/clip-auto-before.failed.json"})
-            with mock.patch("sys.stderr", io.StringIO()) as err:
-                self.assertIsNone(clips.pr_media_git_files(remote=str(Path(tmp, "missing"))))
-            self.assertIn("asking the REST API", err.getvalue())
 
     def commit(self, repo, message, when, files):
         """Commits FILES ({relative path: text}) at WHEN (seconds since the epoch); returns the commit."""
@@ -727,57 +663,6 @@ class NightlyTourTests(unittest.TestCase):
                                   tips=lambda until: [])
             self.assertEqual({r["before"] for r in rows}, {broken})
 
-    def test_a_before_older_than_the_build_floor_is_dropped_and_the_rest_share_a_tip_past_it(self):
-        # 2026-11-29: Xcode 27.2 could not build the shared before c6ff12463fb (older than #61522's
-        # curatedThemes fix), and the six Improved highlights sharing it lost their befores on every tour.
-        day = 86400
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = self.history(tmp)
-            t0 = 1_800_000_000
-            self.commit(repo, "root", t0, {"README": "r\n"})
-            old_tip = self.commit(repo, "a tip the old Xcode built", t0 + day, {"README": "s\n"})
-            self.commit(repo, "w0", t0 + day + 60, self.highlight("w0", "improved"))
-            floor = self.commit(repo, "builds with the new Xcode", t0 + day + 120, {"README": "f\n"})
-            self.commit(repo, "w1", t0 + day + 180, self.highlight("w1", "improved"))
-            self.commit(repo, "w2", t0 + day + 240, self.highlight("w2", "improved"))
-            previous = self.commit(repo, "previous tip", t0 + 2 * day, {"README": "p\n"})
-            tip = self.commit(repo, "tip", t0 + 2 * day + 60, {"README": "t\n"})
-            done = {clips.auto_url(name, "after") for name in ("w0", "w1", "w2")}
-            with mock.patch.object(clips, "BEFORE_BUILD_FLOOR", floor), mock.patch("sys.stdout", io.StringIO()) as out:
-                rows = clips.plan(previous, tip, Path(tmp, "t"), exists=lambda url: url in done, root=repo,
-                                  tips=lambda until: [old_tip])
-            # w0's tree predates the floor: no before; w1 and w2 skip the older tip for their own parent.
-            self.assertEqual([(r["id"], r["roles"], r["before"]) for r in rows],
-                             [("w1", ["before"], floor), ("w2", ["before"], floor)])
-            self.assertIn("w0: no before", out.getvalue())
-            # A tour on an older Xcode builds w0's tree: nothing is dropped.
-            with mock.patch.object(clips, "BEFORE_BUILD_FLOOR", floor), mock.patch("sys.stdout"):
-                rows = clips.plan(previous, tip, Path(tmp, "t1"), exists=lambda url: url in done, root=repo,
-                                  tips=lambda until: [old_tip], xcode="/Applications/Xcode_26.6.app")
-            self.assertEqual({(r["id"], r["before"]) for r in rows}, {(n, old_tip) for n in ("w0", "w1", "w2")})
-            # A floor this checkout lacks changes nothing.
-            with mock.patch.object(clips, "BEFORE_BUILD_FLOOR", "e" * 40), mock.patch("sys.stdout"):
-                rows = clips.plan(previous, tip, Path(tmp, "t2"), exists=lambda url: url in done, root=repo,
-                                  tips=lambda until: [old_tip])
-            self.assertEqual({(r["id"], r["before"]) for r in rows}, {(n, old_tip) for n in ("w0", "w1", "w2")})
-
-    def test_an_older_tour_xcode_builds_befores_under_the_floor(self):
-        # 2026-11-30: no 27.2 gui runner, so the tour takes 26.6 (cmux_next_media_runner.tour_xcode_app()),
-        # which builds trees older than the floor: their befores stay.
-        self.assertEqual(clips.build_floor(None), clips.BEFORE_BUILD_FLOOR)
-        self.assertEqual(clips.build_floor(""), clips.BEFORE_BUILD_FLOOR)
-        self.assertEqual(clips.build_floor("/Applications/Xcode_27.2.app"), clips.BEFORE_BUILD_FLOOR)
-        self.assertEqual(clips.build_floor("27.3"), clips.BEFORE_BUILD_FLOOR)
-        self.assertEqual(clips.build_floor("/Applications/Xcode_26.6.app"), "")
-        self.assertEqual(clips.build_floor("26.6"), "")
-
-    def test_the_before_build_floor_moves_with_the_pool_xcode_pin(self):
-        pins = (Path(__file__).resolve().parents[1] / "scripts/ci/xcode-pins.txt").read_text()
-        pool = dict(line.split() for line in pins.splitlines() if line and not line.startswith("#"))
-        self.assertEqual(pool["26"], clips.BEFORE_BUILD_FLOOR_XCODE,
-                         "the macOS 26 pool's Xcode moved: set BEFORE_BUILD_FLOOR to the oldest commit "
-                         "that builds with it, then BEFORE_BUILD_FLOOR_XCODE")
-
     def test_nightly_tips_are_the_successful_nightly_next_push_runs_newest_first(self):
         paths = []
 
@@ -795,29 +680,6 @@ class NightlyTourTests(unittest.TestCase):
             raise clips.ClipError("gh exited 1")
         with mock.patch("sys.stdout"):
             self.assertEqual(clips.nightly_tips(1_800_000_000, get=fails), [])
-
-    def test_notes_tips_are_the_shipped_heads_newest_first_without_the_rest_api(self):
-        index = {"builds": [
-            {"build": "4624602551001", "date": "2026-11-29", "head": "c" * 40},
-            {"build": "4612861738601", "date": "2026-11-28", "head": "b" * 40},
-            {"build": "4620000000001", "date": "2026-11-28", "head": "d" * 40},
-            {"build": "4600000000001", "date": "2026-11-27", "head": "a" * 40},
-            {"build": "4590000000001", "date": "2026-11-27", "head": "not a sha"}]}
-        asked = []
-        until = 1_795_827_600  # 2026-11-28T01:00:00Z
-        tips = clips.notes_tips(until, read=lambda url: asked.append(url) or index)
-        self.assertEqual(asked, [clips.NOTES_INDEX])
-        self.assertEqual(tips, ["d" * 40, "b" * 40, "a" * 40])  # 11-29 is after UNTIL's day
-        def down(url):
-            raise OSError("down")
-        with mock.patch("sys.stdout"):
-            self.assertEqual(clips.notes_tips(until, read=down), [])
-        with mock.patch.object(clips, "notes_tips", lambda until: ["e" * 40]), \
-             mock.patch.object(clips, "nightly_tips", lambda until: self.fail("asked REST")):
-            self.assertEqual(clips.shipped_tips(until), ["e" * 40])
-        with mock.patch.object(clips, "notes_tips", lambda until: []), \
-             mock.patch.object(clips, "nightly_tips", lambda until: ["f" * 40]):
-            self.assertEqual(clips.shipped_tips(until), ["f" * 40])
 
     def test_before_only_rows_take_no_plan_limit_slot(self):
         # The tour of 2026-11-16 (nightly-next 3674b7fcca): one row of the tip, six Improved highlights waiting

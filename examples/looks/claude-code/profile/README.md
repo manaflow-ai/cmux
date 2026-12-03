@@ -1,4 +1,4 @@
-# Claude Code
+# Claude Code app profile
 
 The whole Claude Code desktop app in one install, not only its look: the
 [whole](../whole) look (theme, project sidebar, transcript, one-line composer, New Tab home,
@@ -65,8 +65,7 @@ sent to the customization lead. Gap letters are the lines sent.
 | Tool calls as quiet text rows with no icons ("Ran 2 commands >") | transcript | matched | `agentPane.display.transcriptTokens` `{"toolCards": "minimal"}` (profile, whole, transcript) |
 | Working mark: accent dots before the live line and in Jump to latest | status | matched | `agentPane.display.thinking.glyph` `{"$file": "agent-pane/thinking-glyph.json"}` (four dots, clockwise while a tool runs, breathing while it thinks); `thinking.jumpButton` `glyph`. Two other takes beside it: `thinking-glyph-row.json`, `thinking-glyph-pulse.json` |
 | Live line rotates short -ing verbs ("Stewing 19s") | status | matched | `agentPane.display.statusVerbs.mode` `rotate` |
-| Live line counts the turn's tokens ("3m 2s · 47.4K out") | status | matched | `agentPane.display.liveLineTokens` `total` |
-| Live line token counts ("15s · ↓ 284 out ↑ 342.6K in") | status | matched | `agentPane.display.liveLineTokens` `split` ("↓ 47.4K out ↑ 2.7M in", cmux#66383); this look keeps `total`, the desktop app's one count (the row above) |
+| Live line token counts ("15s · ↓ 284 out ↑ 342.6K in") | status | gap | no setting shows output and input tokens on the live line |
 | [Worked for Ns, time and token footer](https://code.claude.com/docs/en/desktop) | status | partial | customize/ cmux.session.info.section/1 status line in Session Info, not under the turn |
 | [Context usage ring](https://code.claude.com/docs/en/desktop) | status | matched | agentPane.showContextUsage true; agentPane.composerRing context |
 | [Notifications when Claude needs permission or finishes](https://code.claude.com/docs/en/settings) | status | matched | notifications.delivery.permissionRequest banner, .question badge, .taskComplete off |

@@ -8,9 +8,9 @@ import Foundation
 // page's calls as the person's gesture, as in the WebKit view (``PageWKWebView``).
 extension PageWebView {
     /// A real key or mouse event reached the Chromium page at `uptime` (`systemUptime`).
-    func chromiumUserInput(at uptime: TimeInterval, press: Bool = false) {
+    func chromiumUserInput(at uptime: TimeInterval) {
         chromiumUserEventUptime = uptime
-        noteTouch(press: press)
+        noteTouch()
     }
 
     /// The uptime of the person's key or mouse event within `seconds`, in whichever engine shows

@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "./model";
 import { drewThoughts, liveThought, thoughtOnly } from "./liveThought";
 import { markOneRowChange } from "./rowChanges";
-import { WORKED, turnHeaderId, turnView } from "./conversation/turns";
 
 const snapshot = (rows: AcpmuxRow[]): AcpmuxSnapshot => ({ rows }) as AcpmuxSnapshot;
 
@@ -129,29 +128,6 @@ test("thought fast path draws the pane once a hidden thought gives an empty Work
   expect(thoughtOnly(previous, next)).toBeUndefined();
 });
 
-test("thought fast path keeps a thought the open read found under an empty Working for", () => {
-  // A chat opened while a thought streams: the open read marks it (`readAtOpen`), and the running turn
-  // leaves it out until the turn ends (turns.ts `withoutReadWork`), however long it grows. Its fold
-  // stays empty, so its chunks give the header nothing to open: each drew the whole pane, about one a
-  // chunk (agent-pane-stream-renders.test.ts thought case, 92 to 115 pane renders a run).
-  const beforeThought: AcpmuxActivity = { kind: "thought", text: "Read", startedAt: 1, endedAt: 2 };
-  const afterThought: AcpmuxActivity = { ...beforeThought, text: `Read ${"the helper ".repeat(20)}`, endedAt: 3_000 };
-  const read = (thought: AcpmuxActivity, version: number): AcpmuxRow => ({
-    ...row("activity-read", thought, version),
-    readAtOpen: 1,
-  });
-  const previous = snapshot([prompt, read(beforeThought, 1)]);
-  const next = snapshot([prompt, read(afterThought, 2)]);
-  markOneRowChange(next.rows, previous.rows, 1);
-  const shaped = turnView(next.rows, new Set(), { now: 5_000, working: true });
-  const running = shaped.find((shapedRow) => shapedRow.kind === WORKED && shapedRow.turnPhase === "running")!;
-  expect(running.foldEmpty).toBe(true);
-  expect(shaped.some((shapedRow) => shapedRow.id === "activity-read")).toBe(false);
-  drewThoughts(shaped);
-
-  expect(thoughtOnly(previous, next)).toEqual({ id: "activity-read", before: beforeThought, after: afterThought });
-});
-
 test("thought fast path draws the pane for a hidden row of an earlier turn", () => {
   const steer: AcpmuxRow = { id: "user-2", version: 1, at: 2, kind: "user" };
   const { previous, next } = hiddenChange([steer]);
@@ -164,89 +140,6 @@ test("thought fast path draws the pane for a row the closed fold still draws wit
   const { previous, next } = hiddenChange();
   const stale: AcpmuxActivity = { kind: "thought", text: "Re", startedAt: 1, endedAt: 1 };
   drewThoughts([prompt, header(false), row("activity-folded", stale, 9), line]);
-
-  expect(thoughtOnly(previous, next)).toBeUndefined();
-});
-
-test("thought fast path keeps a thought the open read found with the running fold open", () => {
-  // The open read marks a streaming thought (`readAtOpen`); with the fold open the running turn still
-  // leaves it out until the turn ends (turns.ts `withoutReadWork`), so its chunks draw nothing. Each
-  // drew the whole pane (`thought:notdrawn`, 581 of 1328 pane renders, replay-under-load RENDERS=1).
-  const beforeThought: AcpmuxActivity = { kind: "thought", text: "Read", startedAt: 1, endedAt: 2 };
-  const afterThought: AcpmuxActivity = { ...beforeThought, text: `Read ${"the helper ".repeat(20)}`, endedAt: 3_000 };
-  const read = (thought: AcpmuxActivity, version: number): AcpmuxRow => ({
-    ...row("activity-read-open", thought, version),
-    readAtOpen: 1,
-  });
-  const previous = snapshot([prompt, read(beforeThought, 1)]);
-  const next = snapshot([prompt, read(afterThought, 2)]);
-  markOneRowChange(next.rows, previous.rows, 1);
-  drewThoughts([prompt, header(true), line]);
-
-  expect(thoughtOnly(previous, next)).toEqual({ id: "activity-read-open", before: beforeThought, after: afterThought });
-});
-
-test("thought fast path still redraws an open-turn thought the transcript should draw but did not", () => {
-  const beforeThought: AcpmuxActivity = { kind: "thought", text: "Read", startedAt: 1, endedAt: 2 };
-  const afterThought: AcpmuxActivity = { ...beforeThought, text: `Read ${"the helper ".repeat(20)}`, endedAt: 3_000 };
-  const previous = snapshot([prompt, row("activity-unread", beforeThought, 1)]);
-  const next = snapshot([prompt, row("activity-unread", afterThought, 2)]);
-  markOneRowChange(next.rows, previous.rows, 1);
-  drewThoughts([prompt, header(true), line]);
-
-  expect(thoughtOnly(previous, next)).toBeUndefined();
-});
-
-// A running row that ran a command and now thinks: the live transcript leaves the thought out while
-// it is quiet (turns.ts `codexRuns`, thoughts.ts `isQuietThought`: under 40 characters and a second).
-const ran: AcpmuxActivity = {
-  kind: "tool",
-  text: "",
-  startedAt: 1,
-  endedAt: 2,
-  tool: { id: "call-1", kind: "execute", title: "ls", status: "completed", command: "ls", output: "a" },
-} as AcpmuxActivity;
-const ranThenThought = (id: string, thought: AcpmuxActivity, version: number): AcpmuxRow => ({
-  id,
-  version,
-  at: 1,
-  kind: "activity",
-  items: [ran, thought],
-  streaming: true,
-});
-const openFold = new Set([turnHeaderId("user-1")]);
-const quietChange = (afterText: string, afterEnd: number) => {
-  const beforeThought: AcpmuxActivity = { kind: "thought", text: "Lo", startedAt: 3, endedAt: 3 };
-  const afterThought: AcpmuxActivity = { ...beforeThought, text: afterText, endedAt: afterEnd };
-  const previous = snapshot([prompt, ranThenThought("activity-ran", beforeThought, 1)]);
-  const next = snapshot([prompt, ranThenThought("activity-ran", afterThought, 2)]);
-  markOneRowChange(next.rows, previous.rows, 1);
-  return { previous, next, beforeThought, afterThought };
-};
-
-test("thought fast path keeps a quiet thought the running row leaves out after its call", () => {
-  // Each chunk of such a thought drew the whole pane: 490 of 1188 pane renders a replay window under
-  // load (bench replay-under-load RENDERS=1 on a fleet Mac, `thought:notdrawn(activity:tool:execute…)`).
-  const { previous, next, beforeThought, afterThought } = quietChange("Looking at", 50);
-  const shaped = turnView(previous.rows, openFold, { now: 100, working: true });
-  const drawnRow = shaped.find((shapedRow) => shapedRow.id === "activity-ran");
-  expect(drawnRow?.items?.includes(beforeThought)).toBe(false);
-  expect(drawnRow?.items?.at(-1)?.tool?.kind).toBe("execute");
-  drewThoughts(shaped);
-
-  expect(thoughtOnly(previous, next)).toEqual({ id: "activity-ran", before: beforeThought, after: afterThought });
-});
-
-test("thought fast path draws the pane once the left-out thought is no longer quiet", () => {
-  const { previous, next } = quietChange(`Looking ${"at the helper ".repeat(5)}`, 50);
-  drewThoughts(turnView(previous.rows, openFold, { now: 100, working: true }));
-
-  expect(thoughtOnly(previous, next)).toBeUndefined();
-});
-
-test("thought fast path draws the pane once the left-out thought has run a second", () => {
-  const { previous, next } = quietChange("Looking at", 1_500);
-  drewThoughts(turnView(previous.rows, openFold, { now: 2_000, working: true }));
 
   expect(thoughtOnly(previous, next)).toBeUndefined();
 });

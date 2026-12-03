@@ -1061,10 +1061,7 @@
    "name": "git.branch",
    "meaning": "Session is on a git branch.",
    "sf": "questionmark.square.dashed",
-   "family": "git",
-   "overrides": [
-    "arrow.triangle.branch"
-   ]
+   "family": "git"
   },
   {
    "name": "git.issue",

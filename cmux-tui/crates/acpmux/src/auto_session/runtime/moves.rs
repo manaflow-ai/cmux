@@ -52,9 +52,6 @@ fn auto_is_off(to: MoveTo) -> RpcError {
     refused(MoveRefusal::Off.as_str(), false, text)
 }
 
-/// A request this computer could not send the store for want of a cmux sign-in.
-pub(super) const SIGNED_OUT: &str = "auto.signed_out";
-
 /// Why the store did not take a move `to`, for the person.
 fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
     let stays = "It stays where it is.";
@@ -78,12 +75,6 @@ fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
         (None, None) if error.status().is_some() => {
             ("auto.refused", format!("the Cloud refused ({error})"))
         }
-        // Not sent: this computer had no cmux sign-in to send it with (the app had not signed
-        // in yet, or is signed out). The person's to fix, not the network's.
-        (None, None) if error.sign_in_problem().is_some() => (
-            SIGNED_OUT,
-            "cmux is not signed in on this computer yet; sign in, then try again".to_owned(),
-        ),
         (None, None) => ("auto.unreachable", "the Cloud did not answer; try again".to_owned()),
     };
     let text = format!("This chat was not moved to {}: {why}. {stays}", place(to));
@@ -280,6 +271,6 @@ impl<C: AutoCloud + 'static> Ctx<C> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "moves_tests.rs"]
 mod tests;

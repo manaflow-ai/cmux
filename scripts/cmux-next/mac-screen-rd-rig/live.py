@@ -169,9 +169,6 @@ def source_readiness():
 
 # Carriers a production pane may report as `transport` (test_live.py checks the Swift producer).
 VALID_TRANSPORTS = frozenset({"rd_wg", "link", "webrtc"})
-# Carriers the pane reports that never carry a host's stream, so the attestation refuses them:
-# `replay` plays a recorded file with no host peer (MacScreenSession.beginReplay, #64138).
-REFUSED_TRANSPORTS = frozenset({"replay"})
 
 
 def pane_attestation(row, host_id):

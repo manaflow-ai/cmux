@@ -187,9 +187,10 @@ fn pending(row: &Value) -> u64 {
 /// whose sandbox refuses every command.
 fn stuck(row: &Value, now: u64, pauses: &BTreeMap<String, String>) -> String {
     if unreadable(row) {
-        // Never the link's own word (reconnecting, offline): what the row waits on, or why it
-        // errored. A host the fleet registry pauses names itself and why ("<host> idle-stopped"),
-        // as one that is not answering does ("<host> answering").
+        if let Some(why) = host(row).and_then(|h| paused(pauses, h)) {
+            return format!("host {why}");
+        }
+        // Never the link's own word (reconnecting, offline): what the row waits on, or why it errored.
         let pauses_for = host(row).and_then(|h| paused(pauses, h));
         return crate::hub::session_state::of_row(row, now, pauses_for).on;
     }
@@ -536,7 +537,7 @@ pub fn render_counted(
     out
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "ls_table_tests.rs"]
 mod tests;
 

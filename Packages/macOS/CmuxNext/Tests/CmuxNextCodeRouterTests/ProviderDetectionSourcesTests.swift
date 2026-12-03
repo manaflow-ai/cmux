@@ -66,8 +66,10 @@ struct ProviderDetectionSourcesTests {
         #expect(detection.detail == "Subrouter")
         #expect(detection.sources == [.providerConfig("~/.codex/config.toml")])
         var row = AccountRowState(provider: .codex)
+        row.reduce(.cmuxSignIn(true))
         row.reduce(.detected(detection))
         #expect(row.usesProviderConfig)
+        #expect(!row.canConnect)
     }
 
     @Test func codexHomeComesFromTheEnvironment() {
@@ -208,8 +210,9 @@ struct ProviderDetectionSourcesTests {
         #expect(detection.status == .signedIn)
         #expect(detection.sources == [.file("~/.codex/auth.json")])
         var row = AccountRowState(provider: .codex)
+        row.reduce(.cmuxSignIn(true))
         row.reduce(.detected(detection))
-        #expect(!row.usesProviderConfig)
+        #expect(row.canConnect)
     }
 
     @Test(arguments: [
@@ -267,17 +270,6 @@ struct ProviderDetectionSourcesTests {
         let detection = Self.detector(env: ["CLAUDE_CODE_OAUTH_TOKEN": "t"]).detectClaudeCode()
         #expect(detection.status == .signedIn)
         #expect(detection.sources == [.environment("CLAUDE_CODE_OAUTH_TOKEN")])
-    }
-
-    /// cmux#57418: a pasted setup token loses every space, line break and zero-width space a copy put in it.
-    @Test func aPastedClaudeTokenLosesAllItsWhitespace() throws {
-        let resolver = CredentialResolver(environment: Self.detector().environment, keys: NoSavedKeys())
-        let pasted = "\u{FEFF} sk-ant-oat01-abc\n  def\t\u{200B}ghi \r\n"
-        guard case .claudeOAuthToken(let token, _) = try resolver.credential(for: .claude, pasted: pasted) else {
-            Issue.record("not a Claude OAuth token"); return
-        }
-        #expect(token == "sk-ant-oat01-abcdefghi")
-        #expect(throws: CredentialResolutionError.needsPastedSecret) { try resolver.credential(for: .claude, pasted: " \n\u{200B} ") }
     }
 
     @Test func claudeGatewayTokenInSettingsEnv() {

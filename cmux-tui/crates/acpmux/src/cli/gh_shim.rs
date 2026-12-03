@@ -290,6 +290,6 @@ pub async fn run(args: Vec<String>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "gh_shim_tests.rs"]
 mod tests;

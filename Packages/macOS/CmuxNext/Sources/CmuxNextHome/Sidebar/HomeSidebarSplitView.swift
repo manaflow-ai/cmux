@@ -30,11 +30,6 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
     public let standard: CGFloat
     /// The chat column: `content` with the list's compose over its top-left while the list is narrow.
     let chatColumn: HomeChatColumnView
-    /// The conversation view one drag over the split goes to, found once per drag (`dropTarget`).
-    weak var dragTargetView: HomeNativeTranscriptView?
-    var dragTargetSequence: Int?
-    /// How many times a drag walked the chat column for its target (tests: once per drag, not per move).
-    var dropTargetWalks = 0
     /// The New Message page is on screen: the chat's compose button stays hidden (it would sit
     /// over To:, and the person is composing already).
     public var composing = false {

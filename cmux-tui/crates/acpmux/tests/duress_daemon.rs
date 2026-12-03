@@ -1686,29 +1686,6 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
         {
             std::thread::sleep(Duration::from_millis(500));
         }
-        // macOS pages a hog out to swap as it fills (swapped pages are not "used"), so one hog
-        // sized at the start held 80% (Mac round 4c, run 46096844314): top it up, re-sized
-        // each time, until 88% or the rounds run out.
-        let mut top_ups = 0u64;
-        while top_ups < rfd0050::TOP_UPS
-            && stress_json.contains_key("ramHogMiB")
-            && rfd0050::mem_used_pct().is_some_and(|p| p < 88.0)
-        {
-            let Some(bytes) = rfd0050::hog_bytes().filter(|b| *b >= 64 << 20) else { break };
-            match Stressor::spawn("rfd0050-ram-top-up", &rfd0050::hog_script(bytes), cap) {
-                Ok(s) => stressors.push(s),
-                Err(e) => {
-                    notes.push(format!("rfd0050 ram top-up: spawn failed: {e}"));
-                    break;
-                }
-            }
-            top_ups += 1;
-            let by = Instant::now() + Duration::from_secs(20);
-            while Instant::now() < by && rfd0050::mem_used_pct().is_some_and(|p| p < 88.0) {
-                std::thread::sleep(Duration::from_millis(500));
-            }
-        }
-        stress_json.insert("ramHogTopUps".into(), json!(top_ups));
         stress_json.insert("memUsedPctAtClock".into(), json!(rfd0050::mem_used_pct()));
         rfd_cpu0 = rfd0050::cpu_jiffies();
     }
@@ -2043,10 +2020,6 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
             Err(_) => drop(drivers_json.insert("panicked".into(), json!(true))),
         }
     }
-    let dead = dead_drivers(&Value::Object(drivers_json.clone()));
-    for d in &dead {
-        notes.push(format!("load driver dead: {d}"));
-    }
     let readers_held = readers.len();
     drop(readers);
     let hub_requests = hub.requests.load(Ordering::SeqCst) - hub_requests_before;
@@ -2154,7 +2127,6 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
         "hubRequests": hub_requests,
         "hubPaths": hub_paths,
         "drivers": drivers_json,
-        "deadDrivers": dead,
         "slowReadersHeldToEnd": readers_held,
         "daemonAliveAtEnd": daemon_alive,
         "daemonEnded": daemon_ended,
@@ -2334,36 +2306,6 @@ fn timed_call(
     }
 }
 
-/// Each load driver that made calls and had every one fail, as `path: n of n failed (example)`.
-/// A dead driver means the leg ran without that load, so its numbers are not the leg's; the bench
-/// notes it on the leg and fails after writing the report.
-fn dead_drivers(v: &Value) -> Vec<String> {
-    fn walk(path: &str, v: &Value, out: &mut Vec<String>) {
-        let Value::Object(m) = v else { return };
-        if let (Some(n), Some(e)) =
-            (m.get("n").and_then(Value::as_u64), m.get("errors").and_then(Value::as_u64))
-        {
-            if n > 0 && e == n {
-                let example = m
-                    .get("examples")
-                    .and_then(Value::as_object)
-                    .and_then(|x| x.values().next())
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                out.push(format!("{path}: {e} of {n} failed ({example})"));
-            }
-            return;
-        }
-        for (k, child) in m {
-            let p = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
-            walk(&p, child, out);
-        }
-    }
-    let mut out = vec![];
-    walk("", v, &mut out);
-    out
-}
-
 /// The bigchat leg's load, beside the measurements until `until`: forks of the big chats (the
 /// fork view's exclusive lock), resends of one prompt id to them and to live sessions (the
 /// prompt ledger's kind-index scan), watches, team messages, `UNSETTLED` deliveries to a peer
@@ -2428,9 +2370,7 @@ fn bigchat_drivers(
             s.json()
         }),
     ));
-    // The watcher is a live session, never one of the watched big chats: a socket client has
-    // no caller session, so a watch with no `to` is refused (round 4 lost all 288 that way).
-    let (sock, b, watcher) = (socket.to_owned(), big.to_vec(), live.first().cloned());
+    let (sock, b) = (socket.to_owned(), big.to_vec());
     threads.push(spawn(
         "watch+team",
         Box::new(move || {
@@ -2438,11 +2378,13 @@ fn bigchat_drivers(
                 (None, Samples::default(), Samples::default(), 0usize);
             while Instant::now() < until && !b.is_empty() {
                 let id = &b[j % b.len()];
-                let mut params = json!({"sessions": [id], "once": true});
-                if let Some(to) = &watcher {
-                    params["to"] = json!(to);
-                }
-                timed_call(&mut rpc, &sock, &mut watch, "_acpmux/watch_add", params);
+                timed_call(
+                    &mut rpc,
+                    &sock,
+                    &mut watch,
+                    "_acpmux/watch_add",
+                    json!({"sessions": [id], "once": true}),
+                );
                 timed_call(
                     &mut rpc,
                     &sock,
@@ -2851,21 +2793,4 @@ async fn duress_bench() {
     println!("{md}");
     println!("duress bench: wrote {}", out.join("duress-bench.json").display());
     assert!(removal_errors.is_empty(), "stressors that could not be removed: {removal_errors:?}");
-    let dead: Vec<String> = legs
-        .iter()
-        .flat_map(|l| {
-            let leg = l["leg"].as_str().unwrap_or("?").to_owned();
-            l["deadDrivers"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|d| d.as_str())
-                .map(move |d| format!("{leg}: {d}"))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    assert!(
-        dead.is_empty(),
-        "load drivers whose every call failed (the leg ran without that load): {dead:?}"
-    );
 }

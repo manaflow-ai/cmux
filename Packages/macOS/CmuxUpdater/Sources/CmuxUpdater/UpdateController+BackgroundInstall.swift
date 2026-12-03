@@ -70,16 +70,7 @@ extension UpdateController {
     /// in a visible error that offers a manual download.
     public func installStagedUpdate() {
         if driver.quitInstallCommitted, driver.quitInstall != nil {
-            driver.clicksWhileQuitCommitted += 1
-            // The first click lets the quit run; a repeat click means it stalled (a refused or hung
-            // terminate never reported back): install and relaunch through Sparkle now, never silence.
-            guard driver.clicksWhileQuitCommitted > 1 else {
-                log.append("background install: click while the app quits for the install; it reopens updated (a repeat click installs now)")
-                return
-            }
-            log.append("background install: repeat click while the committed quit stalls; relaunching through Sparkle now")
-            driver.relaunchHeldInstallThroughSparkle()
-            armStagedInstallWatchdog()
+            log.append("background install: click while the app quits for the install; it reopens updated")
             return
         }
         if driver.installStaged() || driver.installQuitInstallNow() {
@@ -167,34 +158,20 @@ extension UpdateController {
     }
 
     /// With ``installsUpdatesInBackground``: whether a found update downloads at once (true,
-    /// the default) or waits as ``UpdateState/updateAvailable(_:)`` for ``acceptAvailableUpdate(byPerson:)``.
+    /// the default) or waits as ``UpdateState/updateAvailable(_:)`` for ``acceptAvailableUpdate()``.
     public var downloadsUpdatesInBackground: Bool {
         get { driver.downloadsInBackground }
         set { driver.downloadsInBackground = newValue }
     }
 
-    /// Replacing this app needs an administrator's password (``UpdateInstallAuthorization``): only a person who
-    /// is at the Mac may start a download, since Sparkle asks for it on the main thread.
-    public var installNeedsPassword: Bool { driver.installNeedsPassword() }
-
     /// Downloads the update that waits for the user; it then stages like a background download.
-    /// `byPerson`: the person asked for it (a click, a command). Without one (downloads came on, a
-    /// pulled build's replacement) an update whose install needs an administrator's password keeps
-    /// waiting for a click: Sparkle's password dialog holds the main thread with nobody to answer it
-    /// (``UpdateInstallAuthorization``). Returns true only then: the update waits for a click.
-    @discardableResult
-    public func acceptAvailableUpdate(byPerson: Bool) -> Bool {
-        guard case .updateAvailable(let available) = model.state, !available.reply.isConsumed else { return false }
+    public func acceptAvailableUpdate() {
+        guard case .updateAvailable(let available) = model.state, !available.reply.isConsumed else { return }
         if driver.refusesBuild?(available.appcastItem.versionString) == true {
             log.append("not downloading \(available.appcastItem.versionString): the host refuses it")
-            return false
-        }
-        if !byPerson, driver.installNeedsPassword() {
-            log.append("not downloading \(available.appcastItem.versionString) by itself: installing it needs an administrator's password; it waits for a click")
-            return true
+            return
         }
         driver.acceptInBackground(available)
-        return false
     }
 
     /// Sparkle's automatic-check schedule (the `SU*` keys; Sparkle persists them and restarts
@@ -224,7 +201,7 @@ extension UpdateController {
         set { driver.skipsBuildsThrough = newValue }
     }
 
-    /// A found build waits for the person's click (``acceptAvailableUpdate(byPerson:)``) even when updates
+    /// A found build waits for the person's click (``acceptAvailableUpdate()``) even when updates
     /// install in the background: the host sets it while the build the person picked runs.
     public var asksBeforeInstalling: Bool {
         get { driver.asksBeforeInstalling }

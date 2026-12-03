@@ -10,7 +10,7 @@ export const editQueued = (promptId: string, edit: QueueEdit) =>
   callNative<{ ok?: boolean } | null>("chat.queue.edit", { promptId, ...edit }).then((result) => {
     const ok = result?.ok === true;
     // Whichever control sent it now, its steer row (same promptId) offers no Send now again.
-    if (ok && (edit.op === "send_now" || edit.op === "steer")) markSentNow(promptId);
+    if (ok && edit.op === "send_now") markSentNow(promptId);
     return ok;
   });
 

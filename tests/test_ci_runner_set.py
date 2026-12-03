@@ -117,8 +117,7 @@ class RunnerSetTests(unittest.TestCase):
                     elif (workflow, name) in EPHEMERAL_POOL_JOBS:
                         # one_linux_label.py keeps a credentialed job on the ephemeral vendor pool.
                         # Frozen to its ephemeral literal (cmux#54437): no variable moves it.
-                        # #68244 retired the Blacksmith re-run fallback for the fleet pool.
-                        self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-fleet-linux-x64' }}"), runs_on)
+                        self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-32vcpu-ubuntu-2404' }}"), runs_on)
                         self.assertNotIn("vars.", runs_on)
                     else:
                         self.assertIn(POOL, runs_on)
@@ -134,12 +133,12 @@ class RunnerSetTests(unittest.TestCase):
     def test_pr_checks_advisory_takes_a_one_job_vm(self) -> None:
         # pr-checks.yml's six jobs became one (CI v2 step 6) that writes the status comment lines, so it never
         # reads RUNNER_POOLS (whose x64 pools lead with persistent machines) and never a shared persistent label:
-        # a fork takes ubuntu-24.04 (#68244), any other run CI_TRUSTED_RUNNER; not the PR control JIT label, which backed up.
+        # a fork takes Blacksmith, any other run CI_TRUSTED_RUNNER; not the PR control JIT label, which backed up.
         job = yaml.safe_load((WORKFLOWS / "pr-checks.yml").read_text(encoding="utf-8"))["jobs"]["advisory"]
         runs_on = runs_on_text(job, "pr-checks.yml#advisory")
         self.assertNotIn("cmux-gcp-pr-control-jit-x64", runs_on)
-        # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to (cmux-gcp-secret-jit-x64 since #68244).
-        self.assertTrue(runs_on.endswith("'cmux-gcp-secret-jit-x64' }}"), runs_on)
+        # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to; a fork takes the same label.
+        self.assertTrue(runs_on.endswith("'blacksmith-4vcpu-ubuntu-2404' }}"), runs_on)
         self.assertNotIn("vars.", runs_on)
         for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-fleet-linux-x64"):
             self.assertNotIn(persistent, runs_on)
@@ -151,7 +150,7 @@ class RunnerSetTests(unittest.TestCase):
         job = yaml.safe_load((WORKFLOWS / "pr-red-checks-comment.yml").read_text(encoding="utf-8"))["jobs"]["comment"]
         runs_on = runs_on_text(job, "pr-red-checks-comment.yml#comment")
         # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to.
-        self.assertTrue(runs_on.endswith("'cmux-gcp-secret-jit-x64' }}"), runs_on)
+        self.assertTrue(runs_on.endswith("'blacksmith-4vcpu-ubuntu-2404' }}"), runs_on)
         self.assertNotIn("vars.", runs_on)
         for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-fleet-linux-x64"):
             self.assertNotIn(persistent, runs_on)
@@ -245,9 +244,9 @@ class RunnerSetTests(unittest.TestCase):
         runs_on = runs_on_text((yaml.safe_load((WORKFLOWS / "fast-checks.yml").read_text()) or {})["jobs"]["checks"],
                                "fast-checks.yml#checks")
         self.assertIn("inputs.runner", runs_on)
-        # #68244 retired the Blacksmith sizes: the broker's overflow set is the one Linux label.
-        self.assertIn("contains(fromJSON('[\"cmux-linux\"", runs_on)
-        self.assertNotIn("'blacksmith-", runs_on)
+        self.assertIn("blacksmith-8vcpu-ubuntu-2404", runs_on)
+        self.assertIn("blacksmith-16vcpu-ubuntu-2404", runs_on)
+        self.assertIn("blacksmith-32vcpu-ubuntu-2404", runs_on)
 
 
 if __name__ == "__main__":

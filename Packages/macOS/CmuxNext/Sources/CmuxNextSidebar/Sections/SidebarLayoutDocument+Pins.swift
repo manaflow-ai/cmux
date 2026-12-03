@@ -20,13 +20,7 @@ extension SidebarLayoutDocument {
 
     /// Whether `ref` is a pinned tile.
     public func isPinned(_ ref: LayoutItemRef) -> Bool {
-        pinnedItem(ref) != nil
-    }
-
-    /// The pinned tile that draws `ref` (in the sidebar document's projection, its document item), or nil. What a window
-    /// draws in Pinned is pinned for its menu and its Unpin (Leo 2026-11-29: "you cant unpin right now").
-    public func pinnedItem(_ ref: LayoutItemRef) -> LayoutItemID? {
-        section(Self.pinnedSectionID)?.items.first { $0.ref == ref }?.id
+        section(Self.pinnedSectionID)?.items.contains { $0.ref == ref } ?? false
     }
 
     /// Whether item `id` is a top row (not a pinned tile): its menu has no Remove from Top, it is dragged out instead.

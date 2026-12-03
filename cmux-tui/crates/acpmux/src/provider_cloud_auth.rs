@@ -306,19 +306,17 @@ where
         if provider.key_vars().iter().any(|k| own(k)) {
             return Mode::Own("key");
         }
-        // The two Google switches choose only when "true": a "false" one is no choice.
-        let switches = ["GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA"];
         let google_switch = || {
-            switches.iter().any(|k| var(k).is_some_and(|v| v.trim().eq_ignore_ascii_case("true")))
+            ["GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA"]
+                .iter()
+                .any(|k| var(k).is_some_and(|v| v.trim().eq_ignore_ascii_case("true")))
         };
         let switched = match provider {
             Provider::Gemini => google_switch() || gemini_selects_another(&store),
             Provider::Antigravity => google_switch(),
             Provider::Grok => false,
         };
-        let endpoint_set =
-            provider.endpoint_vars().iter().any(|k| !switches.contains(k) && var(k).is_some());
-        if switched || endpoint_set {
+        if switched || provider.endpoint_vars().iter().any(|k| var(k).is_some()) {
             return Mode::Own("endpoint");
         }
     }
@@ -515,6 +513,6 @@ pub fn launches_itself(provider: Provider, argv: &[String]) -> bool {
         .is_some_and(|name| name == provider.program())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "provider_cloud_auth_tests.rs"]
 mod tests;

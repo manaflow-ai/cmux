@@ -1,64 +1,17 @@
-//! The smaller window handlers' ops and their tables and refusals, one domain per line
-//! (one line each, so slices adding a domain don't conflict):
-//! - `window_appearance_*`
-//! - `window_browser_*`
-//! - `window_classic_import_*`
-//! - `window_crash_*`
-//! - `window_editors_*`
-//! - `window_files_*`
-//! - `window_history_*`
-//! - `window_keybind_*`
-//! - `window_launch_*`
-//! - `window_notifications_*`
-//! - `window_remote_*`
-//! - `window_restore_*`
-//! - `window_run_banner_*`
-//! - `window_server_*`
-//! - `window_sidebar_doc_drag_*`
-//! - `window_sidebar_group_drag_*`
-//! - `window_sidebar_list_drag_*`
-//! - `window_tab_drag_session_*`
-//! - `window_tab_strip_drag_*`
-//! - `window_update_*`
-//! - `window_workspace_blueprint_*`
+//! The smaller window handlers' ops (`window_notifications_*`,
+//! `window_history_*`, `window_remote_*`, `window_browser_*`,
+//! `window_files_*`, `window_appearance_*`, `window_launch_*`, `window_restore_*`,
+//! `window_update_*`, `window_editors_*`, `window_keybind_*`, `window_server_*`, `window_crash_*`): their tables and refusals.
 
-use cmux_window_rules::appearance;
-use cmux_window_rules::browser;
-use cmux_window_rules::cloud_pairing;
-use cmux_window_rules::crash_report;
-use cmux_window_rules::editors;
-use cmux_window_rules::files;
-use cmux_window_rules::history;
-use cmux_window_rules::keybind_route;
-use cmux_window_rules::launch;
-use cmux_window_rules::launch_recovery;
-use cmux_window_rules::notification_policy;
-use cmux_window_rules::notifications;
-use cmux_window_rules::onboarding_classic;
-use cmux_window_rules::remote;
-use cmux_window_rules::restore;
-use cmux_window_rules::run_banner;
-use cmux_window_rules::screen_share;
-use cmux_window_rules::server;
-use cmux_window_rules::sidebar_doc_drag;
-use cmux_window_rules::sidebar_group_drag;
-use cmux_window_rules::sidebar_list_drag;
-use cmux_window_rules::tab_drag_session;
-use cmux_window_rules::tab_strip_drag;
-use cmux_window_rules::update_idle;
-use cmux_window_rules::workspace_blueprint;
+use cmux_window_rules::{
+    appearance, browser, cloud_pairing, crash_report, editors, files, history, keybind_route,
+    launch, launch_recovery, notification_policy, notifications, remote, restore, screen_share,
+    server, update_idle,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::ERR_INVALID;
-
-#[path = "window_rules_misc/blueprint_ops.rs"]
-mod blueprint_ops;
-#[path = "window_rules_misc/drag_ops.rs"]
-mod drag_ops;
-#[path = "window_rules_misc/facts.rs"]
-mod facts;
-use facts::*;
 
 fn read<'a, T: Deserialize<'a>>(request: &'a [u8]) -> Result<T, i32> {
     serde_json::from_slice(request).map_err(|_| ERR_INVALID)
@@ -68,30 +21,196 @@ fn value<T: serde::Serialize>(answer: T) -> Result<Value, i32> {
     serde_json::to_value(answer).map_err(|_| ERR_INVALID)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Unread {
+    verb: notifications::Verb,
+    #[serde(default)]
+    unread: Vec<notifications::UnreadTab>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Arriving {
+    #[serde(default)]
+    prefs: notification_policy::Prefs,
+    arrival: notification_policy::Arrival,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SoundAdmit {
+    last: Option<notification_policy::LastSound>,
+    event: notification_policy::SoundEvent,
+    now_ms: i64,
+    #[serde(default)]
+    cooldown_ms: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SoundChoosing {
+    #[serde(default)]
+    sounds: notification_policy::SoundPrefs,
+    event: notification_policy::SoundEvent,
+    #[serde(default)]
+    scope: notification_policy::SoundScope,
+    #[serde(default)]
+    fallback: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SoundOf {
+    #[serde(default)]
+    source: notification_policy::Source,
+    #[serde(default)]
+    level: notification_policy::Level,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Prompts {
+    #[serde(default)]
+    prompts: Vec<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Mute {
+    #[serde(default)]
+    muted: Vec<String>,
+    key: String,
+    legacy: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Banners {
+    desktop: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Undo {
+    confirmation_required: bool,
+    revision: Option<u64>,
+    closes_panes: Option<usize>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Machines {
+    target: Option<String>,
+    machines: Vec<remote::Machine>,
+    active: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct TerminalHere {
+    direction: Option<String>,
+    same_machine: bool,
+    cwd: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Fit {
+    fixed: Option<String>,
+    asked: Option<String>,
+    current: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct MenuFits {
+    fit: bool,
+    fit_width: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Device {
+    device: Option<String>,
+    orientation: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Markdown {
+    path: Option<String>,
+    local: bool,
+    shows_chat: bool,
+    allows_view_change: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct DiffFailed {
+    local: bool,
+    allows_view_change: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct EditorActions {
+    actions: Vec<files::EditorAction>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct OpenWith {
+    app: Option<String>,
+    by_person: bool,
+    selection: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RingStyle {
+    style: String,
+    was_enabled: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Keymap {
+    preset: String,
+    changed: Vec<String>,
+}
+
+/// `window_launch_current_registry`: the home's `Library/Application Support` and the daemon session name.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CurrentRegistry {
+    app_support: String,
+    session: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RestoreOrder {
+    #[serde(default)]
+    windows: Vec<restore::SavedWindow>,
+    adopted: Option<String>,
+}
+
 /// The domains whose ops this module answers.
-// Sorted, one per line, so slices adding a domain don't conflict.
-const DOMAINS: &[&[u8]] = &[
-    b"window_appearance_",
-    b"window_browser_",
-    b"window_classic_import_",
-    b"window_crash_",
-    b"window_editors_",
-    b"window_files_",
-    b"window_history_",
-    b"window_keybind_",
-    b"window_launch_",
-    b"window_notifications_",
-    b"window_remote_",
+const DOMAINS: [&[u8]; 13] = [
     b"window_restore_",
-    b"window_run_banner_",
-    b"window_server_",
-    b"window_sidebar_doc_drag_",
-    b"window_sidebar_group_drag_",
-    b"window_sidebar_list_drag_",
-    b"window_tab_drag_session_",
-    b"window_tab_strip_drag_",
+    b"window_notifications_",
+    b"window_history_",
+    b"window_remote_",
+    b"window_browser_",
+    b"window_files_",
+    b"window_appearance_",
+    b"window_launch_",
+    b"window_editors_",
     b"window_update_",
-    b"window_workspace_blueprint_",
+    b"window_keybind_",
+    b"window_server_",
+    b"window_crash_",
 ];
 
 /// Whether `operation` is one of this module's.
@@ -548,104 +667,6 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
             }
             let facts: Facts = read(request)?;
             json!({ "inSeconds": update_idle::next_check_in(facts.seconds_since_last_check, facts.interval_seconds) })
-        }
-        // The drag ops (sidebar rows, docs, groups, the tab strip and the tab drag session).
-        operation if drag_ops::DOMAINS.iter().any(|domain| operation.starts_with(domain)) => {
-            drag_ops::respond(operation, request)?
-        }
-        // The words of a finished Run's and hand-off's banner (the app's `SandboxRunNotices.text`, `HandoffNotices.text`); the caller sends its localized labels.
-        b"window_run_banner_run_text" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                task: String,
-                outcome: run_banner::Outcome,
-                labels: run_banner::RunLabels,
-            }
-            let facts: Facts = read(request)?;
-            value(run_banner::run_text(&facts.task, facts.outcome, &facts.labels))?
-        }
-        b"window_run_banner_handoff_summary" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                snapshot: String,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "summary": run_banner::handoff_summary(&facts.snapshot) })
-        }
-        b"window_run_banner_handoff_text" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                summary: Option<String>,
-                task: String,
-                outcome: run_banner::Outcome,
-                chat: Option<String>,
-                labels: run_banner::HandoffLabels,
-            }
-            let facts: Facts = read(request)?;
-            value(run_banner::handoff_text(
-                facts.summary.as_deref(),
-                &facts.task,
-                facts.outcome,
-                facts.chat.as_deref(),
-                &facts.labels,
-            ))?
-        }
-        // One classic workspace's import (the app's `AppOnboardingServices+ClassicSessions`, `ClassicImportSummary`):
-        // what it leaves in classic, its tabs and blueprint, its renames and chats; the layout is the daemon's own JSON.
-        b"window_classic_import_open_plan" => {
-            let facts: onboarding_classic::WorkspaceFacts = read(request)?;
-            value(onboarding_classic::open_plan(&facts))?
-        }
-        b"window_classic_import_renames" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                layout: onboarding_classic::Layout,
-                placed: usize,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "renames": onboarding_classic::renames(&facts.layout, facts.placed) })
-        }
-        b"window_classic_import_chats" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                layout: onboarding_classic::Layout,
-                placed: usize,
-                local: bool,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "chats": onboarding_classic::chats(&facts.layout, facts.placed, facts.local) })
-        }
-        b"window_classic_import_merge" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                run: onboarding_classic::Summary,
-                workspace: onboarding_classic::Summary,
-            }
-            let mut facts: Facts = read(request)?;
-            facts.run.merge(&facts.workspace);
-            value(facts.run)?
-        }
-        b"window_classic_import_ssh_destination" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                destination: String,
-                port: Option<i64>,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "destination": onboarding_classic::ssh_destination(&facts.destination, facts.port) })
-        }
-        b"window_classic_import_progress" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                handled: usize,
-                total: usize,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "progress": onboarding_classic::progress(facts.handled, facts.total) })
-        }
-        // A workspace's shape and its build plan (the app's `WorkspaceBlueprint` and its builder).
-        operation if operation.starts_with(b"window_workspace_blueprint_") => {
-            blueprint_ops::respond(operation, request)?
         }
         _ => return Err(ERR_INVALID),
     };

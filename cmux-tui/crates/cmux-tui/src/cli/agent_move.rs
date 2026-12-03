@@ -68,7 +68,6 @@ const SWITCHES: &[&str] = &[
     "--carry-changes",
     "--dry-run",
     "--timings",
-    "--yes",
 ];
 /// Options that take a value, as acpmux spells them (`--to` is ours: acpmux's `--machine`).
 const VALUED: &[&str] = &["--to", "--cwd", "--from"];
@@ -81,7 +80,6 @@ const SPELLINGS: &[(&str, &str)] = &[
     ("--destination", "--to"),
     ("--onto", "--to"),
     ("--all", "--all-idle"),
-    ("-y", "--yes"),
     ("--idle", "--all-idle"),
     ("--dry", "--dry-run"),
     ("-n", "--dry-run"),
@@ -188,7 +186,6 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         options: &request.options,
         dry_run: request.options.iter().any(|option| option == "--dry-run"),
         timings: request.options.iter().any(|option| option == "--timings"),
-        yes: request.options.iter().any(|option| option == "--yes"),
     };
     if let Some(code) = super::agent_move_cloud::run_if_routed(&global, &ask) {
         return Some(code);
@@ -209,8 +206,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let mut command = Command::new(executable);
     command.arg0("cmux");
-    let socket = super::agents::chat::app_acpmux(&global);
-    let command = joined::acp_command(command, &refs, socket.as_deref());
+    let command = joined::acp_command(command, &refs);
     match joined::run_acp(command, &refs, None, MOVE_DEADLINE) {
         Ok(mut value) => {
             if timings && let Some(object) = value.as_object_mut() {
@@ -233,9 +229,7 @@ fn acpmux_words(request: MoveRequest) -> Vec<String> {
         words.push("--all-idle".to_owned());
     }
     // `--timings` is this verb's: acpmux's move times nothing itself.
-    words.extend(
-        request.options.into_iter().filter(|option| option != "--timings" && option != "--yes"),
-    );
+    words.extend(request.options.into_iter().filter(|option| option != "--timings"));
     // run_acp parses the final JSON value, but acpmux otherwise defaults to a
     // human report with no JSON to return to this command.
     words.push("--json".to_owned());

@@ -67,10 +67,6 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     public typealias ChatOwned = @Sendable () async -> Bool
     /// A one-shot Cloud repository request on the tab's owning daemon connection.
     public typealias CloudRepository = @Sendable (String, [String: any Sendable], Duration?) async throws -> Data
-    /// Runs one allowed call an agent in the chat made on its machine (``CloudCallerPolicy``,
-    /// cmux#66086) on the workspace and tab that show the chat here; answers its JSON result.
-    /// It throws an ``AgentSessionRemoteError`` the agent reads when the write fails.
-    public typealias HostCall = @Sendable (CloudCallerPolicy.Action) async throws -> [String: String]
     public typealias CloudRepositoryStart = @Sendable (UInt64, String, [String: any Sendable], Duration?) async throws -> Data
 
     /// `agent-session-start-owner-cloud-v1`: on a Cloud VM, `vm_kind: "owner"` starts any agent (the
@@ -106,19 +102,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         var told: Set<String> = []
         /// The latest ``noteChat(_:)``: an older note whose owner check answered later is dropped, never written over it.
         var noted = 0
-        /// Where ``noteChat(_:)`` last delivered (each host and session id it noted): the detach on close goes to the same.
-        var notedAt: [(host: String, session: String)] = []
     }
-
-    /// The token of this wire on each note (`AgentTurnStateStore.wireKey`): the store holds a Cloud chat's turn state
-    /// while some wire that noted it is attached.
-    public static let wireKey = "cmuxWire"
-    /// A note that this wire detached (`AgentTurnStateStore.detachedKey`), sent once when it closes.
-    public static let detachedKey = "cmuxDetached"
-    private let wireToken = UUID().uuidString
-
-    // A wire released without a close (its page went away) still detaches from the chats it noted.
-    deinit { _ = close() }
 
     /// A new chat's first prompt out (`prompt`), its start answered (`start`) and its agent's first text
     /// (`first token`), each told once: a Cloud send's timeline to the first token (CmuxNextCloud
@@ -148,7 +132,6 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     private let host: String?
     private let chatNoted: ChatNoted?
     private let chatOwned: ChatOwned?
-    private let hostCall: HostCall?
     private let milestone: Milestone?
     /// The daemon's own store host (`registry:<id>`) when the tab's `host` names another (an
     /// `install:` tab of that machine): its links are noted under both, so a lookup by either finds them.
@@ -159,12 +142,10 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     public init(client: any AgentSessionRemoteClient, session: String, host: String? = nil, linksAlias: String? = nil,
                 trust: Trust? = nil, ownerCloud: OwnerCloud? = nil, cloudRepository: CloudRepository? = nil,
                 cloudRepositoryStart: CloudRepositoryStart? = nil, machineSignIn: Bool = true,
-                claudeSignedIn: (@Sendable () async -> Void)? = nil, chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil,
-                hostCall: HostCall? = nil) {
+                claudeSignedIn: (@Sendable () async -> Void)? = nil, chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil) {
         start = nil
         self.chatNoted = chatNoted
         self.chatOwned = chatOwned
-        self.hostCall = hostCall
         milestone = nil
         servesLogin = false
         self.machineSignIn = machineSignIn
@@ -187,11 +168,10 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
                 cloudRepositoryStart: CloudRepositoryStart? = nil, servesLogin: Bool = false, servesSide: Bool = false,
                 machineSignIn: Bool = true, machineLogin: MachineLogin? = nil,
                 claudeSignedIn: (@Sendable () async -> Void)? = nil, milestone: Milestone? = nil,
-                chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil, hostCall: HostCall? = nil) {
+                chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil) {
         self.start = start
         self.chatNoted = chatNoted
         self.chatOwned = chatOwned
-        self.hostCall = hostCall
         self.milestone = milestone
         self.servesLogin = servesLogin && machineSignIn
         self.machineSignIn = machineSignIn
@@ -721,8 +701,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     private func noteChat(_ summary: [String: Any]) {
         // A read-only view (a teammate's chat, observe mode) never names this Mac's tabs or workspaces.
         // Only its name fields, each capped, cross to the main actor: never its icon bytes or any other field.
-        var names = Self.chatNames(summary)
-        names[Self.wireKey] = wireToken
+        let names = Self.chatNames(summary)
         guard let host, let chatNoted, !isReadOnly, JSONSerialization.isValidJSONObject(names),
               let data = try? JSONSerialization.data(withJSONObject: names) else { return }
         // A tab whose record holds another name of the chat (its session name) reads it under that name too, and a Cloud
@@ -736,18 +715,8 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         // The wire held weakly (its `Mutex` state cannot be captured by value): a closed wire's late note is dropped.
         let deliver: @Sendable () -> Void = { [weak self] in
             MainDelivery().run {
-                guard let self, var summary = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
-                // Checked and recorded under one lock: a close after it detaches what this note writes (its detach is
-                // delivered on the main actor after this), and a close before it drops this note.
-                let sessions = [summary["sessionId"] as? String, alias].compactMap(\.self)
-                let current = self.state.withLock { state in
-                    guard state.noted == note else { return false }
-                    for host in hosts { for session in sessions where !state.notedAt.contains(where: { $0.host == host && $0.session == session }) {
-                        state.notedAt.append((host, session))
-                    } }
-                    return true
-                }
-                guard current else { return }
+                guard let self, self.state.withLock({ $0.noted }) == note,
+                      var summary = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
                 for host in hosts { chatNoted(summary, host) }
                 if let alias {
                     summary["sessionId"] = alias
@@ -769,9 +738,6 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         for key in ["sessionId", "title", "titleSource", "lastPrompt", "name", "harness", "family", "displayName"] {
             if let text = summary[key] as? String { names[key] = capped(text) }
         }
-        // The turn state (`AgentTurnStateStore.remoteIndicators`): one short word and a flag, never anything else.
-        if let indicator = summary["indicator"] as? String, indicator.utf8.count <= 16 { names["indicator"] = indicator }
-        if let unread = summary["unread"] as? Bool { names["unread"] = unread }
         if let former = summary["formerNames"] as? [Any] {
             names["formerNames"] = former.suffix(8).compactMap { ($0 as? String).map(capped) }
         }
@@ -825,8 +791,6 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
             guard let presence = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   names(presence["sessionId"]) else { return }
             notify("_acpmux/presence", presence)
-        case .hostCall(let data):
-            hostCalled(data)
         case .closed(let reason):
             Self.logger.info("remote agent attachment ended reason=\(reason, privacy: .public)")
             // The page reconnects (a fresh wire and daemon connection) and replays from the
@@ -838,70 +802,15 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         }
     }
 
-    // MARK: Host calls
-
-    /// One call an agent in the chat made on its machine (cmux#66086): checked here against
-    /// ``CloudCallerPolicy`` (the machine is never trusted), run on the chat's own place through
-    /// ``hostCall``, and answered on the attachment. A read-only view, a machine that is not the
-    /// person's own and a wire with no executor refuse every call.
-    private func hostCalled(_ data: Data) {
-        guard let call = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let callID = (call["callId"] as? NSNumber)?.uint64Value,
-              let operation = call["operation"] as? String,
-              let client = state.withLock({ $0.client }) else { return }
-        let params = call["params"] as? [String: Any] ?? [:]
-        let verdict: CloudCallerPolicy.Verdict = isReadOnly ? .deny(code: Self.readOnly, message: "a read-only view of a chat takes no calls from it")
-            : CloudCallerPolicy().decide(operation: operation, params: params)
-        let hostCall = hostCall, chatOwned = chatOwned
-        // task-owner: one policy check, write and answer per call; its reply ends it
-        Task {
-            let answer: (result: Data?, code: String?, message: String?)
-            switch verdict {
-            case .deny(let code, let message):
-                answer = (nil, code, message)
-            case .allow(let action):
-                if let chatOwned, await !chatOwned() {
-                    answer = (nil, "cloud_policy.not_owner", "only a chat on the person's own Cloud machine may act on this Mac")
-                } else if let hostCall {
-                    do {
-                        let result = try await hostCall(action)
-                        answer = (Self.json(result), nil, nil)
-                    } catch let error as AgentSessionRemoteError {
-                        answer = (nil, error.code, error.message)
-                    } catch {
-                        answer = (nil, "cloud_policy.failed", String(describing: error))
-                    }
-                } else {
-                    answer = (nil, "cloud_policy.unavailable", "this cmux app takes no calls from chats on that machine")
-                }
-            }
-            Self.logger.info("cloud chat call operation=\(operation, privacy: .public) answered=\(answer.code ?? "ok", privacy: .public)")
-            try? await client.hostReply(callID: callID, result: answer.result, errorCode: answer.code, errorMessage: answer.message)
-        }
-    }
-
     // MARK: Helpers
 
-    /// Marks the wire closed; false when it already was. A wire that noted its chat tells the store it detached, so a
-    /// Cloud chat's turn state never outlives the last live wire (a dropped link leaves no spinner); a late note is dropped.
+    /// Marks the wire closed; false when it already was.
     private func close() -> Bool {
-        let notedAt: [(host: String, session: String)]? = state.withLock { state in
-            guard !state.closed else { return nil }
+        state.withLock { state in
+            guard !state.closed else { return false }
             state.closed = true
-            state.noted &+= 1
-            defer { state.notedAt = [] }
-            return state.notedAt
+            return true
         }
-        guard let notedAt else { return false }
-        if let chatNoted, !notedAt.isEmpty {
-            let token = wireToken
-            MainDelivery().run {
-                for (host, session) in notedAt {
-                    chatNoted([Self.wireKey: token, Self.detachedKey: true, "sessionId": session], host)
-                }
-            }
-        }
-        return true
     }
 
     /// True when `value` names this chat's session (the tab's, or acpmux's id for it).

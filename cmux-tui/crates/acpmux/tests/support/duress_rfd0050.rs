@@ -27,8 +27,6 @@ pub(super) const BROKER_SECS: u64 = 100;
 const HOLD_PCT: u64 = 90;
 /// The window at least: long enough that answers held [`BROKER_SECS`] come back inside it.
 pub(super) const WINDOW_MIN: Duration = Duration::from_secs(BROKER_SECS + 40);
-/// How many extra hogs, each re-sized from what is used then, top the first one up.
-pub(super) const TOP_UPS: u64 = 4;
 /// What the RAM hog leaves of `MemAvailable` whatever the target.
 const RAM_HEADROOM: u64 = 512 << 20;
 
@@ -78,5 +76,20 @@ pub(super) fn relay_ls_body() -> String {
 }
 
 #[cfg(test)]
-#[path = "duress_rfd0050_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ninety_percent_of_the_cores_rounded_up() {
+        assert_eq!(cpu_loops(1), 1);
+        assert_eq!(cpu_loops(10), 9);
+        assert_eq!(cpu_loops(15), 14);
+        assert_eq!(cpu_loops(64), 58);
+    }
+
+    #[test]
+    fn busy_share_between_readings() {
+        assert_eq!(busy_pct(Some((10, 100)), Some((100, 200))), Some(90.0));
+        assert_eq!(busy_pct(Some((10, 100)), Some((10, 100))), None);
+    }
+}

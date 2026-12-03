@@ -124,7 +124,7 @@ mod platform {
 
     pub(super) fn boot_id() -> Option<String> {
         let mut tv = libc::timeval { tv_sec: 0, tv_usec: 0 };
-        let mut len = size_of::<libc::timeval>();
+        let mut len = std::mem::size_of::<libc::timeval>();
         let name = c"kern.boottime";
         // SAFETY: `tv` and `len` are valid out parameters of the sizes passed.
         let rc = unsafe {
@@ -144,7 +144,7 @@ mod platform {
             // SAFETY: a plain C struct of integers and byte arrays; all zero is valid.
             std::mem::zeroed()
         };
-        let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
         // SAFETY: `info` is a valid buffer of `size` bytes for PROC_PIDTBSDINFO.
         let got = unsafe {
             libc::proc_pidinfo(

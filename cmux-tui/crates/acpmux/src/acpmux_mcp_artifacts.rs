@@ -162,9 +162,6 @@ pub fn base_url(
         .into_iter()
         .flatten()
         .find_map(|url| platform_origin(url).ok())
-        // The person named this host (the env, artifacts.baseUrl or meshRelay.url); a redirect
-        // off it is still checked.
-        .inspect(|origin| cmux_egress::allow_named(origin))
         .unwrap_or_else(|| DEFAULT_API.to_owned())
 }
 
@@ -943,6 +940,6 @@ async fn execute(client: &Artifacts, name: &str, args: &Value) -> Result<Value> 
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "acpmux_mcp_artifacts_tests.rs"]
 mod tests;

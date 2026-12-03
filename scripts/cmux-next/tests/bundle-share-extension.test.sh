@@ -136,7 +136,7 @@ check_plist "$appex/Contents/Info.plist" "com.cmuxterm.test.share-host.$suffix" 
 archs=$(lipo -archs "$appex/Contents/MacOS/CmuxShare")
 [[ "$archs" == *arm64* && "$archs" == *x86_64* ]] || fail "slices: $archs"
 codesign --verify --strict "$appex" || fail "the extension's signature does not verify"
-[[ "$(codesign -d --entitlements :- "$appex" 2>/dev/null || true)" == *com.apple.security.app-sandbox* ]] ||
+codesign -d --entitlements :- "$appex" 2>/dev/null | grep -q com.apple.security.app-sandbox ||
   fail "the extension is not signed with the App Sandbox"
 [[ -f "$TMP/temp/bundle-share-extension.stamp" ]] || fail "no phase stamp"
 again=$(run_phase 2>&1) || fail "the second run failed" "$again"

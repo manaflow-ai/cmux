@@ -377,8 +377,7 @@ impl Hub {
         let limits = {
             let cfg = self.config.try_read().map_err(|_| super::auto_resume::retry_turn::busy())?;
             if super::person_hold::holds(&slot)
-                && super::person_hold::hold_ms(&cfg, &session.read_meta(|m| m.name.clone()))
-                    .is_some()
+                && super::person_hold::hold_ms(&cfg, &session.meta().name).is_some()
             {
                 return Err(super::auto_resume::retry_turn::busy());
             }
@@ -422,6 +421,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "prompt_admission_tests.rs"]
 mod tests;

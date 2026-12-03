@@ -870,19 +870,19 @@ impl acpmux_core::hub::PageProvider for V1PageProvider {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub, target_os = "linux"))]
+#[cfg(all(test, target_os = "linux"))]
 mod gates;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod handback_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod hub_rows_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod roundtrip_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod slot_release_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod snapshot_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod status_state_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod tests;

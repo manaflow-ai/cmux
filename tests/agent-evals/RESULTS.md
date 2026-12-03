@@ -66,7 +66,7 @@ cursor-agent's 3 `agent_error` runs are its server dropping the connection.
 cmux's code mode (`cmux mcp serve`: two tools, `cmux_docs` and `cmux_exec`) against every
 tool (`cmux mcp serve --all-tools`, Claude Code with `ENABLE_TOOL_SEARCH=true`), the two ways
 acpmux can give a chat the cmux tools. Six headless tasks, two rounds each (12 runs per row),
-this Mac, Claude Code 2.1.303 and Codex 0.163.0 on the account gateway. New surface: `mcp-all`.
+this Mac, Claude Code 2.1.303 and Codex 0.163.0 on the subrouter. New surface: `mcp-all`.
 
 ```sh
 bun tests/agent-evals/run.mjs --run codemode-vs-all-r1 \
@@ -131,8 +131,8 @@ Setup: headless tier only (8 tasks need no app; the 5 browser, Markdown and
 website tasks need an app and are not run yet). Each run used its own
 ephemeral session, with a scrubbed environment and a sandbox that blocks every
 cmux socket except the session's own. Retries 0. Versions: Claude Code 2.1.303
-(default model, account gateway), Codex 0.163.0 (user config: gpt-6.1-sol, xhigh,
-account gateway), OpenCode 1.19.3 with `zai/glm-5.2` (account gateway; its default Kimi key
+(default model, subrouter), Codex 0.163.0 (user config: gpt-6.1-sol, xhigh,
+subrouter), OpenCode 1.19.3 with `zai/glm-5.2` (subrouter; its default Kimi key
 has expired), Cursor Agent 2026.10.19. Claude cost reported: $3.54 for 18 runs.
 
 Not scored:

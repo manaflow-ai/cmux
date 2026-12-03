@@ -47,21 +47,6 @@ final class TerminalProjectionUITests: XCTestCase {
         }
     }
 
-    /// The host-grid probe (`hostgrid ... tuiclip=<top>-<bottom> tuihost=<top>+<height> ... lift=<n> header=<n>`)
-    /// says the grid's row 0 sits unclipped at the area's top: no keyboard lift, no pinned header, and the
-    /// host whose top row is row 0 starts at the clip's top.
-    static func rowZeroInPlace(_ label: String) -> Bool {
-        var fields: [Substring: Substring] = [:]
-        for part in label.split(separator: " ") {
-            guard let eq = part.firstIndex(of: "=") else { continue }
-            fields[part[..<eq]] = part[part.index(after: eq)...]
-        }
-        guard let clip = fields["tuiclip"]?.split(separator: "-").first.flatMap({ Int($0) }),
-              let host = fields["tuihost"]?.split(separator: "+").first.flatMap({ Int($0) }),
-              fields["lift"] == "0", fields["header"] == "0", fields["shift"] == "0" else { return false }
-        return host == clip
-    }
-
     private func counts(_ label: String) -> Counts? {
         // p.<stage>.mac<n>.wide<n>.rs<n>.ret<n>.nar<n>.kbb<n>
         var out = Counts()
@@ -104,7 +89,7 @@ final class TerminalProjectionUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo", "-CmuxMobileTerminalDemoEmbedded",
+        app.launchArguments += ["-cmuxMobile.settings.terminalPhoneProjection", "YES", "-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo", "-CmuxMobileTerminalDemoEmbedded",
                                 "-CmuxMobileTerminalDemoPhases", "altproj", "-cmuxMobile.settings.terminalZoomFullScreenApps", "YES"]
         if let chrome = ProcessInfo.processInfo.environment["CMUX_ZOOM_CHROME"] {
             app.launchArguments += ["-CmuxMobileTerminalZoomChrome", chrome]
@@ -234,26 +219,25 @@ final class TerminalProjectionUITests: XCTestCase {
             XCTAssertEqual(counts.mac, 0, "\(name) resized the Mac (\(counts))")
         }
         XCTAssertGreaterThanOrEqual(gestured.gestures, 3, "pinch and double tap zoomed (\(gestured))")
-        XCTAssertEqual(named["type abc into htop"]?.mac, 1, "typing into htop fits it with exactly one resize")
-        XCTAssertLessThan(named["type abc into htop"]?.columns ?? 120, 120, "fitted: htop at the phone's columns")
-        XCTAssertEqual(named["q (htop exits)"]?.mac, 1, "htop exiting releases the phone's grid")
-        XCTAssertEqual(named["htop again (remembered)"]?.mac, 1, "htop again fits at once (remembered)")
-        XCTAssertEqual(named["htop again (remembered)"]?.unsettled, 0, "no frame of htop at the Mac's grid before it fits")
-        XCTAssertLessThan(again.columns, 120, "htop again is at the phone's columns")
+        // Leo, 2026-11-25: "why would the Mac on an iPhone connection ALWAYS be resized down anyways!?"
+        XCTAssertEqual(named["type abc into htop"]?.mac, 0, "typing into htop resized the Mac")
+        XCTAssertEqual(named["type abc into htop"]?.columns, 120, "htop stays at the Mac's grid, scaled")
+        XCTAssertEqual(named["q (htop exits)"]?.mac, 0, "htop exiting resized the Mac")
+        XCTAssertEqual(named["htop again (remembered)"]?.mac, 0, "htop again resized the Mac")
+        XCTAssertEqual(again.columns, 120, "htop again is at the Mac's grid, scaled")
     }
 
-    /// The fallback (Leo, 2026-11-17: "Fall back if need be"): a Mac that
-    /// keeps its grid (Prefer this Mac) never answers the phone's claim.
-    /// htop typed into (claimed, remembered), quit and started again: the
-    /// Mac's PTY never resizes, and the held frames show at the Mac's grid
-    /// (zoomed) once the hold gives up (`fitHoldLimit`, 1.5 s), with no frame
-    /// at a wrong grid. Each stage's first right frame (ms) is in the note.
+    /// A Mac that keeps its grid (Prefer this Mac): the phone claims nothing
+    /// while it projects, so nothing waits for an answer. htop typed into,
+    /// quit and started again: the Mac's PTY never resizes and htop shows at
+    /// the Mac's grid (zoomed) at once, with no frame at a wrong grid. Each
+    /// stage's first right frame (ms) is in the note.
     @MainActor
     func testAMacThatKeepsItsSizeFallsBackToItsGridZoomed() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo", "-CmuxMobileTerminalDemoEmbedded",
+        app.launchArguments += ["-cmuxMobile.settings.terminalPhoneProjection", "YES", "-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo", "-CmuxMobileTerminalDemoEmbedded",
                                 "-CmuxMobileTerminalDemoPhases", "altproj", "-cmuxMobile.settings.terminalZoomFullScreenApps", "YES", "-CmuxMobileTerminalDemoMacKeepsSize", "YES"]
         app.launch()
         let probe = app.staticTexts["debug.terminal-demo"]
@@ -299,10 +283,10 @@ final class TerminalProjectionUITests: XCTestCase {
             XCTAssertEqual(counts["mac"], 0, "\(name): a Mac that keeps its size never resizes (\(counts))")
             XCTAssertEqual(counts["cols"], 120, "\(name): htop at the Mac's grid (\(counts))")
         }
-        XCTAssertGreaterThan(again["cl"] ?? 0, typed["cl"] ?? 0, "htop again claims at once (remembered)")
+        XCTAssertEqual(again["cl"], typed["cl"], "htop again claims nothing")
         let settle = again["st"] ?? -1
-        XCTAssertGreaterThanOrEqual(settle, 1_400, "the held frames wait for the claim's answer (fitHoldLimit 1.5 s)")
-        XCTAssertLessThanOrEqual(settle, 3_000, "with no answer, the held frames show at the Mac's grid by 1.5 s + 1.5 s margin")
+        XCTAssertGreaterThanOrEqual(settle, 0)
+        XCTAssertLessThan(settle, 1_400, "no frame waits for a claim's answer")
         XCTAssertEqual(again["uf"], 0, "no frame of htop at a wrong grid (counted from the attach on), held or after")
     }
 
@@ -315,7 +299,7 @@ final class TerminalProjectionUITests: XCTestCase {
             XCUIDevice.shared.orientation = .portrait
             let app = XCUIApplication()
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo", "-CmuxMobileTerminalDemoEmbedded",
+            app.launchArguments += ["-cmuxMobile.settings.terminalPhoneProjection", "YES", "-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo", "-CmuxMobileTerminalDemoEmbedded",
                                     "-CmuxMobileTerminalDemoPhases", "altproj", "-cmuxMobile.settings.terminalZoomFullScreenApps", "YES", "-CmuxMobileTerminalZoomChrome", chrome,
                                     "-CmuxMobileTerminalZoomChromePinned", "YES"]
             app.launch()
@@ -343,7 +327,7 @@ final class TerminalProjectionUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo",
+        app.launchArguments += ["-cmuxMobile.settings.terminalPhoneProjection", "YES", "-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo",
                                 "-CmuxMobileHostGridDemo", "50x40,tui,header"]
         app.launch()
         defer { app.terminate() }
@@ -354,12 +338,6 @@ final class TerminalProjectionUITests: XCTestCase {
         let field = app.textViews["terminal.composer.field"]
 
         func assertHeader(_ state: String) {
-            // A grid that fits whole shows row 0 in place: no lift, no pinned
-            // header (TerminalGridSizing.keyboardPlacement). The probe's
-            // `lift=0 header=0` with the host at the clip's top is that state;
-            // only a clipped grid needs the pinned header (#56858 made the
-            // keyboard-down 50x40 grid fit, so it is unclipped there).
-            if !header.waitForExistence(timeout: 2), Self.rowZeroInPlace(probe.label) { return }
             XCTAssertTrue(header.waitForExistence(timeout: 5), "Claude Code row 0 is not visible at \(state)\n\(probe.label)")
             XCTAssertTrue(header.isHittable, "Claude Code row 0 is clipped at \(state)\n\(probe.label)")
             XCTAssertGreaterThan(header.frame.height, 0, "Claude Code header has no height at \(state)")
@@ -368,10 +346,8 @@ final class TerminalProjectionUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(2.5))
         assertHeader("keyboard down, one-line composer")
 
-        // The toolbar's Show/Hide Keyboard: the key row's keyboard key shows only
-        // over the keyboard (#53325), so it can't raise it.
-        let keyboardKey = app.buttons["terminal.keyboardToggle"]
-        XCTAssertTrue(keyboardKey.waitForExistence(timeout: 5), "keyboard toggle\n\(app.debugDescription)")
+        let keyboardKey = app.buttons["terminal.key.keyboard"]
+        XCTAssertTrue(keyboardKey.waitForExistence(timeout: 5), "keyboard key\n\(app.debugDescription)")
         keyboardKey.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "keyboard up")
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
@@ -394,7 +370,7 @@ final class TerminalProjectionUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo", "-CmuxMobileTerminalDemoEmbedded",
+        app.launchArguments += ["-cmuxMobile.settings.terminalPhoneProjection", "YES", "-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo", "-CmuxMobileTerminalDemoEmbedded",
                                 "-CmuxMobileTerminalDemoPhases", "projection"]
         if let macGrid { app.launchArguments += ["-CmuxMobileTerminalDemoMacGrid", macGrid] }
         app.launch()
@@ -539,7 +515,7 @@ extension TerminalProjectionUITests {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo", "-CmuxMobileTerminalDemoEmbedded",
+        app.launchArguments += ["-cmuxMobile.settings.terminalPhoneProjection", "YES", "-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo", "-CmuxMobileTerminalDemoEmbedded",
                                 "-CmuxMobileTerminalDemoPhases", "tuiheld-\(variant)"]
         if !holds { app.launchArguments.append("-CmuxMobileTerminalDemoNoHeldRows") }
         app.launch()

@@ -17,13 +17,11 @@ export type ChipFace = {
   readonly detail?: string;
   /// The detail's short form for a narrow row ("Med").
   readonly detailShort?: string;
-  /// Set when `detail` is the person's own level the model does not offer: why, for the chip's title.
-  readonly detailUnfit?: string;
   /// Only `modelFace` and `harnessFace` make a face, so no caller sets a logo by hand.
   readonly [chipFaceBrand]: true;
 };
 
-type Detail = { detail?: string; detailShort?: string; detailUnfit?: string };
+type Detail = { detail?: string; detailShort?: string };
 
 /// The AgentMark key of the provider whose model `id` is, from the id alone; undefined for a model
 /// no known provider makes (a custom harness's own model, "default"). A router prefix
@@ -63,7 +61,6 @@ export function modelFace(model: string, name: string, harnessMark: string | und
     model,
     ...(detail.detail ? { detail: detail.detail } : {}),
     ...(detail.detailShort && detail.detailShort !== detail.detail ? { detailShort: detail.detailShort } : {}),
-    ...(detail.detail && detail.detailUnfit ? { detailUnfit: detail.detailUnfit } : {}),
   } as ChipFace;
 }
 
@@ -74,7 +71,6 @@ export function harnessFace(harnessMark: string | undefined, name: string, detai
     name,
     ...(detail.detail ? { detail: detail.detail } : {}),
     ...(detail.detailShort && detail.detailShort !== detail.detail ? { detailShort: detail.detailShort } : {}),
-    ...(detail.detail && detail.detailUnfit ? { detailUnfit: detail.detailUnfit } : {}),
   } as ChipFace;
 }
 

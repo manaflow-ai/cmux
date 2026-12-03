@@ -30,7 +30,7 @@ fn mux(label: &str) -> Arc<Mux> {
 fn connect(mux: &Arc<Mux>, transport: ClientTransport) -> Conn {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients().register(transport, writer.clone());
+    let client = mux.control_clients.register(transport, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     Conn { client, writer, outbound, scheduler }
@@ -80,7 +80,9 @@ fn assert_refused(reply: &Value, code: &str) {
 /// mistaken for a start failure, and a passed gate shows as engine_unavailable.
 fn unstartable(label: &str) -> Arc<Mux> {
     let mux = mux(label);
-    mux.browser_host.configure(None, std::env::temp_dir().join("bh-unused/browser-host.sock"));
+    mux.control_clients
+        .browser_host
+        .configure(None, std::env::temp_dir().join("bh-unused/browser-host.sock"));
     mux
 }
 
@@ -290,7 +292,7 @@ fn the_verified_app_dials_the_daemons_host_and_receives_the_session_end_close() 
     let _ = std::fs::remove_dir_all(&dir);
     let agent_socket = dir.join("browser-host.sock");
     let mux = mux("happy");
-    mux.browser_host.configure(Some(host_binary()), agent_socket.clone());
+    mux.control_clients.browser_host.configure(Some(host_binary()), agent_socket.clone());
     let app = verified_app(&mux, ClientTransport::Unix);
 
     let reply = provider(&mux, &app);
@@ -313,7 +315,11 @@ fn the_verified_app_dials_the_daemons_host_and_receives_the_session_end_close() 
     let mut link = UnixStream::connect(&socket).unwrap();
     let listener_pid = data["listener_pid"].as_u64().unwrap() as u32;
     assert_eq!(listener_pid, std::process::id(), "the daemon holds the listening socket");
-    assert_eq!(Some(host_pid), mux.browser_host.running_pid(), "host_pid is the host process");
+    assert_eq!(
+        Some(host_pid),
+        mux.control_clients.browser_host.running_pid(),
+        "host_pid is the host process"
+    );
     let accepted = [host_pid, listener_pid];
     let peer = peer_pid(&link).expect("a peer pid");
     assert!(accepted.contains(&peer), "the peer {peer} before hello is one of {accepted:?}");
@@ -381,11 +387,11 @@ fn the_verified_app_dials_the_daemons_host_and_receives_the_session_end_close() 
     });
 
     // A crashed host restarts with a new process and a new secret.
-    let crashed = mux.browser_host.running_pid().expect("a host");
+    let crashed = mux.control_clients.browser_host.running_pid().expect("a host");
     // SAFETY: signalling the host this test's daemon started.
     unsafe { libc::kill(crashed as libc::pid_t, libc::SIGKILL) };
     wait_until("a restarted host", || {
-        mux.browser_host.running_pid().is_some_and(|pid| pid != crashed)
+        mux.control_clients.browser_host.running_pid().is_some_and(|pid| pid != crashed)
     });
     let restarted = provider(&mux, &app);
     assert_eq!(restarted["ok"], true, "{restarted}");

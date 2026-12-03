@@ -14,7 +14,7 @@ fn send(mux: &Arc<Mux>, client: u64, line: &str) -> (Value, u64) {
     let (writer, outbound) = writer();
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
-    let transport = mux.control_clients().transport_of(client).unwrap();
+    let transport = mux.control_clients.transport_of(client).unwrap();
     let before = parses_for_test();
     handle_connection_frame(mux, client, transport, line, &writer, &scheduler);
     let parses = parses_for_test() - before;
@@ -24,7 +24,7 @@ fn send(mux: &Arc<Mux>, client: u64, line: &str) -> (Value, u64) {
 #[test]
 fn a_request_line_is_parsed_into_a_value_once_on_the_frame_path() {
     let mux = Mux::new_for_test("line-value", crate::SurfaceOptions::default());
-    let client = mux.control_clients().register(ClientTransport::Unix, writer().0);
+    let client = mux.control_clients.register(ClientTransport::Unix, writer().0);
     let (reply, parses) = send(&mux, client, r#"{"id":1,"cmd":"ping"}"#);
     assert_eq!(reply["ok"], json!(true), "{reply}");
     assert_eq!(parses, 1, "a legacy line: one parse for every hook");

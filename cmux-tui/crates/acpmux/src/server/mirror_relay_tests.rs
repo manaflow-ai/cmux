@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! Another daemon's link hears no change of a row this daemon mirrors from a peer. The link
 //! drops every mirrored row (`peer.rs`), so with 25 peers (one daemon's, 2026-10-30) each change
 //! of one peer's chat went out on the 24 other links for nothing, with its tools.

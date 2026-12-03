@@ -149,19 +149,19 @@ async function press(field: HTMLElement, key: string) {
 
 test("a `/` at the start lists every command, cmux's own and the harness's built-ins included", async () => {
   await composer(chat(), "/");
-  // The skills first, A to Z, then every other command in its own order (#65999, skillsFirst).
-  expect(names()).toEqual(["/release", "/review-pr", "/model", "/compact"]);
-  // With no match there, no menu: it opens only on a match, as the New Tab's (#65999).
+  expect(names()).toEqual(["/model", "/compact", "/review-pr", "/release"]);
+  // With no match there, the empty state, as before.
   await composer(chat(), "/zzz");
-  expect(menu()).toBeNull();
+  expect(menu()).not.toBeNull();
+  expect(names()).toEqual([]);
 });
 
 test("mid-prompt the menu lists only skills and prompts, and opens only on a match", async () => {
   const { field } = await composer(chat(), "fix it /");
-  expect(names()).toEqual(["/release", "/review-pr"]);
+  expect(names()).toEqual(["/review-pr", "/release"]);
   expect(field.getAttribute("aria-activedescendant")).toBe("acpmux-slash-0");
   await composer(chat(), "fix it /re");
-  expect(names()).toEqual(["/release", "/review-pr"]);
+  expect(names()).toEqual(["/review-pr", "/release"]);
   // cmux's own command and the built-in run only from the start: nothing to offer, no menu.
   await composer(chat(), "fix it /mod");
   expect(menu()).toBeNull();
@@ -182,7 +182,7 @@ test("an input method's text opens the menu once it is committed, not while it c
   await act(async () => {
     editor.dispatchEvent(new window.CompositionEvent("compositionend", { bubbles: true, data: "/re" }));
   });
-  expect(names()).toEqual(["/release", "/review-pr"]);
+  expect(names()).toEqual(["/review-pr", "/release"]);
 });
 
 test("a `/` inside a word, a path or a URL opens nothing", async () => {
@@ -197,11 +197,11 @@ test("a `/` inside a word, a path or a URL opens nothing", async () => {
 test("Return writes the pick in place, keeps the text around it, and one undo takes it back", async () => {
   const { field, prompt } = await composer(chat(), "fix the build then /re it");
   await act(async () => prompt.setCaret("fix the build then /re".length));
-  expect(names()).toEqual(["/release", "/review-pr"]);
+  expect(names()).toEqual(["/review-pr", "/release"]);
   await press(field, "Enter");
   expect(menu()).toBeNull();
-  expect(prompt.plainText()).toBe("fix the build then /release it");
-  expect(prompt.caret()).toBe("fix the build then /release ".length);
+  expect(prompt.plainText()).toBe("fix the build then /review-pr it");
+  expect(prompt.caret()).toBe("fix the build then /review-pr ".length);
   await act(async () => prompt.undo());
   expect(prompt.plainText()).toBe("fix the build then /re it");
 });
@@ -272,8 +272,8 @@ test("where a command shares a Codex skill's name, the first word goes as the sk
     return { ...snapshot, commands: [{ name: "emil-color", description: "", source: "agent" }, ...snapshot.commands!] };
   };
   const picked = await composer(both(), "/emil-c");
-  // The skill's row comes first (#65999, skillsFirst), the command's second.
   expect(names()).toEqual(["/emil-color", "/emil-color"]);
+  await press(picked.field, "ArrowDown");
   await press(picked.field, "Enter");
   expect(picked.prompt.plainText()).toBe("/emil-color ");
   await press(picked.field, "Enter");

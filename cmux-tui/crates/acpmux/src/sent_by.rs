@@ -290,6 +290,6 @@ pub(crate) fn stamp_send(hub: &crate::hub::Hub, prompt: &mut Value, caller: &str
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "sent_by_tests.rs"]
 mod tests;

@@ -155,7 +155,7 @@ test("unreachable and subagent states remain factual with custom verbs", () => {
   expect(container.querySelector("[data-retrying]")).not.toBeNull();
   expect(container.textContent).not.toContain("Imagining");
   act(() => root!.render(<Thinking liveState="subagents" liveAgents={2} />));
-  expect(container.querySelector(".acpmux-live-count")?.getAttribute("aria-label")).toBe("Waiting on 2 subagents");
+  expect(container.textContent).toContain("Waiting on 2 subagents");
   expect(container.textContent).not.toContain("Imagining");
 });
 
@@ -169,9 +169,7 @@ test("waiting on a subagent times the wait, not the whole turn (Leo, 2026-11-20:
     ),
   );
   const line = container.querySelector(".cv-worked")!;
-  // The wait is the mark and its count (Leo, 2026-11-23: ""running" doesn't need text"), named on hover.
-  expect(line.textContent).not.toContain("Waiting");
-  expect(line.querySelector(".acpmux-live-count")?.getAttribute("title")).toBe("Waiting on 1 subagent");
+  expect(line.textContent).toContain("Waiting on 1 subagent");
   // The default look shows one clock: the wait's, never the turn's 7m 39s.
   expect(line.textContent).not.toContain("7m 39s");
   expect(container.querySelector(".cv-worked__time")?.textContent).toBe("2m");
@@ -286,7 +284,7 @@ test("the words back after a retry roll nothing in, and no old words rise again"
   expect(container.querySelector("output.cv-thinking")?.hasAttribute("data-roll")).toBe(false);
 });
 
-test("no needs-input dot: not while an ask waits, not when it opens under a drawn line, not once answered", () => {
+test("the needs-input dot grows in only when an ask opens under a drawn line, and shrinks out once answered", () => {
   const at = (waiting?: "permission") =>
     act(() =>
       root!.render(
@@ -296,12 +294,13 @@ test("no needs-input dot: not while an ask waits, not when it opens under a draw
       ),
     );
   at("permission");
-  expect(container.querySelector(".cv-waiting")).not.toBeNull();
-  expect(container.querySelector(".cv-needs-input-glyph")).toBeNull();
+  expect(container.querySelector(".cv-needs-input-glyph")).not.toBeNull();
+  expect(container.querySelector(".cv-needs-input-glyph.is-asked")).toBeNull();
   at();
-  expect(container.querySelector(".cv-needs-input-glyph")).toBeNull();
+  expect(container.querySelector(".cv-needs-input-glyph.is-answered")).not.toBeNull();
   at("permission");
-  expect(container.querySelector(".cv-needs-input-glyph")).toBeNull();
+  expect(container.querySelector(".cv-needs-input-glyph.is-asked")).not.toBeNull();
+  expect(container.querySelector(".cv-needs-input-glyph.is-answered")).toBeNull();
 });
 
 /// A transcript's live line pulse (liveLinePulse.ts) driven by hand: `emit` stands for a chunk the line

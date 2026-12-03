@@ -40,10 +40,7 @@ nonisolated private let frameTimingLogger = Logger(subsystem: "com.cmuxterm.app.
 /// A drag also writes, at its release, one work line (``ended()``): what moved in the app's counters between its press and
 /// its release (``workCounts``, the browser's page detaches, attaches and resize fence joins), and its move count:
 ///
-///     {"transition":"divider_drag_work","ms":412.5,"moves":31,"detaches":0,"attaches":0,"fence_joined":93,"detach_us":0,...}
-///
-/// (`detach_us`, `attach_us`, `fence_join_us`: the main-thread microseconds of the browser's detach, attach and fence
-/// join calls in the drag.)
+///     {"transition":"divider_drag_work","ms":412.5,"moves":31,"detaches":0,"attaches":0,"fence_joined":93,...}
 ///
 /// with `ms` the drag's first move to its release. A fence's answer that comes after the release counts in no drag.
 ///

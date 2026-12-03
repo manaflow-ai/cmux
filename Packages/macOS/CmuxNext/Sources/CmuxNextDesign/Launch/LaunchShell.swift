@@ -22,11 +22,6 @@ public final class LaunchShell {
     public static let backstop: Duration = .seconds(5)
 
     private let prepared: Prepared?
-    /// Where the real launch window opens even when stage 0 draws nothing: the plan's saved frame (or
-    /// the layout cache's front window). `presented` sets it before the real window's first commit, as
-    /// the plain shell did before #62017, so dropping the cover does not let the window draw at its own
-    /// initial frame and move after (relaunch-shift: window_moves 0 at 7e6f92ff, 1 at 673ea3fe).
-    private let plannedFrame: CGRect?
     /// The layout cache this launch read, gated by `usable` (cmux-layout-cache): the real windows'
     /// frames, sidebars and splits as they last drew, so the first frame is the final one. Read in
     /// `prepare`, before the first commit; nil when there is none or nothing in it applies.
@@ -37,8 +32,6 @@ public final class LaunchShell {
     private var framedWaiters: [CheckedContinuation<Void, Never>] = []
     private var isFramed = false
     private let backstopTimer = DemandTimer(owner: "LaunchShell.backstop")
-    /// Stage 0 closed at the backstop while it held key: the real window takes key when it comes.
-    private var keyLeftForReal = false
     private let framedTimer = DemandTimer(owner: "LaunchShell.framed")
     private let bareTimer = DemandTimer(owner: "LaunchShell.bareBound")
     private let contentTimer = DemandTimer(owner: "LaunchShell.contentBound")
@@ -58,26 +51,10 @@ public final class LaunchShell {
     /// The real launch window, once ordered in: a hold that reaches its swap point swaps to it.
     private weak var real: NSWindow?
 
-    private init(prepared: Prepared?, plannedFrame: CGRect? = nil, layoutCache: LayoutCacheLaunch? = nil,
-                 mark: @escaping @Sendable (String) -> Void) {
+    private init(prepared: Prepared?, layoutCache: LayoutCacheLaunch? = nil, mark: @escaping @Sendable (String) -> Void) {
         self.prepared = prepared
-        self.plannedFrame = prepared?.frame ?? plannedFrame
         self.layoutCache = layoutCache
         self.mark = mark
-    }
-
-    /// `CMUX_NEXT_LAUNCH_SHELL=1`: a launch bench sets it so stage 0 runs in its no-activate launch as in a
-    /// person's. Without it the nightly warm launches wrote no `launch_shell.*` mark, so the board's saved-image
-    /// row (`app_warm_launch_stub_visible_idle_median_ms`) never filled. Stage 0 takes no focus there: it orders its
-    /// window in and makes it key inside an app that refuses activation.
-    public nonisolated static let benchKey = "CMUX_NEXT_LAUNCH_SHELL"
-
-    /// Whether a launch shows stage 0: never for a test window or a relaunch behind the person's app; for a
-    /// no-activate (agent) launch only when `benchKey` asks; otherwise always.
-    public nonisolated static func shows(noActivate: Bool, testWindow: Bool, relaunchBehind: Bool,
-                                         environment: [String: String]) -> Bool {
-        if testWindow || relaunchBehind { return false }
-        return !noActivate || environment[benchKey] == "1"
     }
 
     /// Stage 0 for this launch, from the app's bundle id (its Application Support folder and
@@ -118,25 +95,16 @@ public final class LaunchShell {
         mark("launch_shell.plan_ready")
         let layoutCache = LayoutCacheLaunch.read(support: support, build: build)
         mark(layoutCache == nil ? "layout_cache.none" : "layout_cache.read")
-        let cachedFrame = layoutCache?.front.flatMap { layoutCache?.frame(for: $0.id) }
-        // No stage-0 window, but a restored frame is still known: the real window takes it first.
-        // Not across a display change (the saved frame may be off every screen) or into full screen
-        // (cmux-launch-shell `Reason` 4 LayoutDiffers, 9 FullScreen): there the real window places itself.
-        let trustsFrame = read && plan.reason != 4 && plan.reason != 9
-        let restoredFrame: CGRect? = !trustsFrame ? nil : plan.uses_default_frame ? cachedFrame
-            : CGRect(x: plan.frame_x, y: plan.frame_y, width: plan.frame_width, height: plan.frame_height)
-        guard read, plan.shows_window else {
-            return LaunchShell(prepared: nil, plannedFrame: restoredFrame, layoutCache: layoutCache, mark: mark)
-        }
+        guard read, plan.shows_window else { return LaunchShell(prepared: nil, layoutCache: layoutCache, mark: mark) }
         // A plan with no saved window carries no colours (all zero): stage 0 then paints the layout
         // cache's last theme, and with neither it makes no window, since a guessed colour (opaque black)
         // flashed to the real theme on the first frame (startup video at e77af242).
         let cachedLook = layoutCache?.front.map { LaunchShellLook(cached: $0) }
         guard Prepared.hasLook(plan) || cachedLook != nil else {
             mark("launch_shell.none_unknown_look")
-            return LaunchShell(prepared: nil, plannedFrame: restoredFrame, layoutCache: layoutCache, mark: mark)
+            return LaunchShell(prepared: nil, layoutCache: layoutCache, mark: mark)
         }
-        let prepared = Prepared(plan: plan, cachedFrame: cachedFrame, cachedLook: cachedLook)
+        let prepared = Prepared(plan: plan, cachedFrame: layoutCache?.front.flatMap { layoutCache?.frame(for: $0.id) }, cachedLook: cachedLook)
         if let path = prepared.imagePath { prepared.decode(path, mark: mark) }
         return LaunchShell(prepared: prepared, layoutCache: layoutCache, mark: mark)
     }
@@ -226,21 +194,7 @@ public final class LaunchShell {
         guard let real, self.real == nil else { return }
         self.real = real
         // Stage 0 went first (the backstop): what it held goes to this window now.
-        guard let frame, let window else {
-            // No stage-0 window (no picture in time, or the backstop closed it): the real window
-            // still takes the planned frame before its first commit, so it never draws at its own
-            // initial frame and moves after (relaunch-shift window_moves 1 at 673ea3fe; Leo,
-            // 2026-11-27: "look like as it was asap").
-            if let plannedFrame, plannedFrame.width > 0, plannedFrame.height > 0, real.frame != plannedFrame {
-                real.setFrame(plannedFrame, display: false)
-                mark("launch_shell.frame_pinned")
-            }
-            if keyLeftForReal, NSApp.keyWindow == nil {
-                FocusRoute(.system, "stage 0 closed at the backstop holding key; the real launch window takes it").makeKey(real)
-            }
-            keyLeftForReal = false
-            return replay(to: real)
-        }
+        guard let frame, let window else { return replay(to: real) }
         if real.frame != frame { real.setFrame(frame, display: false) }
         // Over the saved image the real window waits below until what it shows
         // matches stage 0 (every visible region has its saved or live content: `contentReady`), at
@@ -285,26 +239,10 @@ public final class LaunchShell {
 
     /// The real launch window took over: this one goes, and the input it held is posted to `real`
     /// in arrival order (`replay`). `front`: `real` waited below this one.
-    /// Not `front` (the plain image swap at the real window's first commit, or `onSwapNeeded`), stage
-    /// 0 still holds the key it took at `show`: it hands it to `real` without ordering or activating
-    /// anything, so a background launch stays in the background and the app's key window is never
-    /// the closed stage 0 (app 4236d7e5: Settings never showed, bring_to_front failed).
     public func swap(to real: NSWindow, front: Bool = false) {
-        if front {
-            FocusRoute(.system, "the real launch window takes over from stage 0").makeKey(real, front: true)
-        } else if let window, Self.handsKey(from: window, keyWindow: NSApp.keyWindow) {
-            FocusRoute(.system, "stage 0 held key; the real launch window takes it at the swap").makeKey(real)
-        }
+        if front { FocusRoute(.system, "the real launch window takes over from stage 0").makeKey(real, front: true) }
         dismiss(swappedTo: real)
         replay(to: real)
-    }
-
-    /// Whether stage 0 (`stage0`) gives key to the real window at a swap that does not order it
-    /// front: when stage 0 is key, or no window is (an inactive app keeps none, and stage 0 made
-    /// itself key at `show`, so it holds the key for when the app is activated). Another key window
-    /// (a panel the person opened) keeps it.
-    static func handsKey(from stage0: NSWindow, keyWindow: NSWindow?) -> Bool {
-        keyWindow == nil || keyWindow === stage0
     }
 
     /// Posts the held input to `real`, in arrival order: every key, and a click, drag or scroll
@@ -326,7 +264,6 @@ public final class LaunchShell {
         backstopTimer.cancel()
         if showsBare, let view = window.contentView { content.handoff?(view) }
         heldForReal += window.takeHeld()
-        if real == nil { keyLeftForReal = Self.handsKey(from: window, keyWindow: NSApp.keyWindow) }
         mismatched = real?.frame != window.frame || !contentMatched
         let kind = real == nil ? "dismissed" : mismatched ? "swapped.mismatch" : "swapped"
         window.orderOut(nil)
@@ -385,8 +322,9 @@ public struct LaunchShellPaths {
     /// The first part of every image key, from the bundle's version and commit: a new build never
     /// draws an old build's image. Only characters a key component allows (cmux-launch-shell `ImageKey`).
     public nonisolated static func build(info: [String: Any]) -> String {
-        let request = ["version": info["CFBundleVersion"] as? String, "commit": info["CMUXCommit"] as? String]
-        return DesignCore.value("launch.shellBuildKey", request, else: "unknown") // cmux-design-core `launch/shell.rs` `build_key`
+        let raw = [info["CFBundleVersion"] as? String, info["CMUXCommit"] as? String].compactMap { $0 }.joined(separator: "+")
+        let kept = raw.unicodeScalars.filter { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || ".+_-".unicodeScalars.contains($0)) }
+        return kept.isEmpty ? "unknown" : String(String.UnicodeScalarView(kept.prefix(128)))
     }
 }
 

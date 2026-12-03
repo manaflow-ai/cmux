@@ -206,7 +206,6 @@ fn cursor_stamp(book: &Path) -> u64 {
     Checkpoint::from_recovered(&saved).unwrap().cursors[0].stamp
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn the_book_over_v1_equals_what_translate_gives_for_small() {
     let shape = crate::god_fixture::Shape::small();
@@ -227,7 +226,6 @@ fn the_book_over_v1_equals_what_translate_gives_for_small() {
     assert!(counters.read.load(Ordering::SeqCst) * 5 <= len * 6 + (1 << 20));
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn ready_comes_only_from_a_read_that_said_at_end_and_the_hint_finds_new_lines() {
     let home = Home::with_chat(200, 2 << 20);
@@ -276,7 +274,6 @@ pub(crate) fn saved_cursor(book: &Path) -> u64 {
     Checkpoint::from_recovered(&saved).unwrap().cursors[0].place
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_read_with_no_mark_at_the_checkpoint_opens_at_most_8_segment_heads_at_both_sizes() {
     // God's 1 GiB log is 128 segments of 8 MiB: 8 MiB of log in 64 KiB segments has as many.
@@ -299,7 +296,6 @@ fn a_read_with_no_mark_at_the_checkpoint_opens_at_most_8_segment_heads_at_both_s
     }
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_thousand_reads_at_the_end_of_a_caught_up_log_list_the_directory_at_most_twice() {
     let home = Home::with_segments(64 << 10);
@@ -369,7 +365,6 @@ fn the_next_segment_is_followed(home: &Home, from: u64, full: &str, next: &str) 
     assert_eq!(log.counters.lists.load(Ordering::SeqCst), lists + 1);
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_kept_listing_follows_v1_into_the_segment_after_a_full_last_one() {
     let home = Home::with_segments(64 << 10);
@@ -390,7 +385,6 @@ fn a_kept_listing_follows_v1_into_the_segment_after_a_full_last_one() {
     the_next_segment_is_followed(&home, 1, &full, &format!("{:06}.ndjson", index + 1));
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_kept_listing_follows_v1_from_a_fork_history_into_its_first_own_segment() {
     let home = Home::with_segments(8 << 20);
@@ -413,7 +407,6 @@ fn a_kept_listing_follows_v1_from_a_fork_history_into_its_first_own_segment() {
     the_next_segment_is_followed(&home, 1, "000000.ndjson", "000001.ndjson");
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_first_source_that_reads_100_lines_past_the_start_checkpoints_with_no_failure() {
     let home = Home::with_chat(200, 2 << 20);
@@ -475,7 +468,6 @@ impl RawSource for Gated {
     }
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_tail_cut_back_as_a_power_loss_cuts_it_is_the_next_edition_and_equals_v1() {
     let home = Home::with_chat(200, 2 << 20);
@@ -514,7 +506,6 @@ fn a_tail_cut_back_as_a_power_loss_cuts_it_is_the_next_edition_and_equals_v1() {
     assert!(!source.holds(after.last.load(Ordering::SeqCst) + 2).unwrap());
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_journal_restore_cut_changes_the_stamp_and_the_book_is_cut_to_the_next_edition() {
     let home = Home::with_chat(200, 2 << 20);
@@ -537,7 +528,6 @@ fn a_journal_restore_cut_changes_the_stamp_and_the_book_is_cut_to_the_next_editi
     assert_eq!(cursor_stamp(&home.book()), home.store.log_stamp(ID).unwrap());
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_chat_v1_compacted_keeps_its_cursor_and_its_rows_text() {
     let home = Home::with_chat(200, 2 << 20);
@@ -555,7 +545,6 @@ fn a_chat_v1_compacted_keeps_its_cursor_and_its_rows_text() {
     assert_eq!(book_texts(&home.book()), texts);
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_rebuild_after_a_compaction_takes_the_next_edition() {
     let home = Home::with_chat(200, 2 << 20);
@@ -571,7 +560,6 @@ fn a_rebuild_after_a_compaction_takes_the_next_edition() {
     assert_eq!(book_rows(&home.book()), translated(home.store.as_ref()));
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_compaction_mid_catch_up_gives_the_next_edition() {
     let home = Home::with_chat(400, 6 << 20);
@@ -634,7 +622,6 @@ impl RawSource for CompactsOnce {
     }
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_fork_by_reference_whose_chat_was_compacted_reads_a_changed_stamp() {
     let home = Home::with_chat(200, 2 << 20);
@@ -664,7 +651,6 @@ fn a_fork_by_reference_whose_chat_was_compacted_reads_a_changed_stamp() {
     assert_ne!(home.store.log_stamp("fork").unwrap(), before);
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_part_of_any_line_is_read_by_seq_and_a_second_part_reads_only_itself() {
     let home = Home::with_segments(64 << 10);
@@ -718,7 +704,6 @@ fn a_part_of_any_line_is_read_by_seq_and_a_second_part_reads_only_itself() {
     assert!(taken <= MAX as u64 + 64, "a second part of a {}-byte line read {taken}", line.len());
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_part_after_v1_changed_its_lines_is_refused() {
     let home = Home::with_chat(200, 2 << 20);

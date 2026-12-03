@@ -24,8 +24,6 @@ pub struct Daemon {
 pub struct Harness {
     pub name: String,
     pub argv: Vec<String>,
-    /// `claude-stdio` for the stand-in Claude (`claude.rs`); none for an ACP agent.
-    pub kind: Option<&'static str>,
 }
 
 impl Daemon {
@@ -58,12 +56,7 @@ impl Daemon {
         }
         let mut hs = serde_json::Map::new();
         for h in harnesses {
-            let mut entry = json!({"argv": h.argv});
-            if let Some(kind) = h.kind {
-                entry["kind"] = json!(kind);
-                entry["family"] = json!("claude");
-            }
-            hs.insert(h.name.clone(), entry);
+            hs.insert(h.name.clone(), json!({"argv": h.argv}));
         }
         let first = harnesses.first().map(|h| h.name.clone()).unwrap_or_default();
         let config =

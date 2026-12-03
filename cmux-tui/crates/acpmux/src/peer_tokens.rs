@@ -131,6 +131,6 @@ fn refused_status(status: u16) -> bool {
     matches!(status, 401 | 403)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_tokens_tests.rs"]
 mod tests;

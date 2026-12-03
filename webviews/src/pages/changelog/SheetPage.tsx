@@ -32,7 +32,7 @@
 // section, unfolds the area that hides it, and marks it for a moment (useFocusScroll).
 // A curated change whose highlight carries a before/after pair shows it under its line
 // (MediaCompare.tsx); the sheet shows no other pictures.
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { KeyboardScope } from "../../ui/KeyboardScope";
 import { Button } from "../../ui/Button";
 import { Icon } from "../settings/icons";
@@ -49,8 +49,7 @@ import {
   type ReleaseView,
 } from "./model";
 import { withoutWorkCodes } from "./readableChange";
-import { dayGap } from "./JournalPage";
-import { dayKey, dayRef, journalKeys, loadNear, sameDay, useDayWindow } from "./journalDays";
+import { DayRoom, dayKey, dayRef, journalKeys, loadNear, sameDay, useDayWindow } from "./JournalPage";
 import { Maintenance, Media } from "./ReleaseParts";
 import { publicPullNumber, pullURL } from "./ChangePullRequest";
 import type { ChangelogFocus, ChangelogSnapshot, ChangelogStore } from "./store";
@@ -72,18 +71,11 @@ export function SheetPage({
   /** The change to bring into view (the route's `entry=` and `area=`). */
   focus?: ChangelogFocus;
 }) {
+  const main = useFocusScroll(focus, focusReady(s));
   const entry = focus?.entry ? titleKey(focus.entry) : undefined;
   const days = useMemo(() => groupByDay(s.builds), [s.builds]);
-  // The day holding the focused change, however far down the index (useFocusDay).
-  const found = useFocusDay(entry, focus?.n, days, s.inSpan, store, strings.language);
-  // While a focus may ask for a row, the days it can be in stay drawn, so useFocusScroll finds it:
-  // the focused change's own day once it is known, else the update's days (or the newest).
-  const pinned = useMemo(
-    () => (!focus ? [] : found !== undefined && found >= 0 ? [found] : focusDays(days, s.inSpan)),
-    [focus, found, days, s.inSpan],
-  );
-  const ready = focusReady(s) && (entry === undefined || found !== undefined);
-  const main = useFocusScroll(focus, ready, (found ?? -1) >= 0, pinned);
+  // While a focus may ask for a row, the days it can be in stay drawn, so useFocusScroll finds it.
+  const pinned = useMemo(() => (focus ? focusDays(days, s.inSpan) : []), [focus, days, s.inSpan]);
   const list = useRef<HTMLDivElement>(null);
   const shown = useDayWindow(list, days, sheetDayHeight, pinned);
   // Which days have their Versions open and which areas show every row, kept here: a long list
@@ -101,8 +93,7 @@ export function SheetPage({
           {shown.days.map(({ index, gap }) => {
             const day = days[index]!;
             return (
-              <Fragment key={dayKey(day)}>
-                {dayGap(gap)}
+              <DayRoom key={dayKey(day)} gap={gap}>
                 <SheetDay
                   index={index}
                   measure={shown.measure}
@@ -114,7 +105,7 @@ export function SheetPage({
                   entry={entry}
                   kept={kept}
                 />
-              </Fragment>
+              </DayRoom>
             );
           })}
           {shown.after > 0 && <div aria-hidden="true" style={{ height: shown.after }} />}
@@ -129,50 +120,6 @@ function focusDays(days: { builds: IndexEntry[] }[], inSpan: string[]): number[]
   const span = new Set(inSpan);
   const found = days.flatMap((day, index) => (day.builds.some((b) => span.has(b.build)) ? [index] : []));
   return found.length > 0 || days.length === 0 ? found : [0];
-}
-
-/** How many days useFocusDay reads at once while it looks for the focused change. */
-const FOCUS_SEARCH_BATCH = 8;
-
-/** The index of the day holding the change titled `entry` (its title key): the update's days first,
-    then every day newest first, loading each day's notes until one lists it (an Updated card row
-    or a link may name a change of any day, and a long index draws only the days near the view);
-    -1 when no day does; undefined while it looks, and without an `entry`. Looked for once per
-    focus (`n`, the click's nonce), not on each render. */
-function useFocusDay(
-  entry: string | undefined,
-  n: string | undefined,
-  days: { day: string; builds: IndexEntry[] }[],
-  inSpan: string[],
-  store: ChangelogStore,
-  language: string,
-): number | undefined {
-  const [found, setFound] = useState<{ key: string; index: number }>();
-  const key = entry === undefined ? undefined : `${entry}\n${n ?? ""}`;
-  useEffect(() => {
-    if (key === undefined || entry === undefined) return undefined;
-    let live = true;
-    const order = [...new Set([...focusDays(days, inSpan), ...days.keys()])];
-    const lists = (index: number) => {
-      const { loaded } = store.getSnapshot();
-      const notes = days[index]!.builds.map((b) => loaded[b.build]).filter((x): x is ReleaseNotes => !!x);
-      return sheetRows(mergedView(notes, language)).some((row) => titleKey(row.title) === entry);
-    };
-    void (async () => {
-      for (let start = 0; start < order.length; start += FOCUS_SEARCH_BATCH) {
-        const batch = order.slice(start, start + FOCUS_SEARCH_BATCH);
-        await Promise.all(batch.flatMap((index) => days[index]!.builds.map((b) => store.ensure(b.build))));
-        if (!live) return;
-        const index = batch.find(lists);
-        if (index !== undefined) return setFound({ key, index });
-      }
-      if (live) setFound({ key, index: -1 });
-    })();
-    return () => {
-      live = false;
-    };
-  }, [key, entry, days, inSpan, store, language]);
-  return found && found.key === key && found.index < days.length ? found.index : undefined;
 }
 
 /** About how tall a day is before it is drawn: its date line and its loading placeholder (styles.css
@@ -446,12 +393,9 @@ export function focusReady(s: ChangelogSnapshot): boolean {
 
 /** Scrolls `focus` into view once per click (its `n`), when `ready`: the first row titled
     `entry` (centered), else the first `area` section (the newest day's, at the top), and marks
-    it with `data-focus` for FOCUS_MARK_MS. A click is handled only once its target is on the
-    page: when a day lists the entry (`listed`), once that row is; else once the `pinned` days
-    (where the area is looked for) are drawn, which a long list does a render after it mounts. Smooth
-    unless the page's motion gate or the system asks for less motion. Other renders scroll
-    nothing. */
-function useFocusScroll(focus: ChangelogFocus | undefined, ready: boolean, listed: boolean, pinned: readonly number[]) {
+    it with `data-focus` for FOCUS_MARK_MS. Smooth unless the page's motion gate or the system
+    asks for less motion. Other renders scroll nothing. */
+function useFocusScroll(focus: ChangelogFocus | undefined, ready: boolean) {
   const main = useRef<HTMLElement>(null);
   const handled = useRef<string>(undefined);
   const mark = useRef<{ el: HTMLElement; timer: ReturnType<typeof setTimeout> }>(undefined);
@@ -459,6 +403,7 @@ function useFocusScroll(focus: ChangelogFocus | undefined, ready: boolean, liste
   useEffect(() => {
     const root = main.current;
     if (!focus || !key || !ready || !root || handled.current === key) return;
+    handled.current = key;
     const entry = focus.entry ? titleKey(focus.entry) : undefined;
     const row = entry
       ? [...root.querySelectorAll<HTMLElement>(".cls-row[data-entry]")].find((el) => el.dataset.entry === entry)
@@ -467,10 +412,6 @@ function useFocusScroll(focus: ChangelogFocus | undefined, ready: boolean, liste
       ? undefined
       : [...root.querySelectorAll<HTMLElement>(".cls-area[data-area]")].find((el) => el.dataset.area === focus.area);
     const target = row ?? area;
-    // The days are drawn a render after the list mounts, the focused change's day a render after it
-    // is found: until then the focus waits (a change no day lists falls back to its area's section).
-    if (!row && (listed || !pinned.every((index) => root.querySelector(`.cls-day[data-index="${index}"]`)))) return;
-    handled.current = key;
     if (!target) return;
     target.scrollIntoView?.({ block: row ? "center" : "start", behavior: lessMotion() ? "auto" : "smooth" });
     if (mark.current) {
@@ -483,8 +424,7 @@ function useFocusScroll(focus: ChangelogFocus | undefined, ready: boolean, liste
       mark.current = undefined;
     }, FOCUS_MARK_MS);
     mark.current = { el: target, timer };
-    // Each render until it is handled: the focused day mounts a render after it is found.
-  });
+  }, [focus, key, ready]);
   useEffect(() => () => clearTimeout(mark.current?.timer), []);
   return main;
 }

@@ -14,15 +14,25 @@ import CmuxNextWakeups
 @Observable
 final class CloudMachineSession {
     let machineID: String
-    var machine: CloudMachine { didSet { if machine != oldValue { facts = machine.facts } } } // a new record asks its rules once (``allows(_:)``)
-    /// ``machine``'s facts, asked of Rust once a record, not on each read (Settings rows: 11 ms/s of main at 176 machines, 2026-11-29).
-    @ObservationIgnored private(set) lazy var facts = machine.facts
-    func allows(_ operation: CloudMachine.Capabilities.Operation) -> Bool { withExtendedLifetime(machine) { facts.allowed.contains(operation) } } // reads machine: observers still wake
+    var machine: CloudMachine
     /// Its create's auto-size pick, which a list read's ``machine`` lacks: a hand-off's `size`.
     var sizePick: CloudSizePick?
     @ObservationIgnored var answeredAt: ContinuousClock.Instant? // when a create's or spare claim's answer gave ``machine``; nil for a list's
     let daemon: DaemonService
-    func credentialHarnesses(subscription: Bool) -> Set<String>? { CloudMachine.confirmedCredentialHarnesses(identity: daemon.liveIdentity, subscription: subscription) }
+    func credentialHarnesses(subscription: Bool) -> Set<String>? {
+        Self.confirmedCredentialHarnesses(identity: daemon.liveIdentity, subscription: subscription)
+    }
+
+    nonisolated static func confirmedCredentialHarnesses(identity: DaemonIdentity?, subscription: Bool) -> Set<String>? {
+        let capability = AgentSessionAttachClient.credentialsCapability(harness: nil, nativeKey: true, subscription: subscription)
+        guard let identity, identity.supports(capability) else { return nil }
+        let prefix = "agent-session-start-endpoint-harness:"
+        return Set(identity.capabilities.compactMap { value in
+            guard value.hasPrefix(prefix) else { return nil }
+            let harness = String(value.dropFirst(prefix.count))
+            return subscription || ["gemini", "grok"].contains(harness) ? harness : nil
+        })
+    }
 
     @ObservationIgnored let appLink: CloudLinkSession
     /// A workspace close already said this machine is kept (it says so once, not on every close).
@@ -91,8 +101,6 @@ final class CloudMachineSession {
     @ObservationIgnored var refresher: (@MainActor (_ force: Bool) async -> Void)?
     /// A resume an attach started is in flight.
     private(set) var resuming = false
-    /// A person's resume waits to dial on the first record that reads it started (`resume_dial`, cmux#66354).
-    @ObservationIgnored private var dialOnceStarting = false
     /// Why the last attach's resume failed (localized), until the next attach.
     /// For an app link, a click's connect on a paused machine is its resume.
     private(set) var resumeFailure: String?
@@ -114,7 +122,7 @@ final class CloudMachineSession {
     func applyRecord(_ record: CloudMachine) {
         let previous = machine.status
         let wasResuming = machine.pendingChange == .starting
-        if machine != record { machine = record } // a list read of 216 machines rewrites none that did not change: each write woke the sidebar pass
+        machine = record
         // The error may have arrived before acknowledgement, while the mutation remained
         // pending. Its settlement, not a change in displayed error text, authorizes recovery.
         if let failedMutationID = record.failedMutationID {
@@ -127,7 +135,6 @@ final class CloudMachineSession {
         case .retry: if appConnecting { retryIfHopFails = true } else { retryNow() }
         case nil: break
         }
-        if dialOnceStarting { dialIfStarted(record) }
         recoverInterruptedMutation()
     }
 
@@ -166,22 +173,18 @@ final class CloudMachineSession {
     /// is live (`CloudService.reconcile`). A live machine's link connects (its connect starts a paused
     /// machine for a click when nothing resumes). A paused machine resumes the same way for any origin: the
     /// platform refuses a link to a paused machine (`cloud.machine.paused`), so a connect there, a person's too, failed at once.
-    /// A person's resume (or attach during one in flight) dials on the first started record (``dialOnceStarting``).
     func attach(origin: CloudLinkOrigin = .user) {
-        if origin == .user, machine.shownStatus == .starting { return dialIfStarted(machine) }
         guard !machine.shownStatus.isChanging else { return }
         if machine.shownStatus != .paused || resumer == nil { return connect(origin: origin) }
         guard !resuming, !disconnected, let resumer else { return }
         resuming = true
         resumeFailure = nil
-        if origin == .user { dialOnceStarting = true }
         // task-owner: one resume per attach; a second attach while it runs waits on it
         Task {
             defer { resuming = false }
             do {
                 try await resumer(machineID, origin)
             } catch {
-                dialOnceStarting = false
                 guard !disconnected else { return }
                 resumeFailure = CloudStrings.errorText(error)
                 return
@@ -191,16 +194,8 @@ final class CloudMachineSession {
             // Keep the raw record paused until reconciliation supplies the live record. The
             // resume mutation may still be pending, and connect() must not be blocked by a
             // synthetic running status that makes the later paused -> running edge disappear.
-            if origin == .user { dialOnceStarting = false } // the start answered: a person's resume dials now
-            if !disconnected, origin == .user || !machine.status.isLive { connect(origin: origin) }
+            if !disconnected, !machine.status.isLive { connect() }
         }
-    }
-
-    /// ``dialOnceStarting``: a person's dial on a record that reads the machine started, else it waits on.
-    private func dialIfStarted(_ record: CloudMachine) {
-        let next = record.resumeDial(waiting: true)
-        dialOnceStarting = next.waiting
-        if next.dial { connect(origin: .user) }
     }
 
     /// One app-link connect: a fresh connection on the carrier socket. The
@@ -221,8 +216,8 @@ final class CloudMachineSession {
         }
         appTicket = nil
         daemon.shutdownConnection()
-        if linkEnded != nil { linkEnded = nil }
-        if linkDropped != false { linkDropped = false }
+        linkEnded = nil
+        linkDropped = false
         // A new connect is this link's answer: the ended link's list read no longer holds it.
         linkEndRead.confirming = false
         resumeFailure = nil
@@ -236,7 +231,7 @@ final class CloudMachineSession {
             if disconnected || suspends != suspendsBefore || Task.isCancelled || machine.holdsConnect(origin: origin, appLink: true) {
                 noteMutationInterruption()
                 await appLink.end(reason: "connect cancelled")
-                if linkPhase != .idle { linkPhase = .idle }
+                linkPhase = .idle
                 return
             }
             // An ended link on a paused machine reads as the pause; a failed
@@ -252,12 +247,12 @@ final class CloudMachineSession {
             await appLink.end(reason: "connect cancelled")
             appTicket = nil
             daemon.shutdownConnection()
-            if linkPhase != .idle { linkPhase = .idle }
+            linkPhase = .idle
             return
         }
         interruptedMutation = nil
         appTicket = ticket.id
-        if linkPhase != .up { linkPhase = .up }
+        linkPhase = .up
         let localIdentity = localIdentity
         daemon.start(remote: { [weak self] in
             do {
@@ -321,10 +316,10 @@ final class CloudMachineSession {
         linkEndedDetail = daemon.endedDetail(error)
         daemon.shutdownConnection()
         daemon.store.markFailed(message)
-        if linkEnded != message { linkEnded = message }
-        if linkDropped != CloudLinkError.isDrop(error) { linkDropped = CloudLinkError.isDrop(error) }
+        linkEnded = message
+        linkDropped = CloudLinkError.isDrop(error)
         linkRefusal.ended(error)
-        if linkPhase != .failed(message) { linkPhase = .failed(message) }
+        linkPhase = .failed(message)
         guard let refresher else { return }
         linkEndRead.ended(dropped: linkDropped, paused: machine.status == .paused, connects: connects,
                           connectsNow: { [weak self] in self?.connects }, read: refresher)
@@ -336,7 +331,7 @@ final class CloudMachineSession {
     private func noteLinkStarting(since suspendsBefore: Int? = nil) {
         if let suspendsBefore, suspends != suspendsBefore { return }
         if case .failed = linkPhase { return }
-        if linkPhase != .starting { linkPhase = .starting }
+        linkPhase = .starting
     }
 
     /// A machine list read's record for this machine (`CloudService.reconcile`):
@@ -380,10 +375,15 @@ final class CloudMachineSession {
     /// Where the machine is on its way to a usable daemon.
     var stage: CloudMachineStage { stageInput.stage }
 
-    /// The machine's status as the person sees it (``CloudMachine/effectiveStatus(daemonConnected:)``).
+    /// The machine's status as the person sees it: the API record, except
+    /// that a connected daemon is a running machine. A create response has
+    /// no status (decoded as provisioning) and the list is not polled, so the
+    /// record alone said "provisioning" after the terminal worked.
     var effectiveStatus: CloudMachine.Status {
-        if case .connected = daemon.store.connectionState { return machine.effectiveStatus(daemonConnected: true) }
-        return machine.effectiveStatus(daemonConnected: false)
+        guard machine.shownStatus == .provisioning || machine.shownStatus == .unknown, case .connected = daemon.store.connectionState else {
+            return machine.shownStatus
+        }
+        return .running
     }
 
     /// Retry after a failure (the progress view's Retry or Resume, a user gesture): the record is read first (the idle
@@ -446,7 +446,7 @@ final class CloudMachineSession {
 
     func disconnect() {
         disconnected = true
-        if linkPhase != .idle { linkPhase = .idle }
+        linkPhase = .idle
         connectHop?.cancel()
         daemon.shutdownConnection()
         let previous = linkTransition
@@ -470,7 +470,6 @@ final class CloudMachineSession {
     /// (`pausing`) as soon as the server took a person's pause, which a rollback then reconnects (mutationFailed).
     func suspend(pausing: Bool = false) {
         suspends += 1
-        dialOnceStarting = false
         if pausing { noteMutationInterruption() }
         // A new pause: an earlier resume's failure no longer applies.
         resumeFailure = nil

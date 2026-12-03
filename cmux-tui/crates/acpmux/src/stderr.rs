@@ -1,7 +1,5 @@
 //! Helpers for copying process stderr into user-visible text.
 
-use std::borrow::Cow;
-
 /// One line without its terminal control sequences or the prefix tracing's compact formatter adds.
 /// Callers clean whole texts ([`clean_stderr_lines`]) or streams ([`StderrStream`]).
 #[cfg(test)]
@@ -41,15 +39,9 @@ impl StderrStream {
         let opener = match self.open {
             Some(StringControl::Osc) => "\x1b]",
             Some(StringControl::Other) => "\x1bP",
-            // Outside a string control the line is read as is: no copy with an empty opener.
-            None => {
-                let (text, open) = strip(line);
-                self.open = open;
-                return clean_stripped_line(&text);
-            }
+            None => "",
         };
-        let joined = format!("{opener}{line}");
-        let (text, open) = strip(&joined);
+        let (text, open) = strip(&format!("{opener}{line}"));
         self.open = open;
         clean_stripped_line(&text)
     }
@@ -67,23 +59,12 @@ enum StringControl {
     Other,
 }
 
-fn strip_ansi(input: &str) -> Cow<'_, str> {
+fn strip_ansi(input: &str) -> String {
     strip(input).0
 }
 
-/// Whether `input` holds a byte [`strip`] may drop: ESC, CR, or the lead byte 0xC2 of a C1
-/// control (U+0080..U+009F) in UTF-8. Conservative: a 0xC2 that leads an ordinary character
-/// only sends the line down the copying path.
-fn needs_strip(input: &str) -> bool {
-    input.bytes().any(|byte| matches!(byte, 0x1b | b'\r' | 0xc2))
-}
-
-/// The text without control sequences, and the string control it ends inside, if any. Most
-/// stderr lines carry no control at all, so those come back borrowed, not copied.
-fn strip(input: &str) -> (Cow<'_, str>, Option<StringControl>) {
-    if !needs_strip(input) {
-        return (Cow::Borrowed(input), None);
-    }
+/// The text without control sequences, and the string control it ends inside, if any.
+fn strip(input: &str) -> (String, Option<StringControl>) {
     let mut open = None;
     let mut output = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -138,7 +119,7 @@ fn strip(input: &str) -> (Cow<'_, str>, Option<StringControl>) {
         }
     }
 
-    (Cow::Owned(output), open)
+    (output, open)
 }
 
 /// Skips a CSI or escape sequence through its final byte in `finals`. An ESC or a C1 control
@@ -217,6 +198,6 @@ fn strip_level(line: &str) -> Option<&str> {
     matches!(level, "ERROR" | "WARN" | "WARNING" | "INFO" | "DEBUG" | "TRACE").then_some(rest)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "stderr_tests.rs"]
 mod tests;

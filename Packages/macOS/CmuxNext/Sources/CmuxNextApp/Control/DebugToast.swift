@@ -23,14 +23,17 @@ import CmuxNextSettings
 ///   (captures of the toast with no Chief or subagents to stop).
 /// - `{classic_toast: "before" | "short" | "action", window?}`: a classic import toast variant (`CmuxToast.classicImportGallery`).
 /// - `{show: {id, message, tone?, seconds?}, window?}`: a plain notice toast (`terminal.selectionHint` with no drag) for `seconds` (6); `tone` is a ``CmuxToastTone`` (`working` waits for its result).
-/// Every reply also has `undo_steps` (sidebar and pin undo steps so far) and `notices` (each toast's JSON line, `CmuxToastNotice`).
+/// Every reply also has `undo_steps`: the sidebar and pin undo steps registered so far.
 @MainActor
 enum DebugToast {
     static func run(_ params: [String: JSONValue], _ services: AppServices) -> JSONValue {
         var result: [String: JSONValue] = [:]
         if let id = params["perform"]?.stringValue {
-            let target = params["target_kind"]?.stringValue.flatMap(ActionTargetKind.init(rawValue:))
-                .flatMap { kind in params["target_id"]?.stringValue.map { ActionTargetRef(kind: kind, id: $0) } }
+            var target: ActionTargetRef?
+            if let kind = params["target_kind"]?.stringValue.flatMap(ActionTargetKind.init(rawValue:)),
+               let targetID = params["target_id"]?.stringValue {
+                target = ActionTargetRef(kind: kind, id: targetID)
+            }
             var arguments: [String: ActionValue] = [:]
             if case .object(let members)? = params["arguments"] {
                 for (name, value) in members {
@@ -67,7 +70,7 @@ enum DebugToast {
         if case .object(let f)? = params["show"], let id = f["id"]?.stringValue, let text = f["message"]?.stringValue, let window {
             let tone = f["tone"]?.stringValue.flatMap(CmuxToastTone.init(rawValue:))
             let duration = tone == .working ? CmuxToast.untilClosed : .seconds(max(1, f["seconds"]?.doubleValue ?? 6))
-            _ = CmuxToastCenter.shared.show(CmuxToast(id: id, message: text, duration: duration, tone: tone, cause: .person), in: window)
+            _ = CmuxToastCenter.shared.show(CmuxToast(id: id, message: text, duration: duration, tone: tone), in: window)
         }
         if let answer = params["stop_all"] { result["stop_all"] = showStopAll(answer, in: window) }
         if let id = params["press"]?.stringValue { result["pressed"] = .bool(window.map { CmuxToastCenter.shared.runAction(id: id, in: $0) } ?? false) }
@@ -78,17 +81,18 @@ enum DebugToast {
             windows.append(.object(["window": .string(controller.state.id), "toasts": .array(toasts.map(report))]))
         }
         result["windows"] = .array(windows)
-        result["notices"] = .array(CmuxToastCenter.shared.notices.map { .string($0.jsonLine) }) // each toast asked for, shown or not
         // Every refusal HUD message so far, newest last.
         result["refusals"] = .array(services.refusalHUD.history.map(JSONValue.string))
         result["pane_not_ready"] = .array(services.daemon.paneNotReadyCauses.map(JSONValue.string)) // which request named a stand-in
+        // Sidebar and pin undo steps registered so far (a change's step comes with its daemon reply, after the change shows).
         result["undo_steps"] = .number(Double(PinUndoStep.registered))
         return .object(result)
     }
 
     private static func report(_ toast: CmuxToast) -> JSONValue {
-        .object(["id": .string(toast.id), "message": .string(toast.message), "action": toast.action.map { .string($0.title) } ?? .null,
-                 "detail": toast.detail.map(JSONValue.string) ?? .null, "undo": .bool(toast.action?.isUndo == true)])
+        let action: JSONValue = toast.action.map { .string($0.title) } ?? .null
+        return .object(["id": .string(toast.id), "message": .string(toast.message), "action": action,
+                        "detail": toast.detail.map(JSONValue.string) ?? .null, "undo": .bool(toast.action?.isUndo == true)])
     }
 
     private static func showStopAll(_ answer: JSONValue, in window: NSWindow?) -> JSONValue {

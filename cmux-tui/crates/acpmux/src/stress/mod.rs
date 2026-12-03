@@ -25,11 +25,11 @@
 //! milliseconds and a seed replays a run draw for draw.
 
 // Test-only as the whole module is; said here too, for check-spawn-owner.py's file walk.
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod god_chat;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod ingest;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod outbox;
 mod reconnect;
 mod store;
@@ -168,6 +168,6 @@ pub(crate) fn in_child() -> bool {
     std::env::var_os("ACPMUX_STRESS_CHILD").is_some()
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

@@ -75,8 +75,7 @@ for helper_dir in bin libexec; do
     [[ ! -L "$helper" ]] || continue
     [[ -f "$helper" && -x "$helper" ]] || continue
     /usr/bin/file -b "$helper" | grep -q 'Mach-O' || continue
-    # Read whole, then match: `codesign | grep -q` under pipefail misses a match when grep's exit SIGPIPEs codesign.
-    if [[ "$(/usr/bin/codesign -d --entitlements :- "$helper" 2>&1 || true)" == *application-identifier* ]]; then
+    if /usr/bin/codesign -d --entitlements :- "$helper" 2>&1 | grep -q "application-identifier"; then
       echo "error: helper $(basename "$helper") unexpectedly carries application-identifier" >&2
       exit 1
     fi
@@ -92,7 +91,7 @@ check_screen_share_helper() {
   for share in "$APP_PATH/Contents/Library/"*" Helper.app"; do
     [[ -e "$share/Contents/MacOS/cmux-screen-sharing" ]] || continue
     /usr/bin/codesign --verify --strict --verbose=2 "$share"
-    if [[ "$(/usr/bin/codesign -d --entitlements :- "$share" 2>&1 || true)" == *application-identifier* ]]; then
+    if /usr/bin/codesign -d --entitlements :- "$share" 2>&1 | grep -q "application-identifier"; then
       echo "error: nested Screen Sharing helper unexpectedly carries application-identifier" >&2
       exit 1
     fi

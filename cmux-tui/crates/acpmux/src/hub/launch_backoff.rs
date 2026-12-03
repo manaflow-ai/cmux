@@ -61,6 +61,6 @@ impl LaunchBackoff {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "launch_backoff_tests.rs"]
 mod tests;

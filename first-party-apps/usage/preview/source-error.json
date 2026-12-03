@@ -33,7 +33,7 @@
       "error": null,
       "sources": [
         {
-          "id": "gateway",
+          "id": "subrouter",
           "ok": true,
           "error": null
         },
@@ -60,7 +60,7 @@
               "weekly_left_pct": 58,
               "weekly_reset_at": "2026-10-04T17:17:09.397Z",
               "extra_usage_usd": null,
-              "source": "gateway"
+              "source": "subrouter"
             },
             {
               "id": "claude_acct_2",
@@ -73,7 +73,7 @@
               "weekly_left_pct": 72,
               "weekly_reset_at": "2026-10-06T22:17:09.397Z",
               "extra_usage_usd": null,
-              "source": "gateway"
+              "source": "subrouter"
             },
             {
               "id": "claude_acct_3",
@@ -86,7 +86,7 @@
               "weekly_left_pct": 34,
               "weekly_reset_at": "2026-10-03T08:17:09.397Z",
               "extra_usage_usd": 12.5,
-              "source": "gateway"
+              "source": "subrouter"
             },
             {
               "id": "claude_acct_4",
@@ -99,7 +99,7 @@
               "weekly_left_pct": 9,
               "weekly_reset_at": "2026-10-05T15:17:09.397Z",
               "extra_usage_usd": null,
-              "source": "gateway"
+              "source": "subrouter"
             },
             {
               "id": "claude_acct_5",
@@ -112,7 +112,7 @@
               "weekly_left_pct": 47,
               "weekly_reset_at": "2026-10-07T14:17:09.397Z",
               "extra_usage_usd": null,
-              "source": "gateway"
+              "source": "subrouter"
             },
             {
               "id": "claude_acct_6",
@@ -125,7 +125,7 @@
               "weekly_left_pct": 0,
               "weekly_reset_at": "2026-10-03T20:17:09.397Z",
               "extra_usage_usd": null,
-              "source": "gateway"
+              "source": "subrouter"
             },
             {
               "id": "claude_acct_7",
@@ -138,7 +138,7 @@
               "weekly_left_pct": null,
               "weekly_reset_at": null,
               "extra_usage_usd": null,
-              "source": "gateway"
+              "source": "subrouter"
             }
           ],
           "summary": {
@@ -160,7 +160,7 @@
               "weekly_left_pct": 44,
               "weekly_reset_at": "2026-10-05T19:17:09.397Z",
               "extra_usage_usd": null,
-              "source": "gateway"
+              "source": "subrouter"
             },
             {
               "id": "codex_acct_2",
@@ -173,7 +173,7 @@
               "weekly_left_pct": 81,
               "weekly_reset_at": "2026-10-08T15:17:09.397Z",
               "extra_usage_usd": null,
-              "source": "gateway"
+              "source": "subrouter"
             },
             {
               "id": "codex_acct_3",
@@ -186,7 +186,7 @@
               "weekly_left_pct": 63,
               "weekly_reset_at": "2026-10-07T00:17:09.397Z",
               "extra_usage_usd": null,
-              "source": "gateway"
+              "source": "subrouter"
             },
             {
               "id": "codex_acct_4",
@@ -199,7 +199,7 @@
               "weekly_left_pct": 27,
               "weekly_reset_at": "2026-10-03T16:17:09.397Z",
               "extra_usage_usd": null,
-              "source": "gateway"
+              "source": "subrouter"
             },
             {
               "id": "codex_acct_5",
@@ -212,7 +212,7 @@
               "weekly_left_pct": 12,
               "weekly_reset_at": "2026-10-05T09:17:09.397Z",
               "extra_usage_usd": null,
-              "source": "gateway"
+              "source": "subrouter"
             },
             {
               "id": "codex_acct_6",
@@ -225,7 +225,7 @@
               "weekly_left_pct": 0,
               "weekly_reset_at": "2026-10-07T21:17:09.397Z",
               "extra_usage_usd": null,
-              "source": "gateway"
+              "source": "subrouter"
             }
           ],
           "summary": {
@@ -247,7 +247,7 @@
               "weekly_left_pct": null,
               "weekly_reset_at": null,
               "extra_usage_usd": null,
-              "source": "gateway"
+              "source": "subrouter"
             }
           ],
           "summary": {

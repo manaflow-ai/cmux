@@ -170,8 +170,10 @@ mod unix {
     /// Session sockets can live in shared fallback directories, so check who
     /// serves one before sending anything on it.
     fn require_peer_uid(stream: &UnixStream, expected_uid: u32) -> Result<(), String> {
-        let peer_uid = cmux_unix_socket::peer_uid(stream)
-            .map_err(|error| format!("cmux-tui control peer check failed: {error}"))?;
+        let peer_uid = stream
+            .peer_cred()
+            .map_err(|error| format!("cmux-tui control peer check failed: {error}"))?
+            .uid();
         if peer_uid == expected_uid {
             Ok(())
         } else {

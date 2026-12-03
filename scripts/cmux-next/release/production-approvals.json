@@ -28,9 +28,6 @@
     },
     "v22": {
       "reviewer": "pick-forward-52931 lane 2026-11-27 (new_sqlite_classes AutoSessionDO, AutoSessionIndexDO; additive, no rename, delete or transfer; AutoCloud (#52931, landed as #57209): every /v1/auto-sessions route asks for a sign-in or a machine credential, Leo ask-4a0ee816e1 AutoCloud on the RC)"
-    },
-    "v23": {
-      "reviewer": "goal-cloud-machine-no-plaintext-secrets lane 2026-11-30 (new_sqlite_classes ClientCensusDO from #68122; additive, no rename, delete or transfer; one account-wide instance counts x-cmux-client-version by day, path, install kind and version, no user, team, install or IP, 14 days, 500 rows a day; GET /v1/clients/census is public and cached 60 s; the CLIENT_MINIMUM_VERSION floor is unset in every env, so no client is refused)"
     }
   },
   "guarded_vars": {

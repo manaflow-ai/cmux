@@ -2,7 +2,6 @@ import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import Foundation
-import Observation
 import Testing
 
 /// Switching at scale (Lawrence 2026-10-28, switch-scale.md): every workspace select asks which room the workspace
@@ -84,54 +83,4 @@ struct RoomLookupScaleTests {
         let qualified = try #require(WindowProfiles.qualified(id, machines: machines))
         #expect(WindowProfiles.membership(machines)?.rooms(of: qualified) == [Self.rooms[7]])
     }
-
-    /// Field hang 68046daecf (Air-Blue, 3.1 s and 2.3 s): a tracked sidebar pass (`SidebarSameTurn.observe` ->
-    /// `PersonalSidebar.sections` -> `WindowProfiles.workspaces(of:in:)`) looked every listed workspace up again by id,
-    /// and each lookup read `DaemonStore.workspaces`: one observation access (an AnyKeyPath set insert) per workspace.
-    /// A pass now reads the list once per daemon however many workspaces it holds, and still answers what the pins say.
-    @Test func aTrackedRoomPassReadsTheWorkspaceListOncePerDaemon() throws {
-        let services = try Self.services(2_000)
-        let machines = services.machines
-        let store = machines.local.store
-        let ids = store.workspaces.map(\.id)
-
-        var reads = store.workspaceListReads
-        let listed = withObservationTracking { WindowProfiles.workspaces(of: machines.local, in: Self.rooms[3], machines: machines) } onChange: {}
-        #expect(listed.count == 200 && listed.allSatisfy { Int($0.key!.rawValue.dropFirst())! % 10 == 3 })
-        #expect(store.workspaceListReads - reads <= 2, "workspaces(of:in:) read the list \(store.workspaceListReads - reads) times for 2,000 workspaces")
-
-        reads = store.workspaceListReads
-        let visible = withObservationTracking { WindowProfiles.visible(ids, profile: Self.rooms[3], machines: machines) } onChange: {}
-        #expect(visible == listed.map(\.id))
-        #expect(store.workspaceListReads - reads <= 2, "visible read the list \(store.workspaceListReads - reads) times for 2,000 members")
-
-        // Still tracked: a workspace coming or going re-runs the pass.
-        let changed = RoomPassFlag()
-        _ = withObservationTracking { WindowProfiles.visible(ids, profile: Self.rooms[3], machines: machines) } onChange: { changed.set() }
-        store.apply(snapshot: Self.tree(2_001, revision: 2))
-        #expect(changed.value, "a new workspace did not re-run a tracked visible pass")
-    }
-
-    /// Microseconds of one tracked `workspaces(of:in:)` pass over `total` workspaces, best of 20 (before/after number).
-    @Test func aTrackedRoomPassCost() throws {
-        for total in [200, 2_000] {
-            let services = try Self.services(total)
-            let machines = services.machines
-            var best = Double.infinity
-            for _ in 0..<20 {
-                let start = ContinuousClock.now
-                _ = withObservationTracking { WindowProfiles.workspaces(of: machines.local, in: Self.rooms[3], machines: machines) } onChange: {}
-                let elapsed = ContinuousClock.now - start
-                best = min(best, Double(elapsed.components.seconds) * 1e6 + Double(elapsed.components.attoseconds) / 1e12)
-            }
-            print(String(format: "ROOM-PASS us/pass n=%d %.1f", total, best))
-        }
-    }
-}
-
-private nonisolated final class RoomPassFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var raised = false
-    var value: Bool { lock.withLock { raised } }
-    func set() { lock.withLock { raised = true } }
 }

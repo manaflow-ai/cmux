@@ -2,7 +2,7 @@
 .acpmux-open-in {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
 }
 /* The menu row's own gap (.acpmux-quick-item) spaces the icon from its name. */
 .acpmux-open-in__icon {

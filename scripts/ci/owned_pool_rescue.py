@@ -320,11 +320,6 @@ UNRESCUED_WORKFLOW_PATHS = {
         "the declared macos_26 pool, and the scheduled dispatcher on main starts the next run. With "
         "CI_BLACKSMITH_MACOS off (note-350) the journey takes the owned side label, and its timeout clears a "
         "stuck job for that next run",
-    ".github/workflows/punch-pair-staging.yml":
-        "a manual feat-cmux-next measurement (RFD 0223 rows 5 and 8, workflow_dispatch only, nothing gates on it): "
-        "its one pair job takes the owned side label only while CI_BLACKSMITH_MACOS is off (note-350) and the "
-        "declared macos_26 pool otherwise, so a stuck or refused job ends at its 75-minute timeout and a person "
-        "dispatches it again",
     ".github/workflows/auto-journey.yml":
         "a manual feat-cmux-next journey (lane broker dispatch, nothing gates on it): its one job takes the "
         "declared macos_26 pool, or the owned side label only while CI_BLACKSMITH_MACOS is off (note-350), so a "
@@ -342,10 +337,6 @@ UNRESCUED_WORKFLOW_PATHS = {
         "feat-cmux-next only: its reviewer-path legs take the review-gate lane's pick in plan (an owned simulator mini) on "
         "attempt 1 and Blacksmith macOS 26 from attempt 2, so a stuck or refused leg ends at its 120-minute timeout "
         "and a person's re-run lands on Blacksmith",
-    ".github/workflows/ios-sim-screenshot-loop.yml":
-        "feat-cmux-next only, informational (continue-on-error, not required): its loop job takes the owned side "
-        "label on attempt 1 while CI_PR_POOL_OWNED is 1 and MACOS_RUNNER_26 or Blacksmith macOS 26 on a re-run, so "
-        "a stuck or refused job ends at its 180-minute timeout and the next push or a person's re-run moves it",
     ".github/workflows/cloud-rd-link-readback.yml":
         "a manual feat-cmux-next readback: its one job takes the owned side label on attempt 1 while "
         "CI_PR_POOL_OWNED is 1 and the declared macos_26 pool on a re-run, so a stuck or refused job ends at its "
@@ -375,7 +366,6 @@ UNRESCUED_WORKFLOW_PATHS = {
     ".github/workflows/cmux-next-web-bundles.yml": _POOL_READ_WHY,
     ".github/workflows/cmux-tui-sdks.yml": _POOL_READ_WHY,
     ".github/workflows/cmux-tui-spec.yml": _POOL_READ_WHY,
-    ".github/workflows/fleet-test-compile.yml": _POOL_READ_WHY,
     ".github/workflows/gallery-health.yml": _POOL_READ_WHY,
     ".github/workflows/indexnow.yml": _POOL_READ_WHY,
     ".github/workflows/ios-e2e.yml": _POOL_READ_WHY,
@@ -395,10 +385,6 @@ UNRESCUED_WORKFLOW_PATHS = {
         "its own gate is one small Linux job; it only calls ci.yml (and the other docs-only workflows) in the pull "
         "request's context when none started, and the rescue already watches each of those workflows' own runs; a "
         "called job stuck on a mini ends at its timeout and a person's re-run takes the declared fallback",
-    ".github/workflows/punch-pair-staging.yml":
-        "a manual feat-cmux-next measurement (RFD 0223 rows 5 and 8, workflow_dispatch only, nothing gates on it): its "
-        "pair job takes the owned side label only while CI_BLACKSMITH_MACOS is off and the declared macos_26 pool "
-        "otherwise, so a stuck or refused job ends at its 75-minute timeout and the person re-dispatches it",
     ".github/workflows/measure-swift-typecheck.yml":
         "a path-filtered 15-minute type-check of scripts/measure/*.swift: attempt 1 takes the light mini when "
         "CI_PR_POOL_OWNED allows and a re-run (attempt 2 on) takes the declared macos_15 pool, so a stuck or "
@@ -1442,7 +1428,7 @@ def pull_moved(api: GitHub, target: Target, sleep: Callable[[float], None],
 
 _DELIVERY_CONTROL_JOBS = frozenset({
     "changes", "decide", "runner", "pick-nightly-app-runner", "pick-nightly-build-runner",
-    "find-nightly-next-recovery", "resolve-nightly-cmux-tui-client",
+    "pick-nightly-sign-runner", "find-nightly-next-recovery", "resolve-nightly-cmux-tui-client",
     "route-visual-gate-nightly",
 })
 

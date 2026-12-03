@@ -76,11 +76,3 @@ pub(super) fn stale(machines: &[CloudMachine], now_ms: i64) -> Vec<&CloudMachine
     out.sort_by_key(|(_, started)| *started);
     out.into_iter().take(MAX_PER_RUN).map(|(m, _)| m).collect()
 }
-
-/// The `create machine` step's detail, right after the sweep: the machine, its status and, when the
-/// server names it, the backend serving it.
-pub(super) fn created_detail(machine: &CloudMachine) -> String {
-    let provider =
-        machine.provider.clone().flatten().map(|p| format!(" provider {p}")).unwrap_or_default();
-    format!("{} status {}{provider}", machine.id, machine.status.as_str())
-}

@@ -22,9 +22,9 @@ public import CoreGraphics
 /// padding outside the strip is the same on both sides. Outlined panes
 /// (`outlinedContent`) keep the first pill on the outline's left line, the
 /// line drawn right under it (2026-10-01). The terminal's first cell sits
-/// `terminalTextInset` inside the border. The rules are cmux-design-core's
-/// `tokens.chrome_pane*` ops (tokens/chrome/pane.rs, tests/chrome_settings.rs).
-public nonisolated struct PaneChromeMetrics: Equatable, Sendable, Encodable {
+/// `terminalTextInset` inside the border. Pure, so the rules are tested
+/// with fixed numbers.
+public nonisolated struct PaneChromeMetrics: Equatable, Sendable {
     /// The `tabStripHeight` token.
     public var stripHeight: CGFloat
     public var tabHeight: CGFloat
@@ -43,23 +43,38 @@ public nonisolated struct PaneChromeMetrics: Equatable, Sendable, Encodable {
         self.outlinedContent = outlinedContent
     }
 
-    /// Distance from the strip's leading (and trailing) edge to the first (and last) tab pill: the
-    /// pill's own top inset, so the gap beside the first pill equals the gap above it; 0 for outlined
-    /// panes, whose outline's left line the pill sits on.
-    public func pillLeading(scale: CGFloat) -> CGFloat { resolved(scale).pillLeading }
+    /// Distance from the strip's leading (and trailing) edge to the first
+    /// (and last) tab pill: the pill's own top inset, so the gap beside the
+    /// first pill equals the gap above it in every window style; 0 for
+    /// outlined panes, whose outline's left line the pill sits on.
+    public func pillLeading(scale: CGFloat) -> CGFloat {
+        outlinedContent ? 0 : pillTop(scale: scale)
+    }
 
-    /// Distance from the content border to the terminal's first cell on every side (Ghostty's
-    /// `window-padding-x`/`-y` default in cmux; a user's own values win): one grid step past Ghostty's 2 pt.
+    /// Distance from the content border to the terminal's first cell on
+    /// every side (Ghostty's `window-padding-x`/`-y` default in cmux; a
+    /// user's own values win). 4 pt is one grid step past Ghostty's 2 pt:
+    /// a full-cell glyph (cursor block, box drawing) keeps a visible gap from
+    /// the one-pixel border, and the bottom row stays inside the rounded
+    /// corner (compact radius 6). The grid's leftover goes to the right and
+    /// bottom (no balance), so the left and top insets are exact.
     public static let terminalTextInset: CGFloat = 4 // Metrics.space2
 
     /// The pill's top inside the strip, on the device pixel grid of `scale`.
-    public func pillTop(scale: CGFloat) -> CGFloat { resolved(scale).pillTop }
+    public func pillTop(scale: CGFloat) -> CGFloat {
+        let padding = Self.snap(panePadding, scale)
+        return max(0, Self.snapDown((stripHeight - tabHeight - padding) / 2, scale))
+    }
 
     /// The equal gap above and below the pill.
-    public func tabGap(scale: CGFloat) -> CGFloat { resolved(scale).tabGap }
+    public func tabGap(scale: CGFloat) -> CGFloat {
+        Self.snap(panePadding, scale) + pillTop(scale: scale)
+    }
 
     /// The strip's height: pill top + pill + gap below.
-    public func resolvedStripHeight(scale: CGFloat) -> CGFloat { resolved(scale).resolvedStripHeight }
+    public func resolvedStripHeight(scale: CGFloat) -> CGFloat {
+        pillTop(scale: scale) + tabHeight + tabGap(scale: scale)
+    }
 
     /// A top-row pill's top inside its strip, whose top edge is `stripTop` below the window's top
     /// edge (the card's top inset plus the pane padding): midway between the window's top edge (under its rim) and
@@ -106,7 +121,7 @@ public nonisolated struct PaneChromeMetrics: Equatable, Sendable, Encodable {
     /// ``pillTop(scale:)`` in its strip: the top row before #38054, kept for Debug
     /// `chrome.topRowLine` off and for windows with no top-row strip (tab bars at the bottom).
     public func cardTopKeepingStripCentering(centeringPillOn centerY: CGFloat, scale: CGFloat) -> CGFloat {
-        ask("chrome_pane_card_top_keeping_strip_centering", Ask(metrics: self, scale: scale, centerY: centerY), else: 0)
+        max(0, Self.snapDown(centerY - Self.snap(panePadding, scale) - pillTop(scale: scale) - tabHeight / 2, scale))
     }
 
     /// `cardTop` (on the pixel grid) moved one device pixel, down if `range` allows it, else up, when the
@@ -136,37 +151,5 @@ public nonisolated struct PaneChromeMetrics: Equatable, Sendable, Encodable {
     static func snapDown(_ value: CGFloat, _ scale: CGFloat) -> CGFloat {
         let s = max(scale, 1)
         return (value * s + 0.0001).rounded(.down) / s
-    }
-
-    // MARK: - cmux-design-core
-
-    /// The one request the `tokens.chrome_pane*` ops read (each takes the fields it names).
-    private struct Ask: Encodable {
-        var metrics: PaneChromeMetrics
-        var scale: CGFloat
-        var centerY: CGFloat?
-    }
-
-    /// `tokens.chrome_pane`'s scalars.
-    struct Resolved: Decodable, Sendable {
-        var pillTop: CGFloat
-        var pillLeading: CGFloat
-        var tabGap: CGFloat
-        var resolvedStripHeight: CGFloat
-    }
-
-    private var unresolved: Resolved { Resolved(pillTop: 0, pillLeading: 0, tabGap: panePadding, resolvedStripHeight: stripHeight) }
-
-    private func resolved(_ scale: CGFloat) -> Resolved { ask("chrome_pane", Ask(metrics: self, scale: scale), else: unresolved) }
-
-    /// The live tokens' ``Resolved`` scalars, kept in the shared reply cache (`Metrics.memo.core`) for the
-    /// `Metrics` composites a layout reads many times a frame.
-    @MainActor static func currentResolved(scale: CGFloat) -> Resolved {
-        let metrics = current
-        return Metrics.memo.core.value("tokens.chrome_pane", Ask(metrics: metrics, scale: scale), else: metrics.unresolved)
-    }
-
-    private func ask<Reply: Decodable>(_ name: String, _ request: Ask, else fallback: Reply) -> Reply {
-        DesignCore.value("tokens." + name, request, else: fallback)
     }
 }

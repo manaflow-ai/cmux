@@ -104,14 +104,11 @@ public nonisolated struct BrowserHibernationSetting: Sendable, Hashable {
     }
 
     /// The setting with `host` added to the exclusions ("Never Hibernate This Site"), lowercased;
-    /// unchanged when an exclusion already matches it or there is no host (Rust
-    /// `browser.hibernation_add_exclusion`, cmux-config app_ops/section_reads.rs).
+    /// unchanged when an exclusion already matches it or there is no host.
     public func addingExclusion(host: String?) -> BrowserHibernationSetting {
-        let reply = SettingsRust.answer("browser.hibernation_add_exclusion",
-                                        ["exclusions": .array(exclusions.map(JSONValue.string)), "host": host.map(JSONValue.string) ?? .null])
-        guard let list = reply["exclusions"]?.arrayValue else { return self }
+        guard let host = host?.lowercased(), !host.isEmpty, !excludes(host: host) else { return self }
         var setting = self
-        setting.exclusions = list.compactMap(\.stringValue)
+        setting.exclusions.append(host)
         return setting
     }
 
@@ -125,27 +122,64 @@ public nonisolated struct BrowserHibernationSetting: Sendable, Hashable {
         }
     }
 
-    /// Parses the `browser` section (Rust `browser.hibernation`, cmux-config app_ops/section_reads.rs).
-    /// Missing keys are defaults with no diagnostic; bad values are defaults plus a diagnostic.
+    /// Parses the `browser` section. Missing keys are defaults with no
+    /// diagnostic; bad values are defaults plus a diagnostic.
     static func parse(_ root: JSONValue) -> (BrowserHibernationSetting, [SettingsDiagnostic]) {
-        let reply = SettingsRust.answer("browser.hibernation", ["root": root])
-        let diagnostics = (reply["diagnostics"]?.arrayValue ?? []).compactMap { item -> SettingsDiagnostic? in
-            guard let path = item["path"]?.stringValue, let message = item["message"]?.stringValue else { return nil }
-            return SettingsDiagnostic(kind: .invalidValue, path: path, message: message)
-        }
         var setting = fallback
-        switch reply["mode"]?.stringValue {
-        case "off": setting.mode = .off
-        case "aggressive": setting.mode = .aggressive
-        case "minutes": setting.mode = .minutes(reply["hidden_minutes"]?.doubleValue ?? 30)
-        default: setting.mode = .moderate
+        var diagnostics: [SettingsDiagnostic] = []
+        guard case .object(let browser)? = root["browser"] else { return (setting, diagnostics) }
+        if let value = browser["hibernation"] {
+            if let number = value.doubleValue, number > 0 {
+                setting.mode = .minutes(number)
+                setting.discardsAutomatically = true
+            } else if let text = value.stringValue, let mode = [("off", Mode.off), ("moderate", .moderate), ("aggressive", .aggressive)]
+                .first(where: { $0.0 == text })?.1 {
+                setting.mode = mode
+                setting.discardsAutomatically = true
+            } else {
+                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "browser.hibernation",
+                                                      message: "expected \"off\", \"moderate\", \"aggressive\" or a number of minutes > 0"))
+            }
         }
-        if let list = reply["exclusions"]?.arrayValue { setting.exclusions = list.compactMap(\.stringValue) }
-        setting.includesPinnedTabs = reply["includes_pinned_tabs"]?.boolValue ?? setting.includesPinnedTabs
-        if let freeze = reply["freeze_seconds"] { setting.freezeSeconds = freeze.doubleValue }
-        setting.neighborRadius = reply["neighbor_radius"]?.doubleValue.flatMap { Int(exactly: $0) } ?? setting.neighborRadius
-        setting.discardsAutomatically = reply["discards_automatically"]?.boolValue ?? false
-        setting.wakesOnHover = reply["wakes_on_hover"]?.boolValue ?? setting.wakesOnHover
+        if let value = browser["hibernationExclusions"] {
+            if case .array(let items) = value, items.allSatisfy({ $0.stringValue != nil }) {
+                setting.exclusions = items.compactMap(\.stringValue).filter { !$0.isEmpty }
+            } else {
+                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "browser.hibernationExclusions", message: "expected an array of host names"))
+            }
+        }
+        if let value = browser["hibernatePinnedTabs"] {
+            if let flag = value.boolValue {
+                setting.includesPinnedTabs = flag
+            } else {
+                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "browser.hibernatePinnedTabs", message: "expected true or false"))
+            }
+        }
+        if let value = browser["freezeHiddenTabs"] {
+            if let number = value.doubleValue, number > 0 {
+                setting.freezeSeconds = number
+            } else if value.stringValue == "off" {
+                setting.freezeSeconds = nil
+            } else {
+                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "browser.freezeHiddenTabs",
+                                                      message: "expected \"off\" or a number of seconds > 0"))
+            }
+        }
+        if let value = browser["keepNeighborTabsAwake"] {
+            if let number = value.doubleValue, number == number.rounded(), neighborRadiusRange.contains(number), let radius = Int(exactly: number) {
+                setting.neighborRadius = radius
+            } else {
+                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "browser.keepNeighborTabsAwake",
+                                                      message: "expected a whole number from 0 to 3"))
+            }
+        }
+        if let value = browser["wakeTabsOnHover"] {
+            if let flag = value.boolValue {
+                setting.wakesOnHover = flag
+            } else {
+                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "browser.wakeTabsOnHover", message: "expected true or false"))
+            }
+        }
         return (setting, diagnostics)
     }
 }

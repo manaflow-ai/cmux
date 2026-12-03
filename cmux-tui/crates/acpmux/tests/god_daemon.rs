@@ -68,8 +68,6 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     // The chat size sweep's sizes (`chat_size_sweep`).
     "ACPMUX_CHAT_SIZES",
     "ACPMUX_CHAT_SIM_BIN",
-    // `1`: read glibc in-use vs kept bytes at each sweep phase (`malloc_at`).
-    "ACPMUX_CHAT_SIZE_MALLOC",
     // The fleet's output directory, not a credential: keep the bounded daemon-log artifacts.
     "FAST_CHECKS_OUT",
     "ACPMUX_GOD_DHAT",
@@ -233,8 +231,7 @@ fn startup_axes(gauges: &Value) -> (Value, Value) {
     let (mut phases, mut marks) = (serde_json::Map::new(), serde_json::Map::new());
     for p in gauges["startup"].as_array().into_iter().flatten() {
         let Some(name) = p["name"].as_str() else { continue };
-        // A mark (a 0 ms phase, each startup step's end among them) says when, not how long.
-        if MARKS.contains(&name) || p["ms"].as_u64() == Some(0) {
+        if MARKS.contains(&name) {
             marks.insert(name.to_owned(), p["atMs"].clone());
             continue;
         }
@@ -730,10 +727,10 @@ impl Daemon {
                     .saturating_sub(u64::from_str_radix(lo, 16).unwrap_or(0));
                 let name = words.nth(4).map_or("[anon]".to_owned(), str::to_owned);
                 maps.push((name, 0, size));
-            } else if first == "Rss:"
-                && let Some(last) = maps.last_mut()
-            {
-                last.1 = words.next().and_then(|k| k.parse::<u64>().ok()).unwrap_or(0) * 1024;
+            } else if first == "Rss:" {
+                if let Some(last) = maps.last_mut() {
+                    last.1 = words.next().and_then(|k| k.parse::<u64>().ok()).unwrap_or(0) * 1024;
+                }
             }
         }
         maps.sort_by_key(|m| std::cmp::Reverse(m.1));
@@ -765,20 +762,17 @@ impl Daemon {
         home: &Path,
         profile: Option<&Path>,
         session: &str,
-    ) -> (u64, u64, Value) {
+    ) -> (u64, u64) {
         let started = Instant::now();
         self.stop();
         let shutdown_ms = ms(started);
         *self = Self::start(scratch, home, profile);
-        let start_ms = ms(started).saturating_sub(shutdown_ms);
         let mut rpc = Rpc::connect(&self.socket);
         rpc.call(
             "initialize",
             json!({"protocolVersion": 1, "clientInfo": {"name": "restart-bench"}}),
         )
         .unwrap();
-        let initialized_ms = ms(started).saturating_sub(shutdown_ms + start_ms);
-        let attach_started = Instant::now();
         let attached = rpc.call(
             "_acpmux/attach",
             json!({"sessionId": session, "waitLogs": false, "limit": PAGE_LIMIT,
@@ -789,17 +783,7 @@ impl Daemon {
             attached["events"].as_array().is_some_and(|events| !events.is_empty()),
             "attach must return a usable transcript page: {attached}"
         );
-        let total_ms = ms(started);
-        let attach_ms = ms(attach_started);
-        // Where a slow restart spent its time: the new daemon's own startup phases, read after
-        // the attach, so a breach names its phase (shutdown, start, initialize or attach).
-        let status = rpc.call("_acpmux/status", json!({})).unwrap_or_default();
-        let (phases, marks) = startup_axes(&status["gauges"]);
-        let split = json!({
-            "shutdownMs": shutdown_ms, "startMs": start_ms, "initializeMs": initialized_ms,
-            "attachMs": attach_ms, "startupPhasesMs": phases, "marksMs": marks,
-        });
-        (total_ms, shutdown_ms, split)
+        (ms(started), shutdown_ms)
     }
 }
 
@@ -1286,7 +1270,7 @@ async fn run_with(shape: Shape, dhat: bool, batches: bool) -> Value {
         let status = rpc.call("_acpmux/status", json!({})).unwrap_or_default();
         let (startup_phases_ms, marks_ms) = startup_axes(&status["gauges"]);
         let (rss, peak_rss) = daemon.rss();
-        let (restart_chat_attach_ms, shutdown_ms, restart_split) =
+        let (restart_chat_attach_ms, shutdown_ms) =
             daemon.restart_to_chat_attach(&scratch, &home, profile.as_deref(), &god);
         drop(rpc);
         daemon.stop();
@@ -1329,7 +1313,6 @@ async fn run_with(shape: Shape, dhat: bool, batches: bool) -> Value {
             "settledSendLongestLine": settled_send_longest,
             "reconnectMs": reconnect_ms, "reconnectMedianMs": reconnect_median_ms,
             "restartChatAttachMs": restart_chat_attach_ms, "shutdownMs": shutdown_ms,
-            "restartSplit": restart_split,
             "rss": rss, "peakRss": peak_rss,
             "fixtureBytes": fixture_bytes, "homeBytes": home_bytes,
             "daemonAddedBytes": daemon_added, "daemonRemovedBytes": daemon_removed,
@@ -1372,8 +1355,7 @@ async fn god_and_small_homes_in_one_harness() {
         let restart_ms = result["restartChatAttachMs"].as_u64().unwrap_or(u64::MAX);
         assert!(
             restart_ms <= 2_000,
-            "Daemon restart -> chat attach exceeded 2 s: {restart_ms} ms; split={}; result={result}",
-            result["restartSplit"]
+            "Daemon restart -> chat attach exceeded 2 s: {restart_ms} ms; result={result}"
         );
         assert!(
             result["shutdownMs"].as_u64().unwrap_or(u64::MAX) <= 1_000,
@@ -2080,38 +2062,13 @@ fn timed_rounds(
     prepared: &[(u64, u64)],
     params: impl Fn(u64) -> Value,
 ) -> (Value, Value, Value) {
-    let mut sized = Rounds::default();
+    let (mut times, mut records, mut error) = (vec![], Value::Null, Value::Null);
+    let mut returned_records = vec![];
+    let mut original_records = vec![];
+    let mut page_bytes = vec![];
     for round in 0..rounds {
-        if !sized.take(rpc, method, round, prepared, params(round)) {
-            break;
-        }
-    }
-    sized.result()
-}
-
-/// The samples of one chat's repeated read: times, records and the first error.
-#[derive(Default)]
-struct Rounds {
-    times: Vec<u64>,
-    records: Value,
-    error: Value,
-    returned_records: Vec<usize>,
-    original_records: Vec<usize>,
-    page_bytes: Vec<usize>,
-}
-
-impl Rounds {
-    /// One timed call; false (and the error kept) when it failed or its page is not history.
-    fn take(
-        &mut self,
-        rpc: &mut Rpc,
-        method: &str,
-        round: u64,
-        prepared: &[(u64, u64)],
-        params: Value,
-    ) -> bool {
         let asked = Instant::now();
-        let reply = rpc.call_until(method, params, Some(asked + STEP));
+        let reply = rpc.call_until(method, params(round), Some(asked + STEP));
         let us = micros(asked);
         rpc.notes.clear();
         match reply {
@@ -2119,123 +2076,28 @@ impl Rounds {
                 let count = reply["events"].as_array().map_or(0, Vec::len);
                 let original = original_page_records(&reply, prepared);
                 if count == 0 || original * 2 < count {
-                    self.error = json!({"method": method, "round": round,
+                    error = json!({"method": method, "round": round,
                         "reason": "page is empty or dominated by fixture completions",
                         "records": count, "originalRecords": original});
-                    return false;
+                    break;
                 }
-                self.times.push(us);
-                self.records = json!(count);
-                self.returned_records.push(count);
-                self.original_records.push(original);
-                self.page_bytes.push(reply.to_string().len());
-                true
+                times.push(us);
+                records = json!(count);
+                returned_records.push(count);
+                original_records.push(original);
+                page_bytes.push(reply.to_string().len());
             }
             Err(e) => {
-                self.error = e;
-                false
+                error = e;
+                break;
             }
         }
     }
-
-    fn result(self) -> (Value, Value, Value) {
-        let mut timing = spread(&self.times);
-        if let Some(timing) = timing.as_object_mut() {
-            timing.insert("returnedRecords".into(), json!(self.returned_records));
-            timing.insert("originalRecords".into(), json!(self.original_records));
-            timing.insert("pageBytes".into(), json!(self.page_bytes));
-        }
-        (timing, self.records, self.error)
-    }
-}
-
-/// The floor chat a size's warm reads are paired with: a `COLD_FLOOR_BYTES` chat on a daemon of
-/// its own, running beside the size's, with the cursors its reads use.
-struct WarmFloor {
-    rpc: Rpc,
-    id: String,
-    last: u64,
-    full_from: u64,
-    prepared: Vec<(u64, u64)>,
-}
-
-/// The floor chat's daemon started on `home` with its log read and its cursors found; an error
-/// in place of a floor leaves the warm reads unpaired.
-fn start_warm_floor(
-    scratch: &Path,
-    home: &Path,
-    id: &str,
-    preparation: &Value,
-) -> (Option<Daemon>, Option<WarmFloor>, Value) {
-    let daemon = Daemon::start(scratch, home, None);
-    let mut rpc = Rpc::connect(&daemon.socket);
-    let floor = (|| {
-        rpc.call(
-            "initialize",
-            json!({"protocolVersion": 1, "clientInfo": {"name": "size-floor"}}),
-        )?;
-        rpc.notes.clear();
-        wait_all_logs_within(&mut rpc, SIZE_ALL_LOGS)?;
-        let reply = rpc.call("_acpmux/attach", app_attach(id))?;
-        rpc.notes.clear();
-        let last = reply["lastSeq"].as_u64().ok_or_else(|| json!("floor attach: no lastSeq"))?;
-        Ok::<_, Value>(last)
-    })();
-    match floor {
-        Ok(last) => {
-            let full_from = full_page_before(&mut rpc, id, last);
-            let prepared = preparation_seqs(preparation);
-            let floor = WarmFloor { rpc, id: id.to_owned(), last, full_from, prepared };
-            (Some(daemon), Some(floor), Value::Null)
-        }
-        Err(e) => (Some(daemon), None, json!({"floor": e})),
-    }
-}
-
-/// [`timed_rounds`] with each call paired with the same read of the floor chat, alternating which
-/// goes first, on the same host a few microseconds apart. Sizes run minutes apart on daemons of
-/// their own, so a runner's load moves a 100 us read between sizes by more than the size does: the
-/// 5-row prompt page (the same 2.2 KB at every size) read 1.16x to 2.37x 1G/1M on one host in six
-/// runs. `p50` holds the floor's fastest read plus the median of the pairs' differences
-/// ([`paired_floor`], as the cold opens); `rawP50` the size's own median; `floorUs` the floor's
-/// samples. With no floor, or a floor read that failed, `p50` stays the raw median.
-fn paired_rounds(
-    rpc: &mut Rpc,
-    floor: Option<&mut WarmFloor>,
-    method: &str,
-    rounds: u64,
-    prepared: &[(u64, u64)],
-    params: impl Fn(u64) -> Value,
-    floor_params: impl Fn(&WarmFloor, u64) -> Value,
-) -> (Value, Value, Value) {
-    let Some(floor) = floor else { return timed_rounds(rpc, method, rounds, prepared, params) };
-    let (mut sized, mut low) = (Rounds::default(), Rounds::default());
-    for round in 0..rounds {
-        let floor_asks = floor_params(floor, round);
-        let ok = if round % 2 == 0 {
-            low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks)
-                && sized.take(rpc, method, round, prepared, params(round))
-        } else {
-            sized.take(rpc, method, round, prepared, params(round))
-                && low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks)
-        };
-        if !ok {
-            break;
-        }
-    }
-    let pairs = sized.times.len().min(low.times.len());
-    let as_pairs = |t: &[u64]| t[..pairs].iter().map(|&us| (us, 0)).collect::<Vec<_>>();
-    let paired = paired_floor(&as_pairs(&sized.times), &as_pairs(&low.times), |s| s.0);
-    let (floor_us, floor_error) = (low.times.clone(), low.error.clone());
-    let (mut timing, records, error) = sized.result();
+    let mut timing = spread(&times);
     if let Some(timing) = timing.as_object_mut() {
-        let raw = timing.get("p50").cloned().unwrap_or(Value::Null);
-        timing.insert("rawP50".into(), raw);
-        if floor_error.is_null() && !paired.is_null() {
-            timing.insert("p50".into(), paired);
-        }
-        timing.insert("floorUs".into(), json!(floor_us));
-        timing.insert("floorError".into(), floor_error);
+        timing.insert("returnedRecords".into(), json!(returned_records));
+        timing.insert("originalRecords".into(), json!(original_records));
+        timing.insert("pageBytes".into(), json!(page_bytes));
     }
     (timing, records, error)
 }
@@ -2431,8 +2293,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
         .then(|| scratch.join("dhat-heap.json"));
     let floor_scratch = scratch.join("floor");
     std::fs::create_dir_all(&floor_scratch).unwrap();
-    let (floor_home, floor_chat, _, floor_preparation) =
-        write_size_chat(&floor_scratch, COLD_FLOOR_BYTES);
+    let (floor_home, floor_chat, _, _) = write_size_chat(&floor_scratch, COLD_FLOOR_BYTES);
     write_config(&floor_home, json!({}));
     let floor_cold = cold_home::HomeSnapshot::take(&floor_home);
     let before_cold = cold_home::HomeSnapshot::take(&home);
@@ -2477,17 +2338,6 @@ fn size_run(label: &str, bytes: u64) -> Value {
     rpc.notes.clear();
     let cold_all_logs = wait_all_logs_within(&mut rpc, SIZE_ALL_LOGS);
     let (rss_after_load, _) = daemon.rss();
-    // ACPMUX_CHAT_SIZE_MALLOC=1: glibc's own count (in use against free but kept) at each phase,
-    // through `_acpmux/heap_profile`, which trims after it reads: a diagnostic run, not a measure.
-    let malloc_probe = std::env::var("ACPMUX_CHAT_SIZE_MALLOC").is_ok_and(|v| v == "1");
-    let mut malloc_phases = serde_json::Map::new();
-    let mut malloc_at = |rpc: &mut Rpc, phase: &str, rss: u64| {
-        if malloc_probe {
-            let reply = rpc.call("_acpmux/heap_profile", json!({})).unwrap_or_else(|e| e);
-            malloc_phases.insert(phase.into(), json!({"rss": rss, "malloc": reply["malloc"]}));
-        }
-    };
-    malloc_at(&mut rpc, "load", rss_after_load);
 
     // Metadata saying idle is not enough: startup can restore queued work from the log.
     // Reject that workload instead of attributing its work to opening a settled history.
@@ -2508,41 +2358,17 @@ fn size_run(label: &str, bytes: u64) -> Value {
     let last = initial.as_ref().ok().and_then(|r| r["lastSeq"].as_u64()).unwrap_or(w.last_seq);
     rpc.notes.clear();
 
-    // The floor chat's own daemon, its log read, beside this one for the warm reads' pairs
-    // ([`paired_rounds`]); its home is not this size's, so no other field counts it.
-    let (mut floor_daemon, mut warm_floor, floor_start_error) =
-        start_warm_floor(&floor_scratch, &floor_home, &floor_chat.id, &floor_preparation);
-    let mut floor = warm_floor.as_mut();
-
     // Settled: the log is read; what a long chat costs on its own.
     let rounds = ROUNDS as u64;
-    let (attach_us, attach_records, attach_error) = paired_rounds(
-        &mut rpc,
-        floor.as_deref_mut(),
-        "_acpmux/attach",
-        rounds,
-        &prepared,
-        |_| app_attach(&id),
-        |f, _| app_attach(&f.id),
-    );
-    // Idle is after the daemon's quiet trim: glibc builds hand freed pages back one quiet period
-    // after the last request (cmux_tui_platform::malloc_quiet_trim). Read right after the attach
-    // rounds, "idle" was the burst's own pages still held (rssAfterAttach keeps that number).
-    let (rss_after_attach, _) = daemon.rss();
-    malloc_at(&mut rpc, "attach", rss_after_attach);
-    std::thread::sleep(cmux_tui_platform::malloc_quiet_trim::QUIET + Duration::from_secs(1));
+    let (attach_us, attach_records, attach_error) =
+        timed_rounds(&mut rpc, "_acpmux/attach", rounds, &prepared, |_| app_attach(&id));
     let (rss_idle, _) = daemon.rss();
     let (rss_idle_anon, rss_idle_file) = daemon.rss_split();
     let rss_idle_maps = daemon.rss_maps();
-    let (newest_us, newest_records, newest_error) = paired_rounds(
-        &mut rpc,
-        floor.as_deref_mut(),
-        "_acpmux/events",
-        rounds,
-        &prepared,
-        |_| older_params(&id, last + 1),
-        |f, _| older_params(&f.id, f.last + 1),
-    );
+    let (newest_us, newest_records, newest_error) =
+        timed_rounds(&mut rpc, "_acpmux/events", rounds, &prepared, |_| {
+            older_params(&id, last + 1)
+        });
     // Warm pages at fixed proportional depths, as the repeated newest/attach reads above.
     // Moving 2,000 raw sequences every round exhausted the 1 MB baseline (empty pages and
     // future forward cursors) while large chats still returned content. Keep each workload
@@ -2555,36 +2381,18 @@ fn size_run(label: &str, bytes: u64) -> Value {
     let depth = |seq: u64| seq.max(full_from).min(last + 1);
     let (recent_before, mid_before, deep_before) =
         (depth(last * 9 / 10), depth(last / 2), depth(last / 20));
-    // The floor's page at the same proportional depth of its own history.
-    let floor_depth =
-        |f: &WarmFloor, part: fn(u64) -> u64| part(f.last).max(f.full_from).min(f.last + 1);
-    let (recent_us, _, recent_error) = paired_rounds(
-        &mut rpc,
-        floor.as_deref_mut(),
-        "_acpmux/events",
-        rounds,
-        &prepared,
-        |_| older_params(&id, recent_before),
-        |f, _| older_params(&f.id, floor_depth(f, |l| l * 9 / 10)),
-    );
-    let (mid_us, _, mid_error) = paired_rounds(
-        &mut rpc,
-        floor.as_deref_mut(),
-        "_acpmux/events",
-        rounds,
-        &prepared,
-        |_| older_params(&id, mid_before),
-        |f, _| older_params(&f.id, floor_depth(f, |l| l / 2)),
-    );
-    let (deep_us, _, deep_error) = paired_rounds(
-        &mut rpc,
-        floor.as_deref_mut(),
-        "_acpmux/events",
-        rounds,
-        &prepared,
-        |_| older_params(&id, deep_before),
-        |f, _| older_params(&f.id, floor_depth(f, |l| l / 20)),
-    );
+    let (recent_us, _, recent_error) =
+        timed_rounds(&mut rpc, "_acpmux/events", rounds, &prepared, |_| {
+            older_params(&id, recent_before)
+        });
+    let (mid_us, _, mid_error) =
+        timed_rounds(&mut rpc, "_acpmux/events", rounds, &prepared, |_| {
+            older_params(&id, mid_before)
+        });
+    let (deep_us, _, deep_error) =
+        timed_rounds(&mut rpc, "_acpmux/events", rounds, &prepared, |_| {
+            older_params(&id, deep_before)
+        });
     // The rail's prompt index (direct.ts `readPromptIndex`): its first bounded page, reported.
     let (prompt_index_us, prompt_index_rows, prompt_index_error) =
         timed_rounds(&mut rpc, "_acpmux/events", rounds, &prepared, |_| {
@@ -2595,39 +2403,18 @@ fn size_run(label: &str, bytes: u64) -> Value {
     // above holds every prompt up to 256 KB: 5 rows in the 1 MB chat (220 us) against 492 in
     // 100 MB and 538 in 1 GB (2.0 to 2.2 ms, about 4 us a row at every size), a 10x that was the
     // reply's row count, not the chat's size (the scroll depths' full page, `full_page_before`).
-    let prompt_page = |id: &str, last: u64| {
-        json!({"sessionId": id, "beforeSeq": last + 1, "promptIndex": true,
-               "kinds": ["user_message"], "limit": PROMPT_PAGE_ROWS, "maxBytes": 256 << 10})
-    };
-    let (prompt_page_us, prompt_page_rows, prompt_page_error) = paired_rounds(
-        &mut rpc,
-        floor.as_deref_mut(),
-        "_acpmux/events",
-        PROMPT_PAGE_ROUNDS,
-        &prepared,
-        |_| prompt_page(&id, last),
-        |f, _| prompt_page(&f.id, f.last),
-    );
+    let (prompt_page_us, prompt_page_rows, prompt_page_error) =
+        timed_rounds(&mut rpc, "_acpmux/events", rounds, &prepared, |_| {
+            json!({"sessionId": id, "beforeSeq": last + 1, "promptIndex": true,
+                   "kinds": ["user_message"], "limit": PROMPT_PAGE_ROWS, "maxBytes": 256 << 10})
+        });
     // A forward read from the middle (a reconnect's catch-up, a rail jump's `loadThrough`).
-    let forward = |id: &str, last: u64| {
-        json!({"sessionId": id, "afterSeq": last / 2,
-           "limit": SWEEP_PAGE_ROWS, "maxBytes": SWEEP_PAGE_BYTES})
-    };
-    let (forward_us, _, forward_error) = paired_rounds(
-        &mut rpc,
-        floor.as_deref_mut(),
-        "_acpmux/events",
-        rounds,
-        &prepared,
-        |_| forward(&id, last),
-        |f, _| forward(&f.id, f.last),
-    );
-    drop(warm_floor);
-    if let Some(mut floor_daemon) = floor_daemon.take() {
-        floor_daemon.stop();
-    }
+    let (forward_us, _, forward_error) =
+        timed_rounds(&mut rpc, "_acpmux/events", rounds, &prepared, |_| {
+            json!({"sessionId": id, "afterSeq": last / 2,
+               "limit": SWEEP_PAGE_ROWS, "maxBytes": SWEEP_PAGE_BYTES})
+        });
     let (rss_after_reads, _) = daemon.rss();
-    malloc_at(&mut rpc, "reads", rss_after_reads);
 
     // Typing: a prompt to its first token; the first starts the agent host.
     let (mut sends, mut send_error) = (vec![], Value::Null);
@@ -2643,8 +2430,6 @@ fn size_run(label: &str, bytes: u64) -> Value {
     let first_send_ms = sends.first().map(|us| us / 1000);
     let later_sends = sends.get(1..).unwrap_or_default();
     let (rss, peak_rss) = daemon.rss();
-    malloc_at(&mut rpc, "sends", rss);
-    let malloc_phases = Value::Object(malloc_phases);
     let last_before_restart =
         rpc.call("_acpmux/attach", app_attach(&id)).ok().and_then(|a| a["lastSeq"].as_u64());
     drop(rpc);
@@ -2743,7 +2528,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
     drop(rpc);
     daemon.stop();
     let home_bytes: u64 = home_files(&home).values().sum();
-    let mut result = json!({
+    let result = json!({
         "size": label, "source": source, "bytes": bytes, "logBytes": w.bytes, "records": w.records,
         "turns": w.turns, "lastSeq": w.last_seq, "segments": segments,
         "loadedLastSeq": last, "generatorMaxLineBytes": (source == "coord-sim").then_some(20 << 10),
@@ -2768,9 +2553,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "promptIndexError": prompt_index_error,
         "promptPageUs": prompt_page_us, "promptPageRows": prompt_page_rows,
         "promptPageError": prompt_page_error,
-        "warmFloorError": floor_start_error,
         "forwardPageUs": forward_us, "forwardPageError": short_rows(&forward_us, forward_error),
-        "rssAfterAttach": rss_after_attach,
         "rssIdle": rss_idle, "rssIdleAnon": rss_idle_anon, "rssIdleFile": rss_idle_file,
         "rssIdleMaps": rss_idle_maps,
         "rssAfterReads": rss_after_reads, "heap": heap,
@@ -2798,7 +2581,6 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "secondRestartPeakRss": second_peak_rss,
         "homeBytes": home_bytes, "freeBytes": free,
     });
-    result["mallocPhases"] = malloc_phases;
     if let Some(out) = std::env::var_os("FAST_CHECKS_OUT") {
         let out = PathBuf::from(out);
         std::fs::create_dir_all(&out).unwrap();
@@ -2888,14 +2670,6 @@ fn a_short_measured_page_is_an_error() {
 /// Prompts in the size sweep's fixed prompt-index page: as many as the 1 MB fixture holds.
 const PROMPT_PAGE_ROWS: u64 = 5;
 
-/// How many prompt-page reads each size times, paired with the floor's. The page is a 40 to 90 us
-/// read, so with [`ROUNDS`] a runner's scheduling set its median: three ladders at one head read
-/// 1G/1M at 0.71x, 1.21x and 1.60x, and its 100M 1.36x one run and 0.80x another, more than any
-/// size moved it. A hundred reads cost under 20 ms a size. Leo, 2026-11-19: "we need to be able to
-/// have infinite chats, infinitely long chats, that sort of thing on, you know, current day
-/// hardware".
-const PROMPT_PAGE_ROUNDS: u64 = 100;
-
 /// What each size costs against the first (1 MB): the numbers of the goal (open, scroll,
 /// typing, memory), and the startup loads beside them, which are not in the max.
 const SIZE_RATIO_KEYS: [&str; 16] = [
@@ -2948,42 +2722,6 @@ fn size_ratios(base: &Value, size: &Value) -> (Value, Option<(String, f64)>) {
     (Value::Object(ratios), max)
 }
 
-/// The 1 MB baseline every ratio divides by: each ratio metric's median over `ACPMUX_CHAT_BASE_RUNS`
-/// runs (default 3), in the first run's result. One run's RSS moves by about 10% on the same host
-/// and head (1M peakRss 108-118 MB over four fleet runs at one head, 1G steady at 131-133 MB), so
-/// a single low baseline moved the goal's max as much as the fixes it judged. Each run prints its
-/// own `CHAT-SIZE-BASE-RUN` line; a failed run is the result, so the sweep still reports it.
-fn baseline_run(label: &str) -> Value {
-    let runs = std::env::var("ACPMUX_CHAT_BASE_RUNS")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .filter(|n| *n >= 1)
-        .unwrap_or(3);
-    let all: Vec<Value> = (0..runs).map(|_| size_run(label, parse_size(label))).collect();
-    for (i, run) in all.iter().enumerate() {
-        println!("CHAT-SIZE-BASE-RUN {i} {run}");
-    }
-    if let Some(failed) = all.iter().find(|r| size_failure(r).is_some()) {
-        return failed.clone();
-    }
-    let mut base = all[0].clone();
-    for key in SIZE_RATIO_KEYS.iter().chain(SIZE_LOAD_KEYS.iter()) {
-        let mut values: Vec<f64> =
-            all.iter().filter_map(|r| r.pointer(key).and_then(Value::as_f64)).collect();
-        if values.is_empty() {
-            continue;
-        }
-        values.sort_by(f64::total_cmp);
-        let n = values.len();
-        let median =
-            if n % 2 == 1 { values[n / 2] } else { (values[n / 2 - 1] + values[n / 2]) / 2.0 };
-        if let Some(slot) = base.pointer_mut(key) {
-            *slot = if slot.is_u64() { json!(median.round() as u64) } else { json!(median) };
-        }
-    }
-    base
-}
-
 /// The sweep: `CHAT-SIZE {...}` per size, `CHAT-SIZE-RATIO {...}` per size against the first,
 /// and `infinite_chat_size_ratio_max <ratio> <key> <size>` (the daemon's part of the goal).
 /// Manual, on Linux CI (release): `ACPMUX_CHAT_SIZES=1M,100M,1G,4G cargo test -p acpmux --release
@@ -2996,11 +2734,7 @@ fn chat_size_sweep() {
     let mut results: Vec<Value> = vec![];
     let mut worst: Option<(String, f64, String)> = None;
     for label in sizes.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        let result = if results.is_empty() {
-            baseline_run(label)
-        } else {
-            size_run(label, parse_size(label))
-        };
+        let result = size_run(label, parse_size(label));
         println!("CHAT-SIZE {result}");
         println!("{}", page_cost_line(label, &result));
         // Its own line: the result above is cut short in a CI log, and these say which fold
@@ -3016,7 +2750,7 @@ fn chat_size_sweep() {
             .flatten()
             .map(|(k, v)| (k, v.as_u64().unwrap_or(0)))
             .collect();
-        fields.sort_by_key(|f| std::cmp::Reverse(f.1));
+        fields.sort_by(|a, b| b.1.cmp(&a.1));
         for (field, bytes) in fields.into_iter().take(16) {
             println!("CHAT-SIZE-FIELD {label} {field} {bytes}");
         }

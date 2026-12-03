@@ -7,11 +7,6 @@ public import Observation
 /// symbol is still useful only until the person enters that workspace, so the
 /// app remembers the report that was seen and filters that same report on every
 /// sidebar layout, including a collapsed or narrow one.
-///
-/// A running agent turn (`working`) is never seen away: it is what the workspace does now, not
-/// news about it, so the row's spinner shows exactly while a turn runs (cmux#66240). Its report
-/// keeps one identity for the whole turn and every later one (`acp:<session>`, no update time),
-/// so hiding it once it was seen hid the spinner of every turn that chat ran after (cmux#48270).
 @MainActor @Observable
 public final class SidebarStatusSeenStore {
     private var seen: [String: Set<StatusReport>] = [:]
@@ -25,7 +20,6 @@ public final class SidebarStatusSeenStore {
         guard let workspaceID else { return reports }
         _ = revisions[workspaceID]
         let seen = seen[workspaceID, default: []]
-        guard !seen.isEmpty else { return reports }
         return reports.filter { !seen.contains($0) }
     }
 
@@ -35,7 +29,7 @@ public final class SidebarStatusSeenStore {
     /// The kept set is the current one, so reports that went away are forgotten.
     @discardableResult
     public func markSeen(_ reports: [StatusReport], workspaceID: String) -> Bool {
-        let current = Set(reports.filter { $0.state.isVisible && !Self.isLive($0.state) })
+        let current = Set(reports.filter { $0.state.isVisible })
         let old = seen[workspaceID, default: []]
         guard current != old else { return false }
         if current.isEmpty { seen[workspaceID] = nil } else { seen[workspaceID] = current }
@@ -44,7 +38,4 @@ public final class SidebarStatusSeenStore {
         revisions[workspaceID] = (revisions[workspaceID] ?? 0) &+ 1
         return true
     }
-
-    /// A state that says what runs now (an agent's turn), which a look never clears.
-    nonisolated static func isLive(_ state: StatusIndicatorState) -> Bool { state.isWorking }
 }

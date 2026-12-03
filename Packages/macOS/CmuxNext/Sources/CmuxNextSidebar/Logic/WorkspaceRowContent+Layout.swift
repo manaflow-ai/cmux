@@ -16,28 +16,35 @@ nonisolated extension WorkspaceRowContent {
         }.joined(separator: Self.separator)
     }
 
-    /// A layout's row (`sidebar_row_content::row::layout`): token validity and placement were decided by
-    /// Rust at settings reload; this call formats the row's facts in the layout's order.
     init(_ ws: SidebarWorkspace, layout: WorkspaceRowLayout, now: Date) {
-        let reads = layout.lines.contains { $0.contains(WorkspaceRowElement.lastActivity.rawValue) }
-        let last = reads ? ws.rowAge.map { Self.activityText($0, now: now) } : nil
-        let request = LayoutWire(facts: RowFactsWire(ws, lastActivity: last), lines: layout.lines, icon: layout.slots.icon,
-                                 working: layout.slots.working, progress: layout.slots.progress,
-                                 entry_limit: SidebarWorkspaceStatus.visibleEntryLimit)
-        let reply = RowContentFFI.call(request, as: LayoutWire.Reply.self)
-        self.init(icon: reply?.icon == true ? ws.icon : nil, activity: reply?.activity.value ?? .idle,
-                  progress: reply?.progress == true ? ws.progress : nil, showsWorking: reply?.shows_working ?? false)
-        titleParts = reply?.title_parts.map { $0.text.map(TitlePart.text) ?? .name } ?? [.name]
-        detail = reply?.detail
-        meta = reply?.meta
+        let working = ws.agentWorking && layout.slots.working
+        self.init(icon: layout.slots.icon ? ws.icon : nil,
+                  activity: Self.activity(ws.activity, working: working, progress: layout.slots.progress),
+                  progress: layout.slots.progress ? Self.bar(ws) : nil, showsWorking: working)
+        titleParts = (layout.lines.first ?? []).compactMap { token in
+            if token == "name" { return .name }
+            return Self.layoutText(token, workspace: ws, now: now).map(TitlePart.text)
+        }
+        let lines = layout.lines.dropFirst().compactMap { tokens -> String? in
+            let text = tokens.compactMap { Self.layoutText($0, workspace: ws, now: now) }.joined(separator: Self.separator)
+            return text.isEmpty ? nil : text
+        }
+        detail = lines.first
+        meta = lines.dropFirst().first
     }
 
-    private struct LayoutWire: Encodable {
-        struct Part: Decodable { var text: String? }
-        struct Reply: Decodable {
-            var icon: Bool, activity: RowStateWire, progress, shows_working: Bool, title_parts: [Part], detail, meta: String?
+    /// Format existing row facts. Token validity and placement were decided by
+    /// Rust at settings reload; no FFI, config read or cache mutation happens here.
+    private static func layoutText(_ token: String, workspace ws: SidebarWorkspace, now: Date) -> String? {
+        guard let element = WorkspaceRowElement(rawValue: token) else { return nil }
+        switch element {
+        case .tabCount: return String(ws.tabs.count)
+        case .pullRequest: return nonEmpty(ws.pullRequest)
+        case .log: return ws.reported?.log.flatMap { nonEmpty($0.text) }
+        case .agentStatus:
+            let entries = ws.reported?.entries.prefix(SidebarWorkspaceStatus.visibleEntryLimit).map(\.displayText) ?? []
+            return entries.isEmpty ? nonEmpty(ws.status) : entries.joined(separator: Self.separator)
+        default: return text(of: element, in: ws, now: now)
         }
-        let op = "layout"
-        var facts: RowFactsWire, lines: [[String]], icon, working, progress: Bool, entry_limit: Int
     }
 }

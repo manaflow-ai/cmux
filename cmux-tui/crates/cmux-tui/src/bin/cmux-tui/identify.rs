@@ -61,8 +61,6 @@ pub(crate) fn identify(
         let channel = parts::InstallChannel::current();
         identity.insert("api_revision", json!(current));
         identity.insert("min_api_revision", json!(base));
-        // The oldest client protocol served: a client below it updates itself.
-        identity.insert("min_protocol", json!(parts::MIN_CLIENT_PROTOCOL_VERSION));
         let (version, oldest) = parts::api_versions();
         identity.insert("api_version", json!(version));
         identity.insert("min_api_version", json!(oldest));

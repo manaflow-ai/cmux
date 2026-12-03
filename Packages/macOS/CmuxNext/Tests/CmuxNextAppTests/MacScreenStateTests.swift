@@ -1,5 +1,4 @@
 @testable import CmuxNextMacScreen
-import CmuxNextDevices
 import CmuxNextRemoteView
 import CmuxNextSettings
 import CmuxNextWakeups
@@ -165,33 +164,11 @@ struct MacScreenStateControlTests {
 
     /// A still screen (the host's fresh heartbeat counts no frame this Mac lacks) reads apart from a stall
     /// (frames the host sent that never arrived) and from a host gone quiet.
-    /// A socket stuck reconnecting says why its last attempt failed, so a probe's red names the cause.
-    @Test func aReconnectingHubSaysWhyItsLastAttemptFailed() {
-        #expect(MacScreenPages.connectionDetail(.reconnecting("socket connect timed out after 15 seconds"))
-            == "socket connect timed out after 15 seconds")
-        #expect(MacScreenPages.connectionDetail(.reconnecting(String(repeating: "x", count: 900)))?.count == 300)
-        for state: DeviceHubSocket.State in [.connected, .connecting, .disconnected, .replaced] {
-            #expect(MacScreenPages.connectionDetail(state) == nil)
-        }
-    }
-
     @Test func aStillScreenReadsApartFromAStall() {
         #expect(MacScreenPages.screenStill(hostFrames: 3, hostStatsAgeMs: 1200, decoded: 2, dropped: 1) == true)
         #expect(MacScreenPages.screenStill(hostFrames: 90, hostStatsAgeMs: 800, decoded: 2, dropped: 0) == false)
         #expect(MacScreenPages.screenStill(hostFrames: 3, hostStatsAgeMs: 9000, decoded: 3, dropped: 0) == false)
         #expect(MacScreenPages.screenStill(hostFrames: nil, hostStatsAgeMs: nil, decoded: 2, dropped: 0) == nil)
-    }
-
-    /// A still screen's last frames sit in the counter's unheard batch (the pane hears every 15th):
-    /// they still count as decoded, so 3 host frames on a still screen read as 3, not 1.
-    @Test func aStillScreensUnheardFramesCountAsDecoded() {
-        let counter = MacScreenFrameCounter()
-        #expect(counter.tick(frame: 1))
-        #expect(counter.take() == 1)
-        #expect(!counter.tick(frame: 2))
-        #expect(!counter.tick(frame: 3))
-        #expect(counter.uncounted == 2)
-        #expect(MacScreenPages.screenStill(hostFrames: 3, hostStatsAgeMs: 1700, decoded: 1 + Double(counter.uncounted), dropped: 0) == true)
     }
 
     /// A device tab reads its device, phase and timings; a home tab is not listed. The first
@@ -222,8 +199,6 @@ struct MacScreenStateControlTests {
         #expect(idle["window_id"] == CmuxNextSettings.JSONValue.null && idle["window_pid"] == CmuxNextSettings.JSONValue.null)
         #expect(idle["window_on_primary_display"]?.boolValue == false)
         #expect(idle["hub_session"] == CmuxNextSettings.JSONValue.null && idle["session_scope"] == CmuxNextSettings.JSONValue.null)
-        // Nothing asked the hub: no answer says how it approved.
-        #expect(idle["hub_approval"] == CmuxNextSettings.JSONValue.null)
 
         let start = ContinuousClock.now
         session.timings.connectStarted(at: Date(timeIntervalSince1970: 1_700_000_000), start)
@@ -231,7 +206,6 @@ struct MacScreenStateControlTests {
         let counter = MacScreenFrameCounter()
         session.frameCounter = counter
         let ms: UInt64 = 1_000_000
-        counter.sampledLuma(812.34)
         _ = counter.tick(frame: 1)
         _ = counter.tick(frame: 4, releasedAtNanos: 10 * ms, decodedAtNanos: 13 * ms)
         counter.shown(RemoteViewerFrameTimes(frame: 4, releasedAtNanos: 10 * ms, decodedAtNanos: 13 * ms, presentedAtNanos: 21 * ms))
@@ -245,10 +219,7 @@ struct MacScreenStateControlTests {
         session.reach(.frame)
         session.framePresented(size: CGSize(width: 1920, height: 1080))
 
-        // The hub's answer said a stored permission approved the request (no one on the host acted).
-        pages.tab("a")?.pane?.model.hub?.hubApproval = "permission"
         let live = try #require(try rows(pages, tab: "a").first)
-        #expect(live["hub_approval"]?.stringValue == "permission")
         #expect(live["phase"]?.stringValue == "ended", "a connect began: the phase is the session's")
         #expect(live["connect_started_at"]?.stringValue == "2023-11-14T22:13:20Z")
         // A picture showed: the read names the stage it reached and when each stage before it ended.
@@ -271,8 +242,6 @@ struct MacScreenStateControlTests {
         #expect(live["decode_present_ms"]?.objectValue?["p50"]?.doubleValue == 11)
         #expect(live["decode_present_ms"]?.objectValue?["count"]?.doubleValue == 1)
         #expect(live["unpresented_frames"]?.doubleValue == 1)
-        // The first frame's picture had content: the probe reads it as not flat.
-        #expect(live["first_luma_variance"]?.doubleValue == 812.3 && live["luma_variance"]?.doubleValue == 812.3)
         #expect(try rows(pages, tab: "other").isEmpty)
         pages.tabClosed("a")
         pages.tabClosed("home")

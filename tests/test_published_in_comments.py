@@ -56,18 +56,6 @@ class PublishedInTests(unittest.TestCase):
             self.assertEqual(module.main(), 0)
         subjects.assert_not_called()
 
-    def test_main_stops_starting_prs_past_its_budget(self):
-        # Tail run 46363374454 held its run 42 min for 40 PRs: past --budget no new PR starts, and the PRs left are named.
-        clock = iter([0.0, 1.0, 999.0, 999.0])
-        with patch.object(module, "git_subjects", return_value=["a (#1)", "b (#2)", "c (#3)"]), \
-                patch.object(module, "existing_comments", return_value=({}, set())), \
-                patch.object(module, "publish", return_value="written") as publish, \
-                patch.object(module.time, "monotonic", side_effect=lambda: next(clock)), \
-                patch.object(sys, "argv", ["x", "--repo", "o/r", "--since", "a" * 40, "--head", "b" * 40,
-                                           "--name", "NIGHTLY 1", "--url", "https://x/n", "--budget", "60"]):
-            self.assertEqual(module.main(), 0)
-        self.assertEqual([call.args[1] for call in publish.call_args_list], [1])
-
     def test_publication_lines_preserved_in_shared_status(self):
         nightly = module.build_line("nightly-next 2026101901", "https://x/n", "a" * 40)
         stable = module.build_line("v0.66.0", "https://x/v", "b" * 40)

@@ -137,7 +137,7 @@ fn open(
     if let Some(created) = frontend_created_before(mux, &steps, workspace)? {
         return Ok(created);
     }
-    let frontend = mux.clients.any_client_supports(FRONTEND_BROWSER_TABS_CAPABILITY);
+    let frontend = mux.control_clients.any_client_supports(FRONTEND_BROWSER_TABS_CAPABILITY);
     let candidates = mux.with_state(|state| right_side(state, workspace));
     let Some(candidates) = candidates else {
         return Err(ResourceError::not_found("workspace", workspace.as_str()));

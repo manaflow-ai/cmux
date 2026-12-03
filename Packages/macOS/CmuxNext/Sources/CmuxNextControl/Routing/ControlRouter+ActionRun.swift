@@ -226,9 +226,6 @@ extension ControlRouter {
                 if let target = request.target { reply["resolved"] = resolvedJSON(target, in: snapshot.topology) }
                 reply["created"] = .array(scope.created.compactMap { PublicIDTargetResolver.publicID(of: $0, in: snapshot.topology) }.map(JSONValue.string))
                 reply["sequence"] = JSONValue.number(Double(snapshot.topology.daemonSequence))
-                // Where the run's time went: `stage@ms` from the scope's creation (handler, work, daemon, snapshot),
-                // so a caller (the cloud-chat-attach probe) sees the app's share of a `show-tab --wait` without a log.
-                reply["stages"] = .array(scope.stageLog.map(JSONValue.string))
                 if let value { reply["result"] = value }
                 return mapReply(.object(reply))
             }

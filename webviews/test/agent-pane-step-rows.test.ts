@@ -90,11 +90,6 @@ await requireBrowserLane("agent-pane-step-rows.test.ts", async () => {
     kind,
     msg,
   }));
-  // The attach serves the prompt and the turn's start; `deliver` then sends its steps live. A chat
-  // opened mid-turn draws the work it read at open folded from its first frame, as the row store
-  // sends it (#53933, Leo: "they get folded/hidden anyways: so its quite pointless and a decent bit of
-  // waste to stream them in"); this file measures the steps of a turn the person watches.
-  const OPENED = 2;
   const session = {
     sessionId: CHAT,
     cwd: "/home/dev/cmux",
@@ -113,29 +108,13 @@ await requireBrowserLane("agent-pane-step-rows.test.ts", async () => {
       case "_acpmux/watch":
         return { sessions: [session] };
       case "_acpmux/attach":
-        return { session, lastSeq: OPENED, events: events.slice(0, OPENED) };
+        return { session, lastSeq: events.length, events };
       case "_acpmux/events":
         return { events: [], hasMore: false, lastSeq: events.length };
       default:
         return null;
     }
   }
-
-  const sockets = new Set<{ send(data: string): void }>();
-  /// Sends the running turn's steps live to every attached page, as acpmux pushes a watched turn's.
-  const deliver = () => {
-    for (const ws of sockets)
-      for (const event of events.slice(OPENED))
-        ws.send(JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/event", params: event }));
-  };
-  /// Loads the chat, waits for its prompt, then delivers the steps live.
-  const load = async (page: Page, timeout?: number) => {
-    sockets.clear();
-    await page.goto(url());
-    await page.getByText("Why does the release build fail?").first().waitFor({ timeout });
-    deliver();
-    await page.getByText("build-acpmux.sh").first().waitFor({ timeout });
-  };
 
   let daemon: ReturnType<typeof Bun.serve> | undefined;
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
@@ -148,7 +127,8 @@ await requireBrowserLane("agent-pane-step-rows.test.ts", async () => {
   const open = async (): Promise<Page> => {
     const page = await browser!.newPage({ viewport: { width: 900, height: 760 } });
     await pinLiveTurnRuns(page);
-    await load(page);
+    await page.goto(url());
+    await page.getByText("build-acpmux.sh").first().waitFor();
     // Rows place by their drawn heights a frame after they mount: two painted frames later they have.
     await installPaintedFrames(page);
     await page.evaluate(() => window.cmuxPaintFrame().then(() => window.cmuxPaintFrame()));
@@ -186,7 +166,6 @@ await requireBrowserLane("agent-pane-step-rows.test.ts", async () => {
       websocket: {
         message(ws, raw) {
           const message = JSON.parse(String(raw)) as { id?: number; method: string };
-          if (message.method === "_acpmux/attach") sockets.add(ws);
           if (message.id !== undefined)
             ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: answer(message.method) }));
         },
@@ -206,7 +185,8 @@ await requireBrowserLane("agent-pane-step-rows.test.ts", async () => {
       try {
         // The same look as the pages under test (it also passed with no pin: shards of 3aff677f6a5f).
         await pinLiveTurnRuns(warm);
-        await load(warm, 25_000);
+        await warm.goto(url());
+        await warm.getByText("build-acpmux.sh").first().waitFor({ timeout: 25_000 });
         await warm.close();
         break;
       } catch (error) {

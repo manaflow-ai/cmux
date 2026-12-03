@@ -19,9 +19,8 @@ extension PinCommands {
     /// Pins are layout tiles (not the legacy flag).
     var pinsAreTiles: Bool { doc.layoutUnavailableReason(layout) == nil }
 
-    /// Whether `workspace` shows pinned, in the model the sidebar draws: drawn in a window's Pinned reads pinned (Leo 2026-11-29).
+    /// Whether `workspace` shows pinned, in the model the sidebar draws.
     func isWorkspacePinned(_ workspace: WorkspaceModel) -> Bool {
-        if let ref = refs.ref(forWorkspace: workspace.id), context.services.windows.controllers.contains(where: { $0.sidebar.model.layout.isPinned(ref) }) { return true }
         // The sidebar document (pinning-DESIGN.md); a workspace it does not place yet: the daemon flag `setWorkspacePinned` sets.
         if let store = doc.store, store.isActive {
             return doc.item(workspace: workspace.id).map { store.records.isPinned(item: $0) } ?? workspace.pinned
@@ -32,10 +31,10 @@ extension PinCommands {
 
     /// Pins or unpins sidebar workspace `id`. Throws the refusal (no
     /// layout ref for the workspace, the owner refuses, or no pin
-    /// capability on its daemon). An Unpin the shown rows cannot map takes the item a window draws in Pinned (Leo 2026-11-29).
+    /// capability on its daemon).
     func setWorkspacePinned(_ id: String, pinned: Bool, origin: ActionOrigin) throws {
         if let store = doc.store, store.isActive {
-            if let item = doc.item(workspace: id) ?? (pinned ? nil : refs.ref(forWorkspace: id).flatMap { ref in context.services.windows.controllers.lazy.compactMap { $0.sidebar.model.layout.pinnedItem(ref)?.rawValue }.first }) {
+            if let item = doc.item(workspace: id) {
                 pinned ? store.pin([item], title: PinStrings.pinWorkspace) : store.unpin([item], title: PinStrings.unpinWorkspace)
                 // The document is the home daemon's: the workspace's own daemon (any session) gets the flag too.
                 return WorkspacePinFlags.live(owner: context.services.machines.workspace(id:)).mirror([id], pinned: pinned)

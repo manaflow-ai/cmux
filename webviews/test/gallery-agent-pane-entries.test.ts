@@ -162,14 +162,6 @@ await requireBrowserLane("gallery-agent-pane-entries.test.ts", async () => {
     // clipped; the artifact panel's first Open preview is scrolled out above the latest reply.
     { entry: "composer-row", variant: "fast-off", play: "steps", viewport: { width: 720, height: 300 } },
     { entry: "composer-row", variant: "fast-on", play: "steps", viewport: { width: 720, height: 300 } },
-    // The quiet row at Leo's width and narrower: one model name, one effort, no screen-reader words
-    // drawn, and the fit step holds still (ask-018206d8b6). "error": the play resizes the frame.
-    ...["quiet-row-bypass", "quiet-row-bypass-leo-width", "quiet-row-bypass-narrow"].map((variant): Case => ({
-      entry: "composer-row",
-      variant,
-      play: "error",
-      shows: has('.acpmux-composer-foot[data-footer-look="plain"] .acpmux-model'),
-    })),
     { entry: "composer-pickers", variant: "fast-mode", play: "steps", viewport: { width: 640, height: 260 } },
     // "error", not "steps": the panel opens beside the chat and narrows it, a layout shift by design.
     {

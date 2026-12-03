@@ -132,6 +132,6 @@ impl SegmentStarts {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "segment_starts_tests.rs"]
 mod tests;

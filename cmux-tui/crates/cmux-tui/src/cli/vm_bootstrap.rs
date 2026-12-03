@@ -112,12 +112,8 @@ pub(super) fn parse(tail: &[String], home: &str) -> Result<Headless, String> {
         }
     }
     if let Some(size) = size {
-        let (vcpus, memory) = cmux_cloud_handlers::args::create_size(&size).ok_or_else(|| {
-            format!("--size {size}: one of {}", cmux_cloud_handlers::args::size_words())
-        })?;
-        if let Some(note) = cmux_cloud_handlers::args::size_note(&size) {
-            eprintln!("cmux: {note}");
-        }
+        let (vcpus, memory) = cmux_cloud_handlers::args::create_size(&size)
+            .ok_or_else(|| format!("--size {size}: one of small, medium, large or xlarge"))?;
         create.extend([
             "--vcpus".into(),
             vcpus.to_string(),

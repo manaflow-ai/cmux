@@ -108,11 +108,6 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     /// layout takes no link drops. Links dragged out of a Home chat track the mouse themselves and
     /// use ``updateTabDrag(_:locationInWindow:removing:edgeDwell:)`` instead.
     public var linkDropHandler: ((_ url: URL, _ target: DropTarget, _ perform: Bool) -> Bool)?
-    /// What the current AppKit drag carries, read once per drag (`draggingSequenceNumber`): its
-    /// pasteboard never changes mid-drag, and AppKit waits for every `draggingUpdated`, so the
-    /// pasteboard server is asked once, not on every move of a Finder drag over the window.
-    /// `answers`: the App's yes or no per target in this drag.
-    var appKitDrag: LayoutAppKitDrag?
     /// Overlay sync observers by id (`observeOverlaySync`).
     var overlaySyncObservers: [Int: () -> Void] = [:]
     var nextOverlaySyncObserver = 0

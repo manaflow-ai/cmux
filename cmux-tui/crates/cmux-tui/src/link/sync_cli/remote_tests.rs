@@ -556,13 +556,12 @@ fn a_carrier_without_streams_gets_lines() {
 }
 
 /// A file in parts streams each part: an overwrite of the part file, then appends that name
-/// the revision before them, as the line writes do. The last part is past `STREAM_MIN_BYTES`,
-/// so it streams too (a smaller one goes as a line).
+/// the revision before them, as the line writes do.
 #[test]
 fn a_file_in_parts_streams_each_part() {
     let (_dir, socket, seen) = streaming_machine(json!(ZSTD_MACHINE), false);
     let mut remote = Remote::connect_negotiated(&socket).unwrap();
-    let data = noise(super::PART_BYTES * 2 + super::STREAM_MIN_BYTES + 4096);
+    let data = noise(super::PART_BYTES * 2 + 4096);
     remote.write("/work/big.bin", &mut data.as_slice(), 0o600).unwrap();
     let seen = seen.lock().unwrap();
     let modes: Vec<_> = seen

@@ -75,10 +75,6 @@ pub(crate) struct WindowDock {
     pub(crate) extent_permille: u16,
     #[serde(default)]
     pub(crate) hidden: bool,
-    /// Fields a newer build added that this one does not know, kept as written and saved
-    /// back, so an older client's edit never drops a newer client's dock settings.
-    #[serde(flatten)]
-    pub(crate) unread: serde_json::Map<String, serde_json::Value>,
 }
 
 fn default_extent() -> u16 {
@@ -93,7 +89,6 @@ impl WindowDock {
             mode: DockMode::Docked,
             extent_permille: DEFAULT_EXTENT_PERMILLE,
             hidden: false,
-            unread: serde_json::Map::new(),
         }
     }
 }

@@ -202,20 +202,6 @@ describe("device enrollment", () => {
     expect((await call(`/v1/meshes/${meshId}/devices`, key, "POST", await signedEnroll(meshId, "y", KEY_1))).status).toBe(409);
   });
 
-  it("spends mesh and ACL writes from their own rate bucket, so mesh churn cannot starve the tenant's VM creates", async () => {
-    // Production 2026-11-29: mesh ACL PUTs 429ed on the shared 60/min write bucket, which VM creates and pauses also spend.
-    await h.dispose();
-    await setup({ ratePerMinute: { write: 1, mesh: 2 } });
-    const key = await h.addKey(A, ALL_SCOPES);
-    const meshId = await createMesh(key);
-    expect((await putAcl(key, meshId, 0, [])).status).toBe(200);
-    const limited = await putAcl(key, meshId, 1, []);
-    expect(limited.status).toBe(429);
-    expect(await json(limited)).toMatchObject({ _tag: "QuotaExceeded", budget: "rate" });
-    // The write bucket is untouched by the mesh writes above.
-    expect((await h.request("/v1/vms", bearer(key), { method: "POST", body: {} })).status).toBe(201);
-  });
-
   it("refuses a device past the device.perMesh budget before any provider call", async () => {
     await h.dispose();
     await setup({ mesh: { budgets: { devicesPerMesh: 1 } } });

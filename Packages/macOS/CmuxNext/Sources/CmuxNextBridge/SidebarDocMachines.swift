@@ -28,17 +28,15 @@ public struct SidebarDocMachines {
     }
 
     /// The workspace `id` and the store holding it (the local store first).
-    private func workspace(id: String) -> (WorkspaceModel, DaemonStore)? { Self.workspace(id: id, in: stores()) }
-    private static func workspace(id: String, in stores: [DaemonStore]) -> (WorkspaceModel, DaemonStore)? {
-        stores.lazy.compactMap { store in store.workspace(id: id).map { ($0, store) } }.first
+    private func workspace(id: String) -> (WorkspaceModel, DaemonStore)? {
+        stores().lazy.compactMap { store in store.workspace(id: id).map { ($0, store) } }.first
     }
 
     /// The confirmed document item that places sidebar workspace `id`. A workspace only a pending change places (its
     /// adopt still on the way) has none: a later change names it by its adopt again (`adoptRef`), so it does not depend
     /// on the earlier change reaching the daemon first (a pin, an archive, a drag or a reorder right after Cmd-N).
-    public func item(workspace id: String) -> String? { item(workspace: id, in: stores()) }
-    private func item(workspace id: String, in stores: [DaemonStore]) -> String? {
-        guard let store = document(), let (workspace, daemon) = Self.workspace(id: id, in: stores),
+    public func item(workspace id: String) -> String? {
+        guard let store = document(), let (workspace, daemon) = workspace(id: id),
               let ref = SidebarDocSections.ref(of: workspace, session: daemon.registryID),
               let item = store.shown?.items[ref], store.records.items[item] != nil else { return nil }
         return item
@@ -47,12 +45,9 @@ public struct SidebarDocMachines {
     /// The drag half while the document is active.
     public func drag() -> SidebarDocDrag? {
         guard let store = document(), store.isActive, store.shown != nil else { return nil }
-        // The machines' stores once per drag half, not once per row: a pass asks every row's item (`markingDocMarks`),
-        // and each ask rebuilt every machine's list (40 of 356 main-thread samples on Leo's 649-machine NIGHTLY, 2026-11-29).
-        let stores = stores()
         return SidebarDocDrag(document: store, item: { key in
             switch key {
-            case .workspace(let id): item(workspace: id.rawValue, in: stores)
+            case .workspace(let id): item(workspace: id.rawValue)
             case .group(let group): group.rawValue
             default: nil
             }
@@ -62,7 +57,7 @@ public struct SidebarDocMachines {
             case .machine(let machine): self.machine(machine.rawValue)?.registryID.flatMap { store.shown?.machineSections[$0] }
             }
         }, begin: { store.acceptance(dragging: $0) }, drop: { store.move($0, to: $1, title: SidebarDocStore.moveTitle) }, adoptRef: { id in
-            guard let (workspace, daemon) = Self.workspace(id: id.rawValue, in: stores), let ref = SidebarDocSections.ref(of: workspace, session: daemon.registryID) else { return nil }
+            guard let (workspace, daemon) = workspace(id: id.rawValue), let ref = SidebarDocSections.ref(of: workspace, session: daemon.registryID) else { return nil }
             return ["session_id": ref.sessionID, "workspace_id": ref.workspaceID, "workspace_key": workspace.key?.rawValue ?? workspace.id]
         })
     }

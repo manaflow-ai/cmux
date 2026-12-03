@@ -180,22 +180,17 @@ const openCode = [
 
 async function mount(
   model: string | undefined = "opencode/deepseek-v4-pro",
-  {
-    catalog = openCode,
-    fixed = true,
-    harness = "opencode",
-  }: { catalog?: typeof openCode; fixed?: boolean; harness?: string } = {},
+  { catalog = openCode, fixed = true }: { catalog?: typeof openCode; fixed?: boolean } = {},
 ) {
   const { createRoot } = await import("react-dom/client");
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const landed: string[] = [];
-  const switched: string[] = [];
   root = createRoot(host);
   await act(async () =>
     root!.render(
       <ModelPicker
         catalog={catalog}
-        harness={harness}
+        harness="opencode"
         model={model}
         label="DeepSeek V4 Pro"
         efforts={[]}
@@ -203,16 +198,13 @@ async function mount(
         harnessFixed={fixed}
         quick={{}}
         onLand={(id) => landed.push(id)}
-        onHarness={(nextHarness) => {
-          switched.push(nextHarness);
-        }}
         onEffort={() => undefined}
       />,
     ),
   );
   await act(async () => host.querySelector<HTMLButtonElement>('[data-menu="Model"]')!.click());
   await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
-  return { landed, switched };
+  return { landed };
 }
 
 const menus = () => [...dom.window.document.querySelectorAll<HTMLElement>(".acpmux-quick-menu")];
@@ -390,86 +382,6 @@ test("Starred lists a model once when several of its providers are starred", asy
   expect(starred).not.toBeNull();
   await act(async () => starred.click());
   expect(colRows().map(colName)).toEqual(["DeepSeek V4 Pro"]);
-});
-
-test("Starred lists each model once when multiple routes or harnesses share the same model ids", async () => {
-  const catalog = [
-    {
-      id: "claude",
-      name: "Claude Code",
-      models: [
-        { id: "claude-opus-5-5", name: "Opus 5.5" },
-        { id: "claude-fable-5-2", name: "Fable 5.2" },
-      ],
-    },
-    {
-      id: "antigravity",
-      name: "Antigravity",
-      models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }],
-    },
-    {
-      id: "claude-sr2",
-      name: "Claude Code SR2",
-      models: [
-        { id: "claude-opus-5-5", name: "Opus 5.5" },
-        { id: "claude-fable-5-2", name: "Fable 5.2" },
-      ],
-    },
-    {
-      id: "copilot",
-      name: "GitHub Copilot",
-      models: [{ id: "claude-opus-5-5", name: "Opus 5.5" }],
-    },
-  ];
-  dom.window.localStorage.setItem(
-    "cmux.model-picker.favorites",
-    JSON.stringify(["claude-opus-5-5", "claude-fable-5-2", "gemini-4-neon"]),
-  );
-  await mount("claude-opus-5-5", { catalog, fixed: false, harness: "claude" });
-  const starred = colTab("Starred")!;
-  expect(starred).not.toBeNull();
-  await act(async () => starred.click());
-  expect(colRows().map(colName)).toEqual(["Opus 5.5", "Fable 5.2", "Gemini 4 Neon"]);
-  expect(colRows()[0]!.getAttribute("aria-selected")).toBe("true");
-});
-
-test("Starred prefers the running route when a later route shares a starred model id", async () => {
-  const catalog = [
-    {
-      id: "claude",
-      name: "Claude Code",
-      models: [
-        { id: "claude-opus-5-5", name: "Opus 5.5" },
-        { id: "claude-fable-5-2", name: "Fable 5.2" },
-      ],
-    },
-    {
-      id: "antigravity",
-      name: "Antigravity",
-      models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }],
-    },
-    {
-      id: "claude-sr2",
-      name: "Claude Code SR2",
-      models: [
-        { id: "claude-opus-5-5", name: "Opus 5.5" },
-        { id: "claude-fable-5-2", name: "Fable 5.2" },
-      ],
-    },
-  ];
-  dom.window.localStorage.setItem(
-    "cmux.model-picker.favorites",
-    JSON.stringify(["claude-opus-5-5", "claude-fable-5-2", "gemini-4-neon"]),
-  );
-  const { landed, switched } = await mount("claude-opus-5-5", { catalog, fixed: false, harness: "claude-sr2" });
-  const starred = colTab("Starred")!;
-  await act(async () => starred.click());
-  expect(colRows().map(colName)).toEqual(["Opus 5.5", "Fable 5.2", "Gemini 4 Neon"]);
-  expect(colRows()[0]!.getAttribute("aria-selected")).toBe("true");
-  // Picking Fable 5.2 lands on the running route in place rather than switching to the earlier route.
-  await act(async () => colRows()[1]!.click());
-  expect(landed).toEqual(["claude-fable-5-2"]);
-  expect(switched).toEqual([]);
 });
 
 test("Legacy models name each model's provider and tag", async () => {

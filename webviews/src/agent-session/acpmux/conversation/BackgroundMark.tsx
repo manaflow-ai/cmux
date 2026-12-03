@@ -6,7 +6,6 @@
 // `background_task_update` changes this row, in whichever turn it sits; it never adds a second one
 // (direct.ts `markBackgroundCall`, Leo 2026-10-20).
 import { useT } from "../i18n";
-import { tagWord } from "./tagWord";
 import type { AcpmuxBackgroundState } from "../model";
 
 export function BackgroundMark({ background }: { background: AcpmuxBackgroundState }) {
@@ -29,7 +28,7 @@ export function BackgroundMark({ background }: { background: AcpmuxBackgroundSta
     case "failed":
       return (
         <span className="cv-command__failed" data-state="failed">
-          {tagWord(t("tools.failed"))}
+          {t("tools.failed")}
         </span>
       );
     default:

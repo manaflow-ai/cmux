@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! A streamed token's `session/update` line is built once, however many connections are attached
 //! to its chat (HOT PATH AUDIT area F, row A4, handoff/hot-path-audit/stream/AUDIT.md). Each
 //! attached connection copied the record's params, merged its `_meta` and encoded the line again:

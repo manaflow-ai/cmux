@@ -124,7 +124,7 @@ pub(crate) fn remote_refusal(peer: &str) -> RpcError {
 impl Hub {
     /// The session's revision: its log's last sequence (`lastSeq`).
     pub(crate) fn revision(session: &Session) -> u64 {
-        session.read_meta(|m| m.last_seq)
+        session.meta().last_seq
     }
 
     /// Stop the session as `kill` does, or refuse when the condition does not hold.
@@ -266,6 +266,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "stop_if_idle_tests.rs"]
 mod stop_if_idle_tests;

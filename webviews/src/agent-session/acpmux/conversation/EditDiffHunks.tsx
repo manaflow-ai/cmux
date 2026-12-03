@@ -7,7 +7,6 @@ import type { TurnFile } from "../diff";
 import { AGENT_DIFF_THEME, AGENT_DIFF_THEME_LIGHT, diffUnsafeCSS, registerAgentDiffTheme } from "../diffTheme";
 import { isHighlighted } from "../shikiLanguages";
 import { useT } from "../i18n";
-import { codeCacheKey } from "./codeCacheKey";
 import { paneHighlightPool } from "./highlightPool";
 import { PIERRE_BLOCK_CSS } from "./sideways";
 
@@ -74,9 +73,7 @@ export function EditDiffHunks({ file, patches, wrap }: { file: TurnFile; patches
   const diffs = useMemo(
     () =>
       patchText.split("\0").map((patch) => {
-        // Keyed by its patch text and language, so a card built again (scrolled back into view) draws its
-        // highlight from the pool's cache, not plain lines until the worker answers (codeCacheKey.ts).
-        const parsed = { ...getSingularPatch(patch), cacheKey: `diff:${codeCacheKey(patch, language)}` };
+        const parsed = getSingularPatch(patch);
         return highlighted ? parsed : setLanguageOverride(parsed, "text");
       }),
     [patchText, highlighted],

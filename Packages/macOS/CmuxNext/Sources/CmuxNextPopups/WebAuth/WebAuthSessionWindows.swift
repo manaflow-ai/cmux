@@ -23,9 +23,6 @@ package final class WebAuthSessionWindows: WebAuthSessionOpening {
     private let activeLook: ActiveLookScope?
     private let present: @MainActor (NSWindow, WindowActivation.Intent) -> Void
     private(set) var windows: [UUID: WebAuthSessionWindow] = [:]
-    /// A sign-in's window ended (its callback, its close button, Escape, the system cancelling): the app's palette comes
-    /// back from stepping aside for it.
-    package var onSessionEnded: (@MainActor () -> Void)?
 
     /// - Parameters:
     ///   - host: The app's services: the Chromium page and links out.
@@ -65,7 +62,6 @@ package final class WebAuthSessionWindows: WebAuthSessionOpening {
             present: present
         ) { [weak self] id in
             self?.windows[id] = nil
-            self?.onSessionEnded?()
         }
         windows[request.id] = window
         window.start()

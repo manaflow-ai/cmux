@@ -1,7 +1,7 @@
 //! The `chief_home` ops past home resolution: records, archived and cloud Chiefs, the app acpmux move,
 //! the directory, the hosted Chief, adoption and the old-Chief migration.
 
-use super::{acpmux, adoption, directory, hosted, hosted_copy, migration, records};
+use super::{acpmux, adoption, directory, hosted, migration, records};
 use crate::ops::{OpError, parse, reply};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -477,7 +477,6 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             let request: hosted::FailureInputs = parse(request)?;
             reply(&hosted::failure(&request))
         }
-        name if name.starts_with("hosted_copy_") => hosted_copy::call(name, request),
         "adoption_plan" => {
             let request: adoption::PlanInputs = parse(request)?;
             reply(&adoption::plan(&request))

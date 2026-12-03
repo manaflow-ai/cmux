@@ -15,14 +15,9 @@
 use crate::store::SessionMeta;
 use serde_json::Value;
 
-/// A session's `modes` as clients get them: [`permission_modes`] of its modes and config options,
-/// with any synthetic full-access stand-in row (`start_mode::augment_standin_modes`) included so
-/// restored or persisted sessions expose the same menu as freshly started ones.
+/// A session's `modes` as clients get them: [`permission_modes`] of its modes and config options.
 pub(crate) fn of_session(meta: &SessionMeta) -> Option<Value> {
-    let mut modes = permission_modes(meta.modes.as_ref(), meta.config_options.as_deref())?;
-    let family = crate::web_modes::family_of(meta);
-    super::start_mode::augment_standin_modes(&family, &mut modes);
-    Some(modes)
+    permission_modes(meta.modes.as_ref(), meta.config_options.as_deref())
 }
 
 /// `modes` (an ACP `SessionModeState`), unless its modes only copy one of `config_options` that
@@ -71,6 +66,6 @@ fn same_values(values: &[&str], ids: &[&str]) -> bool {
     !values.is_empty() && values == ids.iter().copied().collect()
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "permission_modes_tests.rs"]
 mod tests;

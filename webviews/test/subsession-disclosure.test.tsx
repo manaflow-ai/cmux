@@ -118,7 +118,7 @@ test("three adjacent starts render as one collapsed group row", () => {
     />,
   );
   expect((html.match(/class="cv-disclosure"/g) ?? []).length).toBe(1);
-  expect(html).toContain("Started 3 sub-sessions: msg-fold, picker-polish, and cloud-demo");
+  expect(html).toContain("Started 3 sub-sessions: msg-fold, picker-polish, cloud-demo");
 });
 
 test("collapsed groups follow child sessions after their start calls finish", async () => {
@@ -526,9 +526,9 @@ test("group labels translate the complete sentence and choose the count's plural
   root = createRoot(container);
   for (const [language, names, expected] of [
     ["en", ["tests"], "Started 1 sub-session: tests"],
-    ["en", ["tests", "docs", "lint"], "Started 3 sub-sessions: tests, docs, and lint"],
-    ["de", ["tests", "docs", "lint"], "3 Untersitzungen gestartet: tests, docs und lint"],
-    ["ja", ["tests", "docs", "lint"], "3 件のサブセッションを開始: tests、docs、lint"],
+    ["en", ["tests", "docs", "lint"], "Started 3 sub-sessions: tests, docs, lint"],
+    ["de", ["tests", "docs", "lint"], "3 Untersitzungen gestartet: tests, docs, lint"],
+    ["ja", ["tests", "docs", "lint"], "3 件のサブセッションを開始: tests, docs, lint"],
   ] as const) {
     await act(async () => {
       setPaneLanguage(language);

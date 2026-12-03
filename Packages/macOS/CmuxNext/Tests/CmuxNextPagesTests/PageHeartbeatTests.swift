@@ -26,26 +26,6 @@ struct PageHeartbeatTests {
         #expect(edits == [false, false, false, true])
     }
 
-    /// Leo, 2026-11-29: "every now and then the entire chat re-renders". A page asks the host whether the
-    /// person can see it before it reloads itself (hiddenRebuild.ts); the host answers from its view,
-    /// not from Chromium's flapping `visibilityState`. Unwired, it answers in sight: the page keeps its document.
-    @Test func aPageAsksTheHostWhetherItIsInSight() async {
-        let router = PageRouter(descriptor: Self.descriptor, routes: [])
-        let call: (Int) async -> JSONValue = { id in
-            await router.handle(["t": "call", "id": .number(Double(id)), "op": .string(PageNativeOp.pageSight), "params": [:]])
-        }
-        var reply = await call(1)
-        #expect(reply["t"]?.stringValue == "ok", "\(reply)")
-        #expect(reply["value"]?["inSight"]?.boolValue == true, "\(reply)")
-        var seen = false
-        router.inSight = { seen }
-        reply = await call(2)
-        #expect(reply["value"]?["inSight"]?.boolValue == false, "\(reply)")
-        seen = true
-        reply = await call(3)
-        #expect(reply["value"]?["inSight"]?.boolValue == true, "\(reply)")
-    }
-
     /// Codex's review of #39247 at 5e952b6 (F1): the Cloud page's file editor keeps its text only in
     /// the page; its beat's `edits` holds the page against app health's reload until a beat clears it.
     @Test func aPageThatReportsUnsavedEditsIsNotReloadedAway() async throws {

@@ -105,15 +105,12 @@ extension NSMenu {
         let size = drawnSize
         let frame = PopupPlacement.frame(anchor: anchor, size: size, preferred: .below,
                                          trailing: rtl, screen: viewport, gap: 0, margin: 0).frame
-        // cmux-design-core's `overlay.pointerMenu`: whether AppKit must track inside the viewport,
-        // and the top-leading corner AppKit puts at the point when there is no positioning item.
-        let request = PointerMenuRequest(frame: WireRect(frame), menuWidth: size.width, menuHeight: size.height,
-                                         viewport: WireRect(viewport), rtl: rtl)
-        let menu = DesignCore.value("overlay.pointerMenu", request, as: PointerMenuReply.self,
-                                    else: PointerMenuReply(confines: false, corner: .init(x: frame.minX, y: frame.maxY)))
-        if menu.confines { confineTracking(to: viewport) }
+        if size.height > viewport.height || size.width > viewport.width {
+            confineTracking(to: viewport)
+        }
         defer { restoreTrackingDelegate() }
-        let corner = CGPoint(x: menu.corner.x, y: menu.corner.y)
+        // With no positioning item AppKit puts the menu's top-leading corner at the point.
+        let corner = CGPoint(x: rtl ? frame.maxX : frame.minX, y: frame.maxY)
         popUp(positioning: nil, at: view.convert(window.convertPoint(fromScreen: corner), from: nil), in: view)
     }
 
@@ -128,22 +125,4 @@ extension NSMenu {
         for (index, item) in alternates { insertItem(item, at: index) }
         return CGSize(width: full.width, height: height)
     }
-}
-
-private nonisolated struct PointerMenuRequest: Encodable {
-    let frame: WireRect
-    let menuWidth: Double
-    let menuHeight: Double
-    let viewport: WireRect
-    let rtl: Bool
-}
-
-private nonisolated struct PointerMenuReply: Decodable {
-    nonisolated struct Corner: Decodable {
-        let x: Double
-        let y: Double
-    }
-
-    let confines: Bool
-    let corner: Corner
 }

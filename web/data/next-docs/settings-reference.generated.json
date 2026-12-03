@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 895,
+  "count": 860,
   "sections": [
     {
       "id": "general",
@@ -273,14 +273,6 @@
             "max": 2,
             "unit": "fraction"
           }
-        },
-        {
-          "key": "agents.additionalDirectories",
-          "title": "Folders Every Chat Sees",
-          "help": "Added to every new chat's Sources. Use full or ~/ paths.",
-          "kind": "folder_list",
-          "default": [],
-          "group": "Agent Chat"
         },
         {
           "key": "agents.appControl",
@@ -633,70 +625,6 @@
           ]
         },
         {
-          "key": "agents.defaults.claude.effort",
-          "title": "Claude Code Effort for New Chats",
-          "help": "How hard a new chat thinks. Last Used keeps the last effort you picked.",
-          "kind": "choice",
-          "default": "auto",
-          "group": "Agent Chat",
-          "values": [
-            "auto",
-            "low",
-            "medium",
-            "high",
-            "xhigh",
-            "max"
-          ]
-        },
-        {
-          "key": "agents.defaults.claude.model",
-          "title": "Claude Code Model for New Chats",
-          "help": "A model id such as claude-opus-5-5. Empty starts on the last model you picked.",
-          "kind": "text",
-          "default": "",
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agents.defaults.codex.effort",
-          "title": "Codex Effort for New Chats",
-          "help": "How hard a new chat thinks. Last Used keeps the last effort you picked.",
-          "kind": "choice",
-          "default": "auto",
-          "group": "Agent Chat",
-          "values": [
-            "auto",
-            "low",
-            "medium",
-            "high",
-            "xhigh",
-            "max"
-          ]
-        },
-        {
-          "key": "agents.defaults.codex.model",
-          "title": "Codex Model for New Chats",
-          "help": "A model id such as gpt-6.2-sol. Empty starts on the last model you picked.",
-          "kind": "text",
-          "default": "",
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agents.env",
-          "title": "Agent Environment",
-          "help": "Variables every new chat's agent and its tools get. A value an agent profile already sets wins.",
-          "kind": "string_map",
-          "default": {},
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agents.envExclude",
-          "title": "Hidden from Agents",
-          "help": "Variable names agents never get, such as AWS_SECRET_ACCESS_KEY or AWS_*.",
-          "kind": "string_list",
-          "default": [],
-          "group": "Agent Chat"
-        },
-        {
           "key": "agents.guidance.claude",
           "title": "cmux Guidance for Claude Code",
           "help": "Tells new Claude Code chats how cmux shows plans, side sessions and recaps.",
@@ -757,94 +685,6 @@
           "group": "Agent Sessions"
         },
         {
-          "key": "agents.providers.claude.args",
-          "title": "Claude Code Launch Arguments",
-          "help": "Arguments added when cmux starts Claude Code, one per entry.",
-          "kind": "string_list",
-          "default": [],
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agents.providers.claude.env",
-          "title": "Claude Code Environment",
-          "help": "Variables Claude Code starts with. Keep keys and tokens out: use cmux harness secret.",
-          "kind": "string_map",
-          "default": {},
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agents.providers.claude.home",
-          "title": "Claude Code Home Folder",
-          "help": "Where Claude Code keeps its settings and sign-in (CLAUDE_CONFIG_DIR). Empty uses ~/.claude.",
-          "kind": "text",
-          "default": "",
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agents.providers.claude.path",
-          "title": "Claude Code Program",
-          "help": "The Claude Code program new chats run. Empty uses the one on your PATH.",
-          "kind": "text",
-          "default": "",
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agents.providers.codex.args",
-          "title": "Codex Launch Arguments",
-          "help": "Arguments added when cmux starts Codex, one per entry.",
-          "kind": "string_list",
-          "default": [],
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agents.providers.codex.env",
-          "title": "Codex Environment",
-          "help": "Variables Codex starts with. Keep keys and tokens out: use cmux harness secret.",
-          "kind": "string_map",
-          "default": {},
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agents.providers.codex.home",
-          "title": "Codex Home Folder",
-          "help": "Where Codex keeps its settings and sign-in (CODEX_HOME). Empty uses ~/.codex.",
-          "kind": "text",
-          "default": "",
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agents.providers.codex.path",
-          "title": "Codex Program",
-          "help": "The Codex program new chats run. Empty uses the one on your PATH.",
-          "kind": "text",
-          "default": "",
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agents.sandbox.mode",
-          "title": "Agent Sandbox",
-          "help": "Workspace Only keeps agents' writes inside their workspace and turns full-access modes off.",
-          "kind": "choice",
-          "default": "permissionMode",
-          "group": "Agent Chat",
-          "values": [
-            "permissionMode",
-            "workspaceWrite"
-          ]
-        },
-        {
-          "key": "agents.sandbox.network",
-          "title": "Sandbox Network",
-          "help": "Allow lets Codex's workspace sandbox reach the network.",
-          "kind": "choice",
-          "default": "harness",
-          "group": "Agent Chat",
-          "values": [
-            "harness",
-            "allow"
-          ]
-        },
-        {
           "key": "agents.subsessions.answerQuestions",
           "title": "Let Sessions Answer Their Sub-sessions' Questions",
           "help": "When an agent in a sub-session asks a question, the session that started it can answer, and the answer shows who gave it. Permission requests always wait for you. Off: only you answer.",
@@ -898,19 +738,6 @@
             "max": 1000,
             "unit": "count"
           }
-        },
-        {
-          "key": "agents.titles.model",
-          "title": "Text Generation Model",
-          "help": "The Claude model that writes chat titles and summaries.",
-          "kind": "choice",
-          "default": "haiku",
-          "group": "Agent Chat",
-          "values": [
-            "haiku",
-            "sonnet",
-            "opus"
-          ]
         },
         {
           "key": "agents.trust.autoTrust",
@@ -2001,30 +1828,6 @@
           "group": "Agent Sessions"
         },
         {
-          "key": "sessions.lockdown",
-          "title": "Lockdown Mode",
-          "help": "Turns off Cloud and computer use, and runs only the agents and models listed below.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Agent Sessions"
-        },
-        {
-          "key": "sessions.lockdownHarnesses",
-          "title": "Lockdown Agents",
-          "help": "Agent ids such as claude, codex, comma separated. Empty allows every agent.",
-          "kind": "text",
-          "default": "",
-          "group": "Agent Sessions"
-        },
-        {
-          "key": "sessions.lockdownModels",
-          "title": "Lockdown Models",
-          "help": "Model ids or prefixes such as claude-opus, comma separated. Empty allows every model.",
-          "kind": "text",
-          "default": "",
-          "group": "Agent Sessions"
-        },
-        {
           "key": "sessions.promptSuggestions",
           "title": "Suggest Follow-Up Tasks",
           "help": "Agents suggest next tasks you can start as child chats.",
@@ -2323,14 +2126,6 @@
             "canary",
             "dev"
           ]
-        },
-        {
-          "key": "updates.checkExtensions",
-          "title": "Check for Extension Updates",
-          "help": "Checks your installed extensions for new versions every few hours and sends a notification when one is available.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Updates"
         },
         {
           "key": "updates.daemon",
@@ -2812,19 +2607,6 @@
           ]
         },
         {
-          "key": "agentPane.display.liveLineTokens",
-          "title": "Tokens on the Working Line",
-          "help": "Show how many tokens a running turn has written so far, after its time.",
-          "kind": "choice",
-          "default": "off",
-          "group": "Agent Chat",
-          "values": [
-            "off",
-            "total",
-            "split"
-          ]
-        },
-        {
           "key": "agentPane.display.minimap",
           "title": "Chat Minimap",
           "help": "What runs down the chat's edge.",
@@ -2846,27 +2628,6 @@
           "group": "Agent Chat"
         },
         {
-          "key": "agentPane.display.modelMenu.accountRow",
-          "title": "Account Row in Model Menu",
-          "help": "The compact model menu offers the chat's account. Off, switch accounts from the sidebar's account menu or Settings.",
-          "kind": "toggle",
-          "default": true,
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agentPane.display.modelMenu.searchField",
-          "title": "Model Menu Search Field",
-          "help": "When the compact model menu shows its search field. Typing a model's name filters the list whichever you pick.",
-          "kind": "choice",
-          "default": "always",
-          "group": "Agent Chat",
-          "values": [
-            "always",
-            "typed",
-            "long"
-          ]
-        },
-        {
           "key": "agentPane.display.modelPickerStyle",
           "title": "Model Picker Style",
           "help": "List shows every harness and its models. Menu is a compact menu with the models, an Effort submenu and Fast mode.",
@@ -2877,14 +2638,6 @@
             "list",
             "menu"
           ]
-        },
-        {
-          "key": "agentPane.display.ownHarnessUpdatesOnly",
-          "title": "Only This Chat's Agent Updates",
-          "help": "The model menu offers an update for this chat's agent only, not for every agent on this Mac.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Agent Chat"
         },
         {
           "key": "agentPane.display.promptCoach",
@@ -3008,6 +2761,14 @@
             "overlay",
             "inline"
           ]
+        },
+        {
+          "key": "agentPane.display.sessionInfo.sections.carried",
+          "title": "Session Info: Carried memory",
+          "help": "The MCP servers and carried the chat has.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Agent Chat"
         },
         {
           "key": "agentPane.display.sessionInfo.sections.changes",
@@ -3185,19 +2946,6 @@
             "min": 600,
             "max": 4000,
             "unit": "milliseconds"
-          }
-        },
-        {
-          "key": "agentPane.display.thinking.shimmerSteps",
-          "title": "Shimmer Steps",
-          "help": "Moves the continuous shimmer in this many even steps a pass. 0 glides it smoothly.",
-          "kind": "number",
-          "default": 0,
-          "group": "Agent Chat",
-          "range": {
-            "min": 0,
-            "max": 120,
-            "unit": "count"
           }
         },
         {
@@ -4448,18 +4196,6 @@
           ]
         },
         {
-          "key": "appearance.statusIndicator.pulse",
-          "title": "Pulse",
-          "help": "How a pulsing status dot fades. Stepped holds, then dims in even steps.",
-          "kind": "choice",
-          "default": "smooth",
-          "group": "Loading Indicator",
-          "values": [
-            "smooth",
-            "stepped"
-          ]
-        },
-        {
           "key": "appearance.statusIndicator.showAgentWorkingOnTabs",
           "title": "Show Agent Working on Tabs",
           "help": "Three dots take the tab's icon place while an agent works.",
@@ -5081,14 +4817,6 @@
           "kind": "toggle",
           "default": false,
           "group": "Diff Viewer"
-        },
-        {
-          "key": "experiments.chat_render_pipeline",
-          "title": "Chat Render Pipeline",
-          "help": "Skip rendering offscreen rows from completed turns while keeping their place in the chat.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Agent Chat"
         },
         {
           "key": "focus.inactiveTabStyle",
@@ -5896,14 +5624,6 @@
             "app",
             "account"
           ]
-        },
-        {
-          "key": "sidebar.relativeTimestamps",
-          "title": "Relative Timestamps",
-          "help": "With Show Timestamps on, a change today reads as its age, such as 5m or 2h, not its time.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Sidebar"
         },
         {
           "key": "sidebar.sectionLook",
@@ -7133,14 +6853,6 @@
           ]
         },
         {
-          "key": "browser.agents.openSignedOut",
-          "title": "Open Agent Tabs Signed Out",
-          "help": "Agent tabs open in the Agents profile, signed in nowhere, until you lend a site. Off, they use the workspace's profile.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Agent Input"
-        },
-        {
           "key": "browser.builtInAdBlocker",
           "title": "Built-in uBlock Origin",
           "help": "Blocks ads and trackers in Chromium tabs. Takes effect after cmux restarts.",
@@ -7612,17 +7324,7 @@
           "title": "Site Engines",
           "help": "Sites that always open in chromium or webkit, such as spotify.com.",
           "kind": "string_map",
-          "default": {
-            "amazon.com/gp/video": "webkit",
-            "disneyplus.com": "webkit",
-            "hulu.com": "webkit",
-            "max.com": "webkit",
-            "music.apple.com": "webkit",
-            "netflix.com": "webkit",
-            "primevideo.com": "webkit",
-            "spotify.com": "webkit",
-            "tv.apple.com": "webkit"
-          },
+          "default": {},
           "group": "Engine"
         },
         {
@@ -8698,14 +8400,6 @@
           "group": "iPhone"
         },
         {
-          "key": "mobile.siteDataHandoff",
-          "title": "Share Cookies and Site Data on iPhone",
-          "help": "When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site.",
-          "kind": "toggle",
-          "default": false,
-          "group": "iPhone"
-        },
-        {
           "key": "mobile.terminalSizing",
           "title": "Terminal Size When Shared",
           "help": "The size of a terminal shown on this Mac and a phone at once.",
@@ -8804,9 +8498,9 @@
         {
           "key": "cloud.useMyGitHubLogin",
           "title": "Use My GitHub Login on Cloud Machines",
-          "help": "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
+          "help": "Cloud machines use the cmux GitHub App by default. Turn this on to share this Mac’s personal GitHub CLI login with machines you start. To remove a shared login, run cmux github login forget on that machine.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Cloud Workspaces"
         },
         {
@@ -8938,6 +8632,14 @@
           "help": "Inspect Element and ⌥⌘I in chats, Home, Markdown and Settings.",
           "kind": "toggle",
           "default": true,
+          "group": "Developer Tools"
+        },
+        {
+          "key": "developerTools.overloadNotice",
+          "title": "Overload Warning in Chats",
+          "help": "Shows a banner above the composer when this Mac's load or swap is too high.",
+          "kind": "toggle",
+          "default": false,
           "group": "Developer Tools"
         },
         {
@@ -9085,22 +8787,6 @@
           "group": "Experiments"
         },
         {
-          "key": "experiments.feed",
-          "title": "Feed",
-          "help": "Read every update in one feed: agents that finished or wait on you, approvals, pull requests, CI and notifications, newest first.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Experiments"
-        },
-        {
-          "key": "experiments.findGlass",
-          "title": "Find Glass",
-          "help": "The find bar in chats sits on the same glass as the app's own find bar.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Experiments"
-        },
-        {
           "key": "experiments.foldSummaryCounts",
           "title": "Fold Summary Counts",
           "help": "A finished turn's Worked for line also says what it hides, such as ran 4 commands, edited 2 files.",
@@ -9149,19 +8835,6 @@
           "group": "Experiments"
         },
         {
-          "key": "experiments.lookDescriptions",
-          "title": "Look Descriptions",
-          "help": "How each look in the Looks gallery is described.",
-          "kind": "choice",
-          "default": "phrase",
-          "group": "Experiments",
-          "values": [
-            "phrase",
-            "name",
-            "tagged"
-          ]
-        },
-        {
           "key": "experiments.menuRowStates",
           "title": "Menu Row States",
           "help": "Menu rows that are unavailable say why, and rows that start work show their progress.",
@@ -9203,14 +8876,6 @@
           "key": "experiments.quietConnect",
           "title": "Quiet Connections",
           "help": "Hide Resuming… and connection waits that end within 10 seconds.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Experiments"
-        },
-        {
-          "key": "experiments.quietToasts",
-          "title": "Quiet Toasts",
-          "help": "Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead.",
           "kind": "toggle",
           "default": false,
           "group": "Experiments"
@@ -9328,25 +8993,9 @@
           "group": "Labs"
         },
         {
-          "key": "labs.automations",
-          "title": "Automations",
-          "help": "Show the cloud automations and webhook editor in Settings. Still being shaped.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Labs"
-        },
-        {
           "key": "labs.bundledCodexAppServer",
           "title": "Use Bundled Codex App Server",
           "help": "New Codex chats use the app server bundled with cmux when it checks out, else your installed Codex.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Labs"
-        },
-        {
-          "key": "labs.chatMultiplayer",
-          "title": "Chat Multiplayer",
-          "help": "Teammates you share a chat with show when they view it and when they type.",
           "kind": "toggle",
           "default": false,
           "group": "Labs"
@@ -9419,6 +9068,14 @@
           "key": "labs.previousBuild",
           "title": "Go Back to Previous Build",
           "help": "Show the build cmux kept before the last update on the Updates card, with a button to go back to it.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Labs"
+        },
+        {
+          "key": "labs.teamCompute",
+          "title": "Team Compute",
+          "help": "Show your team's compute allotment and each member's use in Settings > Cloud.",
           "kind": "toggle",
           "default": false,
           "group": "Labs"

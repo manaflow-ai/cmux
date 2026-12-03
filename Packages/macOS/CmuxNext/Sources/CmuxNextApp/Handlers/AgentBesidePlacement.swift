@@ -27,15 +27,6 @@ enum AgentBesidePlacement {
         case failed(ActionWorkFailure?)
     }
 
-    /// The tab an agent's new tab goes right after in a pane it lands in (`tabs`, in strip order): agent `session`'s
-    /// latest tab there (`sessions`, the session that last drove each tab, by tab id), else the pane's `selected` tab;
-    /// nil keeps the strip's end. The CLI sends the same slot to the daemon as `after` (cli/beside.rs `anchor_tab`;
-    /// Leo, ask-9a479b69cf: "it'd be nice if you could literally open the tab right after your existing tab").
-    static func anchor(in tabs: [TabModel], session: String?, sessions: [String: String], selected: TabModel?) -> TabModel? {
-        if let session, let own = tabs.last(where: { sessions[$0.id] == session }) { return own }
-        return selected.flatMap { selected in tabs.first { $0 === selected } }
-    }
-
     /// How long the move waits for the new tab: its open, then the store's echo.
     static let openLimit: Duration = .seconds(30)
 

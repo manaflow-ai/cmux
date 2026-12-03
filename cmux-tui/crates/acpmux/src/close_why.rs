@@ -128,6 +128,6 @@ impl CloseRecord {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "close_why_tests.rs"]
 mod tests;

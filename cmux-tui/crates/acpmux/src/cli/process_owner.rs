@@ -160,18 +160,9 @@ fn runner_liveness(mark: &str, table: &[tree::Started]) -> Liveness {
     }
 }
 
-/// `__bg-run` (one task) or `__bg-supervisor` (every task of its build): what holds a task.
-fn is_task_runner_arg(a: &str) -> bool {
-    #[cfg(unix)]
-    if a == crate::bg_supervisor::SUPERVISE_ARG {
-        return true;
-    }
-    a == crate::bg_run::RUN_ARG
-}
-
 fn runner_by_argv(pid: u32) -> Liveness {
     match tree::argv(pid) {
-        Some(argv) if argv.iter().any(|a| is_task_runner_arg(a)) => Liveness::Live,
+        Some(argv) if argv.iter().any(|a| a == crate::bg_run::RUN_ARG) => Liveness::Live,
         Some(_) => Liveness::Dead,
         None => Liveness::Unknown,
     }
@@ -242,10 +233,7 @@ fn read_record(hosts: &Path, session: &str) -> Record {
 /// the Bash hook.
 pub fn is_acpmux_own(argv: &[String]) -> bool {
     let own = [agent_host::HOST_ARG, crate::bg_run::RUN_ARG, crate::bg_hook::HOOK_ARG];
-    argv.iter()
-        .skip(1)
-        .any(|a| own.contains(&a.as_str()) || is_task_runner_arg(a) || is_pipe_host(a))
-        || is_daemon_run(argv)
+    argv.iter().skip(1).any(|a| own.contains(&a.as_str()) || is_pipe_host(a)) || is_daemon_run(argv)
 }
 
 pub(crate) use super::is_daemon_run;
@@ -586,6 +574,6 @@ pub(crate) fn log_kill(entry: &Value) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "process_owner_tests.rs"]
 mod tests;

@@ -18,7 +18,3 @@ unicode-segmentation = { workspace = true }
 [dev-dependencies]
 # The parity corpus (tests/parity/corpus.json).
 serde_json = { workspace = true }
-
-[[bench]]
-name = "parse"
-harness = false

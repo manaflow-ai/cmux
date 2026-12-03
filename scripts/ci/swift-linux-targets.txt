@@ -46,7 +46,6 @@ Packages/Shared/CmuxTerminalStream  CmuxTerminalStreamTests
 Packages/Shared/CmuxTextConfirmCore  CmuxTextConfirmCore
 Packages/Shared/CmuxTextConfirmCore  CmuxTextConfirmCoreTests
 Packages/Shared/CmuxTheme  CmuxTheme
-Packages/Shared/CmuxTheme  CmuxThemeTests
 Packages/Shared/CmuxVNC  CmuxVNC
 Packages/Shared/CmuxVNC  CmuxVNCDemoServer
 Packages/Shared/CmuxVNC  CmuxVNCTests

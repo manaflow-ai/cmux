@@ -25,7 +25,7 @@ fn retained(response: &Value) -> bool {
 fn w5o_guarded_terminal_close_ends_only_an_unplaced_unkept_unattached_terminal() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let request = |id: &str, operation: &str, params: Value| {
@@ -83,9 +83,9 @@ fn w5o_guarded_terminal_close_ends_only_an_unplaced_unkept_unattached_terminal()
     let public_id = TerminalPublicId::parse(terminal.clone()).unwrap();
     let runtime = mux.resource_surface_for_terminal(&public_id).unwrap();
     let viewer_writer = test_writer();
-    let viewer = mux.control_clients().register(ClientTransport::Unix, viewer_writer.clone());
+    let viewer = mux.control_clients.register(ClientTransport::Unix, viewer_writer.clone());
     let stream = viewer_writer.start_stream(&json!({"event":"test"})).unwrap();
-    mux.control_clients().attach_surface(viewer, runtime, stream).unwrap();
+    mux.control_clients.attach_surface(viewer, runtime, stream).unwrap();
     assert!(retained(&close("w5o-attached")), "an attached terminal was ended");
     assert!(running(&mux, &terminal));
     disconnect_client(&mux, viewer, false);
@@ -106,7 +106,7 @@ fn w5o_guarded_terminal_close_ends_only_an_unplaced_unkept_unattached_terminal()
 fn w5o_an_unknown_terminal_close_field_is_refused_before_it_is_keyed() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let send = |id: &str, key: &str, operation: &str, params: Value| {

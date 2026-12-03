@@ -15,11 +15,6 @@
 //! `acpmux-abi.surface.json`), from the committed IR, so it needs no acpmux
 //! build. acpmux's own `protocol::tests::protocol_abi_breaks_have_rules` runs
 //! the same check on the registry it was built from.
-//!
-//! `--registry` checks `spec/api-registry.json` instead: one row per daemon
-//! surface, its method counts and name digest recomputed from its spec, and
-//! no method-list spec left without a row (`cmux_api_compat::registry`).
-//! With `--write` it rewrites the counts and digests.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -38,29 +33,21 @@ fn main() -> ExitCode {
     let mut root = PathBuf::from(".");
     let mut write = false;
     let mut acpmux = false;
-    let mut registry = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--write" => write = true,
             "--acpmux" => acpmux = true,
-            "--registry" => registry = true,
             "--root" => root = args.next().map(PathBuf::from).unwrap_or(root),
             other => {
                 eprintln!(
-                    "unknown argument {other}; usage: api-compat-check [--root DIR] [--write] [--acpmux | --registry]"
+                    "unknown argument {other}; usage: api-compat-check [--root DIR] [--write] [--acpmux]"
                 );
                 return ExitCode::from(2);
             }
         }
     }
-    let result = if registry {
-        run_registry(&root, write)
-    } else if acpmux {
-        run_acpmux(&root, write)
-    } else {
-        run(&root, write)
-    };
+    let result = if acpmux { run_acpmux(&root, write) } else { run(&root, write) };
     match result {
         Ok(code) => code,
         Err(error) => {
@@ -149,29 +136,4 @@ fn run_acpmux(root: &std::path::Path, write: bool) -> Result<ExitCode, Box<dyn s
         eprintln!("api-compat-check --acpmux: {}", outcome.message);
         Ok(ExitCode::FAILURE)
     }
-}
-
-fn run_registry(
-    root: &std::path::Path,
-    write: bool,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
-    let path = root.join("spec/api-registry.json");
-    let mut registry: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
-    let problems = cmux_api_compat::registry::check(&mut registry, &root.join(".."), write);
-    if !problems.is_empty() {
-        for problem in &problems {
-            eprintln!("api-registry: {problem}");
-        }
-        eprintln!(
-            "How to fix: add or fix the row in spec/api-registry.json, then run\n  cargo run -p cmux-api-compat --bin api-compat-check --locked -- --registry --write"
-        );
-        return Ok(ExitCode::FAILURE);
-    }
-    if write {
-        std::fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&registry)?))?;
-        println!("api-registry: wrote {}", path.display());
-    } else {
-        println!("api-registry: clean");
-    }
-    Ok(ExitCode::SUCCESS)
 }

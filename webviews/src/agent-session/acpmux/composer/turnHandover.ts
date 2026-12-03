@@ -24,60 +24,17 @@ export function runsNext(queue: readonly QueuedPrompt[], paused: boolean): boole
   return !paused && queue.some((entry) => !entry.held && !entry.heldByStop && !entry.awaitingOwner);
 }
 
-/// The handover's state across renders: the running state the composer last drew, and whether the
-/// last change of it was a running turn ending with a queued prompt to run. Read during render
-/// (`see`), like the Stop presence (turnPresence.ts): a turn's start and end are each one render of
-/// the composer. They were two each: the state kept as React state, set while rendering on every
-/// change of `working`, drew the composer again at once, so a turn drew it twice more than it
-/// changed (test/agent-pane-tool-call-renders.test.ts: 5 composer renders over a turn of tool calls,
-/// 2 of them these). `see` is the same for the same inputs, so a render React runs again agrees.
-export class TurnHandover {
-  private workingNow: boolean;
-  private ended = false;
-
-  constructor(working: boolean) {
-    this.workingNow = working;
-  }
-
-  /// Whether the chat hands over now, `working` and `next` (runsNext) as this render reads them.
-  see(working: boolean, next: boolean): boolean {
-    if (working !== this.workingNow) {
-      // A handover starts only from a running turn, never at rest.
-      this.ended = this.workingNow && !working;
-      this.workingNow = working;
-    }
-    // The queue emptied or was held: this handover is over, whatever the queue does next.
-    if (!next) this.ended = false;
-    return this.ended;
-  }
-
-  /// No turn came within HANDOVER_MS.
-  expire(): void {
-    this.ended = false;
-  }
-}
-
-/// Whether `state`'s chat hands over now.
-function handsOver(state: { watch: TurnHandover }, working: boolean, next: boolean): boolean {
-  return state.watch.see(working, next);
-}
-
 /// Whether the chat is between a turn that ended and the queued turn acpmux starts next.
 export function useTurnHandover(working: boolean, queue: readonly QueuedPrompt[], paused: boolean): boolean {
   const next = runsNext(queue, paused);
-  // State only for the timer's wake: a new object when HANDOVER_MS passes, so the composer reads it again.
-  const [state, setState] = useState(() => ({ watch: new TurnHandover(working) }));
-  const handing = handsOver(state, working, next);
+  // The turn that ran last render: a handover starts only from a running turn, never at rest.
+  const [state, setState] = useState({ working, handing: false });
+  if (state.working !== working || (state.handing && (!next || working)))
+    setState({ working, handing: !working && state.working && next });
+  const handing = state.handing && !working && next;
   useEffect(() => {
     if (!handing) return undefined;
-    const timer = setTimeout(
-      () =>
-        setState((current) => {
-          current.watch.expire();
-          return { watch: current.watch };
-        }),
-      HANDOVER_MS,
-    );
+    const timer = setTimeout(() => setState((current) => ({ ...current, handing: false })), HANDOVER_MS);
     return () => clearTimeout(timer);
   }, [handing]);
   return handing;

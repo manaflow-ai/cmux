@@ -86,6 +86,6 @@ pub fn pick<T>(
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "name_match_tests.rs"]
 mod tests;

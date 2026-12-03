@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A new session's wait for the daemon's startup is bounded (`startup.rs`,
 //! `NEW_SESSION_STARTUP_WAIT`): 2026-11-07, a startup held by one agent host that never answered
 //! its adoption hello left every `acpmux new` on that machine with no reply for hours.

@@ -21,14 +21,14 @@ fn attached_unplaced_terminals(
         .collect();
     // The frontend is the app: it said hello with role main, which is what the reaper's
     // relaunch hold reads (`ClientRegistry::frontend_seen`).
-    mux.clients.note_test_frontend();
+    mux.control_clients.note_test_frontend();
     let mut terminals = Vec::new();
     let mut clients = Vec::new();
     for (index, surface) in surfaces.iter().enumerate() {
         let terminal_id = host_id(mux, surface);
         close_workspace_of(mux, surface);
         // The frontend attaches before the reaper next looks.
-        clients.push(mux.clients.attach_test_stream(runtime_view(mux, &terminal_id)));
+        clients.push(mux.control_clients.attach_test_stream(runtime_view(mux, &terminal_id)));
         assert!(
             mux.reap_unplaced_terminals(schedule, Instant::now()).is_empty(),
             "an attached terminal ended while its frontend was connected"
@@ -70,7 +70,7 @@ fn survivors_of_a_frontend_quit(session: &str, count: usize) -> (usize, usize) {
 
     // `cmux app quit --keep-sessions`: the frontend's connections end, one second later.
     for client in clients {
-        mux.clients.detach_test_client(client);
+        mux.control_clients.detach_test_client(client);
     }
     let quit = connected + Duration::from_secs(1);
     let ended_at_quit = mux.reap_unplaced_terminals(&mut schedule, quit).len();

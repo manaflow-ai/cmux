@@ -3,10 +3,20 @@
 use super::*;
 
 impl Hub {
+    /// Whether the failover onto profile `to` is skipped because it runs through the local
+    /// CodeRouter (the built-in `cmux` profile or route) and this chat is on a Cloud machine or
+    /// came over a remote connection (`fallback_start::coderouter_fallback_skipped`).
+    pub(super) async fn no_coderouter_fallback(&self, session: &Session, to: &str) -> bool {
+        let cfg = self.config.read().await;
+        let Some(profile) = cfg.harnesses.get(to) else { return false };
+        let remote = session.meta().remote_origin;
+        super::fallback_start::coderouter_fallback_skipped(cfg.cloud_host, remote, to, profile)
+    }
+
     /// The profile to fall over to, when the current one names one that exists.
     pub(super) async fn fallback_profile(&self, session: &Session) -> Option<String> {
         let cfg = self.config.read().await;
-        let agent = session.read_meta(|m| m.harness.clone());
+        let agent = session.meta().harness;
         let to = cfg.harnesses.get(&agent)?.fallback.clone()?;
         if to == agent || !cfg.harnesses.contains_key(&to) {
             return None;
@@ -64,16 +74,6 @@ impl Hub {
         let asked_mode = (m == method::SESSION_SET_MODE)
             .then(|| params.get("modeId").and_then(Value::as_str).map(str::to_owned))
             .flatten();
-        // Translate cmux's synthetic full-access mode (e.g. Antigravity `full-access`) to the
-        // harness's backing mode (`auto`) on the wire.
-        let wire_mode = asked_mode.as_deref().and_then(|asked| {
-            let meta = session.meta();
-            let family = crate::web_modes::family_of(&meta);
-            super::start_mode::standin_wire_mode(&family, &meta, asked).map(str::to_owned)
-        });
-        if let Some(wire) = &wire_mode {
-            params["modeId"] = Value::String(wire.clone());
-        }
         // A mode picked through the harness's `mode` option (Claude Code's, or a harness whose
         // mode is only that option).
         let asked_option_mode = (m == method::SESSION_SET_CONFIG_OPTION
@@ -110,10 +110,8 @@ impl Hub {
                         session.stderr_tail.lock().unwrap().iter().cloned().collect();
                     if let Some(last) = tail.iter().rev().find(|line| explains_exit(line)).cloned()
                     {
-                        e.message = format!(
-                            "agent process closed ({}): {last}",
-                            session.read_meta(|m| m.harness.clone())
-                        );
+                        e.message =
+                            format!("agent process closed ({}): {last}", session.meta().harness);
                     }
                 }
                 return Err(e);
@@ -130,14 +128,7 @@ impl Hub {
                 if let Some(opts) = res.get("configOptions").filter(|o| o.is_array()) {
                     writes.push(ModeWrite::ConfigOptions(opts.clone()));
                 }
-                let effective = match (&asked_mode, &wire_mode, &reported) {
-                    (Some(asked), Some(wire), Some(Value::String(rep))) if rep == wire => {
-                        Some(Value::String(asked.clone()))
-                    }
-                    (Some(asked), Some(_), None) => Some(Value::String(asked.clone())),
-                    _ => reported.or_else(|| asked_mode.clone().map(Value::String)),
-                };
-                if let Some(mode) = effective {
+                if let Some(mode) = reported.or_else(|| asked_mode.clone().map(Value::String)) {
                     writes.push(ModeWrite::CurrentMode(mode));
                 }
                 if !writes.is_empty() {
@@ -288,27 +279,6 @@ impl Hub {
             )
             .await?;
         self.append(session, "mux", "config", json!({"configId": config_id, "value": value}));
-        // A harness that reports its model both ways (Codex: a `model` option and ACP `models`)
-        // runs the one this option set: the report says so too. Left behind, it stayed on the
-        // model the chat started on, and every fork and restart (`replay_config`, where the
-        // report wins) ran that one: a Codex chat on gpt-6-luna forked onto gpt-6.2-sol.
-        if config_id == "model"
-            && let Some(model) = value.as_str()
-        {
-            let changed =
-                match session.meta.lock().unwrap_or_else(|e| e.into_inner()).models.as_mut() {
-                    Some(Value::Object(models))
-                        if models.get("currentModelId").and_then(Value::as_str) != Some(model) =>
-                    {
-                        models.insert("currentModelId".into(), json!(model));
-                        true
-                    }
-                    _ => false,
-                };
-            if changed {
-                self.save_meta_answered(session)?;
-            }
-        }
         {
             let mut applied =
                 session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -324,30 +294,10 @@ impl Hub {
         session: &Arc<Session>,
         model_id: &str,
     ) -> Result<Value, RpcError> {
-        self.set_model_with_restart_policy(session, model_id, false).await
-    }
-
-    /// Automatic capacity changes must preserve work below a turn. A harness that takes
-    /// its model at spawn is restarted only through the quiet gates and process census.
-    pub(in crate::hub) async fn set_model_automatically(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        model_id: &str,
-    ) -> Result<Value, RpcError> {
-        self.set_model_with_restart_policy(session, model_id, true).await
-    }
-
-    async fn set_model_with_restart_policy(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        model_id: &str,
-        automatic: bool,
-    ) -> Result<Value, RpcError> {
         // Every switch (ACP `session/set_model`, `acpmux session set model=`, a fork's or a
         // start's model) as the catalog names it: `fable-5.2` runs as `claude-fable-5-2`.
         let model_id = &self.rewrite_session_model(session, model_id, "set_model").await?;
         let model_id = model_id.as_str();
-        crate::lockdown::check_model(model_id)?;
         // A harness that takes its model on the command line or in env
         // gets it at the next spawn: record it and drop the current process.
         // Same test as `new_session`: the profile, its defaults' env, or the
@@ -372,17 +322,6 @@ impl Hub {
         if at_spawn {
             session.meta.lock().unwrap().model_request = Some(model_id.to_owned());
             self.save_meta_answered(session)?;
-            if automatic {
-                self.respawn_when_quiet_required(session);
-                self.append(
-                    session,
-                    "mux",
-                    "model",
-                    json!({"modelId": model_id, "atSpawn": true, "applied": "whenQuiet"}),
-                );
-                super::start_defaults::model_applied(session, model_id);
-                return Ok(json!({"applied": "whenQuiet"}));
-            }
             // A switch never stops a running turn or cuts an open permission prompt (Leo
             // 2026-10-22: "switching model/harness/whatever shouldnt immediately stop
             // things"): the agent restarts on the new model when the turn ends, as a route

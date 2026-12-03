@@ -259,66 +259,6 @@ class SwapBinaryTests(unittest.TestCase):
         self.assertTrue(any(line.startswith("--force --sign -") and line.endswith(str(copy)) for line in signs), signs)
         self.assertTrue(any(line.startswith("--verify --strict") for line in signs), signs)
 
-    def test_fetch_local_brings_a_commit_only_a_blobless_shallow_checkout_has(self):
-        # ui-proof-look.sh step 982cd260 (#64687): the look's commit-tree of the head onto the nightly's commit lives
-        # only in the step checkout (shallow, blob:none), and its upload-pack never lazy-fetches, so a plain fetch
-        # from it died ("could not fetch ... from promisor remote") and GitHub answered "not our ref".
-        env = git_fixture_env.without_auto_maintenance(dict(self.env))
-        env.update({"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-                    "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_NOSYSTEM": "1"})
-
-        def git(*args, cwd=None, check=True, stdin=None):
-            r = subprocess.run(["git", *args], cwd=cwd, env=env, text=True, input=stdin, capture_output=True)
-            if check:
-                self.assertEqual(r.returncode, 0, f"git {args}: {r.stderr}")
-            return r
-
-        origin = self.tmp / "origin"
-        git("init", "-q", "-b", "main", str(origin))
-        for k, v in (("uploadpack.allowFilter", "true"), ("uploadpack.allowAnySHA1InWant", "true")):
-            git("-C", str(origin), "config", k, v)
-        (origin / "deep/er").mkdir(parents=True)
-        for i in range(5):
-            (origin / f"f{i}.txt").write_text(f"base {i}\n")
-        (origin / "deep/er/x.txt").write_text("deep\n")
-        git("-C", str(origin), "add", "-A")
-        git("-C", str(origin), "commit", "-qm", "base")
-        git("-C", str(origin), "branch", "fork")
-        (origin / "f0.txt").write_text("nightly\n")
-        git("-C", str(origin), "commit", "-qam", "nightly")
-        nightly = git("-C", str(origin), "rev-parse", "HEAD").stdout.strip()
-        git("-C", str(origin), "checkout", "-q", "fork")
-        (origin / "f1.txt").write_text("head\n")
-        (origin / "deep/er/x.txt").write_text("head deep\n")
-        git("-C", str(origin), "commit", "-qam", "head")
-        head = git("-C", str(origin), "rev-parse", "HEAD").stdout.strip()
-        fork = git("-C", str(origin), "rev-parse", "fork~1").stdout.strip()
-        url = f"file://{origin}"
-
-        step = self.tmp / "step"
-        git("clone", "-q", "--filter=blob:none", "--no-checkout", "--depth=1", "-b", "main", url, str(step))
-        git("-C", str(step), "fetch", "-q", "--depth=2", "origin", head)
-        tree = git("-C", str(step), "merge-tree", "--write-tree", "--no-messages", f"--merge-base={fork}",
-                   nightly, head).stdout.strip()
-        onto = git("-C", str(step), "commit-tree", tree, "-p", nightly, "-m", "onto").stdout.strip()
-
-        # The control: a plain fetch of it from the step checkout, as swap-binary did, fails.
-        control = self.tmp / "control"
-        git("init", "-q", str(control))
-        plain = git("-C", str(control), "fetch", "-q", "--no-tags", "--no-recurse-submodules", str(step), onto,
-                    check=False)
-        self.assertNotEqual(plain.returncode, 0, "the fixture no longer reproduces the step checkout's refusal")
-
-        src = self.tmp / "src"
-        git("init", "-q", str(src))
-        r = subprocess.run(["bash", str(TOOL), "fetch-local", str(src), str(step), onto],
-                           env={**env, "CMUX_SWAP_BINARY_FETCH_URL": url}, text=True, capture_output=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        git("-C", str(src), "checkout", "-q", "--detach", onto)
-        self.assertEqual((src / "f0.txt").read_text(), "nightly\n")
-        self.assertEqual((src / "f1.txt").read_text(), "head\n")
-        self.assertEqual((src / "deep/er/x.txt").read_text(), "head deep\n")
-
     def test_fetches_never_recurse_into_submodules(self):
         # A fetch of one commit still fetches, per submodule, every pin in the history it brings in; one gone
         # ghostty pin (51cad05, "not our ref") failed cmux#60058's launch-ready measurement after 17 h queued.

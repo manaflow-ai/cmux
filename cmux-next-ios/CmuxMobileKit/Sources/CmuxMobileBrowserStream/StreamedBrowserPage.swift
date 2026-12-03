@@ -11,8 +11,9 @@ public struct StreamedBrowserPage: View {
     let model: StreamedBrowserModel
     var insets: EdgeInsets
     var reportScroll: @MainActor (CGFloat) -> Void
-    /// The tab's last-known picture (the phone's own, or the one the Mac pushed): shown dimmed
-    /// under "Loading browser session…" until the first frame decodes, never once it is live.
+    /// The tab's last-known picture (the phone's own, or the one the Mac pushed): shown at full
+    /// strength, with no waiting words over it, until the first frame decodes; never once it is
+    /// live (Leo, 2026-11-24: no greying, no "suspended in a state of connection limbo").
     var lastKnown: CGImage?
     @State private var keyboard = false
     /// The keyboard rose because the page focused a field (it goes when the field does).
@@ -48,6 +49,10 @@ public struct StreamedBrowserPage: View {
             } else if case let .waiting(reason) = model.phase {
                 if model.canReopen {
                     reopen(reason)
+                } else if let chip = StreamedBrowserModel.linkChip(for: reason) {
+                    // The link is coming back: a chip over the last frame, not a sentence (Leo,
+                    // 2026-11-21: "a symbol or short thing, not a sentence. stop layout shifting").
+                    linkChip(chip)
                 } else if model.openFailed, !autoRetry.isQuietLineShown {
                     // Opened again on its own (AutoRetry): the loading line stays until the quiet bound.
                     status(String(localized: "Loading browser session…"))
@@ -72,16 +77,16 @@ public struct StreamedBrowserPage: View {
                                    height: geo.size.width * CGFloat(lastKnown.height) / CGFloat(max(1, lastKnown.width)))
                             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                             .clipped()
-                            .opacity(0.55)
                     }
                     .background(Color(uiColor: .systemBackground))
                     .padding(.top, insets.top)
                     .padding(.bottom, insets.bottom)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+                } else {
+                    status(String(localized: "Loading browser session…"))
+                        .placeholderBound("browser.stream.loading", .milliseconds(2000))
                 }
-                status(String(localized: "Loading browser session…"))
-                    .placeholderBound("browser.stream.loading", .milliseconds(2000))
             } else if let notice = model.notice {
                 refusal(notice)
             }
@@ -223,6 +228,24 @@ public struct StreamedBrowserPage: View {
             .padding(.horizontal, 14).padding(.vertical, 8)
             .glassEffect(.regular, in: .capsule)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func linkChip(_ chip: ConnectionChip.Content) -> some View {
+        ConnectionChip(chip, downSince: model.waitingSince ?? ConnectionChip.justDropped)
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .accessibilityIdentifier("browser.reconnecting")
+            .placeholderBound("browser.connection.chip", .milliseconds(0))
+    }
+}
+
+extension StreamedBrowserModel {
+    /// A `.waiting` reason that is the link coming back, as one or two words for
+    /// ``ConnectionChip`` (the sentence stays its VoiceOver label); nil for any other reason
+    /// (the Mac ended the page, reopening), which keeps its words.
+    static func linkChip(for reason: String) -> ConnectionChip.Content? {
+        guard reason == reconnectingText || reason == linkReconnectingText else { return nil }
+        return ConnectionChip.Content(.reconnecting, sentence: reason)
     }
 }
 

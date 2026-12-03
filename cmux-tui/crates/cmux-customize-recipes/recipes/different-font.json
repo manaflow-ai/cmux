@@ -1,7 +1,7 @@
 {
   "cmuxProfile": 1,
   "name": "different-font",
-  "description": "Geist, Menlo and a serif for pages.",
+  "description": "Geist in the chats, Menlo in the terminal and the editor, a serif for Markdown pages.",
   "settings": {
     "agentPane.display.font.ui": "geist",
     "terminal.fontFamily": "Menlo",

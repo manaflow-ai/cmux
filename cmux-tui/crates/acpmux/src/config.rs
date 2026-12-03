@@ -430,9 +430,10 @@ fn writable_refusal(path: &Path, mode: u32, owner_only: &str) -> String {
     )
 }
 
-/// Every namespace owner above an acpmux state directory must be this user or root
-/// ([`state_ancestor`]), and no other account may replace a child. A root/current-user
-/// sticky temporary directory is safe: another account cannot rename this user's entry.
+/// Every namespace owner above an acpmux state directory must be this user
+/// or root, and no other account may replace a child. A root/current-user
+/// sticky temporary directory is safe because another account cannot rename
+/// this user's entry there.
 #[cfg(unix)]
 pub(crate) fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
@@ -442,7 +443,7 @@ pub(crate) fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
     let uid = unsafe { libc::getuid() };
     let check = |path: &Path, metadata: &std::fs::Metadata| -> Result<()> {
         anyhow::ensure!(
-            state_ancestor::owner_trusted(uid, metadata.uid(), metadata.mode()),
+            metadata.uid() == uid || metadata.uid() == 0,
             "{} is a state path ancestor owned by another user",
             path.display()
         );
@@ -782,7 +783,7 @@ fn socket_inputs(
     (configured, absolute(home))
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod autostart_pair_tests {
     use super::*;
 
@@ -821,7 +822,7 @@ mod autostart_pair_tests {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod socket_input_tests {
     use super::*;
 
@@ -917,7 +918,9 @@ pub struct HarnessProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// Profile to move a session onto when this one's account reports a
-    /// usage or rate limit mid-turn. Discovery never sets one; the user names it.
+    /// usage or rate limit mid-turn. Discovery sets `claude-cr` for
+    /// `claude` only when a CodeRouter route is configured
+    /// (`coderouterClaudeRoute`); never the subrouter pool.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback: Option<String>,
     /// Model family this profile belongs to (`claude`, `codex`, `opencode`,
@@ -1832,6 +1835,14 @@ pub struct Config {
     /// `acpmux config --set iroh_direct=true|false|none`; the carrier takes it at its start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iroh_direct: Option<bool>,
+    /// `coderouterClaudeRoute`: the CodeRouter CLI subcommand that runs
+    /// Claude Code through a CodeRouter route. When it is set (env
+    /// `ACPMUX_CODEROUTER_CLAUDE_ROUTE` wins) and `coderouter` or `cr` is on
+    /// PATH, discovery adds the `claude-cr` profile and `-m claude` prefers
+    /// it. Unset (the default): no CodeRouter profile, and `claude` is the
+    /// user's own login. The binary names no route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coderouter_claude_route: Option<String>,
     /// `sendRelay`: `{"argv": [...]}`, the command `acpmux send` hands a message to when its
     /// target names no session here and no peer lists it (`cli/send_relay.rs`). Unset (the
     /// default): such a send is refused as before.
@@ -1876,8 +1887,8 @@ pub struct Config {
     /// No config.json was there at load (`hub/policy_source.rs`: absence proves nothing).
     #[serde(skip)]
     pub file_missing: bool,
-    /// This machine is a cmux Cloud VM (`cloud_host.rs`), read at load: a sign-in failure here
-    /// says only how to sign it in.
+    /// This machine is a cmux Cloud VM (`cloud_host.rs`), read at load: a chat here never fails
+    /// over onto the local CodeRouter, and a sign-in failure says only how to sign it in.
     #[serde(skip)]
     pub cloud_host: bool,
     /// The `defaults.claude.prefer` list discovery filled in, not the user.
@@ -2126,14 +2137,15 @@ mod codex_adapter;
 mod discover;
 pub use codex_adapter::{CODEX_ACP_PACKAGE, adapter_package_launch, resolve_adapter_package_bin};
 pub use discover::{
-    CHIEF_FAMILY, CHIEF_PROFILE, UNIICHAT_PROFILE, add_chief, discover_harnesses,
-    discover_harnesses_from, discoverable,
+    CHIEF_FAMILY, CHIEF_PROFILE, CMUX_ROUTER_MODEL_SETTING, CMUX_ROUTER_PROFILE,
+    CODEROUTER_CLAUDE_PROFILE, CODEROUTER_CLAUDE_ROUTE_ENV, UNIICHAT_PROFILE, add_chief,
+    add_cmux_router, add_cmux_router_with, add_coderouter_route, cmux_router_model_setting,
+    coderouter_claude_route, discover_harnesses, discover_harnesses_from, discoverable,
 };
 mod peer;
 pub use peer::PeerConfig;
 mod save_merge;
 mod start_check;
-mod state_ancestor;
 mod store_config;
 pub use store_config::{StoreConfig, StoreMode};
 mod pool;
@@ -2219,5 +2231,17 @@ pub fn web_url_for_session(url: &str, session: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "config_web_url_tests.rs"]
-mod web_url_tests;
+mod web_url_tests {
+    use super::web_url_for_session;
+
+    #[test]
+    fn a_session_link_puts_the_session_in_the_query_and_keeps_the_fragment() {
+        let url = web_url_for_session("http://127.0.0.1:1/#token=t", "s1");
+        assert_eq!(url, "http://127.0.0.1:1/?session=s1#token=t");
+        assert_eq!(web_url_for_session("http://h/", "s1"), "http://h/?session=s1");
+        assert_eq!(
+            web_url_for_session("http://h/?a=1#token=t", "s"),
+            "http://h/?a=1&session=s#token=t"
+        );
+    }
+}

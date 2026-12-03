@@ -985,22 +985,12 @@ echo '[{"status":"completed","conclusion":"success","event":"push"}]' > "$TMP/gh
 RUN_ID=129 request --tree-ready "$pending"
 [[ "$status" == 0 ]] && backfilled && ! dispatched "$pending" \
   || fail "a tip whose only run succeeded without a tree must be backfilled:" "$out" "$(cat "$TMP/gh.log")"
-# A cancelled push run (base-coalesce's held window or the queued-run supersede)
-# built nothing too: it counts as no run (2026-11-29: the feed sat on one commit
-# from 03:23 to past 05:00Z behind a tip whose only run was cancelled).
-echo '[{"status":"completed","conclusion":"cancelled","event":"push"}]' > "$TMP/gh-runs-json"
-RUN_ID=131 request --tree-ready "$pending"
-[[ "$status" == 0 ]] && backfilled && ! dispatched "$pending" \
-  || fail "a tip whose only run is a cancelled push must be backfilled:" "$out" "$(cat "$TMP/gh.log")"
-# A green backfill dispatch that published nothing is not re-dispatched every tick,
-# and neither is a cancelled one; a skipped backfill says why.
-for run in '{"status":"completed","conclusion":"cancelled","event":"workflow_dispatch"}' \
-           '{"status":"completed","conclusion":"failure","event":"push"}' '{"status":"in_progress","conclusion":null,"event":"push"}' \
+# A green backfill dispatch that published nothing is not re-dispatched every tick.
+for run in '{"status":"completed","conclusion":"failure","event":"push"}' '{"status":"in_progress","conclusion":null,"event":"push"}' \
            '{"status":"completed","conclusion":"success","event":"workflow_dispatch"}'; do
   echo "[$run]" > "$TMP/gh-runs-json"
   RUN_ID=130 request --tree-ready "$pending"
-  [[ "$status" == 0 ]] && ! backfilled && grep -q "backfill: not dispatching for the tip" <<<"$out" \
-    || fail "a tip run $run must still count (no backfill, with a reason):" "$out" "$(cat "$TMP/gh.log")"
+  [[ "$status" == 0 ]] && ! backfilled || fail "a tip run $run must still count (no backfill):" "$out" "$(cat "$TMP/gh.log")"
 done
 rm -f "$TMP/gh-runs-json"
 echo 1 > "$TMP/gh-runs"
@@ -1015,9 +1005,10 @@ request --tree-ready "$pending"
 ! dispatched "$pending" || fail "only the feat-cmux-next tip is requested before its tree:" "$out"
 rm -f "$TMP/gh-runs"
 
-# No older tree: a commit whose tree is a confirmed 404 and that no run builds is NOT promoted, even when the
-# newest published tree within 24 h has its daemon-capabilities.json (older-tree-for-tip.sh). NIGHTLY
-# 4633054079301 shipped such an older tree, which lacked `cmux carrier supervise-hub`.
+# An older tree (Leo, 2026-11-26: "cant we just accept the nightly using an older tui version"): a commit whose
+# tree is a confirmed 404 and that no run builds is promoted when the newest published tree within 24 h has its
+# daemon-capabilities.json (scripts/cmux-next/older-tree-for-tip.sh, the nightly's resolver asks the same), and
+# its own nightly.yml has the line and the script. No backfill: the request is the answer.
 git_q -C "$src" checkout -q -b older-tree "$pending"
 cp "$ROOT/scripts/cmux-next/older-tree-for-tip.sh" "$src/scripts/cmux-next/"
 mkdir -p "$src/plans/cmux-next"; echo '{"capabilities": ["a"]}' > "$src/plans/cmux-next/daemon-capabilities.json"
@@ -1029,9 +1020,10 @@ older=$(git -C "$src" rev-parse HEAD)
 branch "$older"
 olderkey=$(key "$olderbase")
 RUN_ID=140 request --tree-ready "$older"
-[[ "$status" == 0 ]] && ! dispatched "$older" \
-  || fail "a commit with only an older matching published tree must not be promoted:" "$out" "$(cat "$TMP/gh.log")"
-grep -q "not promoting ${older:0:12}: the nightly cannot resolve" <<<"$out" || fail "the skip must say why:" "$out"
+[[ "$status" == 0 ]] && dispatched "$older" && ! backfilled \
+  || fail "a commit with an older matching published tree must be promoted:" "$out" "$(cat "$TMP/gh.log")"
+grep -q "older published tree ${olderkey:0:12} of ${olderbase:0:12}, same daemon-capabilities.json" <<<"$out" \
+  || fail "the request must name the older tree and its commit:" "$out"
 # The helper answers the nightly's resolver the same way: the tip is the build commit, the tree is the older one.
 helper=$(cd "$src" && PATH="$TMP/bin:$PATH" bash scripts/cmux-next/older-tree-for-tip.sh 2>/dev/null)
 grep -qx "source_commit=$older" <<<"$helper" && grep -qx "key=$olderkey" <<<"$helper" && grep -qx "commit=$olderbase" <<<"$helper" \

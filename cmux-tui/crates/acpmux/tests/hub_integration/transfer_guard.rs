@@ -545,7 +545,7 @@ exec python3 '{FAKE}' "$@"
             answer.unwrap();
             assert!(hub.resolve(id).unwrap().meta().credential_connection.is_none());
             dst.request(method::SESSION_PROMPT, ask(id, "after-return", "hello")).await.unwrap();
-            assert_eq!(hub.session_summary(&hub.resolve(id).unwrap())["preview"], "echo: hello");
+            assert_eq!(hub.session_summary(&hub.resolve(id).unwrap())["preview"], "hello");
         } else {
             assert!(answer.is_err_and(|error| error.contains("needs its model connection")));
             assert!(hub.resolve(id).is_err());
@@ -687,14 +687,14 @@ async fn a_guarded_finish_restores_only_the_chats_own_agent_file_without_its_mod
         assert!(r.as_ref().is_err_and(|e| e.contains("transfer.native")), "{file}: {r:?}");
     }
 
-    // A file that is not the bundle's or an agent store's is refused at receive, as is one agent
-    // file past the cap.
+    // A file that is not the bundle's or an agent store's is refused at receive, as is a ninth
+    // agent file.
     let m = meta(root.path(), claude(&sid));
     for file in ["native/claude-project/.claude/settings.json", "notes.txt", "events/x.json"] {
         let r = receive(&mut dst, g(), &m, &[(file, &b"{}"[..])]).await;
         assert!(r.as_ref().is_err_and(|e| e.contains("transfer.path")), "{file}: {r:?}");
     }
-    let many: Vec<String> = (0..=acpmux::native::MAX_GUARDED_FILES)
+    let many: Vec<String> = (0..9)
         .map(|n| format!("native/claude-project/.claude/projects/p{n}/{sid}.jsonl"))
         .collect();
     let files: Vec<(&str, &[u8])> = many.iter().map(|f| (f.as_str(), &b"{}\n"[..])).collect();

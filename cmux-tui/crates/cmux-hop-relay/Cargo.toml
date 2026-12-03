@@ -28,9 +28,3 @@ hmac.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
-
-[target.'cfg(unix)'.dependencies]
-cmux-unix-socket.workspace = true
-
-[dev-dependencies]
-cmux-unix-socket = { workspace = true, features = ["test-support"] }

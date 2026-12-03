@@ -53,7 +53,7 @@ body {
 .ed-page-message {
   align-items: center;
   justify-content: center;
-  gap: var(--ds-space-fixed-3);
+  gap: 12px;
   color: var(--page-text-2);
 }
 

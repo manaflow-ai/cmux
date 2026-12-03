@@ -89,7 +89,6 @@ import { PresentationContext } from "./presentationContextModel";
 import { useTurnWaterfall } from "./useTurnWaterfall";
 import { groupDisclosureKey, runDisclosureKey, runShape, thoughtIds, runLinks } from "./turnRowsModel";
 import { WithFacts } from "../chips/FactsHoverCard";
-import { Button } from "../../../ui/Button";
 
 /// Parts of a closed line after a " · ", failures in the failure red (workedOutcome.ts).
 function WorkedParts({ parts }: { parts: readonly WorkedPart[] }) {
@@ -163,7 +162,7 @@ function WorkedLabel({ row }: { row: AcpmuxRow }) {
   );
   // workedLine.experiment.ts: a line that says what the turn did and how it came out.
   const outcome = workedOutcomeLabel(t, row, experimentArm(workedLine));
-  if (outcome) return outcome;
+  if (outcome !== undefined) return outcome;
   let label: ReactNode;
   if (row.previous !== undefined || row.durationMs === undefined) label = workedLabel(t, row);
   else {
@@ -172,9 +171,6 @@ function WorkedLabel({ row }: { row: AcpmuxRow }) {
     const after = (work || counts ? "" : workedCallsText(t, row)) + workedMessagesText(t, row);
     label = <TimedLabel text={(time) => t(key, { time }) + after} time={row.durationMs} />;
   }
-  // No time, no call count, nothing named (history paged in mid-turn): never an empty line over a
-  // bare chevron (asks c-f3b471c5d1, c-3868c53401).
-  if (label === "" && !work && !counts) label = t("turn.workedUntimed");
   if (counts && row.previous === undefined)
     return (
       <>
@@ -210,23 +206,8 @@ export function WorkedFor({
   controls?: string;
   onToggle: () => void;
 }) {
-  // A failed turn with nothing to fold keeps its time's line, "Failed after 6s", as words alone: no
-  // chevron, no toggle, so it never opens to nothing (turns.ts, c-763204aef8).
-  if (row.foldEmpty)
-    return (
-      <div className="cv-worked has-divider" data-alone={row.workedAlone ? "" : undefined} data-empty="">
-        <span className="cv-worked__label">
-          <WorkedLabel row={row} />
-        </span>
-      </div>
-    );
   return (
-    // The themed button (ui/Button.tsx ghost), not a bare one: the theme's hover and press fill,
-    // radius, border and shadow draw it, as every other control (Leo, 2026-11-29: "well like it just
-    // needs to be the themed interactable thing"). conversation.css keeps the line's type and height.
-    <Button
-      variant="ghost"
-      size="sm"
+    <button
       type="button"
       className="cv-worked has-divider is-toggle"
       data-alone={row.workedAlone ? "" : undefined}
@@ -238,7 +219,7 @@ export function WorkedFor({
         <WorkedLabel row={row} />
       </span>
       <DisclosureChevron open={expanded} look="worked" />
-    </Button>
+    </button>
   );
 }
 
@@ -659,8 +640,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
               // chevron tight against it (conversation.css .cv-turn-retry).
               <span className="cv-turn-retry">
                 {footerRetry && (
-                  <Button
-                    bare
+                  <button
                     type="button"
                     className="cv-iconbtn cv-iconbtn--compact"
                     // retry-prompt-ok: sends the turn's prompt again, a paid model request.
@@ -670,7 +650,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
                     onClick={footerRetry}
                   >
                     <Retry size={ROW_ICON} />
-                  </Button>
+                  </button>
                 )}
                 {retryModels && prompt !== undefined && (
                   <RetryModelMenu
@@ -789,7 +769,6 @@ function TurnFailure({
     switchModel &&
     [
       "rate-limited",
-      "gateway-stalled",
       "usage-limit",
       "account-disabled",
       "unreachable",
@@ -808,9 +787,9 @@ function TurnFailure({
   const accessOffer = kind === "needs-credits" ? access : undefined;
   const accessLeads = accessOffer !== undefined;
   const accessButtons = accessOffer && (
-    <Button bare type="button" className="cv-turn-auth-action cv-turn-error__primary" onClick={accessOffer.addCredits}>
+    <button type="button" className="cv-turn-auth-action cv-turn-error__primary" onClick={accessOffer.addCredits}>
       {t("access.addCredits")}
-    </Button>
+    </button>
   );
   // An expired login leads with Sign in again, and Continue or Retry follows it for once the login
   // is done. Where the chat has no login to run (a Cloud chat, a harness that names none), the card
@@ -864,14 +843,13 @@ function TurnFailure({
   const otherAccountKeyOnly = route?.hostKind === "cloud" && route.teamMachine === true;
   const otherAccountHere = accountLimit && otherAccount === undefined ? reauthenticate : undefined;
   const switchButton = offersSwitch && (
-    <Button
-      bare
+    <button
       type="button"
       className={`cv-turn-auth-action${switchFirst && !accessLeads ? " cv-turn-error__primary" : ""}`}
       onClick={switchModel}
     >
       {accountLimit ? t("turn.failure.useAnotherAgent") : t("turn.failure.switchModel")}
-    </Button>
+    </button>
   );
   return (
     <div className={`cv-turn-note cv-turn-error cv-turn-error--${arm}`} data-failure-kind={kind}>
@@ -881,22 +859,22 @@ function TurnFailure({
       </span>
       <span className="cv-turn-error__actions">
         {trustFix && (
-          <Button bare type="button" className="cv-turn-auth-action cv-turn-error__primary" onClick={trustFix}>
+          <button type="button" className="cv-turn-auth-action cv-turn-error__primary" onClick={trustFix}>
             {t("trust.trustFolder")}
-          </Button>
+          </button>
         )}
         {teamAccountKey && <CloudSignIn signIn={teamAccountKey} rowId={retryRowId} prompt={prompt} keyOnly />}
         {renewClaude && (
-          <Button bare type="button" className="cv-turn-auth-action cv-turn-error__primary" onClick={renewClaude}>
+          <button type="button" className="cv-turn-auth-action cv-turn-error__primary" onClick={renewClaude}>
             {t("turn.action.claudeCloudSetup")}
-          </Button>
+          </button>
         )}
         {accessButtons}
         {switchFirst && switchButton}
         {otherAccountHere && (
-          <Button bare type="button" className="cv-turn-auth-action" onClick={otherAccountHere}>
+          <button type="button" className="cv-turn-auth-action" onClick={otherAccountHere}>
             {t("turn.failure.signInAnotherAccount")}
-          </Button>
+          </button>
         )}
         {otherAccount && (
           <CloudSignIn
@@ -909,8 +887,7 @@ function TurnFailure({
           />
         )}
         {compactFirst && (
-          <Button
-            bare
+          <button
             type="button"
             className="cv-turn-auth-action cv-turn-error__primary"
             disabled={compacting}
@@ -920,7 +897,7 @@ function TurnFailure({
             }}
           >
             {t("context.compact")}
-          </Button>
+          </button>
         )}
         {(cloudSignInLeads || (teamMachine && cloudSignIn)) && (
           <CloudSignIn
@@ -932,15 +909,14 @@ function TurnFailure({
           />
         )}
         {signInFirst && (
-          <Button bare type="button" className="cv-turn-auth-action cv-turn-error__primary" onClick={reauthenticate}>
+          <button type="button" className="cv-turn-auth-action cv-turn-error__primary" onClick={reauthenticate}>
             {/* retry-prompt-ok: a sign-in the person does. */}
             {t("turn.signInAgain")}
-          </Button>
+          </button>
         )}
         {localKey && <CloudSignIn signIn={localKey} rowId={retryRowId} prompt={prompt} keyOnly />}
         {offersRetry && (
-          <Button
-            bare
+          <button
             type="button"
             className={`cv-turn-auth-action${switchFirst || accessLeads || compactFirst || signInFirst || renewClaude ? "" : " cv-turn-error__primary"}`}
             // The card's first stop in the tab order, so Return on the focused card goes on.
@@ -950,7 +926,7 @@ function TurnFailure({
           >
             {/* retry-prompt-ok: sends the failed turn again, a paid model request. */}
             {goOnLabel === "continue" ? t("turn.continue") : t("turn.retry")}
-          </Button>
+          </button>
         )}
         {!switchFirst && switchButton}
         {retryNote ? (
@@ -967,8 +943,7 @@ function TurnFailure({
         {message && <ErrorDetails text={message} />}
       </span>
       {onDismiss && (
-        <Button
-          bare
+        <button
           type="button"
           className="cv-iconbtn cv-iconbtn--compact cv-turn-error__dismiss text-dim"
           aria-label={t("toast.dismiss")}
@@ -976,7 +951,7 @@ function TurnFailure({
           onClick={onDismiss}
         >
           <Close size={14} />
-        </Button>
+        </button>
       )}
     </div>
   );
@@ -995,8 +970,7 @@ function TryAnotherApproachButton({ onTry }: { onTry(): Promise<unknown> }) {
         ? t("notice.forkFailed")
         : t("turn.tryAnotherApproach");
   return (
-    <Button
-      bare
+    <button
       type="button"
       className="cv-iconbtn cv-iconbtn--compact cv-turn-try-another"
       aria-label={label}
@@ -1013,6 +987,6 @@ function TryAnotherApproachButton({ onTry }: { onTry(): Promise<unknown> }) {
     >
       {state === "failed" && <AlertCircle size={ROW_ICON} />}
       {label}
-    </Button>
+    </button>
   );
 }

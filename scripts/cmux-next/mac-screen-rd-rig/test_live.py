@@ -25,20 +25,12 @@ def produced_transports():
     return set(re.findall(r'\btransportCarrier\s*=\s*"([^"]+)"', session))
 
 
-def live_transports(name):
+def accepted_transports():
     tree = ast.parse(LIVE.read_text())
     for node in tree.body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "VALID_TRANSPORTS" for t in node.targets):
             return set(ast.literal_eval(node.value.args[0]))
     return set()
-
-
-def accepted_transports():
-    return live_transports("VALID_TRANSPORTS")
-
-
-def refused_transports():
-    return live_transports("REFUSED_TRANSPORTS")
 
 
 class ObserverRigTests(unittest.TestCase):
@@ -134,10 +126,7 @@ raise SystemExit
     def test_producer_emits_a_transport_the_rig_accepts(self):
         produced = produced_transports()
         self.assertTrue(produced, "MacScreenDebug.row must emit session.transportCarrier as `transport`")
-        # Every carrier the pane can report is classified: accepted, or refused on purpose
-        # (a replay has no host peer), so a new carrier fails here until live.py decides it.
-        self.assertLessEqual(produced, accepted_transports() | refused_transports())
-        self.assertFalse(accepted_transports() & refused_transports())
+        self.assertLessEqual(produced, accepted_transports())
 
     def test_pane_without_transport_stays_unready(self):
         # A row with only the diagnostic `path` (no carrier) never passes the attestation.

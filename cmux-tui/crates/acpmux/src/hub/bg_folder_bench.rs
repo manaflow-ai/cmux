@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A timing harness for background-task folders at Leo's scale, run by hand, before and after
 //! (`bg_folder.rs`): `ACPMUX_HOME=$(mktemp -d) cargo test --release -p acpmux --lib
 //! bg_folder_bench -- --ignored --nocapture`.

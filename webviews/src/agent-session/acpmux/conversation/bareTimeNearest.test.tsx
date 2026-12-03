@@ -2,20 +2,13 @@
 // A time with no date means the occurrence nearest the message's own send time, within 12 hours
 // either way (Leo, 2026-11-07, on "08:36Z" in a message sent at 08:21Z hovering as "24 hr ago":
 // "It's too biased towards the past here."). Every time-only form follows the same rule.
-import { beforeAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Markdown } from "./Markdown";
 import { timestampHoverLabel } from "./timeHoverModel";
-import { resetIntlCacheForTests } from "../../../ui/intl";
 
 // Local-zone rows read in the person's zone; this one is on standard time on 2026-11-07.
 process.env.TZ = "America/Los_Angeles";
-// `intl` keeps its formatters up to a minute (ui/intl.ts), so one an earlier file of the run made in
-// another zone would still format here: start this file from an empty cache.
-beforeAll(() => {
-  process.env.TZ = "America/Los_Angeles";
-  resetIntlCacheForTests();
-});
 
 const at = (iso: string) => Date.parse(iso);
 

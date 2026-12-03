@@ -475,9 +475,9 @@ impl<'a> Dial<'a> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_mirror_cut_tests.rs"]
 mod cut_tests;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_mirror_tests.rs"]
 mod tests;

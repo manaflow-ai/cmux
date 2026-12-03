@@ -125,9 +125,8 @@ def scan(top: str) -> TestModules:
     return modules
 
 
-# An inline test module: a test-only cfg (`#[cfg(test)]`, `#[cfg(all(test, acpmux_tests_hub))]`), any
-# further attributes, then `[pub[(..)]] mod name {`.
-INLINE_TEST_MOD = re.compile(r"^[ \t]*#\[cfg\(" + _TEST_CFG + r"\)\]\s*\n(?:[ \t]*#\[[^\n]*\]\s*\n)*[ \t]*(?:pub(?:\([^)]*\))?\s+)?"
+# An inline test module: `#[cfg(test)]`, any further attributes, then `[pub[(..)]] mod name {`.
+INLINE_TEST_MOD = re.compile(r"^[ \t]*#\[cfg\(test\)\]\s*\n(?:[ \t]*#\[[^\n]*\]\s*\n)*[ \t]*(?:pub(?:\([^)]*\))?\s+)?"
                              r"mod\s+\w+\s*\{", re.MULTILINE)
 _RAW_STRING = re.compile(r'b?r(#*)"')
 _CHAR = re.compile(r"b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'")

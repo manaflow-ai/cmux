@@ -7,10 +7,6 @@
 #
 #   TOKEN=... images/cmux-vm/image-roll-push.sh roll --candidate F --revision R --run ID --attempt N [--pin SHA] [--message-file M] [--dry-run]
 #   TOKEN=... images/cmux-vm/image-roll-push.sh rollback --image ID --message-file M [--dry-run]
-#   TOKEN=... images/cmux-vm/image-roll-push.sh widen [--hold REASON] --message-file M [--dry-run]
-#
-# CLOUD_VM_IMAGE_FIRST_PCT (cloud-vm-image-roll.yml: vars.CLOUD_VM_IMAGE_FIRST_PCT), when set, is the share of teams a
-# roll stages its image for (auto-roll.ts approve --rollout-pct); widen steps that share (auto-roll.ts widen).
 #
 # TOKEN pushes cmux (the manaflow-cmux-pr-autofix App's token, so the push starts cmux-vm.yml's production
 # deploy; it pushes straight to feat-cmux-next, so a ruleset there that the App cannot bypass stops the roll:
@@ -21,7 +17,7 @@
 # `result` and `sha` (GITHUB_OUTPUT) say the same.
 set -euo pipefail
 action="${1:?usage: image-roll-push.sh roll|rollback ...}"; shift
-candidate="" revision="" run="" attempt="" pin="" image="" message_file="" dry_run="" platform_checkout="" platform_wrangler="" hold=""
+candidate="" revision="" run="" attempt="" pin="" image="" message_file="" dry_run="" platform_checkout="" platform_wrangler=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --candidate) candidate="$2"; shift 2 ;;
@@ -30,7 +26,6 @@ while [ $# -gt 0 ]; do
     --attempt) attempt="$2"; shift 2 ;;
     --pin) pin="$2"; shift 2 ;;
     --image) image="$2"; shift 2 ;;
-    --hold) hold="$2"; shift 2 ;;
     --message-file) message_file="$2"; shift 2 ;;
     --platform-checkout) platform_checkout="$2"; shift 2 ;;
     # cmux-platform's root wrangler.jsonc: its CLOUD_VM_API_IMAGE pins stay in every list (auto-roll.ts platformPins).
@@ -60,8 +55,6 @@ git_with_token() {
     git "$@"
 }
 
-rollout_args=()
-if [ -n "${CLOUD_VM_IMAGE_FIRST_PCT:-}" ]; then rollout_args=(--rollout-pct "$CLOUD_VM_IMAGE_FIRST_PCT"); fi
 pins_args=()
 if [ -n "$platform_wrangler" ]; then
   [ -s "$platform_wrangler" ] || { echo "image-roll-push: --platform-wrangler $platform_wrangler is missing or empty" >&2; exit 2; }
@@ -109,7 +102,7 @@ for push_try in 1 2 3 4 5; do
           git -C "$platform_checkout" reset -q --hard FETCH_HEAD
           set +e
           bun images/cmux-vm/auto-roll.ts approve --candidate "$candidate" --revision "$revision" --run "$run" --attempt "$attempt" \
-            --wrangler "$platform_checkout/workers/cmux-vm/wrangler.jsonc" --lock "$PWD/images/cmux-vm/inputs.lock.json" "${pins_args[@]}" ${rollout_args[@]+"${rollout_args[@]}"} > "$RUNNER_TEMP/approve.json"
+            --wrangler "$platform_checkout/workers/cmux-vm/wrangler.jsonc" --lock "$PWD/images/cmux-vm/inputs.lock.json" "${pins_args[@]}" > "$RUNNER_TEMP/approve.json"
           rc=$?
           set -e
           if [ "$rc" = 4 ]; then report nothing "the tip moved the image inputs since the bake; the next roll bakes them" ""; exit 0; fi
@@ -128,7 +121,7 @@ for push_try in 1 2 3 4 5; do
           platform_done=1
         else
           set +e
-          bun images/cmux-vm/auto-roll.ts approve --candidate "$candidate" --revision "$revision" --run "$run" --attempt "$attempt" "${pins_args[@]}" ${rollout_args[@]+"${rollout_args[@]}"} > "$RUNNER_TEMP/approve.json"
+          bun images/cmux-vm/auto-roll.ts approve --candidate "$candidate" --revision "$revision" --run "$run" --attempt "$attempt" "${pins_args[@]}" > "$RUNNER_TEMP/approve.json"
           rc=$?
           set -e
           if [ "$rc" = 4 ]; then report nothing "the tip moved the image inputs since the bake; the next roll bakes them" ""; exit 0; fi
@@ -141,7 +134,7 @@ for push_try in 1 2 3 4 5; do
         git add images/cmux-vm/inputs.lock.json
       fi
       ;;
-    rollback|widen)
+    rollback)
       rollback_wrangler="workers/cmux-vm/wrangler.jsonc"
       rollback_repo="."
       if [ "$platform_mode" = 1 ] && [ "$platform_done" = 0 ]; then
@@ -151,16 +144,9 @@ for push_try in 1 2 3 4 5; do
         rollback_wrangler="$platform_checkout/workers/cmux-vm/wrangler.jsonc"
         rollback_repo="$platform_checkout"
       fi
-      if [ "$action" = widen ]; then
-        # Only production's first entry's rolloutPct moves (auto-roll.ts widen); no pin can leave a list.
-        bun images/cmux-vm/auto-roll.ts widen --hold "$hold" --wrangler "$rollback_wrangler" > "$RUNNER_TEMP/rollback.json"
-        changed=widened
-      else
-        bun images/cmux-vm/auto-roll.ts rollback --image "$image" --wrangler "$rollback_wrangler" "${pins_args[@]}" > "$RUNNER_TEMP/rollback.json"
-        changed=rolledBack
-      fi
+      bun images/cmux-vm/auto-roll.ts rollback --image "$image" --wrangler "$rollback_wrangler" "${pins_args[@]}" > "$RUNNER_TEMP/rollback.json"
       cat "$RUNNER_TEMP/rollback.json"
-      if [ "$(jq -r ".$changed" "$RUNNER_TEMP/rollback.json")" != true ]; then
+      if [ "$(jq -r .rolledBack "$RUNNER_TEMP/rollback.json")" != true ]; then
         report nothing "$(jq -r .reason "$RUNNER_TEMP/rollback.json")" ""
         exit 0
       fi

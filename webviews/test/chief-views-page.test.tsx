@@ -100,7 +100,7 @@ test("machines group this Mac first, then by name; each machine in the Lanes ord
   expect(groups[0]!.attention).toBe(1);
   expect(groups[1]!.attention).toBe(1);
   // The filter matches title, task, folder and machine name.
-  expect(byMachine(mockAgents(), "ci-host").flatMap((group) => group.agents).length).toBeGreaterThan(0);
+  expect(byMachine(mockAgents(), "big-red").flatMap((group) => group.agents).length).toBeGreaterThan(0);
   expect(byMachine(mockAgents(), "no such thing")).toEqual([]);
 });
 

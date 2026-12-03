@@ -1,4 +1,3 @@
-import CmuxNextCloud
 import CmuxNextControl
 import CmuxNextSessionTransfer
 import CmuxNextSettings
@@ -32,20 +31,57 @@ extension SessionTransferService {
         return items
     }
 
-    /// A classic `surface.list` surface as a movable item, nil for one that does not move: cmux-cloud-start-core
-    /// `moves::session_transfer::classic_item` (op `cloud_move_transfer_classic_items`). Classic keeps the agent's
-    /// session id inside its resume command; only an SSH command is replayed (another launch command may be one-shot).
     private static func classicItem(_ value: TransferJSONValue, workspace: String, fallbackCWD: String?) -> SessionTransferItem? {
-        struct Request: Encodable { var surfaces: [TransferJSONValue], workspace: String, fallbackCwd: String? }
-        struct Item: Decodable {
-            var sourceSurface, workspace, kind, title: String
-            var cwd, sshTarget, agentHarness, agentSessionID: String?
+        guard let object = value.objectValue,
+              let sourceSurface = object["id"]?.stringValue ?? object["ref"]?.stringValue else { return nil }
+        let type = object["type"]?.stringValue ?? ""
+        guard type == "terminal" || type == "pty" else { return nil }
+        let binding = object["resume_binding"]?.objectValue
+        // Classic keeps the agent's session id inside its resume command
+        // (`claude --resume <id>`, `codex resume <id>`).
+        let harness = binding?["kind"]?.stringValue.flatMap { ["claude", "codex"].contains($0) ? $0 : nil }
+        let session = harness.flatMap { harness in
+            [binding?["command"]?.stringValue, binding?["launch_command"]?.stringValue]
+                .lazy.compactMap { Self.agentSessionID(harness: harness, command: $0) }.first
         }
-        struct Reply: Decodable { var items: [Item] }
-        let request = Request(surfaces: [value], workspace: workspace, fallbackCwd: fallbackCWD)
-        guard let item = CloudMoveCore().call("transfer_classic_items", request, as: Reply.self)?.items.first else { return nil }
-        return SessionTransferItem(sourceSurface: item.sourceSurface, workspace: item.workspace,
-                                   kind: item.kind == "agent" ? .agent : .terminal, title: item.title, cwd: item.cwd,
-                                   sshTarget: item.sshTarget, command: nil, agentHarness: item.agentHarness, agentSessionID: item.agentSessionID)
+        let isAgent = harness != nil && session != nil
+        let command = object["initial_command"]?.stringValue ?? binding?["command"]?.stringValue
+        // Only an SSH command is replayed; a classic terminal's other launch
+        // command may be one-shot (a deploy), so it reopens as a shell.
+        let cwd = object["requested_working_directory"]?.stringValue ?? binding?["cwd"]?.stringValue ?? fallbackCWD
+        let sshTarget = object["ssh_target"]?.stringValue ?? Self.sshTarget(from: command)
+        let title = object["title"]?.stringValue ?? ""
+        return SessionTransferItem(sourceSurface: sourceSurface, workspace: workspace,
+                                   kind: isAgent ? SessionTransferItem.Kind.agent : SessionTransferItem.Kind.terminal, title: title, cwd: cwd,
+                                   sshTarget: sshTarget, command: nil,
+                                   agentHarness: isAgent ? harness : nil,
+                                   agentSessionID: isAgent ? session : nil)
+    }
+
+    /// The session id in a classic resume command: `claude --resume|-r|--session-id <id>`
+    /// or `codex resume <id>`.
+    static func agentSessionID(harness: String, command: String?) -> String? {
+        guard let command else { return nil }
+        let tokens = command.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "'\"")) }
+        let flags: Set<String> = harness == "codex" ? ["resume"] : ["--resume", "-r", "--session-id"]
+        guard let index = tokens.firstIndex(where: flags.contains), index + 1 < tokens.count else { return nil }
+        let id = tokens[index + 1]
+        return id.isEmpty || id.hasPrefix("-") ? nil : id
+    }
+
+    private static func sshTarget(from command: String?) -> String? {
+        guard let command else { return nil }
+        let tokens = command.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+        guard let index = tokens.firstIndex(where: { $0 == "ssh" || $0.hasSuffix("/ssh") }) else { return nil }
+        var skipNext = false
+        for token in tokens.dropFirst(index + 1) {
+            if skipNext { skipNext = false; continue }
+            if token == "--" { continue }
+            if token == "-p" || token == "-o" || token == "-J" { skipNext = true; continue }
+            if token.hasPrefix("-") { continue }
+            return token.trimmingCharacters(in: CharacterSet(charactersIn: "'\""))
+        }
+        return nil
     }
 }

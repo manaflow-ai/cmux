@@ -1,8 +1,6 @@
 //! `cmux-tui wg hub` logic in-process: a hub owns the tunnel, a SOCKS dialer
 //! reaches a daemon through it, and the hub enforces its client token and
 //! ruleset.
-// The hub listens on a Unix socket (crate::wireguard_hub is unix only).
-#![cfg(unix)]
 
 use std::net::SocketAddr;
 use std::sync::Arc;

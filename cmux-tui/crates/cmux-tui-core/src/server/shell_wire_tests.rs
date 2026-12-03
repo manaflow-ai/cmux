@@ -137,8 +137,8 @@ fn a_relayed_web_or_unregistered_connection_runs_nothing() {
     let (cwd, _gone) = folder();
     let marker = cwd.join("ran");
     let command = format!("touch {}", marker.display());
-    let remote = mux.control_clients().register(ClientTransport::Remote, captured_writer().0);
-    let socket = mux.control_clients().register(ClientTransport::WebSocket, captured_writer().0);
+    let remote = mux.control_clients.register(ClientTransport::Remote, captured_writer().0);
+    let socket = mux.control_clients.register(ClientTransport::WebSocket, captured_writer().0);
     for client in [remote, socket, 9_999] {
         let run = reply(&mux, client, json!({"cmd":"shell-run","command":command,"cwd":cwd}));
         assert_eq!(run["ok"], false, "{run}");

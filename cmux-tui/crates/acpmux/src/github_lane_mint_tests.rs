@@ -43,9 +43,6 @@ fn a_token_asking_past_its_limits_is_refused_before_it_is_sent() {
 #[test]
 fn only_an_installation_token_is_minted() {
     assert!(minted(&json!({"token": "ghs_abc123"})).is_ok());
-    // GitHub's newer format (cmux#66109): ~390 bytes with `-` and `.`.
-    let long = format!("ghs_{}.{}-{}", "a".repeat(200), "B".repeat(120), "c9_".repeat(20));
-    assert!(minted(&json!({"token": long})).is_ok());
     for bad in [
         json!({"token": "ghp_abc"}),
         json!({"token": "ghs_a b"}),

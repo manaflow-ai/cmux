@@ -104,9 +104,7 @@ fi
 mkdir -p "$OUT_DIR"
 (
   cd "$SRC_DIR"
-  # build-web-bundles.sh installed already (CMUX_WEB_BUNDLES_PREPARED) and runs other builders from this
-  # node_modules beside this one.
-  [ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || bun install --frozen-lockfile
+  bun install --frozen-lockfile
   if [ -n "$REPORT_DIR" ]; then
     mkdir -p "$REPORT_DIR"
     CMUX_WEBVIEWS_OUT_DIR="$OUT_DIR" CMUX_WEBVIEWS_METAFILE="$REPORT_DIR/webviews-app.json" \

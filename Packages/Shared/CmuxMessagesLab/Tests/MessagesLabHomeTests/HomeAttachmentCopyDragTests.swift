@@ -46,9 +46,9 @@ import UniformTypeIdentifiers
         let item = HomeAttachmentPasteboard().item(for: file)
         #expect(Self.fileURL(item) == file.standardizedFileURL)
         #expect(item.data(forType: .png) == (try Data(contentsOf: file)))
-        // Apps that read only TIFF (older Cocoa apps, Preview's New from Clipboard) get the image too:
-        // the item offers TIFF, made on ask (copyingAnImageMakesItsTIFFOnlyWhenAsked).
-        #expect(item.types.contains(.tiff))
+        // Apps that read only TIFF (older Cocoa apps, Preview's New from Clipboard) get the image too.
+        let tiff = try #require(item.data(forType: .tiff))
+        #expect(NSImage(data: tiff)?.representations.first?.pixelsWide == 4)
     }
 
     @Test func copyingAVideoOffersTheFileOnly() throws {
@@ -74,18 +74,6 @@ import UniformTypeIdentifiers
         #expect(copied.count == 1)
     }
 
-    /// A Copy or drag start makes no TIFF: decoding and re-encoding a large picture held the main
-    /// thread at every Copy and drag start (ask-80aba21356). The TIFF is a provider's, made on ask.
-    @Test func copyingAnImageMakesItsTIFFOnlyWhenAsked() throws {
-        let file = try Self.png()
-        let item = HomeAttachmentPasteboard().item(for: file)
-        #expect(item.types.contains(.tiff))
-        #expect(item.data(forType: .png) == (try Data(contentsOf: file)))
-        let provider = HomeAttachmentTIFF(source: try Data(contentsOf: file))
-        #expect(NSImage(data: try #require(provider.tiff()))?.representations.first?.pixelsWide == 4)
-        #expect(HomeAttachmentTIFF(source: Data("not a picture".utf8)).tiff() == nil)
-    }
-
     // MARK: Save As…
 
     @Test func saveAsWritesTheBytesAndReplacesAnOlderFile() throws {
@@ -106,19 +94,6 @@ import UniformTypeIdentifiers
         let item = try #require(writer as? NSPasteboardItem)
         #expect(item.string(forType: .fileURL).flatMap(URL.init(string:))?.standardizedFileURL == file.standardizedFileURL)
         #expect(item.data(forType: .png) != nil)
-    }
-
-    /// The drag starts with the type's icon, no read of the file; the picture is decoded off the
-    /// main thread, downsampled to at most 240 pt (ask-80aba21356).
-    @Test func aDragStartsWithAnIconAndDecodesItsPictureOffTheMainThread() async throws {
-        let file = try Self.png()
-        let drag = HomeAttachmentDrag(name: "shot.png", resolve: { file })
-        #expect(drag.preview(file: file, size: CGSize(width: 100, height: 80)).size == CGSize(width: 64, height: 64))
-        let picture = try #require(await HomeAttachmentDrag.picture(file: file, size: CGSize(width: 100, height: 80)))
-        #expect(picture.size.width > 0 && picture.size.width <= 240)
-        let video = try Self.folder().appendingPathComponent("clip.mp4")
-        try Data("x".utf8).write(to: video)
-        #expect(await HomeAttachmentDrag.picture(file: video, size: CGSize(width: 100, height: 80)) == nil)
     }
 
     @Test func aDragBeforeTheBytesArriveIsAFilePromiseThatWritesThem() async throws {

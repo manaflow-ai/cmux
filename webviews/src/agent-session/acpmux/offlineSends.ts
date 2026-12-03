@@ -14,7 +14,7 @@
 // the same prompt id again and forgets it at acpmux's acknowledgement).
 import type { ComposerAttachment } from "./attachments";
 import { onDraftActionsChanged } from "./composerDraft";
-import { sentRowContent } from "./direct";
+import { attachedImages, sentPromptShape } from "./direct";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
 import type { UnsentPromptRecord, UnsentPromptStore } from "./unsentPrompts";
 
@@ -164,13 +164,19 @@ export function offlineRecord(send: OfflineSend): UnsentPromptRecord {
 /// A queued prompt as its transcript row: the user's message, pending, under the id the client's
 /// own send draws it under (`local-<promptId>`).
 export function offlineRow(send: OfflineSend): AcpmuxRow {
+  const { inline, text, pasted } = sentPromptShape(send.text, send.attachments, { dropped: () => false });
   return {
     id: `local-${send.id}`,
     version: 0,
     at: send.at,
     kind: "user",
-    ...sentRowContent(send.text, send.attachments),
+    text,
     promptId: send.id,
+    ...(pasted.length ? { pasted } : {}),
+    ...(inline ? { inlineParts: inline.parts } : {}),
+    ...(send.attachments.length
+      ? { images: attachedImages(send.attachments), retryAttachments: send.attachments }
+      : {}),
     pending: true,
   };
 }

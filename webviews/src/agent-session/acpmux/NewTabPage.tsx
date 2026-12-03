@@ -32,7 +32,7 @@ import { isStartableProject, rememberStartedProject, startedProjectChoices } fro
 import { callNative } from "./callNative";
 import { useNoEntryMotion } from "./newtab/noEntryMotion";
 import { usePasteAnywhere } from "./composer/pasteAnywhere";
-import { newTabStart, useNewTabChipPick } from "./newtab/chipDefaults";
+import { newTabStart, useNewTabChipModel } from "./newtab/chipDefaults";
 import type { ComposerAttachment } from "./attachments";
 import { AttachmentStrip } from "./composer/attachmentIntake";
 import { useAttachmentIntake, useSendWhenAttached } from "./composer/attachmentIntakeModel";
@@ -255,13 +255,11 @@ export function NewTabPage({
   // chips pick on this snapshot, and Return starts the chat on the same harness and model.
   const remembered = useLastPick(projectCwd);
   const harnessesListed = useHarnessesListed();
-  const { snapshot: chipSnapshot } = useMemo(
+  const { harness, snapshot: chipSnapshot } = useMemo(
     () => newTabStart(snapshot, snapshot.catalog, lastAgent, projectCwd, remembered, harnessesListed),
     [snapshot, lastAgent, projectCwd, remembered, harnessesListed],
   );
-  const chipPick = useNewTabChipPick(chipSnapshot);
-  const harness = chipPick.harness;
-  const chipModel = chipPick.model;
+  const chipModel = useNewTabChipModel(chipSnapshot);
   // The field is the chat composer's prompt editor (MarkdownField), as on the New Tab screen
   // (newtab/NewTabScreen.tsx): one composer everywhere (leo-workspace design/new-tab.md). Its value is
   // Markdown; a host-provided location is literal text (paths and URLs can hold `_`, `*` or `[`), so
@@ -334,7 +332,6 @@ export function NewTabPage({
       allowImages: snapshot.summary?.promptCapabilities?.image !== false,
       pasteTarget: (target) => (kind === "agent" && fieldElement()?.contains(target) ? { uploads: false } : undefined),
       dropZone: () => fieldElement()?.closest(".acpmux-newtab") ?? null,
-      dropTarget: () => fieldElement()?.closest(".acpmux-newtab-box") ?? null,
     });
   const holdForAttachments = useSendWhenAttached(unsettled);
   const command = useNewTabCommand(

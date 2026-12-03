@@ -100,7 +100,7 @@ impl Hub {
     /// daemon's chats a pass reads, and the peers' and hub machines' rows that carry stats. The
     /// flag is false when a chat's subagents were busy as it was read ([`Hub::usage_stats_of`]
     /// reads them without waiting), so the answer is not kept.
-    pub(super) fn usage_by_row(&self, own_only: bool) -> (BTreeMap<String, Value>, bool) {
+    fn usage_by_row(&self, own_only: bool) -> (BTreeMap<String, Value>, bool) {
         let mut usage = BTreeMap::new();
         let mut whole = true;
         let now = crate::store::now_ms();
@@ -118,17 +118,6 @@ impl Hub {
             {
                 whole &= before && free();
                 usage.insert(session.id.clone(), stats);
-            }
-        }
-        // The evicted chats of the day, as their rows list them (`usage_view.rs` reads them).
-        for row in self.evicted_rows_since(now.saturating_sub(crate::usage_stats::DAY_MS)) {
-            if usage.contains_key(row.id()) {
-                continue;
-            }
-            if let Some(stats) = self.evicted_usage_stats(row.id())
-                && let Ok(stats) = serde_json::to_value(stats)
-            {
-                usage.insert(row.id().to_owned(), stats);
             }
         }
         if own_only {
@@ -159,6 +148,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "usage_answer_tests.rs"]
 mod tests;

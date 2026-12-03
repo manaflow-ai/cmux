@@ -137,10 +137,6 @@ async fn an_agent_that_cannot_send_a_call_is_a_failure_to_try_again() {
     agent.refuse_next("auto.resumed");
     assert!(cloud.assignments(25_000).await.unwrap().is_empty());
     assert_eq!(cloud.assignments(25_000).await.unwrap().len(), 1);
-    // A machine about to pause: the agent sent no wait, and the daemon asks again after.
-    agent.refuse_next("auto.pausing");
-    assert!(cloud.assignments(25_000).await.unwrap().is_empty());
-    assert_eq!(cloud.assignments(25_000).await.unwrap().len(), 1);
     // The agent refuses a call it cannot read; that one is not worth trying again.
     let error = cloud.get("not a chat id").await.unwrap_err();
     assert_eq!(error.status(), Some(400), "{error}");
@@ -149,10 +145,6 @@ async fn an_agent_that_cannot_send_a_call_is_a_failure_to_try_again() {
     assert!(!nowhere.present());
     assert!(nowhere.get(CHAT).await.unwrap_err().is_transport());
     assert!(nowhere.holder().await.unwrap_err().is_transport());
-    // Telling no agent of a pause holds the pause no longer than its bound.
-    let started = std::time::Instant::now();
-    assert!(nowhere.pausing().await.is_none());
-    assert!(started.elapsed() < acpmux::auto_session::machine::PAUSING_BOUND * 2);
     assert!(cloud.present());
     drop(agent);
     assert!(cloud.get(CHAT).await.unwrap_err().is_transport());

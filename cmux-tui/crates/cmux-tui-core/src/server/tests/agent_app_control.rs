@@ -45,7 +45,7 @@ impl Rig {
     /// A local connection the daemon types as a process in a cmux terminal.
     fn agent(&self) -> (u64, MessageWriter, Arc<BoundedOutbound>) {
         let (writer, outbound) = captured_writer();
-        let client = self.mux.control_clients().register(ClientTransport::Unix, writer.clone());
+        let client = self.mux.control_clients.register(ClientTransport::Unix, writer.clone());
         origin_gate::set_local_peer_for_test(
             &self.mux,
             client,
@@ -57,7 +57,7 @@ impl Rig {
     /// A local connection from outside cmux (the person's own).
     fn person(&self) -> (u64, MessageWriter, Arc<BoundedOutbound>) {
         let (writer, outbound) = captured_writer();
-        let client = self.mux.control_clients().register(ClientTransport::Unix, writer.clone());
+        let client = self.mux.control_clients.register(ClientTransport::Unix, writer.clone());
         (client, writer, outbound)
     }
 }

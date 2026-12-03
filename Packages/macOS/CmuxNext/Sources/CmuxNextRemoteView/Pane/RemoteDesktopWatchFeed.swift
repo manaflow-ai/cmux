@@ -50,6 +50,6 @@ public final class RemoteDesktopWatchFeed {
 
     public func stop() {
         pane.stop()
-        transport.stop(reason: "chief live feed stopped")
+        transport.stop()
     }
 }

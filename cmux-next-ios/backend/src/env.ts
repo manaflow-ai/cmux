@@ -57,12 +57,6 @@ export interface Env {
   readonly TURN_SELF_URLS?: string
   readonly TURN_SELF_SECRET?: string
   readonly ICE_TTL_SECONDS?: string
-  /**
-   * `on` keeps the cached Cloudflare TURN answer in the Cache API of the colo that took the request too (RFD 0142
-   * C3, src/ice.ts): a new isolate reads it there before the one shared Durable Object. Absent or anything else:
-   * off (the default); every isolate miss reads the Durable Object, as before.
-   */
-  readonly ICE_COLO_CACHE?: string
   /** Optional owned hop/1 PoP. Both values are required to mint scoped tickets. */
   readonly HOP_RELAY_URL?: string
   readonly HOP_RELAY_TICKET_SECRET?: string

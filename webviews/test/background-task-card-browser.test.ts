@@ -68,14 +68,14 @@ await requireBrowserLane("background-task-card-browser.test.ts", async () => {
           const card = await page.evaluate(() => ({
             command: document.querySelector(".cv-shell__command")?.textContent ?? "",
             output: document.querySelector(".cv-shell__output")?.textContent ?? "",
-            title: document.querySelector(".acpmux-bg__label")?.textContent ?? "",
-            open: document.querySelector(".acpmux-bg__row-open")?.getAttribute("aria-expanded"),
+            title: document.querySelector(".acpmux-bg-card__title")?.textContent ?? "",
+            open: document.querySelector(".acpmux-bg-card__toggle")?.getAttribute("aria-expanded"),
           }));
           expect(card.title).toBe("Run the panel tests");
           expect(card.open).toBe("true");
           expect(card.command).toContain("bun test test/background-tasks-open.test.tsx");
           expect(card.output).toContain("41 pass");
-          expect(await heads(page)).toEqual([{ text: "Running1", open: "true" }]);
+          expect(await heads(page)).toEqual([{ text: "1", open: "true" }]);
           expect(errors).toEqual([]);
         } finally {
           await page.close();
@@ -122,18 +122,18 @@ await requireBrowserLane("background-task-card-browser.test.ts", async () => {
     test("Running and Finished count their commands, Finished folded until opened", async () => {
       const { page } = await stage("finished-collapsed");
       try {
-        await page.locator(".acpmux-bg__command").first().waitFor({ timeout: 30_000 });
+        await page.locator(".acpmux-bg-card").first().waitFor({ timeout: 30_000 });
         expect(await heads(page)).toEqual([
-          { text: "Running1", open: "true" },
+          { text: "1", open: "true" },
           { text: "Finished3", open: "false" },
         ]);
-        expect(await page.locator(".acpmux-bg__command").count()).toBe(1);
+        expect(await page.locator(".acpmux-bg-card").count()).toBe(1);
         await page.click('[data-section="finished"] .acpmux-bg__section-head');
-        await page.waitForFunction(() => document.querySelectorAll(".acpmux-bg__command").length === 4);
+        await page.waitForFunction(() => document.querySelectorAll(".acpmux-bg-card").length === 4);
         // The finished cards are folded; one opens to its command in place.
-        const finished = page.locator('[data-section="finished"] .acpmux-bg__command');
+        const finished = page.locator('[data-section="finished"] .acpmux-bg-card');
         expect(await finished.locator(".cv-shell__command").count()).toBe(0);
-        await finished.first().locator(".acpmux-bg__row-open").click();
+        await finished.first().locator(".acpmux-bg-card__toggle").click();
         await finished.first().locator(".cv-shell__command").waitFor();
         expect(await finished.first().locator(".cv-shell__command").textContent()).toContain("scripts/web-lint.sh");
       } finally {

@@ -84,8 +84,7 @@ final class WebAuthSessionWindow: NSObject, WebAuthSessionSurface, BrowserTabDel
         if let cef = page as? CEFTab {
             signInCallbacks.set(Self.shimCallback(callback), on: cef) { [weak self] url in self?.shimStopped(url) }
         }
-        let panel = BrowserPopupWindow(page: page, frame: Self.frame(over: appWindow?.frame, screen: appWindow?.screen?.visibleFrame), readOnlyAddress: true,
-                                       navigation: true, activeLook: activeLook) // Back to the service's sign-in choices from a provider's page
+        let panel = BrowserPopupWindow(page: page, frame: Self.frame(over: appWindow?.frame, screen: appWindow?.screen?.visibleFrame), readOnlyAddress: true, activeLook: activeLook)
         panel.onEscape = { [weak self] in self?.close() }
         panel.onClose = { [weak self] in self?.end() }
         self.panel = panel

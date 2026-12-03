@@ -636,7 +636,7 @@ pub(crate) fn apply(
         }
     };
     let _lock = lock_waiting(authority)
-        .map_err(|_| Refusal::new(BUSY, "a consent change is in progress here"))?;
+        .map_err(|_| Refusal::new(BUSY, "a consent change is in progress here; try again"))?;
     let mut grantors = read_grantors_for_write(root).map_err(|_| store())?;
     if let Err(refusal) = verify(&grant, target, &grantors, now) {
         if refusal.reason == UNPINNED
@@ -1610,6 +1610,6 @@ pub(crate) fn run_grantors(cmd: super::command_host::GrantorsCmd, json_out: bool
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "consent_grant_tests.rs"]
 mod tests;

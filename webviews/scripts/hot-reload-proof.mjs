@@ -21,7 +21,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { chromium } from "playwright";
-import { copiedSources, isDynamicImportFailure, optimizerSettled } from "./hot-reload-proof-load.mjs";
+import { isDynamicImportFailure, optimizerSettled } from "./hot-reload-proof-load.mjs";
 
 const ownWebviews = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // What the pane's dev server reads from the repository: webviews and the files outside it that
@@ -92,25 +92,11 @@ const coldLoadRetries = [];
 try {
   const root = path.dirname(ownWebviews);
   const skip = new Set([path.join(ownWebviews, "node_modules"), path.join(ownWebviews, "dist")]);
-  // SOURCES and every web build input outside them, as cmux's own bundle key lists them.
-  let inputs = [];
-  try {
-    inputs = execFileSync("python3", ["-I", path.join(root, "scripts/cmux-next/web-bundle-key.py"), root, "--inputs"], {
-      encoding: "utf8",
-    }).split("\n");
-  } catch (error) {
-    console.warn(
-      `hot-reload-proof: web-bundle-key.py --inputs failed, copying only ${SOURCES.join(", ")}: ${error.message}`,
-    );
-  }
-  for (const source of copiedSources(SOURCES, inputs)) {
-    const from = path.join(root, source);
-    if (!(await fs.stat(from).catch(() => null))) continue;
-    await fs.cp(from, path.join(scratch, source), {
+  for (const source of SOURCES)
+    await fs.cp(path.join(root, source), path.join(scratch, source), {
       recursive: true,
       filter: (from) => !skip.has(from),
     });
-  }
   await fs.symlink(path.join(ownWebviews, "node_modules"), path.join(webviews, "node_modules"), "dir");
   // --replay: each changed file with HEAD's text (undefined: HEAD deletes it); the copy gets BASE's.
   const saves = [];

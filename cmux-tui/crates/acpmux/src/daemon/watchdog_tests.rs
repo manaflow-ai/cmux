@@ -483,10 +483,8 @@ fn a_held_watch_stops_pinging_and_arms_again_after_its_bound() {
         std::thread::spawn(move || watch(&socket, &notify, plan, None, &held, &stop))
     };
     std::thread::sleep(Duration::from_millis(1_500));
-    // Stamped before the hold: the log's thread stamps `WATCHDOG_USEC=0` as it arrives, which can
-    // be before `take` returns (job 141149280661 read it as never sent).
-    let took = Instant::now();
     held.take();
+    let took = Instant::now();
     std::thread::sleep(plan.hold + plan.every * 3);
     stop.store(true, Ordering::Relaxed);
     let _ = thread.join();

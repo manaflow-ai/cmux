@@ -1,9 +1,9 @@
 {
   "cmuxSetup": 1,
   "id": "manaflow-ai/codex-profile",
-  "name": "Codex",
-  "tagline": "Like Codex.",
-  "description": "Like Codex.",
+  "name": "Reference desktop agent app (whole)",
+  "tagline": "The whole reference desktop coding agent app in one opt-in look: its colors and type, its wide calm sidebar, its round composer, its keys, its New Tab page and its motion.",
+  "description": "Opt-in. One look built from the codex-app recipe and the four codex feature looks (composer, send-parity, sidebar, threads): the reference app's theme, system type at 12 pt, a 1200 pt transcript column, the round studio composer with circular icon buttons, a 297 pt sidebar of 11 pt one-line chats by project with a spinner or unread dot and Settled folding, a Chats section with New chat, Active work, Pinned, Projects, Recents, a sort and archive from a row, the thread hover card, the builder New Tab page (\"What should we build in {project}?\"), the app's keyboard shortcuts and fast, quiet motion. README.md lists every feature of the reference app and how this look matches it or which gap is left. Remove it and everything you had comes back.",
   "version": "1.0.0",
   "license": "MIT",
   "repository": "https://github.com/manaflow-ai/cmux",
@@ -52,11 +52,6 @@
     // The model picker (parity table, model_effort_picker): the reference app's chip opens a short list of
     // models with a check on the current one; the compact menu is that, with Effort as a submenu.
     "agentPane.display.modelPickerStyle": "menu",
-    // The reference app's model menu opens as a plain list with a check on the current model: no search field
-    // on top (typing still filters) and no Account row (r30d parity, model_effort_picker). Accounts stay in the
-    // sidebar's account menu and Settings.
-    "agentPane.display.modelMenu.searchField": "typed",
-    "agentPane.display.modelMenu.accountRow": false,
 
     // The sidebar (codex/sidebar, parity table, proportions): 297 pt, 31 pt rows, 11 pt text (14 / 1.3), one line per chat.
     // The r30d capture measured the reference sidebar at 27% of its window (297 pt at 1100) with a 28 px row pitch
@@ -117,12 +112,10 @@
     // Motion. The look's durations and curves are the reference app's own, read from its shipped
     // stylesheets and motion module (agent-pane/theme.css; README.md, Motion). cmux's fast speed and
     // every animation stay on.
-    // Its working line ("Working for 12s") shines one band half the line wide across it every 2 s,
-    // in 48 even jumps (the shipped build's steps(48)), not an eased glide.
+    // Its working line ("Working for 12s") shines one band half the line wide across it every 2 s.
     "agentPane.display.thinking.shimmer": "continuous",
     "agentPane.display.thinking.shimmerPeriod": 2000,
     "agentPane.display.thinking.shimmerBand": 0,
-    "agentPane.display.thinking.shimmerSteps": 48,
     "ui.animationSpeed": "fast",
     "ui.paneAnimations": true,
     "ui.animations.enabled": true

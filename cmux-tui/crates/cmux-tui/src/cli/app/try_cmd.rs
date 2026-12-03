@@ -67,8 +67,6 @@ mod helper;
 mod live;
 mod resolve;
 mod share;
-mod tip;
-use resolve::read_live;
 
 pub(crate) use daemon_updates::spawn as spawn_daemon_updates;
 
@@ -107,7 +105,6 @@ pub(crate) enum Command {
         dry_run: bool,
     },
     Status,
-    Tip(tip::Action), // `cmux app try tip ...` (try_cmd/tip.rs), behind CMUX_APP_TRY_TIP=1
     /// `cmux app try __swap SPEC`: the detached half of an in-place app try or undo (app_build.rs).
     Swap {
         spec: PathBuf,
@@ -132,11 +129,6 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         || rest.iter().any(|word| word == "--help" || word == "-h")
     {
         return Ok(Command::Help);
-    }
-    if rest.first().map(String::as_str) == Some("tip") {
-        return tip::parse(rest.get(1..).unwrap_or_default())
-            .map(Command::Tip)
-            .map_err(UsageError::new);
     }
     let mut dry_run = false;
     let mut app = None;
@@ -259,9 +251,6 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     if let Command::Swap { spec } = command {
         return app_build::run_swap(spec);
     }
-    if let Command::Tip(action) = command {
-        return tip::run(global, action);
-    }
     // `status` and `undo` read the store of the app this CLI belongs to.
     let (app, _) = find_app(global, None);
     let Some(store) = store_for(app.as_deref()) else {
@@ -275,7 +264,6 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
         | Command::Copy { .. }
         | Command::Link { .. }
         | Command::Swap { .. }
-        | Command::Tip(_)
         | Command::Status => status(global, &store),
     }
 }
@@ -705,6 +693,20 @@ fn app_commit(app: &Path) -> Option<String> {
     let commit = info.as_dictionary()?.get("CMUXCommit")?.as_string()?.trim().to_ascii_lowercase();
     ((7..=40).contains(&commit.len()) && commit.bytes().all(|b| b.is_ascii_hexdigit()))
         .then_some(commit)
+}
+
+fn read_live(commit: &str, base: &str) -> Live {
+    let url = format!("{base}{commit}/mac-live.json");
+    match live::get_small(&url, live::LIVE_MAX_BYTES) {
+        Ok(None) => Live::Missing,
+        Err(error) => Live::Refused(error),
+        Ok(Some(body)) => {
+            match live::verify(&body, &cmux_host::updater::channel::trusted_keys(), commit) {
+                Ok(payload) => Live::Found(Box::new(payload)),
+                Err(error) => Live::Refused(error),
+            }
+        }
+    }
 }
 
 fn read_builds(stream: Option<&mut std::os::unix::net::UnixStream>) -> Result<Value, String> {
@@ -1181,10 +1183,8 @@ fn try_live_checked(
 ) -> Result<live::Applied, String> {
     let t = Instant::now();
     let mut changes = Vec::new();
-    // Every file at once: on a slow link the seven downloads overlap instead of queueing.
-    let fetched = store.fetch_all(files);
-    for (wanted, to) in files.iter().zip(fetched) {
-        let to = to?;
+    for wanted in files {
+        let to = store.fetch(wanted)?;
         if let Some(path) = &to {
             check(path)?;
         }

@@ -10,10 +10,10 @@ import { Spinner } from "../conversation/icons";
 import "./LiveCount.css";
 
 /// The states that need no word: the row's own glyph (a spinner, a check) says them.
-const QUIET_STATES: ReadonlySet<string> = new Set(["running", "active", "completed", "done", "complete"]);
+export const QUIET_STATES: ReadonlySet<string> = new Set(["running", "active", "completed", "done", "complete"]);
 
 /// Whether a state is worded on screen.
-const stateWorded = (state: string) => !QUIET_STATES.has(state);
+export const stateWorded = (state: string) => !QUIET_STATES.has(state);
 
 export function StateMark({
   state,

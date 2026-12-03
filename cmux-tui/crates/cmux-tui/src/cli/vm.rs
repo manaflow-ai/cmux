@@ -110,7 +110,7 @@ pub(super) fn split(command_args: &[String]) -> Option<(Scope, &[String])> {
     scope.owns(rest.first().map(String::as_str)).then_some((scope, rest))
 }
 
-const VERBS: &str = "run, new, show, pause, resume, start, stop, rm, exec, fork, snapshot, access, key, creation, file, logout, tailnet";
+const VERBS: &str = "run, new, show, pause, resume, start, stop, rm, exec, fork, snapshot, access, key, creation, file, tailnet";
 
 /// `cmux vm`'s usage for the VM API verbs; `cmux vm --help` adds the Cloud verbs.
 fn help() -> String {
@@ -761,7 +761,7 @@ pub(super) fn app_present(
 
 /// `cmux vm new --help`: both routes, the app's first.
 const NEW_HELP: &str = "\
-usage: cmux vm new [--name NAME] [--size small|medium|large|xlarge|VCPUxGIB] [--persistent]
+usage: cmux vm new [--name NAME] [--size small|medium|large|xlarge] [--persistent]
                    [--repo OWNER/NAME[@REF]] [--machine-config FILE]
                    [--bootstrap lane --bootstrap-script FILE]
                    [--wait [--timeout SECONDS]] [--timings] [--json]
@@ -775,7 +775,7 @@ running; a few minutes on cmux Cloud) and resumes when you open it again.
 --persistent keeps it running; `cmux vm set-idle-pause` sets the timeout.
 
   cmux vm new
-  cmux vm new --name api-dev --size 6x12 --repo OWNER/NAME   (any VCPUxGIB; 1 vCPU is made at the 2 floor)
+  cmux vm new --name api-dev --size medium --repo OWNER/NAME
   cmux vm new --name api-dev --machine-config .cmux/machine.toml --wait
 
 --wait answers once the VM is ready: running, its machine config applied

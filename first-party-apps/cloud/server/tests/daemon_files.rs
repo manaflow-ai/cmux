@@ -202,12 +202,7 @@ fn an_op_cancelled_while_the_carrier_dials_never_goes_out() {
     let cancel = Cancel::default();
     let worker_cancel = cancel.clone();
     let worker = std::thread::spawn(move || {
-        LinkDaemonFiles.call(
-            &DialTarget { socket },
-            "fs.delete",
-            json!({ "path": "/a" }),
-            &worker_cancel,
-        )
+        LinkDaemonFiles.call(&DialTarget { socket }, "fs.delete", json!({ "path": "/a" }), &worker_cancel)
     });
     std::thread::sleep(std::time::Duration::from_millis(200));
     cancel.cancel();

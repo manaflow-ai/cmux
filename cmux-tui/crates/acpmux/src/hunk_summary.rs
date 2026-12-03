@@ -167,6 +167,6 @@ impl Cache {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "hunk_summary_tests.rs"]
 mod tests;

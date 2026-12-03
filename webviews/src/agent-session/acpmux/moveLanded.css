@@ -24,7 +24,7 @@
   background: transparent;
 }
 .acpmux-move-landed-disclosure .ui-disclosure-trigger:hover {
-  background: var(--ds-surface-hover);
+  background: color-mix(in srgb, currentColor 8%, transparent);
 }
 .acpmux-move-landed-groups {
   display: flex;
@@ -51,7 +51,7 @@
 .acpmux-move-landed-more {
   padding: 0 var(--ds-space-1);
   border-radius: var(--ds-radius-sm);
-  background: var(--ds-surface-inset);
+  background: color-mix(in srgb, currentColor 8%, transparent);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: var(--text-caption--line-height);

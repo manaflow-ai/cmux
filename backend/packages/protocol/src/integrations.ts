@@ -428,20 +428,6 @@ export const ConnectionActivateParams = Schema.Struct({
   resources: Schema.optionalKey(ConnectionResources)
 })
 
-/**
- * An installation of the cmux GitHub App the person reaches on GitHub (their user-to-server token's
- * GET /user/installations) that no connection of theirs here links yet (cmux#66109): the ConnectionDO links it for
- * them, active and private, with what the Connect callback would record. `connection` is the id the ConnectionDO
- * sealed the credential under; `created_by` the person whose GitHub authorization proved access.
- */
-export const ConnectionGithubDiscoveredParams = Schema.Struct({
-  connection: ConnectionId,
-  created_by: UserId,
-  account: Schema.Struct({ key: Schema.String, name: DisplayName, url: Schema.optionalKey(Schema.String) }),
-  scopes_granted: Schema.Array(Schema.String),
-  resources: Schema.optionalKey(ConnectionResources)
-})
-
 export const PolicyApplyManagedParams = Schema.Struct({
   source: Schema.Literals(["sso", "mdm", "team_policy"]),
   policy: PolicyFields,
@@ -528,7 +514,6 @@ export const connectionInternalOps: ReadonlyArray<CloudOpDef> = [
   internal("integration.github.token_minted", GitHubTokenMintedParams, "Internal: a GitHub installation token was minted for a caller (POST /v1/integrations/github/token); its audit record goes to TeamDO."),
   internal("connection.activate", ConnectionActivateParams, "Internal: the provider approved; the credential is stored."),
   internal("connection.status", ConnectionStatusParams, "Internal: a refresh, call or provider event changed the connection's health."),
-  internal("connection.github.discovered", ConnectionGithubDiscoveredParams, "Internal: an installation of the cmux GitHub App the person reaches on GitHub, linked for them (cmux#66109)."),
   internal("connection.github.sync", ConnectionGithubSyncParams, "Internal: a GitHub App webhook changed the installation's permissions or repositories; the status stays."),
   internal(
     "connection.expire",

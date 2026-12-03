@@ -616,6 +616,6 @@ impl JournalTail {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "workflows_journal_tests.rs"]
 mod journal_tests;

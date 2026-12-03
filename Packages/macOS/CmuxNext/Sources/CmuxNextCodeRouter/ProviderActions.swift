@@ -58,9 +58,7 @@ extension AIProvider {
         case .codex: .command(["codex", "login"])
         // `claude auth login` (Claude Code's `auth` command, per `claude auth --help`).
         case .claude: .command(["claude", "auth", "login"])
-        // Google's sign-in is the Antigravity CLI's now (`agy`, through acpmux's harness login), never
-        // the deprecated Gemini CLI's (Leo, 2026-11-30).
-        case .gemini: .command(["cmux", "harness", "login", "--", "antigravity"])
+        case .gemini: .command(["gemini"])
         case .bedrock: .command(["aws", "sso", "login"])
         case .vertex: .command(["gcloud", "auth", "application-default", "login"])
         case .copilot: .command(["gh", "auth", "login", "--web"])

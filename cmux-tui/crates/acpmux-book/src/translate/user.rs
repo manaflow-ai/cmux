@@ -62,13 +62,8 @@ struct Provenance {
 
 /// A sender who only named itself (`--from`), as the hub records its `from`.
 const NAMED_SENDER: &str = "fromAgent";
-/// The hub's own messages with words for the agent: they draw as its message, which a finished
-/// turn's Worked for folds as its first entry, never the person's prompt. Its surge digest
-/// (hub/surge_triage.rs `PROVENANCE_KIND`) is one: read as the person's, it drew as their prompt
-/// with an empty "Worked for 0s" under it (Leo, 2026-11-29: "this becomes literally empty worked
-/// for 0s because of the \"held during a message surge\" ... we need to make it count as/look liek
-/// a tool call").
-const ACPMUX_MESSAGE_KINDS: &[&str] = &["inbox_digest", "surge_digest", "turn_cap"];
+/// The hub's own messages with words for the agent: they draw as its message.
+const ACPMUX_MESSAGE_KINDS: &[&str] = &["inbox_digest", "turn_cap"];
 /// The hub's continuations of a failed turn or subagent, and its cache compaction: no one's prompt.
 const BOOKKEEPING_KINDS: &[&str] = &["auto_resume", "cache_compact", "subagent_retry"];
 /// Sessions here that send messages, which name their sender by its session.

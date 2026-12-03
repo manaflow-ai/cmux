@@ -1,4 +1,4 @@
-#if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
+#if DEBUG || CMUX_BLOCKING_CHECKS
 @testable import CmuxNextCompat
 import Testing
 

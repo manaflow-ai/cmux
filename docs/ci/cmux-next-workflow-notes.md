@@ -4447,7 +4447,7 @@ and private-bun.sh (scripts/cmux-next/cmux-tui-tree-inputs.txt).
 
 Above `BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.` in `.github/workflows/cmux-next.yml`.
 
-REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing). Every workflow sets the same value; tests/test_ci_api_call_log_bootstrap.py checks it.
+Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
 
 ## note-469
 

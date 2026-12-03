@@ -165,6 +165,6 @@ impl super::Session {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "reply_fit_tests.rs"]
 mod tests;

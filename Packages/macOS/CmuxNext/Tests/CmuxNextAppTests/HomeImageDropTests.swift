@@ -360,33 +360,4 @@ import CmuxNextTestSupport
         }
         #expect(h.drafted.isEmpty)
     }
-
-    /// Leo 2026-11-29: "i wonder if similar things happen with drag and drop attachments. i feel like
-    /// they do." A drag over the conversation list asks the split for its target on every move, and
-    /// AppKit waits on the main thread for each answer: the split walks the chat column once per drag,
-    /// not once per move, and a new drag finds its target again.
-    @Test(arguments: [Container.homeTab, .dock])
-    func aDragOverTheListFindsItsConversationOncePerDrag(_ container: Container) async throws {
-        let urls = try Self.files()
-        let h = try await Self.harness(container)
-        defer { h.close() }
-        let list = try #require(h.list, "\(container) shows no list")
-        let board = Board(fileURLs: [try #require(urls.first)])
-        h.showConversation()
-        h.transcript.drop.contents = { _ in board }
-        let split = try #require(h.destination(over: list, for: board.types) as? HomeSidebarSplitView,
-                                 "\(container): the list's drags do not reach the split")
-        for sequence in 1...2 {
-            let drag = Drag(sequence: 7_000 + sequence, at: .zero, in: h.window)
-            defer { drag.release() }
-            let before = split.dropTargetWalks
-            let entered = split.draggingEntered(drag)
-            var moved: NSDragOperation = []
-            for _ in 0..<80 { moved = split.draggingUpdated(drag) }
-            split.draggingExited(drag)
-            #expect(entered == .copy && moved == .copy, "\(container) drag \(sequence): entered \(entered), moved \(moved)")
-            #expect(split.dropTargetWalks - before == 1, "\(container) drag \(sequence): \(split.dropTargetWalks - before) walks for 80 moves")
-        }
-        #expect(!h.transcript.drop.highlight.isShowing)
-    }
 }

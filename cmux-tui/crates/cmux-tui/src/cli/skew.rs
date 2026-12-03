@@ -303,7 +303,7 @@ fn tunnel_ssh_destination(socket: &Path) -> Option<String> {
 }
 
 pub(super) fn own_build_id() -> &'static str {
-    crate::build_identity::identity()
+    cmux_build_identity::BUILD_IDENTITY
 }
 
 fn team_check(path: &Path) -> Result<(), String> {

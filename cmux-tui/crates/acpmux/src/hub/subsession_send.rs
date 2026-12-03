@@ -30,7 +30,7 @@ impl Hub {
         if text.trim().is_empty() {
             return Err(RpcError::invalid_params("text must not be empty"));
         }
-        if target.read_meta(|m| m.status) == SessionStatus::Closed {
+        if target.meta().status == SessionStatus::Closed {
             return Err(refused(
                 "subsessions.closed",
                 "that session is closed; start a new one with start_session".to_owned(),
@@ -38,10 +38,8 @@ impl Hub {
             ));
         }
         // A child reports to its parent; it never stops the parent's turn.
-        let to_parent = caller
-            .read_meta(|m| m.subsession.clone())
-            .as_ref()
-            .is_some_and(|l| l.started_by == target.id);
+        let to_parent =
+            caller.meta().subsession.as_ref().is_some_and(|l| l.started_by == target.id);
         // A message goes into the receiver's running turn unless the sender asks to queue it, in
         // both directions: a steer never cancels the tool call the agent runs (it reads the message
         // at its next tool boundary, #22797), and an agent that takes no message mid-turn gets it
@@ -266,6 +264,6 @@ pub(super) fn doing(summary: &Value) -> Value {
     line.map_or(Value::Null, Value::String)
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "subsession_send_tests.rs"]
 mod tests;

@@ -65,7 +65,7 @@ impl TypingConnection {
         let (sent, input) = mpsc::channel();
         terminal.replace_input_writer_for_test(Box::new(TimedInput(sent)));
         let (writer, outbound) = captured_writer();
-        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
         attach_test_view(&mux, client, terminal.id, &writer);
         // The view reports its size, as the app's view does: its grid is then decided and applied, so a key's sizing
         // note is skipped through the settled-grid check, not only while no view counts.
@@ -141,7 +141,7 @@ impl TypingConnection {
 type Holder = fn(&Arc<Mux>, &dyn Fn());
 
 fn hold_client_registry(mux: &Arc<Mux>, hold: &dyn Fn()) {
-    let _held = mux.control_clients().state.lock().unwrap_or_else(|e| e.into_inner());
+    let _held = mux.control_clients.state.lock().unwrap_or_else(|e| e.into_inner());
     hold();
 }
 
@@ -164,7 +164,7 @@ fn hold_link_peers(mux: &Arc<Mux>, hold: &dyn Fn()) {
 }
 
 fn hold_proxy_authors(mux: &Arc<Mux>, hold: &dyn Fn()) {
-    mux.control_clients().agent_sessions.hold_proxy_authors_for_test(hold);
+    mux.control_clients.agent_sessions.hold_proxy_authors_for_test(hold);
 }
 
 fn hold_creating_inputs(mux: &Arc<Mux>, hold: &dyn Fn()) {
@@ -442,7 +442,7 @@ fn the_persons_keys_answer_when_taken_and_other_writes_when_written() {
     assert_eq!(reply, crate::surface::InputReply::Accepted, "the person's key waits for its write");
     let (script_writer, _script_outbound) = captured_writer();
     let script =
-        connection.mux.control_clients().register(ClientTransport::Unix, script_writer.clone());
+        connection.mux.control_clients.register(ClientTransport::Unix, script_writer.clone());
     let (_, reply) =
         cmd_terminal_io::input_surface(&connection.mux, script, &script_writer, connection.surface)
             .unwrap();
@@ -484,7 +484,7 @@ fn an_activity_subscriber_hears_the_persons_keys_on_both_arms() {
         let (subscriber_writer, subscriber_outbound) = captured_writer();
         let subscriber = connection
             .mux
-            .control_clients()
+            .control_clients
             .register(ClientTransport::Unix, subscriber_writer.clone());
         let snapshot = handle_command(
             &connection.mux,
@@ -545,7 +545,7 @@ fn grid_trace(lane: bool, policy: &Value, other: &Value, steps: &[SizingStep]) -
     let mux = connection.mux.clone();
     let surface = connection.surface;
     let (other_writer, _other_outbound) = captured_writer();
-    let other_client = mux.control_clients().register(ClientTransport::Unix, other_writer.clone());
+    let other_client = mux.control_clients.register(ClientTransport::Unix, other_writer.clone());
     let mut info = other.clone();
     info["cmd"] = json!("set-client-info");
     handle_command(&mux, other_client, json_command(info), &other_writer).unwrap();
@@ -652,7 +652,7 @@ fn after_another_views_click_a_key_takes_the_grid_back() {
         let surface = first.surface;
         mux.pin_latest_size_policy_for_test(surface);
         let (second_writer, _second_outbound) = captured_writer();
-        let second = mux.control_clients().register(ClientTransport::Unix, second_writer.clone());
+        let second = mux.control_clients.register(ClientTransport::Unix, second_writer.clone());
         attach_test_view(&mux, second, surface, &second_writer);
         mux.resize_surface_for_client(surface, first.client, 100, 30).unwrap();
         mux.resize_surface_for_client(surface, second, 60, 20).unwrap();

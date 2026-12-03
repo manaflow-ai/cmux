@@ -7,7 +7,6 @@ ActionArgument.swift
 ActionCatalog.swift
 ActionCatalogDump.swift
 ActionCatalogRequest.swift
-ActionCatalogRust.swift
 ActionCategory.swift
 ActionConfirmation.swift
 ActionContext.swift
@@ -76,4 +75,3 @@ DeepLink/DeepLink+GroupPlan.swift
 DeepLink/DeepLink+Parse.swift
 DeepLink/DeepLink.swift
 DeepLink/DeepLinkExport.swift
-DeepLink/RustDeepLink.swift

@@ -8,15 +8,15 @@ extension GroupColor {
     /// The order new groups take their colors, each far in hue from the one before, so groups made one after
     /// another never sit in two near colors. No grey and no blue: an app-picked blue would read as the unread dot
     /// beside it (Leo 2026-11-06, an orange group over blue dots: "These colors aren't complementary").
-    nonisolated public static let paletteOrder: [GroupColor] =
-        runGroupOp("group_palette_order", [String: String](),
-                   else: GroupColor.allCases.filter { $0 != .grey && $0 != .blue })
+    nonisolated public static let paletteOrder: [GroupColor] = [.purple, .orange, .cyan, .red, .green, .pink, .yellow]
 
     /// The color a new group takes: of ``paletteOrder``, the one the fewest `existing` groups have, the earlier on a
-    /// tie. A custom color or no color counts for none (`tokens.group_automatic`).
+    /// tie. A custom color or no color counts for none.
     /// - Parameter existing: The colors of the groups there are now.
     public nonisolated static func automatic(existing: [GroupTint]) -> GroupColor {
-        runGroupOp("group_automatic", ["existing": existing.map(WireTint.init)], else: GroupColor.purple)
+        var counts: [GroupColor: Int] = [:]
+        for case let .palette(token) in existing { counts[token, default: 0] += 1 }
+        return paletteOrder.min { (counts[$0] ?? 0) < (counts[$1] ?? 0) } ?? .purple
     }
 
     /// The token's color in `palette`, in `tokens`' light or dark variant.
@@ -45,12 +45,22 @@ extension GroupColor {
     }
 
     /// The palette's eight colors in ``paletteOrder`` then blue: what its marble in the group editor blends. The
-    /// gradient palette's are eight steps down its gradient (`tokens.group_marble`).
+    /// gradient palette's are eight steps down its gradient.
     nonisolated public static func marble(_ palette: GroupPalette, tokens: ThemeTokens, wallpaper: WallpaperTint?,
                                           gradient: GroupGradient = .sunset) -> [ThemeRGB] {
-        let request = PaletteRequest(color: nil, palette: palette.rawValue, theme: WireTheme(tokens),
-                                     wallpaper: wallpaper.map(WireWallpaper.init), gradient: gradient.rawValue)
-        return runGroupOp("group_marble", request, else: [WireColor]()).map(\.rgb)
+        if palette == .pictorial, let bands = wallpaper?.bands, !bands.isEmpty {
+            return (0 ..< 8).map { step in
+                ThemeTokens.readable(pictorialRGB(bands, at: GroupGradient.place(step, of: 8)), over: tokens.sidebarBackground,
+                                     minimum: ThemeTokens.minimumMarkContrast)
+            }
+        }
+        guard palette != .gradient else {
+            return (0 ..< 8).map { step in
+                ThemeTokens.readable(gradient.rgb(at: GroupGradient.place(step, of: 8)), over: tokens.sidebarBackground,
+                                     minimum: ThemeTokens.minimumMarkContrast)
+            }
+        }
+        return (paletteOrder + [.blue]).map { $0.paletteRGB(palette, tokens: tokens, wallpaper: wallpaper) }
     }
 
     /// Grayscale: eight greys, a little warm or cool, assigned so that ``paletteOrder`` steps light, dark, light.
@@ -104,13 +114,5 @@ extension GroupColor {
         let lch = ThemeRGB(red: band.red, green: band.green, blue: band.blue).oklch
         let chroma = lch.chroma < 0.02 ? lch.chroma : min(max(lch.chroma * 1.4, 0.08), 0.18)
         return ThemeRGB(oklchLightness: 0.72, chroma: chroma, hue: lch.hue)
-    }
-
-    private nonisolated struct PaletteRequest: Encodable, Hashable, Sendable {
-        let color: GroupColor?
-        let palette: String
-        let theme: WireTheme
-        let wallpaper: WireWallpaper?
-        let gradient: String
     }
 }

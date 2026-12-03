@@ -113,7 +113,7 @@
 
 .ui-text-size__rows > span {
   border-top: 3px solid currentcolor;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   opacity: 0.45;
 }
 

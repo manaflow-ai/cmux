@@ -13,7 +13,7 @@ nonisolated final class DropScreen {
     /// The column gaps' `after`, in the screen's gap indices.
     private let gaps: [ColumnID?]
 
-    struct Key: Equatable {
+    private struct Key: Equatable {
         var geometry: ScreenGeometry?
         var headers: [PaneID: CGFloat]
         var footers: [PaneID: CGFloat]
@@ -21,30 +21,9 @@ nonisolated final class DropScreen {
     }
 
     /// The screen for these inputs, built fresh (no shared state): nil when the numbers do not encode (a NaN frame).
-    /// A view that asks many times (every pointer move of a drag) keeps one in a ``DropScreen/Cache`` instead.
     static func shared(geometry: ScreenGeometry?, headers: [PaneID: CGFloat], footers: [PaneID: CGFloat],
                        style: LayoutStyle) -> DropScreen? {
         DropScreen(Key(geometry: geometry, headers: headers, footers: footers, style: style))
-    }
-
-    /// One view's screen, kept while its inputs stay the same: a drag's moves (each asking four to ten times) build
-    /// it once per layout, not once per question. Building encodes every pane as JSON and parses it in the crate, so
-    /// building per question made a drag over the window cost more with every pane open (Leo 2026-11-29).
-    struct Cache {
-        private var key: Key?
-        private var screen: DropScreen?
-        /// How many screens this cache built (tests and the drag bench: one per layout, not one per move).
-        private(set) var builds = 0
-
-        mutating func screen(geometry: ScreenGeometry?, headers: [PaneID: CGFloat], footers: [PaneID: CGFloat],
-                             style: LayoutStyle) -> DropScreen? {
-            let next = Key(geometry: geometry, headers: headers, footers: footers, style: style)
-            if let key, key == next { return screen }
-            key = next
-            screen = DropScreen(next)
-            builds &+= 1
-            return screen
-        }
     }
 
     private init?(_ key: Key) {

@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A turn the agent runs on its own (`background_turn.rs`) always gets its `ended` record: when
 //! its agent process exits (a direct agent's exit, not only a hosted one's), and when its chat
 //! closes. Without it the pane's background line spun on in an idle or closed chat.

@@ -20,8 +20,6 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
     private let badgedIcon: NSImage?
     private weak var host: (any MenuBarExtraHost)?
     private var item: NSStatusItem?
-    /// Dedicated Computer Use status item shown while an agent session is active.
-    private var computerUseItem: ComputerUseStatusItem?
     private var following: Task<Void, Never>?
     /// The chat rows' target (a row holds it weakly).
     private lazy var commands = MenuBarCommandTarget { [weak self] command in self?.run(command) }
@@ -33,7 +31,6 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         didSet {
             guard computerUseActive != oldValue else { return }
             applyIcon()
-            computerUseItem?.sync(active: computerUseActive)
         }
     }
     /// What keeps the Mac awake now, nil while nothing does: `KeepAwakeService` sets it each time its
@@ -55,9 +52,6 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         badgedIcon?.isTemplate = true
         badgedIcon?.accessibilityDescription = MenuBarExtraStrings.computerUseActive(NSRunningApplication.current.localizedName ?? "cmux")
         super.init()
-        computerUseItem = ComputerUseStatusItem(registry: registry, icon: MenuBarIcon().computerUseImage(), host: host) { [weak self] in
-            self?.floatingPreview
-        }
     }
 
     /// The image the item shows now: the dot while an agent acts.
@@ -68,9 +62,8 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
     }
 
     /// The worker's sessions changed: an open menu's Computer Use row shows them in place (no row
-    /// moves); a closed menu reads them when it opens. Also updates the dedicated Computer Use item.
+    /// moves); a closed menu reads them when it opens.
     public func computerUseSessionsChanged() {
-        computerUseItem?.sync(active: computerUseActive)
         guard let menu = openMenu, let host, host.menuBarComputerUseAvailable else { return }
         MenuBarMenuBuilder(registry: registry).updateComputerUse(in: menu, MenuBarMenuState.ComputerUse(sessions: host.menuBarComputerUseSessions,
                                                                                                       floatingPreview: floatingPreview?.shown()),

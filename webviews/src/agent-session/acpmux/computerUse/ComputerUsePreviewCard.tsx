@@ -25,7 +25,7 @@
 // same window shows as a second telepointer (PersonPointerArt): a neutral arrow labelled "You",
 // hidden while it is outside the window and dimmed once it stays still. Both are metadata from the
 // host, drawn over the frame; neither is in the frame's pixels.
-import { memo, useState, type CSSProperties, useRef, type PointerEvent } from "react";
+import { useState, type CSSProperties, useRef, type PointerEvent } from "react";
 import { useT } from "../i18n";
 import { Check, Close, Expand } from "../conversation/icons";
 import { Icon } from "../icons/Icon";
@@ -60,7 +60,7 @@ type Press = {
   moved: boolean;
 };
 
-function ComputerUsePreviewCardView({
+export function ComputerUsePreviewCard({
   preview,
   onClose,
   onMove,
@@ -277,7 +277,3 @@ function headerTop(card: HTMLElement): number {
   const header = Number.parseFloat(getComputedStyle(card).getPropertyValue("--acpmux-header-height"));
   return (Number.isFinite(header) ? header : 44) + 8;
 }
-
-/// Drawn again only when its props change: the pane renders on every streamed token and hands it
-/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
-export const ComputerUsePreviewCard = memo(ComputerUsePreviewCardView);

@@ -148,6 +148,6 @@ impl super::Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "cache_alarm_tests.rs"]
 mod tests;

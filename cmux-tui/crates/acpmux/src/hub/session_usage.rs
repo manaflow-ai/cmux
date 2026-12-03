@@ -306,6 +306,6 @@ mod imp {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "session_usage_tests.rs"]
 mod tests;

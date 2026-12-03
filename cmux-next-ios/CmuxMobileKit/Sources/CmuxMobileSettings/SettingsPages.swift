@@ -374,8 +374,10 @@ struct TerminalPage: View {
             Section {
                 Toggle(isOn: $settings.terminalFitToPhone) { SettingsLabel("Fit to Phone", symbol: "iphone") }
                     .accessibilityIdentifier("settings.terminalFitToPhone")
+                Toggle(isOn: $settings.terminalPhoneProjection) { SettingsLabel(verbatim: String(localized: "mobile.terminal.phoneProjection.title", defaultValue: "Re-wrap on Phone", bundle: .module), symbol: "text.alignleft") }
+                    .accessibilityIdentifier("settings.terminalPhoneProjection")
             } footer: {
-                Text("Off: the phone re-wraps the Mac's terminal at its own width and the Mac keeps its size. On: the Mac's terminal resizes to the phone. Applies to terminals opened next.")
+                Text(String(localized: "mobile.terminal.phoneProjection.help", defaultValue: "Terminals keep the Mac's columns by default. Re-wrap on Phone adapts text without resizing the Mac. Fit to Phone resizes the Mac. Applies to terminals opened next.", bundle: .module))
             }
             Section {
                 Toggle(isOn: $settings.predictiveEcho) { SettingsLabel("Predictive echo", symbol: "bolt.horizontal") }
@@ -715,17 +717,6 @@ struct TransportPage: View {
                 .accessibilityIdentifier("settings.transport.lanDirect")
             } footer: {
                 Text("Talk to your Mac directly when you share a network. Off: always use the relay.")
-            }
-            Section {
-                Picker(selection: $settings.tailnetCarrier) {
-                    ForEach(TailnetCarrier.allCases) { Text($0.title).tag($0) }
-                } label: {
-                    Text("Tailscale Carrier")
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("settings.transport.tailnetCarrier")
-            } footer: {
-                Text("Race your Mac's direct Tailscale address with the other paths when this phone and your Mac share a Tailscale network. Your Mac needs Tailscale Carrier on too, in Settings → Transport. Off makes no Tailscale call. Applies at the next connection.")
             }
             Section {
                 Toggle(isOn: $settings.quietCloudConnect) {

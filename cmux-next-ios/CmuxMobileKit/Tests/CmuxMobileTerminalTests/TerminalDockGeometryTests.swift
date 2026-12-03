@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileArtifacts
 import CmuxMobileDesign
 import CmuxMobileSupport
 import Foundation
@@ -7,13 +8,16 @@ import Testing
 import UIKit
 @testable import CmuxMobileTerminal
 
-/// Leo, 2026-11-17: "the freaking built in keyboard accounting is there when
-/// I'm loading back in even when there's no keyboard!"
+/// Leo, 2026-11-17: "The reconnect takes an extra line and the freaking built
+/// in keyboard accounting is there when I'm loading back in even when there's
+/// no keyboard!"
 ///
-/// The dock's guide (the key row and composer hang from it) puts no keyboard
-/// inset under the dock when no keyboard can be on screen: a keyboard on
-/// record whose hide UIKit never posted (it went while the app was in the
-/// background) is dropped when the app is active again.
+/// - The dock's guide (the key row and composer hang from it) puts no
+///   keyboard inset under the dock when no keyboard can be on screen: a
+///   keyboard on record whose hide UIKit never posted (it went while the app
+///   was in the background) is dropped when the app is active again.
+/// - A reattach past the quiet bound changes no height by the composer: the
+///   state is the title pill's subtitle, Reconnect is in the page menu.
 @MainActor
 @Suite(.serialized) struct TerminalDockGeometryTests {
     /// A window, a view and a dock riding `tracker`, as TerminalViewController hangs its stack.
@@ -149,5 +153,32 @@ import UIKit
         return host.sizeThatFits(in: CGSize(width: 402, height: 2_000)).height
     }
 
+    /// Past the quiet bound of a reattach, the composer is the height it is
+    /// attached (before: a footnote row, "Reconnecting to Demo Mac… · Retry").
+    /// The state reads in the pill, Reconnect in the page menu.
+    @Test func aReattachTakesNoRowByTheComposer() {
+        let model = TerminalModel(session: Silent(), artifactSource: UnavailableArtifactSource(), title: "zsh",
+                                  quietStatus: QuietStatusGate(delay: .zero))
+        model.reconnect = {}
+        let attached = Self.composerHeight(model)
+        #expect(attached > 0)
+        #expect(!model.offersReconnect, "attached: no Reconnect")
+
+        model.ingest(.connection(.reattaching(mac: "Demo Mac")))
+        #expect(model.connectionLine == nil, "past the quiet bound too: nothing (Leo 2026-11-22)")
+        #expect(model.offersReconnect, "Reconnect is offered (in the page menu)")
+        // On purpose: a reattach puts no words in the pill (Leo, 2026-11-24: "all the connecting...
+        // indicators ... nah let's not do that"); before this it said "Reattaching…".
+        #expect(model.connectionState.pillSubtitle == nil)
+        #expect(Self.composerHeight(model) == attached, "a reattach adds no row by the composer")
+
+        model.ingest(.connection(.failed(message: "daemon channel closed")))
+        #expect(model.connectionState.pillSubtitle == "Can't connect")
+        #expect(Self.composerHeight(model) == attached)
+
+        model.ingest(.connection(.attached))
+        #expect(!model.offersReconnect)
+        #expect(model.connectionState.pillSubtitle == nil)
+    }
 }
 #endif

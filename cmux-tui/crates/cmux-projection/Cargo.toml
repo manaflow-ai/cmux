@@ -30,8 +30,6 @@ sha2.workspace = true
 zstd.workspace = true
 # The repo archive (repo_archive.rs): a `.git` folder as one tar, zstd level 3.
 tar.workspace = true
-# git-mount --sparse: the non-cone patterns are gitignore patterns (sparse.rs), as ripgrep reads them.
-ignore.workspace = true
 # O_NOFOLLOW for the way back (layer.rs), on the Mac too.
 libc.workspace = true
 cmux-file-lock.workspace = true
@@ -44,10 +42,13 @@ nfsserve = "0.11"
 tokio.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# git-mount --sparse: the non-cone patterns are gitignore patterns (sparse.rs), as ripgrep reads them.
+ignore.workspace = true
 # abi-7-31 (a superset of 7.12): big writes (128 KiB a request, not 4 KiB), the notifier that drops
 # what the kernel cached of a file that changed outside the mount, and FUSE_AUTO_INVAL_DATA (7.20).
 fuser = { version = "=0.14.0", default-features = false, features = ["abi-7-31"] }
 
 [dev-dependencies]
 cmux-egress = { workspace = true, features = ["blocking", "capture"] }
+ignore.workspace = true
 tempfile = "3"

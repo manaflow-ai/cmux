@@ -16,15 +16,6 @@
 //!   and gives it back when it fails or the relay beats it (the selector's relay-first rules).
 //!   A peer without a hub relay keeps the direct-first order.
 //!
-//! - ssh is the path of last resort (we own the transport): once another stream path has been
-//!   alive for [`SSH_STANDBY_AFTER`], the ssh path stands by. It is dead to the selector (the
-//!   link moves off it at its next quiet moment), its probe socket closes and no recovery probe
-//!   dials it, so the peer holds no ssh process for it (the master exits after its
-//!   `ControlPersist`). It wakes, and is probed at once, the moment no other path is alive.
-//!   Before, every peer with an `ssh://` URL held an ssh master and a `-W` client open and
-//!   pinged every [`PROBE_EVERY`], whatever carried it: 184 ssh processes on a Mac with ~90
-//!   such peers (ask-3540efb06b).
-//!
 //! This file is pure: times are milliseconds the caller passes in, so the rules are tested
 //! without clocks or sockets.
 
@@ -54,9 +45,6 @@ pub const RECOVERY_STABLE: Duration = Duration::from_secs(60);
 /// Relay first: probe answers in a row a direct path needs before it takes the session from
 /// the hub relay (doubled each time it was dropped back to the relay).
 pub const UPGRADE_AFTER: u8 = 2;
-/// How long another stream path must stay alive before the ssh path stands by (see the module
-/// rules): long enough that a flapping relay does not open and close an ssh login each time.
-pub const SSH_STANDBY_AFTER: Duration = Duration::from_secs(30);
 
 /// What carries the peer link, as clients see it (`carrier` in `_acpmux/peers` and
 /// `_acpmux/peer_state_changed`).
@@ -199,8 +187,6 @@ struct Path {
     up_since: Option<u64>,
     /// When the next recovery probe of a dead path is due.
     recover_at: Option<u64>,
-    /// The ssh path stands by: dead to the selector, never probed, until it wakes.
-    standby: bool,
 }
 
 impl Path {
@@ -263,7 +249,6 @@ impl Paths {
                     recoveries: 0,
                     up_since: None,
                     recover_at: None,
-                    standby: false,
                 });
             }
         }
@@ -301,7 +286,6 @@ impl Paths {
             return None;
         }
         let path = self.find_mut(via)?;
-        path.standby = false;
         path.last_pong = Some(now);
         path.up(now);
         let id = path.id;
@@ -329,7 +313,6 @@ impl Paths {
             recoveries: 0,
             up_since: None,
             recover_at: None,
-            standby: false,
         });
         true
     }
@@ -385,7 +368,6 @@ impl Paths {
                 recoveries: 0,
                 up_since: None,
                 recover_at: None,
-                standby: false,
             };
         }
         true
@@ -431,9 +413,6 @@ impl Paths {
 
     /// A pong on `via` after `rtt`. Returns the new active path when this changed it.
     pub fn pong(&mut self, via: Via, rtt: Duration, now: u64) -> Option<Option<Via>> {
-        if self.standing_by(via) {
-            return None; // the link's last pings on a path it is moving off
-        }
         let answering = self.answering(via)?;
         let rtt_us = u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX).max(1);
         self.stats.pong(via, rtt_us, answering);
@@ -449,9 +428,6 @@ impl Paths {
     /// ended): it is dead now, without waiting out its trust. Returns the new active path when
     /// this changed it.
     pub fn failed(&mut self, via: Via, now: u64) -> Option<Option<Via>> {
-        if self.standing_by(via) {
-            return None; // its socket closed because it stands by, not because it failed
-        }
         let answering = self.answering(via)?;
         self.stats.failed(via, answering);
         self.stats.attempt_failed(via, now, answering);
@@ -579,51 +555,6 @@ impl Paths {
             .min_by_key(|via| (self.rtt(*via).map_or(u64::MAX, millis), *via))
     }
 
-    /// Whether `via` stands by (only ssh does: see the module rules).
-    pub fn standing_by(&self, via: Via) -> bool {
-        self.find(via).is_some_and(|path| path.standby)
-    }
-
-    /// Whether a stream path other than ssh is alive at `now`, and (with `held`) has been up
-    /// at least that long.
-    fn owned_alive(&self, now: u64, held: Option<Duration>) -> bool {
-        self.paths.iter().any(|path| {
-            path.via != Via::Ssh
-                && path.via.streams()
-                && self.health(path.via, now) == Some(Health::Alive)
-                && held.is_none_or(|held| {
-                    path.up_since.is_some_and(|at| now.saturating_sub(at) >= millis(held))
-                })
-        })
-    }
-
-    /// The ssh path's standby at `now` (see the module rules): it stands by once another
-    /// stream path has been alive [`SSH_STANDBY_AFTER`], and wakes the moment none is alive.
-    /// Returns the new active path when standing by changed it (the link moves off ssh).
-    pub fn ssh_standby(&mut self, now: u64) -> Option<Option<Via>> {
-        let standby = self.find_mut(Via::Ssh)?.standby;
-        if standby {
-            if !self.owned_alive(now, None) {
-                let path = self.find_mut(Via::Ssh)?;
-                path.standby = false;
-                path.recover_at = None; // probed at once
-                path.recoveries = 0;
-            }
-            return None;
-        }
-        if !self.owned_alive(now, Some(SSH_STANDBY_AFTER)) {
-            return None;
-        }
-        let path = self.find_mut(Via::Ssh)?;
-        path.standby = true;
-        path.dead_at.get_or_insert(now);
-        path.up_since = None;
-        path.recover_at = None;
-        let id = path.id;
-        let switch = self.selector.on_probe(id, ProbeOutcome::Lost).ok()??;
-        Some(switch.to.and_then(|id| self.via_of(id)))
-    }
-
     /// Whether a dead `via` is due for its recovery probe at `now`; it is then scheduled for
     /// the next one, further out. An alive or probing path is always due (its own heartbeat).
     pub fn recovery_due(&mut self, via: Via, now: u64) -> bool {
@@ -690,11 +621,7 @@ impl Paths {
                 json!({
                     "carrier": path.via.carrier().as_str(),
                     "via": path.via.as_str(),
-                    "state": if path.standby {
-                        "standby"
-                    } else {
-                        self.health(path.via, now).map_or("probing", Health::as_str)
-                    },
+                    "state": self.health(path.via, now).map_or("probing", Health::as_str),
                     "rttMs": self.rtt(path.via).map(|rtt| rtt.as_micros() as f64 / 1000.0),
                     "lastPong": path.last_pong,
                     "active": Some(path.via) == self.active(),
@@ -715,6 +642,6 @@ fn millis(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_paths_tests.rs"]
 mod tests;

@@ -105,8 +105,7 @@ if [[ -z "$app" || ! -d "$app" ]]; then
 fi
 image="$(basename "$app" .app)"
 # A hardened-runtime app would ignore DYLD_INSERT_LIBRARIES (Debug builds have ENABLE_HARDENED_RUNTIME = NO).
-# Read whole, then match: `codesign | grep -q` under pipefail misses a match when grep's exit SIGPIPEs codesign.
-if [[ "$(codesign -dv "$app" 2>&1 || true)" =~ flags=[^$'\n']*runtime ]]; then
+if codesign -dv "$app" 2>&1 | grep -q 'flags=.*runtime'; then
   echo "blocking-probe: $app has the hardened runtime; DYLD_INSERT_LIBRARIES would be ignored" >&2
   exit 1
 fi

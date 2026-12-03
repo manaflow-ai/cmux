@@ -209,41 +209,6 @@ const gapUsage: CloudUsage = {
   payment_method: { attached: false },
 };
 
-// The plan's machine minutes as `cloud.usage.current` `plan` answers them (cmux-platform UsageCurrent.ts): Plus's
-// 90,000 minutes, a quarter released a week, $0.02 a vCPU-hour past them.
-const PLUS_MINUTES = 90_000;
-function allowanceAt(used: number, released = PLUS_MINUTES): NonNullable<CloudUsage["plan"]> {
-  const overage = Math.max(0, used - PLUS_MINUTES);
-  return {
-    plan_id: "next_plus",
-    kind: "monthly",
-    included_minutes: PLUS_MINUTES,
-    released_minutes: released,
-    next_release_at: released < PLUS_MINUTES ? Date.UTC(2026, 10, 29) : null,
-    used_minutes: used,
-    remaining_minutes: Math.max(0, PLUS_MINUTES - used),
-    percent: Math.floor((used * 100) / PLUS_MINUTES),
-    overage_minutes: overage,
-    overage_usd: Math.round((overage / 60) * 0.02 * 100) / 100,
-    overage_vcpu_hour_usd: 0.02,
-    ends_at: null,
-  };
-}
-const passAllowance: NonNullable<CloudUsage["plan"]> = {
-  plan_id: "next_intro",
-  kind: "pass",
-  included_minutes: 15_000,
-  released_minutes: 7_500,
-  next_release_at: Date.UTC(2026, 10, 29),
-  used_minutes: 4_210,
-  remaining_minutes: 10_790,
-  percent: 28,
-  overage_minutes: 0,
-  overage_usd: 0,
-  overage_vcpu_hour_usd: 0,
-  ends_at: Date.UTC(2026, 11, 13),
-};
-
 // The plan's pool (RFD 0081; cmux-platform PoolLimit.ts poolStanding): Plus's 375 hours of a 4 vCPU machine and
 // $0.02 a vCPU-hour past them, the standing for `hours` used and a `limit` in USD, computed like the platform does.
 const POOL_MINUTES = 375 * 4 * 60;
@@ -615,30 +580,6 @@ export default cloudPageEntry({
     "usage-no-rates": {
       note: "A server that sends no rates yet: each line shows its amount and dollars only.",
       usage: unratedUsage,
-      machines,
-      snapshots,
-    },
-    "usage-allowance": {
-      note: "Spend-limit switch on: Plus's machine minutes under This month: 24,756 of 90,000 used, 67,500 released so far.",
-      planId: "next_plus",
-      spendLimitSwitch: true,
-      usage: { ...monthUsage, plan: allowanceAt(24_756, 67_500) },
-      machines,
-      snapshots,
-    },
-    "usage-allowance-overage": {
-      note: "Past the plan: 0 left, and the minutes past it with what the graduated overage price bills ($1.20 for 60 vCPU-hours).",
-      planId: "next_plus",
-      spendLimitSwitch: true,
-      usage: { ...monthUsage, plan: allowanceAt(93_600) },
-      machines,
-      snapshots,
-    },
-    "usage-allowance-pass": {
-      note: "An intro pass: its minutes, the week's release and when the pass ends; a pass never bills past itself.",
-      planId: "next_intro",
-      spendLimitSwitch: true,
-      usage: { ...monthUsage, plan: passAllowance },
       machines,
       snapshots,
     },

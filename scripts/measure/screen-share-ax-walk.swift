@@ -151,8 +151,7 @@ case "hover" where args.count >= 4, "click" where args.count >= 4:
 case "menuitem" where args.count >= 4:
     var roots = [app]
     if let focused = attr(app, "AXFocusedUIElement") { roots.append(focused as! AXUIElement) }
-    // By title, or by the item's accessibility identifier (a title that holds a machine's display name).
-    guard let item = first({ str($0, "AXRole") == "AXMenuItem" && (str($0, "AXTitle") == args[3] || str($0, "AXIdentifier") == args[3]) }, under: roots) else {
+    guard let item = first({ str($0, "AXRole") == "AXMenuItem" && str($0, "AXTitle") == args[3] }, under: roots) else {
         fail("no AXMenuItem \(args[3])", 1)
     }
     let err = AXUIElementPerformAction(item, kAXPressAction as CFString)

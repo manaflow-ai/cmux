@@ -7,8 +7,7 @@
 // ShimmerPacing.gallery.css (band width, lit and resting tones) under `data-pace`. Nothing here changes
 // the shipped default: the app never provides another cadence.
 import { componentEntry } from "../../../gallery/format";
-import { ShimmerText } from "./ShimmerText";
-import { ShimmerCadenceContext } from "./shimmerEnabledContext";
+import { ShimmerCadenceContext, ShimmerText } from "./ShimmerText";
 import { DEFAULT_SHIMMER_CADENCE, type ShimmerCadence } from "./shimmerCadence";
 
 type Pace = "current" | "word-band" | "mid-band" | "letter-band";

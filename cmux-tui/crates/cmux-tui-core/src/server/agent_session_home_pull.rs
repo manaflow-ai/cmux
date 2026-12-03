@@ -103,7 +103,7 @@ impl HomePull {
         };
         let refuse = answer.get("refuse").and_then(Value::as_bool) == Some(true);
         let mut note = serde_json::Map::new();
-        for key in ["ok", "code", "exit", "ms", "queued_ms", "mint_ms"] {
+        for key in ["ok", "code", "exit", "ms"] {
             if let Some(value) = answer.get(key) {
                 note.insert(key.to_owned(), value.clone());
             }

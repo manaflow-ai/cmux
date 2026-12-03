@@ -80,12 +80,6 @@ async fn begin_answers_the_link_and_wait_stores_the_token_and_answers_only_its_r
     let status = svc.wait(&begun.attempt, Duration::from_secs(10)).await.unwrap();
     assert_eq!(status, Status::Done("claude-token".into()));
     assert!(started.elapsed() < Duration::from_secs(15), "the child after the token is ended");
-    // `on_finish` runs on the reader thread just after the status `wait` returns on is
-    // published, so it is waited for, not read at once.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while finished.lock().unwrap().is_none() && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
     assert_eq!(*finished.lock().unwrap(), Some(status.clone()));
     let references = added.lock().unwrap().clone();
     assert_eq!(references.len(), 1);

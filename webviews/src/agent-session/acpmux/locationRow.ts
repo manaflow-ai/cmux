@@ -61,17 +61,11 @@ export function showsLocationRow(state: LocationState, known = true): boolean {
 /// (Lucas, 2026-11-12: "its completely detached"), and the part's arrival moves the rows anyway.
 export type StripSlot = { session?: string };
 
-///
-/// `restored`: the relaunch copy drew this chat's composer with the slot (chatSnapshot/restoredDraft.ts
-/// `restoredStripSlot`). The live composer takes it as if it had seen the strip itself, so it comes up
-/// as tall as the copy and the swap moves nothing. Only the restored chat's copy says so: a chat
-/// reopened from the list still never inherits a slot.
 export function stripSlot(
   slot: StripSlot,
-  now: { visible: boolean; session?: string; queued: boolean; stackAbove: boolean; restored?: boolean },
+  now: { visible: boolean; session?: string; queued: boolean; stackAbove: boolean },
 ): { slot: StripSlot; keep: boolean } {
   if (now.visible && now.session !== undefined) return { slot: { session: now.session }, keep: false };
-  if (now.restored && slot.session === undefined && now.session !== undefined) slot = { session: now.session };
   const held = !now.stackAbove && now.session !== undefined && slot.session === now.session;
   if (!held) return { slot: {}, keep: false };
   return { slot, keep: !now.visible && !now.queued };

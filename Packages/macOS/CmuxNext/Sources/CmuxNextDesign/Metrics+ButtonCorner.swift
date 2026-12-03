@@ -11,7 +11,7 @@ public extension Metrics {
     /// The button corner on a button of `size`: ``buttonCornerRadius``, at most half its shorter side, so
     /// a small round control stays a circle instead of rounding past its own height.
     static func buttonCornerRadius(fitting size: CGSize) -> CGFloat {
-        Metrics.memo.rules.answer(ButtonCornerRule(buttonCornerRadius: buttonCornerRadius, fitting: RuleSize(size)))
+        corners.radius(fitting: size, radius: buttonCornerRadius)
     }
 
     /// The corner of a small button `side` points tall, such as a tab's close: Helium's roundness, 8 on 28 (its
@@ -20,8 +20,8 @@ public extension Metrics {
     /// A corner radius the person set (``cornerRadiusIsSet``) keeps every button on it instead, as the concentric chain
     /// from that radius needs.
     static func buttonCornerRadius(proportionalTo side: CGFloat) -> CGFloat {
-        Metrics.memo.rules.answer(ButtonCornerRule(buttonCornerRadius: buttonCornerRadius, proportionalTo: side,
-                                             cornerRadiusIsSet: cornerRadiusIsSet))
+        if cornerRadiusIsSet { return min(buttonCornerRadius, side / 2) }
+        return min(((side * 8 / 28) * 2).rounded() / 2, side / 2)
     }
 
     /// The corner of a toolbar icon button's hover, pressed and active fill on a button `side` points tall: a look's
@@ -36,6 +36,6 @@ public extension Metrics {
     /// (a segmented control's segment, a chip in a pill): ``buttonCornerRadius`` less the inset, the
     /// concentric rule (inner = outer - inset), so the gap between the two corners stays even.
     static func buttonCornerRadius(nestedIn outer: CGFloat? = nil, inset: CGFloat) -> CGFloat {
-        Metrics.memo.rules.answer(ButtonCornerRule(buttonCornerRadius: buttonCornerRadius, nestedIn: outer, inset: inset))
+        corners.nested(in: outer ?? buttonCornerRadius, inset: inset)
     }
 }

@@ -20,7 +20,7 @@ fn mux(label: &str) -> Arc<Mux> {
 }
 
 fn only_client(mux: &Mux) -> u64 {
-    let ids = mux.control_clients().client_ids();
+    let ids = mux.control_clients.client_ids();
     assert_eq!(ids.len(), 1, "{ids:?}");
     ids[0]
 }
@@ -56,7 +56,7 @@ fn a_panic_on_the_connection_reader_closes_the_connection() {
     );
     client.join_server();
     assert!(
-        mux.control_clients().client_ids().is_empty(),
+        mux.control_clients.client_ids().is_empty(),
         "the connection whose handler panicked kept its registration"
     );
 }

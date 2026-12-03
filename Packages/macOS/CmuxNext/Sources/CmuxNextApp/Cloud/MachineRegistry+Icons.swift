@@ -16,7 +16,7 @@ extension MachineRegistry {
     /// unreachable server), the home record whose `transport` names it.
     func sessionID(machine machineID: String) -> String? {
         if let id = anyDaemon(machine: machineID)?.store.registryID { return id }
-        return local.store.personal.sessionID(keyedBy: { Self.machineID(transport: $0.transport) }, machineID)
+        return local.store.personal.sessionIcons.first { Self.machineID(transport: $0.transport) == machineID }?.id
     }
 
     /// The machine a registry `transport` (`SessionRegistrar.transport`)

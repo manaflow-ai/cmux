@@ -16,7 +16,7 @@ fn connect(mux: &Arc<Mux>) -> u64 {
         outbound: Arc::new(BoundedOutbound::default()),
         control: None,
     });
-    mux.control_clients().register(ClientTransport::Unix, writer)
+    mux.control_clients.register(ClientTransport::Unix, writer)
 }
 
 fn lifecycle(mux: &Arc<Mux>, terminal_id: &str) -> TerminalLifecycle {
@@ -75,9 +75,9 @@ fn exit_with_process_ends_the_terminals_and_stops_the_owner() {
     starter.exit();
     assert!(shutdown_within(&mux, Duration::from_secs(30)), "the owner outlived its starter");
     assert_eq!(lifecycle(&mux, &terminal), TerminalLifecycle::Tombstoned);
-    assert!(mux.control_clients().contains(leftover));
+    assert!(mux.control_clients.contains(leftover));
     let late = connect(&mux);
-    assert!(!mux.control_clients().contains(late), "a client arriving during the exit is refused");
+    assert!(!mux.control_clients.contains(late), "a client arriving during the exit is refused");
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn exit_with_process_waits_out_a_running_handoff_and_stops_after_it_is_cancelled
     let surface = mux.new_workspace(Some("job".into()), Some((80, 24))).unwrap();
     let terminal = mux.resource_terminal_host_identity(&surface).unwrap().terminal_id;
     // Another handoff (a client's shutdown-daemon) holds the reservation.
-    assert!(mux.control_clients().begin_owner_shutdown(true));
+    assert!(mux.control_clients.begin_owner_shutdown(true));
     assert!(!starter_exit::stop_for_exited_starter(&mux));
     assert!(!mux.daemon_shutdown_requested());
     assert_ne!(lifecycle(&mux, &terminal), TerminalLifecycle::Tombstoned);
@@ -142,7 +142,7 @@ fn exit_with_process_waits_out_a_running_handoff_and_stops_after_it_is_cancelled
     assert!(starter_exit::REFUSED_STOPS.load(Ordering::SeqCst) > refused_before);
     assert!(!mux.daemon_shutdown_requested(), "the exit raced the running handoff");
     // That handoff is cancelled: the owner must still stop.
-    mux.control_clients().cancel_daemon_handoff(orphan_shutdown::ORPHAN_SHUTDOWN_REQUESTER);
+    mux.control_clients.cancel_daemon_handoff(orphan_shutdown::ORPHAN_SHUTDOWN_REQUESTER);
     assert!(shutdown_within(&mux, Duration::from_secs(30)), "the owner outlived its starter");
     assert_eq!(lifecycle(&mux, &terminal), TerminalLifecycle::Tombstoned);
 }
@@ -151,9 +151,9 @@ fn exit_with_process_waits_out_a_running_handoff_and_stops_after_it_is_cancelled
 fn exit_with_process_fence_is_released_unless_committed() {
     let mux = mux("fence");
     {
-        assert!(mux.control_clients().begin_owner_shutdown(false));
+        assert!(mux.control_clients.begin_owner_shutdown(false));
         let _fence = starter_exit::StopFence { mux: &mux, committed: false };
     }
     let later = connect(&mux);
-    assert!(mux.control_clients().contains(later), "the fence was left behind");
+    assert!(mux.control_clients.contains(later), "the fence was left behind");
 }

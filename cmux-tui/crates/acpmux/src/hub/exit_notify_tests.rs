@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A closed session's exit record reaches the session that started it once (`exit_notify.rs`).
 
 use super::*;
@@ -92,37 +91,6 @@ async fn a_closed_parent_passes_it_up() {
     assert_eq!(h[0]["via"], json!([mid.meta().name]));
 }
 
-#[tokio::test]
-async fn the_record_carries_what_the_lane_slept_on() {
-    let hub = hub();
-    let parent = chat(&hub, None).await;
-    let lane = chat(&hub, Some(&parent)).await;
-    // Its last turn ended with a call in flight (`Session::clear_turn` kept it).
-    let wchan = crate::protocol::session::Wchan {
-        tool_call_id: "t1".into(),
-        title: Some("cargo test".into()),
-        started_at: crate::store::now_ms(),
-        bound_ms: Some(600_000),
-    };
-    *lane.last_wchan.lock().unwrap() = Some(wchan);
-    stop(&hub, &lane, CloseActor::new("ttl")).await;
-    let h = wait_heard(&hub, &parent).await;
-    assert_eq!(h.len(), 1, "{h:?}");
-    assert_eq!(h[0]["record"]["wchan"]["toolCallId"], "t1");
-    assert_eq!(h[0]["record"]["wchan"]["boundMs"], 600_000);
-}
-
-#[tokio::test]
-async fn a_lane_that_slept_on_nothing_has_no_wchan() {
-    let hub = hub();
-    let parent = chat(&hub, None).await;
-    let lane = chat(&hub, Some(&parent)).await;
-    stop(&hub, &lane, CloseActor::new("ttl")).await;
-    let h = wait_heard(&hub, &parent).await;
-    assert_eq!(h.len(), 1, "{h:?}");
-    assert!(h[0]["record"].get("wchan").is_none(), "{h:?}");
-}
-
 /// A crash's exit record for `lane`, as the close builds it.
 fn record_of(lane: &Session) -> crate::exit_record::ExitRecord {
     let close = crate::close_why::CloseRecord {
@@ -173,16 +141,7 @@ async fn an_escalation_tells_the_parent_why() {
         crate::supervisor::Decision::Escalate { to: None, why: "3 restarts in 360 min".into() }
             .parent_note();
     hub.exit_record_deliver(&record, &parent.id, note.as_deref()).await;
-    // Delivered means accepted: a prompt that queues behind the parent's turn is logged as its
-    // message when that turn ends and it starts, not when it is accepted.
-    let mut up = None;
-    for _ in 0..200 {
-        up = heard(&hub, &parent).into_iter().find(|p| p.get("supervisor").is_some());
-        if up.is_some() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    let up = up.expect("escalation heard");
+    let h = heard(&hub, &parent);
+    let up = h.iter().find(|p| p.get("supervisor").is_some()).expect("escalation heard");
     assert!(up["supervisor"].as_str().unwrap().starts_with("acpmux stopped restarting it"));
 }

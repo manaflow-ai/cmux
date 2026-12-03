@@ -41,10 +41,10 @@
       "path": "libs/cua-driver-bench"
     },
     "python": {
-      "version": "3.15.2",
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.15.2%2B20261026-aarch64-apple-darwin-install_only.tar.gz",
-      "sha256": "285a6b924713bec9c1cdf442ba5ebfbafbab070060b34d607c30546b758e64a6",
-      "why": "The fleet's pinned Python (cmuxterm-hq scripts/lib/pinned-python, 3.15); the bench needs 3.10 or later and the image has only the Command Line Tools' 3.9."
+      "version": "3.12.16",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-aarch64-apple-darwin-install_only.tar.gz",
+      "sha256": "fbf4afef53c2a6b72bb741bc06d5671a9dfaf87bd84e5aa73ac9b3d0d589f14e",
+      "why": "The bench needs Python 3.10 or later; the image has only the Command Line Tools' 3.9."
     },
     "ffmpeg": {
       "version": "9.0.2",

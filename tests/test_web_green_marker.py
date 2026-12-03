@@ -89,13 +89,8 @@ class GreenKeyTests(unittest.TestCase):
             "react_apps: ${{ steps.reuse.outputs.react_apps }}",
         ):
             self.assertIn(needle, text)
-        # a full-ci pull request never reuses a marker (since the one-shot full-ci rule: the label skips the
-        # lookup for a non-feat-cmux-next base, the labeled event itself, or CI_FULL_CI_ONE_SHOT=0)
-        self.assertEqual(text.count("&& !(contains(github.event.pull_request.labels.*.name, 'full-ci') && "
-                                    "(github.event.pull_request.base.ref != 'feat-cmux-next' || "
-                                    "(github.event.action == 'labeled' && github.event.label.name == 'full-ci') || "
-                                    "(vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}\n        continue-on-error: true\n"
-                                    "        uses: actions/cache/restore"), 2)
+        # a full-ci pull request never reuses a marker
+        self.assertEqual(text.count("!contains(github.event.pull_request.labels.*.name, 'full-ci') }}\n        continue-on-error: true\n        uses: actions/cache/restore"), 2)
 
 
 if __name__ == "__main__":

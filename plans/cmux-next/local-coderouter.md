@@ -5,12 +5,12 @@ I did not edit any file. This report uses origin/feat-cmux-next at 2a6f4b115dfb.
 ## Facts
 1. The hosted coderouter is TypeScript in `web/`. The data plane is in `web/app/v1/{messages,responses,codex/responses,models}` and `web/services/coderouter/{claudeProxy,codexProxy,opencodeProxy,capacityHold}.ts`. The ledger is ClickHouse `route_events` and `usage_events`. The Rust `cr` (~/fun/coderouter) is only a CLI client. It does not route traffic.
 2. The hosted VMs get their endpoint from `vmGuestEnv.ts`: `OPENAI_BASE_URL=<origin>/v1`, `ANTHROPIC_BASE_URL=<origin>`, and a placeholder key. This proves that Codex and Claude Code work through a plain env base URL.
-3. Today, acpmux routes Claude through the account gateway only as a fallback. `config.rs` near line 773 sets a placeholder `ANTHROPIC_AUTH_TOKEN`. `session_env.rs` refuses `*_BASE_URL`, `CODEX_HOME` and `HOME` from clients, which is correct.
+3. Today, acpmux routes Claude through the subrouter only as a fallback. `config.rs` near line 773 sets `ANTHROPIC_AUTH_TOKEN=subrouter`. `session_env.rs` refuses `*_BASE_URL`, `CODEX_HOME` and `HOME` from clients, which is correct.
 4. `cmux-local-auth` already has a Host check, an Origin check and a constant-time token compare (`ListenerPolicy`, `tokens_match`). The lockfile already has axum, hyper, rustls, reqwest and security-framework.
 5. The app replaces a stale daemon in `AcpmuxVersionHandoff.swift`: it compares the build, sends SIGTERM, and agent hosts survive. The repo has no fd passing (no SCM_RIGHTS) and no Sentry in the Rust crates.
 6. The Seatbelt profile `sandbox/remote-chain.sb` blocks all loopback traffic except `@API_PORT@`. That is the port of a loopback `ANTHROPIC_BASE_URL`.
 7. The Swift side has Settings > Accounts (`CmuxNextAccounts`, one card per provider group, a cmux sign-in banner) and `ProviderKeyStore` (Keychain). There is no Settings > Agents section. The model picker is in `webviews/src/agent-session/acpmux/ModelPicker*.tsx`.
-8. Account gateway bugs from memory:
+8. Subrouter bugs from memory:
    - Sticky overload loop: the sticky key is remote address + user agent, and the router does not read `response.failed`.
    - Live debit floor: `score()` floors at 1%, so it cannot be used for eviction.
    - A restart closed port 31415 for 80 s.
@@ -19,13 +19,13 @@ I did not edit any file. This report uses origin/feat-cmux-next at 2a6f4b115dfb.
 ## A. Location and updates
 - Create the crate `cmux-tui/crates/cmux-coderouter` as a library. acpmux links it and runs it with `acpmux router serve`. This is a separate process from the same binary. So there is one version, one signed artifact and no new bundle entry.
 - The daemon starts the router detached, the same way it starts agent hosts. A daemon restart therefore does not stop model streams that are in progress.
-- On an update, `_acpmux/status` shows `routerBuild`. When it is not the daemon's build, the daemon starts the new router with `--takeover`. The old router sends its listen sockets over the router UDS (SCM_RIGHTS), stops `accept`, and drains its streams for at most 15 minutes. The port never closes (the account gateway lesson).
+- On an update, `_acpmux/status` shows `routerBuild`. When it is not the daemon's build, the daemon starts the new router with `--takeover`. The old router sends its listen sockets over the router UDS (SCM_RIGHTS), stops `accept`, and drains its streams for at most 15 minutes. The port never closes (the subrouter lesson).
 - Paths: `<ACPMUX_HOME>/router/` (mode 0700) holds `router.sock` (0600), `config.json` (account ids, labels, priority, paused, policy; no secrets) and `state.json` (cooldowns, usage cache, port). A tag teardown and the `agent_host` sweep also end the router, through its record and lock.
 - Migration: import nothing automatically. The CLI logins (`~/.claude`, `~/.codex/auth.json`) stay the user's own. Copying their refresh tokens causes reuse races. The legacy `~/.subrouter` accounts are dead, so the design ignores them.
 - Objection: "Takeover by fd passing is new and difficult. A library inside the daemon is simpler." Answer: then each update cuts the streams of agents that survive the restart.
 
 ## B. Accounts and routing
-- The account kinds are: Claude OAuth, Claude setup-token (1 year, the recorded account gateway default), Anthropic API key, Codex ChatGPT OAuth, OpenAI API key, and the hosted coderouter (`crk_` key).
+- The account kinds are: Claude OAuth, Claude setup-token (1 year, the recorded subrouter default), Anthropic API key, Codex ChatGPT OAuth, OpenAI API key, and the hosted coderouter (`crk_` key).
 - Secrets: the router alone owns one Keychain generic-password item per account. The service is `com.cmuxterm.coderouter[.<tag>]` and the account field is the `acct_` handle. The item is "this device only". The ACL is the designated requirement (identifier + team, not cdhash), so an update does not cause a prompt.
 - Swift and the UI never read secrets. A secret never goes into a harness env.
 - OAuth:
@@ -74,7 +74,7 @@ I did not edit any file. This report uses origin/feat-cmux-next at 2a6f4b115dfb.
   - opencode: a generated `OPENCODE_CONFIG` file in the session folder.
   - pi: test it first. If it fails, use passthrough.
   - gemini and aider: passthrough.
-- The fingerprint in `hub/pool/auth.rs` adds the route generation. Replace the account-gateway fallback in `config.rs` with this route.
+- The fingerprint in `hub/pool/auth.rs` adds the route generation. Replace the `subrouter` fallback in `config.rs` with this route.
 - Models: `/v1/models` returns the union of the models of the usable accounts. The router sends a model only to accounts whose plan has it.
 - In the picker, model ids stay the same. `_meta.cmux.router {accounts, healthy}` adds a small "Pool 3/4" mark. "Auto" is the default. A per-session account pin goes through `_acpmux/router.pin`.
 - With no accounts: no route env, so the harness uses the user's own login, as it does today.
@@ -128,7 +128,7 @@ Locally, the hosted coderouter is one account, after the local accounts in the f
 ### Critical Files for Implementation
 - /Users/lawrence/fun/cmuxterm-hq/repo/cmux-tui/Cargo.toml (workspace members; needs the WINDOW)
 - /Users/lawrence/fun/cmuxterm-hq/repo/cmux-tui/crates/acpmux/src/hub/spawn.rs (route env at spawn)
-- /Users/lawrence/fun/cmuxterm-hq/repo/cmux-tui/crates/acpmux/src/config.rs (replace the account gateway fallback near line 773)
+- /Users/lawrence/fun/cmuxterm-hq/repo/cmux-tui/crates/acpmux/src/config.rs (replace the subrouter fallback near line 773)
 - /Users/lawrence/fun/cmuxterm-hq/repo/cmux-tui/crates/cmux-local-auth/src/lib.rs (Host, Origin and token checks to reuse)
 - /Users/lawrence/fun/cmuxterm-hq/repo/Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxVersionHandoff.swift (update handoff; add the router build)
 
@@ -141,14 +141,14 @@ Locally, the hosted coderouter is one account, after the local accounts in the f
 OAuth account pooling (several consumer Claude or ChatGPT logins) stays behind a flag, OFF by default, until Lawrence answers the legal question. API-key accounts and one personal login per provider are not affected.
 
 ## Lawrence decision (2026-10-07, via chief), replaces the OFF-by-default flag
-"yes by default, it will run on user's own computer, we need to get to [account gateway] parity in terms of logic and everything, but in rust"
+"yes by default, it will run on user's own computer, we need to get to subrouter parity in terms of logic and everything, but in rust https://github.com/manaflow-ai/subrouter"
 - Pooling of the user's OWN Claude and ChatGPT subscriptions is ON by default, no flag gate. Local only; credentials in the user's Keychain; they never leave the machine. Never pool accounts of different users.
-- Target: logic parity with the account gateway (account selection and scoring, capacity and overload handling, sticky sessions, retries, refresh, cache economics), in Rust. A parity matrix (feature -> source file -> Rust module -> test) goes into plans/cmux-next/local-coderouter.md before phase 2.
+- Target: logic parity with subrouter (account selection and scoring, capacity and overload handling, sticky sessions, retries, refresh, cache economics), in Rust. A parity matrix (feature -> subrouter file -> Rust module -> test) goes into plans/cmux-next/local-coderouter.md before phase 2.
 
 ## Parity matrix adopted (2026-10-07)
-parity-matrix.md (123 rows) is the behavior source. Where it differs from this plan, the matrix wins, except in the 10 rows that would copy a known bug: those use the corrected behavior in the matrix. Main changes to this plan:
+parity-matrix.md (123 rows, subrouter origin/main 44cb715) is the behavior source. Where it differs from this plan, the matrix wins, except in the 10 rows that would copy a known bug: those use the corrected behavior in the matrix. Main changes to this plan:
 - Codex does not read OPENAI_BASE_URL for its built-in provider: acpmux gives Codex a custom model_provider (supports_websockets=true) that points at the router.
-- Claude 529 and 5xx: wait on the same account (keeps the prompt cache), as the account gateway does; no immediate move.
+- Claude 529 and 5xx: wait on the same account (keeps the prompt cache), as subrouter does; no immediate move.
 - Mid-stream overload: move the session after 2 consecutive capacity failures, not at once.
 - A healthy pinned session never moves; a move needs +10 points headroom only after its account is below 5 %.
 - Codex capacity failover: on for conversations below about 32k tokens, off above.
@@ -173,7 +173,7 @@ Money decisions for Lawrence, OFF until he answers: spending paid Claude extra u
 ### Critical Files for Implementation
 - /Users/lawrence/fun/cmuxterm-hq/repo/cmux-tui/Cargo.toml (workspace members; needs the WINDOW)
 - /Users/lawrence/fun/cmuxterm-hq/repo/cmux-tui/crates/acpmux/src/hub/spawn.rs (route env at spawn)
-- /Users/lawrence/fun/cmuxterm-hq/repo/cmux-tui/crates/acpmux/src/config.rs (replace the account gateway fallback near line 773)
+- /Users/lawrence/fun/cmuxterm-hq/repo/cmux-tui/crates/acpmux/src/config.rs (replace the subrouter fallback near line 773)
 - /Users/lawrence/fun/cmuxterm-hq/repo/cmux-tui/crates/cmux-local-auth/src/lib.rs (Host, Origin and token checks to reuse)
 - /Users/lawrence/fun/cmuxterm-hq/repo/Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxVersionHandoff.swift (update handoff; add the router build)
 
@@ -186,14 +186,14 @@ Money decisions for Lawrence, OFF until he answers: spending paid Claude extra u
 OAuth account pooling (several consumer Claude or ChatGPT logins) stays behind a flag, OFF by default, until Lawrence answers the legal question. API-key accounts and one personal login per provider are not affected.
 
 ## Lawrence decision (2026-10-07, via chief), replaces the OFF-by-default flag
-"yes by default, it will run on user's own computer, we need to get to [account gateway] parity in terms of logic and everything, but in rust"
+"yes by default, it will run on user's own computer, we need to get to subrouter parity in terms of logic and everything, but in rust https://github.com/manaflow-ai/subrouter"
 - Pooling of the user's OWN Claude and ChatGPT subscriptions is ON by default, no flag gate. Local only; credentials in the user's Keychain; they never leave the machine. Never pool accounts of different users.
-- Target: logic parity with the account gateway (account selection and scoring, capacity and overload handling, sticky sessions, retries, refresh, cache economics), in Rust. A parity matrix (feature -> source file -> Rust module -> test) goes into plans/cmux-next/local-coderouter.md before phase 2.
+- Target: logic parity with subrouter (account selection and scoring, capacity and overload handling, sticky sessions, retries, refresh, cache economics), in Rust. A parity matrix (feature -> subrouter file -> Rust module -> test) goes into plans/cmux-next/local-coderouter.md before phase 2.
 
 ## Parity matrix adopted (2026-10-07)
-parity-matrix.md (123 rows) is the behavior source. Where it differs from this plan, the matrix wins, except in the 10 rows that would copy a known bug: those use the corrected behavior in the matrix. Main changes to this plan:
+parity-matrix.md (123 rows, subrouter origin/main 44cb715) is the behavior source. Where it differs from this plan, the matrix wins, except in the 10 rows that would copy a known bug: those use the corrected behavior in the matrix. Main changes to this plan:
 - Codex does not read OPENAI_BASE_URL for its built-in provider: acpmux gives Codex a custom model_provider (supports_websockets=true) that points at the router.
-- Claude 529 and 5xx: wait on the same account (keeps the prompt cache), as the account gateway does; no immediate move.
+- Claude 529 and 5xx: wait on the same account (keeps the prompt cache), as subrouter does; no immediate move.
 - Mid-stream overload: move the session after 2 consecutive capacity failures, not at once.
 - A healthy pinned session never moves; a move needs +10 points headroom only after its account is below 5 %.
 - Codex capacity failover: on for conversations below about 32k tokens, off above.

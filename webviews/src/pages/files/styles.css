@@ -33,7 +33,7 @@ html[data-cmux-page="files"] body { overflow: hidden; }
   align-items: center;
   gap: 6px;
   height: 26px;
-  padding-inline-end: var(--ds-space-fixed-2);
+  padding-inline-end: 8px;
   border-radius: var(--ds-radius-md);
   white-space: nowrap;
   cursor: default;
@@ -86,7 +86,7 @@ html[data-cmux-page="files"] body { overflow: hidden; }
 
 .files-message {
   margin: 0;
-  padding: var(--ds-space-fixed-4) var(--ds-space-fixed-3);
+  padding: 16px 12px;
 }
 
 .files-muted { color: var(--page-text-3); }
@@ -95,6 +95,6 @@ html[data-cmux-page="files"] body { overflow: hidden; }
 .files-notice {
   flex: none;
   margin: 0;
-  padding-inline: var(--ds-space-fixed-3);
+  padding-inline: 12px;
   border-top: 1px solid var(--page-separator);
 }

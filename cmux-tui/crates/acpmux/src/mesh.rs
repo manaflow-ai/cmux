@@ -815,7 +815,7 @@ impl MeshSlot {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod wire_tests {
     use super::*;
 
@@ -883,6 +883,6 @@ pub(crate) fn valid_team_suffix(value: &str) -> bool {
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "mesh_tests.rs"]
 mod tests;

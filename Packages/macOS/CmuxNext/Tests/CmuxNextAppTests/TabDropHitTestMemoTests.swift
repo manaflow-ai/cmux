@@ -60,26 +60,4 @@ struct TabDropHitTestMemoTests {
         #expect(screen.dropGeometryComputes > before, "a new layout must not answer from the old layout's preview")
         #expect(again?.target == first?.target)
     }
-
-    /// Leo 2026-11-29: "lag on previewing (i accidentally dragged over to another pane and it was splitting and laggin
-    /// super hard)". Every question of a move (dock band, target, highlight, region, pane body) built the Rust drop
-    /// screen again from JSON of every pane: four to ten builds a move, more panes, more work. One build serves the
-    /// layout's moves, anywhere on the screen.
-    @Test func pointerMovesBuildTheDropScreenOncePerLayout() throws {
-        let columns = (0..<4).map { PaneMotionBench.column($0, rows: 3, width: 0.25) }
-        let probe = LayoutWorkProbe(.columns(columns), focused: PaneID("p0-0"))
-        defer { probe.close() }
-        let screen = probe.screen
-        _ = screen.dropTarget(at: NSPoint(x: screen.bounds.midX, y: screen.bounds.midY))
-        let before = screen.dropScreens.builds
-        var hits = 0
-        for step in 0..<60 {
-            let point = NSPoint(x: screen.bounds.width * CGFloat(step % 12 + 1) / 13, y: screen.bounds.height * CGFloat(step % 5 + 1) / 6)
-            if screen.dropTarget(at: point) != nil { hits += 1 }
-        }
-        let builds = screen.dropScreens.builds - before
-        print("HPA-COUNT case=drop-screen panes=12 moves=60 hits=\(hits) screen_builds=\(builds)")
-        try #require(hits > 30, "the moves found no targets: \(hits) of 60")
-        #expect(builds == 0, "60 moves over one layout built the drop screen \(builds) times")
-    }
 }

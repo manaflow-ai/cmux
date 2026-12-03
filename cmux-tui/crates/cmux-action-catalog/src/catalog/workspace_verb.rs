@@ -395,23 +395,6 @@ pub static ACTIONS: &[Action] = &[
         cli_name: "pane move-to-new-workspace",
         ..Action::DEFAULT
     },
-    // Lawrence 2026-11-28: "we need move pane to workspace cmd shift p action thing". The pane's
-    // tabs move as one pane into the picked workspace (a new column there), terminals alive; no
-    // pane-menu row (the pane menu stays trimmed), the palette, CLI and MCP run it.
-    Action {
-        id: "pane.moveToWorkspace",
-        group: GROUP,
-        title: t("WorkspaceActions", "action.pane.moveToWorkspace", "Move Pane to Workspace…"),
-        keywords: &["pane", "split", "workspace", "send", "other", "another"],
-        category: "pane",
-        symbol: "arrow.right.circle",
-        surfaces: PALETTE | KEYBOARD,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::WORKSPACE],
-        targets: &["pane"],
-        cli_name: "pane move-to-workspace",
-        ..Action::DEFAULT
-    },
     Action {
         id: "pane.moveToNewWindow",
         group: GROUP,

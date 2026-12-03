@@ -12,7 +12,7 @@
 import type { DiffViewerAppearance, DiffViewerTheme } from "../../appearance";
 import type { GhosttyTheme } from "./ghostty";
 import { appThemeVariables, type AppAccent, type AppTheme } from "../../theme/appTheme";
-import { cardMaterial, glassSecondaryInkCss, menuClear, OPAQUE_OVERLAY_LIFT, scrim, tooltipSurface } from "./overlays";
+import { cardMaterial, menuClear, OPAQUE_OVERLAY_LIFT, scrim, tooltipSurface } from "./overlays";
 import type { TitleAreaToneName } from "../env";
 import {
   BLACK,
@@ -25,7 +25,6 @@ import {
   MINIMUM_TEXT_CONTRAST,
   parseHex,
   readable,
-  toolRowInkFloor,
   wallpaperTintOpacity,
   withAlpha,
   type ThemeInput,
@@ -112,8 +111,6 @@ export function webThemePayload(
       "--cmux-card-rim": lines ? css(card.rim) : "transparent",
       // A menu's veil as the share a web menu's own glass lets through (WebTheme.menuClear, overlays.ts menuClear).
       "--cmux-menu-clear": menuClear(tokens).toFixed(3),
-      // The glass secondary ink's share of the text, fitted to 4.5:1 (WebTheme.glassInkSecondary, overlays.ts glassSecondaryInk).
-      "--cmux-glass-ink-secondary": glassSecondaryInkCss(tokens),
       "--cmux-scrim": css(scrim(tokens)),
       "--cmux-text": css(tokens.textPrimary),
       "--cmux-text-secondary": css(tokens.textSecondary),
@@ -235,7 +232,6 @@ export function agentPaneTheme(
     text: css(tokens.textPrimary),
     mutedText: css(tokens.textSecondary),
     softText: css(tokens.textTertiary),
-    toolRowInkFloor: `${Math.ceil(toolRowInkFloor(tokens) * 100)}%`,
     accent: css(tokens.accent),
     onAccent: css(tokens.onAccent),
     accentSoft: css(tokens.selectionFill),

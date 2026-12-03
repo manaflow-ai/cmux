@@ -289,6 +289,6 @@ fn write(path: &Path, prompts: &[Saved]) -> io::Result<()> {
     written
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "prompts_tests.rs"]
 mod tests;

@@ -158,7 +158,6 @@ async fn a_moved_chat_is_not_tried_again_and_recovery_stops_the_moves() {
     let notes = notes(&hub, "idle-a");
     assert_eq!(notes.len(), 2, "{notes:?}");
     assert_eq!(notes[1]["failed"], json!("no machine has room"));
-    assert!(notes[1]["moveMs"].is_u64(), "a failed move still says how long it took: {notes:?}");
     // Back within budget (the level falls after two calm readings, `Tracker`): nothing more,
     // even once the cooldown is over.
     let calm = ticks(&mut ev, &hub, &clock, Level::Normal, 3, &target).await;

@@ -82,8 +82,6 @@ mod json;
 pub mod linux;
 pub mod machine;
 pub mod metadata;
-#[cfg(target_os = "linux")]
-pub mod package_upgrade;
 pub mod proc_roles;
 pub mod remote_entry;
 pub mod retry;

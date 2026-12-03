@@ -61,8 +61,8 @@ fn image_paste_client(mux: &Arc<Mux>) -> (u64, MessageWriter) {
         outbound: Arc::new(BoundedOutbound::default()),
         control: None,
     });
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
-    mux.control_clients()
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    mux.control_clients
         .set_info(client, None, None, Some(vec![VIEW_ATTACHMENT_LEASE_CAPABILITY.into()]))
         .unwrap();
     (client, writer)
@@ -76,8 +76,8 @@ fn image_paste_view_lease(
 ) -> (String, u64) {
     let stream = writer.start_stream(&json!({ "event": "test" })).unwrap();
     let lease =
-        mux.control_clients().attach_surface(client, surface, stream.clone()).unwrap().unwrap();
-    mux.control_clients().commit_surface(client, surface, stream.id, None).unwrap();
+        mux.control_clients.attach_surface(client, surface, stream.clone()).unwrap().unwrap();
+    mux.control_clients.commit_surface(client, surface, stream.id, None).unwrap();
     (lease, stream.id)
 }
 

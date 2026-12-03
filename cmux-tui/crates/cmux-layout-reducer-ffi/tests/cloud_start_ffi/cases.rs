@@ -177,14 +177,6 @@ fn the_warm_home_op_sends_the_persons_recent_shapes() {
     assert_eq!(got["shapes"], json!([{"harness": "codex", "model": "gpt-5.5"}]));
     let bare = call(c"cloud_warm_home", &json!({})).1;
     assert!(bare["command"].as_str().unwrap().contains("warm-home --wait 2>/dev/null"));
-    // The person's setup in the given home goes in the same command, before the warm.
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    std::fs::write(home.join(".claude/CLAUDE.md"), "Use tabs.\n").unwrap();
-    let with =
-        call(c"cloud_warm_home", &json!({"home": home.to_str().unwrap(), "nowMs": 2000.0})).1;
-    assert_eq!(with["setupFiles"], json!([".claude/CLAUDE.md"]));
-    let command = with["command"].as_str().unwrap();
-    assert!(command.find(" sh -c ").unwrap() < command.find("warm-home").unwrap(), "{command}");
     std::fs::remove_dir_all(&home).unwrap();
 }
 

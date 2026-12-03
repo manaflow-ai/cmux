@@ -9,7 +9,6 @@ import { useInsertionEffect, useState } from "react";
 /// or transition render) leaves no trace, so the next render with its key computes again.
 export function useHeldPer<T>(key: string, compute: () => T): T {
   const [held] = useState(() => new HeldPer<T>());
-  // stable-ref-read: the compiler recomputes this when `key` changes, and `value()` is the one kept for `key`.
   const value = held.has(key) ? held.value() : compute();
   useInsertionEffect(() => {
     held.keep(key, value);

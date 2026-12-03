@@ -55,36 +55,10 @@ struct CEFLaunchPrefetchTests {
         #expect(prefetch.initializeGate(firstFrame) === firstFrame, "a launch with no saved page dropped the first-frame gate")
     }
 
-    /// The engine asked before the lane answered and the last quit saved no page: the gate opens with the first frame,
-    /// never before it.
-    @Test func anUnansweredLaneWithNoSavedPageOpensWithTheFirstFrame() async {
+    /// The engine asked before the lane answered: the base behaviour (the first-frame gate), never a guess.
+    @Test func anUnansweredLaneKeepsTheFirstFrameGate() {
         let firstFrame = Self.gate()
         let prefetch = CEFLaunchPrefetch(locate: { Self.layout }, read: { _ in })
-        let gate = try! #require(prefetch.initializeGate(firstFrame))
-        prefetch.start(on: Self.work) { false }
-        await Self.drain()
-        await Self.mainTurn()
-        #expect(!gate.isOpen, "a launch with no saved page let CefInitialize run before the first frame")
-        firstFrame.open()
-        #expect(gate.isOpen, "the gate did not open with the first frame")
-    }
-
-    /// The engine asked before the lane answered and the lane then found a saved page (a loaded launch whose lane ran
-    /// behind `finishLaunching`): the gate opens at the answer, not after the frame that page is part of.
-    @Test func anUnansweredLaneThatFindsASavedPageOpensTheGateBeforeTheFirstFrame() async {
-        let firstFrame = Self.gate()
-        let prefetch = CEFLaunchPrefetch(locate: { Self.layout }, read: { _ in })
-        let gate = try! #require(prefetch.initializeGate(firstFrame))
-        #expect(!gate.isOpen)
-        prefetch.start(on: Self.work) { true }
-        await Self.drain()
-        await Self.mainTurn()
-        #expect(gate.isOpen, "a restored chat's CefInitialize still waited for the first frame")
-        #expect(!firstFrame.isOpen)
-    }
-
-    /// One main-queue turn: the lane's answer reaches the main thread through `MainDelivery`.
-    static func mainTurn() async {
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { done.resume() } }
+        #expect(prefetch.initializeGate(firstFrame) === firstFrame)
     }
 }

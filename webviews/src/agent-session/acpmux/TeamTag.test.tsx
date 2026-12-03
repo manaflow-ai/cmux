@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { TeamTag } from "./TeamTag";
-import { activeTeamFromReply, teamIconName } from "./teamTagModel";
+import { TeamTag, activeTeamFromReply, teamIconName } from "./TeamTag";
 
 describe("TeamTag", () => {
   test("reads the app's team, and nothing that names none", () => {

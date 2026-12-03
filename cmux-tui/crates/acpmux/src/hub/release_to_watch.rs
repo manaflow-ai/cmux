@@ -93,7 +93,7 @@ impl Hub {
         // Write to a chat a terminal runs is off: the chat is a View Only watch, as before.
         let terminal = terminal.filter(|_| self.terminal_chat_writable());
         let (family, id) = self.releasable(session).await?;
-        if session.read_meta(|m| m.watching.clone()).is_some() {
+        if session.meta().watching.is_some() {
             if let Some(live) = self.live_holder(session, &family, &id).await? {
                 return Err(RpcError::invalid_params(live.refusal(&family, &id))
                     .with_data(json!({"reason": "adopt.live", "details": live.details(&family)})));
@@ -276,10 +276,7 @@ impl Hub {
     /// timer; none where the kernel has no such event (that terminal is then found gone when the
     /// chat next sends, `bridge.rs`).
     pub(super) fn follow_terminal(self: &Arc<Self>, session: &Arc<Session>) {
-        let Some(driver) = session.read_meta(|m| m.watching.clone()).and_then(|w| w.terminal)
-        else {
-            return;
-        };
+        let Some(driver) = session.meta().watching.and_then(|w| w.terminal) else { return };
         let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
         // A binding a restarted daemon found while the setting is off: let go of it, never follow.
         if !self.terminal_chat_writable() {
@@ -352,7 +349,7 @@ impl Hub {
             return;
         }
         for session in self.sessions() {
-            let bound = session.read_meta(|m| m.watching.clone()).and_then(|w| w.terminal);
+            let bound = session.meta().watching.and_then(|w| w.terminal);
             if let Some(driver) = bound {
                 self.unbind_terminal(&session, &driver).await;
             }
@@ -366,8 +363,7 @@ impl Hub {
         driver: &crate::store::TerminalDriver,
     ) {
         let _turn = session.turn_lock.lock().await;
-        let ours = session.read_meta(|m| m.watching.clone()).and_then(|w| w.terminal).as_ref()
-            == Some(driver);
+        let ours = session.meta().watching.and_then(|w| w.terminal).as_ref() == Some(driver);
         if ours {
             // What acpmux itself still held to type into the terminal goes first, with why: once
             // off, nothing is written into that terminal. Before the binding clears, or the
@@ -392,10 +388,8 @@ impl Hub {
 
     /// Takes off what `mark_terminal_driven` put on, once no terminal drives the chat.
     pub(super) fn unmark_terminal_driven(&self, session: &Session) {
-        let driven = session
-            .read_meta(|m| m.tags.clone())
-            .get(TERMINAL_TAG)
-            .is_some_and(|t| t.value == TERMINAL_TAG_VALUE);
+        let driven =
+            session.meta().tags.get(TERMINAL_TAG).is_some_and(|t| t.value == TERMINAL_TAG_VALUE);
         if driven {
             self.set_tags(session, None, &["bridge".to_owned(), TERMINAL_TAG.to_owned()], None);
         }
@@ -526,6 +520,6 @@ fn transcript_end(file: &std::path::Path, codex: bool) -> (u64, bool) {
     (len, items)
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "release_to_watch_tests.rs"]
 mod tests;

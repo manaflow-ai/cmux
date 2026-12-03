@@ -218,7 +218,7 @@ fn mux(label: &str) -> Arc<Mux> {
 
 /// The only connection registered on `mux` (each test opens one at a time).
 fn only_client(mux: &Mux) -> u64 {
-    let ids = mux.control_clients().client_ids();
+    let ids = mux.control_clients.client_ids();
     assert_eq!(ids.len(), 1, "{ids:?}");
     ids[0]
 }

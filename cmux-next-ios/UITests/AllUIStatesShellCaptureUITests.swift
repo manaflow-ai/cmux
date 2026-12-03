@@ -136,7 +136,7 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
                   frames: [("workspaces-loading", 3.0), ("workspaces-failed", 5.0), ("workspaces-offline-banner", 8.0),
                            ("macs-asleep", 11.0), ("no-macs-connect", 13.0), ("toast-paired", 16.5)]),
         ]
-        for banner in ["connected", "reconnecting", "offline", "pairing", "pairing-reset"] {
+        for banner in ["connected", "reconnecting", "offline", "no-network", "pairing", "pairing-reset"] {
             scenes.append(Scene(group: g, id: "banner-\(banner)", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-banner-demo", banner]))
         }
         scenes.append(Scene(group: g, id: "banner-signed-out", args: ["-cmux-mobile-recovery-gallery", "signedout"]))
@@ -165,26 +165,6 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
         }
         scenes += [
             Scene(group: g, id: "page-transport-details", args: ["-cmux-mobile-settings-page", "transport", "-cmux-mobile-transport-details", "YES"]),
-            // Tailscale Carrier (RFD 0164 T5): Off by default, the open menu, and On.
-            Scene(group: g, id: "transport-tailnet-off", args: ["-cmux-mobile-settings-page", "transport"]) { app in
-                C.scrollTo(app, C.any(app, "settings.transport.tailnetCarrier"), "Tailscale Carrier row")
-            },
-            Scene(group: g, id: "transport-tailnet-menu", args: ["-cmux-mobile-settings-page", "transport"]) { app in
-                C.steps([
-                    { C.scrollTo(app, C.any(app, "settings.transport.tailnetCarrier"), "Tailscale Carrier row") },
-                    { () -> String? in
-                        // A menu picker opens from its trailing value ("Off ⌃"); the row's centre is its label.
-                        let row = C.any(app, "settings.transport.tailnetCarrier")
-                        guard C.onScreen(row) else { return "Tailscale Carrier picker is not on screen" }
-                        row.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-                        return nil
-                    },
-                    { C.label(app, contains: "Direct Only").waitForExistence(timeout: 5) ? nil : "Tailscale Carrier menu did not open" },
-                ])
-            },
-            Scene(group: g, id: "transport-tailnet-on", args: ["-cmux-mobile-settings-page", "transport", "-cmuxMobile.settings.tailnetCarrier", "on"]) { app in
-                C.scrollTo(app, C.any(app, "settings.transport.tailnetCarrier"), "Tailscale Carrier row")
-            },
             Scene(group: g, id: "devices-remove-this-phone", args: ["-cmux-mobile-settings-page", "devices"]) { app in
                 C.steps([{ C.scrollDown(app, times: 3) }, { C.tap(C.any(app, "settings.removeThisPhone"), "Remove this iPhone") }])
             },

@@ -51,7 +51,7 @@ Product rules from the user:
 | Subagent links | Every agent id and workspace in a reply is a clickable link (cmux:// deep links, link chips) | Shipped (a222, `ee853a7d04e..f29008525b2`) |
 | Tell interrupts | A message to a busy agent interrupts it; queuing is opt-in, "We do not like queuing" | In progress (a224, a298) |
 | acpmux has zero overhead | acpmux vs raw Claude/Codex/OpenCode timings "match exactly", bench guard in CI | In progress (a298) |
-| Chief prompt cache | Reuse one account gateway session per Chief | Shipped (a226, `79b9709f52d`; hit 39%→98.5%, $1.87→$0.59 per 6 turns). Next: keep one Claude Code process per Chief (a226) |
+| Chief prompt cache | Reuse one subrouter session per Chief | Shipped (a226, `79b9709f52d`; hit 39%→98.5%, $1.87→$0.59 per 6 turns). Next: keep one Claude Code process per Chief (a226) |
 | No agent cap by default | "no limits"; `control cap N` stays opt-in | In progress (a253) |
 | Usage analytics | Tokens, cost, cache and latency per Chief/subagent/model over time | In progress (a292) |
 | Default Chief avatar | User rejected all designed icons; 🫡 is the default, per Chief id | In progress (a259, a260) |
@@ -65,7 +65,7 @@ Open questions:
 
 - Should Chief ever queue a message on its own, or always interrupt?
 - Should usage analytics show cost in dollars from list price, or from the
-  real account gateway bill?
+  real subrouter bill?
 
 ## 2. iMessage-style chats and group chats
 

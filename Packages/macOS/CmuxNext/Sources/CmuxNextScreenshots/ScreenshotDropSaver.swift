@@ -2,7 +2,6 @@ public import AppKit
 import CCmuxScreenshots
 public import CmuxNextFileGrid
 public import CmuxNextFiles
-import CmuxNextCompat
 
 /// Saves what is dropped on the pane into a folder through CmuxNextFiles:
 /// dropped files are copied in with ``FileOperating/transfer(_:to:mode:resolve:)``
@@ -46,9 +45,7 @@ public struct ScreenshotDropSaver {
     public func save(_ drop: any FileGridDropContents, into folder: URL) async throws -> [URL] {
         let urls = drop.droppedFileURLs
         if !urls.isEmpty { return try await copy(urls, into: folder) }
-        // The image is read here (an NSImage stays on the main actor) and encoded off it (hang-watch 3cbda935f7).
-        guard let image = drop.droppedImage?.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              let png = await image.pngDataOffMain() else { return [] }
+        guard let image = drop.droppedImage, let png = Self.pngData(image) else { return [] }
         return [try await Self.write(png, named: Self.droppedName(at: now()), in: folder, namer: namer)]
     }
 
@@ -73,6 +70,11 @@ public struct ScreenshotDropSaver {
             if case .finished(let done, _) = event { placed = done }
         }
         return sources.compactMap { placed[$0] }
+    }
+
+    private static func pngData(_ image: NSImage) -> Data? {
+        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
     }
 
     /// Writes `data` under the first free name from `name`: file system work, off the main actor.

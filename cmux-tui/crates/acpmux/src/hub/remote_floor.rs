@@ -94,22 +94,9 @@ pub(crate) struct FloorState {
     /// in the sandbox (it started before the sandbox existed): Web control
     /// ends until the agent exits (`remote_sandbox.rs`).
     pub(super) unsandboxed: AtomicBool,
-    /// Its agent runs on a host an earlier daemon started, adopted when this one came up
-    /// (`hold_adopted_turn`): what its model said before is in no counter here, so
-    /// `last_model_at` 0 does not mean it never answered (`turn_retry.rs`). Cleared when this
-    /// daemon starts a host for it (`new_host_here`).
-    pub(super) adopted_host: AtomicBool,
 }
 
 impl FloorState {
-    /// A host this daemon started runs the session's agent: a host this build could not speak
-    /// to no longer counts (`unjudged_host`, #26337), and its agent is seen from its start
-    /// (`adopted_host`).
-    pub(super) fn new_host_here(&self) {
-        self.unjudged_host.store(false, Ordering::SeqCst);
-        self.adopted_host.store(false, Ordering::SeqCst);
-    }
-
     /// Who drove the last turn: whether it was a Web turn and, for one, the one paired device
     /// that sent every Web prompt and steer in it (`TurnInfo::device`). The device goes with the
     /// mark, so a Local turn or another client's never leaves an earlier phone's behind.
@@ -271,7 +258,7 @@ impl Hub {
             if s.turn().map(|t| t.turn_id) != Some(turn.turn_id) {
                 return;
             }
-            if let (Some(c), Some(sid)) = (child, s.read_meta(|m| m.agent_session_id.clone())) {
+            if let (Some(c), Some(sid)) = (child, s.meta().agent_session_id) {
                 let _ = c.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
             }
             drop(input_handoff);

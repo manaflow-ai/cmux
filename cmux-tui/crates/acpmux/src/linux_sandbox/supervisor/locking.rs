@@ -103,6 +103,6 @@ pub(super) fn acquire(file: &OwnedFd, stop: RawFd, listener: RawFd) -> Result<Gu
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "locking_tests.rs"]
 mod tests;

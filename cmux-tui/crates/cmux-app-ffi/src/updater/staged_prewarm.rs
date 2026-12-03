@@ -6,8 +6,6 @@
 //!   folders, and the runs for it.
 //! - [`read_pages`]: every page of the bundle's frameworks, read once.
 //! - [`describe_exit`]: a run's exit status for the update log.
-//! - [`await_unlinked`]: the Chromium start's code-sign clone link gone, before
-//!   the last run.
 //! - [`write_marker`] / [`consume_marker`]: the build the last pre-warm ran,
 //!   until that build's first launch takes it.
 //!
@@ -19,7 +17,7 @@ use std::ffi::CString;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::SystemTime;
 
 /// The argument a pre-warm starts the staged app with: `CmuxNextApp.main()`
 /// exits on it before anything else, so exec, dyld and static initializers run
@@ -101,15 +99,8 @@ pub fn scan(request: &ScanRequest) -> Option<Staged> {
 /// What runs for `bundle`: its executable with [`ARGUMENT`], each bundled
 /// executable there with `--version`, each Chromium helper app with
 /// `--version` (with no `--type` it loads the CEF framework and returns,
-/// CEFShim/src/helper_main.mm), with the framework's first load paid, the app
-/// with [`CHROMIUM_ARGUMENT`], and last the app with [`ARGUMENT`] once more.
-///
-/// That last run is the first launch's hold paid ahead. The Chromium start
-/// keeps the code-sign clone on (CEFSwitches), which hard-links the executable
-/// and unlinks it about 1 s after quit; macOS then holds the next exec of that
-/// file before its first instruction, about 1.4 s (main_start 1447 against
-/// 26 ms, CEFSwitches; launch-tti's update row read premain 1386 ms on
-/// 2026-11-29). The app runs it after [`await_unlinked`].
+/// CEFShim/src/helper_main.mm), and last, with the framework's first load
+/// paid, the app with [`CHROMIUM_ARGUMENT`].
 pub fn runs(bundle: &Path) -> Vec<Run> {
     let mut runs = Vec::new();
     let app = info(bundle)
@@ -142,113 +133,9 @@ pub fn runs(bundle: &Path) -> Vec<Run> {
         }
     }
     if let Some(app) = app {
-        runs.push(Run { executable: app.clone(), arguments: vec![CHROMIUM_ARGUMENT.into()] });
-        runs.push(Run { executable: app, arguments: vec![ARGUMENT.into()] });
+        runs.push(Run { executable: app, arguments: vec![CHROMIUM_ARGUMENT.into()] });
     }
     runs
-}
-
-/// What [`await_unlinked`] saw.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Unlinked {
-    /// The executable's link count at the end (0: it could not be read).
-    pub links: u64,
-    /// The count reached `links` or fewer within the timeout.
-    pub unlinked: bool,
-    pub waited_ms: u64,
-}
-
-/// Blocks until `executable`'s hard-link count is `links` or fewer, at most
-/// `timeout`: the Chromium start's code-sign clone link removed by its cleanup
-/// helper (about 1 s after quit), so the run after it is the file's first exec
-/// in its final state. macOS: woken by the file's own link-count change
-/// (kqueue `NOTE_LINK`), no polling; elsewhere it returns at once.
-pub fn await_unlinked(executable: &Path, links: u64, timeout: Duration) -> Unlinked {
-    let started = Instant::now();
-    let count =
-        || fs::metadata(executable).map(|m| std::os::unix::fs::MetadataExt::nlink(&m)).unwrap_or(0);
-    let done = |now: u64| Unlinked {
-        links: now,
-        unlinked: now <= links,
-        waited_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-    };
-    let now = count();
-    if now <= links {
-        return done(now);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(watch) = LinkWatch::open(executable) {
-            loop {
-                let left = timeout.saturating_sub(started.elapsed());
-                let now = count();
-                if now <= links || left.is_zero() || !watch.wait(left) {
-                    return done(count());
-                }
-            }
-        }
-    }
-    let _ = timeout;
-    done(count())
-}
-
-/// A kqueue watch on one file's link count and deletion.
-#[cfg(target_os = "macos")]
-struct LinkWatch {
-    queue: libc::c_int,
-    file: libc::c_int,
-}
-
-#[cfg(target_os = "macos")]
-impl LinkWatch {
-    fn open(path: &Path) -> Option<Self> {
-        let path = CString::new(path.as_os_str().as_bytes()).ok()?;
-        // SAFETY: a NUL-terminated path; O_EVTONLY opens for events only.
-        let file = unsafe { libc::open(path.as_ptr(), libc::O_EVTONLY) };
-        if file < 0 {
-            return None;
-        }
-        // SAFETY: kqueue has no preconditions.
-        let queue = unsafe { libc::kqueue() };
-        let watch = Self { queue, file };
-        if queue < 0 {
-            return None;
-        }
-        // SAFETY: zeroed is a valid kevent; one change registered on `queue`.
-        let mut change: libc::kevent = unsafe { std::mem::zeroed() };
-        change.ident = file as libc::uintptr_t;
-        change.filter = libc::EVFILT_VNODE;
-        change.flags = libc::EV_ADD | libc::EV_CLEAR;
-        change.fflags = libc::NOTE_LINK | libc::NOTE_DELETE | libc::NOTE_RENAME;
-        let added =
-            unsafe { libc::kevent(queue, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
-        (added == 0).then_some(watch)
-    }
-
-    /// Waits for one event, at most `left`; false on the timeout or an error.
-    fn wait(&self, left: Duration) -> bool {
-        let spec = libc::timespec {
-            tv_sec: libc::time_t::try_from(left.as_secs()).unwrap_or(libc::time_t::MAX),
-            tv_nsec: left.subsec_nanos() as libc::c_long,
-        };
-        // SAFETY: zeroed is a valid kevent; room for one event.
-        let mut event: libc::kevent = unsafe { std::mem::zeroed() };
-        let got = unsafe { libc::kevent(self.queue, std::ptr::null(), 0, &mut event, 1, &spec) };
-        got > 0
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl Drop for LinkWatch {
-    fn drop(&mut self) {
-        // SAFETY: descriptors this watch opened; a negative one is skipped.
-        unsafe {
-            if self.queue >= 0 {
-                libc::close(self.queue);
-            }
-            libc::close(self.file);
-        }
-    }
 }
 
 /// A run's exit status for the update log. A Chromium helper with no `--type`
@@ -389,5 +276,122 @@ fn executable(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-#[path = "staged_prewarm_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cmux-prewarm-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn exe(path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"#!/bin/sh\n").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn bundle(at: &Path, id: &str, build: &str, executable: &str) {
+        let mut info = plist::Dictionary::new();
+        info.insert("CFBundleIdentifier".into(), id.into());
+        info.insert("CFBundleVersion".into(), build.into());
+        info.insert("CFBundleExecutable".into(), executable.into());
+        fs::create_dir_all(at.join("Contents")).unwrap();
+        plist::Value::Dictionary(info).to_file_xml(at.join("Contents/Info.plist")).unwrap();
+    }
+
+    #[test]
+    fn scan_finds_the_build_two_folders_down_and_plans_its_runs() {
+        let root = temp("scan");
+        let app = root.join("a/b/cmux NEXT.app");
+        bundle(&app, "com.cmux.next", "42", "cmux NEXT");
+        exe(&app.join("Contents/MacOS/cmux NEXT"));
+        exe(&app.join("Contents/Resources/bin/cmux"));
+        exe(&app.join("Contents/Frameworks/cmux NEXT Helper (Renderer).app/Contents/MacOS/cmux NEXT Helper (Renderer)"));
+        exe(&app.join("Contents/Frameworks/cmux NEXT Helper.app/Contents/MacOS/cmux NEXT Helper"));
+        // Another build and another app id are not it.
+        bundle(&root.join("c/d/old.app"), "com.cmux.next", "41", "x");
+        bundle(&root.join("e/f/other.app"), "com.other", "42", "x");
+        let request = ScanRequest {
+            installations: vec![root.join("missing"), root.clone()],
+            bundle_identifier: "com.cmux.next".into(),
+            build: "42".into(),
+        };
+        let staged = scan(&request).expect("staged");
+        assert_eq!(staged.bundle, app);
+        let names: Vec<(String, Vec<String>)> = staged
+            .runs
+            .iter()
+            .map(|r| {
+                (
+                    r.executable.file_name().unwrap().to_string_lossy().into_owned(),
+                    r.arguments.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("cmux NEXT".into(), vec![ARGUMENT.into()]),
+                ("cmux".into(), vec!["--version".into()]),
+                ("cmux NEXT Helper (Renderer)".into(), vec!["--version".into()]),
+                ("cmux NEXT Helper".into(), vec!["--version".into()]),
+                ("cmux NEXT".into(), vec![CHROMIUM_ARGUMENT.into()]),
+            ]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_without_the_build_is_none_and_no_executable_means_no_app_runs() {
+        let root = temp("none");
+        let app = root.join("a/b/x.app");
+        bundle(&app, "id", "1", "x");
+        let request = |build: &str| ScanRequest {
+            installations: vec![root.clone()],
+            bundle_identifier: "id".into(),
+            build: build.into(),
+        };
+        assert_eq!(scan(&request("2")), None);
+        assert_eq!(scan(&request("1")).map(|s| s.runs), Some(vec![]));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn describe_exit_reads_a_helpers_255_as_loaded() {
+        let helper = Path::new(
+            "/A.app/Contents/Frameworks/A Helper (GPU).app/Contents/MacOS/A Helper (GPU)",
+        );
+        assert_eq!(describe_exit(helper, 255), "exit 255 (framework loaded)");
+        assert_eq!(describe_exit(helper, 1), "exit 1");
+        assert_eq!(describe_exit(Path::new("/A.app/Contents/MacOS/A"), 255), "exit 255");
+    }
+
+    #[test]
+    fn read_pages_counts_each_regular_file_and_page() {
+        let root = temp("pages");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("one"), vec![1u8; 10]).unwrap();
+        fs::write(root.join("sub/two"), vec![2u8; 3 * 4096 + 1]).unwrap();
+        fs::write(root.join("empty"), b"").unwrap();
+        let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap();
+        let pages = read_pages(&root);
+        assert_eq!(pages.files, 2);
+        assert_eq!(pages.pages, 1 + (3 * 4096 + 1u64).div_ceil(page));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_marker_is_taken_once_by_its_own_build() {
+        let root = temp("marker");
+        let marker = root.join("support/launch-prewarm");
+        assert!(write_marker("42", &marker));
+        assert!(!consume_marker("41", &marker));
+        assert!(!consume_marker("", &marker));
+        assert!(consume_marker("42", &marker));
+        assert!(!consume_marker("42", &marker));
+        let _ = fs::remove_dir_all(&root);
+    }
+}

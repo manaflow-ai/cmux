@@ -1,5 +1,5 @@
 import { keepPreviousData, notifyManager, QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
-import { useCallback, useContext, useMemo, useSyncExternalStore } from "react";
+import { useContext, useMemo, useSyncExternalStore } from "react";
 import { isDefaultChoice } from "./defaultChoice";
 import { type MachineHarnesses, readMachineHarnesses } from "./machineHarnesses";
 import type { AcpmuxSnapshot } from "./model";
@@ -213,14 +213,8 @@ export function useHarnessesListed(): boolean {
   // A page drawn with no query client (a gallery entry, a unit test of the New Tab page) has heard
   // no listing: false, as before the fetch lands.
   const client = useContext(QueryClientContext);
-  // A stable subscribe: a new one each render made React resubscribe on every streamed commit.
-  const subscribe = useCallback(
-    (listener: () => void) =>
-      client?.getQueryCache().subscribe(notifyManager.batchCalls(listener)) ?? (() => undefined),
-    [client],
-  );
   return useSyncExternalStore(
-    subscribe,
+    (listener) => client?.getQueryCache().subscribe(notifyManager.batchCalls(listener)) ?? (() => undefined),
     () =>
       client
         ?.getQueryCache()

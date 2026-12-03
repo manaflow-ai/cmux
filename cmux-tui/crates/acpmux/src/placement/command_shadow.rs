@@ -451,6 +451,6 @@ impl Table {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "command_shadow_tests.rs"]
 mod tests;

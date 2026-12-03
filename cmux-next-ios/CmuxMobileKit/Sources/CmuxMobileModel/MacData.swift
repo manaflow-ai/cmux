@@ -48,7 +48,7 @@ public struct MacDataMachine: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
         /// Dialing with nothing to show yet: skeleton rows.
         case loading
-        /// Last-known workspaces, dimmed, while `link` says why they are not live.
+        /// Last-known workspaces, drawn as live ones (never dimmed, Leo 2026-11-24), while `link` says why they are not live.
         case cached(Link)
         /// The Mac's own list, with at least one workspace.
         case live
@@ -135,9 +135,6 @@ extension AppStore {
         var machine = macData[macID] ?? MacDataMachine()
         machine.handle(event)
         if macData[macID] != machine { macData[macID] = machine }
-        // The Mac's live list came: cmux on it answers, so a "not answering" from a slow
-        // first load (the workspaces deadline) no longer stands, on any link.
-        if case .received = event, macFailure[macID] == .serviceDown { macFailure[macID] = nil }
     }
 }
 
@@ -173,7 +170,8 @@ public struct MacStatusLine: Equatable, Sendable {
         let reach = MacReachability.resolve(mac: mac, connection: connection, failure: failure, live: live)
         switch reach {
         case .connected: return MacStatusLine(dot: .connected, text: "Online")
-        case .connecting: return MacStatusLine(dot: .connecting, text: "Online · Connecting…")
+        // A link dialing or redialing on its own says nothing more than the presence.
+        case .connecting: return MacStatusLine(dot: .connecting, text: "Online")
         case .notConnected: return MacStatusLine(dot: .connecting, text: "Online · Not connected")
         case .offline: return MacStatusLine(dot: .offline, text: presence)
         default: return MacStatusLine(dot: .failed, text: reach.statusText(now: now))

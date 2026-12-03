@@ -186,6 +186,6 @@ pub fn clears(raw: &str) -> bool {
     matches!(raw.trim().to_ascii_lowercase().as_str(), "" | "none" | "clear" | "reset" | "-")
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "session_icon_tests.rs"]
 mod tests;

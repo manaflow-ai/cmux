@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CloudSignIn } from "./conversation/CloudSignIn";
 import { ErrorDetails } from "./conversation/ErrorDetails";
 import type { CloudSignIn as CloudSignInActions } from "./cloudAgentLogin";
@@ -36,7 +36,7 @@ const message = (error: unknown) => (error instanceof Error ? error.message.trim
 /// `localAgentLogin`), Log In is the sign-in card instead: the page beside the chat and the code in
 /// the card, no terminal tab (logins done right; Leo, 2026-11-22: "this is simply logins, done
 /// righr."). Without it the login runs in the terminal tab as before.
-function HarnessHealthNoticeView({
+export function HarnessHealthNotice({
   health,
   harness,
   name,
@@ -267,7 +267,3 @@ function HarnessHealthNoticeView({
     </output>
   );
 }
-
-/// Drawn again only when its props change: the pane renders on every streamed token and hands it
-/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
-export const HarnessHealthNotice = memo(HarnessHealthNoticeView);

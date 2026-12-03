@@ -12,10 +12,7 @@ are), tries pool tokens and the job token, retries transient errors, and when no
 `unposted` output. A warning was not enough: cmux#57743 kept the cheap tier's `pending` for 6 h (2026-11-26) while four
 router runs computed `success` and none was posted ("Description is too long", then "API rate limit exceeded"), each
 run green. The `land tier status post` job waits once for a nearby quota reset (at most one minute),
-retries transient failures briefly, and goes red when it still cannot post. Past that wait with every token
-rate-limited (and only then) it ends green with a ::warning:: (LAND_STATUS_LIMIT_GREEN): that red was a false red a
-rerun turned green, 10 of 34 cmux false reds 2026-11-29 00:45-04:45Z (job 141205394949), and land-judge reads this job
-having run with no cmux/land-tier at the head as gated (leo-workspace land_judge/rules/land_tier.py CMUX_POSTER).
+retries transient failures briefly, and goes red when it still cannot post.
 
 Run: python3 tests/test_ci_land_tier_status_post.py
 """
@@ -43,9 +40,6 @@ if [ "$2" = rate_limit ]; then
   esac
   exit 0
 fi
-case " $DEAD_TOKENS " in *" $GH_TOKEN "*)
-  echo "gh: Bad credentials (HTTP 401)" >&2; exit 1;;
-esac
 case " $DENY_TOKENS " in *" $GH_TOKEN "*)
   echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1;;
 esac
@@ -71,7 +65,7 @@ class LandTierStatusPost(unittest.TestCase):
     def run_post(self, app_token: str, fail: str, state: str = "success", rounds: str = "",
                  script: str = "", pools: str = "", failure: str = "gh: API rate limit exceeded for installation.",
                  max_wait: str = "0", reset: str = "4600", app_reset: str = "", recover: bool = False,
-                 deny: str = "", dead: str = "", limit_green: bool = False) -> tuple[int, list[str], str]:
+                 deny: str = "") -> tuple[int, list[str], str]:
         script = script or step("Post the land tier status")["run"]
         with tempfile.TemporaryDirectory() as tmp:
             for name, body in {
@@ -91,9 +85,7 @@ class LandTierStatusPost(unittest.TestCase):
                    "GITHUB_RUN_ID": "123", "GITHUB_OUTPUT": str(Path(tmp, "output")), "POOL_TOKENS": pools,
                    "FAIL_MESSAGE": failure, "LAND_STATUS_MAX_WAIT_S": max_wait, "RESET_AT": reset,
                    "APP_RESET_AT": app_reset or reset, "RECOVER_AFTER_SLEEP": "1" if recover else "0",
-                   "SLEEPS": str(Path(tmp, "sleeps")), "DENY_TOKENS": deny, "DEAD_TOKENS": dead}
-            if limit_green:
-                env["LAND_STATUS_LIMIT_GREEN"] = "1"
+                   "SLEEPS": str(Path(tmp, "sleeps")), "DENY_TOKENS": deny}
             if rounds:
                 env["LAND_STATUS_ROUNDS"] = rounds
             done = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True, timeout=30)
@@ -234,48 +226,6 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertEqual(self.probes, [])
         self.assertEqual([w for w in self.sleeps if w != "0"], [])  # round backoff only, no reset wait
         self.assertNotIn("rerun after", said)
-
-    def job_post(self) -> dict:
-        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["land-tier-status"]
-        return [s for s in job["steps"] if s.get("name") == "Post the land tier status"][0]
-
-    def test_a_rate_limit_past_the_bound_ends_the_job_green_with_a_warning(self) -> None:
-        # the false red: job 141205394949 (2026-11-29 02:51Z), every token rate limited, red; a rerun passed
-        self.assertEqual(self.job_post()["env"].get("LAND_STATUS_LIMIT_GREEN"), "1")
-        self.assertNotIn("LAND_STATUS_LIMIT_GREEN", step("Post the land tier status").get("env") or {})
-        code, calls, said = self.run_post("app", fail="app job", state="pending", max_wait="9", reset="1005",
-                                          limit_green=True)
-        self.assertEqual(code, 0, said)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(self.sleeps, [])
-        self.assertNotIn("::error::", said)
-        self.assertIn("::warning::cmux/land-tier (pending) was not posted", said)
-        self.assertRegex(said, r"rerun after \S+: gh run rerun 123 --failed")
-        self.assertEqual(self.output.strip(), "unposted=true", "the route output still says unposted")
-
-    def test_only_a_rate_limit_ends_green(self) -> None:
-        for kw in ({"fail": "app job", "failure": "gh: HTTP 502 Bad Gateway"},  # transient, past its rounds
-                   {"fail": "", "deny": "app job"},  # no token may post here
-                   {"fail": "", "dead": "app job"},  # every credential dead
-                   {"fail": "app job", "failure": "gh: Description is too long (HTTP 422)"}):
-            with self.subTest(**kw):
-                code, _, said = self.run_post("app", rounds="1", limit_green=True, **kw)
-                self.assertEqual(code, 1, said)
-                self.assertIn("::error::cmux/land-tier", said)
-                self.assertNotIn("::warning::", said)
-
-    def test_dead_pool_tokens_do_not_block_the_wait(self) -> None:
-        # job 141205394949: both pool tokens answered "Bad credentials (HTTP 401)" while cmux-bot and the job token
-        # were rate limited; counted as tried, they kept the near-reset wait (and the green ending) off
-        code, calls, said = self.run_post("app", "app job", dead="pool1 pool2", pools="pool1 pool2",
-                                          max_wait="10", reset="1005", recover=True)
-        self.assertEqual(code, 0, said)
-        self.assertEqual(self.sleeps, ["10"])
-        self.assertEqual(self.probes, ["app", "job"])
-        code, _, said = self.run_post("app", "app job", dead="pool1 pool2", pools="pool1 pool2",
-                                      max_wait="9", reset="1005", limit_green=True)
-        self.assertEqual(code, 0, said)
-        self.assertIn("::warning::", said)
 
     def test_every_description_fits_githubs_140_characters(self) -> None:
         # GitHub refuses a longer one ("Description is too long (maximum is 140 characters)", run 45827285472).

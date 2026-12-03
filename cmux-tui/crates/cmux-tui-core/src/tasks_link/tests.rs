@@ -52,7 +52,7 @@ fn params(value: Value) -> Map<String, Value> {
 fn mux_with_owner(name: &str) -> (Arc<Mux>, Owner) {
     let mux = Mux::new_for_test(name, SurfaceOptions::default());
     let (owner, socket) = start_owner(name);
-    mux.tasks.set_socket(socket);
+    mux.control_clients.tasks.set_socket(socket);
     (mux, owner)
 }
 
@@ -118,7 +118,7 @@ fn owner_refusal_and_missing_key_are_errors() {
 #[test]
 fn a_missing_owner_is_unreachable() {
     let mux = Mux::new_for_test("tasks-link-missing", SurfaceOptions::default());
-    mux.tasks.set_socket(std::path::PathBuf::from("/tmp/ctl-no-such-owner.sock"));
+    mux.control_clients.tasks.set_socket(std::path::PathBuf::from("/tmp/ctl-no-such-owner.sock"));
     let error = call(&mux, "tasks.snapshot", Map::new()).unwrap_err();
     assert_eq!(error.details["extra"]["code"], "tasks.owner_unreachable", "{error:?}");
 }

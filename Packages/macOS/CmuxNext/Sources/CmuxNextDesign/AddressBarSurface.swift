@@ -29,6 +29,31 @@ public nonisolated struct AddressBarSurface: Hashable, Sendable {
         case rest, hover
     }
 
+    /// Steps toward the text color, dark then light theme.
+    static func step(_ state: State, isDark: Bool) -> Double {
+        switch state {
+        case .rest: isDark ? 0.10 : 0.07
+        case .hover: isDark ? 0.245 : 0.12
+        }
+    }
+
+    /// `state`'s step for this theme, eased back (1% at a time) until the
+    /// primary text keeps 4.5:1 on the opaque fill: a low-contrast theme
+    /// gets a softer hover rather than unreadable text.
+    func readableStep(_ state: State) -> Double {
+        var step = Self.step(state, isDark: isDark)
+        while step > 0, text.contrast(with: background.mixed(toward: text, step)) < ThemeTokens.minimumTextContrast {
+            step = max(step - 0.01, 0)
+        }
+        return step
+    }
+
+    /// The opaque card step toward the text, dark then light.
+    static func cardStep(isDark: Bool) -> Double { isDark ? 0.12 : 0 }
+
+    /// The selected suggestion row over the card, with a neutral selection.
+    static func rowSelectedAlpha(isDark: Bool) -> Double { isDark ? 0.105 : 0.05 }
+
     public let background: ThemeRGB
     public let text: ThemeRGB
     public let isDark: Bool
@@ -43,67 +68,49 @@ public nonisolated struct AddressBarSurface: Hashable, Sendable {
     }
 
     /// The bar's fill in `state` at the user's `coverage` (0...1).
-    @MainActor public func fill(_ state: State, coverage: Double) -> ThemeRGB {
-        let reply = resolved(coverage)
-        return (state == .rest ? reply.restFill : reply.hoverFill).rgb
+    public func fill(_ state: State, coverage: Double) -> ThemeRGB {
+        layered(step: readableStep(state), coverage: resolvedCoverage(coverage))
     }
 
     /// The opaque suggestion card, and the bar while editing or topping it.
-    @MainActor public var card: ThemeRGB { resolved(0).card.rgb }
+    public var card: ThemeRGB { background.mixed(toward: text, Self.cardStep(isDark: isDark)) }
 
     /// A selected suggestion row over `card`, when the theme's selection is neutral.
-    @MainActor public var rowSelected: ThemeRGB { resolved(0).rowSelected.rgb }
+    public var rowSelected: ThemeRGB { text.withAlpha(Self.rowSelectedAlpha(isDark: isDark)) }
 
     /// `coverage` raised to the legibility floor of every state (rest and
     /// hover); any value in an opaque window.
-    @MainActor public func resolvedCoverage(_ coverage: Double) -> Double { resolved(coverage).resolvedCoverage }
-
-    // MARK: - The wire of `tokens.omnibar_ink_surface` (cmux-design-core `tokens/omnibar_ink.rs`)
-
-    /// This surface on the wire (`SurfaceWire`).
-    var wire: SurfaceWire {
-        // JSON has no NaN. A NaN opacity (kept as is above, as before) failed both `windowOpacity < 1` tests, so it
-        // reads as opaque; its toolbar grounds stay in Swift (``toolbarGrounds``).
-        SurfaceWire(background: OmnibarInk.Wire(background), text: OmnibarInk.Wire(text), isDark: isDark,
-                    windowOpacity: windowOpacity.isNaN ? 1 : windowOpacity)
-    }
-
-    nonisolated struct SurfaceWire: Encodable, Hashable, Sendable {
-        let background: OmnibarInk.Wire
-        let text: OmnibarInk.Wire
-        let isDark: Bool
-        let windowOpacity: Double
-    }
-
-    private nonisolated struct SurfaceRequest: Encodable {
-        let surface: SurfaceWire
-        let coverage: Double
-    }
-
-    nonisolated struct SurfaceReply: Decodable, Sendable {
-        let resolvedCoverage: Double
-        let restFill: OmnibarInk.Wire
-        let hoverFill: OmnibarInk.Wire
-        let card: OmnibarInk.Wire
-        let rowSelected: OmnibarInk.Wire
-        let desktops: [OmnibarInk.Wire]
-        let toolbarGrounds: [OmnibarInk.Wire]
-
-        /// The neutral reply (a pin without the op, Release only): the bare background, the coverage as asked.
-        init(plain s: AddressBarSurface, coverage: Double) {
-            let ground = OmnibarInk.Wire(s.background)
-            resolvedCoverage = min(max(coverage, 0), 1)
-            (restFill, hoverFill, card) = (ground, ground, ground)
-            rowSelected = OmnibarInk.Wire(s.text.withAlpha(0))
-            (desktops, toolbarGrounds) = ([ground], [ground])
+    public func resolvedCoverage(_ coverage: Double) -> Double {
+        let requested = coverage.isFinite ? min(max(coverage, 0), 1) : 0
+        guard windowOpacity < 1 else { return requested }
+        let steps = State.allCases.map(readableStep)
+        func readable(_ candidate: Double) -> Bool {
+            steps.allSatisfy { worstContrast(layered(step: $0, coverage: candidate)) >= ThemeTokens.minimumTextContrast }
         }
+        if readable(requested) { return requested }
+        for percent in Int((requested * 100 - 1e-9).rounded(.up))...100 where readable(Double(percent) / 100) {
+            return Double(percent) / 100
+        }
+        return 1
     }
 
-    /// Every derived value of this surface at `coverage`, decided in Rust once per theme, window and coverage.
-    @MainActor func resolved(_ coverage: Double) -> SurfaceReply {
-        let coverage = coverage.isFinite ? coverage : 0
-        return OmnibarInk.memo.value("tokens.omnibar_ink_surface", SurfaceRequest(surface: wire, coverage: coverage),
-                                     as: SurfaceReply.self, else: SurfaceReply(plain: self, coverage: coverage))
+    /// The background at `coverage`, then the text color at `step`, as one color.
+    func layered(step: Double, coverage: Double) -> ThemeRGB {
+        let alpha = 1 - (1 - step) * (1 - coverage)
+        guard alpha > 0 else { return background.withAlpha(0) }
+        func channel(_ text: Double, _ background: Double) -> Double { (step * text + (1 - step) * coverage * background) / alpha }
+        return ThemeRGB(red: channel(text.red, background.red), green: channel(text.green, background.green),
+                        blue: channel(text.blue, background.blue), alpha: alpha)
+    }
+
+    /// The text's contrast over `fill` on the window tint, over pure black and
+    /// pure white behind the window (the two ends of what a desktop can be; a
+    /// mid-tone between them is in practice no worse once both ends pass).
+    func worstContrast(_ fill: ThemeRGB) -> Double {
+        [ThemeRGB(hex: 0x000000), ThemeRGB(hex: 0xFFFFFF)].map { desktop in
+            let window = background.withAlpha(windowOpacity).composited(over: desktop)
+            return text.contrast(with: fill.composited(over: window))
+        }.min() ?? 1
     }
 }
 

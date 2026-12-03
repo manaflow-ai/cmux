@@ -100,7 +100,7 @@ pub fn set(
         if !crate::login_env::machine_env_name_allowed(name) {
             return Err(Refused::Name(name.clone()));
         }
-        if !value_ok(value) {
+        if value.is_empty() || value.len() > MAX_VALUE_BYTES || value.contains('\0') {
             return Err(Refused::Value(name.clone()));
         }
     }
@@ -125,119 +125,6 @@ pub fn set(
         names.insert(name, Entry { value, until: now + ttl });
     }
     Ok(names.keys().cloned().collect())
-}
-
-/// Whether `value` may be a chat secret's: not empty, no NUL, at most [`MAX_VALUE_BYTES`].
-pub fn value_ok(value: &str) -> bool {
-    !value.is_empty() && value.len() <= MAX_VALUE_BYTES && !value.contains('\0')
-}
-
-/// The field of a move's finish that carries values its person offered the target (RFD 0181 B7
-/// step 9, `cli/run/session_move_secret_offer.rs`): `{NAME: value}`. Taken as the finish's
-/// credential is (`server/chats.rs`, `agent_credentials::admit`): from this machine's socket,
-/// never an agent's connection.
-pub const MOVE_FIELD: &str = "chatSecrets";
-
-/// Whether this daemon takes the values a move offers: with the manifest's switch, as the ask
-/// they answer (`hub/transfer_env_ask.rs`); a test build always, so a finish can be driven.
-pub fn move_offers_on() -> bool {
-    cfg!(test) || crate::session_manifest::on()
-}
-
-/// Whether a move may offer `name`: one a chat secret may have, and never a login's (a login
-/// goes as the finish's credential, `agent_credentials::NAMES`).
-pub fn offerable(name: &str) -> bool {
-    crate::login_env::machine_env_name_allowed(name)
-        && !crate::agent_credentials::NAMES.contains(&name)
-}
-
-/// Values a move offers. Its `Debug` prints names only, so no log or panic shows a value.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct Offered(pub Vec<(String, Zeroizing<String>)>);
-
-impl std::fmt::Debug for Offered {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_list().entries(self.names()).finish()
-    }
-}
-
-impl Offered {
-    pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(|(n, _)| n.as_str())
-    }
-
-    /// The finish's [`MOVE_FIELD`]; None when nothing is offered.
-    pub fn to_finish(&self) -> Option<serde_json::Value> {
-        (!self.0.is_empty()).then(|| {
-            let map = self.0.iter().map(|(n, v)| (n.clone(), serde_json::json!(v.as_str())));
-            serde_json::Value::Object(map.collect())
-        })
-    }
-
-    /// What a finish offers, by every rule a set has, before anything is imported; nothing when
-    /// absent or `!on` (`ACPMUX_SESSION_MANIFEST`, [`move_offers_on`]). A field present but not
-    /// a map of names to strings is refused whole.
-    pub fn from_finish(on: bool, params: &serde_json::Value) -> Result<Self, Refused> {
-        let Some(field) = params.get(MOVE_FIELD).filter(|v| on && !v.is_null()) else {
-            return Ok(Self::default());
-        };
-        let map = field.as_object().ok_or_else(|| Refused::Name(MOVE_FIELD.to_owned()))?;
-        if map.len() > MAX_NAMES {
-            return Err(Refused::TooMany);
-        }
-        let mut pairs = Vec::with_capacity(map.len());
-        for (name, value) in map {
-            if !offerable(name) {
-                return Err(Refused::Name(name.clone()));
-            }
-            match value.as_str().filter(|v| value_ok(v)) {
-                Some(v) => pairs.push((name.clone(), Zeroizing::new(v.to_owned()))),
-                None => return Err(Refused::Value(name.clone())),
-            }
-        }
-        Ok(Self(pairs))
-    }
-
-    /// Sets the values for the chat `session` arriving here, with the default TTL. They are
-    /// dropped again unless [`Planted::keep`] says the chat landed.
-    pub fn plant(self, session: &str) -> Result<Planted, Refused> {
-        let names: Vec<String> = self.names().map(str::to_owned).collect();
-        if !names.is_empty() {
-            set(session, self.0, None)?;
-        }
-        Ok(Planted { session: session.to_owned(), names, keep: false })
-    }
-}
-
-/// Values a move's finish set before its import; dropped when this is, unless kept.
-pub struct Planted {
-    session: String,
-    names: Vec<String>,
-    keep: bool,
-}
-
-impl Planted {
-    /// The chat landed here: its values stay for its starts, until their TTL.
-    pub fn keep(mut self) {
-        self.keep = true;
-    }
-}
-
-impl Drop for Planted {
-    fn drop(&mut self) {
-        if self.keep || self.names.is_empty() {
-            return;
-        }
-        let mut map = store();
-        if let Some(held) = map.get_mut(&self.session) {
-            for name in &self.names {
-                held.remove(name);
-            }
-            if held.is_empty() {
-                map.remove(&self.session);
-            }
-        }
-    }
 }
 
 /// Drops every secret `session` holds; how many there were.
@@ -278,6 +165,6 @@ pub(crate) fn apply(cmd: &mut tokio::process::Command, session: Option<&str>) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "chat_secrets_tests.rs"]
 mod tests;

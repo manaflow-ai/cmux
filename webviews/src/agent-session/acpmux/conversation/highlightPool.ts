@@ -14,9 +14,6 @@ import { WatchedWorker } from "./highlightWatchdog";
 export const HIGHLIGHT_WORKER_FILE = "highlight-worker.js";
 /// Two workers: a fence stuck in one grammar leaves the other for the rest of the reply.
 const POOL_SIZE = 2;
-/// Highlighted code cards the pool keeps for a card that mounts again (Pierre's default is 100): a long chat
-/// scrolled up and back down passes more cards than that, and a card evicted draws plain until re-highlighted.
-export const HIGHLIGHT_CACHE_ENTRIES = 512;
 
 /// Pierre bakes `lineDiffType` into a worker's render options. Keep one pool per mode so a
 /// word-diff request never races a plain-diff request while changing the worker's options.
@@ -103,12 +100,7 @@ export function paneHighlightPool(
       pools.set(
         lineDiffType,
         new WorkerPoolManager(
-          {
-            workerFactory: watchedWorkerFactory(page.href),
-            poolSize: POOL_SIZE,
-            // Finished cards' highlights, kept by content (codeCacheKey.ts) for a card built again.
-            totalASTLRUCacheSize: HIGHLIGHT_CACHE_ENTRIES,
-          },
+          { workerFactory: watchedWorkerFactory(page.href), poolSize: POOL_SIZE },
           {
             langs: initialLanguage,
             lineDiffType,

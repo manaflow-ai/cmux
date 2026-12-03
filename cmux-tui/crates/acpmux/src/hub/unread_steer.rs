@@ -75,7 +75,7 @@ impl Hub {
     /// Puts steer `prompt_id` back at the head of the queue and runs it after the turn, when its
     /// `user_message` is the last record about it and it is a steer that runs as the next turn.
     fn requeue_unread_steer(self: &Arc<Self>, session: &Arc<Session>, prompt_id: &str) {
-        if session.read_meta(|m| m.status) == SessionStatus::Closed {
+        if session.meta().status == SessionStatus::Closed {
             return;
         }
         let mut steer: Option<EventRecord> = None;
@@ -127,6 +127,6 @@ fn runs_next(msg: &Value) -> bool {
         && !super::turn_cap::is_notice(p)
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "unread_steer_tests.rs"]
 mod tests;

@@ -12,7 +12,7 @@ import Testing
 @MainActor @Suite struct DaemonTerminalSizeClaimTests {
     private func session(_ daemon: FakeTerminalDaemon, channels: ChannelLog? = nil) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        return DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        return DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels?.append(channel)
             return DaemonClient(channel: channel)
@@ -21,6 +21,36 @@ import Testing
 
     private func commands(_ daemon: FakeTerminalDaemon, _ cmd: String) -> [[String: Any]] {
         daemon.recorded.filter { $0["cmd"] as? String == cmd }
+    }
+
+    @Test func passiveMacGridSurvivesLayoutForegroundAndReconnectWithoutSizeClaims() async throws {
+        let daemon = FakeTerminalDaemon()
+        daemon.initialSize = true
+        let channels = ChannelLog()
+        let session = session(daemon, channels: channels)
+        session.setPreservesHostGrid(true)
+        session.resize(columns: 54, rows: 42)
+        var seen: [TerminalSessionEvent] = []
+        session.start { seen.append($0) }
+        defer { session.stop() }
+        try await waitUntil { session.isAttached }
+        session.setClaimsSize(true)
+        session.setClaimsSize(false)
+        session.resize(columns: 42, rows: 20)
+        session.setClaimsSize(true)
+        session.handle(FakeTerminalDaemon.line(["event": "vt-state", "surface": 7, "cols": 120, "rows": 40,
+                                                "data": Data("Mac width".utf8).base64EncodedString()]))
+        let grid = try #require(seen.lastIndex(of: .hostGrid(columns: 120, rows: 40)))
+        let output = try #require(seen.lastIndex(of: .output(Data("Mac width".utf8))))
+        #expect(grid < output, "passive terminals must deliver the Mac grid before its bytes without a reclaim hold")
+        await channels.last?.close(code: "link_closed", reason: "link dropped")
+        try await waitUntil { !session.isAttached }
+        session.reconnect()
+        try await waitUntil { session.isAttached }
+        try await settle()
+        #expect(commands(daemon, "attach-surface").count >= 2)
+        #expect(commands(daemon, "attach-surface").allSatisfy { $0["cols"] == nil && $0["rows"] == nil })
+        #expect(commands(daemon, "resize-surface").isEmpty)
     }
 
     @Test func aHiddenTerminalReleasesItsSize() async throws {
@@ -139,7 +169,7 @@ import Testing
             }
             return daemon.respond(service, line)
         }
-        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         hide = { session.setClaimsSize(false) }

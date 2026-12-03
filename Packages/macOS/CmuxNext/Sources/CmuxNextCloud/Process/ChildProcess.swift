@@ -39,17 +39,15 @@ package final class ChildProcess: Sendable {
 
     /// A bounded secret is fed after launch (``PipeFeed``); inherited Native sockets use start(inheritedInput:).
     /// `stderrLog` also keeps the child's stderr in that file (never its stdin or stdout).
-    /// `stderrBuffer`: how many unread ``stderrLines`` it keeps (the newest); the carrier hub keeps more, since its
-    /// lines are many sessions' answers and a dropped one leaves a connect waiting out its deadline.
     package init(executable: URL, arguments: [String], environment: [String: String] = ProcessInfo.processInfo.environment,
-                 input: Data? = nil, stderrLog: URL? = nil, stderrBuffer: Int = 256) {
+                 input: Data? = nil, stderrLog: URL? = nil) {
         self.executable = executable
         self.arguments = arguments
         self.environment = environment
         self.input = input
         self.stderrLog = stderrLog
         (lines, continuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(256))
-        (stderrLines, stderrContinuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(stderrBuffer))
+        (stderrLines, stderrContinuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(256))
     }
 
     /// Starts the child with a stdin this process holds open until ``closeInput()`` (or its own exit):
@@ -260,6 +258,9 @@ package final class ChildProcess: Sendable {
         let data = state.withLock { $0.stderrTail }
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    /// The tasks waiting in ``waitForExit()`` now.
+    package var exitWaiterCount: Int { state.withLock { $0.exitWaiters.count } }
 
     package func waitForExit() async -> Int32 {
         await withCheckedContinuation { waiter in

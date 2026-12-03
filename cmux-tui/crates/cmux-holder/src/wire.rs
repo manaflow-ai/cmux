@@ -32,20 +32,13 @@ pub const MAX_PAYLOAD: usize = 1 << 20;
 /// [`Kind::Attach`]: a holder passes ring segments only on a link of version
 /// 5 or later, and a daemon hands them only to such a holder, so a layout 2
 /// segment never reaches a holder that knows only layout 1, and the daemon
-/// always knows which segment a holder writes. Version 6 adds
-/// [`Kind::SuspendNotice`] and [`Kind::Resumed`] ([`SUSPEND_VERSION`],
-/// `crate::suspend`): a lane microVM's provider snapshots the guest the
-/// holder runs in, and the daemon says so first and after.
-pub const VERSION: u16 = 6;
+/// always knows which segment a holder writes.
+pub const VERSION: u16 = 5;
 /// The first wire version on which ring segments pass between the peers
 /// ([`FLAG_RING`], ring layout 2, [`Kind::Adopted`]). A version 4 holder
 /// passes layout 1 segments; a daemon of this build keeps them and hands
 /// them on, but never hands one to a version 4 holder.
 pub const RING_VERSION: u16 = 5;
-/// The first wire version that carries [`Kind::SuspendNotice`] and
-/// [`Kind::Resumed`] (RFD 0202). A daemon sends neither to an older holder,
-/// which sees the snapshot as a long pause and survives it as before.
-pub const SUSPEND_VERSION: u16 = 6;
 /// Oldest wire version this build still serves.
 pub const MIN_VERSION: u16 = 1;
 /// Output a holder sends one terminal past the offset its daemon last
@@ -139,18 +132,6 @@ pub enum Kind {
     /// exactly this segment as its custody copy, so it never hands a later
     /// holder a segment nobody writes.
     Adopted = 21,
-    /// both (version 6): d->h `nonce u64, reason u8, deadline_ms u32`
-    /// ([`crate::suspend::SuspendNotice`]): the guest is about to be
-    /// snapshotted (reason 0 idle, 1 move, 2 drain) within `deadline_ms`;
-    /// quiesce. h->d `nonce u64`: the holder flushed what it queued for the
-    /// daemon and the snapshot may be taken. A daemon that hears nothing by
-    /// the deadline snapshots anyway; the pause is survivable either way.
-    SuspendNotice = 22,
-    /// d->h (version 6): `paused_ms u64, wall_jump_ms u64` (an `i64`'s
-    /// bits), then the `state_digest` string the provider restored
-    /// ([`crate::suspend::Resumed`]). The guest runs again; the holder
-    /// refreshes what it caches against the wall clock. No answer.
-    Resumed = 23,
 }
 
 impl Kind {
@@ -179,8 +160,6 @@ impl Kind {
             19 => Snapshot,
             20 => Detach,
             21 => Adopted,
-            22 => SuspendNotice,
-            23 => Resumed,
             _ => return None,
         })
     }

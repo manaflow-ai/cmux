@@ -194,8 +194,8 @@ fn a_teammate_attachment_never_sees_drafts_or_descendants() {
         "capabilities":[AGENT_SESSION_PRESENCE_CAPABILITY]}));
     assert_code(&info, "agent_session.not_trusted");
     let bound =
-        *mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().keys().next().unwrap();
-    mux.control_clients()
+        *mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().keys().next().unwrap();
+    mux.control_clients
         .set_info(bound, None, None, Some(vec![AGENT_SESSION_PRESENCE_CAPABILITY.to_owned()]))
         .unwrap();
     let attach = json!({"cmd":"agent-session-attach", "surface":surface, "_host_author":author, "_host_session":SESSION});
@@ -397,7 +397,7 @@ fn a_remote_relay_connection_cannot_bind_or_read_a_session() {
     let surface = agent_tab(&mux, Some(SESSION));
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let remote = mux.control_clients().register(ClientTransport::Remote, writer.clone());
+    let remote = mux.control_clients.register(ClientTransport::Remote, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let author =
@@ -452,10 +452,10 @@ fn a_teammate_request_uses_the_validated_pin() {
     let fake = FakeAcpmux::start("proxy-pin");
     let mux = mux_with(&fake, "proxy-pin");
     let surface = agent_tab(&mux, Some(SESSION));
-    let socket = mux.control_clients().agent_sessions.socket().unwrap();
+    let socket = mux.control_clients.agent_sessions.socket().unwrap();
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let author = json!({"id":"tailnet:person@example.com", "name":"person@example.com",
         "login":"person@example.com", "node":"laptop"});
     let params: PageParams = serde_json::from_value(json!({"surface": surface})).unwrap();
@@ -527,7 +527,7 @@ fn a_rebind_waits_for_a_teammate_write_in_flight() {
     let fake = FakeAcpmux::start("proxy-atomic");
     let mux = mux_with(&fake, "proxy-atomic");
     let surface = agent_tab(&mux, Some(SESSION));
-    let in_flight = mux.control_clients().agent_sessions.shared();
+    let in_flight = mux.control_clients.agent_sessions.shared();
     let (done, rebound) = std::sync::mpsc::channel();
     let rebinder = mux.clone();
     let thread = std::thread::spawn(move || {
@@ -564,7 +564,7 @@ fn a_bind_after_a_blank_line_is_refused() {
 }
 
 fn author_of(mux: &Mux) -> Option<Value> {
-    let authors = mux.control_clients().agent_sessions.proxy_authors.lock().unwrap();
+    let authors = mux.control_clients.agent_sessions.proxy_authors.lock().unwrap();
     authors.values().next().cloned()
 }
 
@@ -576,7 +576,7 @@ fn a_websocket_connection_cannot_bind_a_proxy_identity() {
     let mux = mux_with(&fake, "proxy-websocket");
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let websocket = mux.control_clients().register(ClientTransport::WebSocket, writer.clone());
+    let websocket = mux.control_clients.register(ClientTransport::WebSocket, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let author = json!({"id":"tailnet:person@example.com", "login":"person@example.com"});
@@ -622,7 +622,7 @@ fn a_teammate_bind_with_presence_views_and_types_as_itself() {
         frame["_host_session"] = json!(SESSION);
         frame
     };
-    let presence = AGENT_SESSION_PRESENCE_CAPABILITY;
+    let presence = super::AGENT_SESSION_PRESENCE_CAPABILITY;
 
     // Off: no presence capability, view and typing refused as before.
     let mut off = Client::connect(&mux, "proxy-presence-off");

@@ -56,7 +56,7 @@
 .xm-lights {
   width: 40px;
   height: var(--xm-lights);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--ds-color-faint);
 }
 .xm-pill {
@@ -64,7 +64,7 @@
   align-items: center;
   gap: var(--ds-space-1);
   padding: 0 var(--ds-space-2);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--ds-color-hover);
   color: var(--ds-color-muted);
   font-size: var(--text-detail);

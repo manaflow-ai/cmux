@@ -29,4 +29,8 @@ public nonisolated enum ChiefTeleportChipStyle: Int, CaseIterable, Sendable {
         case .field: "Pop-up field (profile panel)"
         }
     }
+
+    var showsGlyph: Bool { self != .dot }
+    var showsText: Bool { self != .iconOnly }
+    var showsChevron: Bool { self != .iconOnly && self != .dot }
 }

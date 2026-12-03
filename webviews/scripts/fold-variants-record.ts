@@ -4,7 +4,7 @@
 // fold's length (ms), and the widest blank band the view opens while it plays (px, the "gash").
 // Leo, 2026-11-22: "the big fold we do for claude is not good looking enough. it looks like a gash collapsing."
 //
-//   bun scripts/fold-variants-record.ts [--looks fade,tuck,...] [--out DIR] [--ffmpeg PATH] [--scenario replay|sim:NAME] [--paces 120,140,180]
+//   bun scripts/fold-variants-record.ts [--looks fade,tuck,...] [--out DIR] [--ffmpeg PATH] [--scenario replay|sim:NAME]
 //     [--fixture FILE.ndjson --end STEP --tag NAME] [--recaps fade,rise,...] [--subagents slide,swap,...]
 //
 // `--recaps` records the turn with its closing recap (scenario big-claude-recap) once per recap entrance
@@ -348,8 +348,6 @@ export type RecordOptions = {
   /** The recap entrance and subagent fold to play with (turnEndFold.ts), else the shipped ones. */
   recap?: string;
   subagent?: string;
-  /** The fold's pace in ms (turnEndFold.ts `TURN_END_PACE_ATTR`), else the shipped one. */
-  pace?: number;
 };
 
 /** Plays one look of one scenario in a fresh page, records its clip, and returns its numbers. */
@@ -361,11 +359,6 @@ export async function recordLook(browser: Browser, port: number, options: Record
   page.on("pageerror", (error) => console.error(`${name}: ${error.message}`));
   await page.goto(`http://127.0.0.1:${port}${PAGE}?width=${width}&height=${height}`, { timeout: 180_000 });
   await page.waitForFunction(() => "__fold" in window, undefined, { timeout: 120_000 });
-  if (options.pace)
-    await page.evaluate(
-      (pace) => document.documentElement.setAttribute("data-turn-end-pace", String(pace)),
-      options.pace,
-    );
   const frames = path.join(out, `frames-${name}`);
   rmSync(frames, { recursive: true, force: true });
   mkdirSync(frames, { recursive: true });
@@ -531,21 +524,18 @@ if (import.meta.main) {
   const results: Record<string, unknown> = {};
   const recaps = value("--recaps")?.split(",");
   const subagents = value("--subagents")?.split(",");
-  const paces = value("--paces")?.split(",").map(Number);
   /// One recording: a look, and the recap entrance or subagent fold it plays with.
-  type Variant = { name: string; look: string; scenario: string; recap?: string; subagent?: string; pace?: number };
-  const variants: Variant[] = paces
-    ? paces.map((pace) => ({ name: `pace-${pace}`, look: looks[0]!, scenario, pace }))
-    : recaps
-      ? recaps.map((recap) => ({ name: `recap-${recap}`, look: looks[0]!, scenario: "big-claude-recap", recap }))
-      : subagents
-        ? subagents.map((subagent) => ({
-            name: `subagent-${subagent}`,
-            look: looks[0]!,
-            scenario: "big-claude-subagent",
-            subagent,
-          }))
-        : looks.map((look) => ({ name: look, look, scenario }));
+  type Variant = { name: string; look: string; scenario: string; recap?: string; subagent?: string };
+  const variants: Variant[] = recaps
+    ? recaps.map((recap) => ({ name: `recap-${recap}`, look: looks[0]!, scenario: "big-claude-recap", recap }))
+    : subagents
+      ? subagents.map((subagent) => ({
+          name: `subagent-${subagent}`,
+          look: looks[0]!,
+          scenario: "big-claude-subagent",
+          subagent,
+        }))
+      : looks.map((look) => ({ name: look, look, scenario }));
   for (const variant of variants) {
     const look = variant.name;
     const { numbers } = await recordLook(recorder.browser, recorder.port, {
@@ -553,7 +543,6 @@ if (import.meta.main) {
       scenario: variant.scenario,
       ...(variant.recap && { recap: variant.recap }),
       ...(variant.subagent && { subagent: variant.subagent }),
-      ...(variant.pace && { pace: variant.pace }),
       end,
       out,
       name: tag ? `${tag}-${look}` : look,

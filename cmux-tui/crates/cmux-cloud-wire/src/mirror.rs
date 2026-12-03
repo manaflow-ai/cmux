@@ -268,8 +268,6 @@ pub struct StreamMirror<R: Reducer = EffectsOnly> {
     connected: bool,
     awaiting: bool,
     desyncs: u64,
-    /// Writes of a kind this build does not know that a relay skipped.
-    skipped_writes: u64,
     /// A snapshot or an event was applied since creation or [`StreamMirror::reset`].
     positioned: bool,
     /// A resume went out and nothing answered it yet: the owner's answer may
@@ -316,7 +314,6 @@ impl<R: Reducer> StreamMirror<R> {
             connected: true,
             awaiting: false,
             desyncs: 0,
-            skipped_writes: 0,
             positioned: false,
             resumed: false,
             track_rows: true,
@@ -441,11 +438,6 @@ impl<R: Reducer> StreamMirror<R> {
     }
     pub fn desyncs(&self) -> u64 {
         self.desyncs
-    }
-    /// Writes of a kind this build does not know that a relay (no rows)
-    /// skipped instead of resyncing.
-    pub fn skipped_writes(&self) -> u64 {
-        self.skipped_writes
     }
     /// Snapshots in a row that did not decode (0: the last one did).
     pub fn snapshot_failures(&self) -> u32 {
@@ -645,20 +637,11 @@ impl<R: Reducer> StreamMirror<R> {
 
     fn apply_event(&mut self, e: EventFrame, out: &mut Vec<ClientOut>) {
         if let Some(effects) = &e.effects {
-            // A write kind from a newer owner. A mirror that keeps rows never
-            // applies part of an op, so it resyncs. A relay keeps no rows, so
-            // the head state is all it holds and the write changes nothing it
-            // keeps: it skips the write and counts it (compat rules: readers
-            // skip what they do not know; a snapshot reload is for a sequence
-            // gap, never for novelty).
-            let unknown = effects.writes.iter().filter(|w| matches!(w, RowWrite::Unknown)).count();
-            if unknown > 0 {
-                if self.track_rows {
-                    self.desyncs += 1;
-                    self.request_snapshot(out);
-                    return;
-                }
-                self.skipped_writes += unknown as u64;
+            // A write kind from a newer owner: never apply part of an op; resync instead.
+            if effects.writes.iter().any(|w| matches!(w, RowWrite::Unknown)) {
+                self.desyncs += 1;
+                self.request_snapshot(out);
+                return;
             }
             if self.track_rows {
                 self.rows.apply(&effects.writes);

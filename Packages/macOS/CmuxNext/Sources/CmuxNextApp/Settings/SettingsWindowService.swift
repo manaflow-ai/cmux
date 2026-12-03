@@ -97,7 +97,7 @@ final class SettingsWindowService: InternalPageProvider {
         waiting = nil
         pendingRoute = route
         let view = services.pages.show(.settings, in: window, focus: focus)
-        if let route, let page = view?.content as? PageWebView { page.reopen(route: route) }
+        if let route, let page = view?.content as? PageWebView, page.route != route { page.open(route: route) }
     }
 
     /// A window installed its workspace content or mounted a pane: a show that waited for a window
@@ -141,7 +141,8 @@ final class SettingsWindowService: InternalPageProvider {
         let pageRoute = TopPageRoute.page(.settings)
         if window.topPages.views[pageRoute] == nil { pendingRoute = route }
         TopPages.show(pageRoute, services: services, in: window.state)
-        if let route, let page = (window.topPages.views[pageRoute] as? InternalPageView)?.content as? PageWebView { page.reopen(route: route) }
+        if let route, let page = (window.topPages.views[pageRoute] as? InternalPageView)?.content as? PageWebView,
+           page.route != route { page.open(route: route) }
     }
 
     // MARK: InternalPageProvider
@@ -156,7 +157,7 @@ final class SettingsWindowService: InternalPageProvider {
         let route = pendingRoute
         pendingRoute = nil
         if let webPage, webPage.superview == nil {
-            if let route { webPage.reopen(route: route) }
+            if let route, webPage.route != route { webPage.open(route: route) }
             return webPage
         }
         guard let page = PageFactory(services: services).settingsPage(route: route) else { return NSView() }
@@ -181,14 +182,14 @@ final class SettingsWindowService: InternalPageProvider {
     }
 
     var machines: [SettingsListRow] {
-        let machines = services.machines, personal = machines.local.store.personal, recorded = personal.sessionIcons.reduce(into: [String: String]()) { if let m = MachineRegistry.machineID(transport: $1.transport), $0[m] == nil { $0[m] = $1.id } } // one parse a rebuild, not one a row
-        func icon(_ id: String) -> String? { (machines.anyDaemon(machine: id)?.store.registryID ?? recorded[id]).flatMap { personal.sessionIcon($0)?.icon } }
+        let machines = services.machines
         let ssh = machines.ssh.map { session in
             SettingsListRow.machine(id: session.machineID, title: session.host.label, subtitle: session.host.destination.description,
-                                    icon: icon(session.machineID), symbol: "server.rack", isActive: Self.isConnected(session.daemon.store.connectionState))
+                                    icon: machines.icon(machine: session.machineID), symbol: "server.rack",
+                                    isActive: Self.isConnected(session.daemon.store.connectionState))
         }
         let cloud = machines.cloud.map { session in
-            SettingsListRow.machine(id: session.machineID, title: session.machine.title, icon: icon(session.machineID),
+            SettingsListRow.machine(id: session.machineID, title: session.machine.title, icon: machines.icon(machine: session.machineID),
                                     symbol: "cloud", isActive: Self.isConnected(session.daemon.store.connectionState))
         }
         return ssh + cloud

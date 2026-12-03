@@ -65,16 +65,6 @@ public nonisolated final class MacScreenHelper: Sendable {
         return nil
     }
 
-    /// The installed apps whose helper a build without one runs Computer Use in, in order (cmux-signed-bundle `INSTALLED_APPS`).
-    public static let installedApps = ["/Applications/cmux NIGHTLY.app", "/Applications/cmux.app"]
-
-    /// The helper Computer Use runs in: this build's, else an installed cmux's, the one the daemon's worker
-    /// runs (computer_use_host/macos.rs `find_helper`). Setup reads and asks for that helper's grants, so a
-    /// build without its own helper does not say "no computer use" while agents can use it.
-    public static func computerUse(_ bundle: Bundle = .main, installed: [String] = installedApps) -> MacScreenHelper? {
-        bundled(bundle) ?? installed.lazy.compactMap { Bundle(path: $0) }.compactMap { bundled($0) }.first
-    }
-
     /// The helper did not start because its verified copy could not be made: the copy out of
     /// the app failed, or the copy failed its code signature check (``SignedHelperLaunch/stage(_:)``,
     /// the Computer Use helper's pinned Developer ID requirement, or the separate helper's
@@ -162,7 +152,7 @@ public nonisolated final class MacScreenHelper: Sendable {
     }
 
     @concurrent static func requestBundledGrant(_ permission: String) async {
-        _ = await computerUse()?.request(screenRecording: permission == "screen-recording")
+        _ = await bundled()?.request(screenRecording: permission == "screen-recording")
     }
 
     /// Runs one short helper command and decodes its one JSON line. Bounded: a helper that does

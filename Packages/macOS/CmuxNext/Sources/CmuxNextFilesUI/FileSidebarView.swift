@@ -19,9 +19,6 @@ final class FileSidebarView: NSObject, NSTableViewDataSource, NSTableViewDelegat
     private var current: URL?
     private var applying = false
     private var fontScale = Typography.userScale
-    /// The current drag's files and whether all are folders, read once per drag (`draggingSequenceNumber`):
-    /// the table asks `validateDrop` on every pointer move, and its pasteboard never changes mid-drag.
-    private var dragFiles: (sequence: Int, urls: [URL], allFolders: Bool)?
 
     init(actions: FileSidebarActions) {
         self.actions = actions
@@ -123,7 +120,7 @@ final class FileSidebarView: NSObject, NSTableViewDataSource, NSTableViewDelegat
 
     func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
                    proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
-        let (urls, allFolders) = dragFiles(info)
+        let urls = FilePasteboard.fileURLs(info.draggingPasteboard)
         guard !urls.isEmpty else { return [] }
         if operation == .on, rows.indices.contains(row), rows[row].url != nil {
             return info.draggingSourceOperationMask.contains(.move) ? .move : .copy
@@ -131,24 +128,13 @@ final class FileSidebarView: NSObject, NSTableViewDataSource, NSTableViewDelegat
         // Between rows: only inside Favorites, and only folders.
         let favorites = rows.indices.filter { if case .favorite = rows[$0] { return true } else { return false } }
         guard let first = favorites.first, let last = favorites.last, (first...(last + 1)).contains(row),
-              allFolders else { return [] }
+              urls.allSatisfy(\.hasDirectoryPath) || urls.allSatisfy(Self.isFolder) else { return [] }
         return .link
-    }
-
-    /// The drag's file URLs and whether every one is a folder: one pasteboard read and one stat per file per
-    /// drag, not per pointer move (perf-hot: drag-frame).
-    private func dragFiles(_ info: any NSDraggingInfo) -> (urls: [URL], allFolders: Bool) {
-        if let dragFiles, dragFiles.sequence == info.draggingSequenceNumber { return (dragFiles.urls, dragFiles.allFolders) }
-        let urls = FilePasteboard.fileURLs(info.draggingPasteboard)
-        let allFolders = urls.allSatisfy(\.hasDirectoryPath) || urls.allSatisfy(Self.isFolder)
-        dragFiles = (info.draggingSequenceNumber, urls, allFolders)
-        return (urls, allFolders)
     }
 
     func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int,
                    dropOperation: NSTableView.DropOperation) -> Bool {
         let urls = FilePasteboard.fileURLs(info.draggingPasteboard)
-        dragFiles = nil
         if dropOperation == .on, rows.indices.contains(row), let target = rows[row].url {
             let flags = NSEvent.modifierFlags
             actions.drop(urls, target, flags.contains(.option), flags.contains(.command))

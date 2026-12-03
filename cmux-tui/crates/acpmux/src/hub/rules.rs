@@ -94,6 +94,6 @@ pub fn decide(rules: &Value, request: &Value) -> Option<RuleDecision> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "rules_tests.rs"]
 mod tests;

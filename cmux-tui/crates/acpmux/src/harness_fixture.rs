@@ -155,6 +155,6 @@ pub fn check() -> Result<(), String> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "harness_fixture_tests.rs"]
 mod tests;

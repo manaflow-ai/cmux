@@ -97,21 +97,21 @@ fn failed(operation: &str, reason: &str, message: String) -> ResourceError {
 }
 
 #[cfg(unix)]
-fn reason(error: crate::chat_mark_error::ChatMarkError) -> (&'static str, String) {
+fn reason(error: crate::server::ChatMarkError) -> (&'static str, String) {
     match error {
-        crate::chat_mark_error::ChatMarkError::Unavailable(message) => ("unavailable", message),
-        crate::chat_mark_error::ChatMarkError::Refused(message) => ("refused", message),
+        crate::server::ChatMarkError::Unavailable(message) => ("unavailable", message),
+        crate::server::ChatMarkError::Refused(message) => ("refused", message),
     }
 }
 
 #[cfg(unix)]
 fn mux_mark_read(mux: &Mux, chat: &str) -> Result<(), (&'static str, String)> {
-    (crate::server_hooks::server_hooks().acp_chat_mark_read)(mux, chat).map_err(reason)
+    mux.acp_chat_mark_read(chat).map_err(reason)
 }
 
 #[cfg(unix)]
 fn mux_pin(mux: &Mux, chat: &str, pinned: bool) -> Result<(), (&'static str, String)> {
-    (crate::server_hooks::server_hooks().acp_chat_pin)(mux, chat, pinned).map_err(reason)
+    mux.acp_chat_pin(chat, pinned).map_err(reason)
 }
 
 #[cfg(not(unix))]

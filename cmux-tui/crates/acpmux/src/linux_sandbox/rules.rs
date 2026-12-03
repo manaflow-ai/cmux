@@ -327,6 +327,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "rules_tests.rs"]
 mod tests;

@@ -28,20 +28,26 @@
 // (App.tsx `dismissHatQuestion`, waitingAskStore.ts): it leaves the hat, while the ask itself still
 // waits where it was asked (its card, its chat, the sidebar's Needs you dot). A started chat's name
 // keeps the asker line above to itself, cut only where the pager and the × begin.
-import React, { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
+import React, { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { DismissButton } from "../../../ui/DismissButton";
 import { useAnswerHold } from "../answerHold";
-import { useT } from "../i18n";
+import { useT, type StringKey } from "../i18n";
 import { Icon } from "../icons/Icon";
-import { TAG_KEY } from "./askTag";
-import { NeedsYouMark } from "../needsYou/NeedsYouMark";
-import { hasCutText } from "./cutText";
 import { inlineText } from "./inlineText";
-import { keepShown, type HatAnswer, type HatQuestion } from "./hatModel";
+import { keepShown, type HatAnswer, type HatQuestion, type HatTag } from "./hatModel";
 import { hatQuestionsLook } from "./hatQuestions.experiment";
 import "./hatQuestions.css";
 import { focusRoute } from "../../../ui/focusRoute";
+
+const TAG_KEY: Record<HatTag, StringKey> = {
+  taste: "hat.tag.taste",
+  irreversible: "hat.tag.irreversible",
+  outward: "hat.tag.outward",
+  physical: "hat.tag.physical",
+  "check-in": "hat.tag.checkIn",
+  "for you": "hat.tag.forYou",
+};
 
 export type HatQuestionActions = {
   /// Sends one of the question's answers; rejects when it was refused (the band takes input again).
@@ -67,11 +73,23 @@ const REPLY = "\u0000reply";
 const moving = (element: HTMLElement | null) =>
   element?.getAnimations().some((animation) => animation.playState === "running") ?? false;
 
+/// The parts of a shown question that are cut to their room until More: the question (two lines),
+/// the line under it, and who asks and what about (the head's room).
+const CUT_TEXT =
+  ".acpmux-hat-questions__prompt, .acpmux-hat-questions__detail, .acpmux-hat-questions__who, .acpmux-hat-questions__about";
+
+/// Whether any of `question`'s cut parts runs past its room.
+export function hasCutText(question: HTMLElement): boolean {
+  return Array.from(question.querySelectorAll<HTMLElement>(CUT_TEXT)).some(
+    (part) => part.scrollHeight > part.clientHeight + 1 || part.scrollWidth > part.clientWidth + 1,
+  );
+}
+
 /// Where a started chat's question puts its reply field (the gallery compares them): on its own line
 /// under the choices (shipped), at the end of the choices' line, or behind a Reply button.
 export type HatReplyLook = "below" | "inline" | "reveal";
 
-function HatQuestionsView({
+export function HatQuestions({
   questions,
   actions,
   look: lookProp,
@@ -421,7 +439,7 @@ function HatQuestionsView({
         >
           {folded ? (
             <button type="button" className="acpmux-hat-questions__chip" onClick={() => setOpen(true)}>
-              <NeedsYouMark size={12} className="acpmux-hat-questions__mark" />
+              <span className="acpmux-hat-questions__mark" aria-hidden="true" />
               <span>{t("hat.questions.position", { n: index + 1, total: drawn.length })}</span>
               <Icon name="disclosure.expanded" size={12} />
             </button>
@@ -434,7 +452,7 @@ function HatQuestionsView({
               data-whole={whole || undefined}
             >
               <div className="acpmux-hat-questions__head">
-                <NeedsYouMark className="acpmux-hat-questions__mark" />
+                <span className="acpmux-hat-questions__mark" aria-hidden="true" />
                 {shown.tag && <span className="acpmux-hat-questions__tag">{t(TAG_KEY[shown.tag])}</span>}
                 {shown.who && <span className="acpmux-hat-questions__who">{shown.who}</span>}
                 {shown.about && <span className="acpmux-hat-questions__about">{inlineText(shown.about)}</span>}
@@ -462,7 +480,3 @@ function HatQuestionsView({
     </div>
   );
 }
-
-// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
-// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
-export const HatQuestions = memo(HatQuestionsView);

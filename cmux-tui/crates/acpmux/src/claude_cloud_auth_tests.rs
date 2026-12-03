@@ -126,39 +126,6 @@ async fn a_per_home_file_that_kept_only_the_openai_pair_still_routes_claude() {
     assert_eq!(pair(&m, &[], true).await, None);
 }
 
-/// The 2026-11-28 production probe rows from 07:45Z ("Claude's model route isn't available on
-/// that machine"): an explicit Cloud start requires the team pair, and the same origin-less
-/// per-home file hid the image's origin from it, so the start refused instead of routing.
-#[tokio::test]
-async fn a_required_team_start_routes_past_a_per_home_file_without_the_origin() {
-    let m = machine("owner");
-    std::fs::write(
-        m.root.join("etc/cmux/model-plane.env"),
-        "export OPENAI_BASE_URL='https://coderouter.cmux.internal/v1'\n\
-         export CMUX_CODEROUTER_URL='https://coderouter.cmux.internal'\n",
-    )
-    .unwrap();
-    let dir = m.home.join(".config/cmux");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("model-plane.env"),
-        "export OPENAI_BASE_URL='https://coderouter.cmux.internal/v1'\n\
-         export OPENAI_API_KEY='cmux-vm-edge-placeholder'\n",
-    )
-    .unwrap();
-    let var = |_: &str| None;
-    let inputs = Inputs { root: &m.root, home: &m.home, var: &var, broker: false };
-    let got = required_team_pair(&inputs, |_| async { true }).await.expect("team");
-    assert_eq!(
-        got[0],
-        ("ANTHROPIC_BASE_URL".to_owned(), "https://coderouter.cmux.internal".to_owned())
-    );
-    assert_eq!(got[1], ("ANTHROPIC_API_KEY".to_owned(), PLACEHOLDER_KEY.to_owned()));
-    // Another plane's per-home file still gets no team route from the image.
-    std::fs::write(dir.join("model-plane.env"), "export OPENAI_BASE_URL='https://x/v1'\n").unwrap();
-    assert!(required_team_pair(&inputs, |_| async { true }).await.is_err());
-}
-
 #[tokio::test]
 async fn a_sign_in_a_choice_or_a_persons_pair_keeps_own() {
     let m = machine("owner");
@@ -298,40 +265,6 @@ fn team_mode_clears_personal_credentials_and_keeps_a_routes_list() {
     assert!(env[crate::routes::UNSET_KEY].split(',').any(|k| k == HEADERS));
 }
 
-/// A person's Cloud chat in team mode carries the priority the hub gave it at spawn: the team's
-/// sr2 pool held a call without one as a lane's, 60 s on a spent pool, then 503 (cloud-journey-prod
-/// run 46297436549). A personal header still never goes.
-#[test]
-fn team_mode_keeps_the_spawn_priority_line() {
-    let mut env =
-        BTreeMap::from([(crate::subrouter_priority::ENV.to_owned(), "interactive".to_owned())]);
-    let mut argv = vec!["claude".to_owned()];
-    apply_team(
-        &mut env,
-        &mut argv,
-        None,
-        team_pair_value(),
-        "x-personal: 1\nX-Subrouter-Priority: background\nx-cmux-workspace-id: ws-1",
-        false,
-    );
-    let want = "x-cmux-workspace-id: ws-1\nX-Subrouter-Priority: interactive";
-    assert_eq!(env[HEADERS], want);
-    let settings: Value = serde_json::from_str(argv.last().unwrap()).unwrap();
-    assert_eq!(settings["env"][HEADERS], want);
-    // No spawn priority: a priority line the launch already had stays; nothing personal does.
-    let mut env = BTreeMap::new();
-    let mut argv = vec!["claude".to_owned()];
-    apply_team(
-        &mut env,
-        &mut argv,
-        None,
-        team_pair_value(),
-        "x-personal: 1\nX-Subrouter-Priority: background",
-        false,
-    );
-    assert_eq!(env[HEADERS], "X-Subrouter-Priority: background");
-}
-
 #[test]
 fn only_claude_itself_is_a_launch_team_mode_takes() {
     let argv = |w: &[&str]| w.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
@@ -403,92 +336,4 @@ async fn only_an_owner_cloud_image_with_a_team_plane() {
     )
     .unwrap();
     assert_eq!(pair(&m, &[], true).await, None);
-}
-
-fn plane_pair() -> BTreeMap<String, String> {
-    BTreeMap::from([
-        ("ANTHROPIC_BASE_URL".to_owned(), "https://coderouter.cmux.internal".to_owned()),
-        ("ANTHROPIC_API_KEY".to_owned(), crate::cloud_model_plane::PLACEHOLDER.to_owned()),
-        ("OPENAI_BASE_URL".to_owned(), "https://coderouter.cmux.internal/v1".to_owned()),
-    ])
-}
-
-fn unset_of(env: &BTreeMap<String, String>) -> Vec<&str> {
-    env.get(crate::routes::UNSET_KEY).map(|l| l.split(',').collect()).unwrap_or_default()
-}
-
-#[test]
-fn own_launch_drops_the_plane_claude_pair() {
-    let mut env = BTreeMap::new();
-    drop_plane_pair(&mut env, &BTreeMap::new(), &plane_pair());
-    assert_eq!(unset_of(&env), ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"]);
-}
-
-#[test]
-fn own_launch_drops_an_inherited_plane_value_and_keeps_unset_list() {
-    let mut env = BTreeMap::from([(crate::routes::UNSET_KEY.to_owned(), "FOO".to_owned())]);
-    let effective = plane_pair();
-    drop_plane_pair(&mut env, &effective, &plane_pair());
-    assert_eq!(unset_of(&env), ["FOO", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"]);
-}
-
-#[test]
-fn own_launch_keeps_its_own_pair() {
-    let mut env = BTreeMap::from([("ANTHROPIC_API_KEY".to_owned(), "sk-mine".to_owned())]);
-    let effective = BTreeMap::from([
-        ("ANTHROPIC_BASE_URL".to_owned(), "https://proxy.example".to_owned()),
-        ("ANTHROPIC_API_KEY".to_owned(), "sk-mine".to_owned()),
-    ]);
-    drop_plane_pair(&mut env, &effective, &plane_pair());
-    assert!(!env.contains_key(crate::routes::UNSET_KEY));
-}
-
-#[test]
-fn no_plane_drops_nothing() {
-    let mut env = BTreeMap::new();
-    drop_plane_pair(&mut env, &BTreeMap::new(), &BTreeMap::new());
-    assert!(env.is_empty());
-}
-
-/// The cmux-vm image's managed settings, byte for byte, and the route lines of its model plane
-/// (`testdata/cmux_vm_image`; not the whole generated file, which stays out of git), pinned to
-/// `web/scripts/cmux-vm-image/bake.ts` `agentModelRouteFiles` and `vmGuestModelPlaneEnv` by
-/// `web/tests/vm-image-cmux-vm-model-route.test.ts`: an explicit Cloud Claude start on that
-/// image takes the team route. #54956's gate refused exactly this pair for 20+ h of production
-/// probes (2026-11-28 05:20Z on) while each side's own tests passed; a bake change or a gate
-/// change that refuses it again fails here, before an image ships.
-#[tokio::test]
-async fn the_cmux_vm_images_own_managed_route_is_a_team_start() {
-    const MANAGED: &str = include_str!("testdata/cmux_vm_image/managed-settings.json");
-    const PLANE: &str = include_str!("testdata/cmux_vm_image/model-plane-route.env");
-    for kind in ["owner", "team"] {
-        let m = machine(kind);
-        std::fs::write(m.root.join("etc/cmux/model-plane.env"), PLANE).unwrap();
-        std::fs::create_dir_all(m.root.join("etc/claude-code")).unwrap();
-        std::fs::write(m.root.join("etc/claude-code/managed-settings.json"), MANAGED).unwrap();
-        let var = |_: &str| None;
-        let inputs = Inputs { root: &m.root, home: &m.home, var: &var, broker: false };
-        let got = required_team_pair(&inputs, |_| async { true })
-            .await
-            .unwrap_or_else(|gate| panic!("{kind}: the image's own route refused: {gate}"));
-        assert_eq!(
-            got,
-            [
-                ("ANTHROPIC_BASE_URL".to_owned(), "https://coderouter.cmux.internal".to_owned()),
-                ("ANTHROPIC_API_KEY".to_owned(), PLACEHOLDER_KEY.to_owned()),
-            ],
-            "{kind}"
-        );
-    }
-}
-
-#[test]
-fn own_launch_drops_a_plane_host_base_url_in_another_form() {
-    let mut env = BTreeMap::new();
-    let effective = BTreeMap::from([
-        ("ANTHROPIC_BASE_URL".to_owned(), "https://coderouter.cmux.internal/".to_owned()),
-        ("ANTHROPIC_API_KEY".to_owned(), crate::cloud_model_plane::PLACEHOLDER.to_owned()),
-    ]);
-    drop_plane_pair(&mut env, &effective, &plane_pair());
-    assert_eq!(unset_of(&env), ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"]);
 }

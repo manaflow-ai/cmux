@@ -193,7 +193,6 @@ struct ChromiumPageHostBridgeTests {
     @Test func aSenderThatNeverAnswersIsDroppedNotTakenForASubframe() async {
         let page = FakeChromiumPage()
         let bridge = ChromiumPageHostBridge(page: page, fireAndForget: [PageInputReadiness.handlerName])
-        bridge.fireAndForgetPauses = []
         page.answer = { method, params in
             method == "Runtime.evaluate" && params["expression"] as? String == "[location.href, window === window.top]"
                 ? #"{"exceptionDetails":{"text":"context gone"}}"# : nil
@@ -223,30 +222,6 @@ struct ChromiumPageHostBridgeTests {
         #expect(bridge.answered == 0)
     }
 
-    /// A page busy right after its load failed every sender check of its one first-paint report: the report was
-    /// dropped, the pane counted its document as never drawn and kept a new chat blank for minutes (2026-11-29).
-    /// A fire-and-forget message's sender is asked again in later rounds, and the message arrives.
-    @Test func aFireAndForgetMessageWhoseSenderChecksAllFailIsAskedAgainLater() async {
-        let page = FakeChromiumPage()
-        let bridge = ChromiumPageHostBridge(page: page, fireAndForget: ["cmuxPagePainted"])
-        bridge.fireAndForgetPauses = [.milliseconds(10), .milliseconds(10)]
-        let tries = ChromiumPageHostBridge.senderTries
-        var checks = 0
-        page.answer = { method, params in
-            guard method == "Runtime.evaluate", params["expression"] as? String == "[location.href, window === window.top]" else { return nil }
-            checks += 1
-            // Every check of the first round fails; the next round's first one answers.
-            return checks <= tries ? #"{"exceptionDetails":{"text":"busy"}}"# : nil
-        }
-        let arrived: String? = await PageTestWait.value("paint report") { done in
-            bridge.onMessage = { name, body in done("\(name) \(body)") }
-            bridge.receive(devToolsMessage: FakeChromiumPage.bindingCall(["name": "cmuxPagePainted", "body": 7]))
-        }
-        #expect(arrived == "cmuxPagePainted 7")
-        #expect(checks == tries + 1)
-        #expect(bridge.unknownSenders == 0)
-    }
-
     @Test func aNameTheBridgeDoesNotKnowGetsNoAnswer() async {
         let page = FakeChromiumPage()
         let bridge = ChromiumPageHostBridge(page: page)
@@ -263,64 +238,6 @@ struct ChromiumPageHostBridgeTests {
         #expect(checked == true)
         #expect(!handled)
         #expect(!bridge.receive(devToolsMessage: #"{"method":"Page.loadEventFired","params":{}}"#))
-    }
-
-    /// RFD 0062: V8 compiles and keeps every distinct script text, so a steady push of new data is one
-    /// fixed function called with the data as its argument, never a new `Runtime.evaluate` text. The
-    /// pushes queued together go in one call, in order with the scripts around them.
-    @Test func steadyPushesCallOneFixedFunctionWithTheirData() async {
-        let page = FakeChromiumPage()
-        let bridge = ChromiumPageHostBridge(page: page)
-        let done: Bool? = await PageTestWait.value("pushes") { done in
-            page.onCall = {
-                if page.calls.contains(where: { ($0.params["expression"] as? String) == "after()" }) { done(true) }
-            }
-            bridge.evaluate("before()")
-            for index in 0..<20 { bridge.receive(#"{"seq":\#(index)}"#) }
-            bridge.evaluate("after()")
-        }
-        #expect(done == true)
-        let calls = page.calls.filter { $0.method == "Runtime.callFunctionOn" }
-        let declarations = Set(calls.compactMap { $0.params["functionDeclaration"] as? String })
-        #expect(declarations == [ChromiumPageHostBridge.callDeclaration(body: PageRouter.receiveBody, argument: "envelope")])
-        #expect(calls.allSatisfy { $0.params["objectId"] as? String == "global-1" })
-        let texts = calls.flatMap { (($0.params["arguments"] as? [[String: any Sendable]])?.first?["value"] as? [String]) ?? [] }
-        #expect(texts == (0..<20).map { #"{"seq":\#($0)}"# })
-        let order = page.calls.compactMap { call -> String? in
-            call.method == "Runtime.callFunctionOn" ? "push" : (call.params["expression"] as? String).flatMap { $0 == "globalThis" ? nil : $0 }
-        }
-        #expect(order.first == "before()" && order.last == "after()" && order.dropFirst().dropLast().allSatisfy { $0 == "push" })
-        let evaluated = page.calls.compactMap { $0.params["expression"] as? String }
-        #expect(!evaluated.contains { $0.contains("seq") }, "a push went as a new script text")
-    }
-
-    /// The call's function runs `body` once per text, in order, and one that throws does not stop the rest.
-    @Test func theCallDeclarationRunsEachTextInTurn() throws {
-        let context = try #require(JSContext())
-        context.evaluateScript("var got = []; var fn = " + ChromiumPageHostBridge.callDeclaration(
-            body: "if (data === 'b') throw new Error('b'); got.push(data);", argument: "data"))
-        context.evaluateScript("console = { error() {} }; fn(['a', 'b', 'c'])")
-        #expect(context.evaluateScript("got.join(',')")?.toString() == "a,c")
-    }
-
-    /// A new document drops the kept `globalThis` handle: the next push asks for it again.
-    @Test func aCommittedDocumentAsksForTheGlobalHandleAgain() async {
-        let page = FakeChromiumPage()
-        let bridge = ChromiumPageHostBridge(page: page)
-        func pushAndWait(_ count: Int) async {
-            _ = await PageTestWait.value("push \(count)") { done in
-                page.onCall = {
-                    if page.calls.filter({ $0.method == "Runtime.callFunctionOn" }).count == count { done(true) }
-                }
-                bridge.evaluate("x", argument: "data", text: "\(count)")
-            }
-        }
-        await pushAndWait(1)
-        await pushAndWait(2)
-        #expect(page.calls.filter { $0.params["expression"] as? String == "globalThis" }.count == 1)
-        bridge.documentCommitted()
-        await pushAndWait(3)
-        #expect(page.calls.filter { $0.params["expression"] as? String == "globalThis" }.count == 2)
     }
 
     /// Perf budgets 2026-10-21: each chat push is one script; a streaming reply queued hundreds and
@@ -409,23 +326,6 @@ struct ChromiumPageHostBridgeTests {
         #expect(Array(page.calls.compactMap { $0.params["source"] as? String }.suffix(2)) == scripts)
         #expect(page.sentBeforeFirstAwait == expected.count)
         #expect(bridge.runtimeEnabled)
-    }
-
-    /// The domain counts as on from the send, before any answer: the page keeps its DevTools call
-    /// order, so the first document's load can start right after the setup calls (a warm chat open
-    /// waited 279 ms for the answers before it, launch-tti job 141274368830), and a navigation asked
-    /// then runs at once, not after another `Runtime.enable`.
-    @Test func theDomainIsOnOnceTheSetupCallsAreSent() throws {
-        let page = FakeChromiumPage()
-        let bridge = ChromiumPageHostBridge(page: page)
-        _ = try bridge.startSetUp(documentScripts: ["one()"])
-        #expect(page.sentBeforeFirstAwait == nil)
-        #expect(bridge.runtimeEnabled)
-        let sent = page.calls.count
-        var ran = false
-        bridge.navigate { ran = true }
-        #expect(ran)
-        #expect(page.calls.count == sent)
     }
 
     /// The setup leaves the Runtime domain on for the first document; its commit turns it off and adds

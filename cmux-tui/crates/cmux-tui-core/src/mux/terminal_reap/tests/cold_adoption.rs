@@ -32,12 +32,12 @@ fn inherited_terminals_unplaced_for(
     for surface in &surfaces {
         let terminal_id = host_id(mux, surface);
         close_workspace_of(mux, surface);
-        clients.push(mux.clients.attach_test_stream(runtime_view(mux, &terminal_id)));
+        clients.push(mux.control_clients.attach_test_stream(runtime_view(mux, &terminal_id)));
         terminals.push(terminal_id);
     }
     assert!(mux.reap_unplaced_terminals(&mut before, Instant::now()).is_empty());
     for client in clients {
-        mux.clients.detach_test_client(client);
+        mux.control_clients.detach_test_client(client);
     }
     for (index, terminal_id) in terminals.iter().enumerate() {
         mux.workspace_registry
@@ -93,10 +93,10 @@ fn cold_owner_holds_inherited_terminals_past_the_cap_until_a_late_frontend_attac
     assert_eq!(running(&mux, &terminals), count, "terminals ended before any frontend came");
 
     // The app's window connects, and one second later holds its attach streams again.
-    mux.clients.connect_test_frontend();
+    mux.control_clients.connect_test_frontend();
     assert!(mux.reap_unplaced_terminals(&mut cold, late).is_empty());
     for terminal_id in &terminals[..returning] {
-        mux.clients.attach_test_stream(runtime_view(&mux, terminal_id));
+        mux.control_clients.attach_test_stream(runtime_view(&mux, terminal_id));
     }
     assert!(mux.reap_unplaced_terminals(&mut cold, late + Duration::from_secs(1)).is_empty());
     assert_eq!(running(&mux, &terminals), count);
@@ -118,14 +118,14 @@ fn cold_owner_holds_inherited_terminals_when_the_frontend_connected_before_its_f
     let count = MAX_TERMINALS_IN_REAP_GRACE + 20;
     let (placed, terminals) = inherited_unplaced_terminals(&mux, count);
 
-    mux.clients.connect_test_frontend();
+    mux.control_clients.connect_test_frontend();
     let mut cold = ReapSchedule::default();
     let start = Instant::now();
     assert!(mux.reap_unplaced_terminals(&mut cold, start).is_empty());
     assert_eq!(running(&mux, &terminals), count, "the new owner's first pass ended terminals");
     assert_eq!(cold.deadline(&terminals[0]), Some(start + grace));
     for terminal_id in &terminals {
-        mux.clients.attach_test_stream(runtime_view(&mux, terminal_id));
+        mux.control_clients.attach_test_stream(runtime_view(&mux, terminal_id));
     }
     assert!(
         mux.reap_unplaced_terminals(&mut cold, start + grace + Duration::from_secs(1)).is_empty()
@@ -184,10 +184,10 @@ fn cold_owner_holds_inherited_terminals_still_inside_their_grace() {
 
     // The frontend comes and attaches to all but two: those two end one grace later.
     let came = start + Duration::from_secs(3);
-    mux.clients.connect_test_frontend();
+    mux.control_clients.connect_test_frontend();
     assert!(mux.reap_unplaced_terminals(&mut cold, came).is_empty());
     for terminal_id in &terminals[2..] {
-        mux.clients.attach_test_stream(runtime_view(&mux, terminal_id));
+        mux.control_clients.attach_test_stream(runtime_view(&mux, terminal_id));
     }
     let ended = mux.reap_unplaced_terminals(&mut cold, came + grace + Duration::from_secs(1));
     assert_eq!(ended.len(), 2, "a terminal nobody came back for still runs");
@@ -210,7 +210,7 @@ fn an_attach_seen_only_after_the_hold_ended_still_frees_the_next_owners_hold() {
     assert_eq!(mux.workspace_registry.lock().unwrap().terminal_adoption_count().unwrap(), count);
     let clients: Vec<_> = terminals
         .iter()
-        .map(|terminal_id| mux.clients.attach_test_stream(runtime_view(&mux, terminal_id)))
+        .map(|terminal_id| mux.control_clients.attach_test_stream(runtime_view(&mux, terminal_id)))
         .collect();
     let after = start + COLD_ADOPTION_HOLD + Duration::from_secs(1);
     assert!(mux.reap_unplaced_terminals(&mut cold, after).is_empty());
@@ -223,7 +223,7 @@ fn an_attach_seen_only_after_the_hold_ended_still_frees_the_next_owners_hold() {
 
     // The next owner change, long after: the app's streams end with the old owner.
     for client in clients {
-        mux.clients.detach_test_client(client);
+        mux.control_clients.detach_test_client(client);
     }
     let mut next = ReapSchedule::default();
     let restart = Instant::now();

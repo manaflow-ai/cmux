@@ -5,8 +5,7 @@
 // once per size on the 100k-row chat's fixture (FIXTURE=flat ROWS=N, the chat of chat-100k-flat.bench.ts), the
 // reader wheeling up from the latest message, and reads its summary per older page:
 //   older_page_drawn  each older page the transcript asked for, from the ask to the first painted frame with its
-//                     rows (the content height changed or rows moved down in the list; ms p50/p95, max in the
-//                     summary line); target 50 ms (TARGET_PAGE_MS)
+//                     rows (ms p50/p95, max in the summary line); target 50 ms (TARGET_PAGE_MS)
 //   loading_frames    frames the reader wheeled up and the view could not move with history left above: the wait
 //                     for a page, what a person sees as loading; target 0
 //   blank_frames      frames whose view showed no row, a missing row, a band no row covers or an edge gap past 8 px;
@@ -17,7 +16,7 @@
 // The page's wire time (ask to reply from the in-page stand-in acpmux) is printed beside it; the stand-in is not
 // the daemon, so the daemon's own page read (acpmux hub/paging.rs) is not a row here.
 //   bun bench/transcript-scroll-up-scale.bench.ts
-//   SIZES=1000,10000,100000 PAGES=8 MODE=wheel ENGINES=chromium bun bench/transcript-scroll-up-scale.bench.ts
+//   SIZES=1000,10000,100000 PAGES=16 MODE=wheel ENGINES=chromium bun bench/transcript-scroll-up-scale.bench.ts
 // Prints one summary line per size and PERF_ROW lines (bench/perfRow.ts); bench/web-ui-suite.ts runs it as
 // `transcript-scroll-up-scale` (perf-cron.py part web-ui-scroll-up). Exits 1 only when a size printed no summary
 // (a missed target is a row over its target, not a failed bench).
@@ -26,18 +25,14 @@ import path from "node:path";
 import { perfRow } from "./perfRow";
 
 const SIZES = (process.env.SIZES ?? "1000,10000,100000").split(",").filter(Boolean).map(Number);
-/// Older pages per size. A chat keeps its whole height in the scroller (room held above the loaded rows), so
-/// the reader wheels a page's full height, about 105,000 px or 10 rounds of 2 s, between asks: 8 pages is
-/// about 170 s of wheeling; 16 did not fit a size's bound (a 10k-row chat took 218 s to its top, pool job
-/// 62d474a79786b1869028ced7, and was killed at 300 s with its open and warm-up counted).
-const PAGES = process.env.PAGES ?? "8";
+const PAGES = process.env.PAGES ?? "16";
 const MODE = process.env.MODE ?? "wheel";
 const ENGINES = (process.env.ENGINES ?? "chromium").split(",").filter(Boolean);
 /// Each older page drawn within 50 ms p95, and the largest chat within 1.2x of the smallest.
 export const TARGET_PAGE_MS = 50;
 export const TARGET_SCALE = 1.2;
-/// Per size: the wheeling above, and a 100k-row chat's fixture build and open.
-const SIZE_TIMEOUT_MS = Number(process.env.SIZE_TIMEOUT_MS ?? 420_000);
+/// Per size; a 100k-row chat's fixture build and open take most of it.
+const SIZE_TIMEOUT_MS = Number(process.env.SIZE_TIMEOUT_MS ?? 300_000);
 
 export type ScrollUpSummary = Record<string, number | boolean | string | null>;
 

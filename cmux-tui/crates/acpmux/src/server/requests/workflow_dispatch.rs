@@ -338,10 +338,7 @@ pub(super) async fn local(
     if let Some(ceiling) = params.get("allowedTools").filter(|value| !value.is_null()) {
         let ceiling: Vec<String> = serde_json::from_value(ceiling.clone())
             .map_err(|_| RpcError::invalid_params("allowedTools must be a list of tool names"))?;
-        if session
-            .read_meta(|m| m.session_env.clone())
-            .get(crate::agent_tools::MCP_TOOLS_ENV)
-            .map(String::as_str)
+        if session.meta().session_env.get(crate::agent_tools::MCP_TOOLS_ENV).map(String::as_str)
             != Some(ceiling.join(",").as_str())
         {
             return Err(RpcError::invalid_params(
@@ -350,7 +347,7 @@ pub(super) async fn local(
         }
     }
     row.set("status", json!("running"));
-    row.set("harness", json!(session.read_meta(|m| m.harness.clone())));
+    row.set("harness", json!(session.meta().harness));
     row = hub.briefs.put_durable(row).map_err(|e| RpcError::internal(e.to_string()))?;
     let mut prompt = json!({"sessionId":session.id,"text":field(&row, "brief"),
         "_meta":{"acpmux":{"briefId":id,"fromAgent":field(&row, "from")}}});
@@ -455,6 +452,6 @@ async fn answer(hub: &Hub, flight: &Flight, id: &str, wait: bool) -> Result<Valu
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "workflow_dispatch_tests.rs"]
 mod tests;

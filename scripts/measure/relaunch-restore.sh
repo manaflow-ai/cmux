@@ -64,7 +64,7 @@ if [[ -n "$base_sha$head_sha" ]]; then
   echo "L5 driver $(git rev-parse HEAD)"
   . scripts/measure/app-at-commit.sh
   at_dir="$(mktemp -d)"
-  trap 'measure_remove_scratch "$at_dir"' EXIT
+  trap 'rm -rf -- "$at_dir"' EXIT
   base_app="$(measure_app_at_commit "$base_sha" l5b "$at_dir/base" --no-global-cli-links ${configuration[@]+"${configuration[@]}"} 2>"$out/reload-base.log")"
   if [[ $? -ne 0 || ! -d "$base_app" ]]; then
     echo "L5 build failed: base $base_sha printed no app path" >&2; tail -n 60 "$out/reload-base.log" >&2; exit 3
@@ -75,7 +75,7 @@ if [[ -n "$base_sha$head_sha" ]]; then
     python3 scripts/cmux-next/tag_teardown.py "$base_app" >/dev/null 2>&1; exit 3
   fi
   [[ "$base_app" != "$head_app" ]] || { echo "L5 base and head built to one path: $base_app" >&2; exit 3; }
-  trap 'python3 scripts/cmux-next/tag_teardown.py "$base_app" >/dev/null 2>&1; python3 scripts/cmux-next/tag_teardown.py "$head_app" >/dev/null 2>&1; measure_remove_scratch "$at_dir"' EXIT
+  trap 'python3 scripts/cmux-next/tag_teardown.py "$base_app" >/dev/null 2>&1; python3 scripts/cmux-next/tag_teardown.py "$head_app" >/dev/null 2>&1; rm -rf -- "$at_dir"' EXIT
   for ((i = 1; i <= pair_rounds; i++)); do
     for side in base head; do
       if [[ "$side" == base ]]; then app="$base_app"; else app="$head_app"; fi
@@ -95,7 +95,7 @@ elif [[ -n "$build_sha" ]]; then
   . scripts/measure/app-at-commit.sh
   # The commit's worktree lives outside $out, so report.tgz holds its build log and not its tree.
   at_dir="$(mktemp -d)"
-  trap 'measure_remove_scratch "$at_dir"' EXIT
+  trap 'rm -rf -- "$at_dir"' EXIT
   app="$(measure_app_at_commit "$build_sha" l5relaunch "$at_dir/at" --no-global-cli-links ${configuration[@]+"${configuration[@]}"} 2>"$out/reload.log")"
   build_status=$?
   if [[ "$build_status" -ne 0 || -z "$app" || ! -d "$app" ]]; then
@@ -103,7 +103,7 @@ elif [[ -n "$build_sha" ]]; then
     tail -n 60 "$out/reload.log" >&2
     exit 3
   fi
-  trap 'python3 scripts/cmux-next/tag_teardown.py "$app" >/dev/null 2>&1; measure_remove_scratch "$at_dir"' EXIT
+  trap 'python3 scripts/cmux-next/tag_teardown.py "$app" >/dev/null 2>&1; rm -rf -- "$at_dir"' EXIT
   python3 scripts/ci/relaunch_restore_check.py --app "$app" --out "$out/run" ${extra[@]+"${extra[@]}"} 2>&1 | tee "$out/run.log"
   rc=${PIPESTATUS[0]}
 elif [[ "$dmg" == build ]]; then

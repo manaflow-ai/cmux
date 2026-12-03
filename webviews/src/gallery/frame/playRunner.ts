@@ -24,7 +24,7 @@ import {
 } from "../play";
 import { createMotionController } from "../motionEvidence";
 import { isExpansionShift, startBoxTracker } from "../shift";
-import { declareMove, openDeclarations, type MotionEvent } from "../../layout/motionContract";
+import { declareMove, type MotionEvent } from "../../layout/motionContract";
 import type { JudgeDeclaration } from "../../layout/motionJudge";
 import { earnFocusRing } from "../../ui/focusModality";
 
@@ -124,17 +124,6 @@ let clicked: Element[] = [];
 const noteClick = (event: Event) => {
   const element = event.composedPath()[0];
   if (element instanceof Element) clicked.push(element);
-};
-
-/** Whether the play dropped or pasted something itself (a plain `dispatchEvent`, no ctx act) since
- *  the last step started. A drop or a paste is the person's act, as the app's own audit reads it
- *  (layout/motionAudit.ts): what it adds (an attachment's chip, a paste card) grows the composer,
- *  and that growth lands in the next measured step, often the `waitFor` for the chip. That step
- *  declares the composer's growth as a key or typing does; it declared nothing, so every drop and
- *  paste state counted the composer and the rows it lifts as undeclared moves. */
-let handedIn = false;
-const noteHandIn = () => {
-  handedIn = true;
 };
 
 /** Two frames, then every running animation and transition finished: the step has settled. */
@@ -453,16 +442,12 @@ async function measured(
   // A scroll moves every row on purpose; its box shift is not scored, but its moves are still judged
   // against the layout-motion contract, as a declared user scroll.
   const declared = stepDeclarations(action);
-  const handedInDeclared: JudgeDeclaration[] = [
-    ...declared,
-    { key: -1_000_000 - ++declarationKey, event: "composer-growth", scope: "all", by: "play drop or paste" },
-  ];
   const boxes = startBoxTracker(document, {
     target: targets,
     extra: () => resolve().flatMap(({ element }) => (element ? [element] : [])),
     firstMoveFree: action === "resize",
     restedAtStart: true,
-    declared: () => (handedIn ? handedInDeclared : declared),
+    declared: () => declared,
   });
   const shifts: Shift[] = [];
   const longFrames: number[] = [];
@@ -496,10 +481,7 @@ async function measured(
         if (isSubpixelLayoutShift(sources)) continue;
         // What the step opened pushing the rows under it is the step's transition, not a shift
         // (shift.ts `isExpansionShift`, the rules the box shift below keeps too).
-        // A move the page declares on targets (an expand it runs itself, like the model picker's
-        // account card) is related to those targets too, as the box shift and the motion judge do.
-        const declaredTargets = openDeclarations().flatMap((declaration) => declaration.targets ?? []);
-        if (isExpansionShift(sources, [...targets, ...declaredTargets])) continue;
+        if (isExpansionShift(sources, targets)) continue;
         shifts.push({
           value: entry.value,
           sources: sources.map((source) => {
@@ -545,7 +527,6 @@ async function measured(
   await settle();
   performance.mark(endMark);
   clicked = [];
-  handedIn = false;
   const timing = performance.measure(mark, startMark, endMark);
   const settleMs = Math.round(timing.duration * 10) / 10;
   performance.clearMarks(startMark);
@@ -596,10 +577,7 @@ export async function runPlay(
   // A play starts with the pointer up, whatever the last one left.
   pointerHeld = false;
   clicked = [];
-  handedIn = false;
   document.addEventListener("click", noteClick, true);
-  document.addEventListener("drop", noteHandIn, true);
-  document.addEventListener("paste", noteHandIn, true);
   const anchors = (options.anchors ?? []).map((target) => ({ label: describeTarget(target), target }));
   const checks = options.checks ?? {};
   const steps: StepReport[] = [];
@@ -782,9 +760,6 @@ export async function runPlay(
   } finally {
     for (const end of declarations) end();
     document.removeEventListener("click", noteClick, true);
-    document.removeEventListener("drop", noteHandIn, true);
-    document.removeEventListener("paste", noteHandIn, true);
     clicked = [];
-    handedIn = false;
   }
 }

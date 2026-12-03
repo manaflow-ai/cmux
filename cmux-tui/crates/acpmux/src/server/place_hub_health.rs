@@ -125,7 +125,7 @@ fn seed() -> u64 {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "place_hub_health_sample_tests.rs"]
 mod sample_tests;
 

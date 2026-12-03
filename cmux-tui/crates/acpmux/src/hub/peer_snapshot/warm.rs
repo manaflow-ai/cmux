@@ -518,6 +518,6 @@ async fn warm_loop(hub: Weak<Hub>) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "warm_tests.rs"]
 mod tests;

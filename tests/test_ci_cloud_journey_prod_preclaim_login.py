@@ -67,10 +67,8 @@ class ProdJourneyPreclaimLogin(unittest.TestCase):
     def test_journey_step_gets_no_new_secret(self) -> None:
         run = step(jobs()["journey"], id="journey")
         secrets = sorted(k for k, v in run["env"].items() if "secrets." in str(v))
-        # CODEX_AUTH_JSON: the Codex leg's login, only on matrix.agent == codex (#47124). CMUX_JOURNEY_CLAUDE_OAUTH_POOL
-        # and CLAUDE_CODE_OAUTH_TOKEN_FALLBACK: the real-Claude leg's login pool and its last slot (#65676, #65763).
-        self.assertEqual(secrets, ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FALLBACK", "CMUX_DOGFOOD_STACK_EMAIL",
-                                   "CMUX_DOGFOOD_STACK_PASSWORD", "CMUX_JOURNEY_CLAUDE_OAUTH_POOL", "CODEX_AUTH_JSON"])
+        # CODEX_AUTH_JSON: the Codex leg's login, only on matrix.agent == codex (#47124).
+        self.assertEqual(secrets, ["CLAUDE_CODE_OAUTH_TOKEN", "CMUX_DOGFOOD_STACK_EMAIL", "CMUX_DOGFOOD_STACK_PASSWORD", "CODEX_AUTH_JSON"])
         self.assertEqual(jobs()["journey"]["environment"]["name"], "cmux-next-cloud-journey")
         # actions: read is the red-journey step's `gh run list / view` of cmux VM deploys (48a3688e7fb, #43870,
         # main's twin), not a secret.

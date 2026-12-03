@@ -116,11 +116,9 @@ class DarwinRestore(unittest.TestCase):
         cls.server.server_close()
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def run_script(self, *args: str, darwin: bool = True, prepare=None, **env: str) -> subprocess.CompletedProcess:
+    def run_script(self, *args: str, darwin: bool = True, **env: str) -> subprocess.CompletedProcess:
         home = Path(tempfile.mkdtemp(dir=self.tmp))
         self.home = home
-        if prepare:
-            prepare(home)
         base = {
             "PATH": (f"{self.tmp / 'fakebin'}:" if darwin else "") + "/usr/bin:/bin",
             "HOME": str(home),
@@ -152,35 +150,11 @@ class DarwinRestore(unittest.TestCase):
         self.assertTrue((tool / "arm64.complete").exists(), out.stdout + out.stderr)
         self.assertTrue((tool / "arm64" / "bin" / "node").exists())
 
-    def test_node_restores_on_a_self_hosted_mac_without_opt_in(self):
-        # Run 46245088990: setup-node on a self-hosted Mac hit the installation API rate limit.
-        out = self.run_script("restore", "node", "9.9.9", RUNNER_ENVIRONMENT="self-hosted")
-        self.assertEqual(out.returncode, 0, out.stderr)
-        tool = self.home / "tool" / "node" / "9.9.9"
-        self.assertTrue((tool / "arm64.complete").exists(), out.stdout + out.stderr)
-
-    def test_github_hosted_mac_is_left_alone(self):
-        out = self.run_script("restore", "node", "9.9.9", RUNNER_ENVIRONMENT="github-hosted")
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("not a Freestyle or self-hosted runner", out.stdout)
-        self.assertFalse((self.home / "tool" / "node" / "9.9.9").exists())
-
     def test_mac_without_opt_in_is_left_alone(self):
         out = self.run_script("restore", "bun", "8.8.8")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("not a Freestyle or self-hosted runner", out.stdout)
-        # No bun is put there; only the directory setup-bun's own mkdir wants.
-        self.assertFalse((self.home / ".bun" / "bin" / "bun").exists())
-        self.assertTrue((self.home / ".bun" / "bin").is_dir())
-
-    def test_dangling_bun_link_gets_its_target_back(self):
-        # base autofix 46214877420 (aws-m4pro-4): setup-bun's mkdir of ~/.bun/bin answered ENOENT.
-        out = self.run_script("restore", "bun", "8.8.8", prepare=lambda h: (h / ".bun").symlink_to(h / "gone" / "bun-home"))
-        gone = self.home / "gone" / "bun-home"
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("which was gone; made it again", out.stdout)
-        self.assertTrue((self.home / ".bun").is_symlink())
-        self.assertTrue((gone / "bin").is_dir())
+        self.assertIn("not a Freestyle runner", out.stdout)
+        self.assertFalse((self.home / ".bun").exists())
 
     def test_miss_and_bad_copy_leave_setup_bun_to_run(self):
         out = self.run_script("restore", "bun", "8.8.8", TOOLCHAIN_R2_ALL="1", TOOLCHAIN_R2_URL="http://127.0.0.1:1")

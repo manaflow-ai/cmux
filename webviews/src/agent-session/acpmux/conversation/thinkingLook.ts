@@ -9,9 +9,6 @@
 //   - `agentPane.display.thinking.shimmer: "continuous"`: the band crosses the words pass after pass,
 //     eased in and out, one pass every `shimmerPeriod` ms (600 to 4000);
 //   - `agentPane.display.thinking.shimmerBand`: the band's lit width in px (0 keeps half the line);
-//   - `agentPane.display.thinking.shimmerSteps`: the continuous band moves in that many even jumps a
-//     pass instead of easing (0, the default, keeps the ease), as the codex (48) and thread-workspace
-//     (30) references step theirs;
 //   - `agentPane.display.thinking.jumpButton: "dots"`: while the agent works, Jump to latest and the live
 //     line draw three dots in the theme accent that change shape in three stages (a big middle, big spread
 //     ends, even dots; JumpDots.css), the button's arrow back on hover and once the agent stops.
@@ -36,7 +33,6 @@ import { parseChoreography, type Choreography } from "../../../apps/scene/choreo
 export const THINKING_SHIMMER_KEY = "agentPane.display.thinking.shimmer";
 export const THINKING_SHIMMER_PERIOD_KEY = "agentPane.display.thinking.shimmerPeriod";
 export const THINKING_SHIMMER_BAND_KEY = "agentPane.display.thinking.shimmerBand";
-export const THINKING_SHIMMER_STEPS_KEY = "agentPane.display.thinking.shimmerSteps";
 export const THINKING_JUMP_BUTTON_KEY = "agentPane.display.thinking.jumpButton";
 export const THINKING_GLYPH_KEY = "agentPane.display.thinking.glyph";
 export const THINKING_GLYPH_SIZE_KEY = "agentPane.display.thinking.glyphSize";
@@ -50,8 +46,6 @@ export type ThinkingLook = {
   periodMs: number;
   /** The band's lit width in px; 0 keeps the default band (half the line). */
   bandPx: number;
-  /** The continuous band's even jumps a pass; 0 keeps the eased glide. */
-  steps: number;
   jumpButton: ThinkingJumpButton;
   /** The look's thinking dots, parsed; null draws none. */
   glyph: Choreography | null;
@@ -65,7 +59,6 @@ export const DEFAULT_THINKING_LOOK: ThinkingLook = {
   shimmer: "cadenced",
   periodMs: 1250,
   bandPx: 0,
-  steps: 0,
   jumpButton: "arrow",
   glyph: null,
   glyphKey: "",
@@ -75,7 +68,6 @@ export const DEFAULT_THINKING_LOOK: ThinkingLook = {
 const PERIOD_MIN = 600;
 const PERIOD_MAX = 4000;
 const BAND_MAX = 240;
-const STEPS_MAX = 120;
 const GLYPH_SIZE_MAX = 16;
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -86,7 +78,6 @@ export function resolveThinkingLook(values: Record<string, unknown> | undefined)
   const shimmer = values[THINKING_SHIMMER_KEY] === "continuous" ? "continuous" : "cadenced";
   const period = values[THINKING_SHIMMER_PERIOD_KEY];
   const band = values[THINKING_SHIMMER_BAND_KEY];
-  const steps = values[THINKING_SHIMMER_STEPS_KEY];
   const document = values[THINKING_GLYPH_KEY];
   const glyph = document === undefined || document === null ? null : parseChoreography(document);
   const glyphSize = values[THINKING_GLYPH_SIZE_KEY];
@@ -95,7 +86,6 @@ export function resolveThinkingLook(values: Record<string, unknown> | undefined)
     shimmer,
     periodMs: finite(period) && period >= PERIOD_MIN && period <= PERIOD_MAX ? period : DEFAULT_THINKING_LOOK.periodMs,
     bandPx: finite(band) && band >= 0 && band <= BAND_MAX ? band : 0,
-    steps: finite(steps) && Number.isInteger(steps) && steps > 0 && steps <= STEPS_MAX ? steps : 0,
     // "glyph" with no document to play keeps the arrow.
     jumpButton: jump === "dots" ? "dots" : jump === "glyph" && glyph ? "glyph" : "arrow",
     glyph,
@@ -108,7 +98,6 @@ const same = (a: ThinkingLook, b: ThinkingLook) =>
   a.shimmer === b.shimmer &&
   a.periodMs === b.periodMs &&
   a.bandPx === b.bandPx &&
-  a.steps === b.steps &&
   a.jumpButton === b.jumpButton &&
   a.glyphKey === b.glyphKey &&
   a.glyphSize === b.glyphSize;
@@ -122,14 +111,6 @@ export function applyThinkingLook(root: HTMLElement, look: ThinkingLook): void {
   else delete root.dataset.thinkingShimmer;
   if (look.shimmer === "continuous") root.style.setProperty("--cv-shimmer-period", `${look.periodMs}ms`);
   else root.style.removeProperty("--cv-shimmer-period");
-  // Steps only change the continuous pass; the cadenced sweep already steps (conversation.css).
-  if (look.shimmer === "continuous" && look.steps > 0) {
-    root.dataset.thinkingShimmerSteps = "";
-    root.style.setProperty("--cv-shimmer-steps", String(look.steps));
-  } else {
-    delete root.dataset.thinkingShimmerSteps;
-    root.style.removeProperty("--cv-shimmer-steps");
-  }
   if (look.bandPx > 0) {
     root.dataset.thinkingBand = "";
     root.style.setProperty("--cv-shimmer-band", `${look.bandPx}px`);
