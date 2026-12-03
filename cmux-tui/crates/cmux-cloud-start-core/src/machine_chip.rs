@@ -26,6 +26,8 @@ pub enum MachineChipState {
     Restoring,
     Partial,
     Failed,
+    /// The destination refused the move (Rust `ChipState::NotMoved`): the chat never left.
+    NotMoved,
     /// The machine is stopped: the chip and its card say Asleep.
     Asleep,
     Reconnecting,
@@ -72,6 +74,7 @@ impl From<ChipState> for MachineChipState {
             ChipState::Restoring => Self::Restoring,
             ChipState::Partial => Self::Partial,
             ChipState::Failed => Self::Failed,
+            ChipState::NotMoved => Self::NotMoved,
         }
     }
 }
@@ -107,9 +110,10 @@ pub fn machine_chip_dot(state: MachineChipState) -> MachineChipDot {
     match state {
         MachineChipState::Ready => MachineChipDot::None,
         MachineChipState::Asleep | MachineChipState::Leaving => MachineChipDot::Idle,
-        MachineChipState::Failed | MachineChipState::Partial | MachineChipState::MachineFailed => {
-            MachineChipDot::Error
-        }
+        MachineChipState::Failed
+        | MachineChipState::Partial
+        | MachineChipState::NotMoved
+        | MachineChipState::MachineFailed => MachineChipDot::Error,
         _ => MachineChipDot::Busy,
     }
 }

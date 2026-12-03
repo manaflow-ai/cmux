@@ -6,7 +6,7 @@
 //
 // Leo, 2026-12-01: "that area is where we can have our machine sort of drop down thing".
 import type { HeaderMoveTarget } from "../header/headerState";
-import type { StringKey } from "../i18n";
+import type { StringKey, Translate } from "../i18n";
 import { MOVE_STEPS, type MoveView, type PlaceState } from "../place/placeModel";
 import { isRawMachineId } from "../machineCardText";
 import type { MachineResources } from "../machineResources";
@@ -21,6 +21,8 @@ export type MachineChipState =
   | "restoring"
   | "partial"
   | "failed"
+  /// The destination refused the move (Rust `ChipState::NotMoved`): the chat never left.
+  | "notMoved"
   | "asleep"
   | "reconnecting"
   // From the account's record of the Cloud machine, when no move and no app status says more
@@ -95,7 +97,7 @@ export function machineChipStateWith(state: MachineChipState, stage: string | un
 export function machineChipDot(state: MachineChipState): MachineChipDot {
   if (state === "ready") return "none";
   if (state === "asleep" || state === "leaving") return "idle";
-  if (state === "failed" || state === "partial" || state === "machineFailed") return "error";
+  if (state === "failed" || state === "partial" || state === "notMoved" || state === "machineFailed") return "error";
   return "busy";
 }
 
@@ -132,6 +134,7 @@ export const STATE_WORDS: Readonly<Partial<Record<MachineChipState, StringKey>>>
   restoring: "machineChip.state.restoring",
   partial: "machineChip.state.partial",
   failed: "machineChip.state.failed",
+  notMoved: "machineChip.state.notMoved",
   asleep: "machineCard.asleep",
   reconnecting: "machineChip.state.reconnecting",
   waking: "machineCard.waking",
@@ -240,4 +243,50 @@ export function machineWhere(place: PlaceState | undefined, machine: MachineChip
 export function machineCardResources(reading: MachineResources | undefined): MachineResources | undefined {
   if (!reading) return undefined;
   return reading.load1 !== undefined ? reading : { ...reading, cores: 0, coresBusy: 0 };
+}
+
+/// The menu's lines for a failed move: a headline that says what happened and, when there is more
+/// to say, a detail line under it. Both wrap; neither is ever the raw refusal (`acpmux refused the
+/// request: transfer.harness`). The cause is Rust's (`move.failure`); an older app sends none, and
+/// its reason is shown as before.
+export type FailedLines = {
+  headline: { key: StringKey; params?: Record<string, string> };
+  detail?: { key: StringKey; params?: Record<string, string> } | undefined;
+};
+
+export function failedLines(
+  move: Pick<MoveView, "reason" | "failure" | "to" | "from" | "direction">,
+  names: { thisMac: string; cloud: string },
+): FailedLines {
+  const machine = moveDestinationName(move, names.thisMac, names.cloud);
+  const from = shownMachineName(move.from) ?? (move.direction === "toLocal" ? names.cloud : names.thisMac);
+  const failure = move.failure;
+  if (failure?.cause === "agentNotOnTarget")
+    return {
+      headline: { key: "machineChip.notMoved.agent", params: { machine } },
+      detail: failure.agent
+        ? { key: "machineChip.notMoved.agentDetail", params: { agent: failure.agent, machine, from } }
+        : { key: "machineChip.notMoved.stays", params: { from } },
+    };
+  if (failure?.cause === "refused")
+    return {
+      headline: { key: "machineChip.notMoved.refused", params: { machine } },
+      detail: failure.said
+        ? { key: "machineChip.notMoved.said", params: { said: failure.said, from } }
+        : { key: "machineChip.notMoved.stays", params: { from } },
+    };
+  return move.reason
+    ? { headline: { key: "machineChip.lastFailed", params: { reason: move.reason } } }
+    : { headline: { key: "machineChip.lastFailedPlain" } };
+}
+
+/// The failed move's words as one line, for a native menu whose disabled entry is its only note row.
+export function failedText(
+  move: Pick<MoveView, "reason" | "failure" | "to" | "from" | "direction">,
+  t: Translate,
+  thisMac: string,
+): string {
+  const lines = failedLines(move, { thisMac, cloud: t("place.cloud") });
+  const headline = t(lines.headline.key, lines.headline.params);
+  return lines.detail ? `${headline}. ${t(lines.detail.key, lines.detail.params)}` : headline;
 }

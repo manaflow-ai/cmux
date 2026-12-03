@@ -18,7 +18,10 @@ import CmuxNextCompat
 ///   agent that shut the daemon down and bound the path.
 /// - an unsigned (DEV) daemon: `--person-key-fd` when this process starts it. A DEV daemon that
 ///   another launch started holds another key, so the app hands it off (the agents under agent
-///   hosts keep running) and starts one with a key of its own.
+///   hosts keep running) and starts one with a key of its own, unless a newer launch of the app
+///   that still runs started it (``newerLaunchOwns(_:me:)``): the newest launch keeps the daemon,
+///   and an older one stops asking. Two launches that each handed the other's daemon off
+///   restarted it 267 times in 7 minutes (2026-12-01, try5).
 ///
 /// A connection proves the key with ``proof(socketPath:nonce:connection:)``: the HMAC of the
 /// daemon's per-connection challenge, which proves nothing on any other connection.
@@ -41,9 +44,6 @@ nonisolated enum AcpmuxPersonKey {
     private struct Store {
         var entries: [String: Entry] = [:]
         var watchers: [UUID: (socketPath: String, notify: @Sendable (String) -> Void)] = [:]
-        /// When this launch last handed off a daemon for another key, by socket path
-        /// (``handsOffAnotherKey(passesKeyAtSpawn:socketPath:now:)``).
-        var anotherKeyHandOffs: [String: ContinuousClock.Instant] = [:]
 
         subscript(socketPath: String) -> Entry? {
             get { entries[socketPath] }
@@ -195,12 +195,15 @@ nonisolated enum AcpmuxPersonKey {
     /// (2026-11-10, after an update left the previous build's daemon running). A daemon running an
     /// executable an update replaced can never be checked, so it is handed off as above; any other
     /// refusal is tried again a few times (``enrollRetryDelays``).
+    /// `daemons`: where a handoff claims one of the launch's automatic stops of this home
+    /// (``AcpmuxLocalDaemons/claimAutomaticStop(home:pid:why:at:)``); past the cap the daemon keeps running.
     static func enroll(_ status: AcpmuxStatus, environment: AcpmuxEnvironment, mayHandOff: Bool = true,
-                       retryDelays: [Duration] = enrollRetryDelays) async -> Bool {
-        await enrollOutcome(status, environment: environment, mayHandOff: mayHandOff, retryDelays: retryDelays) == .handedOff
+                       daemons: AcpmuxLocalDaemons? = nil, retryDelays: [Duration] = enrollRetryDelays) async -> Bool {
+        await enrollOutcome(status, environment: environment, mayHandOff: mayHandOff, daemons: daemons,
+                            retryDelays: retryDelays) == .handedOff
     }
 
-    /// What one ``enroll(_:environment:mayHandOff:retryDelays:)`` came to.
+    /// What one ``enroll(_:environment:mayHandOff:daemons:retryDelays:)`` came to.
     enum EnrollOutcome: Equatable {
         /// The daemon took the key.
         case delivered
@@ -212,8 +215,9 @@ nonisolated enum AcpmuxPersonKey {
         case unsent
     }
 
-    /// ``enroll(_:environment:mayHandOff:retryDelays:)`` that says whether the key reached the daemon.
+    /// ``enroll(_:environment:mayHandOff:daemons:retryDelays:)`` that says whether the key reached the daemon.
     static func enrollOutcome(_ status: AcpmuxStatus, environment: AcpmuxEnvironment, mayHandOff: Bool = true,
+                              daemons: AcpmuxLocalDaemons? = nil,
                               retryDelays: [Duration] = enrollRetryDelays) async -> EnrollOutcome {
         let key = enrollKey(for: environment.socketPath, pid: status.pid)
         var delays = retryDelays[...]
@@ -230,7 +234,7 @@ nonisolated enum AcpmuxPersonKey {
             } catch let refusal as AcpmuxServerPeer.Refusal {
                 if let pid = status.pid, AcpmuxVersionHandoff.replaced(pid: pid) {
                     logger.error("acpmux person_enroll not sent: \(String(describing: refusal), privacy: .public); acpmux \(pid) runs a replaced bundle")
-                    return await handOff(status, environment: environment, mayHandOff: mayHandOff,
+                    return await handOff(status, environment: environment, mayHandOff: mayHandOff, daemons: daemons,
                                          why: "runs a bundle an update replaced, which cannot take this launch's person key",
                                          replaced: true) ? .handedOff : .refused
                 }
@@ -243,12 +247,7 @@ nonisolated enum AcpmuxPersonKey {
                 // wakeup-allow: a bounded enroll retry (three waits at most, only after a refusal)
                 try? await Task.sleep(for: delay)
             } catch let error as AcpmuxRPCError where error.name == enrollUnavailable {
-                guard handsOffAnotherKey(passesKeyAtSpawn: environment.passesPersonKeyAtSpawn,
-                                         socketPath: environment.socketPath) else {
-                    logger.error("acpmux \(status.pid ?? -1) has another launch's person key; a daemon this app starts would refuse it the same way, so it keeps running and allows stay refused")
-                    return .refused
-                }
-                return await handOff(status, environment: environment, mayHandOff: mayHandOff,
+                return await handOff(status, environment: environment, mayHandOff: mayHandOff, daemons: daemons,
                                      why: "has another launch's person key") ? .handedOff : .refused
             } catch {
                 // An older daemon without the method has no person rule to satisfy.
@@ -257,31 +256,6 @@ nonisolated enum AcpmuxPersonKey {
             }
         }
         return .unsent
-    }
-
-    /// How long after one handoff for another key a second one on the same socket waits.
-    static let anotherKeyHandOffSpacing: Duration = .seconds(600)
-
-    /// Whether a daemon that answered `person.enroll_unavailable` (it holds another key and cannot
-    /// check this app) is handed off. Only when the daemon this app starts in its place can take
-    /// this launch's key, which is only the spawn key (`--person-key-fd`) of an unsigned app.
-    /// A Team-signed app starts its daemon with no spawn key, so the new daemon of the same
-    /// executable refuses the same way and was stopped in turn, about every 20 s, each stop cutting
-    /// live turns (2026-12-01). An unsigned app hands off once per socket per ``anotherKeyHandOffSpacing``, so
-    /// two DEV launches on one home never stop each other's daemon in a loop.
-    static func handsOffAnotherKey(passesKeyAtSpawn: Bool, socketPath: String,
-                                   now: ContinuousClock.Instant = .now) -> Bool {
-        guard passesKeyAtSpawn else { return false }
-        return keys.withLock { store in
-            if let previous = store.anotherKeyHandOffs[socketPath], now - previous < anotherKeyHandOffSpacing { return false }
-            store.anotherKeyHandOffs[socketPath] = now
-            return true
-        }
-    }
-
-    /// Tests: forget every handoff ``handsOffAnotherKey(passesKeyAtSpawn:socketPath:now:)`` took.
-    static func resetAnotherKeyHandOffs() {
-        keys.withLock { $0.anotherKeyHandOffs = [:] }
     }
 
     /// Whether a peer refusal may pass on a later try: the daemon did not answer, closed, was
@@ -293,12 +267,29 @@ nonisolated enum AcpmuxPersonKey {
         }
     }
 
+    /// Whether the daemon `status` describes was started by another launch of this app that still
+    /// runs and started after this one (`supervisor.ownerApp`). The newest launch keeps its daemon:
+    /// an older launch that handed it off would have its own handed off by the newer one in turn,
+    /// for as long as both run. A daemon of no app, of a launch that exited, or of this launch (an
+    /// adopted relaunch) is not. A running launch whose start, or this one's, cannot be read is
+    /// taken as the newer one: stopping a newer launch's daemon is what loops.
+    static func newerLaunchOwns(_ status: AcpmuxStatus, me: pid_t = getpid()) -> Bool {
+        guard let owner = status.ownerApp, !owner.gone, owner.pid != me, agentPaneProcessIsRunning(owner.pid) else {
+            return false
+        }
+        guard let theirs = EventSourceProcesses.startTime(owner.pid), let mine = EventSourceProcesses.startTime(me) else {
+            return true
+        }
+        return theirs > mine
+    }
+
     /// Stops the daemon `status` describes so the caller starts one that takes this launch's key:
-    /// only with `mayHandOff`, only one with agent hosts (its agents keep running), once per pid.
+    /// only with `mayHandOff`, only one with agent hosts (its agents keep running), once per pid,
+    /// and within the launch's cap on automatic stops of its home (`daemons`).
     /// `replaced`: its executable was replaced by an update; it is asked to swap to the installed
     /// build itself first (``AcpmuxVersionHandoff/swapReplaced(_:pid:reason:)``), make-before-break.
     private static func handOff(_ status: AcpmuxStatus, environment: AcpmuxEnvironment, mayHandOff: Bool,
-                                why: String, replaced: Bool = false) async -> Bool {
+                                daemons: AcpmuxLocalDaemons?, why: String, replaced: Bool = false) async -> Bool {
         guard mayHandOff else {
             logger.error("acpmux \(status.pid ?? -1) \(why, privacy: .public); a reconnect does not hand it off")
             return false
@@ -308,7 +299,18 @@ nonisolated enum AcpmuxPersonKey {
             logger.error("acpmux \(status.pid ?? -1) \(why, privacy: .public) and no agent hosts; allow stays refused")
             return false
         }
+        // A newer launch's daemon is that launch's: this one stops asking, so two launches never
+        // hand each other's daemon off in turn.
+        if !replaced, newerLaunchOwns(status) {
+            logger.error("acpmux \(pid) \(why, privacy: .public): a newer launch of this app (pid \(status.ownerApp?.pid ?? -1)) started it and keeps it; this launch's allows stay refused")
+            return false
+        }
         guard handedOff.withLock({ $0.insert(pid).inserted }) else { return false }
+        if let daemons, !daemons.claimAutomaticStop(home: environment.home, pid: pid, why: why) {
+            // Not handed off: a later lookup asks again once the window has room.
+            handedOff.withLock { _ = $0.remove(pid) }
+            return false
+        }
         logger.info("acpmux \(pid) \(why, privacy: .public); handing it off")
         if replaced, await AcpmuxVersionHandoff.swapReplaced(environment, pid: pid, reason: "person key: acpmux \(why)") {
             return true

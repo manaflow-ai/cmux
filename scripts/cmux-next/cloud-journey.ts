@@ -5782,8 +5782,8 @@ export async function sessionModelVerdict(exec: Exec, session: string, asked: st
 /** --machine: stop an earlier run's model stub and drop its endpoint from Claude Code's settings (and Codex's stub provider). */
 export const REUSE_RESET =
   // Only the stub an earlier run recorded (its launch writes journey-model-stub.pid), and only while that pid still runs it.
-  `p=$(cat /home/cmux/.cmux/journey-model-stub.pid 2>/dev/null); ` +
-  `[ -n "$p" ] && grep -qa journey-model-stub.py "/proc/$p/cmdline" 2>/dev/null && kill "$p" 2>/dev/null; ` +
+  `stub=$(cat /home/cmux/.cmux/journey-model-stub.pid 2>/dev/null); ` +
+  `[ -n "$stub" ] && grep -qa journey-model-stub.py "/proc/$stub/cmdline" 2>/dev/null && kill "$stub" 2>/dev/null; ` +
   `rm -f /home/cmux/.cmux/journey-model-stub.*; ` +
   `python3 - <<'PY'\nimport json, pathlib\np = pathlib.Path('/home/cmux/.claude/settings.json')\nif p.exists() and not p.is_symlink():\n    c = json.loads(p.read_text())\n    if c.get('env', {}).pop('ANTHROPIC_BASE_URL', None) is not None:\n        p.write_text(json.dumps(c)); print('dropped the stub endpoint')\nPY`;
 
@@ -5797,11 +5797,11 @@ export const REUSE_RESET =
 export function modelStubStop(dir = "/home/cmux/.cmux"): string {
   const d = `${dir}/journey-model-stub`;
   return (
-    `p=$(cat ${d}.pid 2>/dev/null); ` +
+    `stub=$(cat ${d}.pid 2>/dev/null); ` +
     `port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' ${d}.ready 2>/dev/null); ` +
-    `{ [ -n "$p" ] && [ -n "$port" ] && grep -qa journey-model-stub.py "/proc/$p/cmdline" 2>/dev/null; } || { echo "@@nostub"; exit 1; }; ` +
-    `kill "$p"; for i in $(seq 50); do [ -d "/proc/$p" ] || break; sleep 0.2; done; ` +
-    `[ -d "/proc/$p" ] && { echo "@@stuck $p"; exit 1; }; echo "@@stopped $port"`
+    `{ [ -n "$stub" ] && [ -n "$port" ] && grep -qa journey-model-stub.py "/proc/$stub/cmdline" 2>/dev/null; } || { echo "@@nostub"; exit 1; }; ` +
+    `kill "$stub"; for i in $(seq 50); do [ -d "/proc/$stub" ] || break; sleep 0.2; done; ` +
+    `[ -d "/proc/$stub" ] && { echo "@@stuck $stub"; exit 1; }; echo "@@stopped $port"`
   );
 }
 

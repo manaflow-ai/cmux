@@ -254,13 +254,7 @@ import { type UploadCancelled, type UploadProgressReport, uploadToMachine } from
 import { droppedPaths } from "./composer/intakeFiles";
 import { pushedDropPaths, uploadDropped } from "./composer/dropPush";
 import { useToolCards } from "./toolCards/toolCardStore";
-import {
-  useComputerUsePreviewReserve,
-  useComputerUsePreview,
-  computerUsePreviewDocked,
-  useComputerUsePreviewControls,
-  useComputerUsePreviewRoom,
-} from "./computerUse/computerUsePreview";
+import { useComputerUsePreview, useComputerUsePreviewRoom } from "./computerUse/computerUsePreview";
 import {
   computerUseGate,
   computerUseHold,
@@ -5653,7 +5647,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     handoffError: !reviewing && !!snapshot.handoff?.error,
   };
   const soloUnder = runsUnderTabRow(soloTab, underHeader);
-  const tabRowTools = useTabRowTools(inTabRow ? tabRow : undefined, reportTabRowTools);
   // Ctrl-B backgrounds a Claude Code chat's running command or subagent; the command's row says so
   // (conversation/runInBackground.ts).
   const canBackground = backgroundsWork(snapshot.summary);
@@ -9502,6 +9495,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// there; 120 vs 127 ms p50, 142 vs 163 ms p95 at 10 turns, run 43931907760). Menus and keys stay
   /// off (pickerOpeners.ts `ChatViewParked`), as does its composer's keyboard claim (useComposerKeyboard).
   const parked = premountsChatView && !showsChatView;
+  // A parked view's tools are unseen, so they take no room in the tab row (header/tabRow.ts `useTabRowTools`).
+  const tabRowTools = useTabRowTools(inTabRow ? tabRow : undefined, reportTabRowTools, parked);
   const parkStyle = parked ? PARKED_STYLE : undefined;
   // Toasts lift above the chat's bottom stack only while the chat view is shown, never while parked
   // under a New Tab page (`visibility: hidden`, `inert`; toastAvoidance.ts).
@@ -10326,21 +10321,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   const toolCards = useToolCards();
   const computerUsePreview = useComputerUsePreview();
-  // The live preview card shows beside the column, which keeps its room, in a pane wide enough. With
-  // Session Info open it sits under Session Info's card instead (session-info/underSessionInfo.ts). Floating,
-  // the column keeps its room, so opening or closing Session Info never reflows the chat (Leo,
-  // 2026-10-31: "why is the session info thing still pushing my layout when it doesnt need to???");
-  // only Settings Push always, whose column already keeps the chat clear of both, gives it back.
+  // The live preview card floats over the chat's top right in a pane wide enough; it never moves or
+  // narrows the chat (the person, 2026-12-02: "i dont want it to shift my chat, it can be overlayed on
+  // top of it"). With Session Info open it sits under Session Info's card (session-info/underSessionInfo.ts).
   const previewRoom = useComputerUsePreviewRoom();
   const previewShown = computerUsePreview !== null && previewRoom && !quick && !inspectorOpen;
-  const sessionInfoPushes = useChatDisplay().sessionInfo === "push";
-  const previewMovable = useComputerUsePreviewControls();
-  // Moved, larger or hidden, the card is no longer beside the column: the column takes its room back.
-  const previewBeside =
-    previewShown &&
-    computerUsePreview !== null &&
-    computerUsePreviewDocked(computerUsePreview, previewMovable) &&
-    !(sessionInfo.shown && sessionInfoPushes);
   // The Environment card and changes pill (session-info/EnvironmentCard.tsx), off by default: a look
   // enables them. The card takes the chat's top right only when the gutter holds it, yielding to
   // Session Info and the computer use preview.
@@ -10392,12 +10377,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       pullRequest={environmentPullRequest}
     />
   ) : null;
-  // The Minimap's room at the column's right (chatMinimap/paint.ts minimapReserve), on the preview's
-  // terms: Session Info's push pins the column. The transcript keeps it only in a wide enough chat.
+  // The Minimap's room at the column's right (chatMinimap/paint.ts minimapReserve): Session Info's push
+  // pins the column. The transcript keeps it only in a wide enough chat.
+  const sessionInfoPushes = useChatDisplay().sessionInfo === "push";
   const chatMinimapOn = useChatMinimap();
   const chatMinimapBeside = chatMinimapOn && !quick && !inspectorOpen && !(sessionInfo.shown && sessionInfoPushes);
-  const previewReserve = useComputerUsePreviewReserve();
-  const columnEndReserve = previewBeside ? previewReserve : 0;
   // What the chat waits on the person for: the running turn's line says it, never "Thinking".
   const waiting = chatWaitsOn({
     trust: trustAsk.ask,
@@ -10512,7 +10496,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       : undefined
                                                                   }
                                                                   sourceRows={childRows ? undefined : sourceRows}
-                                                                  endReserve={columnEndReserve}
                                                                   minimapBeside={chatMinimapBeside}
                                                                   working={snapshot.isWorking}
                                                                   // Its stage positions Jump to latest; the Quick Composer has no room for it.
@@ -11836,7 +11819,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     reviewing,
     inspectorOpen,
     summaryCard,
-    previewBeside,
     jumpPlaceArm,
     composerPlaceArm,
     trayHandle,
@@ -11941,7 +11923,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setReplaying,
     folds,
     minimapVisible,
-    columnEndReserve,
     noDismissRegistry,
     toggleActivity,
     showsChatView,

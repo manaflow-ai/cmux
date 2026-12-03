@@ -407,7 +407,7 @@ async function main(): Promise<number> {
     /** The guest daemon's last words about running a turn (harness, cli-agent, a failed turn), for a failure's message:
      * on 11-29 (run 46277684701) the turn ended `status: failed` and the message kept only the record's tail, not why. */
     const turnLines = async (): Promise<string> => {
-      const r = await exec(`${GUEST}{ sudo -n journalctl -u acpmux.service --since '15 min ago' --no-pager -o cat 2>/dev/null; tail -n 4000 "$HOME"/.acpmux/daemon.log "$HOME"/.cmux/acpmux/daemon.log 2>/dev/null; } | grep -iE 'harness|${HARNESS}|cli.agent|turn|prompt|spawn|error|fail' | tail -n 12 | cut -c1-300`, 60_000).catch((e: unknown) => ({ stdout: `unread: ${String(e)}`, stderr: "" }));
+      const r = await exec(`${GUEST}{ journalctl -u acpmux.service --since '15 min ago' --no-pager -o cat 2>/dev/null; tail -n 4000 "$HOME"/.acpmux/daemon.log "$HOME"/.cmux/acpmux/daemon.log 2>/dev/null; } | grep -iE 'harness|${HARNESS}|cli.agent|turn|prompt|spawn|error|fail' | tail -n 12 | cut -c1-300`, 60_000).catch((e: unknown) => ({ stdout: `unread: ${String(e)}`, stderr: "" }));
       return r.stdout.trim().split("\n").join(" / ").slice(-2500) || "no turn lines";
     };
     await J.step("stand-in harness on the machine", async () => {

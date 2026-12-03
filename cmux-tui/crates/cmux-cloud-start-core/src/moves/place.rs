@@ -406,6 +406,8 @@ pub enum ChipState {
     Restoring,
     Partial,
     Failed,
+    /// The destination refused the move ([`failure::Cause::refused`]): the chat never left.
+    NotMoved,
 }
 
 /// The chip's move state for `flow`: `None` once the move succeeded or was cancelled (the chip
@@ -414,8 +416,14 @@ pub enum ChipState {
 pub fn chip_state(flow: &Flow) -> Option<ChipState> {
     match &flow.outcome {
         Some(Outcome::Live { .. } | Outcome::Cancelled { .. }) => None,
-        Some(Outcome::Failed { step, .. }) => {
-            Some(if *step >= Step::Sync { ChipState::Partial } else { ChipState::Failed })
+        Some(Outcome::Failed { step, reason, .. }) => {
+            Some(if !step.landed() && failure::failure(reason).cause.refused() {
+                ChipState::NotMoved
+            } else if *step >= Step::Sync {
+                ChipState::Partial
+            } else {
+                ChipState::Failed
+            })
         }
         None => Some(match flow.direction {
             Direction::ToLocal => {
@@ -473,7 +481,10 @@ pub struct View {
     pub interrupts_turn: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Retry is offered (a failure).
+    /// Why a failed move stopped ([`failure::failure`] of its reason).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<failure::Failure>,
+    /// Retry is offered: a failure a second try can get past (never a refusal of the chat's agent).
     pub can_retry: bool,
     /// Each finished step's time, for the report and the probe.
     pub steps: Vec<StepTime>,
@@ -501,6 +512,9 @@ pub fn view(flow: &Flow, now_ms: u64) -> View {
         _ => flow.step,
     };
     let elapsed_ms = end_ms.saturating_sub(flow.started_ms);
+    let failure = reason.as_deref().map(failure::failure);
+    let can_retry =
+        state == "failed" && failure.as_ref().is_none_or(|failure| failure.cause.retry_helps());
     let carries = carries(&flow.cargo);
     let interrupts_turn = carries.iter().any(|c| c.how == How::Interrupted);
     View {
@@ -524,7 +538,8 @@ pub fn view(flow: &Flow, now_ms: u64) -> View {
         carries,
         interrupts_turn,
         reason,
-        can_retry: state == "failed",
+        failure,
+        can_retry,
         steps: flow
             .done
             .iter()
@@ -786,32 +801,22 @@ pub struct VmError {
 /// not start" first: each chat has its own VM, so it never names a shared pool.
 pub fn vm_failure_cause(error: &VmError) -> Option<&'static str> {
     let code = error.code.as_deref().unwrap_or("");
-    if error.signed_out
-        || error.status == Some(401)
-        || matches!(code, "cmux.cloud.auth_required" | "auth.unauthenticated")
-    {
+    if error.signed_out || error.status == Some(401) {
         Some("signIn")
-    } else if (error.status.is_none() && code == "offline")
-        || code == "cmux.cloud.relay_unavailable"
-    {
-        Some("offline")
-    } else if matches!(error.status, Some(429 | 503 | 507))
-        || matches!(code, "cmux.cloud.provider_unavailable" | "cmux.cloud.surge_unavailable")
-        || code.contains("rate_limit")
-        || code.contains("capacity")
-        || (code.contains("unavailable") && !code.starts_with("cmux.cloud."))
-    {
-        Some("capacity")
     } else if error.plan_required
         || error.status == Some(402)
         || code.contains("limit")
         || code.contains("quota")
         || code.contains("plan")
-        || code.contains("spend_cap")
-        || code.contains("budget")
-        || code.contains("size_locked")
     {
         Some("planLimit")
+    } else if matches!(error.status, Some(429 | 503 | 507))
+        || code.contains("capacity")
+        || code.contains("unavailable")
+    {
+        Some("capacity")
+    } else if error.status.is_none() && code == "offline" {
+        Some("offline")
     } else {
         None
     }
@@ -851,6 +856,7 @@ pub fn own_machine(session: &str, before: Option<&str>, machines: &[Machine]) ->
     }
 }
 
+pub mod failure;
 pub mod verdict;
 
 #[cfg(test)]

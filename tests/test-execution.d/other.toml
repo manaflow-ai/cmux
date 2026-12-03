@@ -96,8 +96,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_base_coalesce_until_done.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_coalesce_until_done.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_base_merge_warning.py"
@@ -242,6 +241,10 @@ lane = "linux-guard"
 path = "tests/test_cli_swap.py"
 lane = "manual"
 reason = "Run by the lane that changes cli-swap.py (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_cli_swap.py; needs only python3."
+
+[[test]]
+path = "tests/test_clippy_base_seed_due.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_compile_string_catalogs.py"
@@ -491,8 +494,7 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_head_compile.py"
-lane = "manual"
-reason = "No workflow step runs it. Unit tests of the feat-cmux-next head compile helper; run python3 tests/test_head_compile.py after changing it (seconds, no build)."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_head_tier.py"
@@ -861,6 +863,11 @@ lane = "macos-cli-no-socket"
 [[test]]
 path = "tests/test_nushell_shim_path_refront.py"
 lane = "macos-cli-no-socket"
+
+[[test]]
+path = "tests/test_one_agent_cursor.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23). Guards that browser use, Computer Use and the Cloud desktop viewer draw the one shared AgentCursorKite (no second cursor comes back). Run it yourself: python3 tests/test_one_agent_cursor.py"
 
 [[test]]
 path = "tests/test_outbound_hosts.py"
@@ -1329,6 +1336,11 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins that each tool measuring a branch's own change from where HEAD meets origin/feat-cmux-next (affected tests, the Rust panic ratchet, build_class, gate-plan, the test-determinism scan, codebase-health, a manual arch-ratchet run) fetches that base first; run python3 -I tests/test_stale_base_readers.py yourself after changing one (a few seconds, no build)."
 
 [[test]]
+path = "tests/test_static_analysis_daily_findings.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23). Fixtures for scripts/static-analysis/daily_findings.py (finding keys, baseline, issue dedupe, deny.toml baseline); run python3 -m unittest tests/test_static_analysis_daily_findings.py yourself after changing it (under 1 s, no network)."
+
+[[test]]
 path = "tests/test_static_analysis_ratchet.py"
 lane = "linux-guard"
 
@@ -1336,11 +1348,6 @@ lane = "linux-guard"
 path = "tests/test_stress_bench_starve.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_stress_bench_starve.py"
-
-[[test]]
-path = "tests/test_static_analysis_daily_findings.py"
-lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23). Fixtures for scripts/static-analysis/daily_findings.py (finding keys, baseline, issue dedupe, deny.toml baseline); run python3 -m unittest tests/test_static_analysis_daily_findings.py yourself after changing it (under 1 s, no network)."
 
 [[test]]
 path = "tests/test_stress_cli_socket_api.py"
@@ -1373,6 +1380,10 @@ reason = "No new CI tests (Lawrence 2026-10-23). Run it yourself: python3 tests/
 
 [[test]]
 path = "tests/test_swiftpm_test_product.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_tab_popup_shown.py"
 lane = "linux-guard"
 
 [[test]]

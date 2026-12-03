@@ -210,20 +210,25 @@ class CompileBesideTheLegs(unittest.TestCase):
             start = text.index(f"\n  {name}:\n")
             needs = next(line for line in text[start:].splitlines() if line.startswith("    needs:"))
             self.assertNotIn("compile-check", needs, f"{name} must not wait for the compile check")
-        check = text[text.index("\n  compile-check:\n"):text.index("\n  stop-linux-legs-on-compile-red:\n")]
-        self.assertIn("needs: [tree-preflight, tree-owner-wait]", check)
+        check = text[text.index("\n  compile-check-fleet:\n"):text.index("\n  stop-linux-legs-on-compile-red:\n")]
+        linux = text[text.index("\n  build-linux:\n"):text.index("\n  compile-check-fleet:\n")]
+        needs = next(line for line in linux.splitlines() if line.startswith("    needs:"))
+        self.assertIn(needs + "\n", check)
         self.assertIn("scripts/ci/cmux-tui-compile-beside.sh", check)
+        self.assertIn("/scripts/ci/head-compile.sh", check)
+        self.assertIn("fetch-depth: 2", check)
 
     def test_red_cancels_this_runs_linux_legs_through_their_group(self):
         text = WORKFLOW.read_text()
         stop = text[text.index("\n  stop-linux-legs-on-compile-red:\n"):text.index("\n  # LOST_LINUX_LEG_RETRIED_IN_RUN")]
-        self.assertIn("needs.compile-check.outputs.red == 'true'", stop)
+        self.assertIn("needs: [tree-preflight, compile-check-fleet]", stop)
+        self.assertIn("needs.compile-check-fleet.outputs.red == 'true'", stop)
         self.assertIn("cancel-in-progress: true", stop)
         # The legs' group only when red; any other outcome names a group no leg is in.
-        group = ("group: ${{ needs.compile-check.outputs.red == 'true' && format('cmux-tui-build-linux-{0}-{1}', "
+        group = ("group: ${{ needs.compile-check-fleet.outputs.red == 'true' && format('cmux-tui-build-linux-{0}-{1}', "
                  "needs.tree-preflight.outputs.key, github.run_id) || format('cmux-tui-compile-not-red-{0}', github.run_id) }}")
         self.assertIn(group, stop)
-        legs = text[text.index("\n  build-linux:\n"):text.index("\n  compile-check:\n")]
+        legs = text[text.index("\n  build-linux:\n"):text.index("\n  compile-check-fleet:\n")]
         self.assertIn("format('{0}-{1}', needs.tree-preflight.outputs.key, github.run_id)", legs)
 
 
