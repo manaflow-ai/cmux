@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// One file of a clipboard copy: its name (one path component) and its bytes.
@@ -86,15 +87,17 @@ public nonisolated enum RemoteClipboardItem: Sendable, Hashable {
 /// Where the host's copied files are written so the Mac's pasteboard can name them: a fresh folder
 /// per copy under `root` (`$TMPDIR/cmux-rd-clipboard`), the last `keep` kept and the older ones this
 /// stage made removed, so a paste a while later still finds its files and a long session does
-/// not fill the disk.
-@MainActor
-public final class RemoteClipboardFileStage {
-    public static let shared = RemoteClipboardFileStage()
-
+/// not fill the disk. Blocking: the bridge calls it on the files lane, never on the main thread.
+public nonisolated final class RemoteClipboardFileStage: Sendable {
     private let root: URL
     private let keep: Int
-    private var made: [URL] = []
-    private var next = 0
+    // concurrency-allow: the stage's folder list, read and written only inside write(), which runs one copy at a time on the files lane (lock carve-out: no I/O under it).
+    private let state = Mutex(Folders())
+
+    private struct Folders {
+        var made: [URL] = []
+        var next = 0
+    }
 
     public init(root: URL = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-rd-clipboard", isDirectory: true),
                 keep: Int = 4) {
@@ -105,21 +108,27 @@ public final class RemoteClipboardFileStage {
     /// Writes `files` to a new folder and returns their URLs, in order. A name that is not one
     /// path component is refused (the core refuses those on receipt already).
     public func write(_ files: [RemoteClipboardFile]) throws -> [URL] {
-        next += 1
+        let next = state.withLock { state -> Int in
+            state.next += 1
+            return state.next
+        }
         let folder = root.appendingPathComponent("\(ProcessInfo.processInfo.processIdentifier)-\(next)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.checked.createDirectory(at: folder, withIntermediateDirectories: true)
         var urls: [URL] = []
         for file in files {
             guard Self.isOneComponent(file.name) else { throw CocoaError(.fileWriteInvalidFileName) }
             let url = folder.appendingPathComponent(file.name, isDirectory: false)
-            try file.data.write(to: url)
+            try file.data.blockingWrite(to: url)
             urls.append(url)
         }
-        made.append(folder)
-        while made.count > keep {
-            // Only a folder this stage made.
-            try? FileManager.default.removeItem(at: made.removeFirst())
+        let old = state.withLock { state -> [URL] in
+            state.made.append(folder)
+            let extra = max(0, state.made.count - keep)
+            defer { state.made.removeFirst(extra) }
+            return Array(state.made.prefix(extra))
         }
+        // Only folders this stage made.
+        for folder in old { try? FileManager.checked.removeItem(at: folder) }
         return urls
     }
 
@@ -130,7 +139,7 @@ public final class RemoteClipboardFileStage {
 }
 
 /// Reads a copy of files from the URLs the pasteboard names: regular files only (folders are not
-/// sent), each whole, all within the bound.
+/// sent), each whole, all within the bound. Blocking: call it off the main thread.
 public nonisolated enum RemoteClipboardFileReader {
     public enum Read: Equatable, Sendable {
         case none
@@ -142,16 +151,18 @@ public nonisolated enum RemoteClipboardFileReader {
     public static let maxFiles = 64
 
     public static func read(_ urls: [URL], maxBytes: Int) -> Read {
-        let regular = urls.filter { url in
-            url.isFileURL && ((try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile ?? false)
+        let sized: [(URL, Int)] = urls.compactMap { url in
+            guard url.isFileURL, let values = try? url.blockingResourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  values.isRegularFile == true else { return nil }
+            return (url, values.fileSize ?? 0)
         }
-        guard !regular.isEmpty else { return .none }
-        let total = regular.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
-        guard regular.count <= maxFiles, total <= maxBytes else { return .tooLarge(total) }
+        guard !sized.isEmpty else { return .none }
+        let total = sized.reduce(0) { $0 + $1.1 }
+        guard sized.count <= maxFiles, total <= maxBytes else { return .tooLarge(total) }
         var files: [RemoteClipboardFile] = []
         var read = 0
-        for url in regular {
-            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { continue }
+        for (url, _) in sized {
+            guard let data = try? Data(blockingContentsOf: url, options: .mappedIfSafe) else { continue }
             read += data.count
             // A file that grew since its size was read.
             guard read <= maxBytes else { return .tooLarge(read) }

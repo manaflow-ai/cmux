@@ -139,6 +139,11 @@ private final class NullCarrier: RemoteRdByteCarrier, @unchecked Sendable {
         func offerClipboard(_ item: RemoteClipboardItem) { offered.append(item) }
     }
 
+    /// Waits up to 2 s for `done` (the bridge's file reads and writes run off the main thread).
+    private func eventually(_ done: () -> Bool) async {
+        for _ in 0..<400 where !done() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
     private func scratch() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-rd-clipboard-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -186,7 +191,7 @@ private final class NullCarrier: RemoteRdByteCarrier, @unchecked Sendable {
         bridge.stop()
     }
 
-    @Test func aCopyOfFilesGoesAsFilesNotTheirNames() throws {
+    @Test func aCopyOfFilesGoesAsFilesNotTheirNames() async throws {
         let dir = try scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent("report.pdf")
@@ -199,6 +204,7 @@ private final class NullCarrier: RemoteRdByteCarrier, @unchecked Sendable {
         pasteboard.urls = [file, dir]
         pasteboard.png = Data([1])
         bridge.checkNow()
+        await eventually { !channel.offered.isEmpty }
         #expect(channel.offered == [.files([RemoteClipboardFile(name: "report.pdf", data: Data("pdf".utf8))])])
         // A host that takes text only gets the names.
         channel.clipboardCarriesMedia = false
@@ -254,7 +260,7 @@ private final class NullCarrier: RemoteRdByteCarrier, @unchecked Sendable {
         #expect(pasteboard.png == Data([4, 2]))
         let files = [RemoteClipboardFile(name: "a.txt", data: Data("one".utf8))]
         channel.continuation.yield(.files(files))
-        for _ in 0..<200 where pasteboard.writtenFiles.isEmpty { await Task.yield() }
+        await eventually { !pasteboard.writtenFiles.isEmpty }
         let written = try #require(pasteboard.writtenFiles.first)
         #expect(written.lastPathComponent == "a.txt")
         #expect(try Data(contentsOf: written) == Data("one".utf8))
