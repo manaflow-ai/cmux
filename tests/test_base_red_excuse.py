@@ -3026,6 +3026,78 @@ class CancelledRunSupersededByLaterGreen(unittest.TestCase):
             self.judge()
 
 
+class FreshRunGitHub(FakeGitHub):
+    """Each run's event (EVENTS, default pull_request) and head on `actions/runs/ID`, as GitHub's run record has them."""
+
+    def __init__(self):
+        super().__init__()
+        self.events: dict[int, str] = {}
+        self.run_heads: dict[int, str] = {}
+
+    def json(self, route, *, paginate=False):
+        found = super().json(route, paginate=paginate)
+        if re.search(r"/actions/runs/\d+$", route) and isinstance(found, dict):
+            run = int(route.rsplit("/", 1)[1])
+            found = {**found, "event": self.events.get(run, "pull_request"),
+                     "head_sha": self.run_heads.get(run, HEAD)}
+        return found
+
+
+class FailedJobSupersededByFreshRun(unittest.TestCase):
+    """cmux#71776 at 33f9dcdf (2026-12-03): pr router run 47201132623 failed 'Swift logic ratchet / Swift logic +
+    mirror does not grow' on a PR body with no `Swift-growth:` line; the body edit fired run 47210986822 of the same
+    workflow and event at the same head, green for that job. land-judge drops the old red (_superseded_reds) but
+    handed the run here for its other red, and the old job refused the land. A fresh pull_request(_target) run's green
+    of the job's name supersedes the failure; any other event, workflow, head, or no newer green keeps it a verdict."""
+
+    RATCHET = "Swift logic ratchet / Swift logic + mirror does not grow"
+
+    def setUp(self):
+        self.gh = FreshRunGitHub()
+        self.gh.workflows = {}
+        # run 10: the ratchet failed (job 3) beside the base-red Swift test (job 1, base job 2); run 11: ratchet green
+        self.gh.jobs[3] = failed_job(3, 10, HEAD, name=self.RATCHET, step="Judge the growth")
+        self.gh.logs[3] = log(self.RATCHET, "Judge the growth", "Swift logic + mirror grows by +168 lines")
+        self.gh.jobs[4] = dict(failed_job(4, 11, HEAD, name=self.RATCHET, step="Judge the growth"),
+                               conclusion="success")
+
+    def judge(self):
+        return excuse.judge(REPO, "feat-cmux-next", HEAD, [10], self.gh)
+
+    def test_a_fresh_runs_green_supersedes_the_failure_and_the_runs_other_red_is_judged(self):
+        lines = self.judge()
+        self.assertTrue(any(line.startswith(f"ignored '{self.RATCHET}': its failure job 3 in run 10 is superseded "
+                                            "by job 4 in run 11") for line in lines), lines)
+        self.assertIn(f"excused '{SWIFT}'", "\n".join(lines))  # the run's real red is still judged against base
+
+    def test_a_newer_run_of_another_event_supersedes_nothing(self):
+        self.gh.events[11] = "push"
+        with self.assertRaises(excuse.Refused):
+            self.judge()
+
+    def test_a_push_runs_failure_is_never_superseded(self):
+        self.gh.events = {10: "push", 11: "push"}
+        with self.assertRaises(excuse.Refused):
+            self.judge()
+
+    def test_a_newer_run_of_another_workflow_supersedes_nothing(self):
+        self.gh.workflows = {11: 8}
+        with self.assertRaises(excuse.Refused):
+            self.judge()
+
+    def test_an_older_runs_green_supersedes_nothing(self):
+        self.gh.jobs[4] = dict(failed_job(4, 9, HEAD, name=self.RATCHET), conclusion="success")
+        with self.assertRaises(excuse.Refused):
+            self.judge()
+
+    def test_a_newer_red_or_running_job_supersedes_nothing(self):
+        for change in ({"conclusion": "failure"}, {"status": "in_progress", "conclusion": None}):
+            with self.subTest(change=change):
+                self.gh.jobs[4] = dict(failed_job(4, 11, HEAD, name=self.RATCHET), **change)
+                with self.assertRaises(excuse.Refused):
+                    self.judge()
+
+
 class CancelledRunWithPassedJobsSuperseded(unittest.TestCase):
     """#40963 review F1 at 1f697b4c: a cancelled run whose jobs all passed, skipped or were neutral never asked
     superseding_run, so it still read "no failed job found" though a later green run of its workflow file passed. Every

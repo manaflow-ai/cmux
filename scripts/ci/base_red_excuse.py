@@ -5754,6 +5754,38 @@ def run_workflow(repo: str, run: int, github, seen: dict):
     return seen[run]
 
 
+# A failed job a fresh run of its workflow passed at the same head (land-judge's _superseded_reds, the events of its
+# FRESH_RUN_EVENTS). cmux#71776 at 33f9dcdf, 2026-12-03: pr router run 47201132623 (synchronize) failed 'Swift logic
+# ratchet / Swift logic + mirror does not grow' because the PR body had no `Swift-growth:` line yet; adding it fired an
+# `edited` pull_request run 47210986822 of the same workflow at the same head, where that job passed. land-judge drops
+# the old red, but the run still held a real red ('pr pipeline / linux'), so it handed the whole run here, and this
+# judged the superseded job first and refused on it. A rerun of the old run replays the old payload, so nothing but a
+# new push could clear it. For a pull_request(_target) run, a fresh run of the same workflow and event at the same head
+# is the current payload's verdict: a newer green check of the job's name there supersedes the failure. Any other
+# event, another workflow, another head, or no newer green keeps the failure a verdict (superseding_run's rule).
+FRESH_RUN_EVENTS = frozenset({"pull_request", "pull_request_target"})
+
+
+def fresh_run_green(repo: str, sha: str, job: dict, github, seen: dict) -> dict | None:
+    """The newer green check run of failed JOB's name on SHA, in a newer run of JOB's workflow (by id), from the same
+    pull_request(_target) event, at SHA (FRESH_RUN_EVENTS above), with its job id and run; None when there is none or
+    any part cannot be read (fail closed: the failure is judged as before)."""
+    mine = rest_run(repo, job["run_id"], github, seen)
+    if (not isinstance(mine, dict) or mine.get("event") not in FRESH_RUN_EVENTS
+            or not isinstance(mine.get("workflow_id"), int)):
+        return None
+    for job_id, run, check in linked_checks(repo, sha, job.get("name", ""), github, seen):
+        if job_id <= job["id"] or run <= job["run_id"]:
+            continue  # older, or an attempt of the same run (last_real_jobs reads those)
+        if check.get("status") != "completed" or check.get("conclusion") not in GREEN:
+            continue
+        other = rest_run(repo, run, github, seen)
+        if (isinstance(other, dict) and other.get("workflow_id") == mine["workflow_id"]
+                and other.get("event") == mine["event"] and other.get("head_sha") == sha):
+            return {**check, "job_id": job_id, "run": run}
+    return None
+
+
 def superseding_check(repo: str, sha: str, job: dict, github, seen: dict) -> dict | None:
     """The newest check run of JOB's name on SHA in a newer run of JOB's workflow, when it has completed with a
     verdict; None when there is none, it is still running, it was cancelled too, or a workflow cannot be read."""
@@ -6161,6 +6193,14 @@ def head_jobs(repo: str, sha: str, runs: list[int], checks: list[str], github, *
             if job.get("status") == "completed" and job.get("conclusion") not in ("success", "skipped", "neutral"):
                 if job.get("head_sha") not in (None, sha):
                     raise Refused(f"{job.get('name')}: job is not for the exact SHA {sha}")
+                if (job.get("conclusion") in VERDICT_REDS
+                        and (fresh := fresh_run_green(repo, sha, job, github, seen)) is not None):
+                    if ignored is not None:
+                        ignored.append(f"ignored '{job.get('name', '')}': its {job['conclusion']} job {job['id']} in "
+                                       f"run {run} is superseded by job {fresh['job_id']} in run {fresh['run']}, a "
+                                       f"fresh run of the same workflow and event, {fresh['conclusion']} on {sha}; "
+                                       "the newest completed run is the verdict")
+                    continue
                 jobs[job["id"]] = job
                 children.append(job)
         for guard in guards:
