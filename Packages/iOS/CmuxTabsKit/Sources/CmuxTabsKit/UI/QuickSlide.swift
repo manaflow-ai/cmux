@@ -323,7 +323,8 @@ struct QuickSlideLayer: View {
             }
             .frame(width: width, height: f.height)
             .offset(x: f.width - width - 2)
-            ForEach(Array(entries.indices), id: \.self) { i in
+            ForEach(Array(entries.enumerated()), id: \.element.id) { pair in
+                let i = pair.offset
                 let hovered = live && state.hover == i
                 Group {
                     if live && (shown.contains(i) || hovered) {
@@ -379,7 +380,8 @@ struct QuickSlideLayer: View {
                 .glassEffect(.regular, in: .capsule)
                 .frame(width: s.width, height: s.height)
                 .position(x: s.midX, y: s.midY)
-            ForEach(Array(entries.indices), id: \.self) { i in
+            ForEach(Array(entries.enumerated()), id: \.element.id) { pair in
+                let i = pair.offset
                 let x = track.center(of: i)
                 // The Dock's magnification: ticks swell as the finger nears them.
                 let near = max(0, 1 - abs(x - state.finger.x) / 44)
@@ -422,7 +424,8 @@ struct QuickSlideLayer: View {
                 .glassEffect(.regular, in: .rect(cornerRadius: 26))
                 .frame(width: grid.frame.width, height: grid.height)
                 .position(x: grid.frame.midX, y: grid.frame.minY + grid.height / 2)
-            ForEach(Array(entries.indices), id: \.self) { i in
+            ForEach(Array(entries.enumerated()), id: \.element.id) { pair in
+                let i = pair.offset
                 let r = grid.tile(i)
                 tile(i, height: r.height, hovered: state.hover == i)
                     .frame(width: r.width, height: r.height)
