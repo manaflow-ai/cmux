@@ -37,6 +37,8 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 KIT = "cmux-next-ios/CmuxMobileKit/"
+# The synthetic binding lives under a Rust crate the iOS link FFI builds.
+ROUTED_RUST_SOURCE = "cmux-tui/crates/cmux-egress/src/lib.rs"
 
 
 class PlanTest(unittest.TestCase):
@@ -74,7 +76,7 @@ class PlanTest(unittest.TestCase):
         # cmux#55399: a cmux-tui crate change can break the iOS build; one that names the bindings, a C export or an
         # Apple target, a build.rs, or a file the planner cannot read (deleted) still takes the Mac.
         files = {
-            "cmux-tui/crates/cmux-mobile-core/src/api.rs": "#[uniffi::export]\npub fn ping() {}\n",
+            ROUTED_RUST_SOURCE: "#[uniffi::export]\npub fn ping() {}\n",
             "cmux-tui/crates/cmux-rd-ffi/src/lib.rs": '#[no_mangle]\npub extern "C" fn rd() {}\n',
             "cmux-tui/crates/cmux-wg/src/tun.rs": '#[cfg(target_os = "ios")]\nfn tun() {}\n',
             "cmux-tui/crates/cmux-wg/Cargo.toml": "[target.'cfg(target_vendor = \"apple\")'.dependencies]\n",
@@ -120,7 +122,7 @@ class PlanTest(unittest.TestCase):
             "cmux-tui/crates/cmux-cloud-wire/src/generated/ops_02.rs": "pub struct Op { pub id: u32 }\n",
             "cmux-tui/crates/cmux-cloud-wire/src/generated/index.rs": "pub mod ops_02;\n",
         }
-        ffi = {"cmux-tui/crates/cmux-mobile-core/src/api.rs": "#[uniffi::export]\npub fn ping() {}\n"}
+        ffi = {ROUTED_RUST_SOURCE: "#[uniffi::export]\npub fn ping() {}\n"}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             git = ["git", "-C", tmp, "-c", "user.email=t@t", "-c", "user.name=t"]
@@ -145,7 +147,7 @@ class PlanTest(unittest.TestCase):
 
     def test_a_base_that_named_the_bindings_builds(self) -> None:
         # A removed uniffi export changes the bindings though the head no longer names it.
-        path = "cmux-tui/crates/cmux-mobile-core/src/api.rs"
+        path = ROUTED_RUST_SOURCE
         root = self.rust_root({path: "pub fn ping() {}\n"})
         self.assertFalse(fv.plan([path], root=root)["run"])
         self.assertTrue(fv.plan([path], root=root, base_marked={path})["build"])
