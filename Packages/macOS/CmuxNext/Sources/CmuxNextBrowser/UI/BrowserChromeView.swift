@@ -131,6 +131,8 @@ public final class BrowserChromeView: NSView {
     public var meetsTabStrip = false {
         didSet { if meetsTabStrip != oldValue { addressBar.needsLayout = true; needsLayout = true } }
     }
+    /// A row hosted over another view (the New Tab page's, `init`'s `navigation: false`): its card clip, its navigation.
+    var hosted: HostedRow
     /// The person hid this tab's address bar row (Toggle Omnibar).
     public internal(set) var isOmnibarHidden = false
     let density = DensityBinding()
@@ -184,8 +186,9 @@ public final class BrowserChromeView: NSView {
     /// - Parameter design: the settings the chrome follows live (`browser.showLoadingBar`); the
     ///   app's own by default, a fresh `DesignSettings()` in tests.
     public init(tab: any BrowserTab, suggestionEngine: OmniboxSuggestionEngine = OmniboxSuggestionEngine(),
-                design: DesignSettings = .shared) {
+                design: DesignSettings = .shared, navigation: Bool = true) {
         self.tab = tab
+        hosted = HostedRow(showsNavigation: navigation)
         self.design = design
         addressBar = AddressBarView(suggestionEngine: suggestionEngine)
         // Chromium toolbar glyphs: plain arrows, not chevrons.
@@ -254,8 +257,7 @@ public final class BrowserChromeView: NSView {
         extensionSlot.orientation = .horizontal
         extensionSlot.setAccessibilityLabel(Strings.extensions)
 
-        let navigation = NSStackView(views: [backButton, forwardButton, reloadButton])
-        navigation.translatesAutoresizingMaskIntoConstraints = false
+        let navigation = hosted.group(of: [backButton, forwardButton, reloadButton])
         // NSStackView hugs through its own API, not content hugging. The
         // address bar has no intrinsic width and takes the remaining space.
         navigation.setHuggingPriority(.required, for: .horizontal)
@@ -308,13 +310,11 @@ public final class BrowserChromeView: NSView {
             toolbarButtons.spacing = OmnibarStyle.buttonSpacing(scale: scale())
             navigation.spacing = OmnibarStyle.buttonSpacing(scale: scale())
         }
+        installNavigation(navigation, scale: scale)
         NSLayoutConstraint.activate([
             toolbar.leadingAnchor.constraint(equalTo: leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: trailingAnchor),
             toolbarHeight,
-            density.bind(navigation.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { OmnibarStyle.toolbarInset },
-            navigation.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
-            density.bind(addressBar.leadingAnchor.constraint(equalTo: navigation.trailingAnchor)) { OmnibarStyle.barMargin(scale: scale()) },
             density.bind(extensionSlot.leadingAnchor.constraint(equalTo: addressBar.trailingAnchor)) { OmnibarStyle.barMargin(scale: scale()) },
             density.bind(toolbarButtons.leadingAnchor.constraint(equalTo: extensionSlot.trailingAnchor)) { OmnibarStyle.buttonSpacing(scale: scale()) },
             // Just under required, the one link of the row that gives: a pane's content area starts at zero size, where
@@ -415,7 +415,6 @@ public final class BrowserChromeView: NSView {
             old?.clearFind()
             findBar.isHidden = true
         }
-        hideZoomBubble()
         observation = ObservationLoop { [weak self] in self?.render() }
         promptObservation = ObservationLoop { [weak self] in
             self?.renderPrompt()
@@ -476,7 +475,6 @@ public final class BrowserChromeView: NSView {
         // page bar's glass two levels down on its first show (its hole in the page would be empty).
         for view in [addressBar as NSView] + pageBars.shown.map(\.bar) { view.layoutSubtreeIfNeeded() }
         addressBar.followLayout()
-        if shownZoomBubble != nil, !zoomBubbleFits { hideZoomBubble() }
         updateOcclusion()
         fitLinkStatus()
         syncPageOverlays()
@@ -495,8 +493,8 @@ public final class BrowserChromeView: NSView {
         let bars = pageBars.shown
         var squares = pageStatus.shown
         if let rounded = occluded as? any BrowserRoundedOcclusionHosting {
-            let holes = bars.map { bar, hole in
-                hole.map { CEFClipShape.RoundedRect(rect: $0.view.convert($0.view.bounds, to: tab.contentView), radius: $0.radius) }
+            let holes = bars.map { bar, glass in
+                glass.map { CEFClipShape.RoundedRect(rect: $0.convert($0.bounds, to: tab.contentView), radius: $0.cornerRadius) }
                     ?? CEFClipShape.RoundedRect(rect: convert(bar.frame, to: tab.contentView), radius: 0)
             }
             if rounded.roundedOcclusions != holes { rounded.roundedOcclusions = holes }

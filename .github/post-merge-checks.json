@@ -84,6 +84,10 @@
       "kind": "publish",
       "why": "publishes the App Store shelf check's Cargo build cache seed from the base"
     },
+    "agent-turn-cloud.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only bench (a probe of a staging Cloud machine); both jobs skip a push"
+    },
     "chief-evals.yml": {
       "kind": "check",
       "why": "Chief evals on the base only: Leo cut its advisory pull request run on 2026-11-24 (#54661, goal ci-runner-min-per-day-50k); a red shows on base"

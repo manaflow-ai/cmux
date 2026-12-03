@@ -22,7 +22,7 @@ final class MacTranscriptTableView: NSTableView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        NSMenu.systemFree(interaction?.contextMenu(for: event, in: self))
+        interaction?.contextMenu(for: event, in: self)
     }
 
     /// Bubble text takes clicks itself (selection, drag-out); a table only
@@ -691,7 +691,6 @@ public final class MacConversationViewController: NSViewController, NSTableViewD
         let canRetry = store.canRetryUnsend(message)
         if canRetry {
             alert.informativeText = String(localized: "conversation.notUnsent.retryBody", defaultValue: "The original message will still be visible.", bundle: .module)
-            // retry-prompt-ok: retries an unsend, a side effect the person chooses
             alert.addButton(withTitle: String(localized: "conversation.retry.tryAgain", defaultValue: "Try Again", bundle: .module))
             alert.addButton(withTitle: String(localized: "conversation.retry.cancel", defaultValue: "Cancel", bundle: .module))
         } else {
@@ -1566,7 +1565,6 @@ public final class MacConversationViewController: NSViewController, NSTableViewD
                 menu.addItem(scheduledItem)
             }
         } else if message.delivery?.isFailed == true {
-            // retry-prompt-ok: re-sends a failed message
             menu.addItem(item(String(localized: "conversation.retry.tryAgain", defaultValue: "Try Again", bundle: .module), "arrow.clockwise") { [weak self] in self?.store.retry(rowID: model.rowID) })
             menu.addItem(item(String(localized: "conversation.select.delete", defaultValue: "Delete", bundle: .module), "trash") { [weak self] in self?.deleteLocally([model.rowID]) })
         } else {
@@ -1953,27 +1951,18 @@ final class MacMessageContainerView: MacFlippedView {
 }
 
 final class MacClosureMenuItem: NSMenuItem {
-    private var handler: (() -> Void)?
+    private let handler: () -> Void
 
-    /// Convenience, so the item keeps NSMenuItem's designated initializers: AppKit's copy of the item (or of its
-    /// menu) sends -init to this class, and with an own designated init that traps (manaflow-ai/cmux#72444).
-    convenience init(title: String, handler: @escaping () -> Void) {
-        self.init(title: title, action: #selector(MacClosureMenuItem.fire), keyEquivalent: "")
+    init(title: String, handler: @escaping () -> Void) {
         self.handler = handler
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
         target = self
     }
 
-    /// A copy runs the same handler, targeting itself.
-    override func copy(with zone: NSZone? = nil) -> Any {
-        let copy = super.copy(with: zone)
-        if let item = copy as? MacClosureMenuItem {
-            item.handler = handler
-            if target === self { item.target = item }
-        }
-        return copy
-    }
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
 
-    @objc private func fire() { handler?() }
+    @objc private func fire() { handler() }
 }
 
 /// The glass tapback bar shown on double-click or from the menu.

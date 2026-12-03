@@ -3020,6 +3020,402 @@
         }
       }
     },
+    "browser.engine.unavailable.startFailed": {
+      "comment": "A browser tab's notice when the browser could not start in this process: the page is not loaded in the other engine (it has none of this browser's sign-ins); a restart of cmux is needed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This tab isn’t loaded because the browser couldn’t start. Quit and reopen cmux to load it."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لم تُحمَّل علامة التبويب هذه لأن المتصفح تعذّر تشغيله. أغلق cmux وأعد فتحه لتحميلها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ova kartica nije učitana jer se preglednik nije mogao pokrenuti. Zatvorite i ponovo otvorite cmux da je učitate."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Fanen er ikke indlæst, fordi browseren ikke kunne starte. Afslut og åbn cmux igen for at indlæse den."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dieser Tab wird nicht geladen, weil der Browser nicht starten konnte. Beende cmux und öffne es erneut, um ihn zu laden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Esta pestaña no se carga porque el navegador no pudo iniciarse. Sal de cmux y vuelve a abrirlo para cargarla."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cet onglet n’est pas chargé, car le navigateur n’a pas pu démarrer. Quittez puis rouvrez cmux pour le charger."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Questa scheda non viene caricata perché il browser non è riuscito ad avviarsi. Esci e riapri cmux per caricarla."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ブラウザを起動できなかったため、このタブは読み込んでいません。読み込むには cmux を終了して開き直してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ផ្ទាំងនេះមិនត្រូវបានផ្ទុកទេ ព្រោះកម្មវិធីរុករកមិនអាចចាប់ផ្តើមបាន។ ចាកចេញ ហើយបើក cmux ម្តងទៀត ដើម្បីផ្ទុកវា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "브라우저를 시작할 수 없어 이 탭을 불러오지 않았습니다. 불러오려면 cmux를 종료한 후 다시 여세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Fanen er ikke lastet inn fordi nettleseren ikke kunne starte. Avslutt og åpne cmux igjen for å laste den inn."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ta karta nie została załadowana, bo nie udało się uruchomić przeglądarki. Zamknij i ponownie otwórz cmux, aby ją załadować."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Esta aba não foi carregada porque o navegador não conseguiu iniciar. Encerre e abra o cmux de novo para carregá-la."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Эта вкладка не загружена, потому что не удалось запустить браузер. Закройте и снова откройте cmux, чтобы загрузить её."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แท็บนี้ไม่ได้โหลด เพราะเบราว์เซอร์เริ่มทำงานไม่ได้ ออกจาก cmux แล้วเปิดใหม่เพื่อโหลดแท็บนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tarayıcı başlatılamadığı için bu sekme yüklenmedi. Yüklemek için cmux'tan çıkıp yeniden açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Цю вкладку не завантажено, бо не вдалося запустити браузер. Закрийте й знову відкрийте cmux, щоб завантажити її."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Thẻ này chưa được tải vì không thể khởi động trình duyệt. Hãy thoát và mở lại cmux để tải thẻ."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "由于浏览器无法启动，此标签页未加载。退出并重新打开 cmux 即可加载。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "由於瀏覽器無法啟動，此分頁未載入。結束並重新開啟 cmux 即可載入。"
+          }
+        }
+      }
+    },
+    "browser.engine.unavailable.profileInUse": {
+      "comment": "A browser tab's notice when another copy of the same cmux app runs and holds the browser profile, so this copy's browser cannot start: the page waits until the person quits that copy and reopens this one.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another copy of cmux is using this tab’s browser profile. Quit that copy, then quit and reopen this one."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "نسخة أخرى من cmux تستخدم ملف تعريف المتصفح لعلامة التبويب هذه. أغلق تلك النسخة، ثم أغلق هذه النسخة وأعد فتحها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Druga kopija cmuxa koristi profil preglednika ove kartice. Zatvorite tu kopiju, zatim zatvorite i ponovo otvorite ovu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En anden kopi af cmux bruger denne fanes browserprofil. Afslut den kopi, og afslut og åbn derefter denne igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eine andere Kopie von cmux verwendet das Browserprofil dieses Tabs. Beende diese Kopie, dann beende diese hier und öffne sie erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otra copia de cmux está usando el perfil del navegador de esta pestaña. Sal de esa copia y luego sal de esta y vuelve a abrirla."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Une autre copie de cmux utilise le profil de navigateur de cet onglet. Quittez cette copie, puis quittez et rouvrez celle-ci."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Un’altra copia di cmux sta usando il profilo del browser di questa scheda. Esci da quella copia, poi esci e riapri questa."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "別の cmux がこのタブのブラウザプロファイルを使用しています。その cmux を終了してから、この cmux を終了して開き直してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ច្បាប់ចម្លងផ្សេងទៀតរបស់ cmux កំពុងប្រើកម្រងព័ត៌មានកម្មវិធីរុករករបស់ផ្ទាំងនេះ។ ចាកចេញពីច្បាប់ចម្លងនោះ បន្ទាប់មកចាកចេញ ហើយបើកច្បាប់ចម្លងនេះម្តងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "다른 cmux 사본이 이 탭의 브라우저 프로필을 사용하고 있습니다. 그 사본을 종료한 다음, 이 사본을 종료하고 다시 여세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En annen kopi av cmux bruker nettleserprofilen til denne fanen. Avslutt den kopien, og avslutt og åpne deretter denne igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Inna kopia cmux używa profilu przeglądarki tej karty. Zamknij tamtą kopię, a potem zamknij i ponownie otwórz tę."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Outra cópia do cmux está usando o perfil do navegador desta aba. Encerre essa cópia e depois encerre e abra esta de novo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Другая копия cmux использует профиль браузера этой вкладки. Закройте ту копию, затем закройте и снова откройте эту."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux อีกชุดหนึ่งกำลังใช้โปรไฟล์เบราว์เซอร์ของแท็บนี้อยู่ ออกจาก cmux ชุดนั้น แล้วออกจากชุดนี้และเปิดใหม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux'un başka bir kopyası bu sekmenin tarayıcı profilini kullanıyor. O kopyadan çıkın, ardından bu kopyadan çıkıp yeniden açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Інша копія cmux використовує профіль браузера цієї вкладки. Закрийте ту копію, потім закрийте й знову відкрийте цю."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Một bản cmux khác đang dùng hồ sơ trình duyệt của thẻ này. Hãy thoát bản đó, rồi thoát và mở lại bản này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一个 cmux 副本正在使用此标签页的浏览器配置文件。请退出那个副本，然后退出并重新打开这个副本。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一個 cmux 副本正在使用此分頁的瀏覽器設定檔。請結束那個副本，然後結束並重新開啟這個副本。"
+          }
+        }
+      }
+    },
+    "browser.engine.profileInUse": {
+      "comment": "Why a browser tab can't open, and the notice on a tab that opened in the other engine instead, while another copy of the same cmux app holds the browser profile.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another copy of cmux is using the browser profile. Quit that copy, then quit and reopen this one."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "نسخة أخرى من cmux تستخدم ملف تعريف المتصفح. أغلق تلك النسخة، ثم أغلق هذه النسخة وأعد فتحها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Druga kopija cmuxa koristi profil preglednika. Zatvorite tu kopiju, zatim zatvorite i ponovo otvorite ovu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En anden kopi af cmux bruger browserprofilen. Afslut den kopi, og afslut og åbn derefter denne igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eine andere Kopie von cmux verwendet das Browserprofil. Beende diese Kopie, dann beende diese hier und öffne sie erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otra copia de cmux está usando el perfil del navegador. Sal de esa copia y luego sal de esta y vuelve a abrirla."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Une autre copie de cmux utilise le profil du navigateur. Quittez cette copie, puis quittez et rouvrez celle-ci."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Un’altra copia di cmux sta usando il profilo del browser. Esci da quella copia, poi esci e riapri questa."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "別の cmux がブラウザプロファイルを使用しています。その cmux を終了してから、この cmux を終了して開き直してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ច្បាប់ចម្លងផ្សេងទៀតរបស់ cmux កំពុងប្រើកម្រងព័ត៌មានកម្មវិធីរុករក។ ចាកចេញពីច្បាប់ចម្លងនោះ បន្ទាប់មកចាកចេញ ហើយបើកច្បាប់ចម្លងនេះម្តងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "다른 cmux 사본이 브라우저 프로필을 사용하고 있습니다. 그 사본을 종료한 다음, 이 사본을 종료하고 다시 여세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En annen kopi av cmux bruker nettleserprofilen. Avslutt den kopien, og avslutt og åpne deretter denne igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Inna kopia cmux używa profilu przeglądarki. Zamknij tamtą kopię, a potem zamknij i ponownie otwórz tę."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Outra cópia do cmux está usando o perfil do navegador. Encerre essa cópia e depois encerre e abra esta de novo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Другая копия cmux использует профиль браузера. Закройте ту копию, затем закройте и снова откройте эту."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux อีกชุดหนึ่งกำลังใช้โปรไฟล์เบราว์เซอร์อยู่ ออกจาก cmux ชุดนั้น แล้วออกจากชุดนี้และเปิดใหม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux'un başka bir kopyası tarayıcı profilini kullanıyor. O kopyadan çıkın, ardından bu kopyadan çıkıp yeniden açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Інша копія cmux використовує профіль браузера. Закрийте ту копію, потім закрийте й знову відкрийте цю."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Một bản cmux khác đang dùng hồ sơ trình duyệt. Hãy thoát bản đó, rồi thoát và mở lại bản này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一个 cmux 副本正在使用浏览器配置文件。请退出那个副本，然后退出并重新打开这个副本。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一個 cmux 副本正在使用瀏覽器設定檔。請結束那個副本，然後結束並重新開啟這個副本。"
+          }
+        }
+      }
+    },
     "browser.error.loadFailed": {
       "extractionState": "manual",
       "localizations": {
@@ -26076,6 +26472,137 @@
         }
       }
     },
+    "browser.protectedMedia.learnedInWebKit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opened in WebKit: this site’s protected media does not play in Chromium. It opens in WebKit from now on (Settings > Browser > Sites Moved to WebKit)."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "فُتح في WebKit: لا تعمل الوسائط المحمية لهذا الموقع في Chromium. سيُفتح في WebKit من الآن فصاعدًا (الإعدادات > المتصفح > مواقع نُقلت إلى WebKit)."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otvoreno u WebKitu: zaštićeni mediji ove stranice ne rade u Chromiumu. Od sada se otvara u WebKitu (Postavke > Preglednik > Stranice premještene u WebKit)."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åbnet i WebKit: dette websteds beskyttede medier kan ikke afspilles i Chromium. Det åbnes fremover i WebKit (Indstillinger > Browser > Websteder flyttet til WebKit)."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "In WebKit geöffnet: Die geschützten Medien dieser Website laufen nicht in Chromium. Sie öffnet sich ab jetzt in WebKit (Einstellungen > Browser > Zu WebKit verschobene Websites)."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Abierto en WebKit: el contenido protegido de este sitio no se reproduce en Chromium. A partir de ahora se abre en WebKit (Ajustes > Navegador > Sitios movidos a WebKit)."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ouvert dans WebKit : les médias protégés de ce site ne se lisent pas dans Chromium. Il s’ouvre désormais dans WebKit (Réglages > Navigateur > Sites déplacés vers WebKit)."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aperto in WebKit: i contenuti protetti di questo sito non vengono riprodotti in Chromium. D’ora in poi si apre in WebKit (Impostazioni > Browser > Siti spostati in WebKit)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "WebKitで開きました：このサイトの保護されたメディアはChromiumでは再生できません。今後はWebKitで開きます（設定 > ブラウザ > WebKitに移したサイト）。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បានបើកនៅក្នុង WebKit៖ មេឌៀដែលបានការពាររបស់គេហទំព័រនេះមិនចាក់នៅក្នុង Chromium ទេ។ ចាប់ពីពេលនេះវាបើកនៅក្នុង WebKit (ការកំណត់ > កម្មវិធីរុករក > គេហទំព័រដែលបានផ្លាស់ទៅ WebKit)។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "WebKit에서 열림: 이 사이트의 보호된 미디어는 Chromium에서 재생되지 않습니다. 이제부터 WebKit에서 열립니다(설정 > 브라우저 > WebKit으로 옮긴 사이트)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åpnet i WebKit: dette nettstedets beskyttede medier spilles ikke av i Chromium. Det åpnes i WebKit fra nå av (Innstillinger > Nettleser > Nettsteder flyttet til WebKit)."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otwarto w WebKit: chronione multimedia tej witryny nie działają w Chromium. Od teraz otwiera się w WebKit (Ustawienia > Przeglądarka > Witryny przeniesione do WebKit)."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aberto no WebKit: a mídia protegida deste site não toca no Chromium. De agora em diante ele abre no WebKit (Ajustes > Navegador > Sites movidos para o WebKit)."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Открыто в WebKit: защищённые медиа этого сайта не воспроизводятся в Chromium. Теперь он открывается в WebKit (Настройки > Браузер > Сайты, перенесённые в WebKit)."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เปิดใน WebKit แล้ว: สื่อที่มีการป้องกันของเว็บไซต์นี้เล่นใน Chromium ไม่ได้ ต่อจากนี้จะเปิดใน WebKit (การตั้งค่า > เบราว์เซอร์ > เว็บไซต์ที่ย้ายไป WebKit)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "WebKit'te açıldı: bu sitenin korumalı medyası Chromium'da oynatılamıyor. Bundan sonra WebKit'te açılır (Ayarlar > Tarayıcı > WebKit'e taşınan siteler)."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Відкрито в WebKit: захищені медіа цього сайту не відтворюються в Chromium. Відтепер він відкривається в WebKit (Налаштування > Браузер > Сайти, перенесені до WebKit)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Đã mở trong WebKit: nội dung được bảo vệ của trang này không phát được trong Chromium. Từ giờ trang sẽ mở trong WebKit (Cài đặt > Trình duyệt > Trang đã chuyển sang WebKit)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已在 WebKit 中打开：此网站的受保护媒体无法在 Chromium 中播放。今后它会在 WebKit 中打开（设置 > 浏览器 > 已移至 WebKit 的网站）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已在 WebKit 中開啟：此網站的受保護媒體無法在 Chromium 中播放。今後它會在 WebKit 中開啟（設定 > 瀏覽器 > 已移至 WebKit 的網站）。"
+          }
+        }
+      }
+    },
     "browser.beforeUnload.leaveTitle": {
       "extractionState": "manual",
       "localizations": {
@@ -32764,398 +33291,526 @@
         }
       }
     },
-    "browser.zoomBubble.zoomIn": {
-      "comment": "Zoom bubble under the omnibox: the button that zooms the page in (Chrome's zoom bubble).",
+    "browser.find.count": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zoom In"
+            "value": "%lld matches"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "拡大"
+            "value": "%lld 件"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "تكبير"
+            "value": "التطابقات: %lld"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Uvećaj"
+            "value": "Podudaranja: %lld"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zoom ind"
+            "value": "Resultater: %lld"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Vergrößern"
+            "value": "Treffer: %lld"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ampliar"
+            "value": "Coincidencias: %lld"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zoom avant"
+            "value": "Correspondances : %lld"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ingrandisci"
+            "value": "Corrispondenze: %lld"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ពង្រីក"
+            "value": "ត្រូវគ្នា៖ %lld"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "확대"
+            "value": "일치 항목: %lld"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zoom inn"
+            "value": "Treff: %lld"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Powiększ"
+            "value": "Dopasowania: %lld"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ampliar"
+            "value": "Correspondências: %lld"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Увеличить"
+            "value": "Совпадений: %lld"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ขยาย"
+            "value": "ผลลัพธ์ที่ตรงกัน: %lld"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Yakınlaştır"
+            "value": "Eşleşme: %lld"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Збільшити"
+            "value": "Збігів: %lld"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Phóng to"
+            "value": "Khớp: %lld"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "放大"
+            "value": "匹配项：%lld"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "放大"
+            "value": "%lld 個相符項目"
           }
         }
       }
     },
-    "browser.zoomBubble.zoomOut": {
-      "comment": "Zoom bubble under the omnibox: the button that zooms the page out (Chrome's zoom bubble).",
+    "browser.find.noMatches": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zoom Out"
+            "value": "No matches"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "縮小"
+            "value": "一致なし"
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "تصغير"
+            "state": "translated",
+            "value": "لا توجد تطابقات"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Umanji"
+            "value": "Nema podudaranja"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zoom ud"
+            "value": "Ingen resultater"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Verkleinern"
+            "state": "translated",
+            "value": "Keine Treffer"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Reducir"
+            "state": "translated",
+            "value": "Sin coincidencias"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Zoom arrière"
+            "state": "translated",
+            "value": "Aucune correspondance"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Riduci"
+            "value": "Nessuna corrispondenza"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "បង្រួម"
+            "value": "គ្មានការត្រូវគ្នា"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "축소"
+            "state": "translated",
+            "value": "일치하는 항목 없음"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zoom ut"
+            "value": "Ingen treff"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Pomniejsz"
+            "value": "Brak dopasowań"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Reduzir"
+            "value": "Nenhuma correspondência"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Уменьшить"
+            "value": "Нет совпадений"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ย่อ"
+            "value": "ไม่มีรายการที่ตรงกัน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Uzaklaştır"
+            "value": "Eşleşme yok"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Зменшити"
+            "value": "Немає збігів"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Thu nhỏ"
+            "value": "Không có kết quả khớp"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "缩小"
+            "state": "translated",
+            "value": "无匹配项"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "縮小"
+            "state": "translated",
+            "value": "無符合項目"
           }
         }
       }
     },
-    "browser.zoomBubble.reset": {
-      "comment": "Zoom bubble under the omnibox: the button that sets the page back to the default zoom (Chrome's IDS_ZOOM_SET_DEFAULT, \"Reset\").",
+    "browser.find.position": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reset"
+            "value": "%1$lld of %2$lld"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "リセット"
+            "state": "translated",
+            "value": "%1$lld / %2$lld"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "إعادة تعيين"
+            "value": "%1$lld من %2$lld"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Resetuj"
+            "value": "%1$lld od %2$lld"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Nulstil"
+            "value": "%1$lld af %2$lld"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zurücksetzen"
+            "value": "%1$lld von %2$lld"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Restablecer"
+            "value": "%1$lld de %2$lld"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Réinitialiser"
+            "value": "%1$lld sur %2$lld"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ripristina"
+            "value": "%1$lld di %2$lld"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "កំណត់ឡើងវិញ"
+            "value": "%1$lld នៃ %2$lld"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "재설정"
+            "value": "%1$lld/%2$lld"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tilbakestill"
+            "value": "%1$lld av %2$lld"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Resetuj"
+            "value": "%1$lld z %2$lld"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Redefinir"
+            "value": "%1$lld de %2$lld"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Сбросить"
+            "value": "%1$lld из %2$lld"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "รีเซ็ต"
+            "value": "%1$lld จาก %2$lld"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Sıfırla"
+            "value": "%1$lld / %2$lld"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Скинути"
+            "value": "%1$lld з %2$lld"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Đặt lại"
+            "value": "%1$lld/%2$lld"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "重置"
+            "value": "第 %1$lld 个，共 %2$lld 个"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "重置"
+            "value": "第 %1$lld 個，共 %2$lld 個"
+          }
+        }
+      }
+    },
+    "browser.find.matchCase": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Match Case"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大文字と小文字を区別"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "مطابقة حالة الأحرف"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Razlikuj velika i mala slova"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Forskel på store og små bogstaver"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Groß-/Kleinschreibung beachten"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Coincidir mayúsculas y minúsculas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Respecter la casse"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Maiuscole/minuscole"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ផ្គូផ្គងអក្សរធំតូច"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "대소문자 구분"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Skill mellom store og små bokstaver"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uwzględniaj wielkość liter"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Diferenciar maiúsculas e minúsculas"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Учитывать регистр"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ตรงตามตัวพิมพ์เล็ก-ใหญ่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Büyük/küçük harf duyarlı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Враховувати регістр"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Phân biệt chữ hoa chữ thường"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "区分大小写"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "區分大小寫"
           }
         }
       }

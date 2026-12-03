@@ -338,9 +338,10 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
   );
 }
 
-/// Sibling routes of `tab` that can be switched to beside `ownerId`: excludes uninstalled,
-/// unavailable, and signed-out sibling routes, and legacy Gemini CLI (`gemini`) when Antigravity
-/// is available in the same tab.
+/// Sibling routes of `tab` that can be switched to beside `ownerId`: excludes uninstalled and
+/// unavailable sibling routes, and legacy Gemini CLI (`gemini`) when Antigravity is available in
+/// the same tab. Installed signed-out sibling routes stay visible so the person can switch to or
+/// sign in to them from the account card.
 export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
   if (!tab || tab.routes.length <= 1) return [];
   const hasWorkingAntigravity =
@@ -354,7 +355,6 @@ export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | unde
       !route.notInstalled &&
       !route.setUp &&
       !route.unavailable &&
-      !route.logIn &&
       !(hasWorkingAntigravity && route.id === "gemini"),
   );
 }

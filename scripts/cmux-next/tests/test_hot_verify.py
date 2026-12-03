@@ -1972,9 +1972,13 @@ class MarkerTest(unittest.TestCase):
     def test_marker_refuses_what_hq_cannot_read(self):
         with self.assertRaises(ValueError):
             hv.marker("abc", "x", ["web"], "pr")
-        with self.assertRaises(ValueError):
-            hv.marker("a" * 40, "x", [], "pr")
         self.assertIn("app=1.2-345", hv.marker("a" * 40, "1.2 345", ["web"], "pr"))
+
+    def test_a_look_with_no_layers_writes_none_that_hq_reads(self):
+        # 2026-12-03: nightly-look.sh's look at the NIGHTLY's own commit (no layers) stopped at the marker, 0 shots.
+        import re
+        line = hv.marker("a" * 40, "99ac949", [], "pr")
+        self.assertEqual(re.fullmatch(HQ_MARKER, line).group(3), "none")
 
 
 class WhyFailedTest(unittest.TestCase):
@@ -2038,6 +2042,114 @@ warning: build failed, waiting for other jobs to finish...
         self.assertEqual(hv.why_exited(done), "exited 1 and printed nothing")
         done = subprocess.CompletedProcess(["web-overlay.sh"], 1, stdout="no webviews/ in /t\n", stderr="")
         self.assertEqual(hv.why_exited(done), "no webviews/ in /t")
+
+
+class GitRetryTest(unittest.TestCase):
+    """cmux#72362's ui-proof (2026-12-02 12:41Z) got 0 screens: the web checkout's lazy blob fetch died with
+    "curl 18 ... early EOF" once and the look failed with it. A git call the network cut short runs again."""
+
+    def run_git(self, results):
+        calls = []
+
+        def fake(argv, **kwargs):
+            calls.append(argv)
+            code, err = results[min(len(calls), len(results)) - 1]
+            return subprocess.CompletedProcess(argv, code, stdout="ok\n" if code == 0 else "", stderr=err)
+
+        with unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake), \
+                unittest.mock.patch.object(hv.time, "sleep") as slept, \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                out = hv.git(Path("/repo"), "checkout", "-q", "d1a7d874")
+            except hv.Usage as error:
+                out = error
+        return out, calls, slept
+
+    def test_a_dropped_transfer_runs_again_and_succeeds(self):
+        cut = "error: RPC failed; curl 18 Transferred a partial file\nfatal: early EOF\n"
+        out, calls, slept = self.run_git([(128, cut), (0, "")])
+        self.assertEqual((out, len(calls), slept.call_count), ("ok", 2, 1))
+
+    def test_a_network_failure_stops_after_its_tries(self):
+        out, calls, _ = self.run_git([(128, "fatal: the remote end hung up unexpectedly\n")])
+        self.assertIsInstance(out, hv.Usage)
+        self.assertEqual(len(calls), hv.GIT_TRIES)
+
+    def test_any_other_failure_is_final_at_once(self):
+        out, calls, slept = self.run_git([(128, "fatal: reference is not a tree: d1a7d874\n")])
+        self.assertIsInstance(out, hv.Usage)
+        self.assertEqual((len(calls), slept.call_count), (1, 0))
+
+
+class FetchRemotesTest(unittest.TestCase):
+    """2026-12-02: the NIGHTLY read-back on cmux-austin-mini-0 fetched afaeee23 straight from GitHub (no origin in a
+    step's source), stalled 600 s and took no shot. A step with no origin goes through the fleet git cache
+    (CMUX_CI_GIT_PROXY) first, then GitHub, each attempt bounded."""
+
+    def fetches(self, origin, proxy, fail, shallow=False, one_commit=False, argvs=None):
+        seen = []
+
+        def fake(argv, **kwargs):
+            args = argv[3:]
+            if args[:2] == ["remote", "get-url"]:
+                return subprocess.CompletedProcess(argv, 0 if origin else 2, stdout="x\n" if origin else "", stderr="")
+            if args[:2] == ["rev-parse", "--is-shallow-repository"]:
+                return subprocess.CompletedProcess(argv, 0, stdout="true\n" if shallow else "false\n", stderr="")
+            if args[0] == "fetch":
+                remote = next(a for a in args[1:] if not a.startswith("-"))
+                if argvs is not None:
+                    argvs.append(args)
+                seen.append((remote, kwargs.get("timeout"), kwargs["env"].get("GIT_HTTP_LOW_SPEED_TIME")))
+                code = 128 if any(f in remote for f in fail) else 0
+                return subprocess.CompletedProcess(argv, code, stdout="", stderr="fatal: bad\n" if code else "")
+            raise AssertionError(argv)
+
+        with unittest.mock.patch.dict(os.environ, {"CMUX_CI_GIT_PROXY": proxy}), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                hv.fetch_upstream(Path("/repo"), "afaeee23", one_commit=one_commit)
+                error = None
+            except hv.Usage as caught:
+                error = caught
+        return seen, error
+
+    def test_a_step_with_no_origin_fetches_through_the_fleet_cache_first(self):
+        seen, error = self.fetches(False, "http://cache:18765/v1/git/", [])
+        self.assertIsNone(error)
+        self.assertEqual([s[0] for s in seen], ["http://cache:18765/v1/git/manaflow-ai/cmux.git"])
+        self.assertEqual((seen[0][1], seen[0][2]), (hv.FETCH_SECONDS, hv.FETCH_STALL_S))
+
+    def test_github_is_the_fallback_when_the_cache_fails(self):
+        seen, error = self.fetches(False, "http://cache:18765/v1/git", ["cache"])
+        self.assertIsNone(error)
+        self.assertEqual([s[0] for s in seen], ["http://cache:18765/v1/git/manaflow-ai/cmux.git", hv.PUBLIC_URL])
+
+    def test_every_remote_failing_names_each(self):
+        seen, error = self.fetches(False, "http://cache:18765/v1/git", ["cache", "github"])
+        self.assertEqual(len(seen), 2)
+        self.assertIn("every remote failed", str(error))
+
+    def test_a_clone_with_origin_uses_origin(self):
+        seen, error = self.fetches(True, "http://cache:18765/v1/git", [])
+        self.assertEqual(([s[0] for s in seen], error), (["origin"], None))
+
+    def test_no_cache_named_goes_to_github(self):
+        seen, _ = self.fetches(False, "", [])
+        self.assertEqual([s[0] for s in seen], [hv.PUBLIC_URL])
+
+    def test_one_commit_in_a_shallow_source_fetches_that_commit_alone(self):
+        # 2026-12-02 cmux26: def23940 fetched into a shallow step source with no depth ran out its 600 s.
+        argvs = []
+        _, error = self.fetches(False, "http://cache:18765/v1/git", [], shallow=True, one_commit=True, argvs=argvs)
+        self.assertIsNone(error)
+        self.assertIn("--depth=1", argvs[0])
+
+    def test_a_full_clone_or_a_ref_fetch_keeps_its_history(self):
+        for shallow, one in ((False, True), (True, False)):
+            argvs = []
+            self.fetches(False, "http://cache:18765/v1/git", [], shallow=shallow, one_commit=one, argvs=argvs)
+            self.assertNotIn("--depth=1", argvs[0])
 
 
 class WidenSparseTest(unittest.TestCase):
@@ -2478,7 +2590,7 @@ class IsolatedHarnessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             prepared = object()
-            env = {"HOME": str(out / "home"), "CFFIXED_USER_HOME": str(out / "home")}
+            env = git_fixture_env.fixture_env({"HOME": str(out / "home"), "CFFIXED_USER_HOME": str(out / "home")})
             seen = {}
             class Runner:
                 def __init__(self, *args):
