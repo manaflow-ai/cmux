@@ -57,7 +57,10 @@ final class BrowserAgentLeaseCard: NSView {
         dot.translatesAutoresizingMaskIntoConstraints = false
         label.font = Typography.cardBody
         label.lineBreakMode = .byTruncatingTail
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // Above its hugging (250), under the page's sides (required): the card is as wide as its words,
+        // and only a page too narrow for them cuts them. At 250 the two tied and the card kept the
+        // badge's width when it opened, its words cut to "i".
+        label.setContentCompressionResistancePriority(.defaultHigh - 1, for: .horizontal)
         label.themeColor = { Palette.toastText(.primary, reduceTransparency: .shared) }
         row.orientation = .horizontal
         row.alignment = .centerY
