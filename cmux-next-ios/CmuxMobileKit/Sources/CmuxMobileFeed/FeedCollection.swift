@@ -218,6 +218,18 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// `pending` was taken from the store's rows with no newer events on disk: its commit shows the
     /// Feed's top (an older `pending` committed after the store took its last newer page does not).
     private var pendingShowsNewest = true
+    /// A commit is applying its snapshot (``commit``).
+    private var committing = false
+    /// When the last commit began: until a moment after, UIKit may put the update's offset back.
+    private var committedAt: CFTimeInterval = 0
+    /// What the edge requests decided, newest last (DEBUG; tests print it when a page or return is missing).
+    private(set) var edgeLog: [String] = []
+    #if DEBUG
+    private func logEdge(_ line: @autoclosure () -> String) {
+        edgeLog.append(line())
+        if edgeLog.count > 60 { edgeLog.removeFirst(edgeLog.count - 60) }
+    }
+    #endif
     private var shownKeys: [String: FeedRowKey] = [:] { didSet { walkInputs &+= 1 } }
     /// `shownOrder` as a set, rebuilt only when the order changes.
     private var shownSet: Set<String> = []
@@ -312,7 +324,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// product code reads it. A change waits for rest while UIKit moves the offset, a finger is down, or
     /// for `restQuiet` after any scroll callback, a programmatic one too; the rest check then applies it
     /// (`FeedHeldApplyTests`).
-    var hasPendingWork: Bool { applyScheduled || batchInFlight || heldUntilRest || headerHeld || !heldHeights.isEmpty || heldBatchBuilding }
+    var hasPendingWork: Bool {
+        applyScheduled || batchInFlight || heldUntilRest || headerHeld || !heldHeights.isEmpty || heldBatchBuilding || restTimer != nil
+    }
     #if DEBUG
     /// The main thread's CPU time (its own: preemption and waits are not counted), in seconds, in the
     /// list's apply path (applyPending, commit, the background layouts' hop back: the layout passes it
@@ -796,6 +810,17 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         defer { FeedCellTiming.log("commit n=\(next.count)", t0) }
         #endif
         guard let dataSource, let collectionView else { return }
+        // The rows shown while the snapshot goes in (before the reader's row is put back) are not
+        // where the reader is: no page is asked for from them (`requestEdgePages`).
+        let wasCommitting = committing
+        committing = true
+        committedAt = CACurrentMediaTime()
+        defer {
+            committing = wasCommitting
+            // Once this update is over and the list rests, the edges are checked from where the reader
+            // is (a request skipped meanwhile, or rows this commit brought on screen, ask then).
+            if store.olderOnDisk > 0 || store.newerOnDisk > 0 { watchForRest() }
+        }
         lastWalk = nil
         walkLaidOut = nil
         #if DEBUG
@@ -2335,11 +2360,30 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             store.loadOlder()
             return
         }
-        guard !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
-              latest.last?.id == store.visibleItems.last?.id else { return }
+        guard !committing, !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
+              latest.last?.id == store.visibleItems.last?.id else {
+            #if DEBUG
+            logEdge("skip behind c=\(committing) h=\(heldUntilRest) a=\(applyScheduled) b=\(batchInFlight)")
+            #endif
+            return
+        }
+        // A non-animated update puts its starting offset back a turn later (``restoreAfterUpdate``):
+        // the rows shown meanwhile asked for a newer page or a second slide the reader never reached
+        // (fleet run at be275280).
+        // A finger or a fling moves the list: the reader is where the rows are. Motion the list or UIKit
+        // made (the put-back, a restore) and the moment after a commit wait for rest.
+        let now = CACurrentMediaTime()
+        let userMoves = view.isTracking || view.isDecelerating
+        guard userMoves || (now - committedAt >= Self.restQuiet && now - lastMotion >= Self.restQuiet) else {
+            watchForRest()
+            return
+        }
         let visible = (view.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
         guard let first = visible.min(), let last = visible.max() else { return }
         let reach = Self.loadOlderLead + Self.edgeMargin
+        #if DEBUG
+        logEdge("edge rows=\(rows) \(first)...\(last) top=\(top) y=\(Int(view.contentOffset.y + view.adjustedContentInset.top)) old=\(store.olderOnDisk) new=\(store.newerOnDisk)")
+        #endif
         // No newer page to ask for: the window's rows end within reach below (a short or folded
         // window), or a filter shows them (its page may add no row to show and so never asks for the next).
         if store.filter != .all || last + reach >= rows, returnToNewestAtTop(view) { return }
@@ -2355,10 +2399,16 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // from the edge it trimmed, so that edge's request never fires to undo it.
         if nearEnd, store.olderOnDisk > 0, first - reach >= 0, let bound = rowTime(first - reach),
            store.loadOlder(keepingFrom: bound) {
+            #if DEBUG
+            logEdge("slide from row \(first - reach)")
+            #endif
             return
         }
         if top < Self.loadOlderLead, store.newerOnDisk > 0, store.filter == .all, last + reach < rows,
            let bound = rowTime(last + reach) {
+            #if DEBUG
+            logEdge("newer through row \(last + reach)")
+            #endif
             store.loadNewer(keepingThrough: bound)
         }
     }
@@ -2376,6 +2426,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             watchForRest()
             return true
         }
+        #if DEBUG
+        logEdge("return to newest new=\(store.newerOnDisk)")
+        #endif
         jumpReturn = true
         store.restoreWindow()
         syncAtTop()

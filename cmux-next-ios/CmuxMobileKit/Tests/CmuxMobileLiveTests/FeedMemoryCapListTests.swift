@@ -199,7 +199,7 @@ import UIKit
             }
             update()
             await quiet()
-            #expect(store.newerOnDisk == 0, "the newest stayed on disk: \(store.newerOnDisk)", sourceLocation: sourceLocation)
+            #expect(store.newerOnDisk == 0, "the newest stayed on disk: \(store.newerOnDisk); y=\(Int(table.contentOffset.y + table.adjustedContentInset.top)) loading=\(store.isLoadingOlder)/\(store.isLoadingNewer) pending=\(list.hasPendingWork); edges: \(list.edgeLog.suffix(12))", sourceLocation: sourceLocation)
             #expect(store.items.first?.id == "e2999", sourceLocation: sourceLocation)
             #expect(store.items.count <= FeedStore.memoryCap, sourceLocation: sourceLocation)
             #expect(FeedReadBackPillTests.topRow(table) == top,
@@ -264,11 +264,11 @@ import UIKit
         #expect(store.olderOnDisk < disk, "the list never read the next page")
         #expect(store.items.count <= FeedStore.memoryCap)
         // The reader is still: the window settles.
-        #expect(states.suffix(2).first == states.last, "the window kept moving: \(states)")
+        #expect(states.suffix(2).first == states.last, "the window kept moving: \(states); edges: \(list.edgeLog.suffix(12))")
         // The reader's rows are still there, and their row never moved.
         #expect(store.item(id: before) != nil, "the slide dropped \(before), the reader's row")
         #expect(tops.allSatisfy { $0 == before }, "the reader's row moved: \(tops), not \(before)")
-        #expect(store.newerOnDisk > 0, "nothing slid: the test did not reach the end")
+        #expect(store.newerOnDisk > 0, "nothing slid: the test did not reach the end; \(states); edges: \(list.edgeLog.suffix(12))")
     }
 }
 #endif
