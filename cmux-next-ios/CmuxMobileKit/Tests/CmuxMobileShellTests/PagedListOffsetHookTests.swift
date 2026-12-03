@@ -110,7 +110,7 @@ import UIKit
         var bounds = list.bounds
         bounds.origin.y += 37
         list.bounds = bounds
-        #expect(rig.port.corrections == [37], "the hook told \(rig.port.corrections)")
+        #expect(rig.port.corrections.count == 1 && abs(rig.port.corrected - 37) < 0.01, "the hook told \(rig.port.corrections)")
         #expect(rig.port.notifications == 0, "a bounds-only set notified \(rig.port.notifications) times")
         // The next scroll step reads as itself, not as 37 pt more.
         list.deceleratesInTests = true
@@ -174,7 +174,15 @@ import UIKit
         let jump = estimated.frame.minY + 20 - list.adjustedContentInset.top - start
         list.contentOffset.y += jump
         settle(list)
-        var steps: CGFloat = jump
+        #expect(abs(rig.port.scroll - jump) < 0.5, "the notifications read \(rig.port.scroll) pt for the fling's \(jump) pt jump")
+        #expect(abs((rig.port.scroll + rig.port.corrected) - (list.contentOffset.y - start)) < 0.01, "the jump's scroll \(rig.port.scroll) + corrected \(rig.port.corrected) is not its net move \(list.contentOffset.y - start)")
+        // The coast: rows above the reader come into view and measure; the row read stays with the steps.
+        let coastStart = list.contentOffset.y
+        rig.port.reset(at: coastStart)
+        layoutDeltas = 0
+        let readItem = try #require(list.indexPathForItem(at: CGPoint(x: 10, y: coastStart + list.adjustedContentInset.top + 200))?.item)
+        let readBefore = try #require(top(list, readItem))
+        var steps: CGFloat = 0
         for _ in 0 ..< 12 {
             list.contentOffset.y -= 30
             steps -= 30
@@ -183,10 +191,15 @@ import UIKit
             RunLoop.main.run(until: Date().addingTimeInterval(0.005))
         }
         settle(list)
-        let net = list.contentOffset.y - start
+        let net = list.contentOffset.y - coastStart
+        let readAfter = try #require(top(list, readItem))
         #expect(layout.corrections > correctionsBefore, "no row above the reader measured with the layout's correction")
-        #expect(abs(rig.port.corrected) > 1, "the hook told no correction (\(rig.port.corrections))")
-        #expect(abs(rig.port.corrected - layoutDeltas) < 0.5, "the hook told \(rig.port.corrected) pt, the layout corrected \(layoutDeltas) pt")
+        #expect(abs(layoutDeltas) > 1, "the layout corrected nothing while coasting")
+        // Every correction the coast needed was told: the row read moved by the steps alone, so what the
+        // offset moved beyond them (the hook's) is the layout's adjustment and the list's hold, to the point.
+        #expect(abs((readAfter - readBefore) + steps) <= 0.5, "the row read moved \(readAfter - readBefore) pt for \(steps) pt of steps")
+        #expect(abs(rig.port.corrected - (net - steps)) < 0.01, "the hook told \(rig.port.corrected) pt, the offset moved \(net - steps) pt beyond the steps")
+        #expect(abs(rig.port.corrected) > 1, "the hook told no correction while coasting (\(rig.port.corrections))")
         #expect(abs(rig.port.scroll - steps) < 0.5, "the notifications read \(rig.port.scroll) pt for the fling's \(steps) pt")
         #expect(abs((rig.port.scroll + rig.port.corrected) - net) < 0.01, "scroll \(rig.port.scroll) + corrected \(rig.port.corrected) is not the net move \(net)")
         _ = rig.watch
