@@ -112,6 +112,8 @@ BUNDLE_CODE = [
     # The cmux NEXT fresh-home launch smoke (nightly.yml's pre-publish gate and its harness).
     re.compile(r"launch-smoke-gate\.sh"),
     re.compile(r"fresh_home_launch_smoke\.py"),
+    # The cmux NEXT macOS VM matrix gate: it opens the DMG on the host and runs the app in VMs.
+    re.compile(r"macos-matrix-gate\.sh"),
 ]
 # Run blocks moved out of a workflow into their own script (inline_step_scripts).
 STEP_SCRIPT = re.compile(r"scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh")

@@ -50,7 +50,6 @@ parser.add_argument("--seed", type=int, default=0)
 # In-tree pages on or off for every launch (in_tree_mode.py): the same build, no rebuild.
 in_tree_mode.add_arguments(parser)
 opts, _ = parser.parse_known_args()
-in_tree_mode.apply(opts.in_tree)
 
 
 def pick(value: str, known: tuple[str, ...], flag: str) -> list[str]:
@@ -64,6 +63,11 @@ def pick(value: str, known: tuple[str, ...], flag: str) -> list[str]:
 
 panes = pick(opts.pane, split_resize.PANES, "--pane")
 gestures = pick(opts.gesture, split_resize.GESTURES, "--gesture")
+# `keep` is the build's own mode, in tree by default, where a Chromium page has no page window and split_resize's
+# page-pixel columns read nothing: a browser or chat run that names no mode measures with in-tree pages off.
+if opts.in_tree == "keep" and any(pane in ("browser", "chat") for pane in panes):
+    opts.in_tree = "off"
+in_tree_mode.apply(opts.in_tree)
 
 out = Path(opts.out)
 out.mkdir(parents=True, exist_ok=True)
