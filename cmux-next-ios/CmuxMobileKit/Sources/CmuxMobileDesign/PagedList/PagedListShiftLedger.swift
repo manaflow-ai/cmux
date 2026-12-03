@@ -71,6 +71,8 @@ struct PagedListShiftLedger {
             for row in rows { unpaid.removeValue(forKey: row) }
         } else if abs(delta - pending) < 0.5 {
             unpaid.removeAll(keepingCapacity: true)
+        } else if let rows = Self.rows(summingTo: delta, in: unpaid) {
+            for row in rows { unpaid.removeValue(forKey: row) }
         }
         pending = abs(pending - delta) < 0.5 ? 0 : pending - delta
         return true
@@ -100,6 +102,12 @@ struct PagedListShiftLedger {
     mutating func settle(_ delta: CGFloat) {
         guard pending != 0, delta * pending > 0 else { return }
         pending = abs(delta) >= abs(pending) - 0.5 ? 0 : pending - delta
+        // The rows it settled are paid: a later set of the same size is the scroll's.
+        if pending == 0 {
+            unpaid.removeAll(keepingCapacity: true)
+        } else if let rows = Self.rows(summingTo: delta, in: unpaid) {
+            for row in rows { unpaid.removeValue(forKey: row) }
+        }
     }
 
     /// The interval ended (a layout pass, or an update, as the list leaves it): the next one starts

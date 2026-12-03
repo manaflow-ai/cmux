@@ -138,6 +138,18 @@ struct PagedListShiftLedgerTests {
         #expect(abs(ledger.pending) < 0.5)
     }
 
+    /// A correction UIKit paid in its own work after a pass (settled) is paid: a later step of the
+    /// same size, with another row's correction pending, is the scroll's (review r9 follow-up).
+    @Test func aSettledCorrectionIsNotPaidAgain() {
+        var ledger = PagedListShiftLedger()
+        ledger.corrected(22, item: 10)
+        ledger.settle(22)
+        ledger.sized(item: 11, by: 60, aboveReader: true)
+        let step = ledger.pays(22, exactly: true)
+        #expect(!step)
+        #expect(abs(ledger.pending - 60) < 0.5)
+    }
+
     @Test func aSampleStartsTheNextIntervalEmpty() {
         var ledger = PagedListShiftLedger()
         ledger.sized(item: 3, by: 20, aboveReader: true)
