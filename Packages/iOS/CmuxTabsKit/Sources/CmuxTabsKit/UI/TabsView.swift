@@ -245,6 +245,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The layers with the size, phase and selection trackers.
     private var trackedScreen: some View {
         screen
+        .overlay(alignment: .topLeading) { StripProbeLabel() }
         .onChange(of: size.width, initial: true) { _, w in zoomDriver.span = Double(w - overviewLayout.cardWidth) }
         .onChange(of: overviewVisible) { _, visible in source.overviewVisibilityChanged(visible) }
         // Leaving the foreground cancels the touches without ending their
@@ -270,6 +271,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // closed) is offered as a static card too, so it rides the reflow
         // with the other cards instead of appearing as the live page.
         .onChange(of: activeID) { old, new in
+            if let new { StripProbe.note { log, now in log.newTabOpened(id: new, at: now) } }
             if zoomState.phase == .overview { activeChangedOnGrid = true }
             guard zoomState.phase == .overview, let new, new != staticCardID else { return }
             if let old, old == staticCardID { source.resumeLiveContent(old) }
@@ -486,6 +488,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 }
                 .equatable()
                     .offset(y: -contentOffset)
+                    .modifier(StripProbeMount(id: tab.id))
                     .id(tab.id)
                 // Until the content is ready, and while a new tab grows from
                 // the screen's centre, its card stands in (a web view that
@@ -942,6 +945,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The strip moved under the finger: the page follows it 1:1, a page width per chip.
     private func stripMoved(_ position: CGFloat) {
         guard stripTapTarget == nil else { return }
+        if !chrome.swiping { StripProbe.note { log, _ in log.swipeBegan() } }
         chrome.swipeOffset = (CGFloat(stripActiveIndex) - position) * size.width
         if !chrome.swiping { chrome.swiping = true }
     }
@@ -953,6 +957,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let entries = stripEntries
         guard entries.indices.contains(index) else { return }
         let active = stripActiveIndex
+        StripProbe.note { log, now in log.released(at: now) }
         stripTapTarget = index
         chrome.swiping = true
         withAnimation(theme.motion.resolve(theme.motion.swipe)) {
@@ -962,6 +967,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
             stripTapTarget = nil
             switch entries[index] {
             case .tab(let tab):
+                StripProbe.note { log, now in
+                    if tab.id == activeID { log.cancelled() } else { log.landed(id: tab.id, at: now) }
+                }
                 var t = Transaction()
                 t.disablesAnimations = true
                 withTransaction(t) {
@@ -970,6 +978,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     chrome.swiping = false
                 }
             case .newTab:
+                StripProbe.note { log, now in log.landedOnNewTab(at: now) }
                 guard let option = source.newTabOptions.first else { return endStripSwipe() }
                 Task {
                     let id = await source.createTab(option)
