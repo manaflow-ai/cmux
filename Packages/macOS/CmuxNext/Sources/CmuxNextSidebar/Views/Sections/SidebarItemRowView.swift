@@ -50,16 +50,19 @@ class SidebarItemRowView: NSView {
     var isEditing = false { didSet { if isEditing != oldValue { editingChanged() } } }
     var onRemove: (() -> Void)?
     var removeButton: SidebarIconButton?
-    /// A workspace tile's hover control (`SidebarItemRowView+HoverActions`): its menu. A pinned item draws no
-    /// hover close (Lawrence msg 19392); Close Workspace is in that menu.
+    /// A workspace tile's hover controls (`SidebarItemRowView+HoverActions`), the cluster any workspace row draws, in
+    /// its places: the pin (filled while pinned; a press unpins), the menu ⋮ and the close ✕ (Leo 2026-11-23: "so what,
+    /// you cant close a pinned tab? no good reason for these limitations").
     var onMore: (() -> Void)?
     var hoverMore: OverflowButton?
-    /// A pinned workspace tile's hover Unpin, left of its more button (David Beyer 2026-11-20: pinning by drag is
-    /// awkward): `isPinned` reads the workspace's pin when the controls show, nil when the App offers no pin;
-    /// `onUnpin` runs Pin/Unpin Workspace (`SidebarModel.workspacePin`).
+    /// `isPinned` reads the workspace's pin when the controls show, nil when the App offers no pin; `onUnpin` runs
+    /// Pin/Unpin Workspace (`SidebarModel.workspacePin`).
     var isPinned: (() -> Bool?)?
     var onUnpin: (() -> Void)?
     var hoverUnpin: SidebarIconButton?
+    /// Closes the tile's workspace, as a workspace row's hover ✕ does.
+    var onCloseWorkspace: (() -> Void)?
+    var hoverClose: SidebarIconButton?
     /// A double-click on a pinned workspace's row renames it in place (`SidebarItemRowView+Rename`).
     var onRename: (() -> Void)?
     /// The inline rename's editor draws over the title, which stays hidden until it ends.

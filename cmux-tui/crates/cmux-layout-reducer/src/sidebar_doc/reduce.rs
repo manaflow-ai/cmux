@@ -777,20 +777,27 @@ fn place_run(
             (ids, item.section.clone())
         })
         .collect();
-    // Where each top-level item entering the Pinned band sat, for Unpin.
+    // Where each item entering the Pinned band sat (its section, its group when it was in one, the row it
+    // followed), for Unpin.
     let enters_band = to.section == PINNED_SECTION_ID && to.parent.is_none();
     let unpin_to: HashMap<ItemId, Value> = moved
         .iter()
         .filter_map(|id| tx.doc.item(id))
-        .filter(|item| enters_band && item.parent.is_none() && item.section != PINNED_SECTION_ID)
+        .filter(|item| {
+            enters_band && (item.parent.is_some() || item.section != PINNED_SECTION_ID)
+        })
         .map(|item| {
-            let after = tx.doc.list_entries(&item.section, None).and_then(|set| {
+            let after = tx.doc.list_entries(&item.section, item.parent.as_deref()).and_then(|set| {
                 Doc::entry_before(set, &(item.order.clone(), item.id.clone()), &|id| {
                     moved_set.contains(id)
                 })
             });
             let after = after.map_or(Value::Null, |(_, id)| Value::String(id.clone()));
-            (item.id.clone(), serde_json::json!({ "section": item.section, "after": after }))
+            let mut place = serde_json::json!({ "section": item.section, "after": after });
+            if let Some(parent) = &item.parent {
+                place["parent"] = Value::String(parent.clone());
+            }
+            (item.id.clone(), place)
         })
         .collect();
     for (id, key) in assignments {
@@ -857,29 +864,19 @@ fn ensure_pinned_section(tx: &mut Tx) {
     tx.put_section(section);
 }
 
-/// Pin (plans/cmux-next/pinning-DESIGN.md). A group member stays in its
-/// group, marked pinned, after the group's other pinned members. Any other
-/// item goes to the end of the Pinned band; [`place`] remembers where it was.
+/// Pin (plans/cmux-next/pinning-DESIGN.md): every item not in Pinned goes to
+/// the end of the Pinned band, a group member too; [`place`] remembers where it
+/// was. There is no pin inside a group: a grouped row that stayed in its group
+/// marked pinned read "Unpin" while it was only grouped (Leo 2026-11-23: "these
+/// aren't pinned. they're in a fucking group."). Moving out of its group drops
+/// an old in-group mark (`place_run`).
 fn pin(tx: &mut Tx, ids: &[ItemId]) -> Result<(), Refusal> {
     // A pin is not archived: it comes back first.
     unarchive(tx, ids)?;
     let mut moving = Vec::new();
     for id in ids {
         let item = tx.doc.item(id).ok_or(Refusal::UnknownItem)?;
-        if let Some(group) = item.parent.clone() {
-            if item.pinned_in_group() {
-                continue;
-            }
-            let section = item.section.clone();
-            tx.edit_item(id, |item| {
-                item.extra.insert(PINNED_IN_GROUP_KEY.into(), Value::Bool(true));
-                Ok(())
-            })?;
-            let index = pinned_members(tx.doc, &section, &group, id);
-            let to =
-                Target { section, parent: Some(group), index: Some(index), ..Target::default() };
-            place(tx, std::slice::from_ref(id), &to)?;
-        } else if item.section != PINNED_SECTION_ID {
+        if item.parent.is_some() || item.section != PINNED_SECTION_ID {
             moving.push(id.clone());
         }
     }
@@ -984,17 +981,35 @@ fn remembered_place(doc: &Doc, item: &Item, machine: &str) -> Option<Target> {
     if doc.section(section)?.kind.machine() != Some(machine) {
         return None;
     }
+    // Pinned from a group: back into that group while it is still in that section, else nowhere remembered.
+    let parent = match remembered.get("parent").and_then(Value::as_str) {
+        Some(group) => {
+            let group = doc.item(group)?;
+            if group.id == item.id || group.section != section || !group.body.is_group() {
+                return None;
+            }
+            Some(group.id.clone())
+        }
+        None => None,
+    };
     match remembered.get("after").and_then(Value::as_str) {
-        None => Some(Target { section: section.into(), index: Some(0), ..Target::default() }),
+        None => Some(Target { section: section.into(), parent, index: Some(0), ..Target::default() }),
         Some(after) => {
             let anchor = doc.item(after)?;
-            (anchor.id != item.id && anchor.section == section && anchor.parent.is_none()).then(
-                || Target {
+            match (anchor.id != item.id && anchor.section == section && anchor.parent == parent)
+                .then(|| Target {
                     section: section.into(),
+                    parent: parent.clone(),
                     after: Some(after.into()),
                     ..Target::default()
-                },
-            )
+                }) {
+                Some(target) => Some(target),
+                // The row it followed left the group: the group's top.
+                None if parent.is_some() => {
+                    Some(Target { section: section.into(), parent, index: Some(0), ..Target::default() })
+                }
+                None => None,
+            }
         }
     }
 }

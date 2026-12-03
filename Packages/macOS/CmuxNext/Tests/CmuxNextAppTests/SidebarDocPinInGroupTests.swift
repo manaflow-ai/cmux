@@ -2,11 +2,9 @@ import Foundation
 @testable import CmuxNextSidebar
 import Testing
 
-/// Pinning a workspace inside a group (Lawrence 2026-10-20: "pinning workspaces
-/// in groups, works"): the reducer keeps the member in its group, first, and
-/// marks it `extra.pinned` (plans/cmux-next/pinning-DESIGN.md). The client
-/// reads that mark, so the row's hover pin and the menu read Unpin Workspace,
-/// and a second Pin/Unpin unpins instead of pinning again.
+/// A grouped row is not pinned (Leo 2026-11-23: "these aren't pinned. they're in a fucking group."): only the Pinned
+/// band's top level reads pinned. An in-group mark an older app stored (`extra.pinned`) is carried, never read as a
+/// pin, so the row's hover pin reads Pin and Pin moves it to the band (plans/cmux-next/pinning-DESIGN.md).
 @Suite struct SidebarDocPinInGroupTests {
     /// Machine section with group `g1` (members `w1` pinned in the group, `w2`), loose `w3`;
     /// Pinned holds `w4` and the pinned group `g2` (member `w5`).
@@ -33,10 +31,10 @@ import Testing
      ]}
     """.utf8)
 
-    @Test func aMemberPinnedInItsGroupReadsPinned() throws {
+    @Test func aMemberWithAnOldInGroupPinReadsUnpinned() throws {
         let records = try SidebarDocRecords(document: Self.document)
         #expect(records.items["w1"]?.pinnedInGroup == true)
-        #expect(records.isPinned(item: "w1"), "Pin/Unpin on a member pinned in its group must read Unpin")
+        #expect(!records.isPinned(item: "w1"), "a grouped row is not pinned: its hover pin reads Pin, never Unpin")
     }
 
     @Test func anUnpinnedMemberReadsUnpinned() throws {
@@ -57,12 +55,12 @@ import Testing
     }
 
     @Test func aMemberOfAPinnedGroupIsNotPinnedItself() throws {
-        // Pin on it pins it inside that group; Unpin would have taken it out of the group.
+        // Pin on it moves it to the band's top level.
         let records = try SidebarDocRecords(document: Self.document)
         #expect(!records.isPinned(item: "w5"))
     }
 
-    @Test func aBatchCarriesTheMark() throws {
+    @Test func aBatchCarriesTheMarkButNoPin() throws {
         var records = try SidebarDocRecords(document: Self.document)
         let batch = Data("""
         {"changes": [{"kind": "state_upsert", "resource": "sidebar_item", "id": "w2",
@@ -70,6 +68,7 @@ import Testing
                     "body": {"type": "workspace", "ref": {"session_id": "s1", "workspace_id": "ws_2"}}, "extra": {"pinned": true}}}]}
         """.utf8)
         records.apply(batch: batch)
-        #expect(records.isPinned(item: "w2"))
+        #expect(records.items["w2"]?.pinnedInGroup == true)
+        #expect(!records.isPinned(item: "w2"))
     }
 }

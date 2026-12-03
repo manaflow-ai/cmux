@@ -69,7 +69,12 @@ final class GroupHeaderRowView: SidebarRowView {
     /// workspace row's does; the bar's pin is only a mark, and a click there folds the group. An
     /// unpinned group shows none (Leo 2026-10-21: "no empty pin symbol by default"); Pin Group stays in
     /// its menu and editor.
-    let pinButton = SidebarIconButton.rowControl(icon: .browserToolbarUnpin, label: GroupEditorStrings.unpin)
+    let pinButton: SidebarIconButton = {
+        // The filled pin is the pinned state; a press unpins (Leo 2026-11-23: "this stupid fucking unpin symbol").
+        let button = SidebarIconButton.rowControl(icon: .statePinned, label: GroupEditorStrings.unpin)
+        button.iconStyle = .solid
+        return button
+    }()
     private var pinned = false
     /// A remote group's machine mark (``SidebarGroup/machine``, ``SidebarHostGroupLook``).
     let machineMark = DecorativeImageView()
@@ -602,8 +607,8 @@ final class GroupHeaderRowView: SidebarRowView {
             self.activityEnding = false
             self.activity.configure(.idle)
         }
-        let glyphBox = pinned && SidebarStyle.pinnedRowLeadsWithOwnIcon
-            ? SidebarStyle.rowGlyphOpticalSide : SidebarStyle.iconColumnBox
+        // A pinned header draws as an unpinned one does: the pinned state is the hover pin's (filled), never a leading glyph.
+        let glyphBox = SidebarStyle.iconColumnBox
         let glyphSide = min(glyphBox, barHeight)
         glyph.isHidden = !hasIcon || leadsWithMachineMark
         // A pinned group's pin leads the bar, its ink centered on the rows' icon column, and its icon and name take the
@@ -612,7 +617,9 @@ final class GroupHeaderRowView: SidebarRowView {
         let pinSide = SidebarStyle.pinGlyphSide // Home's glyph square, as a pinned workspace row's pin (#38061)
         // A pinned group with its own icon (or a machine mark) draws it in the pin's place, so its name starts at Home's
         // label x as a pinned workspace row's title does (`SidebarPinnedRowLeading`, #38061).
-        let showsPin = pinned && (!(hasIcon || leadsWithMachineMark) || !SidebarStyle.pinnedRowLeadsWithOwnIcon)
+        // Never a leading pin: pinning moves the header into Pinned and leaves its icon and name where they were (Leo
+        // 2026-11-23: "it puts a symbol at the left. immediately questionable. where the fuck did my expected click go?").
+        let showsPin = false
         pin.isHidden = !showsPin
         // `configure` sets the image; a density or type scale change since then moves `pinGlyphSide`.
         if showsPin, pin.image?.size.width != pinSide { pin.image = NSImage.icon(.statePinned, size: pinSide, style: .solid) }

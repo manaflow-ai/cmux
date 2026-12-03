@@ -9,10 +9,10 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// Lawrence msg 19392: "hover on pinned tab should not have close button, should only be able to close in right
-/// click". A pinned row in the sidebar (a Pinned block's workspace, a band item such as "cmux Performance Lead", a
-/// pinned workspace drawn as a list row) and a pinned tab in a pane's tab strip show no x on hover; the ⋮ stays, on
-/// the trailing column the x took, and Close stays in the right-click menu. Unpinned rows and tabs keep their x.
+/// Sidebar: a pinned row keeps every row's hover cluster in every row's places, ✕ on the trailing column, ⋮ one slot
+/// left, the pin (filled: pinned) left of that, and its ✕ closes (Leo 2026-11-23: "so what, you cant close a pinned
+/// tab? no good reason for these limitations"; it replaces Lawrence msg 19392's no-✕ pinned row in the sidebar).
+/// Tab strip: a pinned tab in a pane's tab strip still shows no x on hover (Lawrence msg 19392), unchanged.
 @MainActor @Suite(.serialized, .closesItsWindows) struct PinnedNoHoverCloseTests {
     // MARK: Sidebar
 
@@ -37,23 +37,31 @@ import Testing
         view.layoutSubtreeIfNeeded()
     }
 
-    @Test func aHoveredPinnedRowShowsItsMoreButtonOnTheColumnAndNoClose() throws {
+    @Test func aHoveredPinnedTileShowsEveryRowsClusterAndItsCloseCloses() throws {
         Motion.reduceMotionOverride = true
         defer { Motion.reduceMotionOverride = nil }
         let harness = SidebarHomePinnedDragHarness()
         defer { harness.close() }
-        // "cmux Performance Lead" first: the row Lawrence hovered.
+        var closes: [[CmuxNextSidebar.WorkspaceID]] = []
+        harness.list.model.onIntent = { if case let .close(ids) = $0 { closes.append(ids) } }
+        harness.list.model.workspacePin = (isPinned: { _ in true }, toggle: { _ in })
         for pin in SidebarHomePinnedDragHarness.pins {
             let row = try harness.item(pin.id)
             Self.hover(row, in: harness)
             #expect(row.showsHoverActions, "\(row.titleText): no hover controls under the pointer")
             let more = try #require(row.hoverMore, "\(row.titleText): no more button on hover")
-            #expect(!more.isHiddenOrHasHiddenAncestor, "\(row.titleText): the more button hid on hover")
-            #expect(Self.visibleCloses(in: row).isEmpty, "\(row.titleText): a pinned row showed a close x on hover")
-            // The ⋮ takes the x's place, the end-most control on the trailing column: nothing else moves.
-            let column = SidebarStyle.trailingColumnCenterX(rowWidth: row.bounds.width - SidebarStyle.horizontalInset)
-            #expect(abs(more.frame.midX - column) < 0.5, "\(row.titleText): the more button left the column (\(more.frame.midX) vs \(column))")
+            let close = try #require(row.hoverClose, "\(row.titleText): a pinned row lost its hover close")
+            let pinButton = try #require(row.hoverUnpin, "\(row.titleText): no pin on hover")
+            #expect(!close.isHiddenOrHasHiddenAncestor && !more.isHiddenOrHasHiddenAncestor && !pinButton.isHiddenOrHasHiddenAncestor)
+            let rowWidth = row.bounds.width - SidebarStyle.horizontalInset
+            for (slot, button) in [close, more, pinButton].enumerated() {
+                let x = SidebarStyle.trailingColumnFrame(rowWidth: rowWidth, centerY: 0, side: SidebarStyle.controlSize, slot: slot).midX
+                #expect(abs(button.frame.midX - x) < 0.5, "\(row.titleText): slot \(slot) at \(button.frame.midX), not \(x)")
+            }
+            #expect(pinButton.label == CmuxNextSidebar.Strings.unpinWorkspace, "the filled pin unpins")
+            close.onPress?()
         }
+        #expect(closes.count == SidebarHomePinnedDragHarness.pins.count, "a pinned row's ✕ closed nothing: \(closes)")
         PointerHover.setDebugPointer(nil, in: harness.window)
     }
 
@@ -70,9 +78,8 @@ import Testing
         #expect(!row.closeButton.isHidden && row.closeButton.alphaValue > 0, "an unpinned row lost its hover close")
     }
 
-    /// A pinned workspace drawn as a list row (an expanded row's Unpin, `SidebarModel.workspacePin`): no x on hover,
-    /// its ⋮ in the x's place. An unpinned row beside it keeps its x.
-    @Test func aHoveredPinnedListRowShowsNoClose() throws {
+    /// A pinned workspace drawn as a list row keeps its ✕, in the same place as the unpinned row beside it.
+    @Test func aHoveredPinnedListRowKeepsItsClose() throws {
         Motion.reduceMotionOverride = true
         defer { Motion.reduceMotionOverride = nil }
         let harness = SidebarHomePinnedDragHarness()
@@ -81,24 +88,18 @@ import Testing
         harness.list.model.workspacePin = (isPinned: { $0 == pinned }, toggle: { _ in })
         harness.list.contextMenuProvider = { _ in NSMenu() }
         harness.settle()
-        // The x's place: where the unpinned row draws its hover close (the trailing column, #30232).
-        var xPlace: CGRect?
-        for (id, isPinned) in [(unpinned, false), (pinned, true)] {
+        var frames: [CGRect] = []
+        for id in [unpinned, pinned] {
             harness.list.setHovered(.workspace(id))
             let row = try #require(harness.list.rowViews[.workspace(id)] as? WorkspaceRowView)
             row.wire(id, in: harness.list) // the menu provider came after the row's first wiring
             row.needsLayout = true
             row.layoutSubtreeIfNeeded()
-            let closeShown = !row.closeButton.isHidden && row.closeButton.alphaValue > 0
-            #expect(closeShown != isPinned, "\(id.rawValue) pinned \(isPinned): close shown \(closeShown)")
+            #expect(!row.closeButton.isHidden && row.closeButton.alphaValue > 0, "\(id.rawValue): no close on hover")
             #expect(!row.moreButton.isHidden && row.moreButton.alphaValue > 0, "\(id.rawValue): no more button on hover")
-            if isPinned {
-                let place = try #require(xPlace)
-                #expect(row.moreButton.frame == place, "the more button \(row.moreButton.frame) did not take the x's place \(place)")
-            } else {
-                xPlace = row.closeButton.frame
-            }
+            frames.append(row.closeButton.frame)
         }
+        #expect(frames[0] == frames[1], "the pinned row's ✕ \(frames[1]) moved from the unpinned row's \(frames[0])")
     }
 
     /// Middle-click is left as it was: on a pinned band row it closes nothing (the list's middle click acts only on

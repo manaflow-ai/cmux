@@ -31,14 +31,12 @@ extension WorkspaceRowView {
         return button
     }
 
-    /// The hover pin says what a press does, never what the row is: Pin (an outline pin) on an unpinned row, Unpin
-    /// (a struck-through pin) on a pinned one. The filled pin is only ever the pinned state (the Pinned section's rows
-    /// and header), so a hover control never looks like the mark of a pinned row. Leo, 2026-11-21: "the pin button
-    /// does not make sense. you expect this to be the pinned thing. but it isn't."
+    /// The hover pin is the pin state: the filled pin on a pinned row (a press unpins), the outline pin on an unpinned
+    /// one (a press pins). No struck-through pin, and no pinned mark anywhere else on the row. Leo, 2026-11-21: "the
+    /// pin button does not make sense. you expect this to be the pinned thing. but it isn't."; 2026-11-23: "this
+    /// stupid fucking unpin symbol".
     func applyPin(_ button: SidebarIconButton, pinned: Bool) {
-        button.icon = pinned ? .browserToolbarUnpin : .actionPin
-        button.iconStyle = .line
-        button.label = pinned ? Strings.unpinWorkspace : Strings.pinWorkspace
+        SidebarItemRowView.applyPin(button, pinned: pinned)
     }
 
     func makeTreeFoldButton() -> SidebarIconButton {

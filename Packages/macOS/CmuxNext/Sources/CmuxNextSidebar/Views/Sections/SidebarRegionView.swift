@@ -55,6 +55,10 @@ final class SidebarRegionView: NSView {
     private var pinHook: (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)? {
         docList?.model.workspacePin ?? workspacePin?()
     }
+    /// The sidebar's model for a band region (a list block reads its list's): a pinned tile's hover ✕ closes through
+    /// it, as a workspace row's does.
+    var sidebarModel: (() -> SidebarModel?)?
+    private var closeModel: SidebarModel? { docList?.model ?? sidebarModel?() }
     /// The sidebar's edit mode (`SidebarView.isEditingItems`): every item but a client-only one
     /// wiggles and shows its ✕, which asks `onRemoveItem` to take it out.
     var isEditing = false {
@@ -420,10 +424,14 @@ final class SidebarRegionView: NSView {
         default: section.look == .builtIn ? .builtIn : .list
         }
         var info = activeInfo(content.infos[id] ?? .fallback(for: item), id)
-        info.leadingPin = !style.isIconOnly && style != .chip && section.id == SidebarLayoutDocument.pinnedSectionID
+        let pinnedWorkspaceRow = !style.isIconOnly && style != .chip && section.id == SidebarLayoutDocument.pinnedSectionID
             && item.ref.kind == LayoutItemRef.workspaceKind
-        // A pinned row leads with its pin whatever its shown tab is (msg 40501): a tab's favicon is not the workspace's icon.
-        if info.leadingPin { info = info.droppingShownTabIcon() }
+        // A pinned row draws no leading pin: pinning moves the row into Pinned and its title stays where it was (Leo
+        // 2026-11-23: "it puts a symbol at the left. immediately questionable. where the fuck did my expected click
+        // go?"). The pinned state is the hover pin's, filled (`SidebarItemRowView+HoverActions`).
+        info.leadingPin = false
+        // A tab's favicon is not the workspace's icon (msg 40501).
+        if pinnedWorkspaceRow { info = info.droppingShownTabIcon() }
         view.configure(info, style: style)
         view.setAccessibilityIdentifier("cmux.sidebar.item.\(id.rawValue)")
         view.activatesOnPress = item.ref.activatesOnPress
@@ -497,10 +505,13 @@ final class SidebarRegionView: NSView {
             guard let menu = self?.contextMenuProvider?(.layoutItem(id)) else { return }
             NSMenu.popUpContextMenu(menu, with: event, for: view)
         }
-        // A workspace tile's hover more button opens the same menu under itself (SidebarItemRowView+HoverActions).
-        // A pinned item has no hover x (Lawrence msg 19392): Close Workspace is in this menu.
+        // A workspace tile's hover ⋮ opens the menu an unpinned row's ⋮ opens (`SidebarRowMenu`), Pin read as Unpin,
+        // under itself (Leo 2026-11-23: the ⋮ "no longer has the same behaviour as a regular chat"); a tile the list
+        // does not draw keeps the tile's menu.
         view.onMore = { [weak self, weak view] in
-            guard let view, let button = view.hoverMore, let menu = self?.contextMenuProvider?(.layoutItem(id)) else { return }
+            guard let view, let button = view.hoverMore else { return }
+            let rowMenu = view.info.workspace.flatMap { workspace in self?.docList.flatMap { SidebarRowMenu(list: $0).menu(for: workspace) } }
+            guard let menu = rowMenu ?? self?.contextMenuProvider?(.layoutItem(id)) else { return }
             view.showsMenu = true
             defer { view.showsMenu = false }
             _ = menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.maxY : 0), in: button)
@@ -513,6 +524,11 @@ final class SidebarRegionView: NSView {
         view.onUnpin = { [weak self, weak view] in
             guard let workspace = view?.info.workspace else { return }
             self?.pinHook?.toggle(workspace)
+        }
+        // The ✕ closes a pinned workspace as it closes any (Leo 2026-11-23: "so what, you cant close a pinned tab?").
+        view.onCloseWorkspace = { [weak self, weak view] in
+            guard let workspace = view?.info.workspace else { return }
+            self?.closeModel?.send(.close([workspace]))
         }
         return view
     }

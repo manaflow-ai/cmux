@@ -2,13 +2,13 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
 
-/// A workspace tile's hover controls, as a workspace row draws them (2026-10-25: a pinned workspace showed no more
-/// button on hover): the more button (`onMore`, the tile's menu) at the row's trailing end, on the trailing column, and Unpin
-/// (`onUnpin`) left of it while the workspace is pinned.
-/// Only a row item that names an open workspace (`SidebarItemInfo.workspace`) shows it, under the pointer or while
-/// its menu is open, never in edit mode (its ✕ removes the item instead). Every such item is pinned (a Pinned block's
-/// workspace, a band item), so it draws no close x on hover: Lawrence msg 19392, "hover on pinned tab should not
-/// have close button, should only be able to close in right click". Close Workspace stays in its menu.
+/// A pinned workspace tile's hover controls: the same cluster, in the same places, as any workspace row's
+/// (`WorkspaceRowView`, `sidebar.rowCloseSpot` `end`): the pin, the menu ⋮, and the close ✕ on the trailing column.
+/// Leo, 2026-11-23: "you cant click the button to unpin ... there's then no other buttons other than the ellipsis,
+/// which 1. no longer has the same behaviour as a regular chat. 2. is fucking displaced because the close cross was
+/// gone. why was it gone? no good fucking reason." The pin is the pinned mark: filled while pinned, and a press unpins.
+/// Only a row item that names an open workspace (`SidebarItemInfo.workspace`) shows them, under the pointer or while
+/// its menu is open, never in edit mode (its ✕ removes the item instead).
 extension SidebarItemRowView {
     /// Whether the controls show now.
     var showsHoverActions: Bool {
@@ -21,6 +21,7 @@ extension SidebarItemRowView {
         if shown, hoverMore == nil, onMore != nil {
             let button = OverflowButton.rowControl(label: Strings.workspaceMenu)
             button.onPress = { [weak self] in self?.onMore?() }
+            if let workspace = info.workspace { button.setAccessibilityIdentifier("cmux.sidebar.workspace.\(workspace.rawValue).more") }
             addSubview(button)
             hoverMore = button
         }
@@ -36,26 +37,47 @@ extension SidebarItemRowView {
         }
         activity.alphaValue = shown ? 0 : 1
         taskCount.alphaValue = shown ? 0 : 1
-        // Unpin shows beside the more button, read only while the controls show (a tile at rest asks nothing).
-        let unpins = shown && hoverMore != nil && onUnpin != nil && isPinned?() == true
-        if unpins, hoverUnpin == nil {
-            // Unpin is an action, so it draws the struck-through pin, never the filled pinned mark (`applyPin`).
-            let button = SidebarIconButton.rowControl(icon: .browserToolbarUnpin, label: Strings.unpinWorkspace)
+        let closes = shown && onCloseWorkspace != nil
+        if closes, hoverClose == nil {
+            let button = SidebarIconButton.rowClose(label: Strings.closeButton)
+            button.onPress = { [weak self] in self?.onCloseWorkspace?() }
+            if let workspace = info.workspace { button.setAccessibilityIdentifier("cmux.sidebar.workspace.\(workspace.rawValue).close") }
+            addSubview(button)
+            hoverClose = button
+        }
+        hoverClose?.isHidden = !closes
+        // The pin shows beside the more button, read only while the controls show (a tile at rest asks nothing).
+        let pinned = shown && onUnpin != nil ? isPinned?() : nil
+        if pinned != nil, hoverUnpin == nil {
+            let button = SidebarIconButton.rowControl(icon: .statePinned, label: Strings.unpinWorkspace)
             button.onPress = { [weak self] in self?.onUnpin?() }
             if let workspace = info.workspace { button.setAccessibilityIdentifier("cmux.sidebar.workspace.\(workspace.rawValue).pin") }
             addSubview(button)
             hoverUnpin = button
         }
-        hoverUnpin?.isHidden = !unpins
-        guard shown, let hoverMore else { return }
-        // The end-most control takes the trailing column, where the dot or spinner it hides sat.
+        hoverUnpin?.isHidden = pinned == nil
+        if let pinned, let hoverUnpin { Self.applyPin(hoverUnpin, pinned: pinned) }
+        guard shown else { return }
+        // ✕ on the trailing column, ⋮ one slot left of it, the pin one slot left of that: a workspace row's places.
         let control = SidebarStyle.controlSize
-        hoverMore.frame = SidebarStyle.trailingColumnFrame(rowWidth: b.width - SidebarStyle.horizontalInset, centerY: b.midY, side: control)
-        var leading = hoverMore.frame.minX
-        if unpins, let hoverUnpin {
-            hoverUnpin.frame = hoverMore.frame.offsetBy(dx: -SidebarStyle.trailingSlotPitch, dy: 0)
-            leading = hoverUnpin.frame.minX
+        let rowWidth = b.width - SidebarStyle.horizontalInset
+        var slot = 0
+        var leading = CGFloat.greatestFiniteMagnitude
+        for button in [closes ? hoverClose : nil, hoverMore, pinned != nil ? hoverUnpin : nil] as [NSView?] {
+            guard let button else { continue }
+            button.frame = SidebarStyle.trailingColumnFrame(rowWidth: rowWidth, centerY: b.midY, side: control, slot: slot)
+            leading = button.frame.minX
+            slot += 1
         }
+        guard slot > 0 else { return }
         title.frame.size.width = max(0, min(title.frame.width, leading - Metrics.space2 - title.frame.minX))
+    }
+
+    /// The hover pin is the pin state: filled while pinned (a press unpins), the outline pin while not (a press pins).
+    /// One look with every workspace row's (`WorkspaceRowView.applyPin`).
+    static func applyPin(_ button: SidebarIconButton, pinned: Bool) {
+        button.icon = pinned ? .statePinned : .actionPin
+        button.iconStyle = pinned ? .solid : .line
+        button.label = pinned ? Strings.unpinWorkspace : Strings.pinWorkspace
     }
 }

@@ -282,14 +282,15 @@ public nonisolated struct SidebarDocRecords: Hashable, Sendable {
         items.values.first { $0.body.workspace == ref }
     }
 
-    /// Whether item `id` reads as pinned (Pin/Unpin labels, the row's hover
-    /// pin): at the top level of Pinned, or pinned inside its group. A member
-    /// of a pinned group is not pinned itself; Pin pins it in that group.
     public func isArchived(item id: String) -> Bool { items[id]?.archived == true }
 
+    /// Whether item `id` reads as pinned (Pin/Unpin labels, the row's hover pin): only at the top level of Pinned.
+    /// A grouped row is not pinned, whatever an older app stored on it (`pinnedInGroup`), and neither is a member of a
+    /// pinned group; Pin moves either to the Pinned band (Leo 2026-11-23: "these aren't pinned. they're in a fucking
+    /// group.").
     public func isPinned(item id: String) -> Bool {
         guard let item = items[id] else { return false }
-        return item.pinnedInGroup || (item.parent == nil && item.section == SidebarDocStore.pinnedSection)
+        return item.parent == nil && item.section == SidebarDocStore.pinnedSection
     }
 
     /// Records from a `sidebar.get` reply.
