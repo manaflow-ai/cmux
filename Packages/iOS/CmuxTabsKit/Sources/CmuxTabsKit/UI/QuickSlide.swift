@@ -648,6 +648,10 @@ private struct DockPreviewCard<Glyph: View>: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             ZStack {
+                // Opaque under the page colour: the theme's page colour can be clear (the terminal
+                // draws its own ground), and a see-through card let the page behind show through
+                // the preview and the grown page (fleet run f5525c1e, 2026-12-03).
+                Color(uiColor: .systemBackground)
                 colors.pageBackground
                 if let preview {
                     preview
