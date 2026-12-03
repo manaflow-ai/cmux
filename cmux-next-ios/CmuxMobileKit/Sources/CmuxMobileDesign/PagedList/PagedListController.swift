@@ -478,6 +478,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     var selectable: ((Item) -> Bool)?
     /// The reader left (true) or came back to (false) the newest end (``PagedListNewest/isAway``).
     var onAway: ((Bool) -> Void)?
+    /// A finger began to drag the list (``PagedList/pagedOnDragBegan(_:)``).
+    var onDragBegan: (() -> Void)?
     /// The smallest height of an `.insetGrouped` row (44, as a SwiftUI `Form`'s).
     var minRowHeight: CGFloat = 44
     /// The gap above each of the screen's sections but the first (nil: the look's own).
@@ -495,11 +497,33 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     var animatesNewest = true
     var prefetch: (([Item]) -> Void)?
     var cancelPrefetch: (([Item]) -> Void)?
+    /// The screen's room under the last row (``PagedList/pagedBottomInset(_:)``). A plain list (no
+    /// host) sets it as its bottom inset here; a host adds it to the accessory's.
+    var bottomRoom: CGFloat = 0
+    /// The plain list's bottom inset is the room (this set it).
+    private var ownsBottomRoom = false
+
+    /// A plain list's bottom inset: the screen's room while it has one, given back (to 0, once) when it
+    /// goes; otherwise the screen's own inset stays.
+    func applyBottomRoom() {
+        let owns = bottomRoom > 0
+        guard owns || ownsBottomRoom else { return }
+        ownsBottomRoom = owns
+        let inset = owns ? bottomRoom : 0
+        guard abs(collectionView.contentInset.bottom - inset) > 0.25 else { return }
+        collectionView.contentInset.bottom = inset
+        collectionView.verticalScrollIndicatorInsets.bottom = inset
+    }
     /// Screens ahead of the edge at which the next page is asked for.
     var readAheadScreens: CGFloat = 2
     /// Rows keep their measured height while their value is the same; off for rows whose height
     /// depends on state outside the item.
     var cachesHeights = true
+    /// Rows drawn by the screen's own UIKit content (``PagedList/pagedUIKitRows(_:height:)``) at the
+    /// height it gives, with no hosting view and no SwiftUI sizing pass; nil: SwiftUI rows (`row`).
+    /// A plain list only.
+    var uikitContent: ((Item) -> any UIContentConfiguration)?
+    var uikitHeight: ((Item, CGFloat) -> CGFloat?)?
     /// A long press's menu for a row, built from the row's value as it opens (nil: no menu).
     var contextMenu: ((Item) -> UIMenu?)? {
         didSet {
@@ -856,6 +880,20 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     private func configure(_ cell: UICollectionViewCell & PagedListSizingView, _ id: Item.ID) {
         guard let item = items[id] else { return }
+        if let uikitContent, appearance == .plain {
+            // The screen's UIKit row: its content view is reused in place, its height is the screen's.
+            cell.configurationUpdateHandler = nil
+            cell.contentConfiguration = uikitContent(item)
+            cell.backgroundConfiguration = .clear()
+            var sizing = PagedListSizing()
+            sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
+            let height = uikitHeight
+            sizing.knownHeight = { width, _ in height?(item, width) }
+            sizing.measured = { [weak self] _, _, _ in self?.rowMeasures += 1 }
+            setEditAccessory(cell, item, id)
+            cell.sizing = sizing
+            return
+        }
         let row = row
         if appearance == .insetGrouped {
             // The system's row: its margins and minimum height, as a SwiftUI `Form` row has them, on
@@ -896,14 +934,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         } else {
             sizing.measured = { [weak self] _, _, _ in self?.rowMeasures += 1 }
         }
-        // While the list edits, a row it may edit shows the delete control, which reveals its
-        // trailing swipe actions (a list cell's: a plain list that edits uses them too).
-        if let listCell = cell as? UICollectionViewListCell {
-            let editable = canEdit?(item) ?? false
-            if editable { editableIDs.insert(id) } else { editableIDs.remove(id) }
-            listCell.accessories = editable ? [.delete(displayed: .whenEditing)] : []
-        }
+        setEditAccessory(cell, item, id)
         cell.sizing = sizing
+    }
+
+    /// While the list edits, a row it may edit shows the delete control, which reveals its trailing
+    /// swipe actions (a list cell's: a plain list that edits uses them too).
+    private func setEditAccessory(_ cell: UICollectionViewCell, _ item: Item, _ id: Item.ID) {
+        guard let listCell = cell as? UICollectionViewListCell else { return }
+        let editable = canEdit?(item) ?? false
+        if editable { editableIDs.insert(id) } else { editableIDs.remove(id) }
+        listCell.accessories = editable ? [.delete(displayed: .whenEditing)] : []
     }
 
     /// The list's own header or footer (``PagedList/pagedHeader(_:)``): measured each time, as it
@@ -1999,6 +2040,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             heldArrivals = 0
         }
         probe?.scrolling?(true)
+        onDragBegan?()
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {

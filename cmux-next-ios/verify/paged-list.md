@@ -94,6 +94,13 @@ A screen with no accessory and no newest-rows indicator keeps the plain list (no
 past the home indicator and behind the keyboard, so no row shows under or below the composer; without
 `background:` the view draws its own (or none). The host ignores only the keyboard and the bottom
 container safe area when an accessory is set, so the rows still stop under a navigation bar or banner.
+The list's bottom inset is the host's only while it has an accessory: a host with only a newest-rows
+indicator leaves the screen's own bottom inset alone (the Feed's inset for an open reply's keyboard),
+and when the accessory goes the host puts the inset it set back to 0, once.
+`.pagedBottomInset(room)` keeps room under the last row clear (a floating button over the list's
+bottom): it is part of the list's bottom inset, added to an accessory's, so the last row scrolls clear of
+it and `PagedListControl.visibleBottom` and `scrollTo(_:at: .visible)` end above it. A plain list sets it
+itself; 0 (the default) gives the inset back once and leaves it to the accessory or the screen.
 
 ## New rows at the newest end
 
@@ -190,6 +197,8 @@ and then `scrollTo`, and the scroll starts once the list's next update holds the
 and while the scroll runs, the list reports no reading row, so the model doesn't move its window back to
 the old reader. `scrollTo` never loads a row itself: after `.notHeld` the screen brings the row in and
 asks again.
+An animated scroll rides a spring whose target is read each frame, so rows that land or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
+the shift measure counts it as explained, and the place it ends at is kept.
 `control.accessibilityFocus(id)` moves VoiceOver to a held row (a `.layoutChanged` post with its cell),
 as Reveal in List does from the scroll's completion on `.arrived`; false, and nothing posted, when the
 list doesn't hold the row or has no cell for it.
@@ -202,8 +211,34 @@ bar's minimize on scroll follow it. Each controller from the list's own (the lib
 accessory) up to its screen (the hosting controller in the navigation stack, a presented one, the
 window's root) is told, unless it already names a scroll view (a chat's keyboard dock keeps its own).
 A list that left the window hands the place to the one that comes in (a search's own list).
-An animated scroll rides a spring whose target is read each frame, so rows that land or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
-the shift measure counts it as explained, and the place it ends at is kept.
+
+### Moving the reader
+
+`PagedListModel.readingID` is the row the list last reported being read (a windowed model; nil before
+it reports one, after `showNewest()`, and always for an unbounded model). A screen that swaps the
+list's rows out for a while (a search) keeps it and scrolls back to it after. `model.focus(on: id)`
+brings row `id` into a windowed model's window, around its middle, and makes it the reader: the row
+comes back from disk first, and the list shows it once it does, so a `scrollTo` asked right after it waits
+for the row (see above). It returns false for a row the model hasn't read (its page is still to come) and true,
+moving nothing, for an unbounded model.
+
+### A finger began dragging
+
+`.pagedOnDragBegan { }` runs when a finger starts dragging the list (`scrollViewWillBeginDragging`),
+not for the list's own slides or a scroll the screen asked for: a screen that started work on a row's
+touch-down (a terminal's attach ahead) lets it go when the press turns into a scroll. `pagedProbe`'s
+`scrolling` is the bench's hook; screens use this one.
+
+## UIKit rows
+
+`.pagedUIKitRows({ item in UIContentConfiguration }, height: { item, width in CGFloat? })` draws a
+plain list's rows with the screen's own UIKit content configuration (its content view is reused in
+place as rows scroll) at the height the screen gives for the width, with no hosting view and no
+SwiftUI sizing pass per row; a nil height is measured by Auto Layout. For rows the screen lays out
+itself, off the main thread (the Feed's TextKit rows). `row` is not used for them, the rows draw their
+own pressed state, and an `.insetGrouped` list ignores it. `height` gets the cell's width (a list that
+edits shows the delete control inside it: give a nil height there, or a height that fits both). Swipe actions, the context menu and edit mode
+work as for SwiftUI rows.
 
 ## Holding updates
 
