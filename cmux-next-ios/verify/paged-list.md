@@ -131,8 +131,7 @@ spinner or Try Again. `PagedListNewestPill` is a ready-made one; no screen uses 
 The top of a `.down` list is its newest end, and one rule keeps it still while the reader rests
 there (lib request I9-3: Home measured a 120 pt shift at its top, `trail=n+60.0 insetTop=0.0`).
 
-- **Riding the top edge.** The list keeps the screen's top safe area (its bars, and a banner the
-  screen adds with `safeAreaInset`, which then covers no row). Its top edge is where the rows start
+- **Riding the top edge.** Its top edge is where the rows start
   in the window: the list's frame plus its top inset. A navigation bar's search drawer, a banner or
   the refresh slot moves that edge, by the frame (the safe area changes) or by the inset. A `.down`
   list at its newest end keeps its newest rows right under the edge, as an `.up` list rides its
