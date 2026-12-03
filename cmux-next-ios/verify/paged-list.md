@@ -244,8 +244,8 @@ work as for SwiftUI rows.
 
 ## Holding updates
 
-- **Off screen.** A list with a screen pushed over it is never diffed (only a text size change lays it
-  out again, to size its rows): the latest update
+- **Off screen.** A list with a screen pushed over it is never diffed (only a text size change or
+  edit mode turning on or off lays it out again, to size its rows): the latest update
   waits and applies as it comes back, before the first frame it draws.
 - **Reorders while scrolling** (`.pagedHoldsReorders()`): an update that shows the same rows in another
   order or other sections (a row into or out of Needs You, a pin) waits while a finger or a fling moves
@@ -271,8 +271,9 @@ one, and entering or leaving edit mode sizes rows again with the reader kept in 
 `.pagedContextMenu { item in UIMenu? }` builds a row's long-press menu from its value as the menu
 opens (nil: no menu for that row). `.pagedEditable { item in Bool }` makes the screen's `EditButton`
 show the delete control on the rows it accepts, which reveals their trailing swipe actions. While a
-row's menu is open, a reorder waits as it does under a finger (`.pagedHoldsReorders()`) and lands when
-the menu closes; a scroll asked from the screen holds them the same way until it ends. A list with no
+row's `.pagedContextMenu` menu is open (not a row's own SwiftUI `.contextMenu`), a reorder waits as it does under a finger (`.pagedHoldsReorders()`) and lands when
+the menu closes; a scroll asked from the screen, the status bar's scroll to top and the newest-rows slide hold them the
+same way until they end. A list with no
 `.pagedContextMenu` answers none of UIKit's menu methods, so rows with their own SwiftUI `.contextMenu`
 keep theirs.
 

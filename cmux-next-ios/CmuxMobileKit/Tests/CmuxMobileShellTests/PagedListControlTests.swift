@@ -281,6 +281,9 @@ import UIKit
         #expect(results == [.arrived])
         let frame = try #require(host.control.frame(of: 150))
         #expect(abs(frame.minY - host.topEdge) <= 0.5, "row 150's top is at \(frame.minY) after rows landed on the way")
+        // The rows that landed above moved nothing the reader sees: the list kept its rows in place
+        // (review r5 of #73117: no anchor while a scroll ran made them jump by the rows' height).
+        #expect(abs(host.worstShift) <= 0.5, "rows landing on the way moved what the reader sees \(host.worstShift) pt")
     }
 
     /// The row leaves the list while the scroll runs: it ends, not held.
