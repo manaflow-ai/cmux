@@ -7,6 +7,6 @@ nudge the window.
   times a second, never the keys.
 - cmux plays the effects (`cmux.effect.sparks`, `cmux.effect.shake`) on its own render path: the
   extension draws nothing. cmux rate-limits them, and plays none with Reduce Motion on.
-- Scopes: `terminal:read`, `terminal_typing:read`, `effect:write`.
+- Scopes: `terminal_typing:read`, `effect:write`.
 
 Try it: `cmux ext dev examples/extensions/power-mode`, then type in a terminal.

@@ -106,7 +106,7 @@ Events (from `cmux-app-host/schema/v2/events.json`; each `.changed` is an invali
 | `screen.changed`, `pane.changed`, `tab.changed` | `workspace:read` | a layout, pane or tab changes |
 | `terminal.changed` | `terminal:read` | a terminal starts, ends or changes its title or folder |
 | `window_record.changed` | `window_record:read` | an app window's record changes: its shown workspace and screen, selected tab per pane, focused pane or order. The focused tab is the front open record's `selected_tabs[focused_pane]` (the window's own selection, not the daemon's shared default) |
-| `terminal.input` | `terminal_typing:read` and `terminal:read` | the person types, pastes or sends keys into a terminal; body `{terminal, count}` (inputs since its last event, never the keys), at most once per terminal every 50 ms, never for input an agent, script or extension sent. `onTerminalInput(fn)` hands you the body |
+| `terminal.input` | `terminal_typing:read` | the person types, pastes or sends keys into a terminal (from its window, the phone or a TUI); body `{terminal, count}` (inputs since its last event, never the keys), at most once per terminal every 50 ms, never for input an extension sends or an agent or script sends without attaching to the terminal. `onTerminalInput(fn)` hands you the body |
 | `agent.changed` | `agent:read` | an agent's state changes |
 | `agent_chat.changed` | `agent_chat:read` | a chat is added, closed, renamed, read or changes state |
 | `chat.changed` | `chat:read` | a listed field of a chat changes (`chat.list`; not `updated_ms` alone) |

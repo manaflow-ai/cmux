@@ -288,8 +288,8 @@ export interface TerminalInput {
 
 /**
  * Calls `fn` while the person types: at most once per terminal every 50 ms, with that terminal's id
- * and the inputs since its last call, never the keys. Needs `terminal_typing:read` and `terminal:read`.
- * Input an agent, a script or an extension sends never counts.
+ * and the inputs since its last call, never the keys. Needs `terminal_typing:read`. Input an extension
+ * sends, or an agent or script sends without attaching to the terminal, never counts.
  */
 export function onTerminalInput(fn: (input: TerminalInput) => void): () => void {
   return on("terminal.input" as EventStream, (body) => {

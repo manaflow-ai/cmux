@@ -113,12 +113,11 @@ impl Supervisor {
         // A stream the SDKs' table declares is readable with its `reads` op and `readsParams`
         // (`theme.changed` reads `settings.get`); a provider family's stream, with that family's
         // list or get.
-        // A stream with a body under its own scope (`terminal.input`, `terminal_typing:read`) needs that
-        // scope in both grants as well.
-        if let Some(own) = own_scope(stream)
-            && !(grant.scopes.contains(own) && host.grant.scopes.contains(own))
-        {
-            return false;
+        // A stream with a body under its own scope (`terminal.input`, `terminal_typing:read`) is
+        // readable with that scope alone, in both grants: the one scope the SDKs' manifest
+        // builders ask for (`Event.scope`, `scopeFor`), never its `reads` op's as well.
+        if let Some(own) = own_scope(stream) {
+            return grant.scopes.contains(own) && host.grant.scopes.contains(own);
         }
         match (declared(stream), family) {
             (Some((op, params)), _) => allowed(op, params),

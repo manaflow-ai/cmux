@@ -15,7 +15,6 @@
   "engines": { "cmux": "^2.0" },
   "runtime": { "main": "dist/main.js" },
   "scopes": {
-    "terminal:read": "Know which terminal you type in.",
     "terminal_typing:read": "Hear how many keys you type in a terminal, never which ones.",
     "effect:write": "Show sparks at your cursor and nudge the window."
   },

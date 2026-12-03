@@ -940,6 +940,36 @@ fn github_changed_tells_a_new_subscriber_the_push_is_live_and_reaches_only_githu
     assert_eq!(heard("local/spy"), 0, "an app without integration:github:read hears nothing");
 }
 
+/// `terminal.input` (a stream with a body under its own scope) reaches an app granted
+/// `terminal_typing:read` with its body, with no `terminal:read` (the one scope the SDKs' manifest
+/// builders ask for), and no app without it: the default demo holds `terminal:write` and
+/// `workspace:read` but not `terminal_typing:read`.
+#[test]
+fn terminal_input_reaches_only_apps_granted_terminal_typing_read() {
+    let stream = "terminal.input";
+    let body = json!({ "terminal": "term_1", "count": 3 });
+    let root = temp_dir();
+    write_app(&root.0.join("bundled"), "demo", "cmux/demo", json!({ "terminal_typing:read": "k" }));
+    for (f, granted) in [(fixture_with(&[], Duration::from_secs(60), root), true), (fixture(), false)] {
+        f.install("cmux/demo");
+        f.supervisor.logs(CLIENT, "cmux/demo", true);
+        f.mount("d", "cmux/demo", "cmux.palette.scope/1", json!({ "stream": stream }));
+        // The scripted host subscribes before its first scene, so the subscription is in by now.
+        assert_eq!(f.supervisor.publish_heard(stream, body.clone()), granted, "granted: {granted}");
+        if granted {
+            let log = f.wait("body", |e| {
+                e["event"] == "apps-log"
+                    && e["message"].as_str().is_some_and(|m| m.starts_with("event-body 1 "))
+            });
+            let heard: Value = serde_json::from_str(
+                log["message"].as_str().unwrap().trim_start_matches("event-body 1 "),
+            )
+            .unwrap();
+            assert_eq!(heard, body);
+        }
+    }
+}
+
 /// `settings.changed` and `theme.changed` reach an app granted `settings:read` (their declared
 /// `reads` op is `settings.get`, not a `settings.list`/`theme.list` family op), and only that app.
 #[test]

@@ -18,7 +18,7 @@ import Foundation
 /// `intensity` is 0 to 1 (default 0.5); `color` is `#RRGGBB`. Both answer `{shown, reason?}`:
 /// `shown` false with `reason` `reduce_motion` (Reduce Motion, calm mode or the animation settings
 /// off: no effect plays at all), `rate_limited` (sparks: 30 a second per app; shake: one at a time
-/// and 4 a second per app), `not_visible` (no window shows the terminal) or `inactive` (cmux is
+/// and 4 a second for every app together), `not_visible` (no window shows the terminal) or `inactive` (cmux is
 /// not the active app).
 public nonisolated struct EffectAppOps: AppHostCapabilityHandler {
     /// Where an effect plays: a layer-backed view (the window's content view) and, for sparks, the
@@ -108,7 +108,8 @@ public nonisolated struct EffectAppOps: AppHostCapabilityHandler {
     }
 }
 
-/// Per-app rate limits of the effects: sparks at most 30 a second, a shake at most 4 a second.
+/// Rate limits of the effects: sparks at most 30 a second per app; a shake at most 4 a second for
+/// every app together, so several installed apps never shake the window more often than one.
 @MainActor
 final class EffectGovernor: Sendable {
     enum Kind { case sparks, shake }
@@ -124,7 +125,7 @@ final class EffectGovernor: Sendable {
     func admit(_ kind: Kind, app: String, now: CFTimeInterval) -> Bool {
         let (key, interval) = switch kind {
         case .sparks: ("sparks:\(app)", Self.sparksInterval)
-        case .shake: ("shake:\(app)", Self.shakeInterval)
+        case .shake: ("shake", Self.shakeInterval)
         }
         if let previous = last[key], now - previous < interval { return false }
         last[key] = now
