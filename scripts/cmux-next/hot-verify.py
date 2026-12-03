@@ -1980,6 +1980,14 @@ def refresh_packages(tree: Path, before: str, head: str) -> None:
     shutil.rmtree(modules, ignore_errors=True)
 
 
+def inputs_script(tree: Path) -> Path:
+    """The web-bundle-key.py that names TREE's web inputs for its sparse patterns: this engine's own (the base
+    branch's, which resolves an import a sparse tree leaves off the disk), else the tree's. A head branched before
+    that fix named `web/services/upstreamError` with no .ts, so its look's tree had no such file (cmux#72893)."""
+    mine = HERE / "web-bundle-key.py"
+    return mine if mine.is_file() else tree / "scripts/cmux-next/web-bundle-key.py"
+
+
 def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None, state: dict | None = None) -> Path:
     """A sparse checkout of HEAD with its webviews and every input its bundles import. POOL (a side's): the tree
     there, moved to HEAD, unless STATE (the side's) says its dev server still serves from it (a run's kept one, a
@@ -2011,12 +2019,27 @@ def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None,
         git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), head)
         git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
         git(tree, "checkout", "-q", head)
-    named = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
-                           capture_output=True, text=True, timeout=120).stdout.split()
+    done = subprocess.run([sys.executable, str(inputs_script(tree)), str(tree), "--inputs"],
+                          capture_output=True, text=True, timeout=120)
+    if done.returncode != 0:
+        raise LookError(f"web-bundle-key.py --inputs: {why_exited(done)}")
+    named = done.stdout.split()
     extra = [f"/{p.rstrip('/')}" for p in named if not p.startswith(":")]
     # Every time, extra or not: a moved tree takes today's patterns, not the ones it was made or last moved under.
     git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *extra)
+    missing_inputs(tree, named)
     return tree
+
+
+def missing_inputs(tree: Path, named: list[str]) -> None:
+    """A LookError when an input web-bundle-key.py names is on no disk path of TREE after its sparse patterns: the
+    head's dev server would draw Vite's "Failed to resolve import" overlay, and the look shot it as the after
+    (cmux#72893, 2026-12-02: `web/services/upstreamError` named without its .ts matched no file, and the PR's
+    before/after showed a build error instead of the change). Globs (":(glob)...") are skipped."""
+    absent = [p for p in (p.rstrip("/") for p in named if not p.startswith(":")) if not (tree / p).exists()]
+    if absent:
+        raise LookError(f"the look's web tree lacks {len(absent)} input(s) its webviews import "
+                        f"({', '.join(absent[:4])}): its dev server would show a build error, not the change")
 
 
 # Besides the bundles' inputs, what webviews/dev-server and vite.config.ts read at start: the markdown viewer's
@@ -2032,7 +2055,7 @@ def widen_sparse(tree: Path) -> None:
     (gen-strings.mjs: ENOENT release-notes/next/highlights, 2026-11-22). Adding is all it does; nothing leaves."""
     if git(tree, "config", "--bool", "core.sparseCheckout", check=False).strip() != "true":
         return
-    done = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
+    done = subprocess.run([sys.executable, str(inputs_script(tree)), str(tree), "--inputs"],
                           capture_output=True, text=True, timeout=120)
     if done.returncode != 0:
         raise LookError(f"web-bundle-key.py --inputs: {why_exited(done)}")

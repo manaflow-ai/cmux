@@ -119,11 +119,45 @@ def unresolved(message):
 
 def resolve(root, target):
     """The file a bundler resolves `target` to (a file before a directory index), or the
-    directory itself, or None."""
-    for candidate in [target + s for s in FILE_SUFFIXES] + [target + s for s in INDEX_FILES]:
+    directory itself, or None. A file or directory a sparse checkout left off the disk resolves
+    through git's index (tracked_resolve): a look's tree (hot-verify.py web_checkout) leaves out web/,
+    so `../../../../web/services/upstreamError` resolved to no file and was named without its .ts, a
+    sparse pattern that matched nothing, and the look's dev server drew Vite's "Failed to resolve
+    import" over the after shots (cmux#72893, 2026-12-02)."""
+    candidates = [target + s for s in FILE_SUFFIXES] + [target + s for s in INDEX_FILES]
+    for candidate in candidates:
         if os.path.isfile(os.path.join(root, candidate)):
             return candidate
-    return target if os.path.isdir(os.path.join(root, target)) else None
+    if os.path.isdir(os.path.join(root, target)):
+        return target
+    return tracked_resolve(root, target, candidates)
+
+
+def tracked_resolve(root, target, candidates):
+    """resolve() through git's index, for a path not on disk: the first of CANDIDATES git tracks, else TARGET when
+    git tracks a file under it, else None. One git call, made only for a path absent from the disk."""
+    done = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached", "--", *candidates, target + "/"],
+                          capture_output=True)
+    if done.returncode != 0:
+        return None
+    tracked = {os.fsdecode(p) for p in done.stdout.split(b"\0") if p}
+    for candidate in candidates:
+        if candidate in tracked:
+            return candidate
+    prefix = target + "/"
+    return target if any(p.startswith(prefix) for p in tracked) else None
+
+
+def read_source(root, rel):
+    """REL's text: from the disk, else from git's index (a sparse checkout leaves it off the disk, and its own
+    imports are inputs too), else None."""
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        pass
+    done = subprocess.run(["git", "-C", root, "show", f":{rel}"], capture_output=True)
+    return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
 
 
 def git_files(root, pathspecs):
@@ -216,10 +250,8 @@ def imported_inputs(root):
     seen = set(queue)
     while queue:
         rel = queue.pop()
-        try:
-            with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
-                text = f.read()
-        except OSError:
+        text = read_source(root, rel)
+        if text is None:
             continue
         for spec in specifiers(text):
             if spec.startswith("!"):
@@ -243,7 +275,7 @@ def imported_inputs(root):
                 unresolved(f"{rel} imports {spec}, which resolves to no file ({target})")
                 path = target
             found.add(path)
-            if path not in seen and path.endswith(SCANNED_SUFFIXES) and os.path.isfile(os.path.join(root, path)):
+            if path not in seen and path.endswith(SCANNED_SUFFIXES):
                 seen.add(path)
                 queue.append(path)
     return sorted(found)
@@ -328,10 +360,8 @@ def read_inputs(root):
     for rel in git_files(root, ["webviews"]):
         if not rel.endswith(NAMED_PATH_SUFFIXES):
             continue
-        try:
-            with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
-                text = f.read()
-        except OSError:
+        text = read_source(root, rel)
+        if text is None:
             continue
         for target in named_paths(rel, text, tops):
             out.setdefault(target, set()).add(rel)
