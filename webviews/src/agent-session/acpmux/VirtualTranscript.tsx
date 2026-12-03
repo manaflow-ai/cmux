@@ -214,24 +214,24 @@ import { useChatDisplay, useChatRenderPipeline, sendPopEnabled, useSendScrollsTo
 import { useComposerSettings } from "./composerSettings";
 import { type Folds } from "./conversation/viewFolds";
 import { noteSendFromLatest } from "./conversation/sendMorph";
-import { sinceDone } from "./conversation/unreadState";
-import {
-  readUnread,
-  subscribeUnread,
-  unreadPending,
-  noteUnreadNews,
-  noteUnreadCount,
-} from "./conversation/unreadState";
+import { sinceDone, noteUnreadNews, noteUnreadCount } from "./conversation/unreadState";
+import { readThroughOf, subscribeReadThrough } from "./conversation/readThroughState";
+import { pageAttention } from "./attention";
 import { sinceNews, sinceCount, type HeldSpan, SinceTurnHold } from "./conversation/sinceNews";
 import {
-  jumpUpShown,
-  jumpUpTarget,
-  lastOwnPrompt,
-  placeOffView,
-  type JumpBack,
-  type PromptScan,
-  IdleTracker,
-} from "./jumpUp";
+  countsUnseen,
+  emptyUnseenScan,
+  firstUnseen,
+  hasUnseenViewport,
+  lineOver,
+  jumpControl,
+  seenThrough,
+  unseenTurns,
+  visibleRows,
+  type JumpControl,
+  type UnseenScan,
+} from "./jumpControl";
+import { jumpPairLook, jumpUpBadge } from "./jumpPair.experiment";
 import { jumpUpButton } from "./jumpUp.experiment";
 import { experimentArm } from "../../experiments/experiment";
 import { MOTION_MS, MOTION_SEND_CURVE, MOTION_SEND_MS } from "../../motion/scale.generated";
@@ -322,7 +322,7 @@ import {
   heldWarmAnchor,
   heldReaderPlace,
 } from "./transcript/scrollAnchors";
-import { jumpToLatestWith, placeViewWith, pressUpWith } from "./transcript/jumpWiring";
+import { jumpToLatestWith, placeViewWith } from "./transcript/jumpWiring";
 import { indexOfRow, mountedIndexOf } from "./transcript/rowIndex";
 import { type TranscriptReferences, LIST_PROPS, sameList } from "./transcript/references";
 import { type LastEstimate, estimateFrom, nearView } from "./transcript/liveEstimate";
@@ -330,7 +330,7 @@ import { SNAPSHOT_HOST_TAG, TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE } from "./chatSna
 import { useStreamAppendDeclaration } from "./devMotionAudit";
 export { RowContent } from "./transcript/RowFrame";
 export type { ScrollAnchor } from "./transcript/scrollAnchors";
-export { JumpToLatest, JumpUp } from "./transcript/JumpButtons";
+export { JumpToLatest } from "./transcript/JumpButtons";
 import { JumpToLatest } from "./transcript/JumpButtons";
 import { cssEscape } from "../../cssEscape";
 
@@ -376,10 +376,6 @@ function writeFlow(
 
 /// No turn held back from the unread line (sinceNews.ts `HeldSpan`).
 const NO_HELD: readonly HeldSpan[] = [];
-/// A store subscription that hears nothing (Jump up off: unread state unread).
-const NO_SUBSCRIPTION = () => () => {};
-/// Constant unread view for Jump up off, so a scroll reads no unread state.
-const NO_UNREAD = () => undefined;
 
 /// Last measured transcript box on this page; a remounting transcript starts from it.
 const lastTranscriptBox = { height: 600, width: 760 };
@@ -875,6 +871,7 @@ function TranscriptView({
   afterLatest,
   sinceKey,
   promptAuthor,
+  readThrough,
   onJumpToSince,
   showMinimap = true,
   endReserve: cardReserve = 0,
@@ -914,11 +911,13 @@ function TranscriptView({
   /// Ids of the rows in the reader's view now, or null while following the latest message (a turn's
   /// end keeps those rows open, conversation/turnEndHold.ts).
   inViewNow?: React.MutableRefObject<(() => readonly string[] | null) | undefined>;
-  /// The rows truly on screen, with no overscan, whenever the visible layout range changes.
-  onSeenRows?: (rows: readonly AcpmuxRow[]) => void;
-  /// Set by the pane when the next rows close a turn's Worked for held open while the reader was
-  /// scrolled up (App.tsx `heldWorked`) and is now back at latest. That close folds in the turn's end
-  /// motion (conversation/turnEndFold.ts). Read-only here: the pane clears it after the commit.
+  /// Counted rows truly on screen, unless unread rows above block them. An empty report revokes
+  /// the focus-return candidate; beforeSeq caps streamed events at the next unread row below.
+  onSeenRows?: (rows: readonly AcpmuxRow[], beforeSeq?: number) => void;
+  /// Set by the pane when the rows it hands over next close a turn's Worked for that was held open
+  /// while the reader was scrolled up (App.tsx `heldWorked`), the reader now back at the latest row.
+  /// That close folds in the turn's end motion (conversation/turnEndFold.ts). Only read here: the
+  /// pane lets the flag go once the render that reads it has committed.
   heldWorkedClosing?: React.MutableRefObject<boolean>;
   /// The rows are a copy drawn before acpmux's attach answered (turnEndFold.ts `drawsCopy`): a turn
   /// shown running that the attach shows ended draws ended in place.
@@ -1032,6 +1031,10 @@ function TranscriptView({
   /// Author id this pane sends as (multiplayer/presenceClient.ts `selfId`): Jump up's "sent" mark is
   /// this author's newest prompt, never another person's in a shared chat (jumpUp.ts).
   promptAuthor?: string;
+  /// The reader's seen cursor, a log seq (direct.ts `readThroughNow`, acpmux hub/seen.rs): rows after it
+  /// by an agent or another person are unseen, and the jump control points up to the first of them
+  /// while it lies above the view. Undefined: not known yet, nothing is unseen.
+  readThrough?: number;
   onJumpToSince?: () => void;
   /// The focused chat's palette action can hide this pane's rail without changing the minimap
   /// experiment or other panes.
@@ -1134,55 +1137,59 @@ function TranscriptView({
   // `transcript_per_stream_event` read 2.6 instead of ~1.25 (composer-typing.bench.ts).
   if (acpmuxPerf.enabled) acpmuxPerf.render("transcript:body");
   const scrollRef = useRef({ top: 0, delta: 0 });
-  /// What the scroll handler reads between commits for the soft edges and the rows on screen: the last
-  /// commit's layout, rows, viewport height and lift, and the chat and callback its seen rows go to.
-  const scrollInputs = useRef<{
-    layout?: PlacedLayout;
+  type ScrollInputs = {
+    layout: PlacedLayout;
     rows: readonly AcpmuxRow[];
     height: number;
+    readableHeight: number;
     lift: number;
+    unseen: number;
+    promptAuthor: string | undefined;
     session?: string;
     onSeen?: typeof onSeenRows;
-  }>({ rows: [], height: 0, lift: 0 });
-  /// The rows on screen last told to `onSeenRows`, so a commit or a scroll frame that shows the same rows
-  /// tells nothing.
-  const seenReported = useRef<{ first: number; last: number; rows: readonly AcpmuxRow[]; session?: string }>(undefined);
+  };
+  const scrollInputs = useRef<ScrollInputs>(undefined);
+  const seenReported = useRef<{ first: number; last: number; inputs: ScrollInputs }>(undefined);
   const seenFrame = useRef(0);
-  /// `rowsNow`, `session` and `report` come from the same commit as `onScreen`: a commit passes its own,
-  /// a scroll frame the last commit's (`scrollInputs`), so a range never slices another commit's rows.
-  const reportSeenRows = (
-    onScreen: { first: number; last: number },
-    rowsNow: readonly AcpmuxRow[],
-    session: string | undefined,
-    report: typeof onSeenRows,
-  ) => {
-    if (!report || session === undefined || onScreen.last <= onScreen.first) return;
+  const reportSeenRows = (view: { first: number; last: number }, inputs: ScrollInputs) => {
+    const { rows, session, onSeen, unseen, promptAuthor } = inputs;
+    if (!onSeen || session === undefined || inputs.readableHeight <= 0) return;
     const before = seenReported.current;
     if (
       before &&
-      before.first === onScreen.first &&
-      before.last === onScreen.last &&
-      before.rows === rowsNow &&
-      before.session === session
+      before.first === view.first &&
+      before.last === view.last &&
+      before.inputs.rows === rows &&
+      before.inputs.session === session &&
+      before.inputs.onSeen === onSeen &&
+      before.inputs.unseen === unseen &&
+      before.inputs.promptAuthor === promptAuthor
     )
       return;
-    seenReported.current = { first: onScreen.first, last: onScreen.last, rows: rowsNow, session };
-    report(rowsNow.slice(onScreen.first, onScreen.last));
+    seenReported.current = { ...view, inputs };
+    const candidate = seenThrough(rows, view, unseen, promptAuthor);
+    const beforeSeq = unseen > view.last ? rows[unseen]?.seq : undefined;
+    onSeen(
+      candidate === undefined
+        ? []
+        : rows.slice(view.first, view.last + 1).filter((row) => countsUnseen(row, promptAuthor)),
+      beforeSeq,
+    );
   };
   /// The scroll handler's half of the soft edges and the rows on screen, from the live offset: a scroll frame
   /// that mounts nothing new commits nothing, and these still follow it. Seen rows once a frame at most.
   const paintScrolled = (node: HTMLDivElement) => {
-    const { layout: drawnLayout, height: drawnHeight } = scrollInputs.current;
-    if (!drawnLayout || drawnHeight <= 0) return;
+    const drawn = scrollInputs.current;
+    if (!drawn || drawn.height <= 0) return;
     const top = node.scrollTop - scrollOrigin(node);
-    paintSoftEdges(node, top, drawnLayout.totalHeight - drawnHeight - top, followingRef.current);
-    if (!onSeenRows || seenFrame.current !== 0) return;
+    paintSoftEdges(node, top, drawn.layout.totalHeight - drawn.height - top, followingRef.current);
+    if (!drawn.onSeen || seenFrame.current !== 0) return;
     seenFrame.current = requestAnimationFrame(() => {
       seenFrame.current = 0;
       const live = scrollInputs.current;
-      if (!live.layout || !ref.current) return;
-      const shown = ref.current.scrollTop - live.lift - scrollOrigin(ref.current);
-      reportSeenRows(visibleLayoutRange(live.layout, shown, live.height, 0), live.rows, live.session, live.onSeen);
+      if (!live || !ref.current) return;
+      const top = ref.current.scrollTop - live.lift - scrollOrigin(ref.current) - THREAD_TOP;
+      reportSeenRows(visibleRows(live.layout.geometry, top, top + live.readableHeight), live);
     });
   };
   useEffect(
@@ -1271,8 +1278,6 @@ function TranscriptView({
     if (scrollSkipHeld()) return false;
     const { top, delta } = scrollRef.current;
     if (drawn.at(top, delta, followNow, drawn.shown, drawn.warmAt) !== drawn.key) return false;
-    // A commit's effect keeps the idle stretch (jumpUp.ts `keepSoon`); a skipped one keeps it here.
-    idleKept.current.keepSoon();
     return true;
   };
   const setScrollAt = (top: number, delta?: number) => {
@@ -1301,27 +1306,27 @@ function TranscriptView({
   followingAsked.current = following;
   /// Jump to latest is shown (`behind`): set past JUMP_LATEST_DISTANCE, cleared only at the latest message.
   const jumpShown = useRef(false);
-  /// Jump up (jumpUp.ts): the reader's idle stretch, the pinned mark (per chat, kept across reloads),
-  /// the way back a press holds (second press or Esc returns), and row lookup hints.
-  const [idle] = useState(() => new IdleTracker());
-  /// The same tracker for scroll handlers (a ref keeps them free of render values).
-  const idleKept = useRef(idle);
-  // This chat's stretch (the last chat's is kept first, so coming straight back reads it).
-  idle.open(sessionId, jumpButton);
-
-  const jumpBack = useRef<JumpBack | undefined>(undefined);
-  const [jumpBackHeld, setJumpBackHeld] = useState(false);
-  const jumpBackHeldRef = useRef(jumpBackHeld);
-  jumpBackHeldRef.current = jumpBackHeld;
-  /// Lets go of the way back a Jump up press holds.
-  const dropJumpBack = useCallback(() => {
-    jumpBack.current = undefined;
-    setJumpBackHeld(false);
-  }, [setJumpBackHeld]);
-  const [promptScan] = useState<{ current: PromptScan }>(() => ({
-    current: { length: 0 },
-  }));
-  const [jumpUpHint] = useState(() => ({ current: -1 }));
+  /// The first unseen row's read, picked up where the last render stopped (jumpControl.ts `firstUnseen`).
+  const unseenScan = useRef<UnseenScan>(emptyUnseenScan());
+  /// The reader asked for the latest message (Jump to latest, End, a send): the rows they skipped on
+  /// the way are theirs to have passed, so what is in view counts as seen whatever lies above, and
+  /// the control never comes back up at the bottom (Leo, 2026-11-12: "it appears again", #42032).
+  /// Their next move up or absence lets go of it: a later unattended turn is new again.
+  const caughtUp = useRef(false);
+  useLayoutEffect(() => {
+    const attention = pageAttention();
+    const doc = ref.current?.ownerDocument ?? document;
+    const clearWhenAway = () => {
+      if (doc.visibilityState === "hidden" || attention?.present() === false) caughtUp.current = false;
+    };
+    const unsubscribe = attention?.subscribe(clearWhenAway);
+    doc.addEventListener("visibilitychange", clearWhenAway);
+    clearWhenAway();
+    return () => {
+      unsubscribe?.();
+      doc.removeEventListener("visibilitychange", clearWhenAway);
+    };
+  }, []);
   /// The turns the unread line holds back (sinceNews.ts `SinceTurnHold`).
   const [sinceHold] = useState(() => new SinceTurnHold());
   /// The offset Jump up just set, so its scroll event is not taken for the reader's stop.
@@ -4590,11 +4595,8 @@ function TranscriptView({
   );
   // The run of mounted rows the reader sees.
   const view = visibleLayoutRange(layout, shownTop, height);
-  // Overscan rows are mounted for smooth scrolling but unseen by the reader.
+  // The rows the reader sees, without the overscan rows mounted for smooth scrolling (#65320's clip below starts here).
   const onScreen = visibleLayoutRange(layout, shownTop, height, 0);
-  useLayoutEffect(() => {
-    reportSeenRows(onScreen, rows, sessionId, onSeenRows);
-  });
   const range = ahead.find((each) => each.first <= view.first && view.first < each.last) ?? view;
   // Rows a viewport either side of the reader also mount, in a deferred render between frames, so a
   // scroll finds them drawn and measured. A jump past them mounts only what it shows.
@@ -5075,6 +5077,7 @@ function TranscriptView({
       scrolledTo.current = { top: 0, atLatest: false };
       seenAnchor.current = undefined;
       heldPlace.current = undefined;
+      caughtUp.current = false;
       scrollPacer.current?.cancel();
       stopJump();
       stopBottomStackFold();
@@ -6452,10 +6455,8 @@ function TranscriptView({
     seenSends.current = sends;
     // The send's ride and its rows are the motion the full rate is for: never cap it.
     renderRate.sent(performance.now());
-    // The reader acted: the pinned Jump up mark goes, an idle stretch starts at the prompt's row once it
-    // comes, and a Jump up way back goes with the ride to the latest (jumpUp.ts).
-    if (jumpButton) dropJumpBack();
-    if (jumpButton) idle.sent(promptScan.current.found);
+    // The reader acted: they are at the latest message, whatever they skipped (`caughtUp`).
+    caughtUp.current = true;
     const node = ref.current;
     if (!node) return;
     if (!didOpenAtLatest.current) {
@@ -6843,27 +6844,10 @@ function TranscriptView({
       });
     followTrace.update(node, layout.totalHeight, scrolledTo.current.atLatest);
     seenAnchor.current = restingAnchor(layoutScrollTop(node), scrolledTo.current.atLatest, layout, rows);
-    // The reader's own scroll: an idle stretch starts where it rests, a third down the view where a
-    // press puts it back (Jump up, jumpUp.ts), the pinned mark goes, and a way back Jump up held is
-    // released.
-    // Only an input that scrolls (userScroll.ts `scrolledByHand`): a press on text holds the view, but a
-    // row settling or page landing inside that hold is not the reader moving.
-    // Jump up's own move (`placeView`) lands inside the press's input hold, so it reads as the
-    // reader's: its glide offsets and landing are not stops, and it keeps its way back.
-    const placed = placedTop.current;
-    placedTop.current = undefined;
-    const byHand = !programmatic && userScrollIntent(node).scrolledByHand();
-    if (byHand && !placing.current && (placed === undefined || Math.abs(next - placed) > 1)) {
-      idle.scrolled(restingAnchor(layoutScrollTop(node) + node.clientHeight / 3, false, layout, rows) ?? undefined);
-      if (jumpBack.current) {
-        jumpBack.current = undefined;
-        setJumpBackHeld(false);
-      }
-    }
-    // A reader's scroll down that brings following back is a move toward the latest row, like a wheel
-    // down while following (`cancelProgrammatic`) or at the end (`reader-end`): it asks to follow through
-    // the input hold. Without it, rows landing at the end inside the hold stayed below the foot until
-    // it ran out, the view following 23 px short of its end.
+    // The reader's own scroll down that brings following back is a move toward the latest row, as a wheel down while
+    // following is (`cancelProgrammatic`) and a wheel at the end is (`reader-end`): it asks to follow through the input
+    // hold it leaves. Without the ask, what landed at the end inside that hold (the turn's last rows as the reader got
+    // back) stayed below the view's foot until the hold ran out, the view following 23 px short of its end.
     if (readerReachedBottom && !followingRef.current) followRequest.current = userScrollIntent(node).request();
     queueScroll(next, scrolledTo.current.atLatest, immediate, "reader-scroll", down?.input ?? null);
     if (onAnchor) {
@@ -6916,10 +6900,11 @@ function TranscriptView({
         follow,
         focusComposer,
         latestLayout,
-        idle,
-        dropJumpBack,
         stopJump,
         rideToLatest,
+        reachedLatest: () => {
+          caughtUp.current = true;
+        },
       },
       focused,
       path,
@@ -6973,34 +6958,19 @@ function TranscriptView({
       },
       top,
     );
-  const pressUp = () =>
-    pressUpWith({
-      ref,
-      jumpBack,
-      setJumpBackHeld,
-      followingRef,
-      jumpToLatest,
-      placeView,
-      upTopRef,
-      latestLayout,
+  /// The jump control's press while it points up: to the line over the first unseen row (`upTarget`,
+  /// below), held by its row, as the row measures on the way. The reader asked for this place, so the
+  /// view stops following (`placeViewWith`).
+  const pressUp = () => {
+    const target = upTargetRef.current;
+    if (!target) return;
+    const hint = { current: -1 };
+    placeView(() => {
+      const { layout: placed, rows: shown } = latestLayout.current;
+      const index = indexOfRow(shown, target.rowId, hint);
+      return (index >= 0 ? placed.geometry.topAt(index) : target.top) - THREAD_TOP;
     });
-  const pressUpRef = useRef(pressUp);
-  pressUpRef.current = pressUp;
-  // Esc goes back while Jump up holds a way back, unless an earlier handler (composer's Stop-arming Esc, menu, picker) called preventDefault.
-  useEffect(() => {
-    if (!jumpBackHeld) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      pressUpRef.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [jumpBackHeld]);
-  // Another chat: its own places (idle stretch loads with it); nothing held from this one.
-  useLayoutEffect(() => {
-    if (jumpBack.current || jumpBackHeldRef.current) dropJumpBack();
-  }, [sessionId, dropJumpBack]);
+  };
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
@@ -7162,9 +7132,14 @@ function TranscriptView({
             (pointer.pointerType === "touch" ? pointer.clientY > pointerY : pointer.clientY < pointerY)) ||
           (touch !== undefined && touchY !== undefined && touch.clientY > touchY));
       const downInput = readerDownInput(event, pointer, touch);
-      if (movingUp) readerDown.current = undefined;
-      else if (downInput) readerDown.current = { at: performance.now(), input: downInput };
-      // A wheel or key down at the scroller's end scrolls nothing and sends no scroll event: the reader is at the latest row, so follow again. Not a pressed drag (text selection), nor a key a control keeps (thread rail arrows): only keys on the transcript or page.
+      if (movingUp) {
+        readerDown.current = undefined;
+        caughtUp.current = false;
+      } else if (downInput) readerDown.current = { at: performance.now(), input: downInput };
+      // A wheel or key down at the scroller's end, where the browser scrolls nothing and sends no
+      // scroll event: the reader is at the latest row, so it follows again from here. A pressed drag
+      // (selecting text near the end) is not a move to the latest row, nor a key a control keeps (the
+      // thread rail's arrows walk its prompts): only a key on the transcript itself or the page.
       if (
         downInput &&
         (event?.type === "wheel" ||
@@ -7787,10 +7762,6 @@ function TranscriptView({
   };
   // Jump to latest stays shown once far behind, avoiding flicker near the threshold.
   const below = layout.totalHeight - height - (renderScroll.top - origin);
-  useLayoutEffect(() => {
-    scrollInputs.current = { layout, rows, height, lift, session: sessionId, onSeen: onSeenRows };
-    if (ref.current) paintSoftEdges(ref.current, renderScroll.top - origin, below, renderFollowing);
-  });
   // A fold closed at the very bottom pins the view to its end each frame (`beginBottomStackFold`; an open
   // grows down and stops following): a mid-fold render laid out ahead of that pin is not the reader falling
   // behind and must not bring the arrow up (Leo, 2026-11-06: "way too discontinuous", the arrow came up
@@ -7799,14 +7770,6 @@ function TranscriptView({
   if (renderFollowing || below <= FOLLOW_BOTTOM_DEADBAND_PX) jumpShown.current = false;
   else if (below > JUMP_LATEST_DISTANCE && !bottomStackFold.current) jumpShown.current = true;
   const behind = jumpShown.current;
-  // Jump up (jumpUp.ts): where the reader left off, while off screen. The unread "New" line while unread,
-  // else the mark their idle stretch pinned once a screen of new content came in below it. Only the
-  // reader's acts move it; layout and rows just measure.
-  const unreadView = useSyncExternalStore(
-    jumpUpOn ? subscribeUnread : NO_SUBSCRIPTION,
-    jumpUpOn ? readUnread : NO_UNREAD,
-    jumpUpOn ? readUnread : NO_UNREAD,
-  );
   const sinceIndex = sinceKey !== undefined ? indexOfRow(rows, SINCE_DIVIDER, sinceHint) : -1;
   const sinceRow = sinceIndex >= 0 ? rows[sinceIndex] : undefined;
   // Whether anything new is under the line (sinceNews.ts): a quiet one draws no line, banner or Jump up
@@ -7831,44 +7794,76 @@ function TranscriptView({
     noteUnreadCount(sinceKey, sinceMessages);
   }, [sinceKey, sinceRow, sinceHasNews, sinceMessages]);
   const jumpUp = jumpButton && jumpUpOn;
-  const ownPrompt = jumpUp ? lastOwnPrompt(rows, promptScan, promptAuthor) : undefined;
-  // The stretch's place row is read each render: its hint keeps the lookup O(1) while rows append.
-  const idleNow = idle.settle({
-    topOf: (place) => {
-      const index = indexOfRow(rows, place.rowId, idle.hint);
-      return index >= 0 ? layout.geometry.topAt(index) + place.offset : undefined;
-    },
-    rows,
-    heightAt: (index) => layout.geometry.heightAt(index),
-    indexOf: (place) => indexOfRow(rows, place.rowId, idle.hint),
-    totalHeight: layout.totalHeight,
-    viewHeight: height,
-    lastPrompt: ownPrompt?.id,
+  // The cursor as the client last moved it (conversation/readThroughState.ts), never behind the
+  // snapshot's: it moves without a pane render, including the cursor established on first open.
+  const readThroughNow = useCallback(() => readThroughOf(sessionId), [sessionId]);
+  const movedThrough = useSyncExternalStore(subscribeReadThrough, readThroughNow, readThroughNow);
+  const through =
+    readThrough === undefined
+      ? movedThrough
+      : movedThrough === undefined
+        ? readThrough
+        : Math.max(readThrough, movedThrough);
+  const unseenIndex =
+    jumpButton || onSeenRows ? firstUnseen(rows, through, unseenScan, promptAuthor, sessionId ?? "") : -1;
+  // The reader went to the latest message (`caughtUp`), read once per render.
+  const caught = caughtUp.current;
+  // The rows the reader sees, in layout px: rows draw THREAD_TOP under their layout tops, and the
+  // floating tab row and the dock cover the view's edges.
+  const viewTop = shownTop - THREAD_TOP;
+  const readableHeight = height - topInset - dockSpace;
+  const geometry = layout.geometry;
+  const seenView =
+    jumpButton || onSeenRows ? visibleRows(geometry, viewTop, viewTop + readableHeight) : { first: 0, last: -1 };
+  // One control, three states (jumpControl.ts): up after a screen of unseen content, Jump to
+  // latest while away from the latest message, else hidden. The single look draws Jump to latest alone.
+  const [pairLook] = useState(() => experimentArm(jumpPairLook));
+  const firstAbove = jumpUp && pairLook !== "single" && !caught && unseenIndex >= 0 && unseenIndex < seenView.first;
+  const unseenAbove = useMemo(
+    () => firstAbove && hasUnseenViewport(rows, geometry, unseenIndex, through, readableHeight, promptAuthor),
+    [firstAbove, rows, geometry, unseenIndex, through, readableHeight, promptAuthor],
+  );
+  const control: JumpControl = jumpButton
+    ? jumpControl({
+        unseenAbove,
+        behind,
+        asks: needsYou?.count ?? 0,
+        asksElsewhere: needsYou?.elsewhere ?? 0,
+      })
+    : { kind: "hidden" };
+  // A hidden control fades out as what it last was, so it does not flip arrow as it goes.
+  const lastControl = useRef<JumpControl>({ kind: "latest" });
+  const drawnControl = control.kind === "hidden" ? lastControl.current : control;
+  useLayoutEffect(() => {
+    lastControl.current = drawnControl;
   });
-  const upTarget = jumpUp
-    ? jumpUpTarget(sinceRow && unreadPending(sinceKey, unreadView) ? SINCE_DIVIDER : undefined, idleNow.mark)
-    : undefined;
-  // The stretch's place and mark are kept for the chat's next load (reload, update, restart): written on
-  // change after a hand scroll settles (IdleTracker.keepSoon), and at once when the pane goes.
-  useEffect(() => idle.keepSoon());
-  useEffect(() => () => idle.keepNow(), [idle]);
-  const upIndex = upTarget ? indexOfRow(rows, upTarget.rowId, jumpUpHint) : -1;
-  const upTop = upIndex >= 0 ? layout.geometry.topAt(upIndex) + (upTarget?.offset ?? 0) : undefined;
-  const upOff = placeOffView(upTop, {
-    shownTop,
-    height,
-    threadTop: THREAD_TOP,
-    topInset,
-    dockSpace,
+  // Where a press goes: the "New" line when it sits just over the first unseen row (only rows that
+  // never count between them, the reader's own prompt), else that row.
+  const upRow = unseenIndex >= 0 ? lineOver(rows, unseenIndex, sinceIndex, promptAuthor) : -1;
+  const upTarget = upRow >= 0 ? { rowId: rows[upRow]!.id, top: layout.geometry.topAt(upRow) } : undefined;
+  const [upBadge] = useState(() => experimentArm(jumpUpBadge));
+  const upTurns = drawnControl.kind === "up" && upBadge === "count" ? unseenTurns(rows, unseenIndex) : 0;
+  useLayoutEffect(() => {
+    const inputs: ScrollInputs = {
+      layout,
+      rows,
+      height,
+      readableHeight,
+      lift,
+      unseen: caught ? -1 : unseenIndex,
+      promptAuthor,
+      session: sessionId,
+      onSeen: onSeenRows,
+    };
+    scrollInputs.current = inputs;
+    if (ref.current) paintSoftEdges(ref.current, renderScroll.top - origin, below, renderFollowing);
+    reportSeenRows(seenView, inputs);
   });
-  // One control at a time: while Jump to latest shows, Jump up waits (Leo, 2026-11-12: the two stacked are
-  // "a bit extra"). A held way back is still Esc's, and Jump to latest goes there too.
-  const latestShown = jumpButton && (behind || (needsYou?.elsewhere ?? 0) > 0);
-  const upShown = jumpUp && !latestShown && jumpUpShown(upOff, jumpBackHeld);
-  // Everything this render drew from the scroll offset, as one key, computed as the render above does it
-  // (`ahead`, `view`, `onScreen`, `range`, `warmAt`, `flingMount`, `warm`, `history`, `standIns`, `behind`,
-  // soft edges): a scroll frame with the same key commits nothing (`scrollUnchanged`). O(log rows). Jump up
-  // reads the offset each render (`upOff`), so it never skips.
+  // Everything this render drew from the scroll offset, as one key, worked out as the render above
+  // works it out (`ahead`, `view`, `onScreen`, `range`, `warmAt`, `flingMount`, `warm`, `history`,
+  // `standIns`, `behind`, the soft edges):
+  // a scroll frame whose offset gives the same key commits nothing (`scrollUnchanged`). O(log rows):
+  // a few searches of the layout. The jump control reads the offset each render (`unseenAbove`), so it never skips.
   // perf-hot: 0.1ms transcript-scroll-frame
   const scrollDrawsAt = (top: number, delta: number, followed: boolean, shownBefore: boolean, held?: string) => {
     const at = ref.current ? scrollOrigin(ref.current) : 0;
@@ -7941,13 +7936,13 @@ function TranscriptView({
       scrollPacer.current?.enqueue({ top: scrollRef.current.top, atLatest: followingRef.current });
   });
   // What a press reads (`pressUp`), as of the last commit.
-  const upTopRef = useRef({ top: upTop, place: upTarget });
+  const upTargetRef = useRef<{ rowId: string; top: number } | undefined>(undefined);
   useLayoutEffect(() => {
-    upTopRef.current = { top: upTop, place: upTarget };
+    upTargetRef.current = upTarget;
   });
-  // The button's own `shown` (JumpToLatest below), reported once per change so the toast deck moves in the
-  // same frame the button fades.
-  const jumpVisible = latestShown;
+  // The button's own `shown` (JumpToLatest below), reported once per change so the pane's toast deck
+  // moves in the same frame the button starts to fade in or out.
+  const jumpVisible = control.kind !== "hidden";
   const jumpShownReport = useRef(onJumpShownChange);
   useLayoutEffect(() => {
     jumpShownReport.current = onJumpShownChange;
@@ -8048,8 +8043,11 @@ function TranscriptView({
   // One identity for the pane's life: a wheel tick re-renders the transcript, and a new handler each time
   // redrew Jump to latest too (render-counts.bench.ts `scroll`).
   const onJumpLatest = useStableCallback((focused: boolean) => {
-    // One press, one move: to the latest message if this chat's ask waits there (or none is
-    // open), else to the next chat's ask. With no ask open it is Jump to latest, regardless of `behind`.
+    // Pointing up (an unseen row above the view): to that row, not the latest message.
+    if (control.kind === "up") return pressUp();
+    // One press, one move: to the latest message when this chat's ask waits there (or no
+    // ask is open), else straight to the next chat's ask.
+    // With no ask open it is Jump to latest, whatever the last render read for `behind`.
     const asks = needsYou?.count ?? 0;
     const here = asks - (needsYou?.elsewhere ?? 0);
     const scroll = asks === 0 || (behind && here > 0);
@@ -8074,7 +8072,6 @@ function TranscriptView({
     origin,
     renderFollowing,
     jumpButton,
-    behind,
     dockSpace,
     corner,
     dockHoles,
@@ -8118,10 +8115,8 @@ function TranscriptView({
     sinceRow,
     clearTop,
     sinceIndex,
-    jumpUp,
-    upShown,
-    jumpBackHeld,
-    pressUp,
+    jumpVisible,
+    up: drawnControl.kind === "up" ? { badge: upBadge, turns: upTurns } : undefined,
     working,
     onJumpLatest,
     needsYou,
