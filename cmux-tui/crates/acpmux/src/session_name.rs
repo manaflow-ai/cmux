@@ -138,6 +138,18 @@ pub fn ambiguous(key: &str, matched: &[String]) -> crate::rpc::RpcError {
     .with_data(serde_json::json!({"reason": "ambiguous_session", "candidates": shown}))
 }
 
+/// The refusal for `key` that names no session, only starting the name of `one` (`NAME (ID)`):
+/// a name prefix is never delivered to, even when one session has it (an id prefix still names
+/// its session). 2026-12-02: a reply to `studio-2` went to `studio-2-wifi`.
+pub fn prefix_only(key: &str, one: &str) -> crate::rpc::RpcError {
+    crate::rpc::RpcError::invalid_params(format!(
+        "no session is named {key:?}; it only starts the name of {one}: use the full name or the id"
+    ))
+    .with_data(
+        serde_json::json!({"reason": "ambiguous_session", "prefixOnly": true, "candidates": [one]}),
+    )
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "session_name_tests.rs"]
 mod tests;

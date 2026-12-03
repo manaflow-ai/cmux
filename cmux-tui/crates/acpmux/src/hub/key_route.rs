@@ -1,9 +1,9 @@
 //! Part of `Hub`; see `hub/mod.rs`. One rule for the session a bare key names, on this machine
 //! and its peers alike (Leo, 2026-10-30: "various not as ergonomic/one-command-y as i'd liike set
 //! of commands for interacting with stuff"): a whole name or an id prefix names the one live
-//! session that has it across this daemon and every peer it lists (a name prefix still names a
-//! session here when nothing else matches, as it always did; a sub-session's short name, on any
-//! host, comes next; last, the whole name without case or separators). A name in another case
+//! session that has it across this daemon and every peer it lists (a name that only starts with
+//! the key is refused with every session it might mean, never delivered to, even when it is the
+//! one: 2026-12-02; a sub-session's short name, on any host, comes next; last, the whole name without case or separators). A name in another case
 //! comes right after an exact one (`crate::name_match`: Leo, 2026-11-05, "stuff like that should
 //! work better yes"), and `HOST/NAME` reads its host the same way. Several live matches are
 //! refused with each one's `HOST/NAME`; nothing is picked silently, and a session here does not
@@ -103,8 +103,16 @@ impl Hub {
                 .into_iter()
                 .find(|tier| !tier.is_empty())
                 .unwrap_or_default()
+        } else if named.is_empty() && cased.is_empty() && !prefixed.is_empty() {
+            // A name here that only starts with the key is no session's name: refused with
+            // every session the key might mean, never delivered (2026-12-02: a
+            // reply to `acpmux send 'studio-2'`, the host's name a notice signed with, went
+            // to the one live session `studio-2-wifi`).
+            let all: Vec<Candidate> =
+                [prefixed, short, short_cased, spaced].into_iter().flatten().collect();
+            return Err(prefix_only(key, &all));
         } else {
-            [named, cased, prefixed, short, short_cased, spaced]
+            [named, cased, short, short_cased, spaced]
                 .into_iter()
                 .find(|tier| !tier.is_empty())
                 .unwrap_or_default()
@@ -281,6 +289,10 @@ impl Hub {
             return Ok(None);
         }
         let tier: Vec<Candidate> = best.into_iter().map(|(_, _, c)| c).collect();
+        if first.1 == Step::Prefix {
+            // `HOST/NAME` whose NAME only starts a session's name there: refused, as a bare one.
+            return Err(prefix_only(key, &tier));
+        }
         pick(key, &tier).map(|c| c.map(|c| c.route.clone()))
     }
 
@@ -446,6 +458,25 @@ pub(crate) fn pick<'a>(
         [one] => Ok(Some(one)),
         many => Err(ambiguous(key, many)),
     }
+}
+
+/// The refusal for `key` naming no session exactly, only starting the names of `found`: several
+/// as [`ambiguous`]; one too, with `prefixOnly`, since a name that only starts with the key is no
+/// session's name. Either way each is listed as `HOST/NAME` (live ones, else all).
+fn prefix_only(key: &str, found: &[Candidate]) -> RpcError {
+    let live: Vec<&Candidate> = found.iter().filter(|c| !c.closed).collect();
+    let many: Vec<&Candidate> = if live.is_empty() { found.iter().collect() } else { live };
+    if many.len() != 1 {
+        return ambiguous(key, &many);
+    }
+    let choices = choices(&many);
+    let one = choices[0]["use"].as_str().unwrap_or_default();
+    RpcError::invalid_params(format!(
+        "no session is named {key:?}; it only starts the name of {one}: name it to send there"
+    ))
+    .with_data(json!({
+        "reason": AMBIGUOUS, "prefixOnly": true, "session": key, "count": 1, "choices": choices,
+    }))
 }
 
 /// A refusal's `choices`: each candidate's host, name, route, status and the key to `use`

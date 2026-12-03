@@ -2913,10 +2913,9 @@ impl Hub {
         if let Some(s) = sessions.get(key) {
             return Ok(s.clone());
         }
-        // Names are read under each session's meta lock, never cloned: a
-        // clone of every meta took ~45 ms with 2,500 sessions, on each Stop
-        // (`acpmux session cancel NAME`) and every other call by name. One
-        // pass sorts them into the tiers below.
+        // Names are read under each session's meta lock, never cloned: a clone of every meta took
+        // ~45 ms with 2,500 sessions, on each Stop (`acpmux session cancel NAME`) and every other
+        // call by name. One pass sorts them into the tiers below.
         let bare = !key.contains('/');
         let (mut by_name, mut by_segment, mut by_prefix) = (Vec::new(), Vec::new(), Vec::new());
         for s in sessions.values() {
@@ -3004,7 +3003,8 @@ impl Hub {
             }
         }
         match by_prefix.len() {
-            1 => Ok(by_prefix.remove(0)),
+            1 if by_prefix[0].id.starts_with(key) => Ok(by_prefix.remove(0)), // `prefix_only`
+            1 => Err(crate::session_name::prefix_only(key, &named(&by_prefix)[0])),
             0 => Err(crate::session_name::not_found(key, &[])),
             _ => Err(tied(named(&by_prefix))),
         }
