@@ -77,10 +77,18 @@ public struct WorkspacesList: View {
     /// The rows' status gutter (32 pt at Large): the separators, section
     /// titles, group titles and Mac lines start after it, at the text column.
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Room the floating New Task button needs under the last row.
+    @Environment(\.cmuxMobileFloatingBottomRoom) private var bottomRoom
     private var gutter: CGFloat { CmuxMobileListColumn.plain(typeSize).text }
-    /// Scrolls the UIKit list and reads its visible area (unfolding scrolls
-    /// when the first new row would open below it).
-    @State private var listControl = WorkspacesListControl()
+    /// Scrolls the list and reads its visible area (unfolding scrolls when the first new row would
+    /// open below it, Reveal in List, the close popover at accessibility sizes).
+    @State private var listControl = PagedListControl<String>()
+    /// The list's rows on ``PagedList``: the list and its search results, each its own windowed model.
+    @State private var feeds = WorkspacesFeeds()
+    /// The list's scroll view (its insets and offset, a revealed row's cell).
+    @State private var listView = WorkspacesListHook.Ref()
+    /// Reveal Workspace in List: the row whose fill flashes once it is in view.
+    @State var revealFlash: String?
     /// Settings → Compact Workspace List.
     @AppStorage(CmuxMobilePreferences.Key.compactWorkspaceList) private var compactList = false
     /// Each row's frame in the list (read on demand, never drawn from).
@@ -463,10 +471,9 @@ public struct WorkspacesList: View {
             .accessibilityIdentifier("workspaces.loading")
     }
 
-    /// The inbox as the UIKit list shows it: one collection view with a
-    /// diffable data source (`WorkspacesCollection`), fed plain values. The
-    /// empty states, the placeholders and the close popover's anchor stay
-    /// SwiftUI over it.
+    /// The inbox as the list shows it: one ``PagedList`` (a windowed model over
+    /// ``WorkspacesListSource``), fed plain values. The empty states, the
+    /// placeholders and the close popover's anchor stay SwiftUI over it.
     /// The rows and the subtitle over them: `WorkspacesListRows`'s body, so the workspaces it
     /// reads re-run it alone.
     func rows() -> some View {
@@ -476,8 +483,7 @@ public struct WorkspacesList: View {
     }
 
     private func list(_ inbox: WorkspaceInbox) -> some View {
-        WorkspacesCollection(model: listModel(inbox), actions: collectionActions, control: listControl,
-                             membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
+        pagedList(listModel(inbox))
             // Under the bars, as the Feed's list: UIKit insets the content by them.
             .ignoresSafeArea(.container, edges: .vertical)
             .overlay(alignment: .topLeading) { closeAnchor }
@@ -528,6 +534,8 @@ public struct WorkspacesList: View {
         /// listed Mac's groups as it lists them (a group made or deleted on the Mac), in Mac order only.
         var groupsRevision: Int
         var macGroups: [String: [MacWorkspaceGroup]]
+        /// Reveal Workspace in List's row, while its flash shows.
+        var revealedWorkspaceID: String?
     }
 
     /// Sections and items for the collection, built once per change of their input.
@@ -545,7 +553,8 @@ public struct WorkspacesList: View {
                                    pending: store.pendingWorkspaceIDs, tracks: store.tracksMacData, compact: compactList,
                                    grouping: grouping, unfolded: unfolded, searching: !query.isEmpty, scopeMacID: scope.macID,
                                    typeSize: typeSize, canReconnect: reconnect != nil, sameNames: sameNames,
-                                   groupsRevision: creator.groupsRevision, macGroups: macGroups)
+                                   groupsRevision: creator.groupsRevision, macGroups: macGroups,
+                                   revealedWorkspaceID: revealFlash)
         let patch = inboxMemo.lastPatch
         let version = inboxMemo.builds
         return listMemo.value(input, patch: { last, model in
@@ -569,6 +578,7 @@ public struct WorkspacesList: View {
                 let key = WorkspacesListModel.rowID(id)
                 guard case .row? = model.items[key], let ws = inbox.workspace(id) else { continue }
                 model.items[key] = .row(rowModel(ws, inbox, input.names, rights: input.rights[ws.macID] ?? .none,
+                                                 revealed: ws.id == input.revealedWorkspaceID,
                                                  pending: input.pending, tracks: input.tracks))
                 items.insert(key)
             }
@@ -629,7 +639,8 @@ public struct WorkspacesList: View {
         func rows(_ list: [Workspace]) -> [(String, WorkspacesListItem)] {
             list.map { ws in
                 let mac = rights[ws.macID] ?? .none
-                return (WorkspacesListModel.rowID(ws.id), .row(rowModel(ws, inbox, names, rights: mac, pending: pending, tracks: tracks)))
+                return (WorkspacesListModel.rowID(ws.id), .row(rowModel(ws, inbox, names, rights: mac, revealed: ws.id == input.revealedWorkspaceID,
+                                                                        pending: pending, tracks: tracks)))
             }
         }
         if inbox.allAsleep && !input.searching { add("asleep", [("asleep", .asleep)]) }
@@ -683,21 +694,66 @@ public struct WorkspacesList: View {
         return model
     }
 
-    /// The collection's per-item content and swipe actions, read when a cell
-    /// is configured or swiped.
-    private var collectionActions: WorkspacesCollectionActions {
+    /// The list on the shared infinite-scroll list (``PagedList``, verify/paged-list.md): its rows
+    /// page in from the source as the reader nears the end, at most a window of them stay in memory
+    /// (MEM-CAP), and nothing off screen moves what the reader sees (SH-11). The search results are
+    /// a list of their own (``WorkspacesFeeds``), so clearing the search gives the list back where
+    /// it was (WS-5).
+    private func pagedList(_ model: WorkspacesListModel) -> some View {
+        let searching = !query.isEmpty
+        let feed = feeds.feed(searching: searching, reading: feeds.main.readingRow(listControl, list: listView.list))
+        feed.publish(model, stamp: listMemo.builds &+ listMemo.patches)
         let host = self
-        return WorkspacesCollectionActions(
-            row: { model in WorkspaceListRow(model: model, host: host).equatable() },
-            content: { _, item in host.content(item) },
-            menu: { _, item in host.menu(item) },
-            swipe: { _, item in host.swipeActions(item) },
-            refresh: refresh,
-            scrollBegan: { host.listScrollBegan() }
-        )
+        #if DEBUG
+        // The list rig's reader watch reads the rows through this (ListRowsLookup).
+        ListRowsLookup.register("workspaces.list", ListRowsLookup.Rows(ids: { feed.model.items.map(\.id) },
+                                                                        frame: { listControl.frame(of: $0) },
+                                                                        state: { feed.pagingState }))
+        #endif
+        return PagedList(feed.model, sections: { feed.sections($0) }) { entry in
+            WorkspacesEntryView(item: feed.item(entry), host: host)
+        } empty: {
+            EmptyView()
+        }
+        // The list stays a list with no rows (the page's own empty state draws over it), so the
+        // search drawer, pull to refresh and the reader's place live through an empty search.
+        .pagedHeader { Color.clear.frame(height: 0) }
+        // Room under the last row for the New Task button that floats over the list's bottom, so the
+        // last rows scroll clear of it (the old list's bottom inset).
+        .pagedFooter { Color.clear.frame(height: bottomRoom).accessibilityHidden(true) }
+        .pagedSectionSpacing(Self.sectionSpacing)
+        // At the top, a new row shows at the top in place, as the old list showed it: no frame that
+        // keeps the row being read under the bars, then a slide back to the new row (which also
+        // pulled the search drawer open). Base 393692ec vs head on video, report I7 2026-12-03.
+        .pagedAnimatesNewest(false)
+        // Close and Rename, trailing only (a rightward swipe from the leading edge is the team
+        // sidebar's); a full swipe does nothing, as before.
+        .pagedSwipeActions(allowsFullSwipe: false) { entry in host.swipeActions(feed.item(entry)) }
+        .pagedContextMenu { entry in feed.item(entry).flatMap { host.menu($0) } }
+        // A live reorder (a row into Needs You, an active workspace to the top) waits while the
+        // person scrolls and lands when the list rests (#72460, WS-7).
+        .pagedHoldsReorders()
+        .pagedControl(listControl)
+        .pagedRefreshIfLive(refresh)
+        .pagedIdentifier("workspaces.list")
+        // The screen's content scroll view (search drawer, nav bar edge, tab bar minimize), the old
+        // list's keyboard dismissal, and a drag's start: a press that became a scroll was not a tap,
+        // so its warm ahead lets go (#73099).
+        .background { WorkspacesListHook(identifier: "workspaces.list", ref: listView) { host.listScrollBegan() } }
+        .onChange(of: searching) { _, now in
+            if now {
+                feeds.startSearch(reading: feeds.main.readingRow(listControl, list: listView.list))
+            } else if let row = feeds.endSearch() {
+                // The list where it was before the search (WS-5, WS-PAGE-29), once its rows are back.
+                host.scrollWhenHeld(row, at: .top, animated: false)
+            }
+        }
     }
 
-    private func content(_ item: WorkspacesListItem) -> AnyView {
+    /// The gap between sections, as the SwiftUI list had it (`listSectionSpacing(4)`).
+    static let sectionSpacing: CGFloat = 4
+
+    func content(_ item: WorkspacesListItem) -> AnyView {
         switch item {
         case let .row(model):
             AnyView(WorkspaceListRow(model: model, host: self).equatable())
@@ -723,7 +779,7 @@ public struct WorkspacesList: View {
     }
 
     /// A row's or a group header's long-press menu, built when it opens.
-    private func menu(_ item: WorkspacesListItem) -> UIMenu? {
+    func menu(_ item: WorkspacesListItem) -> UIMenu? {
         switch item {
         case let .row(model): rowMenu(model.workspace.id)
         case let .group(header): groupMenu(header)
@@ -733,23 +789,14 @@ public struct WorkspacesList: View {
 
     /// Close and Rename, trailing only: a rightward swipe from the leading edge
     /// belongs to the team sidebar.
-    private func swipeActions(_ item: WorkspacesListItem) -> UISwipeActionsConfiguration? {
-        guard case let .row(model) = item, model.canManage else { return nil }
+    func swipeActions(_ item: WorkspacesListItem?) -> [PagedListAction] {
+        guard case let .row(model)? = item, model.canManage else { return [] }
         let ws = model.workspace
-        let close = UIContextualAction(style: .destructive, title: "Close") { _, _, done in
-            confirmClose(ws)
-            done(true)
-        }
-        close.image = UIImage(systemName: "xmark")
-        let rename = UIContextualAction(style: .normal, title: "Rename") { _, _, done in
-            startRename(ws)
-            done(true)
-        }
-        rename.image = UIImage(systemName: "pencil")
-        rename.backgroundColor = .systemGray
-        let configuration = UISwipeActionsConfiguration(actions: [close, rename])
-        configuration.performsFirstActionWithFullSwipe = false
-        return configuration
+        let host = self
+        return [
+            PagedListAction("Close", systemImage: "xmark", tint: .red) { host.confirmClose(ws) },
+            PagedListAction("Rename", systemImage: "pencil", tint: Color(uiColor: .systemGray)) { host.startRename(ws) },
+        ]
     }
 
     /// Each listed Mac's name as the list writes it (with its same-name tag),
@@ -763,7 +810,7 @@ public struct WorkspacesList: View {
     /// worked out once per pass: the same answers as `canManage`, `canArrange`
     /// and `canDuplicate` for this workspace.
     private func rowModel(_ ws: Workspace, _ inbox: WorkspaceInbox, _ names: [String: String], rights: WorkspaceCreator.MacRights,
-                          pending: Set<String>, tracks: Bool) -> WorkspaceRowModel {
+                          revealed: Bool = false, pending: Set<String>, tracks: Bool) -> WorkspaceRowModel {
         let status = inbox.status(ws)
         let macName = names[ws.macID]
         let canManage = status != .offline && !pending.contains(ws.id) && rights.manage
@@ -773,7 +820,7 @@ public struct WorkspacesList: View {
                                  offlineMacName: status == .offline ? macName : nil, isStale: inbox.stale.contains(ws.id),
                                  tracksMacData: tracks, canManage: canManage, canArrange: canArrange,
                                  canDuplicate: canManage && !ws.isHome, canMoveUp: moves.up, canMoveDown: moves.down,
-                                 compact: compactList)
+                                 compact: compactList, isRevealed: revealed)
     }
 
     /// A Mac workspace group's header, as its sidebar shows it: a tap folds or
@@ -819,15 +866,68 @@ public struct WorkspacesList: View {
         revealedRequest = store.revealRequest?.id
         guard let ws = store.workspace(id: workspaceID) else { return }
         if let macID = scope.macID, macID != ws.macID { select(.all) }
-        // Out of the search and out of a collapsed group, as the Mac opens the row's folds.
-        if !query.isEmpty { query = "" }
+        // Out of the search and out of a collapsed group, as the Mac opens the row's folds. The search
+        // ends without its scroll back to the row read before it: the reveal's scroll wins.
+        if !query.isEmpty {
+            _ = feeds.endSearch()
+            query = ""
+        }
         if let group = ws.group, group.isCollapsed { creator.setGroupCollapsed(group, on: ws.macID, false) }
         // An offline Mac's rows sit in its fold: open it (`unfolded` is read only for folds).
         unfolded.insert(ws.macID)
+        let id = WorkspacesListModel.rowID(ws.id)
         Task { @MainActor in
-            // The list applies a filter or fold change on the next turn; the row exists then.
+            // The list applies a filter or fold change on the next turn; the row exists then. A row
+            // far from the reader is read into the list's window first.
             await Task.yield()
-            listControl.reveal(WorkspacesListModel.rowID(ws.id))
+            feeds.main.bringIntoWindow(id)
+            // Reduce Motion: the list jumps there. The fill is a fade, not motion: kept either way. A
+            // try that finds the row gone from the window again (the list's reader moved it back)
+            // brings it in again before the next try.
+            scrollWhenHeld(id, at: .center, animated: !UIAccessibility.isReduceMotionEnabled,
+                           beforeRetry: { feeds.main.bringIntoWindow(id) }) { result in
+                guard result == .arrived else { return }
+                revealFlash = ws.id
+                // VoiceOver moves to the revealed row, as the old list's reveal did.
+                if let list = listView.list, let cell = Self.cell(showing: ws.id, in: list) {
+                    UIAccessibility.post(notification: .layoutChanged, argument: cell)
+                }
+                Task { @MainActor in
+                    // The fill holds, then fades (the row's own 1.2 s fade): the old list's 0.4 s hold.
+                    try? await Task.sleep(for: .milliseconds(400))
+                    revealFlash = nil
+                }
+            }
+        }
+    }
+
+    /// The cell drawing workspace `id`'s row (its frame probe is inside it).
+    static func cell(showing id: String, in list: UIScrollView) -> UIView? {
+        func probe(in view: UIView) -> UIView? {
+            if let probe = view as? FrameProbe.Probe, probe.id == id { return probe }
+            for sub in view.subviews { if let hit = probe(in: sub) { return hit } }
+            return nil
+        }
+        var view = probe(in: list)
+        while let current = view, !(current is UICollectionViewCell) { view = current.superview }
+        return view
+    }
+
+    /// Scrolls the list to row `id` once the list holds it: a row just read into the model's window
+    /// reaches the list a run-loop turn or two later (the model applies once per turn, then the list
+    /// draws it), so a `notHeld` asks again on the next turns, a few times, never on a timer.
+    func scrollWhenHeld(_ id: String, at position: PagedListScrollPosition, animated: Bool, tries: Int = 8,
+                        beforeRetry: (() -> Void)? = nil, completion: ((PagedListScrollResult) -> Void)? = nil) {
+        listControl.scrollTo(id, at: position, animated: animated) { result in
+            guard result == .notHeld, tries > 1 else {
+                completion?(result)
+                return
+            }
+            beforeRetry?()
+            DispatchQueue.main.async {
+                scrollWhenHeld(id, at: position, animated: animated, tries: tries - 1, beforeRetry: beforeRetry,
+                               completion: completion)
+            }
         }
     }
 
@@ -841,7 +941,7 @@ public struct WorkspacesList: View {
         // and fits only under a row near the top: bring the row up first, then
         // point at it where it is (round 2 review: it pointed 80 pt off).
         guard typeSize.isAccessibilitySize else { return present() }
-        listControl.scrollTo(WorkspacesListModel.rowID(ws.id), atTop: true, animated: true, completion: present)
+        listControl.scrollTo(WorkspacesListModel.rowID(ws.id), at: .top, animated: true) { _ in present() }
     }
 
     /// The close popover's anchor: a view over the list at the row's place.
@@ -948,12 +1048,17 @@ public struct WorkspacesList: View {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) {
                     if opening { unfolded.insert(fold.mac.id) } else { unfolded.remove(fold.mac.id) }
                 }
-                // Rows opening below the visible area: bring the first into view.
+                // Rows opening below the visible area (above the floating New Task button's room): bring
+                // the first into view. With the button showing, `.visible` would put the row's bottom
+                // at the list's bottom edge, under the button (the room is a footer, not an inset, on
+                // PagedList): the row goes to the middle then.
+                let visibleBottom = listControl.visibleBottom - bottomRoom
                 if opening, let first = fold.workspaces.first,
-                   (rowFrames.frame(of: "fold.\(fold.mac.id)")?.maxY ?? 0) + WorkspaceRow.minHeight > listControl.visibleBottom {
+                   (rowFrames.frame(of: "fold.\(fold.mac.id)")?.maxY ?? 0) + WorkspaceRow.minHeight > visibleBottom {
+                    let position: PagedListScrollPosition = bottomRoom > 0 ? .center : .visible
                     Task { @MainActor in
                         await Task.yield()
-                        listControl.scrollTo(WorkspacesListModel.rowID(first.id), atTop: false, animated: true)
+                        scrollWhenHeld(WorkspacesListModel.rowID(first.id), at: position, animated: true)
                     }
                 }
             case .notConnected, .failed:
@@ -1206,7 +1311,7 @@ struct WorkspacesToolbarHost: View {
 /// A row's inputs as plain values: SwiftUI compares them and skips the row
 /// (its body, menu and accessibility actions) when none changed, so an update
 /// costs O(changed rows), not O(rows).
-struct WorkspaceRowModel: Equatable {
+struct WorkspaceRowModel: Hashable, Codable, Sendable {
     var workspace: Workspace
     var status: WorkspaceStatus
     /// Named on idle rows when Recent mixes several Macs.
@@ -1222,6 +1327,9 @@ struct WorkspaceRowModel: Equatable {
     var canMoveDown: Bool
     /// Settings → Compact Workspace List: the name line only.
     var compact = false
+    /// Reveal Workspace in List's row: the press fill shows, holds, then fades (the old list's
+    /// 0.4 s hold and 1.2 s fade).
+    var isRevealed = false
 }
 
 /// One Workspaces row and what it carries: the tap, the press fill, the
@@ -1244,6 +1352,15 @@ struct WorkspaceListRow: View, Equatable {
         } label: {
             WorkspaceRow(workspace: ws, status: model.status, macName: model.macName, offlineMacName: model.offlineMacName,
                          compact: model.compact)
+                .background {
+                    // A fade, not motion: kept under Reduce Motion too. On at once, off with the fade.
+                    Rectangle()
+                        .fill(theme.colors.fillPressed)
+                        .opacity(model.isRevealed ? 1 : 0)
+                        .animation(model.isRevealed ? nil : .easeOut(duration: 1.2), value: model.isRevealed)
+                        .padding(.horizontal, -20)
+                        .padding(.vertical, -10)
+                }
         }
         // Not the List's cell highlight: it stuck on as a gray pill while a
         // swipe was under way. A press fill that ends when the touch moves.
