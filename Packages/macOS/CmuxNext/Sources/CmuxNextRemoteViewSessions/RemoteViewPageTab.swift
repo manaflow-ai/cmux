@@ -88,7 +88,7 @@ public final class RemoteViewPageTab: BrowserTab {
             contentView = RemoteViewUnavailableView(content: .unavailable(reason))
         }
         Self.live.add(self)
-        remoteViewConnectLogger.notice("remote view page created: awaiting confirmation=\(debugConnect != nil, privacy: .public), session=\(streams, privacy: .public)")
+        remoteViewConnectLogger.notice("remote view page created: awaiting confirmation=\(self.debugConnect != nil, privacy: .public), session=\(self.streams, privacy: .public)")
     }
 
     /// Every live remote view tab, for `remote_view.*` and `debug.remote_view` (weak).
