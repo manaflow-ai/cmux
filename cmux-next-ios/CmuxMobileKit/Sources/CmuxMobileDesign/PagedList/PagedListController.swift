@@ -228,6 +228,30 @@ final class PagedListLayout: UICollectionViewCompositionalLayout {
     override func invalidateLayout(with context: UICollectionViewLayoutInvalidationContext) {
         PLProbeL.time("invalidate") { super.invalidateLayout(with: context) }
     }
+    override func prepare(forCollectionViewUpdates updateItems: [UICollectionViewUpdateItem]) {
+        PLProbeL.counts["updateItems", default: 0] += updateItems.count
+        PLProbeL.time("prepareUpdates") { super.prepare(forCollectionViewUpdates: updateItems) }
+    }
+    override func finalizeCollectionViewUpdates() { PLProbeL.time("finalizeUpdates") { super.finalizeCollectionViewUpdates() } }
+    override var collectionViewContentSize: CGSize { PLProbeL.time("contentSize") { super.collectionViewContentSize } }
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        PLProbeL.time("attrItem") { super.layoutAttributesForItem(at: indexPath) }
+    }
+    override func layoutAttributesForSupplementaryView(ofKind kind: String, at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        PLProbeL.time("attrSupp") { super.layoutAttributesForSupplementaryView(ofKind: kind, at: indexPath) }
+    }
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+        PLProbeL.time("shouldInvBounds") { super.shouldInvalidateLayout(forBoundsChange: newBounds) }
+    }
+    override func initialLayoutAttributesForAppearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        PLProbeL.time("appearing") { super.initialLayoutAttributesForAppearingItem(at: itemIndexPath) }
+    }
+    override func finalLayoutAttributesForDisappearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        PLProbeL.time("disappearing") { super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath) }
+    }
+    override func targetContentOffset(forProposedContentOffset proposedContentOffset: CGPoint) -> CGPoint {
+        PLProbeL.time("targetOffset") { super.targetContentOffset(forProposedContentOffset: proposedContentOffset) }
+    }
     /// Corrections made (tests and the lab).
     private(set) var corrections = 0
     /// Each correction as it is made, with the row or section header it is for (the frame-shift
@@ -830,6 +854,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             self?.configureChrome(cell, id)
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { [weak self] view, indexPath, id -> UICollectionViewCell? in
+            MainActor.assumeIsolated { PLProbeL.counts["cellProvider", default: 0] += 1 }
             switch id {
             case .row(let rowID):
                 // A list cell for the grouped look, and for a list that edits (its delete control).
@@ -848,7 +873,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             [weak self] view, _, indexPath in self?.configureHead(view, footer: true, at: indexPath)
         }
         dataSource.supplementaryViewProvider = { view, kind, indexPath in
-            view.dequeueConfiguredReusableSupplementary(using: kind == UICollectionView.elementKindSectionFooter ? footer : header, for: indexPath)
+            MainActor.assumeIsolated { PLProbeL.counts["suppProvider", default: 0] += 1 }
+            return view.dequeueConfiguredReusableSupplementary(using: kind == UICollectionView.elementKindSectionFooter ? footer : header, for: indexPath)
         }
         spring.target = { [weak self] in self?.newestOffset ?? 0 }
         spring.current = { [weak self] in self?.collectionView.contentOffset.y ?? 0 }
