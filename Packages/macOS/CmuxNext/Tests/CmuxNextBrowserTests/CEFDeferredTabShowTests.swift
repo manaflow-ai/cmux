@@ -37,6 +37,29 @@ import Testing
         #expect(TabSpyShim.ordinaryReloads.isEmpty)
     }
 
+    @Test func gatedReloadReturnsTheNewDocumentAndRejectsDuplicateRequests() throws {
+        let (runtime, root) = try Self.runtime(isolatedReloadSupported: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, tab, _) = try Self.liveHost(runtime)
+        tab.committedURL = URL(string: "cmux-page://cmux.agent/")
+        tab.documentLoaded = true
+        tab.pageBackdropDocument = 7
+
+        #expect(tab.loadedAgentChatDocument == 7)
+        #expect(tab.startIsolatedReload(ofAgentChatDocument: 6) == false)
+        #expect(tab.startIsolatedReload(ofAgentChatDocument: 7) == true)
+        #expect(tab.startIsolatedReload(ofAgentChatDocument: 7) == false)
+        #expect(TabSpyShim.isolatedReloads == [10])
+        #expect(TabSpyShim.ordinaryReloads.isEmpty)
+
+        runtime.handle(.loadStart(browser: 10, url: "cmux-page://cmux.agent/", fromPost: false))
+        tab.pageBackdropDocument = 8
+        runtime.handle(.loadEnd(browser: 10, httpStatus: 200))
+        #expect(tab.loadedAgentChatDocument == 8)
+        #expect(tab.startIsolatedReload(ofAgentChatDocument: 8) == true)
+        #expect(TabSpyShim.isolatedReloads == [10, 10])
+    }
+
     /// A link opens a tab in a pane whose Chromium window is live: it joins as the active tab in the
     /// one `tab_add` (no second activation), layer hosting shows its browser, and the page is placed.
     @Test func aTabJoiningALiveWindowAfterTheFrameIsActivatedOnceAndPlaced() throws {
