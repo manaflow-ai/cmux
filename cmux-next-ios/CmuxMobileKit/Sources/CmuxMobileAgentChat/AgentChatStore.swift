@@ -301,7 +301,8 @@ public final class AgentChatStore {
     public var artifacts: SessionArtifacts {
         let input = ArtifactsInput(turns: turns, subagents: subagents, cwd: summary.cwd)
         if let artifactsCache, artifactsCache.input == input { return artifactsCache.value }
-        let value = SessionArtifacts.collect(turns: input.turns, subagents: input.subagents, cwd: input.cwd)
+        let value = SessionArtifacts.collect(turns: input.turns, subagents: input.subagents, cwd: input.cwd,
+                                             limit: TerminalArtifact.heldLimit)
         artifactsCache = (input, value)
         return value
     }
