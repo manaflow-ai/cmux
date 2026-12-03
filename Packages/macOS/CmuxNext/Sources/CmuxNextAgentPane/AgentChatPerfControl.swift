@@ -116,7 +116,7 @@ public struct AgentChatPerfControl: Sendable {
             guard let value = raw.doubleValue, value.rounded() == value, value >= 1, value <= Double(ComposerMarkLog.capacity) else {
                 throw ControlError.invalidParams(Text.recent)
             }
-            return ComposerMarkLog.shared.report(limit: Int(value))
+            return AgentPaneLaunchTimings.shared.composerMarks.report(limit: Int(value))
         }
         let seconds = try seconds(params)
         guard let raw = params["tab"]?.stringValue, !raw.isEmpty else {

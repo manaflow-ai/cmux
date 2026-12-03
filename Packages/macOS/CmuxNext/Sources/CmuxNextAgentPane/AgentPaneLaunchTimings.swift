@@ -15,6 +15,8 @@ public nonisolated final class AgentPaneLaunchTimings: Sendable {
     // lint:allow singleton: one process-wide launch-mark recorder; marks come from any thread before the App
     // can hand an instance around (the host actor's acpmux lookup, the first page), 17 call sites.
     public static let shared = AgentPaneLaunchTimings()
+    /// The composer's send-to-bubble and drop-to-chip marks from real use, read by `agent.chat.perf {"recent": N}`.
+    public let composerMarks = ComposerMarkLog()
     private struct State {
         var sink: (@Sendable (String, Date) -> Void)?
         var early: [(String, Date)] = []

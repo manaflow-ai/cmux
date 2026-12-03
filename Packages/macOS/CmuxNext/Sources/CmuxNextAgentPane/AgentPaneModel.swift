@@ -753,7 +753,7 @@ public final class AgentPaneModel {
             return AgentPaneReply.success()
         case .composerMark(let mark):
             // A New Tab page's composer is a composer too: its drops and sends count.
-            ComposerMarkLog.shared.record(mark)
+            AgentPaneLaunchTimings.shared.composerMarks.record(mark)
             return AgentPaneReply.success()
         case .inputEchoed(let echoedAt):
             // A New Tab page's composer is not the launch's front chat.

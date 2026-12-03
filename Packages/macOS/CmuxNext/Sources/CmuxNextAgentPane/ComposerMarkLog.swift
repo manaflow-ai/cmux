@@ -13,9 +13,8 @@ import os
 /// A mark is a kind, a duration, counts and sizes. Never message text, file names or paths: the
 /// decoder (cmux-agent-pane-policy page_request.rs) reads no such key, and this type has no place for one.
 public nonisolated final class ComposerMarkLog: Sendable {
-    // lint:allow singleton: one process-wide ring; every chat page of every tab reports into it and the
-    // control socket reads it, with no object that owns both.
-    public static let shared = ComposerMarkLog()
+    // One process-wide ring, held by ``AgentPaneLaunchTimings/composerMarks`` (the process-wide recorder every
+    // chat page of every tab already reaches and the control socket reads), not a singleton of its own.
     /// The marks kept; the oldest go first.
     public static let capacity = 500
 
