@@ -1563,6 +1563,25 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let sliding = direction == .down && spring.isRunning
         passHolds = loaded && !updating && !keeping && !laying
             && (sliding || (scrolling && !followsNewest && !spring.isRunning))
+        // The first pass of a drag from rest or of a slide: no place was taken at rest (reading the
+        // layout there changes when UIKit applies its deferred work, and moved a keyboard ride), so it
+        // starts from the cells as the last frame drew them, which no correction has moved since.
+        if passHolds, place.isEmpty { takePlaceFromDrawnCells() }
+    }
+
+    /// ``place`` from the visible cells' frames as drawn (the last frame's), the first rows whose bottom
+    /// is below the reader's top edge.
+    private func takePlaceFromDrawnCells() {
+        let offset = collectionView.contentOffset.y
+        let top = readerTop
+        let starts = sectionStarts()
+        let cells = collectionView.visibleCells.filter { $0.frame.maxY > top + 0.5 }.sorted { $0.frame.minY < $1.frame.minY }
+        for cell in cells {
+            guard let indexPath = collectionView.indexPath(for: cell),
+                  let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
+            place.append(PlaceRow(id: id, index: flat(indexPath, starts), y: cell.frame.minY - offset))
+            if place.count == 4 { break }
+        }
     }
 
     private func holdAcrossPass() {
@@ -1579,6 +1598,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// layout corrects for on its own).
     private func holdAtPlace() {
         guard !place.isEmpty else { return }
+        // The visible cells as they are now: asking for them makes UIKit create and size the cells that
+        // came into view, which it may otherwise do on the next read of the layout (the measure's own,
+        // after this hold), moving the rows with no correction in this pass (fleet
+        // `trail=m+114.7,m_+74.3,...` with no `L`, `A` or `c`: 189 pt mid-scroll; `@n+0.0,m+54.3,...`
+        // after an update, 128 pt).
+        querying += 1
+        _ = collectionView.indexPathsForVisibleItems
+        querying -= 1
         let offset = collectionView.contentOffset.y
         let edge = collectionView.adjustedContentInset.top
         let starts = sectionStarts()
@@ -1601,10 +1628,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     /// The rows ``place`` keeps as the frame is left: the first ones whose bottom is below the reader's
-    /// top edge (at most four lookups). Also at rest: the first pass of a drag, or of a `.down` list's
-    /// slide, holds the reader where the frame before it left them.
+    /// top edge (at most four lookups). Only while the reader scrolls or the list slides: at rest the
+    /// layout is not read for it (``takePlaceFromDrawnCells()`` starts the next drag or slide).
     private func takePlaceRows() {
         place.removeAll(keepingCapacity: true)
+        guard collectionView.isTracking || collectionView.isDecelerating || spring.isRunning else { return }
         let top = readerTop
         let offset = collectionView.contentOffset.y
         let starts = sectionStarts()
