@@ -133,6 +133,17 @@ jobs:
           [ "$SUBMITTABLE" != true ] || extra=(--submittable)
           python3 scripts/ci/ios_internal_builder.py dispatch --sha "$HEAD_SHA" --base "$BASE_SHA" ${extra[@]+"${extra[@]}"}
 
+      # The builder has failed STALL_STREAK nightly builds in a row (scripts/ci/ios_internal_builder.py
+      # stall_alarm): fail this run, after any dispatch, so feat-cmux-next shows that cmux INTERNAL stopped
+      # shipping. 2026-12-03: seven builds failed over 15 hours behind green decide runs.
+      - name: Fail while cmux INTERNAL is stalled
+        if: steps.plan.outputs.stalled == 'true'
+        env:
+          REASON: ${{ steps.plan.outputs.reason }}
+        run: |
+          echo "::error title=cmux INTERNAL stalled::the INTERNAL builder keeps failing; see the Decide step's annotation ($REASON)"
+          exit 1
+
   # iPhone YOLO: feat-cmux-next plus the named PRs, built by the INTERNAL builder like a nightly.
   yolo:
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && inputs.yolo != ''

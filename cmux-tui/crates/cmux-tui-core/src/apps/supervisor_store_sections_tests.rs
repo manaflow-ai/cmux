@@ -383,3 +383,36 @@ fn a_store_install_without_a_card_digest_gets_read_scopes_only() {
     assert_eq!(weather["grants"], json!(["workspace:read"]), "{weather}");
     assert_eq!(weather["sandboxed"], true, "{weather}");
 }
+
+/// Each listing says whether one click installs the app (`one_click`): only when its card grants
+/// nothing past the tier defaults. The App Store page shows the native consent sheet otherwise,
+/// so a scope past the read scopes is granted only on a sheet that lists it (base red: listings
+/// carried no such mark, and the list card's click granted every scope with no sheet).
+#[test]
+fn a_listing_says_whether_one_click_installs_it() {
+    let f = fixture();
+    let extra = f.state.parent().unwrap().join("extra");
+    write_app(
+        &extra,
+        "weather",
+        "acme/weather",
+        json!({ "workspace:read": "r", "net:api.example.com": "n" }),
+    );
+    write_app(&extra, "reader", "acme/reader", json!({ "workspace:read": "r" }));
+    for dir in ["weather", "reader"] {
+        let path = extra.join(dir).join("cmux-app.json");
+        let mut manifest: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        manifest["repository"] = json!(format!("https://github.com/acme/{dir}"));
+        std::fs::write(&path, manifest.to_string()).unwrap();
+    }
+    f.supervisor.reload_local_apps(&Default::default());
+    let list =
+        f.supervisor.store_call(CLIENT, "apps.catalog.list", json!({}), Origin::Cli).unwrap();
+    let row = |app: &str| {
+        list["listings"].as_array().unwrap().iter().find(|row| row["app"] == app).cloned().unwrap()
+    };
+    assert_eq!(row("acme/weather")["one_click"], false, "{}", row("acme/weather"));
+    assert_eq!(row("acme/reader")["one_click"], true, "{}", row("acme/reader"));
+    assert_eq!(card(&f, "acme/weather")["one_click"], false, "the detail card says it too");
+}

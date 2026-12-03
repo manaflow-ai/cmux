@@ -186,6 +186,7 @@ import { automatedNotice, noticeRowText, shownNoticeBody } from "./conversation/
 import { inboxMessages, inboxText, type InboxMessage, type InboxNotice } from "./conversation/inboxNotice";
 import { newerSurge, surgeCounts, surgeOfEvent, type SurgeHold } from "./conversation/surgeHold";
 import { recapDismissed, rememberRecapDismissed } from "./conversation/recapDismissed";
+import { movedFromRecord } from "./conversation/movedDividerModel";
 import { startedCardsShown } from "./started/startedSessions";
 import { PLAN_BUILD_KIND } from "./planBuild/planBuild";
 import { PlanBuildRows } from "./planBuild/planBuildRows";
@@ -10362,6 +10363,16 @@ export class AcpmuxDirectClient {
           this.streamingActivity = undefined;
           const id = `host-notice-${event.seq}`;
           this.rows.set(id, { id, version: 1, at: event.at, kind: "notice", text: msg.text });
+        }
+      } else if (event.kind === "moved") {
+        // acpmux moved the chat to another machine or cmux Cloud (`server/place_set.rs`): one
+        // centered hairline divider where the handoff happened (`conversation/MovedDivider.tsx`).
+        const moved = movedFromRecord(msg);
+        if (moved) {
+          this.holdAssistantSegment();
+          this.streamingActivity = undefined;
+          const id = `moved-${event.seq}`;
+          this.rows.set(id, { id, version: 1, at: event.at, kind: "moved", moved });
         }
       } else if (event.kind === "policy_unenforced") {
         // The chat's policy is narrower than approve-all and its harness has no asking mode
