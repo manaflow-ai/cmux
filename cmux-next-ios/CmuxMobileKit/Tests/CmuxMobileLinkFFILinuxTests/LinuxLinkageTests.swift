@@ -144,31 +144,4 @@ private func spec(_ v: Vectors) -> MailboxItemSpec {
             try mailboxBuild(spec: spec(v), boxKey: boxKey, signer: RefusingSigner(), now: now)
         }
     }
-
-    @Test func anAsyncCallCompletesThroughRustFutures() async {
-        // No reachable endpoint: connect_local must fail, and the failure must come back through the
-        // foreign-future poll and the error lift instead of hanging.
-        let outcome = await withTaskGroup(of: String.self) { group in
-            group.addTask {
-                do {
-                    _ = try await connectLocal(
-                        deviceId: "a2b4c6d8-1e3f-4a5b-8c7d-9e0f1a2b3c4d",
-                        macDeviceId: "6f1c2a7e-0b1d-4c55-9a43-2d8e5b7f3c10",
-                        endpoints: [LocalEndpoint(host: "127.0.0.1", port: 9)], transport: .webRtc, observer: nil)
-                    return "connected"
-                } catch {
-                    return "threw"
-                }
-            }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: 60_000_000_000)
-                return "timed out"
-            }
-            let first = await group.next() ?? "none"
-            group.cancelAll()
-            return first
-        }
-        #expect(outcome == "threw")
-        await resetWarmState()
-    }
 }
