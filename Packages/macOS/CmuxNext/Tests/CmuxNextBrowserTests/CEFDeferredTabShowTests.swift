@@ -41,23 +41,27 @@ import Testing
         let (runtime, root) = try Self.runtime(isolatedReloadSupported: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let (_, tab, _) = try Self.liveHost(runtime)
-        tab.committedURL = URL(string: "cmux-page://cmux.agent/")
-        tab.documentLoaded = true
-        tab.pageBackdropDocument = 7
+        let chatURL = "cmux-page://cmux.agent/"
+        runtime.handle(.loadStart(browser: 10, url: chatURL, fromPost: false))
+        runtime.handle(.loadEnd(browser: 10, httpStatus: 200))
+        let originalDocument = try #require(tab.loadedAgentChatDocument)
 
-        #expect(tab.loadedAgentChatDocument == 7)
-        #expect(tab.startIsolatedReload(ofAgentChatDocument: 6) == false)
-        #expect(tab.startIsolatedReload(ofAgentChatDocument: 7) == true)
-        #expect(tab.startIsolatedReload(ofAgentChatDocument: 7) == false)
+        #expect(!tab.startIsolatedReload(ofAgentChatDocument: originalDocument - 1))
+        #expect(tab.startIsolatedReload(ofAgentChatDocument: originalDocument))
+        #expect(!tab.startIsolatedReload(ofAgentChatDocument: originalDocument))
         #expect(TabSpyShim.isolatedReloads == [10])
         #expect(TabSpyShim.ordinaryReloads.isEmpty)
 
-        runtime.handle(.loadStart(browser: 10, url: "cmux-page://cmux.agent/", fromPost: false))
-        tab.pageBackdropDocument = 8
+        runtime.handle(.loadStart(browser: 10, url: chatURL, fromPost: false))
+        #expect(tab.loadedAgentChatDocument == nil)
+        #expect(!tab.startIsolatedReload(ofAgentChatDocument: originalDocument))
         runtime.handle(.loadEnd(browser: 10, httpStatus: 200))
-        #expect(tab.loadedAgentChatDocument == 8)
-        #expect(tab.startIsolatedReload(ofAgentChatDocument: 8) == true)
+        let reloadedDocument = try #require(tab.loadedAgentChatDocument)
+        #expect(reloadedDocument > originalDocument)
+        #expect(!tab.startIsolatedReload(ofAgentChatDocument: originalDocument))
+        #expect(tab.startIsolatedReload(ofAgentChatDocument: reloadedDocument))
         #expect(TabSpyShim.isolatedReloads == [10, 10])
+        #expect(TabSpyShim.ordinaryReloads.isEmpty)
     }
 
     /// A link opens a tab in a pane whose Chromium window is live: it joins as the active tab in the
