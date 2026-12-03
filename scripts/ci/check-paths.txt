@@ -59,6 +59,10 @@ scripts/cmux-next/prepush-gate.py
 scripts/ci/crash_class_fast_gate.py
 scripts/ci/crash-class-gate.sh
 scripts/ci/pr_owned_findings.py
+# the verify-local gate, and the recipe it loads from the merge (verify-local.py's CHECKS and CHECK_INPUTS pick
+# which checks a pull request's changed paths select)
+scripts/ci/fast_gate_verify_local.py
+scripts/verify-local.py
 scripts/ci/palette_coverage_gate.py
 scripts/measure/tests/empty-array-bash32.test.py
 scripts/ci/settings_catalog_keys.py

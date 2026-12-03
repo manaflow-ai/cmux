@@ -118824,7 +118824,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : "linkPlacement",
+      "default" : "backgroundTab",
       "default_label" : null,
       "group" : {
         "key" : "settings.group.links",

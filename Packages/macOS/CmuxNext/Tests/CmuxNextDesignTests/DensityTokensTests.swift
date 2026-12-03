@@ -66,10 +66,10 @@ import Testing
         let tokens = preset.tokens
         let t = preset.scaleFactor
         func half(_ value: Double) -> Double { (value * 2).rounded() / 2 }
-        // Default alone sets its toolbar buttons' and star plate's sides (Compact's padding on its 34 pt bar). No density sets
-        // a gap of its own for the omnibar row: the strip padding is the one gap (Lawrence 2026-11-30).
-        let defaultOnly: Set = ["omnibarButtonSize", "omnibarStarPlateSize"]
-        #expect(tokens.tokens["omnibarRowGap"] == nil && tokens.tokens["tabToOmnibarGap"] == nil)
+        // Default alone sets its toolbar buttons' and star plate's sides (Compact's padding on its 34 pt bar); Default and the
+        // densities above it Chrome's omnibar row gap (`chromeToolbarGap`); Compact alone its gap from the tabs to the omnibar
+        // (`tabToOmnibarGap`, its strip padding and 1 pt).
+        let defaultOnly: Set = ["omnibarButtonSize", "omnibarStarPlateSize", "omnibarRowGap", "tabToOmnibarGap"]
         #expect(Set(tokens.tokens.keys).subtracting(defaultOnly) == Set(reference.tokens.keys).subtracting(defaultOnly))
         let rows: [DensityPreset: Double] = [.ultraCompact: 24, .compact: 28, .cozy: 30, .comfortable: 32, .spacious: 36]
         let row = try #require(rows[preset])
@@ -79,6 +79,7 @@ import Testing
         // and Spacious's half point more (`spaciousGapNudge`) for its half-point bar.
         let nudge = preset == .spacious ? DensityPreset.spaciousGapNudge : 0
         let gap = t >= 1 ? half(DensityPreset.defaultStripPadding * t) + nudge : half(3 * t)
+        #expect(tokens.tokens["omnibarRowGap"] == (t >= 1 ? half(DensityPreset.chromeToolbarGap * t) + nudge : nil))
         #expect(tokens.tokens["browserRowGap"] == gap)
         #expect(tokens.tokens["tabStripHeight"] == row + 2 * gap)
         #expect(tokens.spacing == t)
