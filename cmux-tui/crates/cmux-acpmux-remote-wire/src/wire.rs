@@ -51,8 +51,7 @@ pub struct Config {
     pub serves_fork: bool,
     /// The app notes this chat's names on its tab and workspace (`chatNoted`).
     pub notes_chat: bool,
-    /// `serves_login`, `serves_side` and `serves_fork` are the live daemon's answer (its
-    /// `Identify`), so an attached wire's `initialize` asks the client nothing.
+    /// The `serves_*` flags are the live daemon's answer: `initialize` asks the client nothing.
     pub known_capabilities: bool,
 }
 
@@ -252,14 +251,11 @@ impl Wire {
             cfg.start = false;
             cfg.milestone = false;
             cfg.machine_login = false;
-            if !cfg.known_capabilities {
-                cfg.serves_login = false;
-                cfg.serves_side = false;
-                cfg.serves_fork = false;
-            }
+            let known = cfg.known_capabilities;
+            (cfg.serves_login, cfg.serves_side, cfg.serves_fork) =
+                (known && cfg.serves_login, known && cfg.serves_side, known && cfg.serves_fork);
         } else {
-            // A new chat's wire always knows its machine's capabilities (the host's own read).
-            cfg.known_capabilities = true;
+            cfg.known_capabilities = true; // a new chat's wire: the host's own read
             cfg.machine_login = cfg.machine_login && cfg.machine_sign_in;
         }
         Self {
@@ -607,19 +603,13 @@ impl Wire {
         // `acp.trust.set` listed: the person answers the folder question here (acpmux never
         // lists it, so a remote browser's page still cannot).
         let extensions = if self.cfg.trust { vec!["acp.trust.set"] } else { Vec::new() };
-        // Known capabilities (a new chat's, or the live daemon's) stand in for the client's read.
         let ask = self.has_client && !self.cfg.known_capabilities;
         // `agent_login_machine`: a chat with no session yet signs its agent in on its machine.
         let sessionless = !self.has_client && self.cfg.machine_login;
         if !self.cfg.owner_cloud && !ask {
-            let result = initialized(
-                &extensions,
-                false,
-                self.cfg.serves_login,
-                self.cfg.serves_side,
-                self.cfg.serves_fork,
-                sessionless,
-            );
+            let cfg = &self.cfg;
+            let (login, side, fork) = (cfg.serves_login, cfg.serves_side, cfg.serves_fork);
+            let result = initialized(&extensions, false, login, side, fork, sessionless);
             return self.reply(fx, &id, &result);
         }
         let task = self.task(Kind::Init { id, extensions, sessionless }, false);
