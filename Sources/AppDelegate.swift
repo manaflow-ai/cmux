@@ -2278,10 +2278,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     await cleanupTask.value
                     guard !Task.isCancelled else { return }
                 }
-                for cleanupTask in androidCleanupTasks {
-                    await cleanupTask.value
-                    guard !Task.isCancelled else { return }
-                }
+                // Bounded by the Android budget, which the watchdog deadline exceeds, so a slow
+                // emulator never cancels quit; the willTerminate backstop kills any leftover.
+                await AndroidEmulatorPanel.waitForApplicationTerminationCleanup(androidCleanupTasks)
+                guard !Task.isCancelled else { return }
                 let simulatorCleanupSucceeded = await TerminalController.shared
                     .simulatorCameraCleanupOwnershipScope
                     .waitForPendingCleanup()

@@ -3,6 +3,7 @@ import CmuxAndroidEmulator
 import CmuxAndroidEmulatorUI
 import Foundation
 import Observation
+import os
 
 /// App-level panel shim for one Android Emulator pane.
 ///
@@ -26,6 +27,28 @@ final class AndroidEmulatorPanel: Panel {
 
     /// How long one of those tasks may take, for the quit watchdog's deadline.
     static var applicationTerminationCleanupBudget: Duration { AndroidEmulatorPaneCoordinator.shutdownBudget }
+
+    /// Waits for `tasks`, but never longer than `applicationTerminationCleanupBudget`.
+    static func waitForApplicationTerminationCleanup(_ tasks: [Task<Void, Never>]) async {
+        guard !tasks.isEmpty else { return }
+        let budget = applicationTerminationCleanupBudget
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let resumed = OSAllocatedUnfairLock(initialState: false)
+            let resumeOnce: @Sendable () -> Void = {
+                if resumed.withLock({ done in defer { done = true }; return !done }) {
+                    continuation.resume()
+                }
+            }
+            Task.detached {
+                for task in tasks { await task.value }
+                resumeOnce()
+            }
+            Task.detached {
+                try? await Task.sleep(for: budget)
+                resumeOnce()
+            }
+        }
+    }
 
     /// Blocking backstop for terminate paths that skipped the deferred phase.
     static func shutDownOwnedEmulatorsForApplicationTermination() {
