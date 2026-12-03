@@ -1,0 +1,53 @@
+import CmuxDesignSystem
+import CmuxDomain
+import CmuxSessionFeature
+import SwiftUI
+
+/// The app's root view: the session gate.
+///
+/// Restoring shows the launch frame, signed out shows Welcome, signed in shows the tabs. The tabs
+/// are rebuilt from scratch when the account changes, so nothing of one account can show under
+/// another.
+public struct AppRoot: View {
+    let environment: any AppEnvironment
+
+    public init(environment: any AppEnvironment) {
+        self.environment = environment
+    }
+
+    public var body: some View {
+        content
+            .tint(Palette.accent.color)
+            .animation(Motion.smooth.animation, value: stage)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch environment.session.state {
+        case .restoring:
+            LaunchScreen()
+        case .signedOut:
+            WelcomeScreen(session: environment.session)
+                .transition(.opacity)
+        case let .signedIn(account):
+            if let scope = environment.scope {
+                MainTabs(
+                    scope: scope, session: environment.session, build: environment.build,
+                    isSampleData: environment.isSampleData
+                )
+                .id(account.id)
+                .transition(.opacity)
+            } else {
+                LaunchScreen()
+            }
+        }
+    }
+
+    /// Which of the three roots is on screen, for the cross-fade between them.
+    private var stage: Int {
+        switch environment.session.state {
+        case .restoring: 0
+        case .signedOut: 1
+        case .signedIn: environment.scope == nil ? 0 : 2
+        }
+    }
+}

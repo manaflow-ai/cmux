@@ -1,0 +1,111 @@
+# The cmux iPhone app. Generate with `xcodegen generate` in this directory.
+#
+# The app target is the composition root and nothing else: it picks the implementation behind
+# the app's ports (live, or made-up data for UI tests and screenshots) and hands it to CmuxAppShell.
+# Screens live in Modules/ (one package, layered), the adapter onto the data plane in LiveBridge/.
+#
+# A dev build is tagged: `CMUX_TAG=.mytag` gives it its own bundle id (dev.cmux.mobile.mytag), its
+# own name on the home screen and its own keychain, so tagged builds sit side by side on a phone,
+# and the Mac build with the same tag accepts it without a pairing prompt.
+name: CmuxApp
+configs:
+  Debug: debug
+  Release: release
+options:
+  bundleIdPrefix: dev.cmux.mobile
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    CMUX_TAG: ""
+    CMUX_DEV_TAG: ""
+    CMUX_SOURCE_COMMIT: ""
+    CMUX_DISPLAY_NAME: cmux
+    CMUX_INSTANCE_LABEL: DEV
+    CMUX_BUNDLE_ID: dev.cmux.mobile$(CMUX_TAG)
+    CMUX_API_BASE: https:/$()/cmux-mobile-api-dev.debussy.workers.dev
+    CMUX_CLOUD_API_BASE: https:/$()/cloud-api-staging.cmux.dev
+    CMUX_STACK_ENVIRONMENT: ""
+    CMUX_KEYCHAIN_GROUP: $(DEVELOPMENT_TEAM).$(CMUX_BUNDLE_ID).push
+    MARKETING_VERSION: 2.0.0
+    CURRENT_PROJECT_VERSION: "1"
+  configs:
+    Debug:
+      CMUX_DEV_TAG: $(CMUX_TAG)
+    Release:
+      CMUX_INSTANCE_LABEL: RELEASE
+      CMUX_API_BASE: https:/$()/mobile-api.cmux.dev
+      CMUX_CLOUD_API_BASE: https:/$()/cloud-api.cmux.dev
+packages:
+  CmuxModules:
+    path: Modules
+  CmuxLiveBridge:
+    path: LiveBridge
+targets:
+  CmuxApp:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - path: ../AppIcon.icon
+        buildPhase: resources
+    dependencies:
+      - package: CmuxModules
+        product: CmuxAppShell
+      - package: CmuxModules
+        product: CmuxDomain
+      - package: CmuxModules
+        product: CmuxFixtures
+      - package: CmuxLiveBridge
+        product: CmuxLiveBridge
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CMUX_BUNDLE_ID)
+        PRODUCT_NAME: CmuxApp
+        CODE_SIGN_ENTITLEMENTS: App/CmuxApp.entitlements
+        SWIFT_VERSION: "6.0"
+        SWIFT_UPCOMING_FEATURE_EXISTENTIAL_ANY: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        DEVELOPMENT_TEAM: 7WLXT3NR37
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+      configs:
+        Release:
+          OTHER_LDFLAGS: $(inherited) -Wl,-no_exported_symbols
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: $(CMUX_DISPLAY_NAME)
+        CFBundleName: cmux
+        LSRequiresIPhoneOS: true
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Read by the data plane behind LiveBridge; the names are its contract.
+        CmuxMobileTag: $(CMUX_TAG)
+        CmuxMobileDevTag: $(CMUX_DEV_TAG)
+        CmuxMobileInstanceLabel: $(CMUX_INSTANCE_LABEL)
+        CmuxMobileAPIBase: $(CMUX_API_BASE)
+        CmuxMobileCloudAPIBase: $(CMUX_CLOUD_API_BASE)
+        CmuxMobileStackEnvironment: $(CMUX_STACK_ENVIRONMENT)
+        CmuxMobileSourceCommit: $(CMUX_SOURCE_COMMIT)
+        CmuxMobileKeychainGroup: $(CMUX_KEYCHAIN_GROUP)
+        CmuxMobilePush: "NO"
+        CmuxMobileAppleSignIn: "NO"
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: Connect directly to your Mac on this network for a faster, private link.
+        NSBonjourServices: [_cmux-link._tcp]
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.cmux.mobile.link
+            CFBundleURLSchemes: [cmux, cmux-nightly, cmux-rc, cmux-dev]
+        CADisableMinimumFrameDurationOnPhone: true
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+          UIImageName: LaunchMark
+          UIImageRespectsSafeAreaInsets: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
