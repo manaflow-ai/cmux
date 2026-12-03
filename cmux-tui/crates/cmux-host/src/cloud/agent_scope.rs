@@ -144,12 +144,14 @@ harness's /rename); the person sees the new title.",
 server listening on PORT here, for one day; anyone with the link opens it.",
         cli: &["machine preview"],
         mcp: &["machine_preview"],
-        // `preview` and the port's own route: `cmux cloud preview` (`cloud/preview.rs`).
+        // `preview`: the list, URL and share asks of `cloud/preview.rs` (#33226), the same
+        // previews reached with the same credential.
         socket: &["machine_preview", "preview"],
         platform: &[
             "POST /v1/cloud/machines/{machine}/previews/refresh",
-            "POST /v1/cloud/machines/{machine}/previews/{port}/links",
             "/v1/cloud/machines/{machine}/previews/{port}",
+            "POST /v1/cloud/machines/{machine}/previews/{port}/links",
+            "PUT /v1/cloud/machines/{machine}/previews/{port}/grants",
         ],
         state: State::Works,
     },
@@ -193,6 +195,26 @@ inbox) reach chats on this machine.",
 in the app.",
         cli: &["link access request"],
         mcp: &[],
+        socket: &[],
+        platform: &[],
+        state: State::Works,
+    },
+    Verb {
+        id: "browser",
+        line: "Browse: browser_repl_open, browser_repl_eval (Playwright code with `page`, `screenshot()`), \
+browser_repl_list, browser_repl_close drive a headless browser on this machine (the browser host \
+the image bakes); localhost here is this machine.",
+        cli: &[],
+        // The browser host's operations (`spec/browser-host-operations.json`), one tool each
+        // (cmux-tui `mcp/browser_tools.rs`); a drift test keeps this list equal to that catalog.
+        mcp: &[
+            "browser_repl_close",
+            "browser_repl_eval",
+            "browser_repl_guide",
+            "browser_repl_list",
+            "browser_repl_open",
+            "browser_repl_reset",
+        ],
         socket: &[],
         platform: &[],
         state: State::Works,

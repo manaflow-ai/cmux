@@ -153,3 +153,26 @@ fn plumbing_never_shadows_a_verb() {
         }
     }
 }
+
+/// The Cloud image bakes the browser host and its agent tools probe calls `browser_repl_eval` and
+/// `browser_repl_open` from a Cloud chat (web `agent-tools-probe.ts` REQUIRED_TOOLS); a scope table
+/// without them refused every browser call there and held the image roll red (run 47042313195).
+#[test]
+fn every_browser_host_operation_works_on_a_cloud_machine() {
+    let catalog: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/browser-host-operations.json"
+    )))
+    .expect("the browser host's catalog");
+    let ops = catalog["operations"].as_object().expect("operations");
+    assert!(!ops.is_empty(), "the catalog lists operations");
+    let mut tools: Vec<String> = ops.keys().map(|op| op.replace('.', "_")).collect();
+    tools.sort();
+    for tool in &tools {
+        assert!(super::mcp_allows(tool), "{tool} is refused on a Cloud machine");
+    }
+    let browser = VERBS.iter().find(|v| v.id == "browser").expect("the browser verb");
+    let mut listed: Vec<String> = browser.mcp.iter().map(|t| (*t).to_owned()).collect();
+    listed.sort();
+    assert_eq!(listed, tools, "the browser verb lists exactly the host's operations");
+}

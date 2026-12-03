@@ -17,6 +17,7 @@
 .github/actions/ghostty-zig-packages/**
 .github/actions/login/action.yml
 .github/actions/mirror-checkout/**
+.github/actions/mirror-checkout/action.yml
 .github/actions/playwright-apt-cache/action.yml
 .github/actions/pr-media-publish/**
 .github/actions/pr-media-publish/action.yml
@@ -162,6 +163,7 @@
 .github/workflows/cmux-rd-release.yml
 .github/workflows/cmux-tui-artifacts.yml
 .github/workflows/cmux-tui-build-package.yml
+.github/workflows/cmux-tui-clippy-seed.yml
 .github/workflows/cmux-tui-headless-debug.yml
 .github/workflows/cmux-tui-release-cut.yml
 .github/workflows/cmux-tui-sdks.yml
@@ -352,6 +354,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentChatUploads.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentTabs.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppActions.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift
+Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStartChat+Machine.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStartChat.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStartSession.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/DebugHomeSidebarFixture.swift
@@ -376,9 +379,11 @@ Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/WelcomeRule.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/**
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudGitHubRepos.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudMachineRules+Record.swift
+Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Bootstrap/CloudMachineRequest.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/CloudCLICall.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Gateway/CloudSetup.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudAgentPrewarm.swift
+Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudMoveCore.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudMoveStrings.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCompat/KillSwitches.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextControl/ControlService.swift
@@ -426,12 +431,14 @@ Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdateHighlights.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/WebUpdates/WebUpdater.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextActionsTests/PaletteMenuVocabularyTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentChatActionFixture.swift
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudBringBackTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudDaemonRunTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudStartSessionTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/KillSwitchesTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SettingsModelsTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TipUpdateCheckTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppsTests/CustomizeChatPageTests.swift
+Packages/macOS/CmuxNext/Tests/CmuxNextCloudTests/CloudSizeMatrixTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/LaunchSnapshotKeepsModelsTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests/**
 Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests/NowPlayingSettingTests.swift
@@ -477,9 +484,11 @@ backend/chief-opencode/image/Dockerfile
 backend/db/migrations/0001_init.sql
 ci/proof-record/schema.json
 ci/run
+ci/shell-guard-reads.txt
 ci/steps.d/**
 ci/steps.d/acpmux-skew-matrix.toml
 ci/steps.toml
+ci/test-reads.txt
 cmux-next-ios/AGENTS.md
 cmux-next-ios/App/ChiefVoiceIntents.swift
 cmux-next-ios/App/CmuxMobileApp-Production.entitlements
@@ -511,7 +520,6 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/BillingDemo.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift
-cmux-next-ios/CmuxMobileKit/Tests/**
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LiveTests.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/WorkspaceGroupTests.swift
 cmux-next-ios/FlowSuite/flows.json
@@ -659,6 +667,7 @@ cmux-tui/crates/cmux-classic-import/src/lib.rs
 cmux-tui/crates/cmux-cloud-client/src/lib.rs
 cmux-tui/crates/cmux-cloud-handlers/src/wake_hint.rs
 cmux-tui/crates/cmux-cloud-machine/src/refusals.rs
+cmux-tui/crates/cmux-cloud-start-core/src/create_flow/tests.rs
 cmux-tui/crates/cmux-cloud-start-core/src/moves/cli.rs
 cmux-tui/crates/cmux-cloud-wire/src/generated/index.rs
 cmux-tui/crates/cmux-cloud-wire/src/generated/ops_02.rs
@@ -736,13 +745,16 @@ cmux-tui/crates/cmux-tui-core/src/state/tabs.rs
 cmux-tui/crates/cmux-tui-core/src/surface.rs
 cmux-tui/crates/cmux-tui-lib/Cargo.toml
 cmux-tui/crates/cmux-tui/Cargo.toml
+cmux-tui/crates/cmux-tui/src/cli/app.rs
 cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/helper.rs
 cmux-tui/crates/cmux-tui/src/cli/chief/backend.rs
 cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/chat_name.rs
 cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/direct.rs
 cmux-tui/crates/cmux-tui/src/cli/dev.rs
 cmux-tui/crates/cmux-tui/src/cli/mcp/tests/keys.rs
+cmux-tui/crates/cmux-tui/src/cli/tests/action_argument_contract.rs
 cmux-tui/crates/cmux-tui/src/config.rs
+cmux-tui/crates/cmux-tui/src/link/start_chat_cli/preflight_tests.rs
 cmux-tui/crates/cmux-tui/src/localization/auth_token.rs
 cmux-tui/crates/cmux-tui/src/main.rs
 cmux-tui/crates/cmux-tui/tests/idle_wakeups.rs
@@ -795,6 +807,7 @@ cmux-tui/spec/api-compat.surface.json
 cmux-tui/spec/bindings.md
 cmux-tui/spec/commands.md
 cmux-tui/spec/events.md
+cmux-tui/spec/fixtures/cli-action-requests.json
 cmux-tui/spec/full-access-modes.json
 cmux-tui/spec/gui-capabilities.json
 cmux-tui/spec/inventory.json
@@ -1034,6 +1047,7 @@ web/tests/vm-idle-pause.test.ts
 web/tests/vm-image-cmux-vm-lock.test.ts
 web/tests/vm-image-pin-cmux-tui.test.ts
 web/tests/vm-route-deadlines.test.ts
+web/tests/vm-size-ladder-matrix.test.ts
 web/tests/vm-workflows.test.ts
 web/tsconfig.json
 web/vercel.docs-channel.json
@@ -1089,8 +1103,10 @@ webviews/src/agent-session/acpmux/VirtualTranscript.tsx
 webviews/src/agent-session/acpmux/bridgeSocket.ts
 webviews/src/agent-session/acpmux/chatUiFont.ts
 webviews/src/agent-session/acpmux/cloudSetup.ts
+webviews/src/agent-session/acpmux/cloudSizeMatrix.test.ts
 webviews/src/agent-session/acpmux/composerAttachments.css
 webviews/src/agent-session/acpmux/composerStates.css
+webviews/src/agent-session/acpmux/composerStatusModel.ts
 webviews/src/agent-session/acpmux/conversation/conversation.css
 webviews/src/agent-session/acpmux/conversation/scrollAnchor.test.ts
 webviews/src/agent-session/acpmux/conversation/turns.ts
@@ -1147,6 +1163,7 @@ webviews/test/agent-pane-session-pages.test.ts
 webviews/test/artifact-panel.test.tsx
 webviews/test/changelog-notes-check.test.ts
 webviews/test/check-fixed-waits.test.ts
+webviews/test/check-status-outside-dot.test.ts
 webviews/test/fixtures/new-tab-intents.json
 webviews/test/glass-never-opaque.test.ts
 webviews/test/new-tab-field-on-art.test.ts
