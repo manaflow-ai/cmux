@@ -21,6 +21,10 @@ final class GlobalSearchPanelCaptureManager {
     var terminalCaptureFingerprints: [UUID: UInt64] = [:]
     /// What each agent-session panel last indexed, to skip unchanged upserts.
     private var agentSessionIndexStates: [UUID: AgentSessionIndexState] = [:]
+    /// The refresh generation that recorded each of those states, so a purge
+    /// can drop a state an overtaken refresh recorded for the document the
+    /// purge deleted.
+    private var agentSessionIndexStateGenerations: [UUID: Int] = [:]
     /// Terminal panels with a refresh in flight. A newer refresh and
     /// `cancelCaptures` each bump the generation, and a refresh that sees it
     /// moved after an await writes no document or state back: not for a pane
@@ -29,6 +33,9 @@ final class GlobalSearchPanelCaptureManager {
     /// captures were cancelled, so the next refresh compares against what
     /// the index holds.
     private var terminalRefreshEpochs: [UUID: TerminalRefreshEpoch] = [:]
+    /// Source of refresh generations. One counter for every panel, so a
+    /// generation kept after its epoch is gone still orders against later ones.
+    private var lastTerminalRefreshGeneration = 0
 
     private struct TerminalRefreshEpoch {
         var generation = 0
@@ -88,7 +95,7 @@ final class GlobalSearchPanelCaptureManager {
             return
         }
         guard isCurrentTerminalRefresh(panelID, generation: generation) else { return }
-        await purgeAgentSessionDocument(forPanelID: panelID, index: index)
+        await purgeAgentSessionDocument(forPanelID: panelID, index: index, generation: generation)
         guard isCurrentTerminalRefresh(panelID, generation: generation),
               let terminalPanel = context.panel as? TerminalPanel else {
             return
@@ -98,7 +105,8 @@ final class GlobalSearchPanelCaptureManager {
 
     private func beginTerminalRefresh(forPanelID panelID: UUID) -> Int {
         var epoch = terminalRefreshEpochs[panelID] ?? TerminalRefreshEpoch()
-        epoch.generation += 1
+        lastTerminalRefreshGeneration += 1
+        epoch.generation = lastTerminalRefreshGeneration
         epoch.inFlight += 1
         terminalRefreshEpochs[panelID] = epoch
         return epoch.generation
@@ -252,8 +260,10 @@ final class GlobalSearchPanelCaptureManager {
         cancelMarkdownCapture(forPanelID: panelID)
         terminalCaptureFingerprints[panelID] = nil
         agentSessionIndexStates[panelID] = nil
+        agentSessionIndexStateGenerations[panelID] = nil
         if var epoch = terminalRefreshEpochs[panelID] {
-            epoch.generation += 1
+            lastTerminalRefreshGeneration += 1
+            epoch.generation = lastTerminalRefreshGeneration
             epoch.cancelledGeneration = epoch.generation
             terminalRefreshEpochs[panelID] = epoch
         }
@@ -416,6 +426,7 @@ final class GlobalSearchPanelCaptureManager {
             let isCurrent = isCurrentTerminalRefresh(panelID, generation: generation)
             if isCurrent || agentSessionIndexStates[panelID] == previous {
                 agentSessionIndexStates[panelID] = next
+                agentSessionIndexStateGenerations[panelID] = generation
             }
             guard isCurrent else { return true }
         } catch {
@@ -430,16 +441,19 @@ final class GlobalSearchPanelCaptureManager {
         return true
     }
 
-    private func purgeAgentSessionDocument(forPanelID panelID: UUID, index: SearchIndex) async {
-        guard let state = agentSessionIndexStates[panelID] else { return }
+    private func purgeAgentSessionDocument(forPanelID panelID: UUID, index: SearchIndex, generation: Int) async {
+        guard agentSessionIndexStates[panelID] != nil else { return }
         let documentID = SearchIndexDocument.panelStableID(panelID: panelID, kind: .agentSession)
         do {
             try await index.deleteDocument(id: documentID)
             // The index is the source of truth for whether the session document
             // is gone. Keep the state so a failed delete is retried next time;
-            // do not clear a newer session state that arrived while awaiting.
-            if agentSessionIndexStates[panelID] == state {
+            // do not clear a state a newer refresh recorded while awaiting.
+            // One recorded late by a refresh this one overtook describes the
+            // deleted document, so it goes too.
+            if (agentSessionIndexStateGenerations[panelID] ?? 0) <= generation {
                 agentSessionIndexStates[panelID] = nil
+                agentSessionIndexStateGenerations[panelID] = nil
             }
         } catch {
 #if DEBUG
