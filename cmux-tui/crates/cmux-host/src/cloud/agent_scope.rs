@@ -144,11 +144,37 @@ harness's /rename); the person sees the new title.",
 server listening on PORT here, for one day; anyone with the link opens it.",
         cli: &["machine preview"],
         mcp: &["machine_preview"],
-        socket: &["machine_preview"],
+        // `preview` and the port's own route: `cmux cloud preview` (`cloud/preview.rs`).
+        socket: &["machine_preview", "preview"],
         platform: &[
             "POST /v1/cloud/machines/{machine}/previews/refresh",
             "POST /v1/cloud/machines/{machine}/previews/{port}/links",
+            "/v1/cloud/machines/{machine}/previews/{port}",
         ],
+        state: State::Works,
+    },
+    Verb {
+        id: "wait-ci",
+        line: "Wait on CI: `cmux wait pr N` or `cmux wait run ID` (or run_wait, pr_wait) blocks until a pull \
+request's checks or a workflow run finish, and a red one names the failing check and step. Run it \
+in the background instead of a `sleep` loop around `gh`: reads that find nothing new cost no \
+GitHub quota. It reads GitHub with this chat's own GitHub connection.",
+        cli: &["wait pr", "wait run", "pr-wait"],
+        mcp: &["pr_state", "pr_wait", "run_wait"],
+        socket: &[],
+        platform: &[],
+        state: State::Works,
+    },
+    Verb {
+        id: "worktree",
+        line: "A second checkout: `cmux worktree add NAME [--base REF]` (or worktree_add) makes a git \
+worktree of this chat's repository on branch cmux/NAME in seconds and prints its folder; \
+node_modules, .venv and target come along copy-on-write where the disk can. Use it to work on \
+several branches on this machine instead of cloning again; `cmux worktree list` shows them.",
+        cli: &["worktree add", "worktree new", "worktree list", "worktree ls"],
+        mcp: &["worktree_add"],
+        socket: &[],
+        platform: &[],
         state: State::Works,
     },
     Verb {

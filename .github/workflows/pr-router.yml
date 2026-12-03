@@ -150,6 +150,7 @@ jobs:
             scripts/ci/compile_preflight.py
             scripts/cmux-next/web-bundle-key.py
             scripts/ci/ios_fast_verdict.py
+            scripts/ci/ios_dev_build_gate.py
             scripts/ci/ui_proof_verdict.py
             scripts/ci/proof_record.py
             scripts/cmux-next/cmux-tui-build-profiles.json
@@ -249,6 +250,8 @@ jobs:
           CI_SAME_HEAD_RERUN_ONLY_RED: ${{ vars.CI_SAME_HEAD_RERUN_ONLY_RED || '1' }}
           # 0 turns the ios fast verdict off (pr-pipeline.yml ios-fast-runner); cmux/ios-fast then posts success.
           CI_IOS_FAST_VERDICT: ${{ vars.CI_IOS_FAST_VERDICT }}
+          # The iOS dev-build gate (pr_router.py ios_gate_dev_build); `sim` restores the simulator gate.
+          CI_IOS_GATE: ${{ vars.CI_IOS_GATE }}
           # A head that reaches no iOS target skips pr-pipeline.yml's ios fast verdict runner (pr_router.py
           # ios_fast_skip); 0 starts it on every pipeline.
           CI_IOS_FAST_ROUTER_SKIP: ${{ vars.CI_IOS_FAST_ROUTER_SKIP || '1' }}
@@ -466,7 +469,15 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           STATE: ${{ steps.route.outputs.ios_status }}
           DESCRIPTION: ${{ steps.route.outputs.ios_status_description }}
-        run: python3 -I scripts/ci/ios_fast_verdict.py status "$STATE" "$DESCRIPTION"
+          CI_IOS_GATE: ${{ vars.CI_IOS_GATE }}
+        # Under the dev-build gate a pending head is judged by its dev build now (scripts/ci/ios_dev_build_gate.py): a
+        # head built before this event (a label, the land handoff) turns green here without waiting for a new build.
+        run: |
+          if [ "$STATE" = pending ] && [ "$(printf %s "$CI_IOS_GATE" | tr A-Z a-z)" != sim ]; then
+            python3 -I scripts/ci/ios_dev_build_gate.py evaluate --sha "$SHA" --post
+          else
+            python3 -I scripts/ci/ios_fast_verdict.py status "$STATE" "$DESCRIPTION"
+          fi
       # `cmux/ui-proof` (pr_router.py ui_status): success at once on a head that changes nothing a desktop user sees;
       # pending on a visual head until ui-proof-status reads a look at that head. Leo, 2026-11-27: "obviously for
       # visuals we'll need to do better before getting them in but you know".

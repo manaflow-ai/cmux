@@ -537,6 +537,8 @@ impl Hub {
                         {
                             o.insert("errorCode".into(), json!("subscription.no_supergrok_access"));
                         }
+                        // A moved chat's first failures, typed for their card (ask-0d22d5d8ea).
+                        crate::turn_errors::type_failure(o, &e.message);
                         if let Some(to) = carried_to() {
                             o.insert("carriedTo".into(), to);
                         }
@@ -712,6 +714,8 @@ impl Hub {
         let mut msg = json!({"status": "failed", "error": e.message, "errorText": e.message, "code": e.code, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger, "agentStarted": false});
         if let Some(o) = msg.as_object_mut() {
             o.extend(typed);
+            // A start the machine refused, typed for its card (ask-0d22d5d8ea).
+            crate::turn_errors::type_failure(o, &e.message);
         }
         // A store that refused the turn (a full disk) says nothing of its agent: the chat
         // waits for the next prompt rather than reading disconnected.

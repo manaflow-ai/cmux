@@ -505,4 +505,92 @@ describe("the card never moves the chat", () => {
       setComputerUsePreview(null, view);
     }
   });
+
+  test("a done card goes by itself after its linger and comes back when the session runs again", () => {
+    const view = "linger-view";
+    // A manual clock: `wait()` runs the lingers due now.
+    let due: (() => void)[] = [];
+    const wait = () => {
+      const run = due;
+      due = [];
+      for (const each of run) each();
+    };
+    setComputerUsePreviewLingerTimer((run) => {
+      let live = true;
+      due.push(() => live && run());
+      return () => {
+        live = false;
+      };
+    });
+    try {
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: false, frame }, view);
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: true, frame }, view);
+      expect(currentComputerUsePreview(view)?.done).toBe(true);
+      wait();
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // A repeated done push keeps it gone.
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: true, frame, icon }, view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // The session acts again: its card shows, and goes again once done.
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)?.done).toBe(false);
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: true, frame }, view);
+      // Running again before the linger ends keeps it shown.
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: false, frame: icon }, view);
+      wait();
+      expect(currentComputerUsePreview(view)?.done).toBe(false);
+    } finally {
+      setComputerUsePreviewLingerTimer();
+      setComputerUsePreview(null, view);
+    }
+  });
+
+  test("a close hides one run: the session's next run shows the card again", () => {
+    const view = "rerun-view";
+    try {
+      setComputerUsePreview({ session: "cua_rerun", app: "Calculator", done: false, frame }, view);
+      closeComputerUsePreview("cua_rerun", view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // The host agrees, the run ends hidden.
+      setComputerUsePreview({ session: "cua_rerun", app: "Calculator", done: true, frame, hidden: true }, view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // The next turn runs again.
+      setComputerUsePreview({ session: "cua_rerun", app: "Chrome", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)?.app).toBe("Chrome");
+    } finally {
+      setComputerUsePreview(null, view);
+    }
+  });
+
+  test("a close survives a gone card in the same run and ends with a done one", () => {
+    const view = "rerun-gone-view";
+    try {
+      setComputerUsePreview({ session: "cua_gone", app: "Calculator", done: false, frame }, view);
+      closeComputerUsePreview("cua_gone", view);
+      // Its window closed mid-run, then came back: still the same run, still closed.
+      setComputerUsePreview(null, view);
+      setComputerUsePreview({ session: "cua_gone", app: "Calculator", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // The run ends, the card goes, then the next run: shown.
+      setComputerUsePreview({ session: "cua_gone", app: "Calculator", done: true, frame }, view);
+      setComputerUsePreview(null, view);
+      setComputerUsePreview({ session: "cua_gone", app: "Chrome", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)?.app).toBe("Chrome");
+    } finally {
+      setComputerUsePreview(null, view);
+    }
+  });
+
+  test("a new run shows again even before the host echoed the close", () => {
+    const view = "rerun-early-view";
+    try {
+      setComputerUsePreview({ session: "cua_rerun2", app: "Calculator", done: true, frame }, view);
+      closeComputerUsePreview("cua_rerun2", view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      setComputerUsePreview({ session: "cua_rerun2", app: "Chrome", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)?.app).toBe("Chrome");
+    } finally {
+      setComputerUsePreview(null, view);
+    }
+  });
 });

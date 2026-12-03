@@ -10,6 +10,7 @@ import { setCloudMachinesForTest, setCloudMachinesForTestAccount } from "../clou
 import type { HeaderMoveTarget } from "../header/headerState";
 import type { MoveView, PlaceState } from "../place/placeModel";
 import { translate } from "../i18n";
+import { setNativeHost } from "../native";
 import { MachineChipView, type MachineChipActions, type MachineChipProps } from "./MachineChip";
 
 let dom: JSDOM | undefined;
@@ -114,7 +115,7 @@ function recorder(): { calls: Calls; actions: MachineChipActions } {
 }
 
 const chip = () => document.querySelector<HTMLButtonElement>('button[data-menu="Machine"]')!;
-const dot = () => chip().querySelector(".acpmux-machine-chip-dot")!.getAttribute("data-dot");
+const dot = () => chip().querySelector(".acpmux-machine-chip-dot")?.getAttribute("data-dot") ?? null;
 const row = (value: string) => document.querySelector<HTMLElement>(`[data-value="${value}"]`);
 
 async function draw(props: Omit<MachineChipProps, "actions">, actions: MachineChipActions = recorder().actions) {
@@ -183,7 +184,8 @@ test("a failed move's whole reason wraps in the menu, never cut mid-word, and go
     offloads: ["bringBack"],
   });
   expect(document.querySelector(".acpmux-machine-menu-failed")).toBeNull();
-  expect(dot()).toBe("live");
+  expect(dot()).toBeNull();
+  expect(chip().querySelector(".acpmux-machine-chip-icon > svg")).not.toBeNull();
 });
 
 test("a move Cloud refused for the chat's agent says Not moved and why, with no Retry and no raw refusal", async () => {
@@ -378,8 +380,8 @@ test("the chip says what its card says of a machine that is asleep, waking, fail
     seen[stage] = [dot(), text(".acpmux-machine-chip-state"), chip().getAttribute("aria-label")];
   }
   expect(seen).toEqual({
-    ready: ["live", undefined, "Machine: atlas-box"],
-    paused: ["idle", "Paused", "Machine: atlas-box, Paused"],
+    ready: [null, undefined, "Machine: atlas-box"],
+    paused: ["idle", "Asleep", "Machine: atlas-box, Asleep"],
     booting: ["busy", "Waking", "Machine: atlas-box, Waking"],
     failed: ["error", "Failed", "Machine: atlas-box, Failed"],
     deleting: ["idle", undefined, "Machine: atlas-box"],
@@ -390,6 +392,30 @@ test("the chip says what its card says of a machine that is asleep, waking, fail
   await open();
   expect(text(".acpmux-machine-card-status")).toBe("Asleep");
   expect(row("machine-wake")).not.toBeNull();
+});
+
+test("Wake machine keeps the menu open, so the person sees Asleep turn to Waking", async () => {
+  // One word for a stopped machine: the chip and its card both say Asleep.
+  const sent: string[] = [];
+  setNativeHost((method) => {
+    sent.push(method);
+    return new Promise(() => {}); // the resume is still running while the person looks
+  });
+  try {
+    machine("paused");
+    await draw({ machine: ATLAS, place: CLOUD });
+    expect(text(".acpmux-machine-chip-state")).toBe("Asleep");
+    await open();
+    expect(text(".acpmux-machine-card-status")).toBe("Asleep");
+    await act(async () => row("machine-wake")!.click());
+    await settle();
+    expect(sent).toContain("cloudMachine.resume");
+    // The menu stayed open: its card is still there and now says Waking, as the chip does.
+    expect(text(".acpmux-machine-card-status")).toBe("Waking");
+    expect(text(".acpmux-machine-chip-state")).toBe("Waking");
+  } finally {
+    setNativeHost(undefined);
+  }
 });
 
 test("a move in flight offers Cancel alone, on every reopen, and one click is one call", async () => {
@@ -485,8 +511,9 @@ test("the chip is a control of the row: nothing draws on it, a narrow composer d
     /@container composer \(max-width: 620px\) \{[^@]*\.acpmux-machine-chip-state \{\s*display: none;/,
   );
   expect(CSS).toMatch(/@container composer \(max-width: 520px\) \{[^@]*\.acpmux-machine-chip-name \{\s*display: none;/);
-  // Logical sides only: the dot hangs off the icon's inline end and the state word's gap is at its inline end.
-  expect(rule(".acpmux-machine-chip-icon > .acpmux-machine-chip-dot")).toContain("inset-inline-end:");
+  // Logical sides only: the state word's separator gap is at its inline end and the dot sits inline instead of hanging off the icon.
+  expect(rule(".acpmux-machine-chip-state::before")).toContain("margin-inline-end:");
+  expect(CSS).not.toContain(".acpmux-machine-chip-icon > .acpmux-machine-chip-dot");
   expect(CSS).not.toMatch(/\b(?:margin|padding)-(?:left|right)\b/);
   expect(CSS).not.toMatch(/^\s*right:\s*-/m);
   // The Customize button (an experiment) shared the row's center: beside the chip it hangs off the chip's end.

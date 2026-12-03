@@ -98,7 +98,7 @@ mod fanout_encode_tests;
 #[path = "fanout_row_tests.rs"]
 mod fanout_row_tests;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "ephemeral_restart_tests.rs"]
 mod ephemeral_restart_tests;
 #[cfg(test)]
@@ -135,7 +135,7 @@ pub(crate) mod joined_capacity;
 mod key_route_tests;
 mod keys_relay;
 mod lane_parent;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "latency_gauges_tests.rs"]
 mod latency_gauges_tests;
 mod link_v2_serve;

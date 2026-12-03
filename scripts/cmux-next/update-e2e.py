@@ -625,6 +625,24 @@ def draft(acp, session):
         return f"error: {error}"
 
 
+def new_tab_send(work):
+    """A fresh session on the test agent, as a New Tab opens one, sent one message after the update:
+    the agent must answer it. Recorded as one check."""
+    acp = Acpmux()
+    wait(acp.answers, 60)
+    acp.call("acp.trust.set", {"cwd": work, "level": "trusted"})
+    created = acp.call("session/new", {"cwd": work, "mcpServers": [], "_meta": {"acpmux": {"harness": FAKE_HARNESS}}}) or {}
+    session = created.get("sessionId")
+    text = f"new tab after update {int(time.time())}"
+    started = time.time()
+    if session:
+        acp.prompt(session, text)
+    # 30 s: cmux#72437's stuck swap held a send for about 50 s (the app's 45 s swapWithin); a healthy one answers in seconds.
+    answered = bool(session) and bool(wait(lambda: f"echo: {text}" in acp.text(session) and acp.status(session) != "running", 30))
+    record("a message sent from a New Tab after the update is answered", answered,
+           f"{time.time() - started:.1f} s; session {session}, streamed {acp.text(session) if session else None!r}")
+
+
 class StableDone(Exception):
     """The stable run is finished (its one leg is the click path); skip the nightly-only legs."""
 
@@ -777,6 +795,12 @@ def main():
             expected = {f"gate: {gate}"[:40], "queued one", "queued two"}
             record("each prompt reached the agent exactly once", expected <= set(sent) and all(sent[k] == 1 for k in expected), str(sent))
             record("draft kept across the update", draft(acp, agent_session) == DRAFT, repr(draft(acp, agent_session)))
+
+        # Regression check 1 (before-you-ship item 19): after the update, a message sent from a New Tab
+        # (a session the person opens now, not the one that lived through the update) reaches the agent and
+        # is answered. A send blocked after an update (cmux#72437: the update watch's holds on the agent
+        # host's swap; cmux#72320: a new chat that never settled) is red here. Adds a few seconds.
+        new_tab_send(work)
 
         if opts.click and len(items) > 2:
             app.quit()

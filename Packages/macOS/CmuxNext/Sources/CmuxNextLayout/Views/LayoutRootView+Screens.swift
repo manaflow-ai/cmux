@@ -31,7 +31,16 @@ extension LayoutRootView {
 
     /// Every screen view fills the root, hidden ones too: a hidden screen keeps its geometry at the root's size
     /// (``navigationFrames(ofScreenContaining:)``), and the one a switch shows is already in place.
+    ///
+    /// A root that is not live (the next Cmd-N's workspace, parked at alpha 0 and still following the window) fits its
+    /// screens once after a window's live resize, not in every step of it: 1.0 ms p50 of each window step for screens
+    /// nobody sees (other Mac, 2026-11-29).
     func fitScreensToBounds() {
+        if !isLive, window?.inLiveResize == true {
+            fitOwedAfterLiveResize = true
+            return
+        }
+        fitOwedAfterLiveResize = false
         for view in screenViews.values {
             if view.frame.origin != bounds.origin { view.setFrameOrigin(bounds.origin) }
             if view.frame.size != bounds.size { view.setFrameSize(bounds.size) }

@@ -5,7 +5,8 @@ import { MACHINE_PLACE_KEYS, machinePlaceGate, machinePlaceModes, machinePlaceOp
 import { gateAction } from "../../hybrid/blockedAction";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import type { MachineCardModel } from "../../machineCardModel";
-import { formatNumber, machineSpecsText, machineStatusWord } from "../../machineCardText";
+import { machineSpecsText, machineStatusDot, machineStatusWord, machineUsageRows } from "../../machineCardText";
+import type { MachineChipStatus } from "../../machine/machineChipModel";
 import { moveActions, runsAtName, stepKey } from "../../place/placeModel";
 import type { MachineMenuEntry } from "../../machine/sessionMachineMoves";
 import type { Translate } from "../../i18n";
@@ -60,7 +61,17 @@ export type EnvironmentInput = {
   machineTitle?: string;
   /// A Cloud chat's machine card (useMachineCard's `model` and `wake`), the composer chip's own data.
   machineCard?: { model: MachineCardModel; wake?: () => void };
+  /// The composer machine chip's status for this chat (machineChipModel.ts `machineChipStatus`, Rust's `machine_chip`):
+  /// the machine row draws its word and dot, so Session Info and the chip never say two things.
+  machineChip?: Pick<MachineChipStatus, "dot"> & { word?: string };
+  /// The machine row's menu opened: read the machine's status again (the chip's menu does the same).
+  onMachineMenuOpen?: () => void;
 };
+
+/// A native row's dot from the chip's: nothing at rest.
+function dotOf(dot: MachineChipStatus["dot"]): Pick<NativeInfoRow, "dot"> {
+  return dot === "none" ? {} : { dot };
+}
 
 /// The machine area under the machine row, as the web's (SessionInfoCloud.tsx `MachinePlaceStatus` and the machine
 /// card): the gate's line, the chat's move (`place.move`, the composer's state) and the Cloud machine's card.
@@ -106,9 +117,12 @@ function machineAreaRows(
             ? t("place.move.live", { to: move.to })
             : t("place.move.title", { to: move.to }),
       indent: 1,
+      // The chip's steady yellow dot while it moves (no spinner, no pulse), red once it failed.
       ...(move.state === "moving"
-        ? { working: true, progress: t("place.move.stepOf", { i: move.stepIndex + 1, n: move.stepCount }) }
-        : {}),
+        ? { dot: "busy" as const, progress: t("place.move.stepOf", { i: move.stepIndex + 1, n: move.stepCount }) }
+        : move.state === "failed"
+          ? { dot: "error" as const }
+          : {}),
       subtitle:
         move.state === "failed"
           ? [move.reason, t("place.move.stillRunning", { place: runsAtName(move) })].filter(Boolean).join(" · ")
@@ -127,41 +141,23 @@ function machineAreaRows(
       symbol: "cpu",
       title: specs ?? model.name,
       indent: 1,
+      // The card's word and the chip's dot (machineStatusDot): none while Awake (no green dot at rest), steady
+      // yellow while Waking, grey Asleep, red Failed. Never a green tone.
       ...(model.status ? { trailing: machineStatusWord(model.status, t) } : {}),
-      ...(model.status === "awake"
-        ? { tone: "done" as const }
-        : model.status === "failed"
-          ? { tone: "failed" as const }
-          : {}),
+      ...(model.status ? dotOf(machineStatusDot(model.status)) : {}),
+      ...(model.status === "failed" ? { tone: "failed" as const } : {}),
     });
     const usage = model.usage;
-    if (usage.kind === "readings") {
-      if (usage.load)
-        rows.push({
-          id: "machine-card-load",
-          title: t("machineCard.load"),
-          indent: 2,
-          trailing: t("machineCard.loadValue", {
-            load: formatNumber(usage.load.load),
-            cores: formatNumber(usage.load.cores),
-          }),
-          ...(usage.load.fraction !== undefined ? { meter: usage.load.fraction } : {}),
-        });
-      if (usage.memory)
-        rows.push({
-          id: "machine-card-memory",
-          title: t("machineCard.memory"),
-          indent: 2,
-          trailing:
-            usage.memory.totalGB !== undefined
-              ? t("machineCard.memoryFreeOf", {
-                  free: formatNumber(usage.memory.freeGB),
-                  total: formatNumber(usage.memory.totalGB),
-                })
-              : t("machineCard.memoryFree", { free: formatNumber(usage.memory.freeGB) }),
-          ...(usage.memory.fraction !== undefined ? { meter: usage.memory.fraction } : {}),
-        });
-    } else if (usage.kind === "unread") {
+    // The chip card's own meters (machineUsageRows): load, memory and disk as used of total GB.
+    for (const meter of machineUsageRows(usage, t))
+      rows.push({
+        id: `machine-card-${meter.id}`,
+        title: meter.name,
+        indent: 2,
+        trailing: meter.value,
+        ...(meter.fraction !== undefined ? { meter: meter.fraction } : {}),
+      });
+    if (usage.kind === "unread") {
       rows.push({ id: "machine-card-unread", title: t("machineCard.usageUnread"), indent: 2, tone: "muted" });
     }
     if (card.wake)
@@ -238,6 +234,14 @@ export function environmentSection(
     ),
     ...machinePlace,
     ...machineMenu,
+    // The composer chip's status, as its row trigger (MachineChip.tsx `end`): its word (Copying, Waking, Asleep,
+    // Failed...) over the place or kind, and its dot; at rest neither, so no green dot on a ready machine.
+    ...(input.machineChip?.word ? { trailing: input.machineChip.word } : {}),
+    ...(input.machineChip ? dotOf(input.machineChip.dot) : {}),
+    // Opening the menu reads the machine again, as the chip's menu does: no stale status or pre-sleep meters.
+    ...(input.onMachineMenuOpen && (machinePlace || machineMenu)
+      ? { menuOpen: actions.add("environment.machineMenuOpen", input.onMachineMenuOpen) }
+      : {}),
     ...(machine.kind !== "local" && machine.name ? { symbolColor: machineHue(machine.name) } : {}),
     // What a Cloud machine is and how long its files last, as the web panel's note says it
     // (EnvironmentSection.tsx, data-note="cloud-lifetime").

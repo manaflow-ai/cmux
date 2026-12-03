@@ -213,6 +213,48 @@ describe("a scroll shows it, the linger hides it", () => {
       after: { scrolling: true, near: true },
     });
   });
+
+  // Leo, paraphrased: hovering and scrolling the rail should stay smooth at 120 Hz even under heavy load.
+  // Each frame of a hover the read walked the pointer's whole path and read every element's computed
+  // style (a few dozen under the thread rail): only the scroller that could be marked is read now.
+  test("a hover over a shown scroller's content reads only that scroller's style, not each element on the path", () => {
+    const p = page({ shown: true });
+    open = p.dom;
+    const window = p.dom.window;
+    const styled: string[] = [];
+    const computed = window.getComputedStyle.bind(window);
+    window.getComputedStyle = ((element: Element) => {
+      styled.push(element.id || element.tagName.toLowerCase());
+      return computed(element);
+    }) as typeof window.getComputedStyle;
+    p.move(p.document.getElementById("row")!, 40);
+    expect({ styled: [...new Set(styled)], ...p.state() }).toEqual({ styled: ["list"], scrolling: false, near: false });
+  });
+
+  test("a scroller inside the shown one whose own lane holds the pointer keeps the outer one unmarked", () => {
+    const p = page({ shown: true });
+    open = p.dom;
+    const row = p.document.getElementById("row")!;
+    row.style.overflowY = "auto";
+    for (const [name, value] of Object.entries({
+      offsetWidth: 200,
+      clientWidth: 192,
+      offsetHeight: 200,
+      clientHeight: 100,
+      scrollHeight: 400,
+      scrollWidth: 192,
+    }))
+      Object.defineProperty(row, name, { configurable: true, get: () => value });
+    row.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 200, bottom: 200, width: 200, height: 200 }) as DOMRect;
+    p.move(row, 196);
+    const inner = p.state();
+    p.move(p.list, 196);
+    expect({ inner, outer: p.state() }).toEqual({
+      inner: { scrolling: false, near: false },
+      outer: { scrolling: false, near: true },
+    });
+  });
 });
 
 describe("a resize handle beats the scrollbar lane", () => {

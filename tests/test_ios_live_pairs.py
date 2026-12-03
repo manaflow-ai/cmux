@@ -59,7 +59,7 @@ class IosLivePairs(unittest.TestCase):
         self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_HOST_HOME=str(self.host_home),
                         FAKE_MIRROR_DIR=str(mirror.parent), IOS_LIVE_REPO_URL="file:///nonexistent",
                         XDG_CACHE_HOME=str(self.tmp / "cache"), IOS_LIVE_PAIRS="fakehost/1,fakehost/2",
-                        IOS_LIVE_PAIR_WAIT="0", IOS_LIVE_SUPERVISE="0", IOS_LIVE_PAIR_TAKE_DOWN="1")
+                        IOS_LIVE_PAIR_WAIT="0", IOS_LIVE_SUPERVISE="0")
         self.checkouts = {}
         for name in ("a", "b", "c"):
             d = self.tmp / f"checkout-{name}"
@@ -91,19 +91,6 @@ class IosLivePairs(unittest.TestCase):
         self.assertEqual([(p["pair"], p["up"], bool(p["holder"])) for p in listed], [(1, False, True), (2, False, True)])
         self.ok("a", "pair", "release", "--keep")
         self.assertEqual(self.take("c").stdout.strip().splitlines()[-1], "fakehost/1")
-
-    def test_a_pair_that_is_not_up_is_skipped_for_one_that_is(self) -> None:
-        # fakehost/2 is up: its pair.json names a live process (this test's own); fakehost/1 has none (building).
-        two = self.host_home / "ios-live" / "pairs" / "2"
-        two.mkdir(parents=True, exist_ok=True)
-        (two / "pair.json").write_text(json.dumps({"mac_pid": os.getpid(), "paired_at": int(time.time())}))
-        self.assertEqual(self.ok("a", "pair", "take", IOS_LIVE_PAIR_TAKE_DOWN="").splitlines()[-1], "fakehost/2")
-        # The other agent gets neither: fakehost/2 is held, fakehost/1 is not up (and is not leased by the refusal).
-        none = self.take("b", IOS_LIVE_PAIR_TAKE_DOWN="")
-        self.assertNotEqual(none.returncode, 0)
-        listed = {p["pair"]: p for p in (json.loads(line) for line in self.ok("a", "pair", "list").splitlines()
-                                         if line.startswith("{"))}
-        self.assertFalse(listed[1]["holder"])
 
     def test_reserved_pair_takes_only_its_person_until_idle(self) -> None:
         self.ok("a", "pair", "reserve", "fakehost/1", "aziz", "4")
@@ -170,16 +157,44 @@ class StaleMirror(unittest.TestCase):
         self.assertIn('fetch --no-recurse-submodules -q "$repo_url" "+refs/heads/$branch:refs/remotes/origin/$branch"', body)
 
 
-class MacShot(unittest.TestCase):
-    """host.sh pair-mac-shot: the app's own window screenshot first (it works over ssh), screencapture after."""
+class PullFileAndTuiBuild(unittest.TestCase):
+    """ios-live pull_file and host.sh tui_client_env: preview-pool rsync and fail-fast local cmux-tui builds."""
 
-    def test_the_app_capture_comes_first_with_an_absolute_path(self):
+    def test_pull_file_passes_pool_flag_and_no_auto_lease_to_rsync(self):
+        text = (ROOT / "scripts" / "ios-live" / "ios-live").read_text()
+        body = text[text.index("pull_file() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("pool_flag", body)
+        self.assertIn("REACH_AUTO_LEASE=0", body)
+        self.assertIn('reach${f:+ $f}', body)
+
+    def test_tui_client_env_fails_fast_instead_of_returning_zero_on_build_failure(self):
         text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
-        body = text[text.index("  pair-mac-shot)"):]
+        body = text[text.index("tui_client_env() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertNotIn("build-cmux-tui-client.sh --print-path; } | tail -n 1)\" || return 0", body)
+        self.assertIn("return 1", body)
+
+
+class Axe(unittest.TestCase):
+    """host.sh: AXe is pinned and fetched like xcodegen; setup and tap/type/tree make sure of it."""
+
+    def test_axe_is_ensured_by_setup_and_every_command_that_uses_it(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        self.assertRegex(text, r"axe_sha256=[0-9a-f]{64}")
+        self.assertIn('[[ "$cmd" == pair-start ]] && ensure_axe', text)
+        for cmd in ("  tap) ensure_device; ensure_axe;", "  type) ensure_device; ensure_axe;"):
+            self.assertIn(cmd, text)
+        self.assertNotIn("brew install cameroncooke", text)
+        client = (ROOT / "scripts" / "ios-live" / "ios-live").read_text()
+        self.assertIn('pull_file() {\n  rm -f "$2"', client)
+
+    def test_pair_install_waits_out_the_bootout_and_retries_the_bootstrap(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("  pair-install)"):]
         body = body[:body.index(";;")]
-        self.assertIn('[[ "$out" == /* ]] || out="$PWD/$out"', body)
-        self.assertLess(body.index("window screenshot --out"), body.index("screencapture -x"))
-        self.assertIn('die "no Mac screenshot', body)
+        self.assertIn('launchctl print "$domain/$label"', body)
+        self.assertIn('launchctl bootstrap "$domain" "$plist" 2>/dev/null && { loaded=1; break; }', body)
 
 
 if __name__ == "__main__":

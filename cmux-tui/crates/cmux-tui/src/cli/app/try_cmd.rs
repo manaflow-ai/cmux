@@ -30,6 +30,8 @@
 //!    Release app (`cmux-tui/<sha>/mac-app.json`, reload-build with `release` and `publish`): it replaces
 //!    this app under the app's own identity, every session kept, and `undo` puts the app back
 //!    (try_cmd/app_build.rs). It comes before a daemon-only live plan: it brings the Swift that one leaves out.
+//!    A branch under `ours/` takes that app beside this one instead, as a
+//!    side instance, and never any in-place path (try_cmd/beside.rs).
 //! 4. **A copy, for a PR.** A pull request with none of these (an open PR's head has no
 //!    build yet) goes into a copy of the NIGHTLY beside the running app, as
 //!    `cmux app try .` does (try_cmd/copy.rs, `pr:N`): its web and daemon Rust
@@ -60,11 +62,14 @@ use helper::{Prepared, Signing, WantedHelper};
 use live::{Change, Daemon, LivePayload, Phases, Store, Wanted};
 
 mod app_build;
+mod beside;
 mod copy;
 pub(in crate::cli) mod cu_upgrade;
 mod daemon_updates;
+mod health;
 mod helper;
 mod live;
+mod replaced;
 mod resolve;
 mod share;
 mod tip;
@@ -86,6 +91,9 @@ pub(crate) enum Command {
         target: String,
         dry_run: bool,
         app: Option<PathBuf>,
+        /// Beside the running app as its own side instance (try_cmd/beside.rs), never in its place:
+        /// `--beside`, and the default for a branch (`--in-place` opts a branch out, never an `ours/` one).
+        beside: bool,
     },
     /// Explicit opt-in experiment: follow the signed nightly-live pointer once.
     Channel {
@@ -141,6 +149,7 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
     let mut dry_run = false;
     let mut app = None;
     let mut from = None;
+    let mut placement: Option<(&str, bool)> = None;
     let mut copy_flags: Vec<(&str, copy::Action)> = Vec::new();
     let mut words = Vec::new();
     let mut iter = rest.iter();
@@ -163,6 +172,13 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
             }
             flag @ ("--stop" | "--delete") => copy_flags.push((flag, copy::Action::Stop)),
             flag @ "--extract" => copy_flags.push((flag, copy::Action::Extract)),
+            flag @ ("--beside" | "--in-place") => {
+                let wanted = flag == "--beside";
+                if placement.is_some_and(|(_, was)| was != wanted) {
+                    return Err(unexpected(flag));
+                }
+                placement = Some((flag, wanted));
+            }
             other if other.starts_with('-') => return Err(unexpected(other)),
             other => words.push(other.to_owned()),
         }
@@ -182,6 +198,10 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         _ => None,
     };
     if let Some(source) = copy_source {
+        // A copy always runs beside the running app: --beside says so, --in-place cannot be.
+        if let Some((flag, false)) = placement {
+            return Err(unexpected(flag));
+        }
         let action = match copy_flags.as_slice() {
             [] => copy::Action::Run,
             [(_, action)] => *action,
@@ -196,7 +216,13 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         }
         return Ok(Command::Copy { source, from, action, dry_run });
     }
-    // --from, --extract and --stop belong to the copy form (a working tree or a PR).
+    // --from, --extract and --stop belong to the copy form (a working tree or a PR); --beside and
+    // --in-place to a try of a PR, branch or commit.
+    let placement_flag = placement.map(|(flag, _)| flag);
+    let not_a_try = || match placement_flag {
+        Some(flag) => Err(unexpected(flag)),
+        None => Ok(()),
+    };
     if from.is_some() {
         return Err(unexpected("--from"));
     }
@@ -204,8 +230,9 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         return Err(unexpected(flag));
     }
     match words.as_slice() {
-        [word] if word == "channel" => Ok(Command::Channel { dry_run, app }),
+        [word] if word == "channel" => not_a_try().map(|()| Command::Channel { dry_run, app }),
         [verb] if verb == "status" => {
+            not_a_try()?;
             if dry_run || app.is_some() {
                 return Err(UsageError::new(messages().usage));
             }
@@ -215,6 +242,7 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
             Ok(Command::Swap { spec: PathBuf::from(spec) })
         }
         [verb] if verb == "undo" => {
+            not_a_try()?;
             if app.is_some() {
                 return Err(unexpected("--app"));
             }
@@ -222,15 +250,22 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         }
         [target] => {
             if let Some(link) = share::parse_link(target) {
+                not_a_try()?;
                 if app.is_some() {
                     return Err(unexpected("--app"));
                 }
                 return Ok(Command::Link { link, dry_run });
             }
-            if resolve::classify(target).is_none() {
+            let Some(spec) = resolve::classify(target) else {
                 return Err(UsageError::new(messages().not_found.replace("{target}", target)));
-            }
-            Ok(Command::Try { target: target.clone(), dry_run, app })
+            };
+            let beside = match placement {
+                // Our own branches only ever run beside: --in-place is refused, never ignored.
+                Some((flag, false)) if beside::always(target) => return Err(unexpected(flag)),
+                Some((_, wanted)) => wanted,
+                None => beside::by_default(target, &spec),
+            };
+            Ok(Command::Try { target: target.clone(), dry_run, app, beside })
         }
         [] => Err(UsageError::new(messages().usage)),
         [_, extra, ..] => Err(unexpected(extra)),
@@ -240,43 +275,31 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
 /// Runs `command`.
 pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     let messages = messages();
-    if *command == Command::Help {
-        println!("{}", messages.usage);
-        return 0;
-    }
-    if let Command::Try { target, dry_run, app } = command {
-        return run_try(global, target, *dry_run, app.as_deref(), false, false, None);
-    }
-    if let Command::Channel { dry_run, app } = command {
-        return run_channel(global, *dry_run, app.as_deref());
-    }
-    if let Command::Copy { source, from, action, dry_run } = command {
-        return copy::run(global, source, from.as_deref(), *action, *dry_run);
-    }
-    if let Command::Link { link, dry_run } = command {
-        return share::open_link(global, link, *dry_run);
-    }
-    if let Command::Swap { spec } = command {
-        return app_build::run_swap(spec);
-    }
-    if let Command::Tip(action) = command {
-        return tip::run(global, action);
-    }
-    // `status` and `undo` read the store of the app this CLI belongs to.
-    let (app, _) = find_app(global, None);
-    let Some(store) = store_for(app.as_deref()) else {
-        return failure("try.no_state", messages.no_state, global.output);
-    };
     match command {
-        Command::Undo { dry_run } => undo(global, &store, *dry_run),
-        Command::Help
-        | Command::Try { .. }
-        | Command::Channel { .. }
-        | Command::Copy { .. }
-        | Command::Link { .. }
-        | Command::Swap { .. }
-        | Command::Tip(_)
-        | Command::Status => status(global, &store),
+        Command::Help => {
+            println!("{}", messages.usage);
+            0
+        }
+        Command::Try { target, dry_run, app, beside } => {
+            run_try(global, target, *dry_run, app.as_deref(), *beside, false, false, None)
+        }
+        Command::Channel { dry_run, app } => run_channel(global, *dry_run, app.as_deref()),
+        Command::Copy { source, from, action, dry_run } => {
+            copy::run(global, source, from.as_deref(), *action, *dry_run)
+        }
+        Command::Link { link, dry_run } => share::open_link(global, link, *dry_run),
+        Command::Swap { spec } => app_build::run_swap(spec),
+        Command::Tip(action) => tip::run(global, action),
+        Command::Undo { .. } | Command::Status => {
+            let (app, _) = find_app(global, None);
+            let Some(store) = store_for(app.as_deref()) else {
+                return failure("try.no_state", messages.no_state, global.output);
+            };
+            match command {
+                Command::Undo { dry_run } => undo(global, &store, *dry_run),
+                _ => status(global, &store),
+            }
+        }
     }
 }
 
@@ -748,8 +771,16 @@ fn run_channel(global: &GlobalArgs, dry_run: bool, named: Option<&Path>) -> i32 
     };
     let result = apply_channel(&app, &store, &payload, dry_run, |_| {
         let mut changed = false;
-        let code =
-            run_try(global, &payload.commit, dry_run, Some(&app), true, true, Some(&mut changed));
+        let code = run_try(
+            global,
+            &payload.commit,
+            dry_run,
+            Some(&app),
+            false,
+            true,
+            true,
+            Some(&mut changed),
+        );
         if code == 0 {
             Ok(changed)
         } else {
@@ -817,6 +848,7 @@ fn run_try(
     target: &str,
     dry_run: bool,
     named: Option<&Path>,
+    beside: bool,
     store_locked: bool,
     live_only: bool,
     changed_out: Option<&mut bool>,
@@ -926,6 +958,33 @@ fn run_try(
             }
         }
         phases.add("plan", t);
+    }
+    if beside {
+        // `--beside`, and every branch by default: the commit's Release app as a second copy with its own
+        // bundle id and data, beside the running app, never in its place (beside.rs). A feed or live plan
+        // would change this app, so the Release app is read here whatever the plan was.
+        let payload = match plan {
+            Plan::App { payload } => Ok(Some(*payload)),
+            _ => {
+                let t = Instant::now();
+                let read = app_build::read(&commit, &base);
+                phases.add("plan", t);
+                read
+            }
+        };
+        return match payload {
+            Ok(Some(payload)) => {
+                beside::run(global, store, target, &commit, &payload, &base, dry_run)
+            }
+            Ok(None) => {
+                failure("try.no_build", &beside::no_build(target, short(&commit)), global.output)
+            }
+            Err(error) => failure(
+                "try.no_build",
+                &messages.why_app_build_refused.replace("{error}", &error),
+                global.output,
+            ),
+        };
     }
     if let (Some(number), Plan::None { why }) = (pull_copy(&spec, &plan), &plan) {
         // No build of the PR's head (an open PR has none): a copy of the NIGHTLY with its change in, as
@@ -1105,8 +1164,7 @@ fn run_try(
         }
         Plan::Live { files, helper, .. } => {
             let daemon = app_daemon(&app);
-            // The nightly-live channel into a Team-signed app (its own bin/cmux runs this, from the
-            // daemon updater) takes the tree's Team-signed set and checks each file's Team ID.
+            let probe = health::probe_for_app(stream.as_mut());
             let team = live_only && cmux_link::app_caller::signed_app_build();
             let result =
                 if team { team_files(files, &live, &base) } else { Ok(files) }.and_then(|files| {
@@ -1121,6 +1179,15 @@ fn run_try(
                         &|path| if team { same_team(path) } else { Ok(()) },
                     )
                 });
+            let result = health::finish_live(
+                &app,
+                result,
+                store,
+                &daemon,
+                probe.as_ref(),
+                &mut phases,
+                &mut receipt,
+            );
             finish(global, store, receipt, result, phases, started, &commit, &app, changed_out)
         }
     }
@@ -1317,8 +1384,8 @@ fn finish(
             .replace("{seconds}", &seconds),
     };
     println!("{line}");
-    if let Some(helper_line) = helper_line {
-        println!("{helper_line}");
+    for extra in helper_line.into_iter().chain(health::human_line(&receipt)) {
+        println!("{extra}");
     }
     0
 }
@@ -1387,6 +1454,9 @@ fn undo(global: &GlobalArgs, store: &Store, dry_run: bool) -> i32 {
     let messages = messages();
     let started = Instant::now();
     let last = store.last();
+    if let Some(code) = replaced::undo_if_replaced(global, store, last.as_ref(), dry_run) {
+        return code;
+    }
     let Some(last) = last
         .filter(|last| last.get_str("action") == Some("try") && last.get_bool("ok") == Some(true))
     else {
@@ -1493,29 +1563,12 @@ fn undo_app(
     app: &Path,
     dry_run: bool,
 ) -> i32 {
+    if let Some(code) = replaced::undo_if_replaced(global, store, Some(last), dry_run) {
+        return code;
+    }
     let messages = messages();
     let original =
         app_build::receipt_original(last).unwrap_or_else(|| app_build::original_path(store, app));
-    if !app_build::is_try(app) || !original.is_dir() {
-        let text = messages
-            .undo_app_updated
-            .replace("{app}", &app.to_string_lossy())
-            .replace("{commit}", short(commit));
-        if !dry_run {
-            let _lock = store.lock();
-            let _ = std::fs::remove_dir_all(&original);
-            let receipt = json!({ "schema": 1, "action": "undo", "path": "app", "commit": commit, "app": app.to_string_lossy(), "at": now(), "ok": true, "note": text });
-            let _ = store.record(&receipt);
-        }
-        if global.output == OutputMode::Human {
-            println!("{text}");
-            return 0;
-        }
-        return super::super::wire::print_local_success(
-            &json!({ "path": "app", "updated": true, "message": text }),
-            global.output,
-        );
-    }
     let text = messages
         .undo_app
         .replace("{original}", &original.to_string_lossy())
@@ -1588,6 +1641,9 @@ fn status(global: &GlobalArgs, store: &Store) -> i32 {
     let Some(last) = store.last() else {
         return failure("try.no_receipt", messages.no_receipt, global.output);
     };
+    if let Some(code) = replaced::status_if_replaced(global, store, &last) {
+        return code;
+    }
     if global.output != OutputMode::Human {
         return super::super::wire::print_local_success(&last, global.output);
     }

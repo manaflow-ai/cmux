@@ -560,6 +560,8 @@ import {
   cloudStartClockKept,
   cloudStartOpenedSettled,
   cloudStartWaitsForFirstPage,
+  keepCloudStartClock,
+  keptCloudStartClock,
   watchCloudChatShow,
   withCloudStartClock,
   type CloudStartClock,
@@ -1521,7 +1523,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [cloudStart, setCloudStart] = useState<CloudStartProgress>();
   /// A Cloud start's clock, carried into the chat it opened so its first turn's "Working for" counts from Send
   /// (cloudStartOpened.ts `withCloudStartClock`): read on the hand-off render itself (no 0s flash), persisted as the
-  /// start's card settles, and dropped when that turn ends.
+  /// start's card settles. When that turn ends its "Worked for" keeps the time from Send, also over a page reload
+  /// (`keptCloudStartClock`).
   const [cloudStartClock, setCloudStartClock] = useState<CloudStartClock>();
   // The client's snapshot never carries the catalog: all pane views read the fetched one from here.
   const baseSnapshot = useMemo(
@@ -1546,23 +1549,35 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   const handoffCloudStartClock = useMemo(
     () =>
-      cloudStartClock ??
+      (cloudStartClock?.sessionId === baseSnapshot.sessionId ? cloudStartClock : undefined) ??
       cloudStartClockFor(cloudStart, {
         sessionId: baseSnapshot.sessionId,
         rows: baseSnapshot.rows,
         isWorking: baseSnapshot.isWorking,
-      }),
-    [cloudStartClock, cloudStart, baseSnapshot.sessionId, baseSnapshot.rows, baseSnapshot.isWorking],
+        clockOffsetMs: baseSnapshot.clockOffsetMs,
+      }) ??
+      keptCloudStartClock(baseSnapshot.sessionId),
+    [
+      cloudStartClock,
+      cloudStart,
+      baseSnapshot.sessionId,
+      baseSnapshot.rows,
+      baseSnapshot.isWorking,
+      baseSnapshot.clockOffsetMs,
+    ],
   );
   const snapshot = useMemo(
     () => withCloudStartClock(baseSnapshot, handoffCloudStartClock),
     [baseSnapshot, handoffCloudStartClock],
   );
+  // The first turn's summary can land a snapshot after the turn stops working: the clock waits for it.
+  const cloudClockWaitsForSummary = cloudStartClock?.worked === true && cloudStartClock.summaryId === undefined;
   useEffect(
     () => setCloudStartClock((clock) => cloudStartClockKept(clock, snapshot)),
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only the chat and whether it works decide the clock.
-    [snapshot.sessionId, snapshot.isWorking],
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the chat, whether it works and (until the first turn's summary is named) its rows decide the clock.
+    [snapshot.sessionId, snapshot.isWorking, cloudClockWaitsForSummary ? snapshot.rows : undefined],
   );
+  useEffect(() => keepCloudStartClock(cloudStartClock), [cloudStartClock]);
   // Unsettle (settle toast Undo, home's Settled shelf): Unarchive by id (direct.ts `unsettle`); a refusal toasts in the pane's words (plainErrors.test.ts).
   const unsettleChat = useCallback(
     (entry: AcpmuxSessionEntry) => {
@@ -3231,8 +3246,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [shell, setShell] = useState<HTMLElement | null>(null);
   /// The chat's bottom stack (bottomStack.css): the transcript runs under it, its end kept above.
   const [dock, setDock] = useState<HTMLElement | null>(null);
-  // Toasts lift above this stack, never move it (toastAvoidance.ts).
-  useEffect(() => (dock ? reportToastAvoidance(dock) : undefined), [dock]);
   // A focused composer lifts every part of the stack's edge (composerStates.css) via the dock's
   // `data-focused`, set when the composer reports focus-visible while its prompt isn't the shell's
   // (Composer.tsx `onFocusEdge`); not a `.acpmux-dock:has(... :focus-visible)` rechecked per inserted
@@ -7539,6 +7552,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       rows: baseSnapshot.rows,
       hostError: hostErrorShown ? hostError : undefined,
       isWorking: baseSnapshot.isWorking,
+      clockOffsetMs: baseSnapshot.clockOffsetMs,
     };
     // The card goes for the chat's first page: its clock goes on in the chat's "Working for".
     const clock = cloudStartClockFor(readCloudStart(), view);
@@ -7549,6 +7563,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     baseSnapshot.sessionId,
     baseSnapshot.rows,
     baseSnapshot.isWorking,
+    baseSnapshot.clockOffsetMs,
     hostError,
     hostErrorShown,
   ]);
@@ -9483,6 +9498,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A parked view's tools are unseen, so they take no room in the tab row (header/tabRow.ts `useTabRowTools`).
   const tabRowTools = useTabRowTools(inTabRow ? tabRow : undefined, reportTabRowTools, parked);
   const parkStyle = parked ? PARKED_STYLE : undefined;
+  // Toasts lift above the chat's bottom stack only while the chat view is shown, never while parked
+  // under a New Tab page (`visibility: hidden`, `inert`; toastAvoidance.ts).
+  useEffect(() => (dock && showsChatView ? reportToastAvoidance(dock) : undefined), [dock, showsChatView]);
   if (newTab !== undefined && !handshaken && hostError !== undefined) composerStoodIn.current = true;
   /// The one-time Cloud hint shows on a new chat this Mac starts while Cloud is offered and not its
   /// mode (cloudChatHintModel.ts); never in a quick chat or on another machine. At most once per

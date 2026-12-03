@@ -1025,7 +1025,7 @@ impl Hub {
                 .cloned()
                 .unwrap_or(Value::Null),
             model: current_model(&m),
-            effort: current_effort(&m).or_else(|| current_option(&m, "reasoning_effort")),
+            effort: current_effort(&m),
             pending_effort: super::start_defaults::pending_effort(session, &m),
             policy: m.permission_policy.clone(),
             enforcement: self.session_enforcement(&m),

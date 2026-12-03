@@ -725,6 +725,10 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
 
     private var isShown: Bool { window != nil && !isHiddenOrHasHiddenAncestor && !isParkedOrHasParkedAncestor }
 
+    /// The screen fit a window's live resize kept from this root while it was not live (``fitScreensToBounds()``): it
+    /// fits once at the resize's end, or at once when it goes live in it.
+    var fitOwedAfterLiveResize = false
+
     override public func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         if newWindow !== window { setLive(false) }
@@ -776,6 +780,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         }
         observeKeyWindow()
         if live {
+            if fitOwedAfterLiveResize { fitScreensToBounds() }
             if let host = window as? any OverlayPlaneHosting, planeHost !== host {
                 planeHost = host
                 host.adoptPlane(overlayPlane)

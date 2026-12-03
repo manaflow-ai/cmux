@@ -771,6 +771,7 @@ impl Hub {
     ) {
         let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) else { return };
         // A resumed chat saved in a full-access mode does not get it back while the setting is off.
+        let mut replayed_mode = false;
         if let Some(mode) = saved
             .modes
             .as_ref()
@@ -800,6 +801,7 @@ impl Hub {
                     writes.push(ModeWrite::MarkSetByCmux(mode.to_owned()));
                 }
                 self.write_mode_state(session, writes);
+                replayed_mode = true;
             }
         }
         let opts: Vec<(String, Value)> = saved
@@ -844,8 +846,17 @@ impl Hub {
                 }
             }
         }
-        let ordered: Vec<(String, Value)> =
-            opts.iter().filter(|(k, _)| legacy_model.is_none() || k != "model").cloned().collect();
+        // Skip `mode` when `session/set_mode` already replayed it: harnesses that expose both
+        // `modes` and a `mode` config option (e.g. Antigravity, where synthetic `full-access` maps
+        // to wire `auto`) otherwise pay an extra round-trip and re-apply the wire mode over the
+        // synthetic full-access mark.
+        let ordered: Vec<(String, Value)> = opts
+            .iter()
+            .filter(|(k, _)| {
+                (legacy_model.is_none() || k != "model") && (!replayed_mode || k != "mode")
+            })
+            .cloned()
+            .collect();
         for (id, value) in ordered {
             if value.is_null() {
                 continue;

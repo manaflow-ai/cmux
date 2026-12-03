@@ -1,0 +1,41 @@
+name: ours-next publish
+
+# Our own branch of cmux (cmuxterm-hq#46417): every push to ours/next-wip (the fleet timer's merges of
+# feat-cmux-next and our held PRs, or a hand-resolved conflict) builds that commit's Release app and publishes it
+# to files.cmux.com/cmux-tui/<commit>/ (reload-build.yml with release and publish), so `cmux app try ours/next`
+# has a build to open beside the NIGHTLY. ours/next itself moves only to a ours/next-wip commit whose app was
+# published (leo-workspace tools/ours_next.py), so it always has one.
+#
+# Leo, 2026-12-02: "like we can make a branch on our own" / "we can just accumulate a stack of them".
+#
+# One build at a time, the newest push next: GitHub keeps the running build and replaces a waiting one with a later
+# push's, so a Release build (60-150 min) is never cancelled by the next push, and pushes that come faster than
+# builds cost one more build, not one each. backend_mode local: a hosted runner cannot provision the HQ backend,
+# and the Release app reads the person's own sign-in. The timer (tools/ours_next.py) asks for a build itself only
+# for a tip this workflow did not build.
+
+on:
+  push:
+    branches: [ours/next-wip]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ours-next-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'manaflow-ai/cmux'
+    uses: ./.github/workflows/reload-build.yml
+    with:
+      tag: ours-next-push
+      ref: ${{ github.sha }}
+      platform: macos
+      backend_mode: local
+      release: true
+      publish: true
+      nonce: ours-next-${{ github.sha }}
+    secrets: inherit

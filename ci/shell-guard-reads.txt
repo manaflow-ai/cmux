@@ -609,6 +609,7 @@ tests/test_testbox_keepalive_busy.sh
 tests/test_testbox_setup_identity.sh
 tests/test_testbox_target_prune.sh
 tests/test_upload_sentry_dsyms.sh
+tests/test_verify_cmux_tui_hosted.py
 tests/test_web_url_handler_rank.py
 tests/test_workflow_file_size.py
 web/app/lib/native-callback.ts

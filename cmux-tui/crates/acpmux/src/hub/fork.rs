@@ -1689,24 +1689,20 @@ impl Hub {
 }
 
 /// The thinking effort `m` runs at: Claude Code's (Ultracode too), else the value of its effort
-/// option, whatever the harness calls it (`reasoning_effort` in Codex).
+/// option, whatever the harness calls it (`reasoning_effort` in Codex, `thought_level` in Antigravity).
 fn chat_effort(m: &SessionMeta) -> Option<String> {
-    super::model_options::current_effort(m).or_else(|| {
-        let opts = m.config_options.as_deref().and_then(Value::as_array)?;
-        opts.iter()
-            .filter(|o| {
-                o.get("id").and_then(Value::as_str).is_some_and(super::start_defaults::is_effort_id)
-            })
-            .find_map(|o| o.get("currentValue").and_then(Value::as_str).map(str::to_owned))
-    })
+    super::model_options::current_effort(m)
 }
 
 /// Whether `m`'s effort option lists `effort` as a value.
 fn effort_listed(m: &SessionMeta, effort: &str) -> bool {
     let Some(opts) = m.config_options.as_deref().and_then(Value::as_array) else { return false };
+    let effort_id = super::model_options::effort_option_id(opts);
     opts.iter()
         .filter(|o| {
-            o.get("id").and_then(Value::as_str).is_some_and(super::start_defaults::is_effort_id)
+            o.get("id").and_then(Value::as_str).is_some_and(|id| {
+                effort_id.as_deref() == Some(id) || super::start_defaults::is_effort_id(id)
+            })
         })
         .flat_map(|o| o.get("options").and_then(Value::as_array).into_iter().flatten())
         .any(|v| v.get("value").and_then(Value::as_str) == Some(effort))

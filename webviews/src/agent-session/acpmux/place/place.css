@@ -254,8 +254,7 @@
 .acpmux-move-steps li[data-state="done"] .acpmux-move-mark {
   background: var(--place-accent);
 }
-.acpmux-move-steps li[data-state="current"] .acpmux-move-mark,
-.acpmux-move-dot[data-state="moving"] {
+.acpmux-move-steps li[data-state="current"] .acpmux-move-mark {
   background: color-mix(in srgb, var(--place-accent) 55%, transparent); /* chat-surface-allow: the place accent role colour */
 }
 .acpmux-move-steps li[data-state="stopped"] .acpmux-move-mark,
@@ -264,6 +263,13 @@
 }
 .acpmux-move-dot[data-state="live"] {
   background: var(--place-accent);
+}
+/* The machine chip's dots (machineChipModel.ts): one steady yellow dot while it moves, red once it failed. */
+.acpmux-move-dot[data-state="moving"] {
+  background: var(--agent-warning, var(--place-accent));
+}
+.acpmux-move-dot[data-state="failed"] {
+  background: var(--agent-danger, var(--place-warn));
 }
 .acpmux-move-actions {
   display: flex;

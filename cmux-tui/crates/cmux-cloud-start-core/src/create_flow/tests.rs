@@ -494,9 +494,10 @@ fn an_unknown_place_falls_back_to_create_and_nothing_else_does() {
         ("apps.op.unknown", "cmux/cloud has no op cloud.machine.place"),
         ("cmux.cloud.unknown_op", "cloud.machine.place is not a Cloud op"),
         ("cmux.cloud.invalid", "unknown mutation cloud.machine.place"),
-        ("cmux.cloud.invalid_args", "unknown op cloud.machine.place"),
         ("validation.invalid", "unknown mutation cloud.machine.place"),
+        // cmux-api's connection route (connection-do.ts): NIGHTLY 4675756871301's create, walk run 46772159475.
         ("validation.invalid", "unknown op cloud.machine.place"),
+        ("cmux.cloud.invalid", "new Cloud machine: unknown op cloud.machine.place"),
     ] {
         assert_eq!(fallback_op(PLACE_OP, code, message), Some(CREATE_OP), "{code}: {message}");
     }
