@@ -28,14 +28,19 @@
 #
 # Environment: JOBS (default 6), IPHONEOS_DEPLOYMENT_TARGET (default 17.0), CARGO_TARGET_DIR
 # (default rust/target; the CI step passes a warm per-worker dir, scripts/ci/ios_ffi_cache.py build),
-# DEVELOPER_DIR (default /Applications/Xcode.app/Contents/Developer; the
-# selected command line tools have no iOS SDK). SKIP_VERIFY=1 skips the
+# DEVELOPER_DIR (default: the selected Xcode from xcode-select -p, so a host whose Xcode is
+# Xcode_27.2.app works; /Applications/Xcode.app/Contents/Developer when the selection is the
+# command line tools, which have no iOS SDK). SKIP_VERIFY=1 skips the
 # Swift typecheck and simulator link check.
 set -euo pipefail
 
 rust_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cmux_mobile_dir="$(cd "$rust_dir/.." && pwd)"
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+if [[ -z "${DEVELOPER_DIR:-}" ]]; then
+  DEVELOPER_DIR="$(xcode-select -p 2>/dev/null || true)"
+  [[ -n "$DEVELOPER_DIR" && "$DEVELOPER_DIR" != *CommandLineTools* ]] || DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+export DEVELOPER_DIR
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
 # Thin LTO would leave LLVM bitcode that Apple's ld may not read.
 export CARGO_PROFILE_RELEASE_LTO=off

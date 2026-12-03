@@ -99,7 +99,12 @@
 # Output: ~/cmux-mobile-builds/<UTC date>-<shortsha>-testflight/
 #   CmuxMobileApp.xcarchive, CmuxMobileApp.ipa, ExportOptions.plist, MANIFEST.md, logs/
 set -euo pipefail
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+# The selected Xcode (xcode-select -p), unless it is the command line tools (no iOS SDK).
+if [[ -z "${DEVELOPER_DIR:-}" ]]; then
+  DEVELOPER_DIR="$(xcode-select -p 2>/dev/null || true)"
+  [[ -n "$DEVELOPER_DIR" && "$DEVELOPER_DIR" != *CommandLineTools* ]] || DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+export DEVELOPER_DIR
 
 # --- Identity: cmux INTERNAL unless the caller names another record ---------
 # Flags win over the environment; both are checked below against project.yml
