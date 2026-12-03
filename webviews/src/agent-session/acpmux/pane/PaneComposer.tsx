@@ -169,7 +169,7 @@ export type PaneComposerDeps = {
   autoSendGate: {
     picked: boolean;
     holds: () => boolean;
-    cloudStart: () => { autoLanding?: AutoLanding };
+    cloudStart: () => { autoLanding?: AutoLanding; machine?: string };
     once: <A extends unknown[], R>(send: (...args: A) => R) => (...args: A) => R;
   };
   cloudHint: CloudChatHintState;

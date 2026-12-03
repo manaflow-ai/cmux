@@ -275,6 +275,8 @@ extension AgentPaneRequest {
             }
         case "cloud.forkFirst":
             if let fork = AgentPaneForkFirst(params: params) { self = .cloudForkFirst(fork) } else { self = .unsupported(method) }
+        case "cloud.forkPlace":
+            if let fork = AgentPaneForkPlace(params: params) { self = .cloudForkPlace(fork) } else { self = .unsupported(method) }
         case "cloud.plan.subscribe":
             // Only the plans the cards may name; anything else is refused here.
             if let plan = params?["plan"] as? String, AgentPaneCloudMachines.Plan.subscribable.contains(plan) { self = .cloudPlanSubscribe(plan: plan) } else { self = .unsupported(method) }

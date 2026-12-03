@@ -282,6 +282,7 @@ import {
 import {
   AUTO_LOOK,
   autoAddingMachineLine,
+  autoParent,
   autoTargets,
   decideAuto,
   landingMove,
@@ -5499,9 +5500,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const decision = { page };
     autoDecided.current = decision;
     setAutoArrival({ page, landing: "deciding" });
+    // AutoCloud on, from a chat on a Cloud machine: the daemon may put the new chat on a fork of that
+    // machine (RFD 0168, acpmux fork_place.rs); the page passes the machine, its fork capability and
+    // this start's key, and decides nothing.
+    const parent = autoCloud ? autoParent(cloudMachineID, accountMachines) : undefined;
     void decideAuto(
       directClient.current?.placeChat,
       autoTargets({ cloudOffered, ...(autoSignedIn !== undefined ? { signedIn: autoSignedIn } : {}) }),
+      parent ? { parent, key: crypto.randomUUID() } : undefined,
+      // The daemon's `fork {at: "fork"}`: the App forks the parent with the person's token (RFD 0168 2b).
+      async (machine, clientKey) =>
+        (await callNative<{ fork?: unknown }>("cloud.forkPlace", { machine, clientKey }).catch(() => undefined))
+          ?.fork as string | undefined,
     ).then((landing) => {
       // The person picked another Where while the daemon answered: this decision is stale.
       if (autoDecided.current !== decision) return;
@@ -5546,7 +5556,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudStart: () => {
       const decision = autoDecided.current;
       return autoPicked && decision?.page === newTabGeneration && decision.landing?.went === "cloud"
-        ? { autoLanding: decision.landing }
+        ? { autoLanding: decision.landing, ...(decision.landing.machine ? { machine: decision.landing.machine } : {}) }
         : {};
     },
     once:

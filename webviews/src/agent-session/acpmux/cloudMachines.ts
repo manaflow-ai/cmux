@@ -21,6 +21,9 @@ export type CloudMachine = {
   evictAt?: number;
   size?: CloudMachineSize;
   cloudRegistryId?: string;
+  /// The record's `capabilities.fork` (`cloudMachine.list` `fork`, sent only when true): a new chat
+  /// started from this machine may go to a fork of it (RFD 0168; autoWhereModel.ts `autoParent`).
+  fork?: true;
 };
 /// A machine's size as its record says it (`cloudMachine.list` `size`): vCPUs, memory and disk, each
 /// absent when the record does not say. The composer's machine card names it (MachineCard.tsx).
@@ -94,7 +97,7 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
   if (value?.signedIn !== true || value.loaded !== true || !Array.isArray(value.machines)) return [];
   const machines: CloudMachine[] = [];
   for (const raw of value.machines.slice(0, MAX_ROWS)) {
-    const { id, name, stage, evictAt, size: rawSize, cloudRegistryId } = (raw ?? {}) as Record<string, unknown>;
+    const { id, name, stage, evictAt, size: rawSize, cloudRegistryId, fork } = (raw ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof stage !== "string") continue;
     const size = cloudMachineSize(rawSize);
     machines.push({
@@ -104,6 +107,7 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
       ...(typeof evictAt === "number" && Number.isFinite(evictAt) && evictAt > 0 ? { evictAt } : {}),
       ...(size ? { size } : {}),
       ...(typeof cloudRegistryId === "string" && cloudRegistryId ? { cloudRegistryId } : {}),
+      ...(fork === true ? { fork: true as const } : {}),
     });
   }
   return machines;

@@ -8,6 +8,7 @@
 /// bring it back. No daemon that answers, no Cloud, or not signed in: the chat runs here and the line
 /// says why; never an error.
 
+import { startOnForkOrFallback } from "./forkFallback";
 import type { StringKey } from "./i18n";
 
 /// The daemon request (acpmux rpc.rs `MUX_PLACE_CHAT`).
@@ -60,6 +61,8 @@ export type AutoLanding = {
   code: string;
   /// The daemon's own sentence, for the line's hover.
   why?: string;
+  /// The fork of the parent the chat starts on (RFD 0168 2b): `cloud.startChat {machine}` names it.
+  machine?: string;
 };
 
 /// Reads a reply into a decision; anything else is none.
@@ -87,18 +90,62 @@ export function landingOf(decision: AutoDecision | undefined): AutoLanding {
   return { went: "here", code: decision.reason.code, ...why };
 }
 
+/// The Cloud machine the starting chat runs on, as `_acpmux/place_chat` takes it (acpmux
+/// fork_place.rs `parent_of`): its id and its record's `capabilities.fork`. The daemon decides
+/// whether the new chat goes to a fork of it (RFD 0168, behind `cloud.autoCloud`); the page only
+/// passes what it knows.
+export type AutoParent = { machine: string; fork: boolean };
+
+/// The parent for a start from a chat on Cloud machine `machineID`, with fork read from the
+/// account's list (`cloudMachine.list` `fork`); none when the chat does not run on a Cloud machine.
+/// A machine the list does not hold yet is sent unforkable: the daemon keeps the warm path and says why.
+export function autoParent(
+  machineID: string | undefined,
+  machines: readonly { id: string; fork?: true }[],
+): AutoParent | undefined {
+  if (!machineID) return undefined;
+  return { machine: machineID, fork: machines.some((m) => m.id === machineID && m.fork === true) };
+}
+
+/// What Auto's ask adds with AutoCloud on, from a chat on a Cloud machine: the `parent` and this
+/// start's `key` (a retry with the same key gets the same copy, never a second one).
+export type AutoForkAsk = { parent: AutoParent; key: string };
+
 /// Asks the daemon where this chat runs. `request` is the connection's request (DirectClient);
-/// none, or a failure, is the landing `no_daemon`: the chat runs here. Never rejects.
+/// none, or a failure, is the landing `no_daemon`: the chat runs here. Never rejects. `fork`, only
+/// with AutoCloud on and a parent, sends `parent` and `key` (RFD 0168 piece 2b): the reply's `fork`
+/// field is read by its own step.
 export async function decideAuto(
   request: ((method: string, params: Record<string, unknown>) => Promise<unknown>) | undefined,
   targets: AutoTarget[],
+  fork?: AutoForkAsk,
+  forkCall?: ForkCall,
 ): Promise<AutoLanding> {
   if (!request) return landingOf(undefined);
   try {
-    return landingOf(parseAutoDecision(await request(PLACE_CHAT_METHOD, { where: "auto", targets })));
+    const params = { where: "auto", targets, ...(fork ? { parent: fork.parent, key: fork.key } : {}) };
+    const reply = await request(PLACE_CHAT_METHOD, params);
+    if (!fork || !forkCall) return landingOf(parseAutoDecision(reply));
+    return await landingOnFork(reply, forkCall);
   } catch {
     return landingOf(undefined);
   }
+}
+
+/// The App's fork of `machine` (`cloud.forkPlace`, the person's own `cloud.machine.fork`): the copy's id,
+/// or none when refused.
+export type ForkCall = (machine: string, clientKey: string) => Promise<string | undefined>;
+
+/// A reply with `fork {at: "fork"}`: the chat starts on the App's copy of the parent (landing `machine`);
+/// a refused, failed or slow fork, or `fork {at: "warm"}`, lands where the daemon's fallback placement
+/// says (forkFallback.ts), its reason the fork's own words when it has them.
+export async function landingOnFork(reply: unknown, forkCall: ForkCall): Promise<AutoLanding> {
+  const decision = parseAutoDecision(reply);
+  const start = await startOnForkOrFallback(reply, forkCall);
+  if (start.on === "fork") return { went: "cloud", code: "fork", machine: start.machine };
+  const fallen = parseAutoDecision({ ...(reply as object), placement: start.placement }) ?? decision;
+  const landing = landingOf(fallen);
+  return start.why ? { ...landing, why: start.why } : landing;
 }
 
 /// The decided send's outcome: `refused` runs if it did not go (refused now, or its promise
