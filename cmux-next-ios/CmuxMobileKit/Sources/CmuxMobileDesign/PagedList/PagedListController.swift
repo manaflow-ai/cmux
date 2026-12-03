@@ -1113,10 +1113,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             }
             let spent = CACurrentMediaTime() - start
             // A row expected to overrun the budget waits for a frame with more to spare. One row goes
-            // anyway in a frame with some to spare after 3 that sized nothing: rows dearer than any
+            // anyway in a frame with half a row to spare after 3 that sized nothing: rows dearer than any
             // frame's spare time still get sized. A frame with none sizes nothing (the move goes
             // unsized at the window's end rather than adding to a busy frame).
-            let starved = sized == 0 && budget > 0 && sizingStarved >= 3
+            let starved = sized == 0 && budget >= sizingRowCost / 2 && sizingStarved >= 3
             if spent + sizingRowCost > budget, !starved { break }
             let rowStart = CACurrentMediaTime()
             let item = sizingQueue[sizingNext]
@@ -1185,6 +1185,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let target = CGSize(width: width, height: Self.estimatedRowHeight)
         cell.frame = CGRect(origin: .zero, size: target)
         let fitted = cell.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+        // Not kept hosted: a row's appear and task effects are for rows the person reaches.
+        cell.contentConfiguration = nil
         premeasures += 1
         keep(textSize: textSize)
         heightClock += 1
