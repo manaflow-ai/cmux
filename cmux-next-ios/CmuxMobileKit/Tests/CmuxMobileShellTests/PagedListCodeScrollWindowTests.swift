@@ -73,9 +73,13 @@ import UIKit
             controller.update(items: model.items, edge: model.edge, newerEdge: model.newerEdge)
         }
 
-        /// One display frame: the model's disk reads land, the list shows its rows and lays out.
-        func frame() async throws {
-            try await Task.sleep(for: .milliseconds(4))
+        /// One display frame: the model's disk reads land (the spill answers on the main queue, and
+        /// `loadMore`'s task runs there), the list shows its rows and lays out. The run loop turns
+        /// here and the test never suspends, as in the other PagedList suites: an `await` per frame
+        /// gave the main actor to the suites running beside it in a full kit run, about 4.7 s a step
+        /// (fleet dac49ea1, ultra1-guest).
+        func frame() {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.004))
             show()
             list.layoutIfNeeded()
             CATransaction.flush()
@@ -106,11 +110,11 @@ import UIKit
     /// 2,000 rows, a window of 200, scrolled from code 300 pt at a time with no finger: the list reaches
     /// the last row, never holds more than the window, and a row that arrives at the top mid-way keeps
     /// the row being read in place.
-    @Test func aScrollFromCodeReadsAWindowedListToItsEnd() async throws {
+    @Test func aScrollFromCodeReadsAWindowedListToItsEnd() throws {
         let rows = 2000
         let size = 200
         let host = Host(rows: rows, window: size)
-        for _ in 0 ..< 6 { try await host.frame() }
+        for _ in 0 ..< 6 { host.frame() }
         var arrivedAt: Int?
         var steps = 0
         var held = 0
@@ -131,7 +135,7 @@ import UIKit
             steps += 1
             let maxY = host.list.contentSize.height + host.list.adjustedContentInset.bottom - host.list.bounds.height
             host.list.setContentOffset(CGPoint(x: 0, y: min(maxY, host.list.contentOffset.y + 300)), animated: false)
-            try await host.frame()
+            host.frame()
             // No row read further down than any before for 20 steps: the scroll is stuck (the list put
             // it back, jumps back and forth, or the window never moved). Stop and say where.
             let now = host.reading() ?? -1
@@ -149,7 +153,7 @@ import UIKit
                 note()
                 var afterFrames: [CGFloat?] = []
                 for _ in 0 ..< 4 {
-                    try await host.frame()
+                    host.frame()
                     afterFrames.append(host.top(reading))
                     note()
                 }
