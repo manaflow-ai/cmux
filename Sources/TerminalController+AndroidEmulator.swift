@@ -154,6 +154,8 @@ extension TerminalController {
             }
         } catch let error as AndroidPointError {
             return v2Error(id: id, code: "invalid_params", message: error.message)
+        } catch is AndroidEmulatorDisplayOffError {
+            return v2Error(id: id, code: "display_off", message: String(localized: "socket.android.displayOff", defaultValue: "The emulator display is off. Wake it with `cmux android key power` and try again."))
         } catch {
             return v2Error(id: id, code: "android_error", message: String(describing: error))
         }

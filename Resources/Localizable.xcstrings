@@ -682717,6 +682717,65 @@
         }
       }
     },
+    "socket.android.displayOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The emulator display is off. Wake it with `cmux android key power` and try again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "شاشة المحاكي مطفأة. شغّلها باستخدام `cmux android key power` ثم حاول مرة أخرى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Display des Emulators ist aus. Wecke es mit `cmux android key power` und versuche es erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La pantalla del emulador está apagada. Actívala con `cmux android key power` y vuelve a intentarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’écran de l’émulateur est éteint. Réveillez-le avec `cmux android key power` puis réessayez."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エミュレータの画面がオフです。`cmux android key power` で画面をオンにしてから、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "에뮬레이터 화면이 꺼져 있습니다. `cmux android key power`로 화면을 켠 후 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模拟器屏幕已关闭。请使用 `cmux android key power` 唤醒后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模擬器螢幕已關閉。請使用 `cmux android key power` 喚醒後再試一次。"
+          }
+        }
+      }
+    },
     "socket.android.durationInvalid": {
       "extractionState": "manual",
       "localizations": {

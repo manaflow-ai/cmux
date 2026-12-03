@@ -52,6 +52,13 @@ public struct AndroidEmulatorFrame: Sendable {
     }
 }
 
+/// The emulator returned no screenshot because its display is off. Callers map this to
+/// their own localized recovery message.
+public struct AndroidEmulatorDisplayOffError: Error, CustomStringConvertible, Sendable {
+    public init() {}
+    public var description: String { "The emulator display is off." }
+}
+
 /// Logical Android navigation and hardware keys, sent as W3C key names.
 public enum AndroidEmulatorKey: String, Sendable, CaseIterable, Codable {
     case back = "GoBack"
@@ -232,12 +239,7 @@ public final class AndroidEmulatorController: Sendable {
         format.format = .png
         let image: Android_Emulation_Control_Image = try await channel.unary("getScreenshot", format)
         // The emulator answers with an empty image while its display is off.
-        guard !image.image.isEmpty else {
-            throw EmulatorGRPCError(
-                code: EmulatorGRPCError.unavailable,
-                message: "The display is off. Wake it (cmux android key power) and retry."
-            )
-        }
+        guard !image.image.isEmpty else { throw AndroidEmulatorDisplayOffError() }
         return image.image
     }
 
