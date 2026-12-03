@@ -138,7 +138,9 @@ import Testing
             card.show(.init(agent: "a12", color: .systemPink, mode: mode))
             overlays.sync()
             #expect(card.frame.width > badge, "\(mode): the card kept the badge's width")
-            #expect(card.frame.width >= card.fittingSize.width - 0.5, "\(mode): its text was cut (\(card.frame.width) < \(card.fittingSize.width))")
+            // Within one point: the test window is 1x, so the placed frame is whole points and can sit a
+            // point under the fitting width (236 for 237 on the fleet, 2026-12-03); a cut label is far narrower.
+            #expect(card.frame.width >= card.fittingSize.width - 1, "\(mode): its text was cut (\(card.frame.width) < \(card.fittingSize.width))")
         }
     }
 }
