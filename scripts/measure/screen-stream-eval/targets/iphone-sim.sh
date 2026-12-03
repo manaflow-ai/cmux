@@ -36,12 +36,9 @@ build_app() {
   local t0=$SECONDS
   pick_sim >"$EVAL_STATE/sim-choice" || return 3
   echo "iphone-sim: simulator $(cat "$EVAL_STATE/sim-choice")"
-  # The host: the webrtc target's build, run in place (it loads WebRTC.framework from beside it).
-  local package="$EVAL_ROOT/Packages/Shared/CmuxVNCWebRTC"
-  swift build -c release --package-path "$package" --product cmux-vnc-host
-  printf '#!/bin/sh\nexec "%s/cmux-vnc-host" "$@"\n' "$(swift build -c release --package-path "$package" --show-bin-path)" \
-    >"$EVAL_BIN/cmux-vnc-host"
-  chmod +x "$EVAL_BIN/cmux-vnc-host"
+  # The host: the webrtc target's build with its input rules (without them it drops every key and
+  # click: runs 46549072960 and 47089558878 streamed but lost all 200 samples of both inputs).
+  bash "$here/webrtc.sh" host-build
   # The app's Rust link: the worker's source-keyed cache (scripts/ci/ios_ffi_cache.py), else a build.
   local key=""
   key=$(cd "$EVAL_ROOT" && python3 -I scripts/ci/ios_ffi_cache.py key "$EVAL_ROOT" "$EVAL_STATE/ffi-inputs.json" 2>/dev/null) || key=""
