@@ -108,6 +108,52 @@ public nonisolated struct EffectAppOps: AppHostCapabilityHandler {
     }
 }
 
+/// A terminal a window shows, as the App lists it for `effect.sparks` (``EffectAppOps/target(_:among:)``).
+public struct EffectShownTerminal {
+    public var window: NSWindow
+    /// The terminal's view.
+    public var view: NSView
+    /// It is the focused terminal of the front window.
+    public var isFrontFocus: Bool
+    /// Its `term_…` id, read only when a call names a terminal.
+    public var terminal: () -> String?
+    /// Its cursor in `view`'s coordinates, read only for the one that plays.
+    public var cursor: () -> NSRect?
+
+    public init(window: NSWindow, view: NSView, isFrontFocus: Bool, terminal: @escaping () -> String?, cursor: @escaping () -> NSRect?) {
+        self.window = window
+        self.view = view
+        self.isFrontFocus = isFrontFocus
+        self.terminal = terminal
+        self.cursor = cursor
+    }
+}
+
+extension EffectAppOps {
+    /// Where sparks for `terminal` (nil: the front window's focused terminal) play among `shown`:
+    /// the window content and the cursor of the first one a visible, unoccluded window shows, or nil
+    /// (a background tab, a hidden or occluded window).
+    @MainActor
+    public static func target(_ terminal: String?, among shown: [EffectShownTerminal]) -> Target? {
+        for row in shown {
+            guard row.window.isVisible, row.window.occlusionState.contains(.visible),
+                  terminal.map({ row.terminal() == $0 }) ?? row.isFrontFocus,
+                  row.view.window === row.window, !row.view.isHiddenOrHasHiddenAncestor,
+                  let cursor = row.cursor(), let content = row.window.contentView else { continue }
+            return Target(host: content, point: content.convert(CGPoint(x: cursor.midX, y: cursor.midY), from: row.view))
+        }
+        return nil
+    }
+
+    /// Where a shake plays: `front`'s content while cmux is the active app and it is visible, so a
+    /// shake never moves a window the person is not looking at.
+    @MainActor
+    public static func shakeHost(_ front: NSWindow?) -> NSView? {
+        guard NSApp.isActive, let front, front.isVisible else { return nil }
+        return front.contentView
+    }
+}
+
 /// Rate limits of the effects: sparks at most 30 a second per app; a shake at most 4 a second for
 /// every app together, so several installed apps never shake the window more often than one.
 @MainActor
