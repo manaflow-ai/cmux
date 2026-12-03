@@ -480,10 +480,13 @@ jobs:
   # On a pull request this call runs only the submodule forward-only guard and Guard status (about 62 + 13 + 11 s of
   # runner on every head, 661 PR runs in 6 h on 2026-11-22). fast-check-route skips it when the diff touches none of
   # that guard's inputs (scripts/ci/fast-check-inputs.json: gitlinks, .gitmodules, build.zig.zon, the Zig lock and
-  # the guard's scripts); a push runs it as before.
+  # the guard's scripts); a push runs it as before. fast-check-route itself skips a pull request into feat-cmux-next
+  # without full-ci (scripts/ci/affected-jobs.json pull_request_skip), and its empty output read as "run" (#50010),
+  # so this job carries the same skip clause as ci-guard-group and own-change-checks. Such a pull request runs that
+  # guard as pr-pipeline.yml's submodule-forward-only step. A pull request whose fast-check-route failed skips it too.
   nightly-guards:
     needs: [coalesce, fast-check-route, full-carry]
-    if: ${{ ((github.event.action != 'ready_for_review') && (!cancelled() && needs.coalesce.outputs.run != 'false')) && needs.full-carry.outputs.tier != 'none' && needs.fast-check-route.outputs.nightly_guards != 'false' && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ ((github.event.action != 'ready_for_review') && (!cancelled() && needs.coalesce.outputs.run != 'false')) && needs.full-carry.outputs.tier != 'none' && needs.fast-check-route.outputs.nightly_guards != 'false' && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && (github.event_name != 'pull_request' || needs.fast-check-route.result == 'success' || needs.fast-check-route.result == 'skipped') }}
     permissions:
       contents: read
       checks: read
@@ -1320,6 +1323,15 @@ jobs:
           changed="$(git diff --name-only "$BASE_SHA" HEAD)"
           pattern='(^|/)Cargo\.(toml|lock)$|^scripts/cmux-next/remote-browser-host\.pin\.json$|^cmux-tui/build-support/notices/|^scripts/cmux-next/generate-third-party-notices\.sh$|^scripts/cmux-next/notices/|^Packages/macOS/CmuxNext/Package\.resolved$'
           if grep -qE "$pattern" <<<"$changed"; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
+
+      # The generation runs `cargo tree` over cmux-tui (edition 2024, pinned in cmux-tui/rust-toolchain.toml) and
+      # the other Rust workspaces, so it needs the pinned toolchain, not whatever cargo the runner carries. With no
+      # toolchain step it used the runner's: a cmux-linux runner whose PATH has a distro cargo 1.75 and no rustup
+      # cannot parse an edition 2024 manifest (job 143704540853, 2026-12-02: "feature `edition2024` is required").
+      # Set it up as this workflow's other cargo jobs do.
+      - name: Set up pinned cmux-tui Rust
+        if: steps.inputs.outputs.run == 'true'
+        uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Generate the Rust notices from this tree (as the nightly does)
         if: steps.inputs.outputs.run == 'true'

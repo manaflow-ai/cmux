@@ -44,6 +44,9 @@ use cmux_tui_core::projection::PROJECTION_EXTEND_CAPABILITY;
 #[path = "project_head.rs"]
 mod head;
 
+#[path = "project_fit.rs"]
+mod fit;
+
 /// How long a start waits for the machine to mount the folder.
 const START_WAIT: Duration = Duration::from_secs(120);
 /// How long a restart waits for the older server to exit.
@@ -1197,7 +1200,36 @@ fn list(folder: &Path) -> anyhow::Result<Listed> {
 
 fn list_with_carry(folder: &Path, carry: Option<&CarryFiles>) -> anyhow::Result<Listed> {
     let (set, _) = local::listed(folder, Rules::Copy, None)?;
-    from_set(folder, set, Vec::new(), carry)
+    fitted(folder, set, Vec::new(), carry)
+}
+
+/// [`from_set`] of a whole folder, its listing first fitted to what a machine takes
+/// ([`fit::fit`]: past it, folders stay on this Mac, named in a note), and refused here with why
+/// when it still does not fit, never sent to be refused after a head mounted.
+fn fitted(
+    folder: &Path,
+    mut set: local::LocalSet,
+    mut dirs: Vec<String>,
+    carry: Option<&CarryFiles>,
+) -> anyhow::Result<Listed> {
+    if let Some(left) = fit::fit(folder, &mut set, &mut dirs, fit::budget())? {
+        eprintln!(
+            "cmux link project: {} is more than a Cloud machine lists; left on this Mac {}",
+            folder.display(),
+            json!({"folders": left.folders.len(),
+                   "entries": left.folders.iter().map(|(_, files)| files).sum::<u64>(),
+                   "bytes_before": left.before, "bytes_after": left.after})
+        );
+    }
+    let listed = from_set(folder, set, dirs, carry)?;
+    let raw = listed.manifest.raw_len()?;
+    let most = cmux_projection::manifest::MAX_DECODED_BYTES;
+    anyhow::ensure!(
+        raw <= most,
+        "{}'s listing is {raw} bytes, more than the {most} a Cloud machine takes",
+        folder.display()
+    );
+    Ok(listed)
 }
 
 /// The manifest of a listed `set`, with `dirs` as explicit folder entries (a head's folders, so
