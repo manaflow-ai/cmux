@@ -164,9 +164,13 @@ if (!("Element" in scope)) {
   refusePlaywrightOnMacs([chromium, webkit, firefox]);
   // The perf budgets that count (element children under one element, live intervals) in every page
   // a browser test opens, failing the file above test/perf-budget-baseline.tsv
-  // (support/perfBudgetGate.ts). A file that opens no browser never sees it.
-  const { installPerfBudgetGate } = await import("./support/perfBudgetGate");
-  installPerfBudgetGate([chromium, webkit, firefox]);
+  // (support/perfBudgetGate.ts). A file that opens no browser never sees it. Only under `bun test`:
+  // the gate registers afterEach, which throws in a plain script (scripts/cloud-ergonomics.ts, as the
+  // lazy-chunk beforeAll below), and cmuxterm-hq's cloud-ergonomics-linux probe then wrote no report.
+  if (process.env.NODE_ENV === "test") {
+    const { installPerfBudgetGate } = await import("./support/perfBudgetGate");
+    installPerfBudgetGate([chromium, webkit, firefox]);
+  }
 }
 
 // The chunks a page fetches once it is idle after its first frame (src/lazyChunk.ts: the facts hover
