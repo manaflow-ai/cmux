@@ -1331,7 +1331,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
             .sorted()
         ZStack(alignment: .topLeading) {
             theme.colors.pageBackground
-            ForEach(pages, id: \.self) { index in
+            // Keyed by the entry's view identity, not its index: a tab added or closed while the strip
+            // moves shifts the indices, and an index key would hand one tab's card to another.
+            ForEach(pages.map { (index: $0, id: entries[$0].viewID) }, id: \.id) { page in
+                let index = page.index
                 Group {
                     if case .tab(let tab) = entries[index] {
                         ScaledContent(pageSize: size) { source.card(for: tab).environment(\.tabsKitCardPageSize, size) }
