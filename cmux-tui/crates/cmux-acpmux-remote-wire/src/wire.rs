@@ -1136,8 +1136,8 @@ impl Wire {
         let names = chat_names(summary);
         let id = names.get("sessionId").and_then(Value::as_str);
         let alias = self.session.clone().filter(|s| Some(s.as_str()) != id);
-        let mut hosts = vec![host];
-        hosts.extend(self.cfg.links_alias.clone().filter(|a| a != &hosts[0]));
+        let alias_host = self.cfg.links_alias.clone().filter(|a| a != &host);
+        let hosts: Vec<String> = std::iter::once(host).chain(alias_host).collect();
         let sessions: Vec<String> =
             id.map(str::to_owned).into_iter().chain(alias.clone()).collect();
         for host in &hosts {
@@ -1269,8 +1269,9 @@ pub fn chat_names(summary: &Map<String, Value>) -> Map<String, Value> {
         names.insert("unread".to_owned(), json!(unread));
     }
     if let Some(former) = summary.get("formerNames").and_then(Value::as_array) {
-        let tail = &former[former.len().saturating_sub(8)..];
-        let kept: Vec<String> = tail.iter().filter_map(Value::as_str).map(capped).collect();
+        let skip = former.len().saturating_sub(8);
+        let kept: Vec<String> =
+            former.iter().skip(skip).filter_map(Value::as_str).map(capped).collect();
         names.insert("formerNames".to_owned(), json!(kept));
     }
     names
