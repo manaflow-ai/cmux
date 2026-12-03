@@ -446,6 +446,17 @@
       ]
     },
     {
+      "id": "workspaces-bind-on-slow-link",
+      "title": "On a slow link the Workspaces list binds on the setup's own answers (not behind its 1.9 MB list-personal), and a large list still arriving is not cut and asked again, so New Workspace enables",
+      "source": ["pr:71601"],
+      "kit": ["CmuxMobileLiveTests/SetupArrangementTests", "CmuxMobileTransportTests/DaemonClientSlowReplyTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/DaemonClient.swift"
+      ]
+    },
+    {
       "id": "feed-reader-stays",
       "title": "The Feed's rows the person reads stay where they are while rows arrive or change above them, at rest, under a finger, in a fling and as it settles; only the true top shows new rows where they land",
       "source": ["regression:25"],
@@ -478,6 +489,20 @@
         "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/ListReaderWatchTests.swift",
         "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesArrivalsUnderFingerTests.swift",
         "cmux-next-ios/UITests/WorkspacesStressUITests.swift"
+      ]
+    },
+    {
+      "id": "workspace-groups-follow-document",
+      "title": "Workspace groups sit in the Workspaces list where the Mac's sidebar document puts them, row for row, with the document's name, color and fold",
+      "source": ["pr:73210"],
+      "kit": ["CmuxMobileModelTests/SidebarArrangementTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceArrangement.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/workspace_groups.rs",
+        "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/workspace_arrangement.rs"
       ]
     }
   ]
