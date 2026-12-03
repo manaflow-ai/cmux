@@ -199,7 +199,11 @@ async fn move_matrix(harness: &'static str, harness_env: Value, mode: &str, hibe
             let gone = !log.is_empty()
                 && log.lines().all(|line| {
                     let pid = serde_json::from_str::<Value>(line).unwrap()["pid"].as_u64().unwrap();
-                    !Path::new(&format!("/proc/{pid}")).exists()
+                    // An exited agent not yet reaped is a zombie: its /proc entry stays until its
+                    // parent waits on it, so a zombie counts as gone (daemon_lifecycle.rs reads the
+                    // same `) Z ` state). Run 47094471457 failed "never hibernated" on one pid.
+                    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                        .map_or(true, |stat| stat.contains(") Z "))
                 });
             if gone {
                 break;
