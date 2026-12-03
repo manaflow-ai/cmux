@@ -57,6 +57,23 @@ struct PagedListFocusTests {
         #expect(model.valuesInMemory <= 120)
     }
 
+    /// Only a focus keeps the rows shown while its window comes back from disk: the newest-rows jump
+    /// shows the rows in memory, never the old far rows (keeping those moved the reader the whole
+    /// distance once the head landed: PagedListUITests' huge windowed list).
+    @Test func theNewestJumpDoesNotKeepTheOldRows() async {
+        let model = await windowed(1000)
+        #expect(model.focus(on: 700))
+        await drain(model)
+        model.reading(700)
+        #expect(model.items.contains { $0.id == 700 })
+        #expect(!model.items.contains { $0.id == 0 }, "row 0 should be on disk after the focus")
+        model.showNewest()
+        #expect(!model.items.contains { $0.id == 700 }, "the jump to the newest rows kept the far rows shown")
+        await drain(model)
+        #expect(model.items.first?.id == 0, "the newest rows did not come back from disk")
+        #expect(model.newerEdge == .end)
+    }
+
     /// I7-1: after a focus, the list's reports of other rows (the old rows it still showed, the new
     /// window's first row) don't move the window off the focused row until the list reports it.
     @Test func aFocusedRowHoldsTheWindowUntilTheListReportsIt() async {

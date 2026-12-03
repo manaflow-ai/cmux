@@ -611,9 +611,12 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             while low > 0, values[ids[low - 1]] != nil { low -= 1 }
             while high + 1 < ids.count, values[ids[high + 1]] != nil { high += 1 }
             newestFirst = ids[low...high].compactMap { values[$0] }
-        } else if !reads.isEmpty, !newestFirst.isEmpty, newestFirst.allSatisfy({ order.contains($0.id) }) {
-            // The window jumped to rows still on their way from disk (``focus(on:)``): the rows shown
-            // stay until they land, rather than an empty list for a moment. Their edges spin.
+        } else if focused != nil, !reads.isEmpty, !newestFirst.isEmpty, newestFirst.allSatisfy({ order.contains($0.id) }) {
+            // The window jumped to rows still on their way from disk (``focus(on:)``, while its hold
+            // lasts): the rows shown stay until they land, rather than an empty list for a moment.
+            // Their edges spin. Only a focus: the newest-rows jump and every other rebuild show the
+            // rows in memory as before (keeping old rows across the jump moved the reader by the
+            // whole distance once the head landed).
             newerEdge = .loading
             edge = .loading
             return
