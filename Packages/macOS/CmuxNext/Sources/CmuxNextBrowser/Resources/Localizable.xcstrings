@@ -31588,13 +31588,127 @@
     "browser.screenShare.size": {
       "extractionState": "manual",
       "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "%1$lld × %2$lld"
           }
         },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
         "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "zh-Hant": {
           "stringUnit": {
             "state": "translated",
             "value": "%1$lld × %2$lld"
@@ -32253,6 +32367,399 @@
           "stringUnit": {
             "state": "translated",
             "value": "繼續"
+          }
+        }
+      }
+    },
+    "browser.location.helperDenied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your location: Location Services are off for %2$@. Turn on %3$@ in System Settings › Privacy & Security › Location Services."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام موقعك: خدمات الموقع متوقفة لـ %2$@. شغّل %3$@ في إعدادات النظام › الخصوصية والأمن › خدمات الموقع."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vašu lokaciju: usluge lokacije su isključene za %2$@. Uključite %3$@ u Postavke sistema › Privatnost i sigurnost › Usluge lokacije."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge din lokalitet: Lokalitetstjenester er slået fra for %2$@. Slå %3$@ til i Systemindstillinger › Anonymitet og sikkerhed › Lokalitetstjenester."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deinen Standort nicht verwenden: Die Ortungsdienste sind für %2$@ deaktiviert. Aktiviere %3$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Ortungsdienste."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu ubicación: la localización está desactivada para %2$@. Activa %3$@ en Ajustes del Sistema › Privacidad y seguridad › Localización."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre position : le service de localisation est désactivé pour %2$@. Activez %3$@ dans Réglages Système › Confidentialité et sécurité › Service de localisation."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare la tua posizione: la localizzazione è disattivata per %2$@. Attiva %3$@ in Impostazioni di Sistema › Privacy e sicurezza › Localizzazione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ は位置情報を使用できません: %2$@ の位置情報サービスがオフになっています。システム設定 › プライバシーとセキュリティ › 位置情報サービス で %3$@ をオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើទីតាំងរបស់អ្នកបានទេ៖ សេវាទីតាំងត្រូវបានបិទសម្រាប់ %2$@។ បើក %3$@ នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › សេវាទីតាំង។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 위치를 사용할 수 없습니다: %2$@의 위치 서비스가 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안 › 위치 서비스에서 %3$@을(를) 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke posisjonen din: Stedstjenester er slått av for %2$@. Slå på %3$@ i Systeminnstillinger › Personvern og sikkerhet › Stedstjenester."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć Twojej lokalizacji: usługi lokalizacji są wyłączone dla %2$@. Włącz %3$@ w Ustawieniach systemowych › Prywatność i ochrona › Usługi lokalizacji."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar sua localização: os Serviços de Localização estão desativados para %2$@. Ative %3$@ em Ajustes do Sistema › Privacidade e Segurança › Serviços de Localização."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать вашу геопозицию: службы геолокации для %2$@ выключены. Включите %3$@ в Системных настройках › Конфиденциальность и безопасность › Службы геолокации."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้ตำแหน่งของคุณไม่ได้: บริการหาตำแหน่งปิดอยู่สำหรับ %2$@ เปิด %3$@ ในการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › บริการหาตำแหน่ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ konumunuzu kullanamıyor: %2$@ için Konum Servisleri kapalı. Sistem Ayarları › Gizlilik ve Güvenlik › Konum Servisleri bölümünde %3$@ seçeneğini açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати ваше місцезнаходження: служби локації для %2$@ вимкнено. Увімкніть %3$@ у Системних параметрах › Приватність і безпека › Служби локації."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng vị trí của bạn: Dịch vụ định vị đang tắt cho %2$@. Bật %3$@ trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Dịch vụ định vị."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的位置：%2$@ 的定位服务已关闭。请在“系统设置 › 隐私与安全性 › 定位服务”中打开 %3$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的位置：%2$@ 的定位服務已關閉。請在「系統設定 › 隱私權與安全性 › 定位服務」中開啟 %3$@。"
+          }
+        }
+      }
+    },
+    "browser.location.helperServicesOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your location: Location Services are off on this Mac. Turn on Location Services and %2$@ in System Settings › Privacy & Security › Location Services."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام موقعك: خدمات الموقع متوقفة على هذا الـ Mac. شغّل خدمات الموقع و%2$@ في إعدادات النظام › الخصوصية والأمن › خدمات الموقع."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vašu lokaciju: usluge lokacije su isključene na ovom Macu. Uključite usluge lokacije i %2$@ u Postavke sistema › Privatnost i sigurnost › Usluge lokacije."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge din lokalitet: Lokalitetstjenester er slået fra på denne Mac. Slå Lokalitetstjenester og %2$@ til i Systemindstillinger › Anonymitet og sikkerhed › Lokalitetstjenester."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deinen Standort nicht verwenden: Die Ortungsdienste sind auf diesem Mac deaktiviert. Aktiviere die Ortungsdienste und %2$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Ortungsdienste."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu ubicación: la localización está desactivada en este Mac. Activa la localización y %2$@ en Ajustes del Sistema › Privacidad y seguridad › Localización."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre position : le service de localisation est désactivé sur ce Mac. Activez le service de localisation et %2$@ dans Réglages Système › Confidentialité et sécurité › Service de localisation."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare la tua posizione: la localizzazione è disattivata su questo Mac. Attiva la localizzazione e %2$@ in Impostazioni di Sistema › Privacy e sicurezza › Localizzazione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ は位置情報を使用できません: この Mac の位置情報サービスがオフになっています。システム設定 › プライバシーとセキュリティ › 位置情報サービス で位置情報サービスと %2$@ をオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើទីតាំងរបស់អ្នកបានទេ៖ សេវាទីតាំងត្រូវបានបិទនៅលើ Mac នេះ។ បើកសេវាទីតាំង និង %2$@ នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › សេវាទីតាំង។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 위치를 사용할 수 없습니다: 이 Mac의 위치 서비스가 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안 › 위치 서비스에서 위치 서비스와 %2$@을(를) 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke posisjonen din: Stedstjenester er slått av på denne Macen. Slå på Stedstjenester og %2$@ i Systeminnstillinger › Personvern og sikkerhet › Stedstjenester."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć Twojej lokalizacji: usługi lokalizacji są wyłączone na tym Macu. Włącz usługi lokalizacji i %2$@ w Ustawieniach systemowych › Prywatność i ochrona › Usługi lokalizacji."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar sua localização: os Serviços de Localização estão desativados neste Mac. Ative os Serviços de Localização e %2$@ em Ajustes do Sistema › Privacidade e Segurança › Serviços de Localização."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать вашу геопозицию: службы геолокации на этом Mac выключены. Включите службы геолокации и %2$@ в Системных настройках › Конфиденциальность и безопасность › Службы геолокации."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้ตำแหน่งของคุณไม่ได้: บริการหาตำแหน่งปิดอยู่บน Mac เครื่องนี้ เปิดบริการหาตำแหน่งและ %2$@ ในการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › บริการหาตำแหน่ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ konumunuzu kullanamıyor: Bu Mac’te Konum Servisleri kapalı. Sistem Ayarları › Gizlilik ve Güvenlik › Konum Servisleri bölümünde Konum Servisleri’ni ve %2$@ seçeneğini açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати ваше місцезнаходження: служби локації на цьому Mac вимкнено. Увімкніть служби локації та %2$@ у Системних параметрах › Приватність і безпека › Служби локації."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng vị trí của bạn: Dịch vụ định vị đang tắt trên máy Mac này. Bật Dịch vụ định vị và %2$@ trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Dịch vụ định vị."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的位置：这台 Mac 的定位服务已关闭。请在“系统设置 › 隐私与安全性 › 定位服务”中打开定位服务和 %2$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的位置：這部 Mac 的定位服務已關閉。請在「系統設定 › 隱私權與安全性 › 定位服務」中開啟定位服務和 %2$@。"
+          }
+        }
+      }
+    },
+    "browser.location.helperNotRunning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your location: %2$@ didn’t start."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام موقعك: لم يبدأ %2$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vašu lokaciju: %2$@ se nije pokrenuo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge din lokalitet: %2$@ startede ikke."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deinen Standort nicht verwenden: %2$@ wurde nicht gestartet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu ubicación: %2$@ no se inició."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre position : %2$@ n’a pas démarré."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare la tua posizione: %2$@ non si è avviato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ は位置情報を使用できません：%2$@ が起動しませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើទីតាំងរបស់អ្នកបានទេ៖ %2$@ មិនបានចាប់ផ្ដើម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 위치를 사용할 수 없습니다. %2$@이(가) 시작되지 않았습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke posisjonen din: %2$@ startet ikke."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć Twojej lokalizacji: %2$@ nie uruchomił się."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar sua localização: o %2$@ não iniciou."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать вашу геопозицию: %2$@ не запустился."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้ตำแหน่งของคุณไม่ได้: %2$@ ไม่ได้เริ่มทำงาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ konumunuzu kullanamıyor: %2$@ başlamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати ваше місцезнаходження: %2$@ не запустився."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng vị trí của bạn: %2$@ chưa khởi động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的位置：%2$@ 未能启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的位置：%2$@ 未能啟動。"
           }
         }
       }
