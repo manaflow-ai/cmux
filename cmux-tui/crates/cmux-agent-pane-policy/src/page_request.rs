@@ -261,7 +261,8 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
         "pane.renderFailed" => bare("renderFailed"),
         // The composer's send-to-bubble and drop-to-chip timings (webviews composerReadback.ts): a
         // kind, a duration, counts and sizes. Never text, names or paths: only these keys are read.
-        "pane.composerMark" => {
+        // (an inner closure: `?` here would leave `decode` as "not mine", not as a refusal)
+        "pane.composerMark" => (|| {
             let kind = p.text("kind").filter(|k| matches!(*k, "send" | "attach"))?;
             let ms = p.number("ms").filter(|ms| ms.is_finite() && (0.0..=600_000.0).contains(ms))?;
             let count = p.number("count").filter(|n| n.is_finite() && *n >= 0.0).unwrap_or(0.0).min(100_000.0).trunc();
@@ -279,7 +280,7 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
                     "sendEnabled": p.flag("sendEnabled").unwrap_or(false),
                 }),
             ))
-        }
+        })(),
         "pane.inputEchoed" => p
             .number("echoedEpochMs")
             .filter(|ms| ms.is_finite())
