@@ -283,7 +283,7 @@ impl Mux {
         let Some(record) = put_record else {
             // A delete that committed now: apps re-read the records (`window_record.changed`).
             if commit.as_ref().is_ok_and(|commit| !commit.replayed) {
-                self.emit(crate::MuxEvent::WindowRecordsChanged);
+                self.emit(MuxEvent::WindowRecordsChanged);
             }
             return commit;
         };
@@ -304,7 +304,7 @@ impl Mux {
         if let Some(snapshot) = written.take() {
             commit.result = snapshot;
             // The record changed (an equal put writes nothing and sends nothing).
-            self.emit(crate::MuxEvent::WindowRecordsChanged);
+            self.emit(MuxEvent::WindowRecordsChanged);
         } else if commit.replayed && commit.result.get("record").is_none() {
             commit.result = self.read_registry_state(|connection| {
                 journaled_put(connection, commit.revision, &id)
