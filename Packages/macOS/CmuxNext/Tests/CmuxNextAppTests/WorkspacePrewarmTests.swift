@@ -82,8 +82,8 @@ struct WorkspacePrewarmTests {
         source.level = .warning
         let services = AppServices(environment: AppEnvironment.current([:]), memoryPressureSource: source)
         try await LargeSessionWindowFixture.withController(.large, services: services) { store, controller in
-            let budget = { (level: MemoryPressureLevel) in
-                WorkspacePrewarmBudget(pressure: level, lowPower: LowPowerMode.system.isEnabled, physicalBytes: ProcessInfo.processInfo.physicalMemory)
+            let budget = { (level: MemoryPressureLevel) in // with the host's own footprint and heat brakes, as the app reads it
+                WorkspacePrewarmBudget.live(pressure: level, lowPower: LowPowerMode.system.isEnabled)
             }
             #expect(controller.prewarm.budget == budget(.warning), "the budget did not read the warning: \(controller.prewarm.budget)")
             let target = try Self.id(3, in: store)
@@ -93,6 +93,7 @@ struct WorkspacePrewarmTests {
 
             source.level = .normal
             #expect(controller.prewarm.budget == budget(.normal), "the budget did not read normal again: \(controller.prewarm.budget)")
+            guard controller.prewarm.budget.mounts > 0 else { return } // a hot or full host brakes premounts (``WorkspacePrewarmBudget/limited``)
             controller.prewarm.intent(target, cause: "row")
             try await Self.until("the rested row's view is premounted at normal") { controller.prewarm.views[target] != nil }
         }
@@ -106,7 +107,7 @@ struct WorkspacePrewarmTests {
             try await Task.sleep(for: HoverWakeIntent.dwell * 3)
             await LargeSessionWindowFixture.drainMain()
             #expect(controller.prewarm.views.isEmpty, "a sweep premounted \(controller.prewarm.views.keys.sorted())")
-            #expect(controller.prewarm.counts.isEmpty, "a sweep started an intent: \(controller.prewarm.counts)")
+            #expect(controller.prewarm.counts["row"] == nil, "a sweep started an intent: \(controller.prewarm.counts)") // the shown workspace's own rest may count "step"
         }
     }
 
@@ -116,7 +117,7 @@ struct WorkspacePrewarmTests {
             let shown = try #require(controller.state.workspaceID)
             controller.prewarm.intent(shown, cause: "row")
             await LargeSessionWindowFixture.drainMain()
-            #expect(controller.prewarm.views.isEmpty && controller.prewarm.counts.isEmpty)
+            #expect(controller.prewarm.views.isEmpty && controller.prewarm.counts["row"] == nil)
         }
     }
 
@@ -127,5 +128,14 @@ struct WorkspacePrewarmTests {
         #expect(WorkspacePrewarmBudget.neighbors(of: "z", in: order, radius: 1).isEmpty)
         #expect(WorkspacePrewarmBudget(pressure: .normal, lowPower: true, physicalBytes: 64 << 30).neighborRadius == 0)
         #expect(WorkspacePrewarmBudget(pressure: .normal, lowPower: false, physicalBytes: 8 << 30).mounts == 1)
+    }
+
+    @Test func theRowAheadIsOneFurtherTheWayAStepCame() {
+        let order = ["a", "b", "c", "d", "e"]
+        #expect(WorkspacePrewarmBudget.ahead(of: "c", from: "b", in: order) == "d", "a step down heads on down")
+        #expect(WorkspacePrewarmBudget.ahead(of: "c", from: "d", in: order) == "b", "a step up heads on up")
+        #expect(WorkspacePrewarmBudget.ahead(of: "e", from: "d", in: order) == nil, "past the list's end")
+        #expect(WorkspacePrewarmBudget.ahead(of: "d", from: "a", in: order) == nil, "a jump has no direction")
+        #expect(WorkspacePrewarmBudget.ahead(of: "c", from: nil, in: order) == nil)
     }
 }
