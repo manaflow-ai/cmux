@@ -2130,6 +2130,12 @@ export interface ProcessInfoRequest extends CmuxRequestBase {
 }
 
 /** Protocol v12; authority: control. */
+export interface ProgramResumeRecordsRequest extends CmuxRequestBase {
+  cmd: "program-resume-records";
+  "terminal_id"?: (string) | null;
+}
+
+/** Protocol v12; authority: control. */
 export interface PutBlobRequest extends CmuxRequestBase {
   cmd: "put-blob";
   "data": string;
@@ -3441,6 +3447,7 @@ export type CmuxRequest =
   | PingRequest
   | ProcessCensusRequest
   | ProcessInfoRequest
+  | ProgramResumeRecordsRequest
   | PutBlobRequest
   | PutFrontendProjectionRequest
   | PutSessionRequest
@@ -5159,6 +5166,14 @@ export interface CmuxCommandDefinitionMap {
     result: T.ProcessInfoResult;
     authority: "control";
     since: 6;
+    capability: null;
+    stream: null;
+  };
+  "program-resume-records": {
+    request: ProgramResumeRecordsRequest;
+    result: T.ProgramResumeRecordsResult;
+    authority: "control";
+    since: 12;
     capability: null;
     stream: null;
   };

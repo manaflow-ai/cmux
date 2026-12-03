@@ -612,6 +612,9 @@ class GeneratedClientMixin:
     def process_info(self, surface: Id) -> ProcessInfoResult:
         return self._invoke_command('process-info', ProcessInfoRequest(surface=surface))
 
+    def program_resume_records(self, *, terminal_id: Union[str, None, MissingType] = MISSING) -> ProgramResumeRecordsResult:
+        return self._invoke_command('program-resume-records', ProgramResumeRecordsRequest(terminal_id=terminal_id))
+
     def put_blob(self, data: str, media_type: str) -> JsonValue:
         return self._invoke_command('put-blob', PutBlobRequest(data=data, media_type=media_type))
 
@@ -1167,6 +1170,7 @@ GeneratedClientMixin.pin_workspace.__cmux_command__ = COMMANDS['pin-workspace']
 GeneratedClientMixin.ping.__cmux_command__ = COMMANDS['ping']
 GeneratedClientMixin.process_census.__cmux_command__ = COMMANDS['process-census']
 GeneratedClientMixin.process_info.__cmux_command__ = COMMANDS['process-info']
+GeneratedClientMixin.program_resume_records.__cmux_command__ = COMMANDS['program-resume-records']
 GeneratedClientMixin.put_blob.__cmux_command__ = COMMANDS['put-blob']
 GeneratedClientMixin.put_frontend_projection.__cmux_command__ = COMMANDS['put-frontend-projection']
 GeneratedClientMixin.put_session.__cmux_command__ = COMMANDS['put-session']
