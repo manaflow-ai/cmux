@@ -141,7 +141,9 @@ there (lib request I9-3: Home measured a 120 pt shift at its top, `trail=n+60.0 
   screen scroll) keeps its newest rows right under its top edge when the edge moves, as an `.up`
   list rides its bottom edge: a drawer, a banner, the refresh slot closing. The edge's move is the
   rows' move (the measure explains it); the list puts the offset at the new top as a correction.
-  A reader away from the newest end is kept where they are instead (the anchor).
+  Mid-slide the edge's move is explained the same way (the bar opens its drawer as the slide scrolls
+  toward the top) and the slide retargets to the new top itself. A reader away from the newest end is
+  kept where they are instead (the anchor).
 - **The header at the newest end.** The list's header (`pagedHeader`, Home's tiles growing or
   shrinking by a preview bubble) changing height while the list rests at its newest end is treated
   as rows arriving there: the layout's correction keeps the rows below it still for the frame, then

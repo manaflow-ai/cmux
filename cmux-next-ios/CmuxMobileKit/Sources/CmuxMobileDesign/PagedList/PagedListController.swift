@@ -1613,8 +1613,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// the offset at the new top (a correction: whatever else moved them shows in the measure). The
     /// search's tuck on launch scrolls the list by the drawer's height and the drawer then collapses
     /// by as much: the rows went with the edge, nothing more (lib request I9-3).
-    private func rideTopEdge(_ move: CGFloat) {
+    private func rideTopEdge(_ move: CGFloat, settles: Bool) {
         ledger.explain(-move)
+        guard settles else { return }
         let delta = newestOffset - collectionView.contentOffset.y
         guard abs(delta) > 0.01 else { return }
         correctOffset(by: delta)
@@ -1723,7 +1724,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             if !collectionView.isDecelerating, !spring.isRunning, !arriving { stayOnNewest(edgeMove: edgeMove) }
             kept = nil
         } else if direction == .down, followsNewest {
-            if let topMove, !collectionView.isDecelerating, !spring.isRunning, seek == nil, !scrollingToTop { rideTopEdge(topMove) }
+            if let topMove {
+                // The rows went with the edge (also mid-slide: the bar opens its search drawer as the
+                // slide scrolls toward the top, Home's `n-7.7` with the spring running). At rest the
+                // list puts them right under it; a running slide retargets to the new top itself.
+                let atRest = !collectionView.isDecelerating && !spring.isRunning && seek == nil && !scrollingToTop
+                rideTopEdge(topMove, settles: atRest)
+            }
             kept = nil
         } else if let edgeMove, pinning == .ridesBottomEdge, !followsNewest, let kept, !keeping {
             // The bottom edge moved (the keyboard, a composer that grew): what the reader sees goes
