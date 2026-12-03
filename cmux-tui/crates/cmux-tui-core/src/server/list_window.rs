@@ -134,10 +134,13 @@ pub(crate) struct Held {
     pub(crate) anchor: Option<String>,
     /// The last reply said the prefix held the whole list (`more: false`).
     pub(crate) complete: bool,
+    /// The list's length at the last reply (`total`): a check whose list grew or shrank past the
+    /// prefix is not unchanged.
+    pub(crate) total: Option<usize>,
 }
 
-/// Where the client's reader is (`keep`, r2 review H2): the id of the top row on screen, the id
-/// of the lowest held row it draws or reads ahead, and how many rows that is under the top one.
+/// Where the client's reader is (`keep`): the id of the top row on screen, the id of the lowest
+/// held row it draws or reads ahead, and how many rows that is under the top one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Keep {
     pub(crate) focus: Option<String>,
@@ -148,19 +151,25 @@ pub(crate) struct Keep {
 impl Keep {
     /// The fewest prefix rows that keep the reader's rows: through `through` where it is now, else
     /// `below` rows under `focus` where it is now, else none.
+    /// `through` counts only while it is still at or under `focus`: a `through` that moved above the
+    /// reader (it was pinned, say) would keep less than the screen.
     pub(crate) fn floor(&self, at: &HashMap<&str, usize>) -> usize {
-        if let Some(place) = self.through.as_deref().and_then(|id| at.get(id)) {
-            return place.saturating_add(1);
+        let place = |id: &Option<String>| id.as_deref().and_then(|id| at.get(id)).copied();
+        let below_focus =
+            |focus: usize| focus.saturating_add(1).saturating_add(self.below.min(MAX_BELOW));
+        match (place(&self.focus), place(&self.through)) {
+            (Some(focus), Some(through)) if through < focus => below_focus(focus),
+            (_, Some(through)) => through.saturating_add(1),
+            (Some(focus), None) => below_focus(focus),
+            (None, None) => 0,
         }
-        if let Some(place) = self.focus.as_deref().and_then(|id| at.get(id)) {
-            return place.saturating_add(1).saturating_add(self.below.min(MAX_BELOW));
-        }
-        0
     }
 
-    /// Where the reader's top row is now (0 when it is gone or none was named).
-    fn focus_at(&self, at: &HashMap<&str, usize>) -> usize {
-        self.focus.as_deref().and_then(|id| at.get(id)).copied().unwrap_or(0)
+    /// Where the band is centred: the reader's top row where it is now, else `through` where it is
+    /// now, else the top.
+    fn center(&self, at: &HashMap<&str, usize>) -> usize {
+        let place = |id: &Option<String>| id.as_deref().and_then(|id| at.get(id)).copied();
+        place(&self.focus).or_else(|| place(&self.through)).unwrap_or(0)
     }
 }
 
@@ -176,20 +185,43 @@ impl Keep {
 /// - and always at least `floor` (the reader's rows, [`Keep::floor`]), which overrides `growth`:
 ///   a burst of any size above the reader takes nothing on screen or in the read-ahead away.
 pub(crate) fn kept_prefix(order: &[&str], held: &Held, growth: usize, floor: usize) -> usize {
+    kept_keyed_prefix(order, held, growth, floor, None)
+}
+
+/// [`kept_prefix`] for a list keyed by a value that never changes (the Feed's time and id):
+/// `keyed_end` is where the anchor's key falls in `order` now ([`keyed_end`]), and it stands in for
+/// the anchor's own place when the anchor's row is gone, so the prefix still reaches every row
+/// keyed at or before it.
+pub(crate) fn kept_keyed_prefix(
+    order: &[&str],
+    held: &Held,
+    growth: usize,
+    floor: usize,
+    keyed_end: Option<usize>,
+) -> usize {
     let total = order.len();
     let mut base = held.count.min(total);
-    if let Some(anchor) = held.anchor.as_deref()
-        && let Some(at) = order.iter().position(|id| *id == anchor)
+    let anchor_end = held
+        .anchor
+        .as_deref()
+        .and_then(|anchor| order.iter().position(|id| *id == anchor))
+        .map(|at| at.saturating_add(1))
+        .or(keyed_end.filter(|_| held.anchor.is_some()));
+    if let Some(through) = anchor_end
+        && (held.count..=held.count.saturating_add(growth)).contains(&through)
     {
-        let through = at.saturating_add(1);
-        if (held.count..=held.count.saturating_add(growth)).contains(&through) {
-            base = through;
-        }
+        base = through;
     }
     if held.complete {
         base = base.max(total.min(held.count.saturating_add(growth)));
     }
     base.max(floor).min(total)
+}
+
+/// [`Listing::keyed_end`] for a list whose rows' keys ascend along its order (map a newest-first
+/// order to ascending keys, with `Reverse` for instance): how many rows key at or before `anchor`.
+pub(crate) fn keyed_end<K: Ord>(keys: &[K], anchor: &K) -> usize {
+    keys.partition_point(|key| key <= anchor)
 }
 
 /// The growth a request with `limit` allows above its anchor.
@@ -269,8 +301,10 @@ fn kept_runs(chunks: &[Chunk], prefix: &[&str]) -> HashMap<usize, (usize, usize)
         else {
             continue;
         };
+        // `first..=last` is empty when `first` is one past `last`: a chunk names at least a row.
         let Some(run) = prefix.get(first..=last) else { continue };
-        if run.len() == chunk.rows && ids_hash(run.iter().copied()) == chunk.hash {
+        if chunk.rows > 0 && run.len() == chunk.rows && ids_hash(run.iter().copied()) == chunk.hash
+        {
             starts.entry(first).or_insert((index, chunk.rows));
         }
     }
@@ -352,7 +386,7 @@ pub(crate) fn fit_bodies(wanted: &[(usize, bool)], budget: usize) -> Fit {
     for (index, (bytes, page)) in wanted.iter().enumerate() {
         // Nothing with bytes sent yet: this body goes whatever it costs, so a read always makes
         // progress (bodies the client holds as they are cost nothing and do not count).
-        let fits = used == 0 || used.saturating_add(*bytes) <= budget;
+        let fits = used == 0 || *bytes == 0 || used.saturating_add(*bytes) <= budget;
         match (page, fits && (!page || page_open)) {
             (_, true) => {
                 used = used.saturating_add(*bytes);
@@ -383,6 +417,10 @@ pub(crate) struct Listing<'a> {
     pub(crate) sticky: &'a [usize],
     /// The places in `order` of the rows the request's `need` names.
     pub(crate) needed: &'a [usize],
+    /// For a list ordered by a key that never changes: where the request's anchor's key falls in
+    /// `order` now ([`keyed_end`]), which bounds the prefix when the anchor's row is gone. `None`
+    /// for a list without such a key (Workspaces), whose prefix then keeps its count.
+    pub(crate) keyed_end: Option<usize>,
     /// The digest of the sticky list as the reply would send it, and of the groups.
     pub(crate) sticky_digest: u64,
     pub(crate) groups_digest: u64,
@@ -469,7 +507,7 @@ pub(crate) struct Composed {
     pub(crate) total: usize,
     pub(crate) sticky_changed: bool,
     pub(crate) groups_changed: bool,
-    /// Rows built for this reply (the read's cost, section 3.2's table).
+    /// Rows built for this reply: the read's cost.
     pub(crate) built: usize,
 }
 
@@ -486,8 +524,12 @@ struct Candidate {
 /// The reply to `ask` for `listing`. `exists(id)` says whether a row the list leaves out is still
 /// in the whole list (its query or filter left it out: `filtered`, else `closed`); `build(at)`
 /// builds the row at place `at` as the reply would send it. Only the rows the reply checks or
-/// sends are built: the listed ones, sticky and needed rows the client does not list, rows that
-/// entered the band, and the page.
+/// sends are built: the listed ones, the sticky rows when the sticky list changed, needed rows the
+/// client does not list, rows that entered the band, and the page.
+///
+/// Bodies in priority order, inside the budget: sticky rows that entered, needed rows, the page's
+/// first row (a page read always moves when its row fits), the listed rows and the rows that
+/// entered the band nearest the reader first, then the rest of the page in order.
 pub(crate) fn compose(
     listing: &Listing<'_>,
     ask: &Ask<'_>,
@@ -500,10 +542,12 @@ pub(crate) fn compose(
     let id_at = |place: usize| order.get(place).copied();
     let floor = ask.keep.map_or(0, |keep| keep.floor(&at).min(total));
     let limit = ask.limit.min(MAX_LIMIT);
-    let kept = kept_prefix(order, ask.held, growth(limit), floor);
+    let kept = kept_keyed_prefix(order, ask.held, growth(limit), floor, listing.keyed_end);
     let page_end = kept.saturating_add(limit).min(total);
     let sticky: HashSet<usize> = listing.sticky.iter().copied().collect();
     let needed: HashSet<usize> = listing.needed.iter().copied().collect();
+    let sticky_changed = ask.sticky_digest != Some(listing.sticky_digest);
+    let groups_changed = ask.groups_digest != Some(listing.groups_digest);
     let mut listed: HashMap<&str, Option<u64>> = HashMap::with_capacity(ask.rows.len());
     let mut listed_order: Vec<&str> = Vec::with_capacity(ask.rows.len());
     for (id, digest) in ask.rows {
@@ -513,8 +557,8 @@ pub(crate) fn compose(
         }
     }
     let is_listed = |place: usize| id_at(place).is_some_and(|id| listed.contains_key(id));
-    let focus = ask.keep.map_or(0, |keep| keep.focus_at(&at));
-    let near = |place: usize| place.abs_diff(focus);
+    let center = ask.keep.map_or(0, |keep| keep.center(&at));
+    let near = |place: usize| place.abs_diff(center);
     let mut built = 0usize;
     let mut candidate = |place: usize, page: bool| {
         let bytes = build(place);
@@ -526,31 +570,25 @@ pub(crate) fn compose(
     let in_page = |place: usize| (kept..page_end).contains(&place);
     let mut wanted: Vec<Candidate> = Vec::new();
     let mut taken: HashSet<usize> = HashSet::new();
-    // Sticky rows, then needed rows, the client does not list (they entered).
-    for &place in listing.sticky.iter().chain(listing.needed) {
+    // Sticky rows the client does not list entered, but only when the sticky list changed: while
+    // it stands the client holds every sticky row, and a read that lists none of them (a band
+    // move) builds none of them. Then needed rows the client does not list.
+    let entering_sticky = listing.sticky.iter().filter(|_| sticky_changed);
+    for &place in entering_sticky.chain(listing.needed) {
         if place < total && !in_page(place) && !is_listed(place) && taken.insert(place) {
             wanted.push(candidate(place, false));
         }
     }
-    // Listed rows still in the window, nearest the reader first.
-    let mut checked: Vec<usize> = listed_order
-        .iter()
-        .filter_map(|id| at.get(id).copied())
-        .filter(|place| {
-            !in_page(*place) && (*place < kept || sticky.contains(place) || needed.contains(place))
-        })
-        .collect();
-    checked.sort_by_key(|place| (near(*place), *place));
-    for place in checked {
-        if taken.insert(place) {
-            wanted.push(candidate(place, false));
-        }
+    // The page's first row.
+    if kept < page_end {
+        wanted.push(candidate(kept, true));
     }
-    // Rows that entered the band: around the reader, through `keep`'s floor, not in a chunk the
-    // client kept and not listed (an arrival, or a row a changed chunk brought), nearest first.
+    // Listed rows still in the window, and rows that entered the band (around the reader, through
+    // `keep`'s floor, not in a chunk the client kept and not listed: an arrival, or a row a changed
+    // chunk brought), nearest the reader first.
     let covered = covered_rows(ask.chunks, prefix_of(order, kept));
-    let band_end = floor.max(focus.saturating_add(BAND_ROWS / 2 + 1)).min(kept);
-    let mut band: Vec<usize> = (focus.saturating_sub(BAND_ROWS / 2)..band_end)
+    let band_end = floor.max(center.saturating_add(BAND_ROWS / 2 + 1)).min(kept);
+    let mut band: Vec<usize> = (center.saturating_sub(BAND_ROWS / 2)..band_end)
         .filter(|place| {
             !covered.get(*place).copied().unwrap_or(false)
                 && !is_listed(*place)
@@ -559,12 +597,18 @@ pub(crate) fn compose(
         .collect();
     band.sort_by_key(|place| (near(*place), *place));
     band.truncate(BAND_ROWS);
-    for place in band {
-        taken.insert(place);
-        wanted.push(candidate(place, false));
+    let checked = listed_order.iter().filter_map(|id| at.get(id).copied()).filter(|place| {
+        !in_page(*place) && (*place < kept || sticky.contains(place) || needed.contains(place))
+    });
+    let mut nearest: Vec<usize> = checked.chain(band).collect();
+    nearest.sort_by_key(|place| (near(*place), *place));
+    for place in nearest {
+        if taken.insert(place) {
+            wanted.push(candidate(place, false));
+        }
     }
-    // The page, in order.
-    for place in kept..page_end {
+    // The rest of the page, in order.
+    for place in kept.saturating_add(1)..page_end {
         wanted.push(candidate(place, true));
     }
     // The budget: a body the client holds as it is costs nothing.
@@ -616,9 +660,10 @@ pub(crate) fn compose(
             None => Some(((*id).to_owned(), Left::Closed)),
         })
         .collect();
-    let sticky_changed = ask.sticky_digest != Some(listing.sticky_digest);
-    let groups_changed = ask.groups_digest != Some(listing.groups_digest);
+    // "Unchanged" says everything the client holds is current, so it needs every sticky row
+    // listed (a band move that lists none gets an empty reply instead).
     let unchanged = limit == 0
+        && listing.sticky.iter().all(|place| is_listed(*place))
         && segments.is_none()
         && bodies.is_empty()
         && stale.is_empty()
@@ -626,6 +671,7 @@ pub(crate) fn compose(
         && !sticky_changed
         && !groups_changed
         && count == ask.held.count
+        && ask.held.total == Some(total)
         && ask.held.complete == (count == total);
     Composed {
         unchanged,

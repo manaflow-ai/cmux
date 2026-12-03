@@ -305,6 +305,7 @@ struct Client {
     count: usize,
     anchor: Option<String>,
     complete: bool,
+    total: Option<usize>,
 }
 
 /// What one read asked and got, for the invariants.
@@ -342,13 +343,23 @@ fn read(list: &List, client: &mut Client, limit: usize, focus: usize, band: usiz
         through: high.checked_sub(1).and_then(|last| client.prefix.get(last).cloned()),
         below: high.saturating_sub(focus + 1),
     };
-    let held =
-        Held { count: client.count, anchor: client.anchor.clone(), complete: client.complete };
+    let held = Held {
+        count: client.count,
+        anchor: client.anchor.clone(),
+        complete: client.complete,
+        total: client.total,
+    };
     let order = refs(&list.order);
     let sticky = list.sticky_places();
     let sticky_digest = ids_hash(sticky.iter().map(|at| order[*at]));
-    let listing =
-        Listing { order: &order, sticky: &sticky, needed: &[], sticky_digest, groups_digest: 0 };
+    let listing = Listing {
+        order: &order,
+        sticky: &sticky,
+        needed: &[],
+        keyed_end: None,
+        sticky_digest,
+        groups_digest: 0,
+    };
     let ask = Ask {
         limit,
         held: &held,
@@ -378,6 +389,7 @@ fn read(list: &List, client: &mut Client, limit: usize, focus: usize, band: usiz
     client.count = reply.count;
     client.anchor = client.prefix.last().cloned();
     client.complete = reply.count == reply.total;
+    client.total = Some(reply.total);
     Read {
         listed: listed.into_iter().map(|(id, _)| id).collect(),
         stale: reply.stale.iter().map(|at| list.order[*at].clone()).collect(),
@@ -424,7 +436,7 @@ fn check(list: &List, client: &Client, read: &Read, step: usize) {
     }
 }
 
-/// WS-PAGE-4 and WS-PAGE-10: pages under churn never duplicate or miss a row, the bodies the
+/// Pages under churn never duplicate or miss a row, the bodies the
 /// client checks stay current, and the reader's rows stay; with big bodies some go stale and come
 /// back on the next read.
 #[test]
@@ -453,8 +465,8 @@ fn model_pages_under_churn_hold_exactly_the_window() {
     }
 }
 
-/// WS-PAGE-3: 4,096 workspaces (the daemon's most) walk once, in order, and the deepest request
-/// stays small (WS-PAGE-21: chunks are O(depth / 64)); a quiet check then is unchanged and builds
+/// 4,096 workspaces (the daemon's most) walk once, in order, and the deepest request
+/// stays small (chunks are O(depth / 64)); a quiet check then is unchanged and builds
 /// only the rows it lists.
 #[test]
 fn model_walks_the_most_workspaces_with_a_small_request() {
@@ -480,7 +492,7 @@ fn model_walks_the_most_workspaces_with_a_small_request() {
     assert_eq!(quiet.built, quiet.listed.len());
 }
 
-/// Bursts of 65 to 500 rows above the reader (r2 review H2): nothing on screen or in the
+/// Bursts of 65 to 500 rows above the reader: nothing on screen or in the
 /// read-ahead leaves, the rows that arrived come as ids, and only the rows near the reader that
 /// entered get bodies.
 #[test]
