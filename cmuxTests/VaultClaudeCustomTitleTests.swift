@@ -175,6 +175,26 @@ struct VaultClaudeCustomTitleTests {
     }
 
     @Test
+    func claudesTitleInTheTailOutranksAnOlderOneInTheHead() async throws {
+        let fixture = try ClaudeTranscriptFixture()
+        defer { fixture.tearDown() }
+        let padding = String(repeating: "x", count: 2_000)
+        var lines = [
+            fixture.userLine("/clear"),
+            fixture.aiTitleLine("Early title"),
+        ]
+        for _ in 0..<((SessionIndexStore.headByteCap / padding.utf8.count) + 4) {
+            lines.append(fixture.assistantLine(padding))
+        }
+        lines.append(fixture.aiTitleLine("Current title"))
+        try fixture.writeTranscript(sessionId: "ai-titled-long", lines: lines)
+
+        let entry = try await fixture.loadEntry(sessionId: "ai-titled-long")
+
+        #expect(entry.title == "Current title")
+    }
+
+    @Test
     func nameOutranksClaudesTitle() async throws {
         let fixture = try ClaudeTranscriptFixture()
         defer { fixture.tearDown() }
