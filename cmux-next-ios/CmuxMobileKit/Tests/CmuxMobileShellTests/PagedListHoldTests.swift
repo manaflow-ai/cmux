@@ -345,10 +345,15 @@ import UIKit
         host.settle()
         #expect(host.list.isEditing)
         #expect(host.controller.rowMeasures > full, "no row measured again in edit mode")
-        // Leaving edit mode can measure a row at full width for the first time: the edit-mode pass
-        // sizes the row just past the bottom edge too (row 7 here: fleet log of 2026-12-03, its only
-        // full-width measure came as edit mode ended). Only such rows measure then.
+        // Every row shown measured again narrowed: none reused its full-width height.
         let measuredInEdit = Set(host.controller.measuredIDs ?? [])
+        let shown = Set(host.list.indexPathsForVisibleItems.compactMap { host.controller.rowID(at: $0) })
+        #expect(!shown.isEmpty)
+        #expect(shown.isSubset(of: measuredInEdit), "edit mode reused full-width heights: shown \(shown), measured \(measuredInEdit)")
+        // Leaving edit mode can measure a row at full width for the first time: the edit-mode pass
+        // also sizes the row just past the bottom edge (fleet log of 2026-12-03: its only full-width
+        // measure came as edit mode ended). Only such rows measure then. The rows are as tall in both
+        // modes here, so leaving edit mode moves nothing and prepares no new row.
         host.controller.measuredIDs = []
         host.controller.setEditing(false)
         host.settle()
