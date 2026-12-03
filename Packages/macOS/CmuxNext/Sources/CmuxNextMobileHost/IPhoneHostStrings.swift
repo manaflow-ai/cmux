@@ -39,8 +39,9 @@ enum IPhoneHostStrings {
     }
     /// The service says another account owns this Mac's device id, and registering a new one did not help.
     static var deviceIDTaken: String {
+        // retry-prompt-ok: a retry registers another device id on the account; the host already renewed it twice
         String(localized: "iphone.status.deviceIDTaken",
-               defaultValue: "Another account claimed this Mac's iPhone link. Toggle iPhone connections to retry.",
+               defaultValue: "Another account already registered this Mac's iPhone connection, and a new one could not be set up. Turn iPhone connections off and on to try again.",
                table: "IPhone", bundle: .localizedModule)
     }
     /// A refused Keychain read of this Mac's iPhone key: the host waits and tries again.
@@ -60,7 +61,7 @@ enum IPhoneHostStrings {
     static var howTitle: String { String(localized: "iphone.how.title", defaultValue: "How to Connect", table: "IPhone", bundle: .localizedModule) }
     static var how: String {
         String(localized: "iphone.how.body",
-               defaultValue: "Install cmux on your iPhone and sign in with this Mac's account; this Mac appears under Workspaces. It's in beta on TestFlight.",
+               defaultValue: "Install cmux on your iPhone and sign in with the same account as this Mac. This Mac then appears under Workspaces.",
                table: "IPhone", bundle: .localizedModule)
     }
     static var phonesTitle: String { String(localized: "iphone.phones.title", defaultValue: "Phones", table: "IPhone", bundle: .localizedModule) }
@@ -133,8 +134,6 @@ enum IPhoneHostStrings {
         switch wire {
         case "webrtc": "WebRTC"
         case "wireguard": "WireGuard"
-        // Tailscale only: plain TCP over the person's tailnet (PROTOCOL.md "Tailscale-only links").
-        case "tailnet": "Tailscale"
         default: wire
         }
     }
@@ -154,7 +153,6 @@ enum IPhoneHostStrings {
         case "relay": String(localized: "iphone.path.relay", defaultValue: "Relayed", table: "IPhone", bundle: .localizedModule)
         case "turn": String(localized: "iphone.path.turn", defaultValue: "Relayed (TURN)", table: "IPhone", bundle: .localizedModule)
         case "turn-tls": String(localized: "iphone.path.turnTls", defaultValue: "Relayed (TURN over TLS)", table: "IPhone", bundle: .localizedModule)
-        case "https-relay": String(localized: "iphone.path.httpsRelay", defaultValue: "Relayed (cmux over HTTPS)", table: "IPhone", bundle: .localizedModule)
         case "none": String(localized: "iphone.path.none", defaultValue: "No path", table: "IPhone", bundle: .localizedModule)
         default: wire
         }

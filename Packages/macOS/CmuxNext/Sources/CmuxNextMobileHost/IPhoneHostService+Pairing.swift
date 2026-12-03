@@ -81,8 +81,6 @@ extension IPhoneHostService {
         case .unpaired(let id):
             Self.logger.info("phone \(id.prefix(8), privacy: .public) signed out; forgetting it")
             revokePhone(id: id)
-        case let .pairAnswer(id, identityKey, approvalKey, allow, by):
-            answerFromPairedDevice(id: id, identityKey: identityKey, approvalKey: approvalKey, allow: allow, by: by)
         default:
             break
         }
@@ -147,27 +145,6 @@ extension IPhoneHostService {
     /// Settings > Mobile's Allow or Don't Allow on a waiting request (the person's own gesture,
     /// ``MobilePageProvider``). False when phone `id` has no waiting request.
     @discardableResult
-    /// Another of the person's paired devices answered a waiting request (hostd `pair-requests`;
-    /// hostd checked that the answering device is paired here, of this Mac's account, and named the
-    /// request by its fingerprint). It counts as the person's own Allow or Don't Allow, so a probe
-    /// phone of the same account pairs with no gesture on this Mac. Only a request still waiting
-    /// here with the same keys is answered, and only while the answering device is still paired.
-    /// `by` is this Mac's own device id when its owner answered with `cmux mobile pair-requests`
-    /// on this Mac (hostd's owner-only link socket, peer uid checked): the same OS user as this
-    /// app's Allow button.
-    func answerFromPairedDevice(id: String, identityKey: String, approvalKey: String, allow: Bool, by: String) {
-        let byThisMac = state.deviceID == by
-        guard let request = prompts.request(id: id), request.identityKey == identityKey,
-              request.approvalKey == approvalKey, by != id,
-              byThisMac || pairedStore.current?.hostdDevices.contains(where: { $0.id == by }) == true
-        else {
-            Self.logger.info("phone \(id.prefix(8), privacy: .public) answer from \(by.prefix(8), privacy: .public) matched no waiting request")
-            return
-        }
-        Self.logger.info("phone \(id.prefix(8), privacy: .public) answered from paired device \(by.prefix(8), privacy: .public)")
-        decide(request, allow: allow)
-    }
-
     public func answerPairRequest(id: String, allow: Bool) -> Bool {
         guard let request = prompts.request(id: id) else { return false }
         decide(request, allow: allow)
@@ -285,8 +262,8 @@ extension IPhoneHostService {
     /// The iPhone apps named `dev.cmux.mobile.<name>` that carry no cloud build space, so their Mac is NIGHTLY, RC or
     /// release (the space with none): the Production configuration (`prod`, project.yml), the shared Demo build (`demo`,
     /// demo-build.sh) and cmux Dev (`dev`, try.sh, which shows the person's real data). These names are reserved tags
-    /// (CMUX_ATTACH_RESERVED_TAGS), so no tagged dev build has them. On a Mac with no dev tag they prompt (the quiet ask
-    /// lets them through since 11-28, Rust `BUILD_SPACELESS_PHONE_TAGS`) and the person's setting pairs them, as before 2026-11-24.
+    /// (CMUX_ATTACH_RESERVED_TAGS), so no tagged dev build has them. The quiet ask still holds them from the prompt, but the
+    /// person's setting pairs them on a Mac with no dev tag, as before 2026-11-24.
     static let buildSpacelessPhones: Set<String> = ["prod", "demo", "dev"]
 
     static func pairsWithoutBuildSpace(_ request: MobileHostPairRequest, macDevTag: String?) -> Bool {
@@ -306,12 +283,10 @@ extension IPhoneHostService {
     /// Whether the dev auto-approve pairs `request` without the prompt: a tagged dev build's
     /// (`devAutoApprove`, nil otherwise), for a phone of this tag's iPhone app, on the paired list of
     /// the signed-in user. Never true for a machine, another tag, no account or another user's list.
-    /// The rule is Rust's (`cmux-mobile-host-core` `dev_auto_approve::approves`).
     static func devAutoApproves(_ request: MobileHostPairRequest, devAutoApprove: IPhoneDevAutoApprove?,
                                 pairedUserID: String, accountUserID: String?) -> Bool {
-        guard let devAutoApprove else { return false }
-        return IPhoneDevAutoApprove.ask(request, autoTag: devAutoApprove.tag, pairedUserID: pairedUserID,
-                                        accountUserID: accountUserID)?["approves"] as? Bool ?? false
+        guard let devAutoApprove, let accountUserID, !accountUserID.isEmpty, pairedUserID == accountUserID else { return false }
+        return devAutoApprove.matches(request)
     }
 
     /// Idle sleep is held off only while a phone this account allowed can reach this Mac: phone
