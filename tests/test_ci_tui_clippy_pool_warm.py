@@ -49,6 +49,21 @@ class ClippyPoolWarmTest(unittest.TestCase):
             self.assertLess(step(self.steps, before)[0], link, before)
         self.assertLess(link, step(self.steps, "clippy")[0])
 
+    def test_clippy_seed_reaches_a_cold_pool_slot(self) -> None:
+        # The seed runs on every run without a recorded tree, before the link (which also links an empty tree).
+        seed, item = step(self.steps, "clippy-seed")
+        self.assertIn("steps.pool-warm.outputs.hit != 'true'", item["if"])
+        self.assertNotIn("pool-link", item["if"])
+        self.assertLess(step(self.steps, "pool-warm")[0], seed)
+        self.assertLess(seed, step(self.steps, "rust-cache")[0])
+        self.assertLess(seed, step(self.steps, "r2-cargo-key")[0])
+        # Read under the seed's CARGO_HOME, kept for the job on a hit; a seeded run leaves the slot's tree alone.
+        self.assertIn("cargo-home-prepare", item["run"])
+        self.assertIn('CARGO_HOME="$want" CARGO_INCREMENTAL=0 bash scripts/ci/clippy-base-seed.sh restore', item["run"])
+        self.assertIn('echo "CARGO_HOME=$want" >> "$GITHUB_ENV"', item["run"])
+        _, link = step(self.steps, "pool-link")
+        self.assertIn("steps.clippy-seed.outputs.dir == ''", link["if"])
+
     def test_linked_run_never_saves_to_r2(self) -> None:
         _, strip = step(self.steps, "r2-cargo-strip")
         self.assertIn("steps.pool-link.outputs.linked != 'true'", strip["if"])
