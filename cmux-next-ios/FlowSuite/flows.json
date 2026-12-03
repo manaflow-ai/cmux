@@ -282,6 +282,17 @@
       "paths": ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/**"]
     },
     {
+      "id": "chat-opening-keeps-composer",
+      "title": "A chat opening on its history keeps its composer in place when link news (history loading, status, models) follows the history batch",
+      "source": ["pr:57970"],
+      "kit": ["CmuxMobileAgentChatTests/ChatOpeningStaysReplayTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentSessionSource.swift"
+      ]
+    },
+    {
       "id": "kit-macos-swift-test",
       "title": "The macOS half of CmuxMobileKit compiles and its tests run, so a macOS-only compile break can't hide the chat and model tests behind it",
       "source": ["regression:17"],
