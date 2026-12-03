@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# The ifAuto move (#73665): the three auto_journey tests it changes run and pass, the Swift
-# logic ratchet does not grow, and clippy is clean. A test that does not run fails this script.
+# The ifAuto move (#73665): the three auto_journey tests it changes run and pass, and clippy is
+# clean. A test that does not run fails this script. The Swift logic ratchet is the PR's own job
+# (swift-acpmux-protocol.yml): a fast-checks runner cannot fetch the base branch to compare.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
-git -C "$root" fetch -q --depth=400 origin feat-cmux-next
-base=$(git -C "$root" merge-base FETCH_HEAD HEAD)
-python3 -I "$root/scripts/cmux-next/swift-logic-delta.py" --repo "$root" --base "$base" --head HEAD --gate --body-file /dev/null
 cd "$root/cmux-tui"
 log=$(mktemp)
 cargo test -p acpmux --test auto_journey -- \
