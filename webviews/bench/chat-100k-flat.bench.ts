@@ -1399,6 +1399,25 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 1500));
       const pids = renderers(root);
       const mb = pids.reduce((sum, pid) => sum + pssMB(pid), 0);
+      if (process.env.PRESSURE_PROBE === "1") {
+        for (const { cdp } of pages) await cdp.send("Memory.simulatePressureNotification", { level: "critical" }).catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        const after = renderers(root).reduce((sum, pid) => sum + pssMB(pid), 0);
+        console.log(`  PRESSURE_PROBE ${name}: renderer MB ${mb.toFixed(1)} -> ${after.toFixed(1)} after critical pressure`);
+        for (const pid of renderers(root)) {
+          const by = new Map<string, number>();
+          let label = "";
+          for (const line of fs.readFileSync(`/proc/${pid}/smaps`, "utf8").split("\n")) {
+            const head = line.match(/^[0-9a-f]+-[0-9a-f]+ \S+ \S+ \S+ \S+\s*(.*)$/);
+            if (head) { label = head[1] || "[anon]"; if (label.startsWith("/")) label = label.split("/").pop()!; continue; }
+            const pss = line.match(/^Pss:\s+(\d+) kB/);
+            if (pss) by.set(label, (by.get(label) ?? 0) + Number(pss[1]) / 1024);
+          }
+          const top = [...by].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${k}=${v.toFixed(1)}`).join(" ");
+          const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ").match(/--type=\S+|--renderer-client-id=\d+/g)?.join(",");
+          console.log(`  PRESSURE_PROBE ${name}: pid ${pid} (${cmd}) ${top}`);
+        }
+      }
       // heap MB: the JS heap the pages' one renderer uses after that collection (cmux-page's pages share an isolate,
       // so the shown page's reading is every page's), and its DOM.
       const shownPage = pages.at(-1)!;
