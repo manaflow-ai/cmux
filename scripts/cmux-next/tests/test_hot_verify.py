@@ -1803,9 +1803,13 @@ class MarkerTest(unittest.TestCase):
     def test_marker_refuses_what_hq_cannot_read(self):
         with self.assertRaises(ValueError):
             hv.marker("abc", "x", ["web"], "pr")
-        with self.assertRaises(ValueError):
-            hv.marker("a" * 40, "x", [], "pr")
         self.assertIn("app=1.2-345", hv.marker("a" * 40, "1.2 345", ["web"], "pr"))
+
+    def test_a_look_with_no_layers_writes_none_that_hq_reads(self):
+        # 2026-12-03: nightly-look.sh's look at the NIGHTLY's own commit (no layers) stopped at the marker, 0 shots.
+        import re
+        line = hv.marker("a" * 40, "99ac949", [], "pr")
+        self.assertEqual(re.fullmatch(HQ_MARKER, line).group(3), "none")
 
 
 class WhyFailedTest(unittest.TestCase):
