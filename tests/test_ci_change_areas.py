@@ -3425,7 +3425,7 @@ def test_every_setup_bun_step_declares_a_version() -> None:
             if action not in line:
                 continue
             found += 1
-            tail = lines[index + 1:index + 7]
+            tail = lines[index + 1:index + 12]  # the step block: env/HOME comment lines sit before with:
             assert any("bun-version:" in candidate for candidate in tail), (
                 workflow_path.relative_to(ROOT),
                 index + 1,
