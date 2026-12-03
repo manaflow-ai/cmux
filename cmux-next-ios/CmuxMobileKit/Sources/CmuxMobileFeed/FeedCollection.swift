@@ -207,6 +207,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var items: [String: FeedItem] = [:] { didSet { walkInputs &+= 1 } }
     /// The events as the list shows them (the applied snapshot's order).
     private var shownOrder: [String] = []
+    /// Newer events were on disk since the last apply (MEM-CAP): the list's first row is not the Feed's
+    /// top until an apply with none lands, so the last page read back keeps the reader's row too.
+    private var sawDeep = false
+    /// A jump to the top asked for the newest (`finishJump`): they land at the top as at the Feed's.
+    private var jumpReturn = false
     private var shownKeys: [String: FeedRowKey] = [:] { didSet { walkInputs &+= 1 } }
     /// `shownOrder` as a set, rebuilt only when the order changes.
     private var shownSet: Set<String> = []
@@ -884,6 +889,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                 if let anchor { restore(anchor) }
                 continueJumpToTop()
             }
+        }
+        // The window is the Feed's top again once an apply with nothing above it is in.
+        if store.newerOnDisk == 0 {
+            sawDeep = false
+            jumpReturn = false
         }
         if let anchor {
             // Only events never shown before count as new (an undone Done or a filter switch does not).
@@ -1789,6 +1799,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         if settleAtTop(collectionView) {
             trace("landed")
             jumpingToTop = false
+            // A jump to the top is to the Feed's top: with newer events on disk it returns to them, and
+            // they land at the top (not above a kept row) until the return is in.
+            if store.newerOnDisk > 0 {
+                jumpReturn = true
+                store.restoreWindow()
+            }
         } else {
             landingTries += 1
             trace("top did not hold at \(Int(collectionView.contentOffset.y)), try \(landingTries)")
@@ -1840,12 +1856,17 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private func syncAtTop() -> Bool {
         guard let collectionView else { return control.atTop }
         // The true top only (FEED-15): a reader a few points below it keeps their row when rows arrive.
-        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top <= 0.5
+        let atOffsetTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top <= 0.5
+        // While newer events wait on disk (the reader went deep, MEM-CAP) the list's first row is not
+        // the Feed's top: a page read back there lands above the reader with their row kept, the pill
+        // keeps counting arrivals, and only a jump (`finishJump`) returns the Feed to its newest.
+        if store.newerOnDisk > 0 { sawDeep = true }
+        let top = atOffsetTop && ((store.newerOnDisk == 0 && !sawDeep) || jumpReturn)
         if top != control.atTop { control.atTop = top }
         // A jump clears the count when it lands (finishJump), not when it first touches the top.
         if top, !jumpingToTop { reachedTop() }
         // Left the top before a return to the newest it asked for began: the reader stays where they are.
-        if !top, !jumpingToTop { store.cancelReturnToNewest() }
+        if !atOffsetTop, !jumpingToTop { store.cancelReturnToNewest() }
         return top
     }
 
@@ -2309,26 +2330,27 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // Each bound lies past the other edge's trigger: after a slide the reader is at least that far
         // from the edge it trimmed, so that edge's request never fires to undo it.
         let reach = Self.loadOlderLead + Self.edgeMargin
-        if nearEnd, store.olderOnDisk > 0, first - reach >= 0, let bound = rowTime(first - reach, in: view),
+        if nearEnd, store.olderOnDisk > 0, first - reach >= 0, let bound = rowTime(first - reach),
            store.loadOlder(keepingFrom: bound) {
             return
         }
         if top < Self.loadOlderLead, store.newerOnDisk > 0, last + reach < rows,
-           let bound = rowTime(last + reach, in: view) {
+           let bound = rowTime(last + reach) {
             store.loadNewer(keepingThrough: bound)
         }
     }
 
     /// The time of the event a list row shows (a fold line: its stack's newest event).
-    private func rowTime(_ row: Int, in view: UITableView) -> Date? {
+    private func rowTime(_ row: Int) -> Date? {
         guard let id = dataSource?.itemIdentifier(for: IndexPath(row: row, section: 1)) else { return nil }
         let event = FeedStacks.head(ofFold: id) ?? id
         return items[event]?.createdAt ?? store.item(id: event)?.createdAt
     }
 
     /// At rest: the edges are checked again (a request skipped while the list was behind the store).
+    /// The request itself waits while rows are held, so a slide asked for mid-motion lands at rest.
     private func checkEdgePages() {
-        guard let view = collectionView, !isMoving(view) else { return }
+        guard let view = collectionView else { return }
         let rows = (view.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
         guard let low = rows.min(), let high = rows.max() else { return }
         requestEdgePages(top: low, end: high)
@@ -2368,6 +2390,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         trace("drag at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop)")
+        jumpReturn = false
         // The person took over: a jump to the top in flight ends where they caught it.
         if jumpingToTop {
             jumpingToTop = false

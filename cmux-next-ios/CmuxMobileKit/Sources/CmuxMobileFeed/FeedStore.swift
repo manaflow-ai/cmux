@@ -714,14 +714,15 @@ public final class FeedStore {
         return readBackIDs
     }
 
-    /// The person reached the end of the Feed: the newest page of spilled events comes back
-    /// from disk, read off the main thread, and the window grows to hold it.
     /// Whether the next older page fits under the cap without sliding the window (the list may ask
     /// for it while its own rows wait for rest: nothing above the reader leaves).
     public var olderPageFits: Bool {
         items.count + (spill?.pageSize ?? 100) <= Self.memoryCap
     }
 
+    /// The person reached the end of the Feed: the newest page of spilled events comes back
+    /// from disk, read off the main thread, and the window grows to hold it, then slides.
+    ///
     /// `slides` false: the window does not slide; it reads back up to the cap and stops there, as a
     /// filtered Feed does (tests).
     ///
@@ -743,7 +744,7 @@ public final class FeedStore {
 
     /// Events the window may drop for a page: room under the cap, and the events past `anchor`.
     private func pageRoom(droppable: (FeedItem) -> Bool) -> Int {
-        Self.memoryCap - items.count + items.count { !keepsOutsideWindow($0) && droppable($0) }
+        Self.memoryCap - items.count + items.count(where: { !keepsOutsideWindow($0) && droppable($0) })
     }
 
     /// `loadOlder`, returning once the page is in the Feed (tests).

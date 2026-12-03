@@ -108,10 +108,12 @@ import UIKit
         update()
         await quiet()
         let table = try #require(list.collectionView)
-        // To the list's end: the rows near it ask for the next page (the list's own request).
+        // To the list's end (its last row is a fold line: the stack's older events are folded under
+        // it): the rows near it ask for the next page (the list's own request).
         let disk = store.olderOnDisk
-        let last = try #require(store.visibleItems.last?.id)
-        list.scrollTo(id: last, animated: false)
+        let rows = table.numberOfRows(inSection: 1)
+        try #require(rows > 0)
+        table.scrollToRow(at: IndexPath(row: rows - 1, section: 1), at: .bottom, animated: false)
         await quiet()
         let before = try #require(FeedReadBackPillTests.topRow(table), "no row at the top")
         // The list asks again as it shows what the store holds; a few rounds of that.
@@ -129,9 +131,10 @@ import UIKit
         #expect(store.items.count <= FeedStore.memoryCap)
         // The reader is still: the window settles.
         #expect(states.suffix(2).first == states.last, "the window kept moving: \(states)")
-        // The rows the reader scrolled to are still there, and their row never moved.
-        #expect(store.item(id: last) != nil, "the slide dropped \(last), the row the reader scrolled to")
+        // The reader's rows are still there, and their row never moved.
+        #expect(store.item(id: before) != nil, "the slide dropped \(before), the reader's row")
         #expect(tops.allSatisfy { $0 == before }, "the reader's row moved: \(tops), not \(before)")
+        #expect(store.newerOnDisk > 0, "nothing slid: the test did not reach the end")
     }
 }
 #endif
