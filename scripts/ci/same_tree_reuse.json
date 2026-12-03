@@ -127,7 +127,8 @@
   "cmux-next-guards.yml": {
    "pinned-asset-store": "reads secrets; reads pull request metadata or the base (github.event.before), not only the tree",
    "nightly-guards": "calls a reusable workflow: no step here can record its pass; publish, release, deploy, live or cloud work (by its name)",
-   "ci-guard-group": "reads pull request metadata or the base (github.event.before), not only the tree; checks out ${{ steps.changes.outputs.base }}, not the run's commit",
+   "ci-guard-group": "matrix: a job-level skip cannot see one leg's receipt; needed by ci-guard-verdict: a skip would skip it or read as no verdict; reads pull request metadata or the base (github.event.before), not only the tree; checks out ${{ steps.changes.outputs.base }}, not the run's commit",
+   "ci-guard-verdict": "judges other jobs: the guard group's shards (needs.ci-guard-group); a skip would leave the group with no verdict",
    "static-checks": "needed by pr-red-checks: a skip would skip them or read as no verdict; publish, release, deploy, live or cloud work (by its name)",
    "rust-notices-tree": "reads pull request metadata or the base (github.event.before, github.event.pull_request.base.sha), not only the tree",
    "spec-checks": "reads the base (the merge commit's first parent) for its base rerun, so its verdict is not the tree's alone; about 35 s of stdlib Python",

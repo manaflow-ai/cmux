@@ -6678,7 +6678,9 @@ GUARD_WORKFLOWS = {
                               "a product check whose red reads the packages, judged as any job's",
         "pinned-asset-store": "reads the pinned asset store over the network, not the tree",
         "nightly-guards": "calls ci-guards.yml, whose jobs are classified there (GUARD_JOB_SUFFIXES)",
-        "ci-guard-group": "judged step by step against the base by its own rule (GUARD_GROUP_JOB)",
+        "ci-guard-group": "the guard group's shards ('cmux-next CI guard shard I/K'): a shard gives no verdict of its "
+                          "own; ci-guard-verdict judges them all",
+        "ci-guard-verdict": "judged step by step against the base by its own rule (GUARD_GROUP_JOB)",
         "release-notary": "skipped on a pull request (its `if:`): it judges a push to the branch on its own "
                           "(guards_new_reds.py --tip), so no pull request's red is its",
         "rust-notices-tree": _PRODUCT,

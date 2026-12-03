@@ -146,7 +146,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                       "(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))))",
                       jobs["fast-check-route"]["if"])
         steps = {step.get("name"): step for step in group["steps"]}
-        script = steps["Run the ci guard group and the routed groups"]["run"]
+        script = steps["Run this shard of the ci guard group and the routed groups"]["run"]
         calls = [line for line in script.splitlines() if "scripts/ci/guards-local.sh" in line and "--list" not in line]
         self.assertEqual(len(calls), 2, calls)
         # A pull request routes release-notary by its paths (detect_linux_guard_changes.RELEASE_NOTARY_INPUTS):
@@ -154,8 +154,11 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertIn("--feat-routes", calls[0])
         self.assertNotIn("--group", calls[0])
         self.assertIn("--root .guard-base", calls[1])
-        self.assertIn('python3 scripts/ci/guards_new_reds.py "$RUNNER_TEMP/guards-head.json" "$RUNNER_TEMP/guards-base.json"',
-                      script)
+        # The shards hand their results to the job named "cmux-next CI guard group" (ci-guard-verdict), which joins
+        # them and compares the head with the base as the one job did.
+        self.assertNotIn("guards_new_reds.py \"", script)
+        verdict = (ROOT / "scripts/ci/guard-shards-verdict.sh").read_text()
+        self.assertIn('python3 "$scripts/guards_new_reds.py" "$out/guards-head.json" "$out/guards-base.json"', verdict)
 
     def test_marking_a_draft_ready_does_not_cancel_its_run(self):
         # The jobs that judge a head skip ready_for_review (the land tier): the draft's run already judges that same
@@ -196,7 +199,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertLessEqual(set(detect_linux_guard_changes.classify_feat([path])), every)
         # The same head call for a pull request and a push, and no group left out of either pass.
-        script = steps["Run the ci guard group and the routed groups"]["run"]
+        script = steps["Run this shard of the ci guard group and the routed groups"]["run"]
         self.assertNotIn("--skip-group", script)
         self.assertNotIn("EVENT_NAME", script)
 

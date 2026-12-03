@@ -1175,10 +1175,12 @@ NEVER_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "push"), ("cmux-next-guard
 # two with no fast-gates run).
 # Run only on what a gated job they need produced on this head, so that job's gate is theirs: a cheap head whose
 # fast-gates or resolve never ran never starts them. fast-gates-fail-fast (#54837) runs once fast-gates failed;
-# lane-receipt-audit (#55512) runs once resolve asked for an audit.
+# lane-receipt-audit (#55512) runs once resolve asked for an audit. ci-guard-verdict judges the guard group's shards
+# whenever they ran (their matrix job carries the land tier).
 AFTER_GATED_FAILURE = {("cmux-next-fast-gates.yml", "fast-gates-fail-fast"): "needs.fast-gates.result == 'failure'",
                        ("cmux-next-fast-gates.yml", "lane-receipt-audit"): "needs.resolve.outputs.receipt_audit == 'true'",
-                       ("cmux-next-guards.yml", "tooling-tests-fail-fast"): "needs.tooling-tests.result == 'failure'"}
+                       ("cmux-next-guards.yml", "tooling-tests-fail-fast"): "needs.tooling-tests.result == 'failure'",
+                       ("cmux-next-guards.yml", "ci-guard-verdict"): "needs.ci-guard-group.result != 'skipped'"}
 # Heavy-at-land (#63991): a ready head runs them only at the ready-to-land label event, not on every later push.
 HEAVY_AT_LAND_ONLY = {("session-move-tests.yml", "transfer-cli")}
 _LAND_FULL = "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1')"

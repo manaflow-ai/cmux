@@ -583,8 +583,20 @@ jobs:
   # the groups a pull request's paths route to (detect_linux_guard_changes.classify_feat, workflow_guard_groups.py's
   # ownership), and every routed group on a push. The main-only release-ios group never runs here; release-notary runs here
   # on a pull request that reaches its inputs (compared with its base) and on every push (here, and in the release-notary job).
+  # It runs as 4 shards, each a job on a slot of its own; ci-guard-verdict, below, is the job named "cmux-next CI guard
+  # group": it joins the shards' results and judges them. A guard step runs in the shard its name hashes to
+  # (run_ci_guards.py --shard, shard_of), so a step keeps its shard when others are added or removed, and a step that
+  # hands state (release-notary's ghostty-next checkout) runs in each shard that needs it. As one job the group no
+  # longer fit its bound: its 737 steps take 6,400 s of step time on 8 unshared vCPU (run 46979411099), and a 4-CPU
+  # elastic slot ran about 2.2 s of that a second and finished 637 of them in the 32 minutes it had (run 47021138989).
+  # 4 shards hold 1,210 to 2,110 s of it each: at most 16 minutes of steps on such a slot, about 20 with the setup.
   ci-guard-group:
-    name: cmux-next CI guard group
+    # The shard count is in the matrix, in GUARD_SHARD and in ci-guard-verdict's GUARD_SHARDS: change all three together.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: cmux-next CI guard shard ${{ matrix.shard }}/4
     # A guard worker per core of the slot, not of the host (its cores, its cgroup cpu.max quota and a GiB of its memory
     # each cap the count): the head and the base each run every routed group, on every pull request and push (175-359 s
     # on 4 vCPU with 8 workers, when the list was 442 steps).
@@ -601,10 +613,11 @@ jobs:
     # judges a skipped job as no red. The repository variable CI_GUARD_GROUP_ON_FULL_CI=1 restores it.
     if: ${{ (((github.event.action != 'ready_for_review') && (!cancelled() && needs.coalesce.outputs.run != 'false' && needs.full-carry.outputs.tier != 'none' && needs.fast-check-route.outputs.ci_guard_group != 'false' && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && (github.event_name != 'pull_request' || needs.fast-check-route.result == 'success' || needs.fast-check-route.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' || vars.CI_GUARD_GROUP_ON_FULL_CI == '1') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    # Temporary 35 (was 25) until the head pass is short again: green p50 rose from about 15 min to 20-23 min on
-    # 11-20 12Z, and a third of runs were cancelled at 25 with no verdict, then re-run (hq docs/ci/ci-cut-ledger.md).
-    # The guard step's deadline is this minus 3 ("Run the ci guard group and the routed groups"): change both together.
-    timeout-minutes: 35
+    # A shard's own bound: about 20 minutes on a 4-CPU slot (above), so 30 leaves room for a slow slot, and a shard
+    # that grows past it is cut and red, never hidden. As one job it was 35, cut at 32 with 100 steps unrun.
+    # The shard step's deadline is this minus 3 ("Run this shard of the ci guard group and the routed groups"):
+    # change both together.
+    timeout-minutes: 30
     permissions:
       contents: read
       # guard_base_verdicts.py reads feat-cmux-next's push runs and their guard-verdicts artifact.
@@ -770,25 +783,27 @@ jobs:
 
       # A pull request routes release-notary by its paths like the other groups (classify_feat,
       # RELEASE_NOTARY_INPUTS). A push runs every routed group, release-notary included, so every guard step a pull
-      # request's run can fail has a verdict in the base's newest push run of this job, the run the merge gate's
-      # base-red excuse reads (base_red_excuse.py GUARD_GROUP_JOB). While a push left release-notary to
-      # nightly-guards, a release-notary red on a pull request had no base verdict here and was never excused
+      # request's run can fail has a verdict in the base's newest push run of the group, the run the merge gate's
+      # base-red excuse reads (base_red_excuse.py GUARD_GROUP_JOB, ci-guard-verdict). While a push left release-notary
+      # to nightly-guards, a release-notary red on a pull request had no base verdict here and was never excused
       # (cmux#45374, cmux#44413).
-      - name: Run the ci guard group and the routed groups
+      - name: Run this shard of the ci guard group and the routed groups
         env:
           CMUX_GUARDS_BASE_SHA: ${{ steps.changes.outputs.base }}
           GUARDS_AT_TIP: ${{ steps.changes.outputs.tip }}
+          GUARD_SHARD: ${{ matrix.shard }}/4
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Both passes and the verdict end 3 minutes before the job's timeout-minutes (35), counted from the job's start, so a
-          # slow pass ends in a verdict (with unfinished base steps deferred to the merge gate) instead of a cancelled job
-          # that land-judge waits on. Unbound, a head pass still running 23 minutes into the step (442 steps, 4 workers)
-          # was cancelled by the job timeout with no verdict. A cut head is red, never green: its unfinished steps have no
-          # result to compare, and its push run leaves pull requests no base verdicts for them.
+          # This shard runs its own steps (--shard) on the head and its reds on the base; ci-guard-verdict judges every
+          # shard's results as one run. Both passes end 3 minutes before the job's timeout-minutes (30), counted from the
+          # job's start, so a slow pass ends in results (with unfinished base steps deferred to the merge gate) instead of
+          # a cancelled job that land-judge waits on. Unbound, a head pass still running 23 minutes into the step (442
+          # steps, 4 workers) was cancelled by the job timeout with no verdict. A cut head is red, never green: its
+          # unfinished steps have no result to compare, and its push run leaves pull requests no base verdicts for them.
           step_started=$(date +%s)
           # 3 minutes are left for the post steps and the runner's clean-up. This was minute 22 of a 25-minute job; the
           # timeout went to 35 and the deadline stayed at 22, so 13 minutes of the job went unused while the head was cut.
-          job_deadline=$(( ${GUARD_JOB_STARTED:-$step_started} + (35 - 3) * 60 ))
+          job_deadline=$(( ${GUARD_JOB_STARTED:-$step_started} + (30 - 3) * 60 ))
           # A worker per core of the slot, not of the host: at most one per visible core, per CPU of the slot's cgroup
           # cpu.max quota and per GiB of its memory.max. An elastic cmux-linux slot sees its host's 96 threads under
           # 8 GiB: 96 workers there cut the head at 900 s with 448 of 730 steps unrun (job 143801484064), and 16 steps
@@ -813,19 +828,21 @@ jobs:
           # The head gets the job's time first: its verdicts are the ones every pull request reuses as its base
           # (guard_base_verdicts.py), and a base step left unfinished is unknown until the merge gate, never red. With a
           # base checkout it leaves 4 minutes for the base's re-run (only the reds with no recorded verdict) and the
-          # verdict; with none (a push judged at its tip) it runs to the deadline. 730 steps take about 13 minutes on 8
+          # verdict; with none (a push judged at its tip) it runs to the deadline. 730 steps took about 13 minutes on 8
           # unshared cores (run 46986938927) and an estimated 19-25 on a shared 8-thread slot or VM (jobs 143704541320,
-          # 143777657348, 143789081038), and the old 15-minute bound cut every such run.
+          # 143777657348, 143789081038), and the old 15-minute bound cut every such run. A shard holds about a quarter.
           reserve=0
           if [ -d .guard-base ]; then reserve=$(( 4 * 60 )); fi
           head_budget=$(( job_deadline - reserve - $(date +%s) ))
           if [ "$head_budget" -lt 60 ]; then head_budget=60; fi
           head_status=0
           timeout --kill-after=10 "$head_budget" \
-            scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$workers" --feat-routes "$RUNNER_TEMP/changed-files.txt" "${affected[@]}" --results "$RUNNER_TEMP/guards-head.json" || head_status=$?
+            scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$workers" --shard "$GUARD_SHARD" --feat-routes "$RUNNER_TEMP/changed-files.txt" "${affected[@]}" --results "$RUNNER_TEMP/guards-head.json" || head_status=$?
+          cut=0
           if [ "$head_status" -eq 124 ] || [ "$head_status" -eq 137 ]; then
-            echo "::error title=ci guard group head pass cut::the head pass hit its ${head_budget}s bound (exit ${head_status}); its unfinished steps have no head result"
-            scripts/ci/guards-local.sh --list --feat-routes "$RUNNER_TEMP/changed-files.txt" "${affected[@]}" 2>/dev/null \
+            cut=1
+            echo "::error title=ci guard group head pass cut::shard $GUARD_SHARD: the head pass hit its ${head_budget}s bound (exit ${head_status}); its unfinished steps have no head result"
+            scripts/ci/guards-local.sh --list --shard "$GUARD_SHARD" --feat-routes "$RUNNER_TEMP/changed-files.txt" "${affected[@]}" 2>/dev/null \
               | sed -n 's/^  - //p; s/  (Linux only; skipped here)$//' | sort -u > "$RUNNER_TEMP/guards-plan.txt" || true
             # --results has one key per finished step; a step with no key was cut off.
             sed -n 's/^  "\(.*\)": \(true\|false\),\{0,1\}$/\1/p' "$RUNNER_TEMP/guards-head.json" | sort -u > "$RUNNER_TEMP/guards-done.txt" || true
@@ -869,16 +886,69 @@ jobs:
             echo "no red step on the head; the base is not re-run"
             echo '{}' > "$RUNNER_TEMP/guards-base.json"
           fi
-          if [ "$GUARDS_AT_TIP" = true ]; then
-            python3 scripts/ci/guards_new_reds.py --tip "$RUNNER_TEMP/guards-head.json"
-          else
-            python3 scripts/ci/guards_new_reds.py "$RUNNER_TEMP/guards-head.json" "$RUNNER_TEMP/guards-base.json"
-          fi
+          # No verdict here: ci-guard-verdict judges every shard's results as one run, under the job name the merge gate
+          # reads. This shard hands it its head and base results, and whether the push is judged at its tip.
+          out="$RUNNER_TEMP/guard-shard"
+          mkdir -p "$out"
+          printf '%s\n' "${GUARDS_AT_TIP:-}" > "$out/tip"
+          for file in guards-head.json guards-head.json.failures.json guards-base.json guards-base.json.failures.json; do
+            if [ -f "$RUNNER_TEMP/$file" ]; then cp "$RUNNER_TEMP/$file" "$out/$file"; fi
+          done
+          echo "shard $GUARD_SHARD: $(grep -c . "$RUNNER_TEMP/guards-red.txt" || true) steps red on the head; the cmux-next CI guard group job judges them"
+          # A shard cut short is red itself too: its own job then says which shard ran out of time.
+          exit "$cut"
+
+      # This shard's results, for ci-guard-verdict; a re-run of the shard replaces them.
+      - name: Upload this shard's results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: guard-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/guard-shard/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 2  # retention-class: rerun
+
+  # The guard group's verdict, under the job and step names the merge gate reads (base_red_excuse.py GUARD_GROUP_JOB and
+  # GUARD_GROUP_STEP): the 4 shards' head results joined step by step (run_ci_guards.py --merge-shards), then judged
+  # against their base results, or at the tip, by guards_new_reds.py, as the one job did. A shard cut short, or one that
+  # left no results, leaves the join incomplete: the job is red and prints no closing line, so the merge gate never
+  # reads it as a verdict. It runs whenever the shards ran, whatever they concluded.
+  ci-guard-verdict:
+    name: cmux-next CI guard group
+    needs: ci-guard-group
+    if: ${{ (!cancelled() && needs.ci-guard-group.result != 'skipped') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # The join and the verdict are stdlib Python in scripts/ci; the guards ran in the shards. A folder of its own, as
+      # tooling-tests-verdict's, never the workspace root a later job's checkout reuses.
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          path: .guard-verdict-src
+          sparse-checkout: scripts/ci
+
+      # A shard whose job failed before its upload has no artifact; the next step reads that as a missing shard.
+      - name: Download the shards' results
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: guard-shard-*
+          path: ${{ runner.temp }}/guard-shards
+
+      - name: Run the ci guard group and the routed groups
+        env:
+          GUARD_SHARDS: 4
+        run: bash .guard-verdict-src/scripts/ci/guard-shards-verdict.sh "$GUARD_SHARDS" "$RUNNER_TEMP/guard-shards" "$RUNNER_TEMP" .guard-verdict-src/scripts/ci
 
       # A feat-cmux-next push runs every step: its results are the base verdicts a pull request's run reuses
       # (scripts/ci/guard_base_verdicts.py) instead of re-running its red steps on the base.
       - name: Upload the guard verdicts for pull requests on this base
-        if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: guard-verdicts-${{ github.sha }}

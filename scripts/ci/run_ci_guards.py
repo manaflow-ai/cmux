@@ -27,6 +27,10 @@ guards_new_reds.py compares checks, not just steps: one check red on the base
 cannot mask a different check red on the change. `--json PATH` writes the full plan and every step's result, which
 scripts/ci/merge_main.py uses to tell a failure the branch inherited from main
 from one it introduced.
+
+`--shard I/K` runs shard I of K: the steps whose name hashes there (shard_of), so cmux-next-guards.yml's guard
+group runs as K jobs on K slots. `--merge-shards K OUT RESULTS...` joins their --results into one (merge_shard_results)
+for the job that judges them.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ import concurrent.futures
 import contextlib
 import dataclasses
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -607,6 +612,99 @@ def select_steps(units: list[Unit], names: set[str]) -> list[Unit]:
     return selected
 
 
+def shard_of(name: str, count: int) -> int:
+    """The shard (1..COUNT) a guard step runs in: a hash of its name, never of its place in the plan, so a step stays in
+    its shard when steps are added or removed around it, and every runner, checkout and Python agrees."""
+    return int(hashlib.sha256(name.encode("utf-8")).hexdigest()[:12], 16) % count + 1
+
+
+def shard_units(units: list[Unit], index: int, count: int) -> list[Unit]:
+    """Shard INDEX of COUNT: the steps whose name hashes there (shard_of), with each earlier step that hands them state,
+    as the base re-run selects them (select_steps). The guard group ran as one job with every step, and a 4-CPU slot
+    finished 637 of its 737 steps in the 32 minutes it had (run 47021138989). A step that hands state (release-notary's
+    ghostty-next checkout) runs in every shard that holds a step after it; its result is red when any of them is red
+    (merge_shard_results)."""
+    names = {step.name for unit in units for step in unit.steps if shard_of(step.name, count) == index}
+    return select_steps(units, names)
+
+
+def parse_shard(value: str) -> tuple[int, int]:
+    """--shard I/K: 1 <= I <= K."""
+    index, sep, count = value.partition("/")
+    if not (sep and index.isdigit() and count.isdigit() and 1 <= int(index) <= int(count)):
+        raise argparse.ArgumentTypeError(f"--shard takes I/K with 1 <= I <= K, not {value!r}")
+    return int(index), int(count)
+
+
+def merge_shard_results(count: int, out: Path, shards: list[Path]) -> tuple[bool, int, int, dict[str, list[int]]]:
+    """SHARDS' --results (and each one's failures) into OUT, as one run's: (complete, steps passed, steps failed,
+    {red step: the shards it was red in}).
+
+    A step's verdict is red when any shard ran it red (a step that hands state runs in each shard that needs it), and
+    its failure lines are each shard's in turn. OUT is complete only when all COUNT shards left a complete result: a
+    shard cut short, or one whose job failed before it uploaded any, leaves OUT incomplete, so guards_new_reds.py
+    reads its unrun steps as no verdict, never as a pass. The counts are of steps, not of their checks."""
+    outcome: dict[str, bool] = {}
+    failures: dict[str, list[str]] = {}
+    red_in: dict[str, list[int]] = {}
+    complete = len(shards) == count
+    for number, path in enumerate(shards, start=1):
+        try:
+            found = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            found = None
+        if not isinstance(found, dict):
+            safe_print(f"shard {number}/{count} {path.name}: no results: the shard's job failed or uploaded none")
+            complete = False
+            continue
+        whole = bool(found.get("_cmux_complete", True))
+        complete = complete and whole
+        results = {str(k): bool(v) for k, v in found.items() if not str(k).startswith("_cmux_")}
+        safe_print(f"shard {number}/{count} {path.name}: {len(results)} results, "
+                   + ("complete" if whole else "cut short"))
+        for key, ok in results.items():
+            outcome[key] = outcome.get(key, True) and ok
+            if not ok and CHECK_SEPARATOR not in key:
+                red_in.setdefault(key, []).append(number)
+        try:
+            shard_failures = json.loads(failures_path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            shard_failures = {}
+        for step, lines in (shard_failures.items() if isinstance(shard_failures, dict) else ()):
+            if isinstance(lines, list):
+                failures.setdefault(str(step), []).extend(str(line) for line in lines)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"_cmux_complete": complete, **outcome}, indent=2, sort_keys=True) + "\n")
+    failures_path(out).write_text(json.dumps(failures, indent=1, sort_keys=True) + "\n")
+    steps = {key: ok for key, ok in outcome.items() if CHECK_SEPARATOR not in key}
+    passed = sum(1 for ok in steps.values() if ok)
+    return complete, passed, len(steps) - passed, red_in
+
+
+def merge_shards_main(argv: list[str]) -> int:
+    """--merge-shards [--closing-line] K OUT RESULTS...: exit 0 when the merge is complete, 1 when it is not, 2 on a
+    usage error. --closing-line marks the head's merge: it names the shard whose job log has each red step's output,
+    and prints run_ci_guards.py's closing line for a complete merge, the line after which base_red_excuse.py reads the
+    guard group's verdict lines (GUARD_RUN_DONE); an incomplete one prints none, so a cut-short group is never read
+    as a verdict."""
+    closing = argv[:1] == ["--closing-line"]
+    argv = argv[1:] if closing else argv
+    if len(argv) < 3 or not argv[0].isdigit() or int(argv[0]) < 1:
+        safe_print("usage: run_ci_guards.py --merge-shards [--closing-line] K OUT RESULTS...", file=sys.stderr)
+        return 2
+    count = int(argv[0])
+    complete, passed, failed, red_in = merge_shard_results(count, Path(argv[1]), [Path(p) for p in argv[2:]])
+    if closing:
+        for step, numbers in sorted(red_in.items()):
+            where = ", ".join(f"cmux-next CI guard shard {n}/{count}" for n in numbers)
+            safe_print(f"  red, its output in {where}: {step}")
+    if complete and closing:
+        safe_print(f"cmux guards: {passed} steps passed, {failed} failed, in {count} shards")
+    elif not complete:
+        safe_print(f"cmux guards shards: the merge of {count} shards is incomplete; their unfinished steps have no verdict")
+    return 0 if complete else 1
+
+
 def affected_units(units: list[Unit], base: str) -> list[Unit]:
     """Only the steps the change from `base` can reach (guard_step_inputs.py), with the steps that hand them
     state. No base, a change to the selection itself, or a selection that fails keeps every step."""
@@ -815,6 +913,8 @@ def write_step_results(path: Path, results: list[StepResult], root: Path) -> Non
 
 def main(argv: list[str]) -> int:
     global ROOT, WORKFLOW
+    if argv[:1] == ["--merge-shards"]:
+        return merge_shards_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--group", action="append", default=[], help="run these matrix groups or jobs instead of the fast set")
     parser.add_argument("--all", action="store_true", help="run every guard group, not only the fast set")
@@ -844,6 +944,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--skip-group", action="append", default=[], metavar="GROUP",
         help="leave out this group or job even when --feat-routes picks it",
+    )
+    parser.add_argument(
+        "--shard", type=parse_shard, metavar="I/K",
+        help="run only shard I of K: the steps whose name hashes there, with the earlier steps that hand them state "
+             "(shard_units); no stamp",
     )
     args = parser.parse_args(argv)
     if args.root:
@@ -899,6 +1004,19 @@ def main(argv: list[str]) -> int:
         units = affected_units(units, args.affected or base_sha)
         if not units:
             safe_print("cmux guards: the change reaches no guard step's inputs; nothing to run")
+            if args.results:
+                write_step_results(Path(args.results), [], ROOT)
+            if args.json_path:
+                write_results(args.json_path, head_sha, base_sha, [], [], 0.0)
+            return 0
+
+    if args.shard:
+        index, count = args.shard
+        total = sum(len(u.steps) for u in units)
+        units = shard_units(units, index, count)
+        safe_print(f"cmux guards: shard {index}/{count} holds {sum(len(u.steps) for u in units)} of {total} steps",
+                   flush=True)
+        if not units:
             if args.results:
                 write_step_results(Path(args.results), [], ROOT)
             if args.json_path:
@@ -1023,7 +1141,8 @@ def main(argv: list[str]) -> int:
     if failed:
         safe_print("failed: " + "; ".join(f"{r.unit.label}: {r.step.name}" for r in failed), file=sys.stderr)
         return 1
-    if args.no_stamp or args.group or args.step or args.root or args.feat_routes or args.affected is not None:
+    if (args.no_stamp or args.group or args.step or args.root or args.feat_routes or args.affected is not None
+            or args.shard):
         return 0
     if not (clean_at_start and tree_is_clean()) or git("rev-parse", "HEAD") != head_sha:
         safe_print("tree has uncommitted or untracked files (or HEAD moved); no pass stamp written. Commit, then rerun to stamp.")
