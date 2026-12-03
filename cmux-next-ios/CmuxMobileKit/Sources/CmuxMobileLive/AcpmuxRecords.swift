@@ -269,7 +269,8 @@ public struct AcpmuxSession: Hashable, Sendable {
         Self.chatName(title: title, titleSource: titleSource, name: shownName, harness: harness)
     }
 
-    public static let realTitleSources: Set<String> = ["harness", "generated", "adopted"]
+    /// `kept`: a fork's title, the name its chat showed (acpmux titles.rs `KEPT`), so a fork reads as its chat.
+    public static let realTitleSources: Set<String> = ["harness", "generated", "adopted", "kept"]
 
     public static func chatName(title: String?, titleSource: String?, name: String?, harness: String) -> String? {
         if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty,
