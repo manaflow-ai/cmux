@@ -12,7 +12,7 @@ import CmuxNextWakeups
 /// popover), and the top change ("Fixed: …") of every build the update spans. The host draws the x on the title line (``titleLineMid``), the frost while the card
 /// stands over rows, and runs the drag this view reports (``onDrag``). Leo's look churn came from the
 /// page's CSS glass beside the native glass; now both are the same view. Debug Settings
-/// `sidebar.updatedCard.native` (off by default) picks it over the page's card (the App's `UpdateSurfaceIslands`).
+/// `sidebar.updatedCard.native` (on by default) picks it over the page's card (the App's `UpdateSurfaceIslands`).
 @MainActor
 public final class UpdatedCardIsland: SidebarSurfaceIsland {
     private weak var updater: UpdaterService?
