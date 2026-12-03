@@ -49,6 +49,20 @@ final class ChatSendMotionUITests: XCTestCase {
             traceText.name = "\(motion)-trace-\(index + 1)"
             traceText.lifetime = .keepAlways
             add(traceText)
+            // The glide itself (each "end" line of the trace): the jump button never comes up over
+            // the gliding bubble (it did on the long send), and no sent row but the bubble is drawn
+            // under the composer (the working line showed through its glass and past its rounded end).
+            if motion != "off" {
+                let text = trace.exists ? (trace.value as? String ?? "") : ""
+                let ends = text.components(separatedBy: " | ").filter { $0.hasPrefix("end ") }
+                XCTAssertFalse(ends.isEmpty, "send \(index + 1) glided (\(motion)): \(text)")
+                for end in ends {
+                    XCTAssertTrue(end.contains("jump frames 0,"),
+                                  "the jump button came up over the gliding bubble (\(motion), send \(index + 1)): \(end)")
+                    XCTAssertTrue(end.hasSuffix("under-stack frames 0"),
+                                  "a sent row was drawn under the composer (\(motion), send \(index + 1)): \(end)")
+                }
+            }
             // The demo's short turn ends on its own; a turn still running after a while is stopped
             // so the next message goes into an idle chat.
             let stop = app.buttons["Stop"].firstMatch

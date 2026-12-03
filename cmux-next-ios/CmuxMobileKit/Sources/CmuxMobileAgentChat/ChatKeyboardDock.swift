@@ -608,6 +608,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private var settleLastTick: CFTimeInterval?
     private var settleMaxGap: CFTimeInterval = 0
     private var settleOffsets: Set<Int> = []
+    /// Frames of the glide that showed the jump button (it must never come up over the sent bubble).
+    private var settleJumpFrames = 0
+    /// Frames of the glide that drew a sent row other than the bubble (its working line) below the
+    /// bottom stack's top edge: through the composer's glass or beside its rounded ends.
+    private var settleUnderFrames = 0
     #endif
 
     /// A send drew `ids` and they are about to be laid out: where the transcript is now is where
@@ -683,6 +688,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// The sent rows' own part of the motion at `progress` (0 to 1).
     private func drawSentRows(_ settle: ChatSendSettle, progress p: Double) {
+        #if DEBUG
+        defer { noteRowsUnderStack(settle) }
+        #endif
         guard settle.motion != .glide else { return }
         let left = CGFloat(1 - p)
         for id in settle.rowIDs {
@@ -707,6 +715,24 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
     }
 
+    #if DEBUG
+    /// Counts a glide frame that draws a sent row other than the bubble below the bottom stack's
+    /// top edge (`settleUnderFrames`): the row's drawn bottom, cut by its mask if it has one.
+    private func noteRowsUnderStack(_ settle: ChatSendSettle) {
+        let stackTop = dockGuide.layoutFrame.maxY - stackHeight
+        let under = settle.rowIDs.contains { id in
+            guard !id.hasPrefix("u-"), let content = list.cell(for: id)?.contentView, content.alpha > 0.01,
+                  !content.isHidden else { return false }
+            var drawn = content.convert(content.bounds, to: view)
+            if let mask = content.layer.mask {
+                drawn = drawn.intersection(content.convert(mask.frame, to: view))
+            }
+            return !drawn.isNull && drawn.height > 0.5 && drawn.maxY > stackTop + 0.5
+        }
+        if under { settleUnderFrames += 1 }
+    }
+    #endif
+
     /// Ends the glide: the rows at rest where they are.
     private func endSendSettle() {
         settleLink?.invalidate()
@@ -714,7 +740,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if let settle = sendSettle {
             let started = settle.start.map { "after \(Int((settleClock - $0) * 1000)) ms" } ?? "before it began"
             #if DEBUG
-            noteSend("end \(started), reach \(Int(settle.reach)), ticks \(settleTicks), max gap \(Int(settleMaxGap * 1000)) ms, offsets \(settleOffsets.count)")
+            noteSend("end \(started), reach \(Int(settle.reach)), ticks \(settleTicks), max gap \(Int(settleMaxGap * 1000)) ms, offsets \(settleOffsets.count), "
+                + "jump frames \(settleJumpFrames), under-stack frames \(settleUnderFrames)")
             #else
             noteSend("end \(started), reach \(Int(settle.reach))")
             #endif
@@ -731,6 +758,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         settleLastTick = nil
         settleMaxGap = 0
         settleOffsets = []
+        settleJumpFrames = 0
+        settleUnderFrames = 0
         #endif
     }
 
@@ -1030,6 +1059,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             shown = jumpVisibility.update(offsetY: scrollView.contentOffset.y, minOffsetY: -scrollView.contentInset.top,
                                           maxOffsetY: bottomOffset.y, keyboardDragging: keyboardDragging)
         }
+        #if DEBUG
+        if shown, sendSettle != nil { settleJumpFrames += 1 }
+        #endif
         guard surface.showJump != shown else { return }
         withAnimation(.cmuxMobileSnap.unlessReduceMotion) { surface.showJump = shown }
         jumpHost?.view.isUserInteractionEnabled = shown
