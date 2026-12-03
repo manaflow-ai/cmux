@@ -3,7 +3,7 @@ import Testing
 
 /// `updates.idleInstallMaxWaitSeconds` and `updates.idleInstallQuietSeconds`: a nightly installs a
 /// downloaded update by itself after 60 quiet seconds, and never waits more than 10 minutes.
-/// Only the person sets them; they show on the Updates: Advanced card.
+/// Only the person sets them, in cmux.json: the page folded them into Automatic Updates (cmux#51125).
 struct UpdatesIdleInstallSettingTests {
     private static func parse(_ updates: [String: JSONValue]) -> CmuxConfigSnapshot {
         CmuxConfigSnapshot.parse(.object(["updates": .object(updates)]), validDensities: [], validMetrics: [])
@@ -35,10 +35,13 @@ struct UpdatesIdleInstallSettingTests {
         #expect(!SettingsSchema.agentSettableKeys.contains(key))
     }
 
-    @Test func bothRowsShowOnTheUpdatesAdvancedCard() throws {
-        let updates = try #require(SettingsPageLayout().categories().first { $0.spec.id == "updates" })
-        let card = try #require(updates.groups.first { $0.rows.contains("updates.idleInstallMaxWaitSeconds") })
-        #expect(card.rows == ["updates.idleInstallMaxWaitSeconds", "updates.idleInstallQuietSeconds"])
-        #expect(card.title.key == "settings.pageGroup.updatesAdvanced")
+    @Test func bothRowsAreCmuxJSONOnlyAndNoCardShowsThem() throws {
+        let keys = ["updates.idleInstallMaxWaitSeconds", "updates.idleInstallQuietSeconds"]
+        for key in keys {
+            let descriptor = try #require(SettingsSchema.descriptor(for: key.split(separator: ".").map(String.init)))
+            #expect(descriptor.page != .shown, "\(key) shows on the page again")
+        }
+        let shown = SettingsPageLayout().categories().flatMap(\.groups).flatMap(\.rows)
+        #expect(!shown.contains { keys.contains($0) })
     }
 }
