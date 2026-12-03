@@ -680,6 +680,8 @@ fn one_directory_under_racing_creates_renames_and_deletes() {
                 | libc::ENOTDIR
                 | libc::EBUSY
                 | libc::EINVAL
+                // A write handle on a name another thread turned into a folder meanwhile.
+                | libc::EBADF
         )
     };
     let stop = Instant::now() + secs();
