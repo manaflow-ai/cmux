@@ -592,6 +592,7 @@ tests/test_reload_log_per_account.sh
 tests/test_reload_refuses_shipped_tags.sh
 tests/test_reload_release_configuration.sh
 tests/test_reload_shared_derived_data.sh
+tests/test_reload_tmp_compat_link_best_effort.sh
 tests/test_reload_xcodebuild_lock_root.sh
 tests/test_rust_targets_helper.sh
 tests/test_seed_zig_package_archives.sh

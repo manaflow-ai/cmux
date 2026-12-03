@@ -119,11 +119,14 @@ nonisolated enum Strings {
     static var findPrevious: String { String(localized: "browser.find.previous", defaultValue: "Previous Match", bundle: .localizedModule) }
     static var findNext: String { String(localized: "browser.find.next", defaultValue: "Next Match", bundle: .localizedModule) }
     static var findDone: String { String(localized: "browser.find.done", defaultValue: "Done", bundle: .localizedModule) }
-
-    // Zoom bubble (Chrome's, under the omnibox)
-    static var zoomIn: String { String(localized: "browser.zoomBubble.zoomIn", defaultValue: "Zoom In", bundle: .localizedModule) }
-    static var zoomOut: String { String(localized: "browser.zoomBubble.zoomOut", defaultValue: "Zoom Out", bundle: .localizedModule) }
-    static var zoomReset: String { String(localized: "browser.zoomBubble.reset", defaultValue: "Reset", bundle: .localizedModule) }
+    static var findMatchCase: String { String(localized: "browser.find.matchCase", defaultValue: "Match Case", bundle: .localizedModule) }
+    static var findNoMatches: String { String(localized: "browser.find.noMatches", defaultValue: "No matches", bundle: .localizedModule) }
+    static func findPosition(_ index: Int, of count: Int) -> String {
+        String(localized: "browser.find.position", defaultValue: "\(index) of \(count)", bundle: .localizedModule)
+    }
+    static func findCount(_ count: Int) -> String {
+        String(localized: "browser.find.count", defaultValue: "\(count) matches", bundle: .localizedModule)
+    }
 
     // Prompts
     static func permissionCamera(_ origin: String) -> String {

@@ -109,11 +109,9 @@ struct OmnibarThemeReentryTests {
         let shownBefore = try shownInk(f.bar, url: url)
         #expect(shownBefore.host == before.primary && (shownBefore.path == nil || shownBefore.path == before.secondary), "the bar does not start in its theme")
 
-        // The pane shows another tab: the browser chrome leaves the window, and the theme changes meanwhile. The bar draws
-        // Chrome 156's colours (`BrowserMaterial`), one set per light or dark, so the second theme is the light one: two
-        // dark themes give the bar one ink.
+        // The pane shows another tab: the browser chrome leaves the window, and the theme changes meanwhile.
         f.chrome.removeFromSuperview()
-        _ = ThemeScope.app.store.apply(Self.light)
+        _ = ThemeScope.app.store.apply(Self.brightDark)
         f.content.addSubview(f.chrome)
         f.content.layoutSubtreeIfNeeded()
 
