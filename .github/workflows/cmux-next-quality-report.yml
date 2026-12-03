@@ -47,7 +47,7 @@ jobs:
     if: github.repository == 'manaflow-ai/cmux'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Every bounded step at its limit fits: Rust setup 30, the home's build 25, the gate step 165, the gate home 20, and
-    # the token mints (244 minutes), with room for the unbounded report steps.
+    # the seven token mints (247 minutes), with room for the unbounded report steps.
     timeout-minutes: 255
     permissions:
       contents: read
