@@ -109,6 +109,14 @@ public final class LiveFeed: FeedActions {
             break
         case .sessionsLoaded(let sessions):
             hydrate(sessions)
+        case .sessionsRead(let read):
+            // Read by id for a screen (MEM-CAP pins): not news, so no card; an ask answered
+            // elsewhere still resolves.
+            for session in read where session.pendingPermissions == 0 {
+                guard let asks = openAsks.removeValue(forKey: session.id) else { continue }
+                for id in asks { askKinds[id] = nil }
+                for id in asks { store.resolveElsewhere(id, text: "Answered") }
+            }
         }
     }
 
@@ -179,16 +187,38 @@ public final class LiveFeed: FeedActions {
 
     // MARK: FeedActions
 
-    /// Pull to refresh: re-runs `_acpmux/watch` for the Mac's sessions, adds
-    /// any finished turns the Feed missed, resolves asks the Mac no longer
-    /// has, and reads each waiting session's open asks again.
+    /// Pull to refresh: reads the Mac's sessions, adds any finished turns the Feed missed,
+    /// resolves asks the Mac no longer has, and reads each waiting session's open asks again.
+    ///
+    /// The hub holds a capped set of chats (MEM-CAP, ``AcpmuxSessionCap``), so the waiting chats
+    /// are the Mac's pending set (``AcpmuxHub/pendingChats(timeout:)``) where it serves one, read
+    /// with its newest rows (``AcpmuxHub/newestChats(timeout:)``), not its whole list. A Mac that
+    /// serves no pending set is read whole (`_acpmux/watch`) as before.
     public func refresh() async throws {
         await terminal?.refresh()
         guard let hub else { throw AcpmuxConnection.RPCError(code: 0, message: "Not connected to your Mac", reason: nil) }
-        let sessions = try await hub.wholeList("_acpmux/watch", ["enabled": .bool(true)], timeout: .seconds(20)).compactMap(AcpmuxSession.init)
+        let sessions: [AcpmuxSession]
+        let byID: [String: AcpmuxSession]
+        // Asks the Feed held before any read: only these can be found answered by a capped read.
+        // An ask that arrives while a read is out is newer than what the read says.
+        let askedBefore = Set(openAsks.keys)
+        var readWhole = false
+        if let waiting = try await hub.pendingChats(timeout: .seconds(20)) {
+            // MEM-CAP: the newest rows and every waiting chat, not the whole list (30-38 MB from a
+            // Mac with 10,000 chats).
+            let newest = try await hub.newestChats(timeout: .seconds(20))
+            byID = Dictionary((newest + waiting).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            sessions = Array(byID.values)
+        } else {
+            sessions = try await hub.wholeList("_acpmux/watch", ["enabled": .bool(true)], timeout: .seconds(20)).compactMap(AcpmuxSession.init)
+            byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            readWhole = true
+        }
         hydrate(sessions)
-        let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        for (sessionID, asks) in openAsks where (byID[sessionID]?.pendingPermissions ?? 0) == 0 {
+        // A capped read (the pending set, the newest rows) answers for the asks held before it,
+        // and only where the hub does not hold the chat as waiting now (its watch is newer).
+        for (sessionID, asks) in openAsks where (byID[sessionID]?.pendingPermissions ?? 0) == 0
+            && (readWhole || (askedBefore.contains(sessionID) && (hub.sessions[sessionID]?.pendingPermissions ?? 0) == 0)) {
             openAsks[sessionID] = nil
             for id in asks { askKinds[id] = nil }
             for id in asks { store.resolveElsewhere(id, text: "Answered") }
