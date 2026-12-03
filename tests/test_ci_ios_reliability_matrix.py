@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -392,6 +393,25 @@ class MatrixReportTest(unittest.TestCase):
                 self.assertIn(key, c, c["id"])
             if c["suite"] == "tick":
                 self.assertFalse(c["gate"], f"{c['id']}: new cells add no CI gate")
+
+    def test_each_gating_cell_names_a_test_that_exists(self) -> None:
+        # 2026-12-03: #73277 put the iPhone code back to 11-22 and took ten gating cells' tests with it;
+        # every matrix run read them "not run" and went red. A gating cell whose test is gone fails here,
+        # on the PR that removes it. One whose test is held out (`held`) gates again once it is back.
+        root = matrix.CELLS.parents[1]
+        names: set[str] = set()
+        for pattern in ("*.rs", "*.swift"):
+            for path in root.rglob(pattern):
+                names.update(re.findall(r"\b(?:fn|func)\s+(\w+)", path.read_text(errors="replace")))
+        for c in json.loads(matrix.CELLS.read_text())["cells"]:
+            if c["suite"] not in {"rust", "ios"}:
+                continue
+            name = c["test"].split("::")[-1]
+            if c["gate"]:
+                self.assertIn(name, names, f"{c['id']}: gating cell's test {name} is not in cmux-next-ios")
+                self.assertNotIn("held", c, f"{c['id']}: a gating cell is not held")
+            elif "held" in c:
+                self.assertNotIn(name, names, f"{c['id']}: {name} is back; set gate to true and drop held")
 
 
 if __name__ == "__main__":
