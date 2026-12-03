@@ -9,7 +9,7 @@ public import Foundation
 /// A `LocalizedError` in CmuxNextCloudUI (`CloudMoveStrings`), where a refusal a person can act on has its localized
 /// sentence and any other reads as ``description``: a create's failure (the environment ensure) reads as this
 /// sentence, not "Something went wrong." One conformance: a second `errorDescription` here would shadow that one.
-public nonisolated struct CloudAppOpFailure: Equatable, Sendable, CustomStringConvertible {
+public nonisolated struct CloudAppOpFailure: Error, Equatable, Sendable, CustomStringConvertible {
     /// The server's code (`cmux.cloud.<reason>`).
     public var code: String
     public var message: String
