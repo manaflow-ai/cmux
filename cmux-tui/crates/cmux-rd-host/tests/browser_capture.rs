@@ -946,10 +946,13 @@ fn browser_camera_sends_each_frame_as_a_surface_from_the_worker_and_stops_on_sto
 }
 
 /// At exactly the rate and channels the start asked (the device's rate: 48 kHz mostly, 44.1 kHz
-/// on some), never another.
+/// on some, 22.05 or 11.025 kHz on a few), never another. A quantum is Chromium's own 10 ms input
+/// buffer, `rate / 100` frames, which lasts a little under 10 ms at a rate that is not a multiple
+/// of 100 Hz.
 #[test]
 fn browser_microphone_sends_each_10_ms_quantum_on_the_audio_port_in_sequence() {
-    for (rate, channels) in [(48_000u32, 1u32), (48_000, 2), (44_100, 2)] {
+    for (rate, channels) in [(48_000u32, 1u32), (48_000, 2), (44_100, 2), (22_050, 1), (11_025, 2)]
+    {
         let mut app = with_devices();
         let pid = app.hello();
         let ask = Ask::microphone(51, "microphone:synthetic");
@@ -984,10 +987,11 @@ fn browser_microphone_sends_each_10_ms_quantum_on_the_audio_port_in_sequence() {
             assert!(quantum.samples.last() > quantum.samples.first(), "a ramp");
             if let Some((sequence, timestamp_us)) = last {
                 assert!(quantum.sequence > sequence, "quanta arrive in order");
+                let quantum_us = i64::from(rate / 100) * 1_000_000 / i64::from(rate);
                 assert_eq!(
                     quantum.timestamp_us - timestamp_us,
-                    10_000 * (quantum.sequence - sequence) as i64,
-                    "each quantum starts 10 ms after the one before it"
+                    quantum_us * (quantum.sequence - sequence) as i64,
+                    "each quantum starts one quantum's time after the one before it ({rate} Hz)"
                 );
             }
             last = Some((quantum.sequence, quantum.timestamp_us));

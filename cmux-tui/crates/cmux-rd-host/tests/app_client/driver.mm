@@ -26,6 +26,7 @@
 
 #include "capture_client.h"
 #include "location_sessions.h"
+#include "site_allowances.h"
 
 extern char** environ;
 
@@ -362,6 +363,47 @@ int main(int argc, char** argv) {
 
   client->Stop(kCamera);
   Check(WaitLine("\"stopped\"").find("\"id\":20") != std::string::npos, "stop ends the camera");
+
+  // The app's allowances (site_allowances.mm, which shim_devices.mm runs): Chromium's Allow of a
+  // camera or microphone is a one-time grant for the page's site, which serves every tab that shows
+  // it, without asking again, until the last one closes or navigates away. So is cmux's allowance,
+  // under which each device start gets its own consent.
+  using cmux_capture::SiteAllowances;
+  SiteAllowances allowances;
+  allowances.Navigated(31, "https://meet.example/room/a");
+  allowances.Navigated(32, "https://meet.example/room/b");
+  allowances.Navigated(33, "https://other.example/");
+  Check(allowances.Allow(31, "https://meet.example/", SiteAllowances::kCamera), "the person allows the site's camera");
+  Check(allowances.Allowed(33, SiteAllowances::kCamera).empty(), "another site's tab gets no camera");
+  Check(allowances.Allowed(32, SiteAllowances::kMicrophone).empty(), "nor a kind the person did not allow");
+  allowances.Closed(31);
+  const std::string site = allowances.Allowed(32, SiteAllowances::kCamera);
+  Check(site == "https://meet.example", "a second tab of the site keeps the camera after the first closed: " + site);
+  client->Start(22, client->Mint("camera", "camera:synthetic", 32, site), camera_options);
+  Check(WaitLine("\"started\"").find("\"id\":22") != std::string::npos,
+        "the second tab's camera starts under its own consent");
+  client->Stop(22);
+  Check(WaitLine("\"stopped\"").find("\"id\":22") != std::string::npos, "and stops");
+  // about:blank keeps the origin of the page that opened it, and so does a page of the same site.
+  allowances.Navigated(32, "about:blank");
+  allowances.Navigated(32, "https://meet.example/room/c");
+  Check(allowances.Allowed(32, SiteAllowances::kCamera) == "https://meet.example", "the site's tab still shows it");
+  // The person allows the microphone too: the site has both.
+  Check(allowances.Allow(32, "https://meet.example/", SiteAllowances::kMicrophone), "the person allows the microphone");
+  Check(allowances.Allowed(32, SiteAllowances::kCamera) == "https://meet.example" &&
+            allowances.Allowed(32, SiteAllowances::kMicrophone) == "https://meet.example",
+        "the site has its camera and microphone");
+  // The site's last tab navigates away: the allowance ends with Chromium's grant, and coming back asks again.
+  allowances.Navigated(32, "https://other.example/");
+  Check(allowances.Allowed(32, SiteAllowances::kCamera).empty(), "the site's last tab leaving ends its allowance");
+  allowances.Navigated(32, "https://meet.example/");
+  Check(allowances.Allowed(32, SiteAllowances::kCamera).empty(), "coming back asks again");
+  // A page with no origin of its own (data:) gets nothing.
+  Check(!allowances.Allow(34, "data:text/html,hi", SiteAllowances::kCamera), "a page with no origin is allowed nothing");
+  allowances.Navigated(35, "https://meet.example/");
+  Check(allowances.Allow(35, "https://meet.example/", SiteAllowances::kCamera), "the person allows it again");
+  allowances.Clear();
+  Check(allowances.Allowed(35, SiteAllowances::kCamera).empty(), "shutdown ends every allowance");
 
   // The app closes the channel with the microphone still running: the worker ends it and exits
   // cleanly.

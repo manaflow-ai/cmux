@@ -6,7 +6,8 @@
 //! consent tokens the worker accepts, refusals, frames as IOSurfaces, stop, pages' location
 //! sessions (the app's `location_sessions.mm`: one per site, for as long as a tab shows it) and
 //! their positions, a page's camera frames and its microphone's quanta on the audio port (at
-//! 44.1 kHz stereo), and the worker's exit when the app's channel closes.
+//! 44.1 kHz stereo), cameras and microphones allowed per site (the app's `site_allowances.mm`),
+//! and the worker's exit when the app's channel closes.
 //!
 //! Run: `cargo test --features bench,browser-capture --test browser_capture_app_client` (macOS).
 
@@ -33,6 +34,7 @@ fn the_apps_capture_client_drives_the_worker() {
         .arg(&driver)
         .arg(shim.join("capture_client.mm"))
         .arg(shim.join("location_sessions.mm"))
+        .arg(shim.join("site_allowances.mm"))
         .args(["-framework", "IOSurface", "-framework", "CoreFoundation", "-o"])
         .arg(&binary)
         .output()
