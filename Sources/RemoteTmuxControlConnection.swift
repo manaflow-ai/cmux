@@ -358,10 +358,53 @@ final class RemoteTmuxControlConnection {
     /// up before cancelling itself, measured during a reconnect loop, so a longer wait would mostly
     /// hold a process nobody can answer any more. It also caps how late the next attempt starts
     /// when another program signs in to the host first and a fresh connection would get in at once.
-    var transportLoginWindow: Duration = .seconds(120)
+    var transportLoginWindow: Duration = RemoteTmuxControlConnection.defaultTransportLoginWindow
+    static let defaultTransportLoginWindow: Duration = .seconds(120)
+    /// The clock ``transportLoginWindow`` is measured on. Tests replace it to move time by hand.
+    var transportLoginClock: any Clock<Duration> = ContinuousClock()
     /// Waits out ``transportLoginWindow`` for the current spawn. Cancelled when that spawn is torn
     /// down or reaches control mode.
     private var transportLoginWindowTask: Task<Void, Never>?
+    /// Callers waiting for the current hold to end; see ``waitUntilTransportLoginSettles()``.
+    private var transportLoginSettleWaiters: [UUID: () -> Void] = [:]
+
+    /// Whether the current spawn printed a login prompt and is being kept while its transport's own
+    /// login runs. A first-attach deadline does not count this time: see
+    /// ``RemoteTmuxController/waitOutFirstAttachDeadline(_:connections:clock:)``.
+    var isHoldingForTransportLogin: Bool { transportLoginWindowTask != nil }
+
+    /// How many callers are waiting for the current hold to end. Lets a test wait for a waiter to be
+    /// registered instead of guessing.
+    var transportLoginSettleWaiterCount: Int { transportLoginSettleWaiters.count }
+
+    /// Returns once the current hold ends: control mode arrived, the window closed, or the spawn was
+    /// torn down. Returns at once when nothing is held, and when the calling task is cancelled.
+    func waitUntilTransportLoginSettles() async {
+        guard isHoldingForTransportLogin else { return }
+        let token = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                guard isHoldingForTransportLogin, !Task.isCancelled else {
+                    continuation.resume()
+                    return
+                }
+                transportLoginSettleWaiters[token] = { continuation.resume() }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.transportLoginSettleWaiters.removeValue(forKey: token)?()
+            }
+        }
+    }
+
+    /// Ends the current hold, if any, and releases everyone waiting on it.
+    private func endTransportLoginHold() {
+        transportLoginWindowTask?.cancel()
+        transportLoginWindowTask = nil
+        let waiters = Array(transportLoginSettleWaiters.values)
+        transportLoginSettleWaiters.removeAll()
+        for waiter in waiters { waiter() }
+    }
     /// Where this connection's attach stands, or nil when there is nothing left to wait for: it
     /// was never started, it ended, or it is parked until someone logs in.
     func attachProgress(now: ContinuousClock.Instant = .now) -> RemoteTmuxAttachProgress? {
@@ -426,16 +469,17 @@ final class RemoteTmuxControlConnection {
     private func holdForTransportLogin(prompt: String) {
         let generation = processGeneration
         let window = transportLoginWindow
+        let clock = transportLoginClock
         record("credential-prompt-holding-for-login prompt=\"\(prompt)\" window=\(window)")
         transportLoginWindowTask?.cancel()
         transportLoginWindowTask = Task { @MainActor [weak self] in
             do {
-                try await ContinuousClock().sleep(for: window)
+                try await clock.sleep(for: window)
             } catch {
                 return
             }
             guard let self, self.processGeneration == generation, !self.enterReceived else { return }
-            self.transportLoginWindowTask = nil
+            self.endTransportLoginHold()
             self.record("credential-prompt-login-window-closed")
             self.parkForInteractiveAuth(reason: "credential-prompt")
         }
@@ -1130,8 +1174,7 @@ final class RemoteTmuxControlConnection {
     /// (reconnect) from a clean slate.
     private func teardownProcessHandles() {
         processGeneration &+= 1
-        transportLoginWindowTask?.cancel()
-        transportLoginWindowTask = nil
+        endTransportLoginHold()
         ingestTask?.cancel()
         ingestTask = nil
         stderrTask?.cancel()
@@ -1607,8 +1650,7 @@ final class RemoteTmuxControlConnection {
             enterReceived = true
             everReachedControlMode = true
             controlModeEnteredAt = .now
-            transportLoginWindowTask?.cancel()
-            transportLoginWindowTask = nil
+            endTransportLoginHold()
             record("enter")
             // First connect, or a reconnect attempt that reached control mode.
             if connectionState != .connected {

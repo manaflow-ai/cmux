@@ -9,6 +9,14 @@ import Testing
 @testable import cmux
 #endif
 
+/// Waits, boundedly, until `clock` has `count` sleeps registered. A bare `waitUntilSleeping` never
+/// returns when the code under test does not sleep at all, and that hangs the whole test host
+/// instead of failing the test.
+@MainActor
+private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async -> Bool {
+    await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { clock.sleeperCount == count }
+}
+
 /// A reconnect attempt that stops at a credential prompt has to be ended before the next one starts.
 ///
 /// A transport that authenticates itself prints its prompt and waits, so the attempt's process is
@@ -131,6 +139,8 @@ import Testing
             sessionName: "dev",
             transportProfile: SelfAuthenticatingProfile(executable: client.path)
         )
+        // A clock nobody advances, so the login window cannot close however slow the host is.
+        connection.transportLoginClock = SidebarTestManualClock()
         try connection.start()
         defer { connection.stop() }
         try #require(await connection.waitUntilConnected())
@@ -168,6 +178,8 @@ import Testing
             sessionName: "dev",
             transportProfile: SelfAuthenticatingProfile(executable: client.path)
         )
+        // A clock nobody advances, so the login window cannot close however slow the host is.
+        connection.transportLoginClock = SidebarTestManualClock()
         try connection.start()
         defer { connection.stop() }
         let prompted = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
@@ -195,20 +207,19 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let countURL = root.appendingPathComponent("launches")
         let eventsURL = root.appendingPathComponent("events")
-        #expect(mkfifo(eventsURL.path, 0o600) == 0)
 
         // The first client reaches control mode. The second prints a prompt and waits, the way a
         // client does when its sign-in has lapsed, and nobody answers it. The third gets straight
-        // in, as a new connection does once something else has signed in to the host. Each reports
-        // when it starts and when it is signalled to stop. Closing its stdin does not end it, as it
-        // does not end a real one.
+        // in, as a new connection does once something else has signed in to the host. Each appends
+        // a line when it starts and when it is signalled to stop. Closing its stdin does not end it,
+        // as it does not end a real one.
         let clientURL = root.appendingPathComponent("client")
         try """
         #!/bin/sh
         echo launch >> '\(countURL.path)'
         launches=$(wc -l < '\(countURL.path)' | tr -d ' ')
-        trap 'echo "ended $launches" > '\\''\(eventsURL.path)'\\''; exit 0' TERM
-        echo "started $launches" > '\(eventsURL.path)'
+        trap 'echo "ended $launches" >> '\\''\(eventsURL.path)'\\''; exit 0' TERM
+        echo "started $launches" >> '\(eventsURL.path)'
         if [ "$launches" -eq 2 ]; then
           printf 'Passcode: '
         else
@@ -216,46 +227,44 @@ import Testing
         fi
         sleep 60 &
         wait $!
-        echo "ended $launches" > '\(eventsURL.path)'
+        echo "ended $launches" >> '\(eventsURL.path)'
         """.write(to: clientURL, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: clientURL.path)
+        func events() -> [String] {
+            ((try? String(contentsOf: eventsURL, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
 
-        // Read-write, so the fifo stays open between one client's report and the next.
-        let events = try FileHandle(forUpdating: eventsURL)
-        defer { try? events.close() }
-
+        let clock = SidebarTestManualClock()
+        let window = RemoteTmuxControlConnection.defaultTransportLoginWindow
         let connection = RemoteTmuxControlConnection(
             host: RemoteTmuxHost(destination: "attempt-\(UUID().uuidString)@example.test"),
             sessionName: "dev",
             transportProfile: SelfAuthenticatingProfile(executable: clientURL.path)
         )
-        // Short, so the unanswered login runs out inside the test.
-        connection.transportLoginWindow = .milliseconds(500)
+        connection.transportLoginClock = clock
         try connection.start()
         defer { connection.stop() }
         try #require(await connection.waitUntilConnected())
 
         connection.beginReconnecting()
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.connectionState == .reconnecting && connection.isHoldingForTransportLogin
+        }, "the second client's prompt never reached the connection")
+        #expect(Self.launchCount(in: root) == 2, "nothing may retry while the login window is open")
 
-        // A connection that never starts the third client must fail the test, not hang it. The
-        // fifo is open read-write here, so the test can end its own read.
-        let deadline = Task {
-            try await Task.sleep(for: .seconds(30))
-            events.write(Data("deadline\n".utf8))
-        }
-        defer { deadline.cancel() }
-        var seen: [String] = []
-        for try await line in events.bytes.lines {
-            seen.append(line)
-            if line == "started 3" || line == "deadline" { break }
-        }
-        try #require(seen.contains("started 3"), "no retry was started after the login window closed: \(seen)")
+        // Nobody answers, and the window closes.
+        try #require(await waitForSleepers(clock, count: 1), "the login window was never armed")
+        clock.advance(by: window)
 
-        let secondEnded = seen.firstIndex(of: "ended 2")
-        #expect(
-            secondEnded != nil,
-            "the second client was still waiting at its prompt when the third was started: \(seen)"
-        )
+        let retried = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            events().contains("started 3")
+        }
+        let seen = events()
+        try #require(retried, "no retry was started after the login window closed: \(seen)")
+        let secondEnded = try #require(
+            seen.firstIndex(of: "ended 2"),
+            "the second client was still waiting at its prompt when the third was started: \(seen)")
+        #expect(secondEnded < seen.firstIndex(of: "started 3")!, "the third client started first: \(seen)")
         #expect(
             await connection.waitUntilConnected(),
             "once the unanswered login runs out, a retry must still be able to get in"
@@ -272,28 +281,31 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let client = try Self.securityKeyClient(in: root, connectingLaunches: [1])
 
+        let clock = SidebarTestManualClock()
+        let window = RemoteTmuxControlConnection.defaultTransportLoginWindow
         let connection = RemoteTmuxControlConnection(
             host: RemoteTmuxHost(destination: "login-window-\(UUID().uuidString)@example.test"),
             sessionName: "dev",
             transportProfile: SelfAuthenticatingProfile(executable: client.path)
         )
-        connection.transportLoginWindow = .seconds(2)
+        connection.transportLoginClock = clock
         try connection.start()
         defer { connection.stop() }
         try #require(await connection.waitUntilConnected())
 
         connection.beginReconnecting()
-        let prompted = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
-            connection.connectionState == .reconnecting && connection.isAwaitingCredentials
-        }
-        try #require(prompted, "the second client's prompt never reached the connection")
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.connectionState == .reconnecting && connection.isHoldingForTransportLogin
+        }, "the second client's prompt never reached the connection")
+        try #require(await waitForSleepers(clock, count: 1), "the login window was never armed")
         try Self.tap(2, in: root)
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
             connection.connectionState == .connected
         })
 
-        try await Task.sleep(for: .seconds(3))
-        await AppKitTestEventPump().drain()
+        #expect(!connection.isHoldingForTransportLogin)
+        #expect(clock.sleeperCount == 0, "reaching control mode must cancel the login window")
+        clock.advance(by: window)
         #expect(connection.connectionState == .connected, "the closing window tore down a working connection")
         #expect(Self.launchCount(in: root) == 2, "the closing window started a retry over a working connection")
     }
@@ -301,60 +313,167 @@ import Testing
 
 /// The per-session attach waits a fixed time for each new mirror to publish a topology and drops the
 /// ones that have not. A mirror whose transport is still logging in by itself is not dead, and
-/// dropping it there kills the process the security-key tap is meant for.
+/// dropping it there kills the process the security-key tap is meant for. The barrier and the login
+/// window run on one manual clock, so the test decides exactly when each passes.
 @MainActor
 @Suite(.serialized, .exclusiveAppContext) struct RemoteTmuxFirstAttachLoginBarrierTests {
     private typealias Fixture = RemoteTmuxReconnectAttemptTeardownTests
+    private static let barrier: Duration = .seconds(15)
 
-    @Test(.timeLimit(.minutes(1)))
-    func aTapAfterTheTopologyBarrierStillConnectsTheMirror() async throws {
+    /// One mirror on the per-session path whose transport prompts for a tap, with the prompt seen
+    /// and the per-session readiness barrier started.
+    @MainActor private struct PromptedMirror {
+        let root: URL
+        let windowId: UUID
+        let manager: TabManager
+        let controller: RemoteTmuxController
+        let host: RemoteTmuxHost
+        let connection: RemoteTmuxControlConnection
+        let workspaceId: UUID
+        let clock: SidebarTestManualClock
+        let readiness: Task<RemoteTmuxController.MirrorReadiness, Never>
+        let outcome: ReadinessOutcome
+
+        func tearDown() {
+            readiness.cancel()
+            controller.detach(host: host, sessionName: "work")
+            connection.stop()
+            AppDelegate.shared?.discardMainWindowWithoutClosedHistory(windowId: windowId)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        /// What the barrier decided, waited for with a bound so a barrier that never decides fails
+        /// the test instead of hanging the host.
+        func result() async throws -> RemoteTmuxController.MirrorReadiness {
+            try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+                outcome.value != nil
+            }, "the readiness barrier never decided")
+            return try #require(outcome.value)
+        }
+
+        /// Moves the clock past the barrier and returns once the barrier is waiting on the login.
+        func passTheBarrier() async throws {
+            // The login window and the barrier.
+            try #require(await waitForSleepers(clock, count: 2), "the barrier or the login window never started")
+            clock.advance(by: barrier)
+            try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+                connection.transportLoginSettleWaiterCount == 1
+            }, "the barrier passed without waiting for the login")
+        }
+    }
+
+    @MainActor private final class ReadinessOutcome {
+        var value: RemoteTmuxController.MirrorReadiness?
+    }
+
+    private func promptedMirror() async throws -> PromptedMirror {
         let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("remote-tmux-barrier-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
         let client = try Fixture.securityKeyClient(in: root, connectingLaunches: [])
 
         let appDelegate = try #require(AppDelegate.shared)
         let windowId = appDelegate.createMainWindow(shouldActivate: false)
-        defer { appDelegate.discardMainWindowWithoutClosedHistory(windowId: windowId) }
         let manager = try #require(appDelegate.tabManagerFor(windowId: windowId))
         let controller = RemoteTmuxController()
         let host = RemoteTmuxHost(destination: "barrier-\(UUID().uuidString)@example.test")
+        let clock = SidebarTestManualClock()
         let connection = RemoteTmuxControlConnection(
             host: host, sessionName: "work",
             transportProfile: Fixture.SelfAuthenticatingProfile(executable: client.path))
+        connection.transportLoginClock = clock
         try connection.start()
-        defer { connection.stop() }
         let mirror = try #require(controller.createMirrorWorkspace(
             host: host, sessionName: "work", sessionId: nil, connection: connection,
             into: manager, select: false))
-        defer { controller.detach(host: host, sessionName: "work") }
         let workspaceId = try #require(mirror.mirroredWorkspaceId)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.isHoldingForTransportLogin
+        }, "the client's prompt never reached the connection")
 
-        let prompted = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
-            connection.isAwaitingCredentials
-        }
-        try #require(prompted, "the client's prompt never reached the connection")
-
+        let outcome = ReadinessOutcome()
         let readiness = Task {
-            await controller.mirrorsWithPublishedTopology(
-                host: host, workspaceIds: [workspaceId], in: manager, timeoutSeconds: 0.2)
+            let result = await controller.mirrorsWithPublishedTopology(
+                host: host, workspaceIds: [workspaceId], in: manager,
+                timeoutSeconds: Self.barrier.asSeconds, clock: clock)
+            outcome.value = result
+            return result
         }
-        // Past the barrier, then the tap.
-        try await Task.sleep(for: .milliseconds(600))
-        try Fixture.tap(1, in: root)
+        return PromptedMirror(
+            root: root, windowId: windowId, manager: manager, controller: controller, host: host,
+            connection: connection, workspaceId: workspaceId, clock: clock, readiness: readiness,
+            outcome: outcome)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aTapAfterTheTopologyBarrierStillConnectsTheMirror() async throws {
+        let mirror = try await promptedMirror()
+        defer { mirror.tearDown() }
+        try await mirror.passTheBarrier()
+
+        try Fixture.tap(1, in: mirror.root)
         let connected = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
-            connection.connectionState == .connected || connection.connectionState == .ended
+            mirror.connection.connectionState == .connected || mirror.connection.connectionState == .ended
         }
         #expect(connected)
         // The fake transport sends no windows; stand in for the topology it would publish.
-        if connection.connectionState == .connected { connection.resolveInitialTopology(ready: true) }
+        if mirror.connection.connectionState == .connected {
+            mirror.connection.resolveInitialTopology(ready: true)
+        }
 
-        let result = await readiness.value
+        let result = try await mirror.result()
         #expect(
-            result.readyWorkspaceIds == [workspaceId],
+            result.readyWorkspaceIds == [mirror.workspaceId],
             "the mirror whose login was tapped after the barrier must be kept"
         )
-        #expect(Fixture.launchCount(in: root) == 1)
+        #expect(Fixture.launchCount(in: mirror.root) == 1)
+    }
+
+    /// The wait is bounded by the login window: a login nobody answers still ends the attach, with
+    /// the error that says the host wants a sign-in.
+    @Test(.timeLimit(.minutes(1)))
+    func anUnansweredLoginEndsTheAttachWhenItsWindowCloses() async throws {
+        let mirror = try await promptedMirror()
+        defer { mirror.tearDown() }
+        try await mirror.passTheBarrier()
+
+        mirror.clock.advance(by: RemoteTmuxControlConnection.defaultTransportLoginWindow - Self.barrier)
+        let result = try await mirror.result()
+        #expect(result.readyWorkspaceIds.isEmpty)
+        #expect(result.awaitingCredentials, "the attach must report the sign-in, not an unreachable host")
+        #expect(mirror.connection.connectionState == .ended)
+        #expect(Fixture.launchCount(in: mirror.root) == 1, "a first attach must not retry")
+    }
+
+    /// A login that finished gets a fresh barrier to publish in, not an endless one: a mirror that
+    /// reaches control mode and then sends nothing is still dropped.
+    @Test(.timeLimit(.minutes(1)))
+    func aLoginThatFinishedGetsOneMoreBarrierToPublish() async throws {
+        let mirror = try await promptedMirror()
+        defer { mirror.tearDown() }
+        try await mirror.passTheBarrier()
+
+        try Fixture.tap(1, in: mirror.root)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            mirror.connection.connectionState == .connected
+        })
+        // The login window was cancelled by control mode, so the only sleeper left is the barrier.
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            mirror.clock.sleeperCount == 1
+        }, "the barrier did not start over after the login finished")
+        mirror.clock.advance(by: Self.barrier)
+
+        let result = try await mirror.result()
+        #expect(result.readyWorkspaceIds.isEmpty, "a mirror that never publishes must still be dropped")
+    }
+
+    /// The multiplexed attach has no fixed barrier. It ends a login that has been quiet for
+    /// `QuietLimits.loggingIn`, measured from the transport's last output, and the prompt is output.
+    /// So a hold can only be cut short there if that limit is the shorter of the two.
+    @Test func theMultiplexedQuietLimitOutlastsTheLoginWindow() {
+        #expect(
+            RemoteTmuxAttachProgress.QuietLimits.standard.loggingIn
+                > RemoteTmuxControlConnection.defaultTransportLoginWindow
+        )
     }
 }

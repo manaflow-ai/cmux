@@ -57,10 +57,15 @@ struct RemoteTmuxCredentialPromptAttachTests {
     /// asks again.
     @Test func aPromptOnAFirstAttachEndsTheWaitWhenItsLoginWindowCloses() async {
         let connection = brokeredConnection()
-        connection.transportLoginWindow = .milliseconds(50)
+        let clock = SidebarTestManualClock()
+        connection.transportLoginClock = clock
         connection.ingest(Data("Passcode: ".utf8))
         #expect(connection.connectionState == .connecting, "the login may still finish, so the attach waits")
         #expect(connection.initialTopologyState == .pending)
+        let window = RemoteTmuxControlConnection.defaultTransportLoginWindow
+        let armed = await AppKitTestEventPump().waitUntil(timeout: .seconds(10)) { clock.sleeperCount == 1 }
+        #expect(armed, "the login window was never armed")
+        clock.advance(by: window)
         let ended = await AppKitTestEventPump().waitUntil(timeout: .seconds(10)) {
             connection.connectionState == .ended
         }
