@@ -757,9 +757,10 @@ public final class IPhoneHostService {
                 let launch = Self.launch(dependencies, executable: executable, account: want, deviceID: deviceID,
                                          deviceName: name, daemonSocket: socket, chief: chief)
                 await supervisor.start(.init(
-                    launch: launch, accessToken: dependencies.accessToken, acpmux: dependencies.acpmux, macIdentity: identity,
+                    launch: launch, accessToken: dependencies.accessToken, acpmux: dependencies.acpmux,
                     log: dependencies.stateDirectory.appendingPathComponent("cmux-mobile-host.log", isDirectory: false),
-                    browserHosts: dependencies.browserHosts, surfaceHosts: dependencies.surfaceHosts, cloudLinks: dependencies.cloudLinks, chatMove: dependencies.chatMove))
+                    browserHosts: dependencies.browserHosts, macIdentity: identity, surfaceHosts: dependencies.surfaceHosts,
+                    cloudLinks: dependencies.cloudLinks, chatMove: dependencies.chatMove))
             } catch let refusal as CMUXBuildSpaceError {
                 // Does not pass by itself (a rebuild with a tag does): no retry, as for a blocked daemon socket.
                 guard !Task.isCancelled, self?.running == key else { return }
