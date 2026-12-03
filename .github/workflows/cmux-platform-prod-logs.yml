@@ -57,6 +57,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           # The platform reader imports cmux-api-prod-logs.py's private store writer and projection helpers.
           sparse-checkout: |

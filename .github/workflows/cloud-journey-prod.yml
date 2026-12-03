@@ -100,6 +100,7 @@ jobs:
       SELECTED: ${{ (github.event_name == 'schedule' && github.event.schedule == matrix.schedule) || (github.event_name == 'workflow_dispatch' && inputs.model == matrix.model && inputs.agent == matrix.agent) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         if: env.SELECTED == 'true'
         with:
           persist-credentials: false
@@ -275,6 +276,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           persist-credentials: false
           ref: feat-cmux-next

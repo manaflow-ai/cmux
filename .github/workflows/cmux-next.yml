@@ -1318,6 +1318,7 @@ jobs:
       tree_fetch_key: ${{ steps.wait.outputs.tree_fetch_key }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # Why: 2026-11-27-dev-daily-older-tree.md
@@ -1703,6 +1704,7 @@ jobs:
     # Why: note-2
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # Why: note-132
@@ -3033,6 +3035,7 @@ jobs:
     steps:
       - if: ${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -3931,6 +3934,7 @@ jobs:
       verdict: ${{ steps.run.outputs.verdict }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -4495,6 +4499,7 @@ jobs:
       verdict: ${{ steps.run.outputs.verdict }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -5751,6 +5756,7 @@ jobs:
       verdict: ${{ steps.run.outputs.verdict }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -6198,6 +6204,7 @@ jobs:
       verdict: ${{ steps.run.outputs.verdict }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -6793,6 +6800,7 @@ jobs:
     steps:
       - name: Check out the status script
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
@@ -6838,6 +6846,7 @@ jobs:
     steps:
       - name: Check out the status script
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
@@ -7403,6 +7412,7 @@ jobs:
         name: Check out CI step scripts
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -7416,6 +7426,7 @@ jobs:
       - name: Retry the CI step scripts checkout
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -7471,6 +7482,7 @@ jobs:
         name: Check out CI step scripts
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -7484,6 +7496,7 @@ jobs:
       - name: Retry the CI step scripts checkout
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1

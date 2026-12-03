@@ -265,6 +265,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -379,6 +380,7 @@ jobs:
         run: chmod -R u+w "$GITHUB_WORKSPACE/.build/go-path" 2>/dev/null || true
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           submodules: false

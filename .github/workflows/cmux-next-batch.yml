@@ -134,6 +134,7 @@ jobs:
       GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           # The generators run in the stack's worktree; keep the token out of
           # .git/config (the controller passes it per command).
@@ -218,6 +219,7 @@ jobs:
         run: rm -f "${GITHUB_WORKSPACE:-$PWD}/.git/index.lock" 2>/dev/null || true
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
@@ -255,6 +257,7 @@ jobs:
       # The generator script comes from this workflow's ref, not the stack,
       # which may predate it.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ github.sha }}
           path: .next-batch-tools
@@ -330,6 +333,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
@@ -350,6 +354,7 @@ jobs:
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
       - name: Check out the Node pins
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -441,6 +446,7 @@ jobs:
       # The shared fleet client fetch (scripts/ci/fleet_client_fetch.py), one file: Python's urllib, no curl on the image,
       # and a loud error naming why a fetch failed instead of a silent fallback.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1

@@ -263,6 +263,7 @@ jobs:
       - name: Check out the preflight
         if: github.repository == 'manaflow-ai/cmux' && steps.preflight-src.outputs.ok != 'true'
         uses: &a-checkout actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -353,6 +354,7 @@ jobs:
       - name: Check out the revision under consideration
         if: github.ref != 'refs/heads/nightly-next'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -362,6 +364,7 @@ jobs:
       - name: Check out the NEXT decision helper
         if: github.ref == 'refs/heads/nightly-next'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -1104,6 +1107,8 @@ jobs:
       - &legacy-route-shared-4
         name: Checkout the promote guard from main
         uses: *a-checkout
+        timeout-minutes: 20
+        timeout-minutes: 20
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -1433,6 +1438,7 @@ jobs:
       - name: Checkout helper ref
         if: inputs.nightly_next_unsigned_run == ''
         uses: *a-checkout
+        timeout-minutes: 45
         with:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -1617,6 +1623,10 @@ jobs:
         name: Checkout build ref
         if: steps.nightly-source.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
+        timeout-minutes: 20
+        timeout-minutes: 20
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -1755,6 +1765,7 @@ jobs:
       - name: Checkout the runner picker at the workflow commit
         if: github.ref == 'refs/heads/nightly-next'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -1904,6 +1915,7 @@ jobs:
       - name: Checkout trusted unsigned-resume controls
         if: inputs.nightly_next_unsigned_run != ''
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -2099,6 +2111,8 @@ jobs:
         name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && (runner.environment != 'self-hosted' || needs.decide.outputs.track != 'nightly-next')
         uses: *a-checkout
+        timeout-minutes: 45
+        timeout-minutes: 45
         with:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -2131,6 +2145,7 @@ jobs:
       - name: Checkout publication tooling at the workflow commit
         if: (inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track == 'nightly-next') && steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -2792,6 +2807,7 @@ jobs:
       - name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && steps.nightly-source.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -2855,6 +2871,7 @@ jobs:
       - *github-token-for-git
       - name: Checkout attestation controls
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -2978,6 +2995,7 @@ jobs:
         # Why: docs/ci/nightly-workflow-notes/2026-11-26-resolve-nightly-cmux-tui-client-checkout-build-ref.md
         continue-on-error: true
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.decide.outputs.head_sha }}
@@ -2989,6 +3007,7 @@ jobs:
       - name: Checkout build ref into a fresh store
         if: steps.checkout.outcome == 'failure'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.decide.outputs.head_sha }}
@@ -3378,6 +3397,8 @@ jobs:
         name: Checkout build ref
         if: (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && steps.nightly-source.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -3724,6 +3745,7 @@ jobs:
       - name: Checkout build ref
         if: steps.nightly-source.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -3738,6 +3760,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-1.md
       - name: Checkout trusted signing controls
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -4454,6 +4477,11 @@ jobs:
       - &checkout-publication-tooling-a
         name: Checkout publication tooling at the workflow commit
         uses: *a-checkout
+        timeout-minutes: 20
+        timeout-minutes: 20
+        timeout-minutes: 20
+        timeout-minutes: 20
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -4573,6 +4601,12 @@ jobs:
       - &checkout-default
         name: Checkout
         uses: *a-checkout
+        timeout-minutes: 20
+        timeout-minutes: 20
+        timeout-minutes: 20
+        timeout-minutes: 20
+        timeout-minutes: 20
+        timeout-minutes: 20
         with:
           persist-credentials: false
 
@@ -4948,6 +4982,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -5022,6 +5057,7 @@ jobs:
 
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 45
         with:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -5152,6 +5188,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -5221,6 +5258,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
@@ -5243,6 +5281,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -5353,6 +5392,7 @@ jobs:
       - *github-token-for-git
       - name: Checkout publish ref
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ steps.source.outputs.build_sha }}
@@ -5862,6 +5902,7 @@ jobs:
       - name: Checkout publish ref
         if: needs.published-build.outputs.publish_source_archive == 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.published-build.outputs.publish_build_sha }}
@@ -5907,6 +5948,7 @@ jobs:
       - name: Checkout publication tooling at the workflow commit
         if: steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -6121,6 +6163,7 @@ jobs:
       - name: Checkout publication tooling at the workflow commit
         if: steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -6204,6 +6247,7 @@ jobs:
       - name: Checkout publication tooling at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -6283,6 +6327,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-build-nightly-deltas-1.md
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           filter: blob:none
@@ -6409,6 +6454,9 @@ jobs:
       - &legacy-route-shared-3
         name: Checkout build ref
         uses: *a-checkout
+        timeout-minutes: 20
+        timeout-minutes: 20
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
@@ -6420,6 +6468,8 @@ jobs:
       - &checkout-the-gh-token-wrapper
         name: Checkout the gh token wrapper at the workflow commit
         uses: *a-checkout
+        timeout-minutes: 20
+        timeout-minutes: 20
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -6546,6 +6596,7 @@ jobs:
       - *legacy-route-shared-3
       - name: Checkout publication tooling at the workflow commit
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -6865,6 +6916,7 @@ jobs:
       - name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && runner.environment != 'self-hosted'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -6884,6 +6936,7 @@ jobs:
       - name: Checkout publication tooling at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -7713,6 +7766,7 @@ jobs:
       - *github-token-for-git
       - name: Checkout the build ref's scripts
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.nightly-next-one.outputs.build_sha }}
@@ -7722,6 +7776,7 @@ jobs:
             scripts
       - name: Checkout publication tooling at the workflow commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -7818,6 +7873,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -8076,6 +8132,7 @@ jobs:
       # Leo's checkout-429 order: 0 github.com git fetches per nightly; the checkout runs only when neither has it.
       - if: steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
@@ -8150,6 +8207,7 @@ jobs:
       - name: Checkout the CI scripts
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
@@ -8231,6 +8289,7 @@ jobs:
       - name: Checkout the scripts at the build commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
@@ -8302,6 +8361,7 @@ jobs:
       - name: Checkout the build commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
@@ -8436,6 +8496,7 @@ jobs:
       - name: Checkout the build's CI scripts
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
@@ -8465,6 +8526,7 @@ jobs:
       - name: Checkout the gh token wrapper at the workflow commit
         if: steps.mirror-2.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -8551,6 +8613,7 @@ jobs:
       - name: Checkout the scripts and the media action at the build commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
@@ -8641,6 +8704,7 @@ jobs:
           echo "ok=true" >> "$GITHUB_OUTPUT"
       - if: steps.mirror-scripts.outputs.ok != 'true' && steps.run-scripts.outputs.ok != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
@@ -8694,6 +8758,7 @@ jobs:
       - name: Checkout failure reporter at the workflow commit
         if: steps.run-scripts.outputs.ok != 'true'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}

@@ -70,6 +70,7 @@ jobs:
       # branches): 18.9 GB once into an empty workspace, over the office line, for one merge-base below.
       - name: Checkout cmux
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           persist-credentials: false
           submodules: false
@@ -238,6 +239,7 @@ jobs:
       # feat-cmux-next's commits for auto-journal-nightly-artifact.py's merge-base, without blobs or other branches
       # (fetch-depth: 0 fetched every branch and tag, 4.4 GB into an empty workspace).
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           submodules: false
