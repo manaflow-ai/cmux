@@ -178,6 +178,10 @@ PROBE_TOOK_FRONT = ("terminal.probe_app_inactive", "terminal.probe_window_not_ke
 CHAT_PATH_MARKS = ("agent_pane.view_created", "agent_pane.handshake_start", "agent_pane.handshake_end",
                    "agent_pane.transport_open", "agent_pane.ready_received", "agent_pane.page_loaded",
                    "agent_pane.page_painted", "agent_pane.painted_settled", "agent_pane.newtab_painted")
+CHAT_RESTORE_MARKS = tuple("agent_pane.restore." + stage for stage in (
+    "snapshot_painted", "composer_visible", "transcript_read", "paint_gate_open", "heights_released",
+    "snapshot_waiting_for_rows", "snapshot_removed",
+))
 KEPT_MARKS = ("main_start", "first_window_frame_committed", "reveal.pane", "reveal.home", "agent_pane.painted",
               CHAT_MARK, "first_terminal_surface_created", *TERMINAL_PAINT_MARKS, "terminal_input_accepted",
               "terminal_echo", PROBE_TYPED, PROBE_NO_KEY_WINDOW, *PROBE_TOOK_FRONT, BROWSER_PAINT,
@@ -185,7 +189,7 @@ KEPT_MARKS = ("main_start", "first_window_frame_committed", "reveal.pane", "reve
               "chat.probe_window_not_key",
               "agent_pane.launch_images_read", "agent_pane.launch_image_shown", "agent_pane.launch_image_missed",
               "agent_pane.launch_image_cleared", "launch_snapshot_shown", "window.restore_wait_end",
-              *CHAT_PATH_MARKS)
+              *CHAT_PATH_MARKS, *CHAT_RESTORE_MARKS)
 LOADS = ("none", "busy")
 BROWSER_PAGE = (b"<!doctype html><html><head><meta charset=utf-8><title>tti page</title></head><body>"
                 b"<h1>launch tti</h1><input id=q autofocus placeholder=type></body></html>")
@@ -1073,8 +1077,13 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     # Marks written as the loop ended: read until the pipe stays quiet for 0.2 s (or ends), at most 2 s.
     drain_end = time.monotonic() + 2.0
     while time.monotonic() < drain_end:
+        # A live chat can paint under the saved copy. Keep reading through its bounded layout-match
+        # wait (600 ms in chatSnapshot/live.ts) so the actual removal can follow input and paint.
+        waits_for_copy = (which == "chat" and "agent_pane.restore.snapshot_painted" in marks
+                          and "agent_pane.restore.snapshot_removed" not in marks)
+        quiet_s = 0.8 if waits_for_copy else 0.2
         try:
-            ready, _, _ = (_readable([fd], 0.2), [], [])
+            ready, _, _ = (_readable([fd], min(quiet_s, drain_end - time.monotonic())), [], [])
         except (OSError, ValueError):
             break
         if not ready:

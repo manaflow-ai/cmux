@@ -118,6 +118,11 @@ extension AgentPaneRequest {
              "dictation.sources", "dictation.audio", "dictation.recording.upload", "dictation.recording.cancel",
              "dictation.openSettings", "action.run":
             self = Self.policyDecoded(method: method, params: params) ?? .unsupported(method)
+        case "pane.launchChatStage":
+            guard let raw = params?["stage"] as? String, let stage = AgentPaneLaunchTimings.ChatStage(rawValue: raw),
+                  let epoch = params?["epochMs"], !(epoch is Bool), let ms = (epoch as? NSNumber)?.doubleValue,
+                  ms.isFinite, ms > 0 else { self = .unsupported(method); return }
+            self = .launchChatStage(stage, at: Date(timeIntervalSince1970: ms / 1_000))
         case "uiPointer.report":
             guard let params, JSONSerialization.isValidJSONObject(params),
                   let data = try? JSONSerialization.data(withJSONObject: params),

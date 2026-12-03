@@ -33,6 +33,16 @@ class PlanTests(unittest.TestCase):
                 T.parse_plan(bad)
 
 
+class TraceTests(unittest.TestCase):
+    def test_restore_marks_survive_a_full_trace(self):
+        marks = {f"cef.test.{i}": i for i in range(T.KEPT_MARKS_MAX)}
+        marks.update({stage: 1000 + i for i, stage in enumerate(T.CHAT_RESTORE_MARKS)})
+        kept = T.kept_marks(marks)
+        self.assertEqual(len(kept), T.KEPT_MARKS_MAX)
+        for stage in T.CHAT_RESTORE_MARKS:
+            self.assertEqual(kept[stage], marks[stage])
+
+
 class PercentileTests(unittest.TestCase):
     def test_nearest_rank_of_twenty(self):
         values = [float(v) for v in range(1, 21)]

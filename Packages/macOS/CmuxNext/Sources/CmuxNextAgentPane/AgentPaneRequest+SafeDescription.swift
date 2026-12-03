@@ -136,6 +136,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .clientReady(let ready): ready ? "clientReady" : "clientNotReady"
         case .launchSettle: "launchSettle"
         case .inputEchoed: "inputEchoed"
+        case .launchChatStage: "launchChatStage"
         case .renderFailed: "renderFailed"
         case .painted(_, _, true, _, _): "painted(copy)"
         case .painted(let fromKeptTail, let settled, _, _, _):

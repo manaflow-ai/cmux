@@ -786,6 +786,7 @@ import { SNAPSHOT_TRANSIENT_ATTRIBUTE } from "./chatSnapshot/shared";
 import { snapshotDraft } from "./chatSnapshot/restoredDraft";
 import { watchLaunchSettle } from "./launchSettle";
 import { watchLaunchInputEcho } from "./launchInputEcho";
+import { markChatLaunchGate } from "./launchChatStages";
 import { type NativeRegistry, type OpenDiff } from "./rows/rowProps";
 import { editQueued, openOfferChat, openSenderChat } from "./rows/rowActions";
 import { PermissionAsk } from "./rows/PermissionAsk";
@@ -7835,7 +7836,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // moves under the reader (https://github.com/manaflow-ai/cmux/issues/48498).
   const heightsSettled = useHeightsSettledFor(showsWhatItIs);
   useEffect(() => {
-    if (!showsWhatItIs || (!paintReported.current && !heightsSettled())) return;
+    if (newTab === undefined && liveSession !== undefined) markChatLaunchGate("transcript-read");
+    if (!showsWhatItIs) return;
+    if (!paintReported.current) {
+      if (newTab === undefined) markChatLaunchGate("paint-gate-open");
+      if (!heightsSettled()) return;
+      if (newTab === undefined) markChatLaunchGate("heights-released");
+    }
     const settledNow = settledSession !== undefined && settledReported.current !== settledSession;
     const liveNow = liveSession !== undefined && liveReported.current !== liveSession;
     if (paintReported.current && !settledNow && !liveNow) return;
