@@ -5471,9 +5471,6 @@ mod bell_notification;
 #[path = "terminal_host_recovery/command_activity.rs"]
 mod command_activity;
 
-#[path = "terminal_host_recovery/agent_resume_offer.rs"]
-mod agent_resume_offer;
-
 #[path = "terminal_host_recovery/process_support.rs"]
 mod process_support;
 use process_support::*;

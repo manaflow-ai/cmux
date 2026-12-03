@@ -239,7 +239,7 @@ pub use layout::{
 pub use model::{
     ColumnDock, DockEdge, DockMode, DockRole, Node, Pane, Screen, State, ViewportColumn, Workspace,
 };
-pub use mux::AgentResumeMatcher;
+pub use mux::program_resume::AgentResumeMatcher;
 pub(crate) use mux::BatchCloseTarget;
 #[cfg(any(unix, windows))]
 pub use mux::process_census;

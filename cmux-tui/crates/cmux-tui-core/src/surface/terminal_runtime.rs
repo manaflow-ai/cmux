@@ -243,12 +243,14 @@ impl PtyTerminalRuntime {
     /// (mux/agent_resume_offer.rs), whatever the history recording is.
     fn note_started_program(&self, term: &mut Terminal, marks: &[crate::shell_history::ShellMark]) {
         use crate::shell_history::{CommandScreen as _, ShellMark, TerminalCommandScreen};
-        if !marks.contains(&ShellMark::CommandStart) || !crate::mux::agent_resume_offers_enabled() {
+        if !marks.contains(&ShellMark::CommandStart)
+            || !crate::mux::program_resume::agent_resume_offers_enabled()
+        {
             return;
         }
         let Some(program) = TerminalCommandScreen(term)
             .input_text()
-            .and_then(|line| crate::mux::program_word(&line))
+            .and_then(|line| crate::mux::program_resume::program_word(&line))
         else {
             return;
         };
