@@ -69,6 +69,15 @@ import UIKit
             link?.sized(before, height)
             invalidateLayout(with: context)
         }
+
+        /// Row `id` changes height the way a host's own move does (a fold it drives): no correction,
+        /// only a layout pass. Whether the reader stays put is the list's doing.
+        func fold(_ id: Int, to height: CGFloat) {
+            guard let row = rows.firstIndex(where: { $0.id == id }) else { return }
+            rows[row].height = height
+            pending = rows
+            invalidateLayout()
+        }
     }
 
     final class Engine: PagedListRowEngine {
@@ -79,6 +88,7 @@ import UIKit
         }
         var redrawnInPlace: [Int] = []
         var reconfigureChanged = false
+        var reloadChangedToo = false
 
         func attach(_ link: PagedListEngineLink) { column.link = link }
 
@@ -89,6 +99,7 @@ import UIKit
         func willApply() { column.rows = column.pending }
 
         func redraw(_ changed: [Int]) -> PagedListRedraw<Int> {
+            if reloadChangedToo { return PagedListRedraw(reconfigure: changed, reload: changed) }
             if reconfigureChanged { return PagedListRedraw(reconfigure: changed) }
             redrawnInPlace += changed
             return .inPlace
@@ -96,6 +107,14 @@ import UIKit
 
         /// The screen gives the list new rows: the engine stages them for its layout.
         func stage(_ rows: [Row]) { column.pending = rows }
+    }
+
+    /// A host's own scroll handling (``PagedListEngineList/delegate``).
+    @MainActor final class ScrollSteps: NSObject, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
+        let step: () -> Void
+        init(_ step: @escaping () -> Void) { self.step = step }
+        func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {}
+        func scrollViewDidScroll(_ scrollView: UIScrollView) { step() }
     }
 
     @MainActor final class Host {
@@ -319,15 +338,67 @@ import UIKit
         defer { host.close() }
         host.read(20)
         host.list.holdsPlace = true
-        // The host glides the rows itself (a disclosure opening): the list leaves them.
-        host.collectionView.contentOffset.y += 30
+        // The host opens a fold above the reader itself: the list leaves the rows where the fold puts
+        // them (the offset stays, the row being read moves down with the fold).
+        let offset = host.collectionView.contentOffset.y
+        let before = try #require(host.top(of: 1022))
+        host.engine.column.fold(1005, to: 200)
         host.settle()
+        #expect(abs(host.collectionView.contentOffset.y - offset) <= 0.5, "the list moved the offset during a hold (\(host.collectionView.contentOffset.y - offset) pt)")
         let held = try #require(host.top(of: 1022))
+        #expect(abs(held - before - 140) <= 0.5, "the fold moved the row being read \(held - before) pt, not 140")
+        // Let go: the place is taken where the rows are, and the next fold above keeps it there.
         host.list.holdsPlace = false
-        host.engine.column.resize(1005, to: 200)
+        host.engine.column.fold(1006, to: 200)
         host.settle()
         let after = try #require(host.top(of: 1022))
         #expect(abs(after - held) <= 0.5, "after the hold the place is kept where the host left it (moved \(after - held) pt)")
+    }
+
+    @Test func theIndicatorsJumpLeavesTheNewestEndToTheHost() {
+        let host = Host()
+        defer { host.close() }
+        host.read(10)
+        let offset = host.collectionView.contentOffset.y
+        host.list.newest.jump()
+        host.settle()
+        #expect(abs(host.collectionView.contentOffset.y - offset) <= 0.5, "the list moved a host's offset on jump (\(host.collectionView.contentOffset.y - offset) pt)")
+    }
+
+    @Test func followingAgainInTheHostsScrollStepTellsTheHost() {
+        let host = Host()
+        defer { host.close() }
+        host.read(10)
+        host.rows += (0 ..< 2).map { Row(id: 6000 + $0) }
+        host.show()
+        host.settle()
+        #expect(host.list.newest.unseen == 2)
+        var told = 0
+        host.list.newestChanged = { told += 1 }
+        // The host scrolls back down and decides in its own handling of that step that it follows
+        // again: after the list's handling of the step ran.
+        let steps = ScrollSteps { [unowned host] in
+            if host.collectionView.pagedScreensToNewest(.up) < 0.01 { host.following = true }
+        }
+        host.list.delegate = steps
+        host.collectionView.contentOffset.y = max(0, host.collectionView.contentSize.height - host.collectionView.bounds.height)
+        #expect(host.following)
+        #expect(host.list.newest.unseen == 0)
+        #expect(told == 1, "the host was told \(told) times that the arrivals were cleared")
+        // The list holds its delegate weakly.
+        withExtendedLifetime(steps) {}
+    }
+
+    @Test func aRowTheEngineBothReloadsAndReconfiguresIsReloadedOnce() {
+        let host = Host()
+        defer { host.close() }
+        let applies = host.list.snapshotApplies
+        host.engine.reloadChangedToo = true
+        host.rows[59].text = "a new kind of cell"
+        host.show()
+        host.settle()
+        // The snapshot raises on an id both reloaded and reconfigured: it got here.
+        #expect(host.list.snapshotApplies == applies + 1)
     }
 
     /// Review of #73142, finding 2: rows at the end close while the reader is there and away from the
