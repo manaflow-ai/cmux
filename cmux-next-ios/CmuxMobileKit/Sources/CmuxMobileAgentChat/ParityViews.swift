@@ -230,6 +230,15 @@ struct SubagentTranscriptScreen: View {
     let surface: AgentChatSurface
     let subagentID: String
     @State private var nested: String?
+    @State private var filePreview: FilePreviewRequest?
+
+    /// A file link in a subagent's answer opens its preview, as in the chat (#69265).
+    private var openFile: OpenFileAction {
+        let source = store.source.artifactSource
+        return OpenFileAction { path, line in
+            filePreview = FilePreviewRequest(reference: path, source: source, line: line)
+        }
+    }
 
     var body: some View {
         if let agent = store.subagent(subagentID) {
@@ -273,7 +282,14 @@ struct SubagentTranscriptScreen: View {
             }
             .defaultScrollAnchor(.top)
             .background(Color.cmuxMobileBackground)
+            // Links in its rows go where the chat sends them (#69265): cmux links in the app, file
+            // links to the preview, web links out; anything else is dropped.
+            .environment(\.openURL, OpenURLAction { [openFile] url in
+                ChatLinkRouter.open(url, openFile: { path, line in openFile(path, line: line) }) == .ignored ? .discarded : .handled
+            })
+            .environment(\.openSessionFile, openFile)
             .chatDemoReceiver(store: store, surface: surface)
+            .filePreview($filePreview)
             .navigationTitle(agent.name)
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $nested) { id in
