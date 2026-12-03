@@ -56,13 +56,21 @@ fn daemon() -> (tempfile::TempDir, Arc<Mutex<Vec<Value>>>) {
     (dir, requests)
 }
 
+/// The settings file the Chief reads for home `home`: cmux-config's path (on macOS NEXT's own
+/// `~/.config/cmux-next/cmux-next.json`, not the Classic `~/.config/cmux/` folder).
+fn settings_path(home: &std::path::Path) -> std::path::PathBuf {
+    cmux_config::location::config_path_from(|name| {
+        (name == "HOME").then(|| home.as_os_str().to_owned())
+    })
+}
+
 /// The `workspace.place` the Chief sent for `k1` into group "Chief agents", with settings `settings`.
 fn placed(settings: Option<&str>) -> Value {
     let home = tempfile::tempdir().unwrap();
     if let Some(text) = settings {
-        let config = home.path().join(".config/cmux");
-        std::fs::create_dir_all(&config).unwrap();
-        std::fs::write(config.join("cmux-next.json"), text).unwrap();
+        let file = settings_path(home.path());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
     }
     let (dir, requests) = daemon();
     place_in_personal_group_from(
