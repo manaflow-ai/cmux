@@ -24,6 +24,7 @@ import argparse
 import concurrent.futures
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -85,6 +86,7 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
 ]
 
 TIMEOUT_S = 600
+SPECULATION_INTERVAL_S = 0.25
 
 
 def git(repo: Path, *args: str) -> str:
@@ -104,14 +106,41 @@ def selected(changed: list[str]) -> list[tuple[str, list[str], tuple[str, ...]]]
     return [g for g in GUARDS if any(matches(p, pre) for p in changed for pre in g[2])]
 
 
-def run(argv: list[str], root: Path) -> tuple[int, str, float]:
+def run(argv: list[str], root: Path, *,
+        merge: concurrent.futures.Future[tuple[int, str, float]] | None = None) -> tuple[int, str, float]:
+    """Run a guard. A speculative base copy can stop once its merge copy passes."""
     start = time.monotonic()
-    try:
-        p = subprocess.run([a.replace("{root}", str(root)) for a in argv], cwd=root, capture_output=True, text=True,
-                           timeout=TIMEOUT_S, env={**os.environ, "GITHUB_WORKSPACE": str(root)})
-        return p.returncode, p.stdout + p.stderr, time.monotonic() - start
-    except subprocess.TimeoutExpired as e:
-        return 124, f"timed out after {TIMEOUT_S} s\n{e.stdout or ''}{e.stderr or ''}", time.monotonic() - start
+
+    def merge_passed() -> bool:
+        if merge is None or not merge.done() or merge.cancelled():
+            return False
+        return merge.exception() is None and merge.result()[0] == 0
+
+    if merge_passed():
+        return 125, "base guard skipped after merge passed", time.monotonic() - start
+
+    command = [a.replace("{root}", str(root)) for a in argv]
+    deadline = start + TIMEOUT_S
+    with subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          start_new_session=True, env={**os.environ, "GITHUB_WORKSPACE": str(root)}) as process:
+        while True:
+            remaining = max(0.0, deadline - time.monotonic())
+            interval = min(remaining, SPECULATION_INTERVAL_S) if merge is not None else remaining
+            try:
+                out, err = process.communicate(timeout=interval)
+            except subprocess.TimeoutExpired:
+                discard = merge_passed()
+                if not discard and time.monotonic() < deadline:
+                    continue
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                out, err = process.communicate()
+                if discard:
+                    return 125, "base guard stopped after merge passed", time.monotonic() - start
+                return 124, f"timed out after {TIMEOUT_S} s\n{out}{err}", time.monotonic() - start
+            return process.returncode, out + err, time.monotonic() - start
 
 
 def export(repo: Path, rev: str, into: Path) -> None:
@@ -235,8 +264,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     # The base runs beside the merge, not after it: the base has been red on most of these guards for days, so nearly
     # every run needed the base pass anyway, and running it second doubled the job (2026-12-01, job 142475969178: the
-    # step took 178 s, its slowest merge guard 57 s). A base result is read only for a guard
-    # red on the merge, as before; one green on the merge is computed and dropped. Detector:
+    # step took 178 s, its slowest merge guard 57 s). Each base copy keeps running until its own merge copy is
+    # known green or the base copy finishes. Only reds use the base result. Detector:
     # test_ci_fast_gate_static_checks.BaseBesideMerge
     with tempfile.TemporaryDirectory(prefix="static-checks-base-") as tmp, \
             concurrent.futures.ThreadPoolExecutor(max_workers=2 * len(guards) + 1) as pool:
@@ -244,11 +273,11 @@ def main(argv: list[str] | None = None) -> int:
         exported = pool.submit(export, repo, args.base, Path(tmp))
         merge_futs = {name: pool.submit(run, cmd, repo) for name, cmd, _ in guards}
 
-        def on_base(cmd: list[str]) -> tuple[int, str, float]:
+        def on_base(name: str, cmd: list[str]) -> tuple[int, str, float]:
             exported.result()
-            return run(cmd, Path(tmp))
+            return run(cmd, Path(tmp), merge=merge_futs[name])
 
-        base_futs = {name: pool.submit(on_base, cmd) for name, cmd, _ in guards}
+        base_futs = {name: pool.submit(on_base, name, cmd) for name, cmd, _ in guards}
         results = {n: f.result() for n, f in merge_futs.items()}
         reds = [n for n, (rc, _, _) in results.items() if rc != 0]
         base_results: dict[str, tuple[int, str, float]] = {n: base_futs[n].result() for n in reds}
