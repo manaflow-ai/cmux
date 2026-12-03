@@ -202,9 +202,11 @@ the shift measure counts it as explained, and the place it ends at is kept.
   top the rows slide to their places (none with Reduce Motion); below it the row being read stays put.
   Rows that arrive or leave apply at once.
 - **Live values.** An update that changes only rows' values (no row comes, leaves or moves, no header,
-  footer or edge changes) draws the changed rows on screen in place: no snapshot, no diff, no layout
-  pass and no reader anchor for it. A cell the collection view prepared ahead takes the new value as it
-  shows. A row whose height changes sizes on its own, and the reader stays put as for any row that sizes.
+  footer or edge changes) draws the changed rows in place, in the cells on screen and the ones the
+  collection view prepared ahead: no snapshot, no diff, no layout pass and no reader anchor for it (a
+  cell it misses takes the new value as it shows). A row whose height changes sizes on its own, and the
+  reader stays put as for any row that sizes. An `.up` list on its newest row under a finger, a fling or
+  its slide takes the snapshot path instead, which keeps its newest row's bottom.
   A `reconfigureItems` snapshot per value made a busy Mac's Workspaces list re-solve its layout and put
   the reader back on every tick (`PagedListLiveValuesTests`).
 - **A scroll from code** (a screen's, VoiceOver's, an auto-scroller's, the list rig's): an offset move no one
@@ -274,7 +276,7 @@ worst_frame_ms, dropped_frames, in_memory_rows, disk_bytes).
 
 | Optimization | Used | Why |
 |---|---|---|
-| Cell reuse, diffable data source; a changed row on screen configured in place (no snapshot), `reconfigureItems` when rows also move | Yes | Changed rows keep their cell; no fade; a live value costs no layout pass |
+| Cell reuse, diffable data source; a changed row's cells (on screen, prepared ahead) configured in place (no snapshot), `reconfigureItems` when rows also move | Yes | Changed rows keep their cell; no fade; a live value costs no layout pass |
 | Self-sizing with a per-value height cache | Yes | A row back in view takes its height without a sizing pass |
 | `contentOffsetAdjustment` on self-sizing | Yes | The reader stays put when a row above changes height |
 | `UICollectionViewDataSourcePrefetching` | Yes, `.pagedPrefetch { ids in } cancel:` | Screens with per-row images or avatars start loading before the row shows |

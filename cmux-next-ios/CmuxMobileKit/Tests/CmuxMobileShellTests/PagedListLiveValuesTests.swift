@@ -184,6 +184,60 @@ import UIKit
         #expect(tall > short + 8, "row 70 came into view at \(tall) pt, its old value's height (\(short) pt)")
     }
 
+    /// A cell the collection view prepared before a row's value changed, and that the redraw missed,
+    /// shows the new value as it comes into view (`willDisplay`), at the new value's height.
+    @Test func aCellPreparedBeforeAValueChangeShowsTheNewValueInView() throws {
+        let host = Host()
+        host.show()
+        host.settle()
+        let path = try #require(host.indexPath(of: 3))
+        let cell = try #require(host.list.cellForItem(at: path) as? UICollectionViewCell & PagedListSizingView)
+        let short = try #require(host.height(3))
+        // The cell as UIKit prepares it ahead of the scroll: drawing row 3's value from before the change.
+        let staleContent = cell.contentConfiguration
+        let staleSizing = cell.sizing
+        host.change(3) {
+            $0.tall = true
+            $0.tick = 1
+        }
+        host.show()
+        #expect(cell.sizing.isCurrent?() == true, "the in-place redraw reached the cell")
+        cell.contentConfiguration = staleContent
+        cell.sizing = staleSizing
+        #expect(cell.sizing.isCurrent?() == false)
+        let missed = host.controller.staleOnDisplay
+        // It comes into view, as UIKit shows a prepared cell.
+        host.controller.collectionView(host.list, willDisplay: cell, forItemAt: path)
+        #expect(host.controller.staleOnDisplay == missed + 1)
+        #expect(cell.sizing.isCurrent?() == true, "the cell came into view drawing row 3's old value")
+        host.settle()
+        let tall = try #require(host.height(3))
+        #expect(tall > short + 8, "row 3 showed at \(tall) pt, its old value's height (\(short) pt)")
+    }
+
+    /// Every row's value changes as the list scrolls a step at a time: the redraw reaches every cell the
+    /// collection view holds, the ones prepared ahead too, so no cell comes into view at an old value.
+    @Test func noCellComesIntoViewAtAnOldValueWhileValuesChangeAndTheListScrolls() {
+        let host = Host()
+        host.show()
+        host.settle()
+        host.list.tracksInTests = true
+        let missed = host.controller.staleOnDisplay
+        let inPlace = host.controller.inPlaceApplies
+        for step in 1 ... 40 {
+            for id in 0 ..< 120 { host.change(id) { $0.tick = step } }
+            host.show()
+            for case let cell as UICollectionViewCell & PagedListSizingView in host.list.subviews {
+                #expect(cell.sizing.isCurrent?() != false, "step \(step): a cell the list holds kept an old value")
+            }
+            host.list.contentOffset.y += 30
+            host.settle()
+        }
+        host.list.tracksInTests = false
+        #expect(host.controller.inPlaceApplies == inPlace + 40)
+        #expect(host.controller.staleOnDisplay == missed, "cells came into view at an old value")
+    }
+
     /// A scroll from code (a screen's, VoiceOver's, an auto-scroller's, the list rig's: no finger flag)
     /// is the reader's: while it moves the list, a reorder waits as it does under a finger, the rows'
     /// values still update, and it lands once the list rests.
@@ -193,10 +247,11 @@ import UIKit
         host.settle()
         // A step from code, as the rig's display link takes one each frame.
         host.place(40)
-        host.list.contentOffset.y += 1
         host.a.remove(at: 5)
         host.b.insert(Row(id: 5), at: 0)
         host.change(44) { $0.tall = true }
+        // The step lands right before the update, so a stalled host can't age it past the 0.1 s window.
+        host.list.contentOffset.y += 1
         host.show()
         #expect(host.controller.heldReorders == 1, "the reorder landed under the scroll from code")
         #expect(host.rows(inSection: "a").contains(5))

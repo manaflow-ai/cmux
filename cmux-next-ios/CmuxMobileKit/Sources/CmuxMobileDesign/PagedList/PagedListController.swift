@@ -300,9 +300,11 @@ struct PagedListSizing {
     /// Every size the view gives the layout, with the attributes the layout had for it: UIKit may
     /// move the offset for it outside a layout pass (a cell it prepares ahead of the scroll).
     var sized: ((UICollectionViewLayoutAttributes, CGFloat) -> Void)?
-    /// Whether the value this view draws is its row's value now (nil: not a row). A row redrawn in place
-    /// redraws only the cells on screen; a cell prepared ahead draws the new value as it shows.
+    /// Whether the value this view draws is its row's value now (nil: not a row). A value drawn in place
+    /// redraws every cell that holds an old one; a cell it misses draws the new value as it shows.
     var isCurrent: (() -> Bool)?
+    /// Draws the row's value now into this view (a row's cell; nil otherwise).
+    var redraw: (() -> Void)?
 
     func fit(_ attributes: UICollectionViewLayoutAttributes, textSize: UIContentSizeCategory,
              measure: (UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
@@ -839,6 +841,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var sizing = PagedListSizing()
         sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
         sizing.isCurrent = { [weak self] in self?.items[id] == item }
+        sizing.redraw = { [weak self, weak cell] in
+            guard let self, let cell else { return }
+            self.configure(cell, id)
+        }
         if cachesHeights {
             sizing.knownHeight = { [weak self] width, size in
                 guard let self else { return nil }
@@ -1115,11 +1121,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // correction above the reader's top edge, `keepReader` at rest, `holdAcrossPass` under a
         // scroll). A `reconfigureItems` snapshot for each live value re-solved the list's layout and
         // put the reader back on every update, a busy Mac's every tick.
-        if loaded, !rowsChanged, !slides, changedHeads.isEmpty, !edgeChanged, !newerEdgeChanged {
+        // Except an `.up` list on its newest row under a finger, a fling or its slide: no pass then keeps
+        // its newest row's bottom (UIKit keeps a resized cell's top), so the snapshot path below
+        // anchors it from the bottom as before.
+        let keepsNewestBottom = direction == .up && followsNewest
+            && (collectionView.isTracking || collectionView.isDecelerating || spring.isRunning)
+        if loaded, !rowsChanged, !slides, changedHeads.isEmpty, !edgeChanged, !newerEdgeChanged, !keepsNewestBottom {
             items = next
             applies += 1
             inPlaceApplies += 1
-            for id in changed { redrawInPlace(id) }
+            redrawStaleCells()
             return
         }
         let distanceBefore = distanceToNewest
@@ -1254,13 +1265,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// Updates that changed only rows' values, drawn in place (tests).
     private(set) var inPlaceApplies = 0
 
-    /// Draws row `id`'s new value into its cell, when one shows it. A cell not on screen draws it as it
-    /// is filled, or as it comes into view (``collectionView(_:willDisplay:forItemAt:)``: a cell the
-    /// collection view prepared ahead still holds the old value).
-    private func redrawInPlace(_ id: CellID) {
-        guard case .row(let rowID) = id, let indexPath = dataSource.indexPath(for: id),
-              let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewCell & PagedListSizingView else { return }
-        configure(cell, rowID)
+    /// Cells that came into view still drawing an old value (tests: the redraw below missed a cell).
+    private(set) var staleOnDisplay = 0
+
+    /// Draws the new value into every row cell that holds an old one: the cells on screen and the ones
+    /// the collection view prepared ahead of the scroll (its subviews too, sized again off screen, so
+    /// none comes into view at its old value's height). A row with no cell draws it as it is filled.
+    private func redrawStaleCells() {
+        for case let cell as UICollectionViewCell & PagedListSizingView in collectionView.subviews
+        where cell.sizing.isCurrent?() == false {
+            cell.sizing.redraw?()
+        }
     }
 
     /// Draws the headers and footers of `ids` again (their text or info changed) and has the layout
@@ -2422,9 +2437,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         // A cell prepared ahead of the scroll before its row's value changed in place
-        // (``redrawInPlace(_:)``) draws the value the row has now.
+        // (``redrawStaleCells()``) and missed by it draws the value the row has now.
         if let row = cell as? UICollectionViewCell & PagedListSizingView, row.sizing.isCurrent?() == false,
            let id = rowID(at: indexPath) {
+            staleOnDisplay += 1
             configure(row, id)
         }
         guard canEdit != nil || !editableIDs.isEmpty else { return }
