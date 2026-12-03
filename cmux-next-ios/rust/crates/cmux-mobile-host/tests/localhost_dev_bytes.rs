@@ -334,7 +334,13 @@ async fn play(app: &App, hour: &Hour) -> Measured {
             assert_eq!(incoming.service, "localhost");
             tokio::spawn(async move {
                 let (sender, receiver) = incoming.channel.split();
-                let _ = cmux_mobile_host::localhost::serve(&incoming.args, &sender, receiver).await;
+                let _ = cmux_mobile_host::localhost::serve(
+                    std::path::Path::new("/nonexistent-daemon.sock"),
+                    &incoming.args,
+                    &sender,
+                    receiver,
+                )
+                .await;
                 sender.close("eof", "").await;
             });
         }

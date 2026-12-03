@@ -361,6 +361,9 @@
     "localhost-hosts-v1": [
       "param:localhost#host"
     ],
+    "localhost-machine-v1": [
+      "param:localhost#machine"
+    ],
     "mac-display-v1": [
       "control:surface.tab/d~"
     ],

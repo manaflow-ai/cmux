@@ -519,6 +519,7 @@ async fn exercise_services_unbounded(fixture: &Fixture, kind: TransportKind, opt
             "file-preview-v1",
             "localhost-forward-v1",
             "localhost-hosts-v1",
+            "localhost-machine-v1",
             "cloud-directory-v1",
             "cloud-acpmux-v1",
             "needs-you-v1",

@@ -1741,6 +1741,16 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   this Mac."; a missing or bad port: `bad_request`; an older Mac:
   `unknown_service`, and the phone keeps that tab mirrored. The phone never
   names a host.
+  With `"machine"` (2026-11-29, `localhost-machine-v1`; hq RFD 0089 "Any
+  machine's dev server"): the port is on the owner's Cloud machine of that id
+  (letters, digits, `-`, `_`; else `bad_request`). hostd runs the Mac Cloud
+  app's `cloud.port.forward` `{machine, port}` (the Mac's Forward Port; one
+  forward per machine and port, up to 30 s while its link comes up) and
+  connects to the `127.0.0.1` port that forward listens on; the tab keeps
+  `localhost:<port>`. A refused or down forward: `unavailable` naming the
+  port and machine. Send `machine` only when `version` lists
+  `localhost-machine-v1`: an older Mac ignores it and would connect to its own
+  port.
 - `site-data` (2026-11-24, `site-data-handoff-v1`; hq RFD 0089 "Shared
   sessions", RFD 0125 D7 and D8): `{"surface", "url", "trigger":
   "open_on_iphone"}` (`surface`: the tab key `s<surface>`, or the number) hands the phone the Mac browser tab's cookies and local
@@ -1839,6 +1849,7 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `file-preview-v1` | hostd `version` | `file-preview` sends a size metadata frame before the file bytes, so the phone can check free storage first. |
 | `localhost-forward-v1` | hostd `version` | (2026-10-30) The host serves `localhost`: a phone browser tab reaches a port on the Mac's loopback. |
 | `localhost-hosts-v1` | hostd `version` | (2026-11-24) The host also forwards a phone browser tab to a private, tailnet or loopback host named by the phone; public and link-local addresses are refused. |
+| `localhost-machine-v1` | hostd `version` | (2026-11-29) `localhost` takes `machine`: the tab reaches that port on the owner's Cloud machine through the Mac's forward of it (hq RFD 0089 "Any machine's dev server"). |
 | `cloud-directory-v1` | hostd `version` | (2026-11-01) The host lists the owner's authenticated Cloud machines through the Mac carrier (`cloud-directory`). |
 | `cloud-acpmux-v1` | hostd `version` | (2026-11-01) The host drives an owned Cloud machine's agents through the Mac carrier (`cloud-acpmux`). |
 | `needs-you-v1` | hostd `version` | The host serves `needs-you`: the Mac app's own open Feed requests. |
