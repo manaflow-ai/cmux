@@ -601,6 +601,7 @@ pub fn transport_name(kind: cmux_mobile_link::TransportKind) -> &'static str {
     match kind {
         cmux_mobile_link::TransportKind::WebRtc => "webrtc",
         cmux_mobile_link::TransportKind::WireGuard => "wireguard",
+        cmux_mobile_link::TransportKind::Tailnet => "tailnet",
     }
 }
 
@@ -610,6 +611,7 @@ pub fn path_name(path: cmux_mobile_link::dial::LinkPath) -> &'static str {
         cmux_mobile_link::dial::LinkPath::Direct => "direct",
         cmux_mobile_link::dial::LinkPath::Turn => "turn",
         cmux_mobile_link::dial::LinkPath::TurnTls => "turn-tls",
+        cmux_mobile_link::dial::LinkPath::HttpsRelay => "https-relay",
         cmux_mobile_link::dial::LinkPath::NoPath => "none",
     }
 }

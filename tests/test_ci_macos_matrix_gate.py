@@ -317,6 +317,15 @@ echo "artifacts: $run"
         self.vm.chmod(0o755)
         self.dmg = self.dir / "app.dmg"
         self.dmg.write_bytes(b"dmg")
+        # cmux-disk: records its call; sets free space to what reclaim-to-kb names (nothing freed when absent).
+        self.reclaim_to_kb = self.dir / "reclaim-to-kb"
+        self.reclaimer = self.dir / "cmux-disk"
+        self.reclaimer.write_text(f"""#!/bin/bash
+echo "reclaim $*" >> {self.log}
+[ -f {self.reclaim_to_kb} ] && cp {self.reclaim_to_kb} {self.free_kb}
+exit 0
+""")
+        self.reclaimer.chmod(0o755)
 
     def run_gate(self) -> subprocess.CompletedProcess:
         runner_temp = self.dir / "runner-temp"
@@ -324,7 +333,8 @@ echo "artifacts: $run"
         output = self.dir / "output"
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", "RUNNER_TEMP": str(runner_temp), "GITHUB_OUTPUT": str(output),
                "GITHUB_STEP_SUMMARY": str(self.dir / "summary.md"), "NIGHTLY_MATRIX_TART_BIN": str(self.tart),
-               "NIGHTLY_MATRIX_ROOT": str(self.dir / "root"), "NIGHTLY_MATRIX_VM_SH": str(self.vm)}
+               "NIGHTLY_MATRIX_ROOT": str(self.dir / "root"), "NIGHTLY_MATRIX_VM_SH": str(self.vm),
+               "NIGHTLY_MATRIX_RECLAIM_BIN": str(self.reclaimer)}
         run = subprocess.run(["bash", str(GATE), str(self.dmg)], env=env, capture_output=True, text=True, timeout=120)
         self.output = output.read_text() if output.exists() else ""
         return run
@@ -355,6 +365,28 @@ echo "artifacts: $run"
         self.assertNotIn("tart pull", "\n".join(self.calls()))
         self.assertIn("floor", run.stdout)
         self.assertNotIn("verdict=pass", self.output)
+        self.assertTrue(any(c.startswith("reclaim --pressure --apply --need ") for c in self.calls()),
+                        "the host's reclaimer was asked for room before the fetch was refused")
+
+    def test_a_host_short_of_the_floor_makes_room_then_fetches(self) -> None:
+        """Run 47187656696 (2026-12-03): cmux-lawrence-2 had 135 GB free, 8 GB short of macOS 27's 43 GB image plus
+        the 100 GB floor; the gate refused it without asking the host's reclaimer, and the nightly was not published."""
+        self.free_kb.write_text(str(135 * 10**9 // 1024))
+        self.reclaim_to_kb.write_text(str(300 * 1024 * 1024))
+        run = self.run_gate()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("verdict=pass", self.output)
+        calls = self.calls()
+        first_reclaim = next(i for i, c in enumerate(calls) if c.startswith("reclaim "))
+        first_pull = next(i for i, c in enumerate(calls) if c.startswith("tart pull"))
+        self.assertLess(first_reclaim, first_pull, calls)
+        need = gate.need_gb(IMAGES, "27")
+        self.assertEqual(calls[first_reclaim], f"reclaim --pressure --apply --need {need + 100}")
+
+    def test_a_host_with_room_asks_no_reclaimer(self) -> None:
+        run = self.run_gate()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertFalse(any(c.startswith("reclaim ") for c in self.calls()))
 
     def test_a_major_that_fails_twice_holds_the_build_and_is_run_again_before_its_image_goes(self) -> None:
         self.verdicts.write_text(json.dumps({"15": "FAIL"}))
