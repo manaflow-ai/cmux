@@ -90,6 +90,6 @@ fn list(events: &Path) -> Option<(Option<String>, u64, u64)> {
     Some((Some(last), lower, upper))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "history_bytes_tests.rs"]
 mod tests;
