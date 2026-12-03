@@ -1,5 +1,4 @@
 @testable import CmuxNextControl
-import CmuxNextControl
 import CmuxNextSettings
 import Testing
 
