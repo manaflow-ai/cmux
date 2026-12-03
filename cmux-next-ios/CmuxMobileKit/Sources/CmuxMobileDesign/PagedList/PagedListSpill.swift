@@ -8,6 +8,12 @@ import Synchronization
 /// goes with it. Every list's files together stay under ``PagedListSpillBudget/capBytes`` (1 GB by
 /// default); past it a row stays in memory instead, so nothing is ever lost. All file work runs in
 /// order on one serial queue, off the main thread: a write queued before a read is seen by it.
+/// How a spill's answer gets to the main thread: `DispatchQueue.main.async` (the default, the app's).
+/// A test whose body runs on the main actor turns the main run loop itself, where Core Foundation
+/// doesn't drain the main queue (a run loop nested in a main-queue job), so it passes one that posts
+/// to the main run loop instead (PagedListCodeScrollWindowTests).
+typealias PagedListDeliver = @Sendable (@escaping @Sendable () -> Void) -> Void
+
 final class PagedListSpill<Item: Codable & Sendable & Identifiable>: @unchecked Sendable where Item.ID: Sendable & Hashable {
     private struct Record {
         var offset: UInt64
@@ -27,8 +33,11 @@ final class PagedListSpill<Item: Codable & Sendable & Identifiable>: @unchecked 
     private let decoder = JSONDecoder()
     private static var log: Logger { Logger(subsystem: "dev.cmux.mobile", category: "PagedListSpill") }
 
-    init() {
+    private let deliver: PagedListDeliver
+
+    init(deliver: @escaping PagedListDeliver = { DispatchQueue.main.async(execute: $0) }) {
         url = PagedListSpillBudget.shared.directory.appendingPathComponent("\(UUID().uuidString).spill")
+        self.deliver = deliver
     }
 
     deinit {
@@ -84,7 +93,8 @@ final class PagedListSpill<Item: Codable & Sendable & Identifiable>: @unchecked 
                     found[id] = item
                 }
             }
-            DispatchQueue.main.async { MainActor.assumeIsolated { done(found) } }
+            let answer = found
+            deliver { MainActor.assumeIsolated { done(answer) } }
         }
     }
 
@@ -92,7 +102,7 @@ final class PagedListSpill<Item: Codable & Sendable & Identifiable>: @unchecked 
     func stats(_ done: @escaping @MainActor @Sendable (_ onDisk: Int, _ inOverflow: Int, _ fileBytes: Int) -> Void) {
         queue.async { [self] in
             let counts = (index.count, overflow.count, Int(end))
-            DispatchQueue.main.async { MainActor.assumeIsolated { done(counts.0, counts.1, counts.2) } }
+            deliver { MainActor.assumeIsolated { done(counts.0, counts.1, counts.2) } }
         }
     }
 
