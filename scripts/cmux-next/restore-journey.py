@@ -162,6 +162,9 @@ parser.add_argument("--record-launch", type=float, default=0, metavar="SECONDS",
 parser.add_argument("--own-home", action="store_true",
                     help="the app runs with a HOME of this run's own (not the account's): the terminal agents' "
                          "CLIs go on PATH in its .zshrc, as in a capture slot's HOME")
+parser.add_argument("--agy-no-hooks", action="store_true",
+                    help="the agy stand-in reports to no hook, as an agy whose hooks were never installed: its "
+                         "session reaches the relaunch record only from the presence lock its process holds open")
 parser.add_argument("--allow-non-slot", action="store_true",
                     help="drive a tagged DEV build that is not in a capture slot (it closes rj-* workspaces, quits and relaunches it)")
 opts = parser.parse_args()
@@ -1329,10 +1332,24 @@ def seed_tagents():
         # On PATH as `claude` / `codex`. The wrapper names the log and the app's cmux-tui itself, so
         # a resume run by the app after a reboot (with no variables of ours) still reports.
         exe = os.path.join(bindir, provider)
+        script = shlex.quote(os.path.join(here, 'rj_fake_cli_agent.py'))
         with open(exe, "w") as f:
             f.write("#!/bin/sh\n"
-                    f"export RJ_AGENT_LOG={shlex.quote(os.path.join(opts.out, 'rj-agents.jsonl'))} RJ_CMUX_TUI={shlex.quote(tui)}\n"
-                    f"exec python3 {shlex.quote(os.path.join(here, 'rj_fake_cli_agent.py'))} {provider} \"$@\"\n")
+                    f"export RJ_AGENT_LOG={shlex.quote(os.path.join(opts.out, 'rj-agents.jsonl'))} RJ_CMUX_TUI={shlex.quote(tui)}\n")
+            if provider == "agy" and opts.agy_no_hooks:
+                # agy with no hooks: this process is the agy the daemon looks at (the terminal's
+                # foreground job, `sh .../agy`), and it holds its conversation's presence lock open
+                # as agy 1.5 does; the stand-in runs as its child.
+                f.write("export RJ_NO_HOOKS=1\n"
+                        "session=; prev=\n"
+                        "for a in \"$@\"; do [ \"$prev\" = --conversation ] && session=$a; prev=$a; done\n"
+                        "[ -n \"$session\" ] || session=$(python3 -c 'import uuid; print(uuid.uuid4())')\n"
+                        "presence=\"$HOME/.gemini/antigravity-cli/presence\"\n"
+                        "mkdir -p \"$presence\"\n"
+                        "exec 9>\"$presence/$session.lock\"\n"
+                        f"RJ_SESSION=$session python3 {script} {provider} \"$@\"\n")
+            else:
+                f.write(f"exec python3 {script} {provider} \"$@\"\n")
         os.chmod(exe, 0o755)
     # The CLIs on PATH as a person's shell profile puts them, so a new shell (after a reboot) finds
     # them too. Only a capture slot's own HOME (its lease folder, removed at release).
@@ -1805,6 +1822,30 @@ class visiting:
 grid_fits_view = rj_rows.grid_fits_view
 
 
+def start_on_show(tp, tab_id, seconds=20):
+    """Show the workspace of row prefix `tp` (`ws[<name>]...`) and wait until its tab `tab_id`
+    has a live terminal: what a tab lazy start parked does on its first show. The tab's terminal,
+    cwd and dead flag then, the seconds it took, and whether it was dead with no terminal before."""
+    name = (re.match(r"ws\[(.*?)\]", tp) or [None, None])[1]
+    if not name or not tab_id:
+        return {"error": "no workspace or tab"}
+    started = time.time()
+    found = {}
+    with visiting(name):
+        while time.time() - started < seconds:
+            tab = next((t for ws in rj_workspaces(topology()) if ws.get("name") == name
+                        for screen in ws.get("screens", []) for pane in screen.get("panes", [])
+                        for t in pane.get("tabs", []) if t.get("id") == tab_id), None) or {}
+            if tab.get("terminal") and tab.get("dead") is False:
+                found = {"terminal": tab.get("terminal"), "cwd": tab.get("cwd"), "dead": False}
+                break
+            time.sleep(0.5)
+    found["seconds"] = round(time.time() - started, 2)
+    say(f"  {tp}: no terminal at the snapshot; on its workspace's show: "
+        + (f"started in {found['seconds']} s" if found.get("terminal") else f"still none after {seconds} s"))
+    return found
+
+
 def snapshot(label):
     """Raw dumps plus the canonical items: {item: value}."""
     say(f"snapshot {label}")
@@ -1910,7 +1951,19 @@ def snapshot(label):
     pid = None
     if os.path.exists(PIDFILE):
         pid = int(open(PIDFILE).read().strip() or 0)
-    for tp, term in terms.items():
+    for tp, term in list(terms.items()):
+        if not term:
+            # Lazy start parks a plain shell of a workspace not shown at the restore
+            # (`relaunch.on_show`, cmux-tui `terminal_respawn/lazy.rs`): no terminal and dead until
+            # its workspace is first shown, then it starts with its directory and screen. Show it
+            # as a person would and grade the tab as it comes back; the wait is logged.
+            shown = start_on_show(tp, items.get(f"{tp}.id"))
+            raw[f"lazy start {tp}"] = shown
+            if shown.get("terminal"):
+                term = terms[tp] = shown["terminal"]
+                items[f"{tp}.terminal"] = term
+                items[f"{tp}.cwd"] = shown.get("cwd")
+                items[f"{tp}.dead"] = shown.get("dead")
         if not term:
             # A tab with no terminal id at the snapshot (one still respawning): a failing row,
             # not a crash of the run.
@@ -2201,7 +2254,8 @@ def seeded(before):
                        and before.get(f"chat[{c['label']}].live") is True and len(before.get(f"chat[{c['label']}].prompts") or []) == 2
                        and len(before.get(f"chat[{c['label']}].page.transcript") or []) >= 4)
                       for c in CHATS],
-                   *[(f"terminal agent {t['label']} reports to its hook and answers", t["hook"] == "yes"
+                   *[(f"terminal agent {t['label']} reports to its hook (none for agy with --agy-no-hooks) and answers",
+                      (t["hook"] == "yes") != (opts.agy_no_hooks and t["provider"] == "agy")
                       and before.get(f"tagent[{t['label']}].live") is True and before.get(f"tagent[{t['label']}].signed_in") is True)
                      for t in TAGENTS],
                    (f"{AGENTS_N} chats per harness", len(CHATS) == AGENTS_N * len(CHAT_PROFILES)),
