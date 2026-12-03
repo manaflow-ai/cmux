@@ -59,6 +59,8 @@ final class PageFloatingOverlays {
         var mouseRect: NSRect?
         /// The constraint that holds it `lift` above the page's bottom inset while presented.
         var bottom: NSLayoutConstraint?
+        /// Taken off screen because its page does not show (``PageOverlayPresence``).
+        var isParked = false
     }
 
     private var cards: [Card] = []
@@ -66,6 +68,9 @@ final class PageFloatingOverlays {
     private var pagesObserver: (any NSObjectProtocol)?
     /// Where `browserChildWindowPagesNeedUpdate` arrives (the default center; a test injects its own).
     private let notifications: NotificationCenter
+    /// The clock the cards that end on their own run on (the notice: ``BrowserNoticeView/shownDuration``);
+    /// a test injects a manual one.
+    var clock: any Clock<Duration> = ContinuousClock()
 
     init(page: NSView, notifications: NotificationCenter = .default) {
         self.page = page
@@ -136,7 +141,10 @@ final class PageFloatingOverlays {
     func sync() {
         guard !cards.isEmpty, let page else { return }
         guard let window = page.window, !page.isHiddenOrHasHiddenAncestor else {
-            for index in cards.indices where !holdInPlace(index, in: page.window) { dismiss(index) }
+            for index in cards.indices where !holdInPlace(index, in: page.window) {
+                dismiss(index)
+                setOnScreen(index, false)
+            }
             return
         }
         let clip = page.convert(page.bounds, to: nil)
@@ -150,6 +158,7 @@ final class PageFloatingOverlays {
             let off = view.isHidden || !shown.showsAny(of: placedRect(of: cards[index], in: clip))
             if off, !holdInPlace(index, in: window) {
                 dismiss(index)
+                setOnScreen(index, false)
                 continue
             }
             if off { continue }
@@ -159,6 +168,7 @@ final class PageFloatingOverlays {
             let waits = (view as? BrowserCookieImportCard)?.waitsForFocus == true
             if waits, cards[index].handle == nil { continue }
             if view.themeScope !== scope { scope.root(view) }
+            var presented = false
             if let handle = cards[index].handle, !handle.isDismissed, view.window?.parent === window {
                 handle.update(paneClip: clip)
             } else {
@@ -172,6 +182,8 @@ final class PageFloatingOverlays {
                 let handle = WindowOverlayHost.host(for: window).present(view, options: options)
                 cards[index].handle = handle
                 cards[index].isWaiting = false
+                presented = true
+                setOnScreen(index, true)
                 if let holder = view.superview {
                     cards[index].bottom = pin(view, in: holder, lift: cards[index].lift, placement: cards[index].placement)
                 }
@@ -189,7 +201,17 @@ final class PageFloatingOverlays {
             let anchor = NSRect(x: clip.minX + solved.minX, y: clip.minY + solved.minY, width: solved.width, height: solved.height)
             handle.update(anchor: anchor)
             cut(index, at: anchor, to: shown, handle: handle)
+            // A card that appears under a still pointer gets no enter event: hover is computed again now that
+            // it is placed, as the toast host does (the notice then holds at once).
+            if presented { PointerHover.refresh(in: view.window) }
         }
+    }
+
+    /// Tells a card that cares (``PageOverlayPresence``) it went off screen with its page, or came back.
+    private func setOnScreen(_ index: Int, _ onScreen: Bool) {
+        guard cards[index].isParked == onScreen else { return }
+        cards[index].isParked = !onScreen
+        (cards[index].view as? any PageOverlayPresence)?.pageOverlayOnScreenChanged(onScreen)
     }
 
     /// Cuts the card at `frame` (window coordinates) to what its page shows: a mask of the shown
