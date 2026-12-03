@@ -1120,7 +1120,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             if now - probeLast > 2 {
                 probeLast = now
                 let line = probeCounts.keys.sorted().map { "\($0)=\(probeCounts[$0]!)/\(String(format: "%.1f", probeMs[$0]!))ms" }.joined(separator: " ")
-                let text = "FRAMELOG PLPROBE rows=\(order.count) rested=\(restedReorders) full=\(fullApplies) edits=\(membershipApplies) restores=\(restores) \(line)"
+                let text = "FRAMELOG PLPROBE rows=\(order.count) rested=\(restedReorders) full=\(fullApplies) edits=\(membershipApplies) restores=\(restores) resized=\(resizedValueApplies) heldAbove=\(heldArrivalsAbove) \(line)"
                 os.Logger(subsystem: "dev.cmux.mobile", category: "frames").log("\(text, privacy: .public)")
                 collectionView.accessibilityValue = text
             }
