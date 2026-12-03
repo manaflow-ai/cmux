@@ -83,6 +83,11 @@
 //!   forwarding for either. Nor `_acpmux/native_history`, which reads a
 //!   chat's older turns from its Claude Code transcript (`hub/native_history.rs`).
 //!
+//! A paired phone whose Full-access setting is on is not Web here: it is served as the Mac
+//! app's pane (`Origin::LocalApp`, proven by its own `ConnAuth::Device`, `pairing.rs`
+//! `origin_of`), with every rule above that LocalApp has. Owner-approved (Aziz, 2026-12-03):
+//! the phone's agent chat is the Mac app's, one to one. With the setting off it is Web again.
+//!
 //! The unix socket keeps today's behavior.
 
 use crate::no_panic::JsonExt;

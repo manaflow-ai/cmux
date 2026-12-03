@@ -15,9 +15,13 @@
 //! - `phone`: a phone paired with the Mac app, which the app's mobile host
 //!   (cmux-mobile-host) splices to this daemon. Never from a ticket: only
 //!   the person issues one (`_acpmux/pair_issue`), and the app holds it in
-//!   memory for that phone's link. Its connections are served as
-//!   `Origin::Web`, with every rule the shared dashboard token has, but they
-//!   name the phone, so its own Full-access setting (below) can cover them.
+//!   memory for that phone's link. While its Full-access setting (below) is
+//!   on, its connections are served with the Mac app's own rules
+//!   (`Origin::LocalApp`, `server/pairing.rs` `origin_of`; Aziz, 2026-12-03:
+//!   the phone's agent chat is the Mac app's, one to one). With it off they
+//!   are served as `Origin::Web`, with every rule the shared dashboard token
+//!   has, naming the phone. A change of the setting ends the phone's open
+//!   connections (`Pairing::ended`), so the next one has the new rules.
 //!
 //! A ticket is a bearer secret: single use, short-lived (15 minutes by
 //! default), revocable, and stored here only as its SHA-256. A device

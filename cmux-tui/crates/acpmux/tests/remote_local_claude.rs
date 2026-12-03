@@ -335,8 +335,8 @@ async fn an_unpaired_or_other_account_client_is_still_refused() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// Removing the phone in Settings revokes its credential: its very next request is refused, on
-/// a connection still open too, as a revoked machine's Full-access setting is.
+/// Removing the phone in Settings revokes its credential: its open connection ends at once (it
+/// was served with the Mac app's rules, read at its start), and the credential opens no other.
 #[tokio::test]
 async fn a_removed_phone_is_refused() {
     let d = dir("removed");
@@ -349,15 +349,20 @@ async fn a_removed_phone_is_refused() {
     let r = phone.prompt(&s, "before").await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
     hub.pairing.revoke(&id).unwrap();
-    let r = phone.prompt(&s, "after").await;
-    assert_eq!(reason(&r), "remote.local_claude_session", "{r}");
+    let closed = tokio::time::timeout(Duration::from_secs(10), async {
+        while phone.1.recv().await.is_some() {}
+    })
+    .await;
+    assert!(closed.is_ok(), "the removed phone's connection stayed open");
+    assert!(hub.pairing.device_for(&token).is_none());
     let _ = std::fs::remove_dir_all(&d);
 }
 
 /// The chat runs in the mode the Mac gave it, one that does not ask included (the stand-in Claude
 /// starts in `bypassPermissions`): the phone's own Full-access setting, on by default and the
-/// person's switch, is what lets it drive such a chat. Turned off, the phone is still not refused
-/// as a remote device (D13), but the Web's asking-mode rule holds it again at its next request.
+/// person's switch, is what lets it drive such a chat (it is served with the Mac app's rules).
+/// Turned off, its open connection ends; the phone's next connection is still not refused as a
+/// remote device (D13), but the Web's asking-mode rule holds it again.
 #[tokio::test]
 async fn the_phones_full_access_setting_off_puts_the_asking_rule_back() {
     let d = dir("phone-off");
@@ -370,6 +375,12 @@ async fn the_phones_full_access_setting_off_puts_the_asking_rule_back() {
     let r = phone.prompt(&s, "on").await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
     hub.pairing.set_full_access(&id, false).unwrap();
+    let closed = tokio::time::timeout(Duration::from_secs(10), async {
+        while phone.1.recv().await.is_some() {}
+    })
+    .await;
+    assert!(closed.is_ok(), "the phone's connection outlived its rules");
+    let mut phone = Client::device(&hub, &token, false);
     let r = phone.prompt(&s, "off").await;
     assert_eq!(reason(&r), "remote.mode_not_asking", "{r}");
     let _ = std::fs::remove_dir_all(&d);

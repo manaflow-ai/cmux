@@ -237,10 +237,11 @@ async fn a_peer_daemons_claim_counts_only_on_its_own_link() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// Review F1: what B was told about the phone is taken back with the phone's own setting. A's
-/// person turns its Full access off, then removes it: B hears it from A
-/// (`_acpmux/owner_phone_changed`) and holds a turn the phone started there at its next tool,
-/// as A does for its own chats (`Hub::hold_policies_again`, the remote floor).
+/// Review F1: what B was told about the phone is taken back with the phone's own setting. With
+/// its Full access on, the phone is served on A with the Mac app's rules and reaches B as A's
+/// app does (`via: app`), vouched for as nobody. With it off, A holds it to the Web's rules and
+/// vouches for it to B; A's person removing it then takes it back on B too
+/// (`_acpmux/owner_phone_changed`), which holds a turn the phone started there at its next tool.
 #[tokio::test]
 async fn turning_the_phone_off_or_removing_it_on_its_mac_takes_it_back_on_the_peer() {
     let (a, b, _id, dirs) = two_daemons("revoke").await;
@@ -248,14 +249,15 @@ async fn turning_the_phone_off_or_removing_it_on_its_mac_takes_it_back_on_the_pe
     let mut phone = Client::device(&a, &token);
     let r = phone.prompt("b/coord", "hello", json!({})).await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
-    let vouched = b.pairing.vouched_for_tests();
-    assert_eq!(vouched.len(), 1, "{vouched:?}");
-    assert!(vouched[0].0.ends_with(&format!("/{}", device.id)) && vouched[0].1, "{vouched:?}");
+    assert!(b.pairing.vouched_for_tests().is_empty(), "the app's rules need no vouching");
     let mut mac = Client::new(&a, Origin::Local, ConnAuth::LocalSocket);
     let r = mac.call("_acpmux/pair_set", json!({"id": device.id, "fullAccess": false})).await;
     assert!(r.get("error").is_none(), "{r}");
+    let mut phone = Client::device(&a, &token);
+    phone.prompt("b/coord", "off", json!({})).await;
     let vouched = b.pairing.vouched_for_tests();
-    assert!(vouched.len() == 1 && !vouched[0].1, "Full access off on A is off on B: {vouched:?}");
+    assert_eq!(vouched.len(), 1, "{vouched:?}");
+    assert!(vouched[0].0.ends_with(&format!("/{}", device.id)) && !vouched[0].1, "{vouched:?}");
     assert!(!b.pairing.full_access(&vouched[0].0) && b.pairing.own_phone(&vouched[0].0));
     let r = mac.call("_acpmux/pair_revoke", json!({"id": device.id})).await;
     assert!(r.get("error").is_none(), "{r}");

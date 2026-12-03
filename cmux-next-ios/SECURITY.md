@@ -1326,9 +1326,10 @@ link, including another account's dial refused).
   (`web_modes::BRIDGE_ASKING_MODES`; cmux-codex-acp c30e6489: approval policy
   `untrusted`, workspace-write sandbox), also as a new handoff target. The
   codex-acp adapter and opencode stay refused.
-- **The phone's narrowing.** cmux-mobile-host's `acpmux` service refuses any
+- **The phone's narrowing (removed 2026-12-03, see "The phone's agent chat is the
+  Mac app's" below).** cmux-mobile-host's `acpmux` service refused any
   `session/set_mode` or `session/set_config_option {configId: "mode"}` whose
-  mode is not `default`, `plan` or `ask` (`acpmux_policy.rs`), answering the
+  mode was not `default`, `plan` or `ask` (`acpmux_policy.rs`), answering the
   phone with a JSON-RPC error. So a phone keeps every agent it drives in a mode
   that asks; each tool approval reaches the person and an Allow needs the phone's
   approval-key signature (no Face ID since 2026-11-04). Tests: acpmux `a_remote_device_starts_the_codex_bridge_in_its_asking_mode`,
@@ -1469,6 +1470,36 @@ and rules match last-wins. Custom tools, plugins, MCP tools and command template
 outside the edit/bash/webfetch asks (details and source paths in `verify/parity-mac.md`
 round 3 and `web_modes::REFUSED_FAMILIES`). The remote row's reason now says this:
 "opencode's own settings on this Mac can let it edit and run commands without asking".
+
+## The phone's agent chat is the Mac app's (`ios-next/agent-chat-from-phone`, 2026-12-03)
+
+Owner-approved (Aziz, 2026-12-03): "make agent GUI chat fully working with everything enabled
+without the need for any work on mac side ... users must be able to see EVERYTHING on their
+macs including all directories", and the phone is one to one with the Mac GUI: no guardrail,
+confirm step or reduced default the Mac app lacks.
+
+- **What changed.** acpmux serves a paired phone whose Full-access setting is on (the default
+  for a phone, the person's switch in Settings > Mobile) with the Mac app's own rules
+  (`server/pairing.rs` `origin_of`: `Origin::LocalApp`, proven by the phone's own credential,
+  `ConnAuth::Device`). The phone then has what the app's pane has: every chat of acpmux and the
+  device's chat index (every Claude Code, Codex and other agent chat on the Mac, opened in cmux or
+  not, `_acpmux/chats*`, `_acpmux/chat_open`, `_acpmux/chat_transcript`, `_acpmux/chat_fork`),
+  any folder of the Mac (`_acpmux/directories`, a page at a time, hidden names when asked), any
+  permission policy and mode the app may set, folder trust answered from the phone
+  (`acp.trust.set`), and the app's start (no `ask` policy forced: acpmux's own start level, the
+  person's default permission mode, as on the Mac). `initialize` says so (`appRules: true`).
+- **The phone's narrowing is gone.** cmux-mobile-host's `acpmux` service no longer holds a phone
+  to asking modes, free config options or the current-mode check; it keeps only the person's
+  own per-chat iPhone Remote Control exposure (unset: every chat). acpmux alone decides.
+- **The switch still narrows.** With the phone's Full access off, acpmux serves it with the Web's
+  rules again (asking policy and modes, Web folder roots, no chat index, no folder listing, no
+  trust answer). A change of the setting, or removing the phone, ends its open connections at
+  once, so its next connection is served under the new rules (`Pairing::ended`).
+- **Peers.** A phone with the app's rules reaches a peer of this Mac as this Mac's app does
+  (`via: app`); with Full access off it reaches it as before (`via: web`, vouched for).
+- **Uploads** keep their capability-scoped Web upload path (`Conn::app_phone`).
+- Tests: acpmux `tests/phone_app_rules.rs`, `directory_listing_tests.rs`, `remote_local_claude.rs`
+  (a removed phone's or a turned-off phone's connection ends); hostd `acpmux_policy::tests`.
 
 ## Test-only pairing seed (DEBUG builds)
 
