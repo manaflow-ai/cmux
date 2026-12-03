@@ -81,6 +81,8 @@ export interface ScopeRequest {
   reason: string;
   risk: ScopeRisk;
   optional: boolean;
+  /** Whether the Install click grants it (the owner's mark); absent from an older owner: it does. */
+  granted_on_install?: boolean;
 }
 
 export interface AppVersion {
@@ -133,6 +135,9 @@ export interface AppDetail extends CatalogApp {
   contributes?: AppContribution[];
   /** Where the app's server runs; absent for an app with no `deploy` block. */
   deploy?: AppDeploy;
+  /** The scopes above as one value: the install sends it back, and the owner refuses the install
+   * if the app asks for other scopes by then. */
+  scopes_digest?: string;
 }
 
 /** One row of `cmux.apps.installed.list`. */
