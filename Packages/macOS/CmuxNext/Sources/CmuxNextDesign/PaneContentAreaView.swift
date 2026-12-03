@@ -19,6 +19,9 @@ import QuartzCore
 /// One exception, which a kind states (``PaneKeyResizeHeld``; today the Home): its view keeps the size it had when the
 /// hold began, on the hold's edges, and takes the area's size once, when the hold ends.
 public final class PaneContentAreaView: NSView {
+    /// No view shows here (a tab's view, a kept picture, a launch image), once `leaving` is gone: hidden parked tabs do not count.
+    public func showsNothing(without leaving: NSView? = nil) -> Bool { !subviews.contains { $0 !== leaving && !$0.isHidden } }
+
     /// The Chromium hosts inside this area that read its clip.
     public let chromeClipReaders = FrameNoticeReaders()
     private weak var chromeClipRoot: NSView?
@@ -275,6 +278,9 @@ public final class PaneContentAreaView: NSView {
     /// size, as for the containers that were there when the hold began.
     public override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)
+        // What shows here has its own layer from the frame it joins (a drop's turn), as a terminal's host and a
+        // browser's chrome ask for themselves; an agent chat or an internal page did not, and showed none until a display.
+        subview.wantsLayer = true
         guard let heldSize, let hold, let follower = subview as? any PaneMotionHoldFollowing, follows(follower),
               handed.insert(ObjectIdentifier(follower)).inserted else { return }
         follower.followPaneMotion(hold, heldSize: heldSize)
@@ -287,6 +293,8 @@ public final class PaneContentAreaView: NSView {
     /// A container that leaves during a hold (a tab moved to another pane) hears no more of it.
     public override func willRemoveSubview(_ subview: NSView) {
         super.willRemoveSubview(subview)
+        // The last view that shows here leaves (a drop moved it to another pane) while the pane leaves: it hides now.
+        if showsNothing(without: subview), let leaving = leavingPane { leaving.leavingPaneLostItsContent() }
         guard handed.remove(ObjectIdentifier(subview)) != nil, let follower = subview as? any PaneMotionHoldFollowing else { return }
         follower.followPaneMotion(nil, heldSize: nil)
     }
