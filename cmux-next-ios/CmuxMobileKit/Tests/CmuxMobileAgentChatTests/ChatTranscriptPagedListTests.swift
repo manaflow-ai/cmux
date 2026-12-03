@@ -18,9 +18,12 @@ import UIKit
         let scroll: UIScrollView
         let window: UIWindow
 
-        func settle() {
+        /// Frames pass: the list's reloads and the store's reads run as main-actor tasks, which a
+        /// run loop spun inside this test's own main-actor job never reaches (its reload count
+        /// stayed 0 at the fleet, unit5): each frame awaits, so they run.
+        func settle() async {
             for _ in 0 ..< 8 {
-                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                try? await Task.sleep(for: .milliseconds(20))
                 controller.view.layoutIfNeeded()
                 CATransaction.flush()
             }
@@ -39,7 +42,7 @@ import UIKit
     }
 
     /// Turns `turns` shown; with `earlier`, older history waits on the Mac.
-    func transcript(turns: Range<Int> = 0 ..< 60, earlier: Bool = false) throws -> Transcript {
+    func transcript(turns: Range<Int> = 0 ..< 60, earlier: Bool = false) async throws -> Transcript {
         let source = SmoothChatTests.Silent()
         let store = AgentChatStore(source: source)
         store.nextFrame = nil
@@ -56,7 +59,7 @@ import UIKit
         controller.view.layoutIfNeeded()
         let scroll = try #require(controller.view.subviews.lazy.compactMap { $0 as? ChatTranscriptCollectionView }.first)
         for _ in 0 ..< 100 where scroll.contentSize.height < 4000 {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            try? await Task.sleep(for: .milliseconds(20))
             controller.view.layoutIfNeeded()
         }
         try #require(scroll.contentSize.height >= 4000, "content measured \(scroll.contentSize.height)")
@@ -65,8 +68,8 @@ import UIKit
 
     /// Review of #73142, finding 1: the layout holds its link to PagedList weakly, and the list freed it
     /// at init, so no correction or size the layout made reached the shift measure.
-    @Test func theTranscriptsLayoutStaysLinkedToPagedList() throws {
-        let transcript = try transcript()
+    @Test func theTranscriptsLayoutStaysLinkedToPagedList() async throws {
+        let transcript = try await transcript()
         defer { transcript.window.isHidden = true }
         #expect(transcript.controller.transcriptList.layout.link != nil)
     }
@@ -75,8 +78,8 @@ import UIKit
     /// redraws its shown rows. It had just dropped their native layouts, so a reconfigure dequeued a
     /// SwiftUI cell for a row on screen as a native one, which UIKit throws on. They get new cells, and
     /// every shown row draws the new store's content.
-    @Test func aReplacedSessionWithTheSameTurnsRedrawsWithNewCells() throws {
-        let transcript = try transcript()
+    @Test func aReplacedSessionWithTheSameTurnsRedrawsWithNewCells() async throws {
+        let transcript = try await transcript()
         defer { transcript.window.isHidden = true }
         let list = transcript.controller.transcriptList
         let shown = list.visibleRowIDs
@@ -87,7 +90,7 @@ import UIKit
         replay.nextFrame = nil
         replay.apply(.batch((0..<60).flatMap { SmoothChatTests.turn($0) }))
         list.show(store: replay)
-        transcript.settle()
+        await transcript.settle()
         #expect(list.snapshotApplies > applies, "the replaced session's rows are applied again")
         // UIKit may hand a reloaded row the same cell object back from its reuse pool: what counts is
         // that each shown row was dequeued and configured again for the new store (its pool is
@@ -103,34 +106,34 @@ import UIKit
     /// while the collection view still held the old rows (a layout pass then read rows that did not
     /// exist), and only the last reload's redraws reached the apply, so a replaced session's rows
     /// kept the old session's cells.
-    @Test func updatesWhileOffScreenWaitAndApplyTogetherOnReturn() throws {
-        let transcript = try transcript()
+    @Test func updatesWhileOffScreenWaitAndApplyTogetherOnReturn() async throws {
+        let transcript = try await transcript()
         defer { transcript.window.isHidden = true }
         let list = transcript.controller.transcriptList
         let held = list.collectionView.numberOfItems(inSection: 0)
         // A screen is pushed over the chat: its view leaves the window.
         let cover = UIViewController()
         transcript.window.rootViewController = cover
-        transcript.settle()
+        await transcript.settle()
         try #require(list.collectionView.window == nil)
         // Turns stream in, then the session is replaced (a replay with the same turn ids), then a
         // token lands: three reloads while away.
         transcript.store.apply(.batch((60..<63).flatMap { SmoothChatTests.turn($0) }))
-        transcript.settle()
+        await transcript.settle()
         let replay = AgentChatStore(source: SmoothChatTests.Silent())
         replay.nextFrame = nil
         replay.apply(.batch((0..<63).flatMap { SmoothChatTests.turn($0) }))
         list.show(store: replay)
-        transcript.settle()
+        await transcript.settle()
         replay.apply(.batch(SmoothChatTests.turn(63, finished: false)))
-        transcript.settle()
+        await transcript.settle()
         #expect(list.layout.items.count == list.collectionView.numberOfItems(inSection: 0),
                 "off screen the layout counts \(list.layout.items.count) rows, the collection view \(list.collectionView.numberOfItems(inSection: 0))")
         #expect(list.collectionView.numberOfItems(inSection: 0) == held, "nothing applied off screen")
         // Back on screen: the latest update applies, and every shown row is drawn for the new store.
         transcript.window.rootViewController = transcript.controller
         transcript.controller.view.layoutIfNeeded()
-        transcript.settle()
+        await transcript.settle()
         #expect(list.layout.items.count == list.collectionView.numberOfItems(inSection: 0))
         #expect(list.collectionView.numberOfItems(inSection: 0) > held, "the turns that came while away show")
         let unconfigured = list.visibleRowIDs.filter { list.lookup.shownPool[$0] == nil }
@@ -138,14 +141,14 @@ import UIKit
         #expect(unconfigured.isEmpty, "rows \(unconfigured) still show the old session's cells")
     }
 
-    @Test func anOlderPageAboveAReaderMovesNothingTheyRead() throws {
-        let transcript = try transcript(turns: 30 ..< 90, earlier: true)
+    @Test func anOlderPageAboveAReaderMovesNothingTheyRead() async throws {
+        let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
         defer { transcript.window.isHidden = true }
         transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 3, animated: false)
-        transcript.settle()
+        await transcript.settle()
         let before = try #require(transcript.reading())
         transcript.store.apply(.earlierPage((0 ..< 30).flatMap { SmoothChatTests.turn($0) }, hasEarlier: true))
-        transcript.settle()
+        await transcript.settle()
         let after = try #require(transcript.controller.transcriptList.cell(for: before.id))
         let moved = (after.frame.minY - transcript.scroll.contentOffset.y) - before.y
         #expect(abs(moved) <= 0.5, "an older page moved the row being read \(moved) pt")
@@ -153,33 +156,33 @@ import UIKit
 
     /// Review of #73142, finding 3: a page that brought no new turns left the older edge at `.loading`
     /// (nothing reloads after it), and PagedList asks for pages only at `.more`: reading ahead stopped.
-    @Test func readingAheadGoesOnAfterAPageThatBroughtNothingNew() throws {
-        let transcript = try transcript(turns: 0 ..< 40, earlier: true)
+    @Test func readingAheadGoesOnAfterAPageThatBroughtNothingNew() async throws {
+        let transcript = try await transcript(turns: 0 ..< 40, earlier: true)
         defer { transcript.window.isHidden = true }
         transcript.controller.scrollTranscript(toContentY: 0, animated: false)
-        transcript.settle()
+        await transcript.settle()
         let asked = transcript.source.earlierHistoryRequests
         #expect(asked > 0, "the reader at the oldest row asks for the page before it")
         // A streamed token reloads the list while that page is on its way.
         transcript.store.apply(.batch(SmoothChatTests.turn(40, finished: false)))
-        transcript.settle()
+        await transcript.settle()
         transcript.store.apply(.earlierPage([], hasEarlier: true))
-        transcript.settle()
+        await transcript.settle()
         transcript.scroll.contentOffset.y += 1
-        transcript.settle()
+        await transcript.settle()
         #expect(transcript.source.earlierHistoryRequests > asked, "after an empty page the next scroll step asks again")
     }
 
-    @Test func newTurnsBelowAReaderScrolledUpMoveNothingAndCountAsUnseen() throws {
-        let transcript = try transcript()
+    @Test func newTurnsBelowAReaderScrolledUpMoveNothingAndCountAsUnseen() async throws {
+        let transcript = try await transcript()
         defer { transcript.window.isHidden = true }
         transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 2, animated: false)
-        transcript.settle()
+        await transcript.settle()
         #expect(!transcript.surface.following)
         let before = try #require(transcript.reading())
         let reloads = transcript.controller.transcriptList.applies
         transcript.store.apply(.batch((60..<63).flatMap { SmoothChatTests.turn($0) }))
-        transcript.settle()
+        await transcript.settle()
         #expect(transcript.controller.transcriptList.shownIDs.contains("a-t62"),
                 "the new turns reached the list (reloads \(transcript.controller.transcriptList.applies - reloads), store's last \(transcript.store.turns.last?.id ?? "-"), window \(transcript.scroll.window != nil))")
         let after = try #require(transcript.controller.transcriptList.cell(for: before.id))
@@ -188,7 +191,7 @@ import UIKit
         let list = transcript.controller.transcriptList
         #expect(list.newest.unseen > 0, "turns that landed below the reader count (following \(transcript.surface.following), away \(list.newest.isAway), newest shown \(list.shownIDs.suffix(2)), turns \(transcript.store.turns.count), offset \(transcript.scroll.contentOffset.y) of \(transcript.scroll.contentSize.height))")
         transcript.controller.scrollTranscript(toTop: false, animated: false)
-        transcript.settle()
+        await transcript.settle()
         #expect(transcript.controller.transcriptList.newest.unseen == 0, "back on the newest turn nothing is unseen")
     }
 }

@@ -190,9 +190,11 @@ import UIKit
         let scroll: UIScrollView
         let window: UIWindow
 
-        func settle(until done: () -> Bool = { false }) {
+        /// Frames pass, awaited: the list's reloads and the store's disk reads are main-actor tasks a
+        /// run loop spun inside this test's own job never runs.
+        func settle(until done: () -> Bool = { false }) async {
             for _ in 0 ..< 50 {
-                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                try? await Task.sleep(for: .milliseconds(20))
                 controller.view.layoutIfNeeded()
                 CATransaction.flush()
                 if done() { return }
@@ -211,7 +213,7 @@ import UIKit
         }
     }
 
-    func transcript(_ store: AgentChatStore) throws -> Transcript {
+    func transcript(_ store: AgentChatStore) async throws -> Transcript {
         store.nextFrame = nil
         let surface = AgentChatSurface()
         let controller = ChatTranscriptController(
@@ -224,26 +226,26 @@ import UIKit
         controller.view.layoutIfNeeded()
         let scroll = try #require(controller.view.subviews.lazy.compactMap { $0 as? ChatTranscriptCollectionView }.first)
         let transcript = Transcript(controller: controller, store: store, surface: surface, scroll: scroll, window: window)
-        transcript.settle { scroll.contentSize.height > 2000 }
+        await transcript.settle { scroll.contentSize.height > 2000 }
         return transcript
     }
 
-    @Test func aReaderScrollingUpThroughTheListHoldsTheWindowAndNothingTheyReadMoves() throws {
+    @Test func aReaderScrollingUpThroughTheListHoldsTheWindowAndNothingTheyReadMoves() async throws {
         // Turns taller than the read-ahead's share of a screen, so the list keeps the store's own
         // minimum on each side (shorter turns keep every turn within the read-ahead).
         let store = Self.longChat(500, replyBytes: 900)
-        let transcript = try transcript(store)
+        let transcript = try await transcript(store)
         defer { transcript.window.isHidden = true }
         var held = store.turns.count
         var worst: CGFloat = 0
         for _ in 0 ..< 200 where store.turnsOnDisk > 0 {
             transcript.controller.scrollTranscript(toContentY: 0, animated: false)
-            transcript.settle()
+            await transcript.settle()
             guard let before = transcript.reading() else { continue }
             // The page lands and the window trims below, with the reader at rest.
             let onDisk = store.turnsOnDisk
-            transcript.settle { store.turnsOnDisk < onDisk }
-            transcript.settle()
+            await transcript.settle { store.turnsOnDisk < onDisk }
+            await transcript.settle()
             held = max(held, store.turns.count)
             if let cell = transcript.controller.transcriptList.cell(for: before.id) {
                 worst = max(worst, abs((cell.frame.minY - transcript.scroll.contentOffset.y) - before.y))
@@ -260,19 +262,19 @@ import UIKit
         let list = transcript.controller.transcriptList
         let unseen = list.newest.unseen
         store.apply(.batch(SmoothChatTests.turn(500)))
-        transcript.settle()
+        await transcript.settle()
         #expect(list.newest.unseen == unseen + 1, "the turn behind the window counts (\(unseen) then \(list.newest.unseen))")
         let newerBefore = store.turnsOnDiskNewer
         transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height, animated: false)
-        transcript.settle { store.turnsOnDiskNewer < newerBefore }
-        transcript.settle()
+        await transcript.settle { store.turnsOnDiskNewer < newerBefore }
+        await transcript.settle()
         #expect(store.turnsOnDiskNewer < newerBefore, "near the bottom of the window the newer page reads back")
         #expect(list.newest.unseen == unseen + 1, "turns read back from disk counted as new (\(list.newest.unseen))")
 
         // Jump to latest brings the newest turn on screen.
         transcript.controller.scrollTranscript(toTop: false, animated: false)
-        transcript.settle { store.showsNewest && transcript.surface.following }
-        transcript.settle()
+        await transcript.settle { store.showsNewest && transcript.surface.following }
+        await transcript.settle()
         #expect(store.showsNewest)
         #expect(transcript.surface.following)
         #expect(list.newest.unseen == 0, "back on the newest turn nothing is unseen")
