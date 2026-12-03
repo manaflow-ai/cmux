@@ -759,10 +759,11 @@ folder_test!(a_worktree_chat_cancels_the_copy_and_resumes, Folder::Worktree, 13)
 folder_test!(a_submodule_chat_cancels_the_copy_and_resumes, Folder::Submodule, 14);
 folder_test!(a_plain_folder_chat_cancels_the_copy_and_resumes, Folder::Plain, 15);
 
-/// The same matrix with the move's driver cut instead of cancelled (one matrix, not two: this
-/// was `move_interrupt_matrix.rs`): the real `session move` CLI between two daemons, its
-/// process, its network or either daemon killed at each point, then the move asked again.
 mod driver_cut {
+    //! The same matrix with the move's driver cut instead of cancelled (one matrix, not two: this
+    //! was `move_interrupt_matrix.rs`): the real `session move` CLI between two daemons, its
+    //! process, its network or either daemon killed at each point, then the move asked again.
+    //!
     //! Move to a machine and back, interrupted every way a person or a network can interrupt it
     //! (Leo, 2026-12-03: "Make sure move to cloud and back is good and test it as thoroughly as you
     //! can cancelling it resuming it in between every which way"). Two real daemons, each the other's
@@ -1147,10 +1148,10 @@ mod driver_cut {
         let said = |r: &Result<Value, String>| if r.is_ok() { "moved" } else { "refused" };
         let (said_one, said_two) = (said(&one), said(&two));
         for r in [&one, &two] {
-            if let Err(why) = r {
-                if why.contains("ran past") {
-                    return Err(why.clone());
-                }
+            if let Err(why) = r
+                && why.contains("ran past")
+            {
+                return Err(why.clone());
             }
         }
         let (live, settled) = settle(&sides, &id).await?;
