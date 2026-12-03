@@ -8,8 +8,8 @@ import AppKit
 final class DraftPictureClick {
     /// How long a click waits for a second press; nil is the user's double-click interval. Tests shorten it.
     var delay: TimeInterval?
-    /// The queued callback checks this generation before opening. Keeping only the generation here lets replacing
-    /// or cancelling a click drop the previous callback without retaining a dispatch work item in the owner.
+    /// The queued callback checks this generation before opening: after a replace or cancel, the earlier callback
+    /// finds a stale generation and does nothing. The owner keeps only the number, never a queued work item.
     private var nextGeneration: UInt = 0
     private var pendingGeneration: UInt?
 
