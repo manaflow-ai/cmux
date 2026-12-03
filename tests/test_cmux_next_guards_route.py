@@ -77,12 +77,12 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertLess(float(args[args.index("--deadline") + 1]), 15 * 60 - 60)
         self.assertNotRegex(script, r"(?m)^\s*timeout\b")
         # A worker per core of the slot, not of the host: its cores, its cpu.max quota and 256 MiB of its memory each cap
-        # the count (96 workers on an elastic slot under 8 or 2 GiB ran into the deadline, jobs 143801484124 and
-        # 143704540939); a failed sizing gives 8, never the host's threads. The whole group and nothing else, every
-        # step past a red one.
+        # the count, the quota never under 8 (96 workers on an elastic slot under 8 or 2 GiB ran into the deadline,
+        # jobs 143801484124 and 143704540939; a cpu.max can read 1 CPU for a tick); a failed sizing gives 8, never the
+        # host's threads. The whole group and nothing else, every step past a red one.
         self.assertIn('--jobs "$workers"', call)
         self.assertIn('workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --mib-per-job 256 --cpu-quota '
-                      '--max "$(getconf _NPROCESSORS_ONLN)") \\\n  && [ -n "$workers" ] || workers=8\n', script)
+                      '--quota-floor 8 --max "$(getconf _NPROCESSORS_ONLN)") \\\n  && [ -n "$workers" ] || workers=8\n', script)
         self.assertEqual(args[args.index("--group") + 1], "release-notary")
         self.assertEqual(args.count("--group"), 1)
         for flag in ("--step", "--skip-group", "--feat-routes", "--root"):
