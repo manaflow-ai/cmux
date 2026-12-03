@@ -151,6 +151,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var sawDeep = false
     /// A jump to the top asked for the newest (`finishJump`): they land at the top as at the Feed's.
     private var jumpReturn = false
+    /// A jump from deep waits for the newest to come from disk before the list moves
+    /// (`scrollToTop`): it lands on them, so the window's old top never shows at the Feed's top.
+    private var jumpWaitsForNewest = false
+    /// How long a jump waits for the newest before it goes up to the window's top anyway.
+    static let newestWait: TimeInterval = 2
     /// `pending` was taken from the store's rows with no newer events on disk: its commit shows the
     /// Feed's top (an older `pending` committed after the store took its last newer page does not).
     private var pendingShowsNewest = true
@@ -221,7 +226,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// Event rows handed to a snapshot's `reconfigureItems` (tests: FeedWebScrollFrameTests counts the rows resized per frame).
     private(set) var rowsReconfigured = 0
     /// A snapshot or a layout batch is still on its way (tests wait for it).
-    var hasPendingWork: Bool { applyScheduled || batchInFlight || edgeWaitsForRest }
+    var hasPendingWork: Bool { applyScheduled || batchInFlight || edgeWaitsForRest || jumpWaitsForNewest }
 
     init(context: FeedRowContext, swipe: FeedSwipeCoordinator, control: FeedListControl) {
         self.context = context
@@ -527,6 +532,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         committedAt = CACurrentMediaTime()
         defer {
             committing = wasCommitting
+            // The newest are in: the jump that waited for them lands, before the frame is drawn.
+            if jumpWaitsForNewest, store.newerOnDisk == 0 { landWaitingJump() }
             // Once this update is over and the list rests, the edges are checked from where the reader
             // is (a request skipped meanwhile, or rows this commit brought on screen, ask then).
             if edgeSkipped, store.olderOnDisk > 0 || store.newerOnDisk > 0 { waitForRestForEdges() }
@@ -1257,7 +1264,27 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     static let landingTryLimit = 3
 
     func scrollToTop(animated: Bool) {
-        guard let collectionView else { return }
+        guard let collectionView, !jumpWaitsForNewest else { return }
+        // Deep, with newer events on disk: the newest come back first, the rows the reader is on kept
+        // where they are meanwhile, and the jump lands once they are in (`landWaitingJump`). Going up
+        // first showed the window's old top for up to a third of a second before the newest replaced it.
+        if store.newerOnDisk > 0, !atOffsetTop(collectionView) {
+            jumpWaitsForNewest = true
+            jumpReturn = true
+            let around = visibleAnchor().flatMap { items[$0.id]?.createdAt ?? store.item(id: $0.id)?.createdAt }
+            trace("jump waits for the newest (\(store.newerOnDisk) on disk)")
+            store.restoreWindow(around: around)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.newestWait) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.jumpWaitsForNewest else { return }
+                    // The return did not come (the spill went away): the jump goes up as it would have.
+                    self.trace("the newest did not come: jump anyway")
+                    self.jumpWaitsForNewest = false
+                    self.scrollToTop(animated: animated)
+                }
+            }
+            return
+        }
         let top = CGPoint(x: 0, y: -collectionView.adjustedContentInset.top)
         let animates = animated && abs(collectionView.contentOffset.y - top.y) > 0.25
         landingTries = 0
@@ -1267,6 +1294,18 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // The count clears once the top holds (finishJump), so the pill keeps it through the jump
         // and keeps it when a touch stops the jump on the way.
         if !animates { finishJump() }
+    }
+
+    /// The newest a jump waited for are in: the list goes to the top in the same pass, with no animation
+    /// (the rows it would pass through are on disk), and the jump lands.
+    private func landWaitingJump() {
+        jumpWaitsForNewest = false
+        guard let collectionView else { return }
+        landingTries = 0
+        jumpingToTop = true
+        trace("newest in: land from \(Int(collectionView.contentOffset.y))")
+        collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
+        finishJump()
     }
 
     /// Lands the jump: the top, laid out until it holds; only then is the jump over and the count cleared.
@@ -1346,7 +1385,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // A jump clears the count when it lands (finishJump), not when it first touches the top.
         if top, !jumpingToTop { reachedTop() }
         // Left the top before a return to the newest it asked for began: the reader stays where they are.
-        if !atOffsetTop, !jumpingToTop {
+        if !atOffsetTop, !jumpingToTop, !jumpWaitsForNewest {
             store.cancelReturnToNewest()
             jumpReturn = false
         }
@@ -1839,6 +1878,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         trace("drag at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop)")
         jumpReturn = false
+        // A drag while a jump waits for the newest: the reader stays where they are (a return under
+        // way still brings the newest in, above them).
+        if jumpWaitsForNewest {
+            jumpWaitsForNewest = false
+            store.cancelReturnToNewest()
+        }
         // The person took over: a jump to the top in flight ends where they caught it.
         if jumpingToTop {
             jumpingToTop = false

@@ -376,6 +376,9 @@ public final class FeedStore {
     @ObservationIgnored private var pressureWaiting = false
     /// The person reached the top while a page load ran: the return runs when it ends.
     @ObservationIgnored private var wantsNewest = false
+    /// The time of the reader's row when a jump from deep asked for the newest (`restoreWindow(around:)`):
+    /// the return keeps the window's rows around it shown until the newest replace them, not its top.
+    @ObservationIgnored private var returnAround: Date?
     /// Ids `returnToNewest` holds outside `items` while it runs: a re-report never re-arrives them.
     @ObservationIgnored private(set) var returningIDs: Set<String> = []
     /// The most rows `returnToNewest` held at once (`items` and the pages it gathered), for tests.
@@ -953,6 +956,7 @@ public final class FeedStore {
             isLoadingNewer = false
             returningIDs = []
             wantsNewest = false
+            returnAround = nil
         }
         let directory = spill.directory
         let generation = newerGeneration
@@ -976,8 +980,13 @@ public final class FeedStore {
         spilledIDs.formUnion(windowIDs)
         spill.push(window)
         olderOnDisk += window.count
-        // On disk now: only the rows a reader at the top can see stay shown until the newest replace them.
-        let shown = Set(window.prefix(max(0, Self.memoryCap - Self.memoryLimit - pageSize)).map(\.id))
+        // On disk now: only the rows the reader can see stay shown until the newest replace them, the
+        // window's top, or the rows around the reader's when a jump from deep asked (`returnAround`).
+        let keep = max(0, Self.memoryCap - Self.memoryLimit - pageSize)
+        let from = returnAround.map { at in
+            max(0, min(window.count - keep, (window.firstIndex { $0.createdAt <= at } ?? window.count) - keep / 2))
+        } ?? 0
+        let shown = Set(window.dropFirst(from).prefix(keep).map(\.id))
         let showing = items.filter { shown.contains($0.id) || keepsOutsideWindow($0) }
         if showing != items { items = showing }
         returnPeakRows = items.count
@@ -1042,12 +1051,16 @@ public final class FeedStore {
     /// The list left its top before a return to the newest it asked for could start: it does not.
     public func cancelReturnToNewest() {
         wantsNewest = false
+        returnAround = nil
     }
 
     /// The person is back at the top: the rows brought back for scrolling go back to disk, and
     /// with newer events on disk the Feed returns to its newest (`returnToNewest`).
-    public func restoreWindow() {
+    /// `around`: the time of the row a reader deep in the window is on (a jump from there): the return
+    /// keeps the rows around it until the newest are in, so the list does not move before it lands.
+    public func restoreWindow(around anchor: Date? = nil) {
         if newerOnDisk > 0 {
+            if let anchor { returnAround = anchor }
             wantsNewest = true
             resumeReturnToNewest()
             return

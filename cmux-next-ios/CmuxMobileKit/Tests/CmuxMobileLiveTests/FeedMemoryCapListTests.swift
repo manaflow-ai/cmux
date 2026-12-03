@@ -81,11 +81,49 @@ import UIKit
         #expect(!rig.control.atTop, "the window's first row counts as the Feed's top with \(rig.store.newerOnDisk) newer events on disk")
         await rig.quiet()
         #expect(!rig.list.scrollViewShouldScrollToTop(table), "UIKit's own scroll to the top ran")
-        // The jump's animation, ended at the top: a non-animated set stops UIKit's animation (a plain
-        // assignment left it running, and its next frame moved the list off the top after the landing).
-        table.setContentOffset(CGPoint(x: 0, y: -table.adjustedContentInset.top), animated: false)
-        rig.list.scrollViewDidEndScrollingAnimation(table)
         try await rig.newest()
+    }
+
+    /// A jump from deep (the pill, or a status-bar tap) lands on the newest: no frame from the tap until
+    /// the list rests shows the list at its top with any row but the Feed's newest first, and that row
+    /// does not move once there (the jump went up first and showed the window's old top for up to a
+    /// third of a second before the newest from disk replaced it).
+    @Test(arguments: [false, true])
+    func aJumpFromDeepShowsOnlyTheNewestAtTheTop(statusBar: Bool) async throws {
+        let rig = try await Rig.deep({ FeedReadBackPillTests.item($0) }, reader: "e2700")
+        defer { rig.close() }
+        let table = rig.table
+        #expect(rig.store.newerOnDisk == 200)
+        if statusBar {
+            #expect(!rig.list.scrollViewShouldScrollToTop(table), "UIKit's own scroll to the top ran")
+        } else {
+            rig.control.scrollToTop()
+        }
+        var wrong: [String] = []
+        var rowY: [CGFloat] = []
+        var calm = 0
+        let deadline = Date().addingTimeInterval(20)
+        while calm < 30, Date() < deadline {
+            rig.update()
+            rig.window.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(16))
+            if table.contentOffset.y + table.adjustedContentInset.top <= 0.5 {
+                let top = FeedReadBackPillTests.topRow(table)
+                if top != "e2999" { wrong.append(top ?? "none") }
+                if let index = table.indexPathsForVisibleRows?.filter({ $0.section == 1 }).min() {
+                    rowY.append(table.rectForRow(at: index).minY - table.contentOffset.y)
+                }
+            }
+            let rests = rig.store.newerOnDisk == 0 && !rig.store.isLoadingNewer && !rig.list.hasPendingWork
+                && !rig.control.jumpingToTop && rig.control.atTop
+            calm = rests ? calm + 1 : 0
+        }
+        #expect(calm >= 30, "the jump never came to rest at the newest: newer=\(rig.store.newerOnDisk) atTop=\(rig.control.atTop); trace: \(table.accessibilityValue ?? "")")
+        #expect(wrong.isEmpty, "frames at the top showed \(Set(wrong).sorted().prefix(5)) first, not the newest (\(wrong.count) frames); trace: \(table.accessibilityValue ?? "")")
+        let slide = (rowY.max() ?? 0) - (rowY.min() ?? 0)
+        #expect(slide <= 0.5, "the first row moved \(slide) pt at the top")
+        #expect(FeedReadBackPillTests.topRow(table) == "e2999")
+        #expect(rig.store.items.count <= FeedStore.memoryCap)
     }
 
     /// A filter while deep (every tenth event an error): a newer page may add no row to show, so none
