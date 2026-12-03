@@ -256,7 +256,7 @@ class WorkflowShape(unittest.TestCase):
             git(seed, "add", "-A")
             git(seed, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "two")
             sha = git(seed, "rev-parse", "HEAD").strip()
-            git(tmp, "clone", "-q", "--bare", str(seed), str(tmp / "mirror.git"))
+            git_fixture_env.clone_repo(seed, tmp / "mirror.git", "--bare")
             run = step["run"].replace("/var/lib/cmux-git/cmux.git/objects", str(tmp / "mirror.git/objects")).replace(
                 "https://github.com/$GITHUB_REPOSITORY", "file://" + str(seed))
             ws = tmp / "ws"
@@ -1703,7 +1703,7 @@ class ScriptBehavior(unittest.TestCase):
     def test_pull_request_on_a_pool_mirror_unshallows_locally_without_a_deepen_fetch(self):
         base, head, own = self.pool_merge("11")
         mirror = self.tmp / "mirror.git"
-        subprocess.run(["git", "clone", "-q", "--mirror", str(self.remote), str(mirror)], check=True)
+        git_fixture_env.clone_repo(self.remote, mirror, "--mirror")
         work = self.pool_checkout("11", mirror)
 
         result = self.script(work, "prepare", "--event", "pull_request", "--head", head, "--base", base,
@@ -1718,7 +1718,7 @@ class ScriptBehavior(unittest.TestCase):
 
     def test_pull_request_on_a_stale_pool_mirror_deepens_from_the_remote(self):
         mirror = self.tmp / "mirror.git"
-        subprocess.run(["git", "clone", "-q", "--mirror", str(self.remote), str(mirror)], check=True)
+        git_fixture_env.clone_repo(self.remote, mirror, "--mirror")
         base, head, own = self.pool_merge("12")  # all of it newer than the mirror's sync
         work = self.pool_checkout("12", mirror)
 
@@ -2813,7 +2813,8 @@ class DeepenFallbackTests(unittest.TestCase):
     BUG = "BUG: builtin/pack-objects.c:5098: should_include_obj\nerror: pack-objects died of signal 6"
     LOCAL = BUG + "\nfatal: could not finish pack-objects to repack local links\nfatal: index-pack failed"
 
-    def run_deepen_fetch(self, failures: dict[str, str], alternates: str | None = None, aside_failures=None):
+    def run_deepen_fetch(self, failures: dict[str, str], alternates: str | None = None, aside_failures=None,
+                         on_call=None, fails_after_repack=True, state=None):
         module = load(SCRIPT)
         calls = []
         tmp = Path(tempfile.mkdtemp())
@@ -2829,8 +2830,14 @@ class DeepenFallbackTests(unittest.TestCase):
             if args[0] == "rev-parse":
                 return subprocess.CompletedProcess(args, 0, f"{alt}\n", "")
             calls.append(args)
+            if on_call:
+                on_call(args)
+            if args[0] == "repack":
+                return subprocess.CompletedProcess(args, 0, "", "")
             self.alternates_seen.append(alt.exists())
             table = failures if alt.exists() or aside_failures is None else aside_failures
+            if state and state.get("repacked") and not fails_after_repack:
+                table = {}
             stderr = next((err for flag, err in table.items() if flag in args), "")
             code = 128 if stderr else 0
             if check and code:
@@ -2863,9 +2870,55 @@ class DeepenFallbackTests(unittest.TestCase):
                                   aside_failures={"--filter=tree:0": "fatal: could not read from remote repository"})
         self.assertEqual(self.alternates_after, "/mirror/objects\n")
 
-    def test_a_local_links_abort_without_an_alternate_store_tries_blob_none(self):
+    def test_a_local_links_abort_without_an_alternate_store_promises_the_local_objects_and_fetches_again(self):
+        # 2026-12-03, job 144300068943: a plain actions/checkout (no alternate store) failed tree:0 and blob:none
+        # alike; blob:none never helped there, since both filters take the local-links path.
+        state = {"repacked": False}
+        calls = self.run_deepen_fetch({"--filter=tree:0": self.LOCAL}, on_call=lambda args: (
+            state.update(repacked=True) if args[0] == "repack" else None),
+            fails_after_repack=False, state=state)
+        self.assertEqual([c[0] if c[0] != "fetch" else c[4] for c in calls],
+                         ["--filter=tree:0", "repack", "--filter=tree:0"])
+
+    def test_a_local_links_abort_that_survives_the_promise_still_tries_blob_none(self):
         calls = self.run_deepen_fetch({"--filter=tree:0": self.LOCAL})
-        self.assertEqual([c[4] for c in calls], ["--filter=tree:0", "--filter=blob:none"])
+        self.assertEqual([c[0] if c[0] != "fetch" else c[4] for c in calls],
+                         ["--filter=tree:0", "repack", "--filter=tree:0", "--filter=blob:none"])
+
+    def test_a_shallow_checkout_with_no_alternate_store_deepens_with_this_git(self):
+        # The real git: a depth-2 checkout without a filter (actions/checkout), a shallow fetch of the head, then the
+        # tree:0 deepen. git 2.56 (d43b9acb05) aborts that deepen in index-pack's local-links repack; job 144300068943.
+        module = load(SCRIPT)
+        logged = []
+        module.log = logged.append
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        server = git_fixture_env.init_repo(tmp / "server", "-b", "main")
+        git(server, "config", "uploadpack.allowFilter", "true")
+        git(server, "config", "uploadpack.allowAnySHA1InWant", "true")
+        commit(server, {"top": "0\n"}, "root")
+        commits(server, [({f"d{n % 7}/e/f": f"{n}\n", "top": f"{n}\n"}, f"main {n}") for n in range(40)])
+        git(server, "branch", "side")
+        commits(server, [({f"d{n % 7}/e/f": f"{n}\n", "top": f"{n}\n"}, f"main {n}") for n in range(40, 60)])
+        git(server, "checkout", "-q", "side")
+        commits(server, [({f"s/x{n % 3}": f"{n}\n"}, f"side {n}") for n in range(10)])
+        git(server, "merge", "-q", "--no-edit", "main")
+        head = git(server, "rev-parse", "HEAD")
+        git(server, "checkout", "-q", "main")
+        commits(server, [({f"d{n % 7}/e/f": f"{n}\n", "top": f"{n}\n"}, f"main {n}") for n in range(60, 80)])
+        base = git(server, "rev-parse", "HEAD")
+        work = git_fixture_env.init_repo(tmp / "work")
+        git(work, "remote", "add", "origin", f"file://{server}")
+        git(work, "fetch", "-q", "--no-tags", "--depth=2", "origin", f"+{base}:refs/remotes/origin/main")
+        git(work, "checkout", "-q", "--force", "-B", "main", "refs/remotes/origin/main")
+        wants = [f"+{head}:{module.HEAD_REF}", f"+{base}:{module.BASE_REF}"]
+        git(work, "fetch", "-q", "--no-tags", "--depth=2", "origin", *wants)
+
+        module.deepen_fetch(work, "origin", "--deepen=32", wants)
+
+        self.assertTrue(git(work, "merge-base", head, base))
+        # commits only: the blob:none fallback brings every passed commit's trees (835 s on 2026-11-23)
+        self.assertFalse([line for line in logged if module.DEEPEN_FALLBACK_FILTER in line], logged)
 
     def test_a_clean_deepen_fetches_once(self):
         self.assertEqual(len(self.run_deepen_fetch({})), 1)
