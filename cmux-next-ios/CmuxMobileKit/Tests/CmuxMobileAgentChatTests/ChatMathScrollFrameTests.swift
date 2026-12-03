@@ -407,9 +407,10 @@ import UIKit
         await Self.wait(seconds: 2, in: rig.window) { host.waitingHeight == nil }
         #expect(host.waitingHeight == nil, "the held height did not go in once the transcript rested")
         #expect(!WebMarkdownPlaces.shared.isMoving(host.scroller), "the transcript still read as moving")
-        await Self.wait(seconds: 2, in: rig.window) { abs(host.bounds.height - height) < abs(before - height) - 1 }
-        #expect(abs(host.bounds.height - height) < abs(before - height) - 1,
-                "the held height went out of its slot but the body never took it: \(before) -> \(host.bounds.height), drawn \(height)")
+        // The body's frame is its content height (`WebMarkdownView`, no collapsed cap in the transcript).
+        await Self.wait(seconds: 2, in: rig.window) { abs(host.bounds.height - height) <= 1 }
+        #expect(abs(host.bounds.height - height) <= 1,
+                "the held height went out of its slot but the body did not take it: \(before) -> \(host.bounds.height), drawn \(height)")
     }
 
     /// The renderer's whole cap in use and bodies on screen waiting for a web view, through drags at listperf's
