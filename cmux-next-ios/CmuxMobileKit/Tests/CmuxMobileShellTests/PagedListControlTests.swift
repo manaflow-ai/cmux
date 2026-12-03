@@ -71,6 +71,11 @@ import UIKit
         }
 
         var topEdge: CGFloat { list.adjustedContentInset.top }
+
+        isolated deinit {
+            // A finished case leaves no visible window behind for the next one.
+            window.isHidden = true
+        }
     }
 
     @Test func aRowScrollsToTheTopWithoutAnimation() throws {
@@ -166,6 +171,62 @@ import UIKit
         #expect(!host.controller.isSeeking)
     }
 
+    /// A completion that asks for a scroll that ends at once (a jump) still supersedes the scroll it
+    /// ended: the list stays on the jump's row, the asked-for scroll is interrupted.
+    @Test func aJumpAskedFromACompletionWinsOverTheScrollItEnded() throws {
+        let host = Host()
+        var a: [PagedListScrollResult] = [], b: [PagedListScrollResult] = [], c: [PagedListScrollResult] = []
+        host.control.scrollTo(150, at: .top, animated: true) { result in
+            a.append(result)
+            host.control.scrollTo(40, at: .top, animated: false) { c.append($0) }
+        }
+        host.control.scrollTo(100, at: .top, animated: true) { b.append($0) }
+        #expect(a == [.interrupted])
+        #expect(c == [.arrived])
+        #expect(b == [.interrupted])
+        #expect(!host.controller.isSeeking)
+        host.settle()
+        let frame = try #require(host.control.frame(of: 40))
+        #expect(abs(frame.minY - host.topEdge) <= 0.5, "row 40's top is at \(frame.minY)")
+    }
+
+    /// A completion that asks again from a path that interrupted it (a finger, the newest-rows jump)
+    /// is refused: the finger or the jump owns the offset (review r3 of #73117, M1).
+    @Test func aScrollAskedFromAnInterruptingFingerIsRefused() {
+        let host = Host()
+        var first: [PagedListScrollResult] = [], retry: [PagedListScrollResult] = []
+        host.control.scrollTo(150, at: .top, animated: true) { result in
+            first.append(result)
+            host.control.scrollTo(150, at: .top, animated: false) { retry.append($0) }
+        }
+        host.list.tracksInTests = true
+        let before = host.list.contentOffset.y
+        host.controller.scrollViewWillBeginDragging(host.list)
+        #expect(first == [.interrupted])
+        #expect(retry == [.interrupted], "a retry under the finger was not refused")
+        #expect(!host.controller.isSeeking)
+        #expect(abs(host.list.contentOffset.y - before) <= 0.5, "the offset moved under the finger")
+        // Under a resting finger a jump is refused too.
+        var jump: [PagedListScrollResult] = []
+        host.control.scrollTo(30, at: .top, animated: false) { jump.append($0) }
+        #expect(jump == [.interrupted])
+        host.list.tracksInTests = false
+    }
+
+    /// A list released mid-scroll still runs the completion, once.
+    @Test func aListReleasedMidScrollEndsItsScroll() {
+        var results: [PagedListScrollResult] = []
+        do {
+            let host = Host()
+            host.control.scrollTo(150, at: .top, animated: true) { results.append($0) }
+            #expect(results.isEmpty)
+        }
+        // The controller may outlive the host for a run-loop turn (the display link's last frame).
+        let deadline = Date().addingTimeInterval(1)
+        while results.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        #expect(results == [.notHeld], "the completion ran once, the row no longer held")
+    }
+
     /// A control the screen replaced no longer moves or reads the list; the new one does.
     @Test func aReplacedControlIsDetached() {
         let host = Host()
@@ -213,6 +274,9 @@ import UIKit
         #expect(results == [.arrived])
         let frame = try #require(host.control.frame(of: 150))
         #expect(abs(frame.minY - host.topEdge) <= 0.5, "row 150's top is at \(frame.minY) after rows landed on the way")
+        // The rows that landed above moved nothing the reader sees: the list kept its rows in place
+        // (review r5 of #73117: no anchor while a scroll ran made them jump by the rows' height).
+        #expect(abs(host.worstShift) <= 0.5, "rows landing on the way moved what the reader sees \(host.worstShift) pt")
     }
 
     /// The row leaves the list while the scroll runs: it ends, not held.

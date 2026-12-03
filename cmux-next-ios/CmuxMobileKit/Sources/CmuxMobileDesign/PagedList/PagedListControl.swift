@@ -13,12 +13,15 @@ public enum PagedListScrollPosition: Sendable, Hashable {
     case visible
 }
 
-/// How a scroll asked of ``PagedListControl`` ended. Its completion runs once.
+/// How a scroll asked of ``PagedListControl`` ended. Its completion runs once (a list released
+/// mid-scroll ends it ``notHeld``).
 public enum PagedListScrollResult: Sendable, Hashable {
-    /// The row is where it was asked to be.
+    /// The row is where it was asked to be, or as near as the content allows: a row near the end
+    /// can't reach the top or the middle, and the scroll stops at the end of the content.
     case arrived
     /// Stopped on the way: the person's finger, the status bar's scroll to top, the newest-rows
-    /// jump, or another scroll asked for.
+    /// jump, or another scroll asked for; refused because one of those owns the offset; or a jump
+    /// that could not reach the row (rows sizing on the way kept moving it).
     case interrupted
     /// The list doesn't hold the row: not among the rows it shows (a windowed model's row on disk,
     /// a row not drawn yet, or one removed on the way). Nothing moved for it.
@@ -41,6 +44,8 @@ public final class PagedListControl<ID: Hashable & Sendable> {
     var scroll: ((ID, PagedListScrollPosition, Bool, Completion?) -> Void)?
     var bottom: (() -> CGFloat)?
     var frame: ((ID) -> CGRect?)?
+    /// The list it is attached to now (its closures are that list's).
+    weak var owner: AnyObject?
 
     public init() {}
 
@@ -55,12 +60,13 @@ public final class PagedListControl<ID: Hashable & Sendable> {
         scroll(id, position, animated, completion)
     }
 
-    /// Where the visible area ends (above the tab bar, the keyboard, an accessory), from the list's
-    /// top edge, in the same space as ``frame(of:)``. Infinity before the list is attached.
+    /// Where the visible area ends (above the tab bar, the keyboard, an accessory), from the top of
+    /// the list's bounds, in the same space as ``frame(of:)``. Infinity before the list is attached.
     public var visibleBottom: CGFloat { bottom?() ?? .infinity }
 
-    /// Row `id`'s frame as laid out now, from the list's top edge (a row scrolled above it has a
-    /// negative minimum); nil when the list doesn't hold the row.
+    /// Row `id`'s frame as laid out now, from the top of the list's bounds. That top sits under the
+    /// bars: the visible area starts at the list's top content inset, so a row hidden under the bars
+    /// can have a positive `minY`. Nil when the list doesn't hold the row.
     public func frame(of id: ID) -> CGRect? { frame?(id) }
 }
 #endif

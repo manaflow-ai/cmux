@@ -416,6 +416,14 @@ final class PagedListCollectionView: UICollectionView {
     #endif
 }
 
+/// The delegate methods that make UICollectionView install its context-menu interaction: a list with
+/// no menu answers none (``PagedListController/responds(to:)``).
+nonisolated(unsafe) private let pagedListMenuSelectors: Set<Selector> = [
+    #selector(UICollectionViewDelegate.collectionView(_:contextMenuConfigurationForItemsAt:point:)),
+    #selector(UICollectionViewDelegate.collectionView(_:willDisplayContextMenu:animator:)),
+    #selector(UICollectionViewDelegate.collectionView(_:willEndContextMenuInteraction:animator:)),
+]
+
 /// The UIKit side of ``PagedList`` (verify/paged-list.md): a diffable list whose rows are SwiftUI,
 /// which reads the next page ahead of the reader, never moves what they read when a page or a live row
 /// lands, follows the newest row on a spring while the reader is there, and answers its bottom edge
@@ -471,7 +479,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// depends on state outside the item.
     var cachesHeights = true
     /// A long press's menu for a row, built from the row's value as it opens (nil: no menu).
-    var contextMenu: ((Item) -> UIMenu?)?
+    var contextMenu: ((Item) -> UIMenu?)? {
+        didSet {
+            // UICollectionView installs its context-menu interaction only for a delegate that answers
+            // its menu methods (``responds(to:)``): ask it again when the list gains or loses a menu.
+            answersMenus = contextMenu != nil
+            // UIKit sends no end for a menu open when the list stops answering its menu methods.
+            if contextMenu == nil, menuOpen { menuClosed() }
+            guard (oldValue == nil) != (contextMenu == nil), collectionView.delegate === self else { return }
+            collectionView.delegate = nil
+            collectionView.delegate = self
+        }
+    }
     /// Rows this accepts show the delete control while the list edits (the screen's EditButton),
     /// which reveals their trailing swipe actions (nil: the list doesn't edit).
     var canEdit: ((Item) -> Bool)?
@@ -528,7 +547,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// is then cleared measures none of them again (review of #72461: pruning by the rows shown made
     /// every row measure again after a search, at accessibility sizes a SwiftUI sizing pass each).
     /// Each table is bounded instead: past ``heightCap(rows:)`` entries, the ones used longest ago go.
-    private var heights: [UIContentSizeCategory: [Item.ID: KnownHeight]] = [:]
+    private var heights: [HeightTable: [Item.ID: KnownHeight]] = [:]
+    /// One table per text size and per width mode: a row showing its delete control (edit mode) is
+    /// narrower, so its height is kept apart from the full-width one, and toggling edit mode back and
+    /// forth measures nothing again.
+    private struct HeightTable: Hashable {
+        let size: UIContentSizeCategory
+        let narrowed: Bool
+    }
     private struct KnownHeight {
         let width: CGFloat
         let height: CGFloat
@@ -543,7 +569,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     static func heightCap(rows: Int) -> Int { max(4 * rows, minHeightCap) }
     static var minHeightCap: Int { 1000 }
     /// Heights kept at `size` (tests).
-    func heightCount(at size: UIContentSizeCategory) -> Int { heights[size]?.count ?? 0 }
+    func heightCount(at size: UIContentSizeCategory) -> Int {
+        (heights[HeightTable(size: size, narrowed: false)]?.count ?? 0) + (heights[HeightTable(size: size, narrowed: true)]?.count ?? 0)
+    }
     /// The text sizes whose heights are kept, the one shown last at the end.
     private var textSizes: [UIContentSizeCategory] = []
     static var keptTextSizes: Int { 3 }
@@ -569,6 +597,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     isolated deinit {
         // A controller gone with a reorder still held: its rest check stops with it.
         restTimer?.invalidate()
+        // A list gone mid-scroll: the screen's completion still runs once (the row is no longer held).
+        let ended = seek
+        seek = nil
+        ended?.completion?(.notHeld)
     }
     /// A scroll's end callbacks run (UIKit still reads as scrolling in them): the list is at rest.
     private var endingScroll = false
@@ -580,6 +612,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private(set) var slidReorders = 0
     /// A scroll the screen asked for (``PagedListControl``), while it runs.
     private var seek: Seek?
+    /// Counts the scrolls asked for (``scroll(to:at:animated:completion:)``): a completion that asks
+    /// for another one, even one that ends at once, supersedes the scroll it ended.
+    private var seekRequests = 0
+    /// A finger, the status bar or the newest-rows jump ends the running scroll: a scroll its
+    /// completion asks for is refused (``interruptSeek()``).
+    private var interrupting = false
     private struct Seek {
         enum Align { case top, center, bottom }
         var id: CellID
@@ -799,9 +837,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
         if cachesHeights {
             sizing.knownHeight = { [weak self] width, size in
-                guard let self, let known = self.heights[size]?[id], known.width == width, known.item == item else { return nil }
+                guard let self else { return nil }
+                let table = HeightTable(size: size, narrowed: self.showsDeleteControl(id))
+                guard let known = self.heights[table]?[id], known.width == width, known.item == item else { return nil }
                 self.heightClock += 1
-                self.heights[size]?[id]?.used = self.heightClock
+                self.heights[table]?[id]?.used = self.heightClock
                 return known.height
             }
             // The value this cell draws: a measure is of it, whatever the row's value is by then.
@@ -811,8 +851,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 self.measuredIDs?.append(id)
                 self.keep(textSize: size)
                 self.heightClock += 1
-                self.heights[size, default: [:]][id] = KnownHeight(width: width, height: height, item: item, used: self.heightClock)
-                self.boundHeights(at: size)
+                let table = HeightTable(size: size, narrowed: self.showsDeleteControl(id))
+                self.heights[table, default: [:]][id] = KnownHeight(width: width, height: height, item: item, used: self.heightClock)
+                self.boundHeights(at: table)
             }
         } else {
             sizing.measured = { [weak self] _, _, _ in self?.rowMeasures += 1 }
@@ -1094,7 +1135,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // than the spinner): above the rows of an `.up` list read at its oldest end, it moved every row
         // the reader sees, and under a finger nothing put them back (review r3 of #45778, finding M4).
         let edgeResized = (edgeChanged && showsEdge && newShowsEdge) || (newerEdgeChanged && showsNewerEdge && newShowsNewerEdge)
-        let anchor = !slides && seek == nil && (rowsChanged || !changed.isEmpty || !changedHeads.isEmpty || edgeResized) && loaded && (!follows || slidesDown || holdsForSlide)
+        let anchor = !slides && (rowsChanged || !changed.isEmpty || !changedHeads.isEmpty || edgeResized) && loaded && (!follows || slidesDown || holdsForSlide)
             ? captureAnchor(fromBottom: direction == .up && followsNewest) : nil
         items = next
         order = newOrder
@@ -1103,7 +1144,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         showsEdge = newShowsEdge
         showsNewerEdge = newShowsNewerEdge
         // Rows that leave keep their heights (a cleared filter measures none again), within the cap.
-        if rowsChanged { for size in heights.keys { boundHeights(at: size) } }
+        if rowsChanged { for table in heights.keys { boundHeights(at: table); boundAbsentHeights(at: table) } }
         if rowsChanged, !editableIDs.isEmpty { editableIDs = editableIDs.filter { next[$0] != nil } }
         if !changedHeads.isEmpty || headHeights.count > 2 * Self.keptTextSizes * max(16, newHeads.count) {
             headHeights = headHeights.filter { key, _ in
@@ -1453,7 +1494,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// The newest-rows indicator's jump: a windowed model brings its newest rows back first.
     private func jumpToNewest() {
-        endSeek(.interrupted)
+        interruptSeek()
         showNewest?()
         followsNewest = true
         newest.arrived = 0
@@ -1910,7 +1951,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         // The person's finger wins over the list's own slide and a scroll the screen asked for; rows
         // held for it count as new.
-        endSeek(.interrupted)
+        interruptSeek()
         spring.stop()
         if heldArrivals > 0 {
             newest.arrived += heldArrivals
@@ -1951,7 +1992,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
-        endSeek(.interrupted)
+        interruptSeek()
         spring.stop()
         if heldArrivals > 0 {
             newest.arrived += heldArrivals
@@ -1984,19 +2025,36 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         textSizes.append(size)
         guard textSizes.count > Self.keptTextSizes else { return }
         let dropped = textSizes.removeFirst()
-        heights[dropped] = nil
+        heights = heights.filter { $0.key.size != dropped }
         headHeights = headHeights.filter { $0.key.textSize != dropped }
     }
 
     /// Drops the heights used longest ago at `size` once its table passes ``heightCap(rows:)``,
     /// down to three quarters of it, so a sort runs once per many measures.
-    private func boundHeights(at size: UIContentSizeCategory) {
+    private func boundHeights(at key: HeightTable) {
         let cap = Self.heightCap(rows: items.count)
-        guard let table = heights[size], table.count > cap else { return }
+        guard let table = heights[key], table.count > cap else { return }
         let keep = cap - cap / 4
         let kept = table.sorted { $0.value.used > $1.value.used }.prefix(keep)
-        heights[size] = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+        heights[key] = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
     }
+
+    /// Rows the list no longer holds keep their height (and the value it was measured for) up to
+    /// ``absentHeightCap(rows:)`` per text size, the ones used longest ago going first: a cleared
+    /// filter measures nothing again, and a windowed model's spilled values are not kept here past it.
+    private func boundAbsentHeights(at key: HeightTable) {
+        guard let table = heights[key], table.count > items.count else { return }
+        let cap = Self.absentHeightCap(rows: items.count)
+        let absent = table.filter { items[$0.key] == nil }
+        guard absent.count > cap else { return }
+        var kept = table
+        for (id, _) in absent.sorted(by: { $0.value.used < $1.value.used }).prefix(absent.count - (cap - cap / 4)) {
+            kept[id] = nil
+        }
+        heights[key] = kept
+    }
+    /// The most heights kept for rows the list no longer holds: as many as it holds, at least 250.
+    static func absentHeightCap(rows: Int) -> Int { max(rows, 250) }
 
     // MARK: Holding updates
 
@@ -2004,7 +2062,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var usesListCells: Bool { appearance == .insetGrouped || canEdit != nil }
 
     /// A finger on the list or a fling, outside a scroll's own end callbacks.
-    private var isMoving: Bool { !endingScroll && (collectionView.isTracking || collectionView.isDecelerating) }
+    private var isMoving: Bool {
+        menuOpen || seek != nil || scrollingToTop || spring.isRunning
+            || (!endingScroll && (collectionView.isTracking || collectionView.isDecelerating))
+    }
+    /// A row's context menu is open (from `willDisplayContextMenu` until it closes): reorders wait.
+    private(set) var menuOpen = false
 
     /// On screen, at rest, at the top of the list.
     private var isAtRestAtTop: Bool {
@@ -2055,7 +2118,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     private func applyHeldReorder() {
-        guard let held = heldReorder, !isMoving, collectionView.window != nil else { return }
+        guard let held = heldReorder, !isMoving else { return }
+        // Away: the rest check sleeps until the list comes back (``cameBack()`` applies it).
+        guard collectionView.window != nil else {
+            stopWatchingForRest()
+            return
+        }
         heldReorder = nil
         restedReorders += 1
         update(sections: held.sections, edge: held.edge, newerEdge: held.newerEdge)
@@ -2081,7 +2149,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// Back on screen: the update held while away applies before the first frame.
     private func cameBack() {
-        guard let held = heldAway else { return }
+        guard let held = heldAway else {
+            // A reorder held under a fling when the screen was pushed lands before the first frame too.
+            if heldReorder != nil {
+                if isMoving { watchForRest() } else { applyHeldReorder() }
+            }
+            return
+        }
         heldAway = nil
         update(sections: held.sections, edge: held.edge, newerEdge: held.newerEdge)
     }
@@ -2091,7 +2165,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// Lets `control` scroll this list and read it.
     func attach(_ control: PagedListControl<Item.ID>?) {
         guard control !== attachedControl else { return }
-        if let old = attachedControl {
+        // A control another list has attached since is that list's now: leave it alone.
+        if let old = attachedControl, old.owner === self {
             // A control the screen replaced or removed no longer moves or reads this list.
             old.scroll = nil
             old.bottom = nil
@@ -2099,6 +2174,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         attachedControl = control
         guard let control else { return }
+        control.owner = self
         control.scroll = { [weak self] id, position, animated, completion in
             guard let self else {
                 completion?(.notHeld)
@@ -2129,9 +2205,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// target is read each frame, so rows that land or size themselves on the way retarget it.
     func scroll(to id: Item.ID, at position: PagedListScrollPosition, animated: Bool,
                 completion: ((PagedListScrollResult) -> Void)?) {
+        seekRequests += 1
+        let request = seekRequests
         endSeek(.interrupted)
-        // The ended scroll's completion asked for another one: that one wins, this one ends here.
-        if seek != nil {
+        // The ended scroll's completion asked for another one (running, or already ended): that one
+        // wins, this one ends here.
+        if seekRequests != request {
+            completion?(.interrupted)
+            return
+        }
+        // The person's finger, the newest-rows slide, the status bar's scroll to top, or a path that
+        // just interrupted a scroll (its completion asking again): they own the offset now.
+        if interrupting || collectionView.isTracking || spring.isRunning || scrollingToTop {
             completion?(.interrupted)
             return
         }
@@ -2166,10 +2251,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             newest.arrived += heldArrivals
             heldArrivals = 0
         }
-        if collectionView.isDecelerating { collectionView.setContentOffset(collectionView.contentOffset, animated: false) }
+        // Not following before the fling stops: an end callback UIKit runs inside the stop must not
+        // start the newest-rows slide beside this scroll.
         heldHeight = 0
         followsNewest = false
         kept = nil
+        if collectionView.isDecelerating { collectionView.setContentOffset(collectionView.contentOffset, animated: false) }
+        spring.stop()
         seek = Seek(id: .row(id), align: align, completion: completion)
         if animated, !UIAccessibility.isReduceMotionEnabled {
             seekSpring.run(from: collectionView.contentOffset.y)
@@ -2182,7 +2270,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             moveOffset(to: y)
             collectionView.layoutIfNeeded()
         }
-        endSeek(.arrived)
+        let off = seekTarget().map { abs($0 - collectionView.contentOffset.y) > 0.5 } ?? false
+        endSeek(off ? .interrupted : .arrived)
     }
 
     /// Where the running scroll puts the offset now (nil: its row left the list).
@@ -2212,6 +2301,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         readAheadIfNear()
         let held = dataSource.indexPath(for: ended.id) != nil
         ended.completion?(result == .arrived && !held ? .notHeld : result)
+        // A reorder held while the scroll ran lands now (unless the completion started another).
+        applyHeldReorder()
+    }
+
+    /// Ends the running scroll because the person or the list takes the offset: a scroll asked from
+    /// its completion is refused (``PagedListScrollResult/interrupted``).
+    private func interruptSeek() {
+        interrupting = true
+        defer { interrupting = false }
+        endSeek(.interrupted)
     }
 
     /// A scroll the screen asked for runs (tests).
@@ -2223,8 +2322,41 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                         point: CGPoint) -> UIContextMenuConfiguration? {
         guard let contextMenu, indexPaths.count == 1, case .row(let id)? = dataSource.itemIdentifier(for: indexPaths[0]),
               let item = items[id], let menu = contextMenu(item) else { return nil }
-        // Built once, as the press begins, from the row's value then.
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+        // Built once, as the press begins, from the row's value then. Reorders wait while it is open
+        // (``menuOpen``), so the row under the finger keeps its place; the row's id names the menu.
+        return UIContextMenuConfiguration(identifier: "\(id)" as NSString, previewProvider: nil) { _ in menu }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, willDisplayContextMenu configuration: UIContextMenuConfiguration,
+                        animator: (any UIContextMenuInteractionAnimating)?) {
+        menuOpened()
+    }
+
+    /// A list with no ``contextMenu`` answers none of the menu methods, so UICollectionView installs
+    /// no context-menu interaction of its own over rows that carry their own SwiftUI `.contextMenu`.
+    nonisolated override func responds(to selector: Selector!) -> Bool {
+        if !answersMenus, let selector, pagedListMenuSelectors.contains(selector) { return false }
+        return super.responds(to: selector)
+    }
+    /// Whether ``contextMenu`` is set, readable from ``responds(to:)`` (UIKit asks on the main thread).
+    nonisolated(unsafe) private var answersMenus = false
+
+    /// A row's menu opened: reorders wait until it closes.
+    func menuOpened() { menuOpen = true }
+
+    func collectionView(_ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
+                        animator: (any UIContextMenuInteractionAnimating)?) {
+        guard let animator else {
+            menuClosed()
+            return
+        }
+        animator.addCompletion { [weak self] in self?.menuClosed() }
+    }
+
+    /// The menu closed: a reorder held while it was open lands.
+    func menuClosed() {
+        menuOpen = false
+        applyHeldReorder()
     }
 
     /// The screen's EditButton: rows ``canEdit`` accepts show their delete control.
@@ -2233,6 +2365,40 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let editing = editing && canEdit != nil
         guard collectionView.isEditing != editing else { return }
         collectionView.isEditing = editing
+        // The delete control narrows a row's content: rows size again (from heights measured in the
+        // same mode), and the reader stays put.
+        guard loaded, !editableIDs.isEmpty else { return }
+        layout.invalidateLayout()
+        collectionView.layoutIfNeeded()
+        keepReader()
+    }
+
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        guard canEdit != nil || !editableIDs.isEmpty else { return }
+        refreshEditAccessory(cell, at: indexPath)
+    }
+
+    /// Whether row `id` shows its delete control now (edit mode, a row ``canEdit`` accepts).
+    private func showsDeleteControl(_ id: Item.ID) -> Bool {
+        collectionView.isEditing && editableIDs.contains(id)
+    }
+
+    /// `resizes`: a visible row whose control changed sizes again now (never from `willDisplay`, which
+    /// runs inside a layout pass: a cell about to show is sized by that pass).
+    private func refreshEditAccessory(_ cell: UICollectionViewCell, at indexPath: IndexPath, resizes: Bool = false) {
+        guard let listCell = cell as? UICollectionViewListCell, let id = rowID(at: indexPath), let item = items[id] else { return }
+        let editable = canEdit?(item) ?? false
+        if editable { editableIDs.insert(id) } else { editableIDs.remove(id) }
+        guard editable == listCell.accessories.isEmpty else { return }
+        listCell.accessories = editable ? [.delete(displayed: .whenEditing)] : []
+        // Its width changes in edit mode: it sizes again from the matching height table.
+        if resizes, collectionView.isEditing, loaded {
+            var snapshot = dataSource.snapshot()
+            if snapshot.indexOfItem(.row(id)) != nil {
+                snapshot.reconfigureItems([.row(id)])
+                dataSource.apply(snapshot, animatingDifferences: false)
+            }
+        }
     }
 
     /// A screen's `canEdit` that now answers differently for a row on screen (a permission revoked)
@@ -2240,13 +2406,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private func refreshEditAccessories() {
         guard canEdit != nil || !editableIDs.isEmpty else { return }
         for cell in collectionView.visibleCells {
-            guard let listCell = cell as? UICollectionViewListCell,
-                  let indexPath = collectionView.indexPath(for: cell), let id = rowID(at: indexPath),
-                  let item = items[id] else { continue }
-            let editable = canEdit?(item) ?? false
-            guard editable != editableIDs.contains(id) else { continue }
-            if editable { editableIDs.insert(id) } else { editableIDs.remove(id) }
-            listCell.accessories = editable ? [.delete(displayed: .whenEditing)] : []
+            guard let indexPath = collectionView.indexPath(for: cell) else { continue }
+            refreshEditAccessory(cell, at: indexPath, resizes: true)
         }
     }
 

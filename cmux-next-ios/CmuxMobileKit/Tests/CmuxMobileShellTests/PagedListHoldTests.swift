@@ -46,6 +46,11 @@ import UIKit
             window.makeKeyAndVisible()
         }
 
+        isolated deinit {
+            // A finished case leaves no visible window behind for the next one.
+            window.isHidden = true
+        }
+
         func settle() {
             for _ in 0 ..< 6 {
                 list.layoutIfNeeded()
@@ -182,7 +187,7 @@ import UIKit
         host.settle()
         host.show([Row(id: 30)] + Host.rows(0 ..< 20), Host.rows(20 ..< 80).filter { $0.id != 30 })
         host.settle()
-        #expect(host.controller.slidReorders == 1)
+        #expect(host.controller.slidReorders == (UIAccessibility.isReduceMotionEnabled ? 0 : 1))
         #expect(host.rows(inSection: "a").first == 30)
         #expect(abs(host.list.contentOffset.y + host.list.adjustedContentInset.top) <= 0.5, "the list stayed at its top")
     }
@@ -273,6 +278,10 @@ import UIKit
         let size = host.list.traitCollection.preferredContentSizeCategory
         #expect(host.controller.rowMeasures > cap, "only \(host.controller.rowMeasures) rows measured: the table never passed its cap")
         #expect(host.controller.heightCount(at: size) <= cap, "\(host.controller.heightCount(at: size)) heights kept, cap \(cap)")
+        // Rows no longer held keep their values only up to their own, smaller cap (review M5).
+        let absent = PagedListController<Row, RowView>.absentHeightCap(rows: 10)
+        #expect(host.controller.heightCount(at: size) <= 10 + absent,
+                "\(host.controller.heightCount(at: size)) heights kept for 10 rows held, absent cap \(absent)")
         #expect(host.controller.heightCount(at: size) > 0)
     }
 
@@ -289,6 +298,56 @@ import UIKit
         host.list.layoutIfNeeded()
         let large = try #require(host.height(0))
         #expect(large > small + 8, "row 0 is \(large) pt after the text size grew, \(small) pt before")
+    }
+
+    /// A reorder held under a fling, then a screen pushed over the list before it rests, and no
+    /// newer update: the reorder lands as the list comes back, before its first frame (review M3).
+    @Test func aReorderHeldWhenTheListLeavesLandsAsItComesBack() {
+        let host = Host { $0.holdsReorders = true }
+        host.show(Host.rows(0 ..< 3), Host.rows(3 ..< 60))
+        host.settle()
+        host.list.tracksInTests = true
+        host.show(Host.rows([10, 0, 1]), Host.rows([2] + Array(3 ..< 10) + Array(11 ..< 60)))
+        #expect(host.controller.heldReorders == 1)
+        host.list.removeFromSuperview()
+        host.list.tracksInTests = false
+        host.settle()
+        #expect(host.rows(inSection: "a").first != 10, "the reorder landed while away")
+        host.holder.addSubview(host.list)
+        #expect(host.rows(inSection: "a").first == 10, "the held reorder did not land on return")
+    }
+
+    /// An open context menu holds a reorder like a finger does; it lands when the menu closes (M4).
+    @Test func anOpenMenuHoldsAReorder() {
+        let host = Host { $0.holdsReorders = true }
+        host.show(Host.rows(0 ..< 3), Host.rows(3 ..< 60))
+        host.settle()
+        host.controller.menuOpened()
+        host.show(Host.rows([10, 0, 1]), Host.rows([2] + Array(3 ..< 10) + Array(11 ..< 60)))
+        #expect(host.controller.heldReorders == 1)
+        #expect(host.rows(inSection: "a").first == 0, "the list reordered under an open menu")
+        host.controller.menuClosed()
+        host.settle()
+        #expect(host.rows(inSection: "a").first == 10)
+    }
+
+    /// Edit mode narrows an editable row's content: its height is measured in that mode, not the
+    /// full-width one reused (review M2).
+    @Test func editModeDoesNotReuseFullWidthHeights() throws {
+        let host = Host(appearance: .plain) { $0.canEdit = { _ in true } }
+        host.controller.update(items: (0 ..< 10).map { Row(id: $0, tall: true) }, edge: .end)
+        host.settle()
+        let full = host.controller.rowMeasures
+        host.controller.setEditing(true)
+        host.settle()
+        #expect(host.list.isEditing)
+        #expect(host.controller.rowMeasures > full, "no row measured again in edit mode")
+        let inEdit = host.controller.rowMeasures
+        host.controller.setEditing(false)
+        host.settle()
+        host.controller.setEditing(true)
+        host.settle()
+        #expect(host.controller.rowMeasures == inEdit, "edit-mode heights were not kept for the next time")
     }
 
     /// A reorder held under a finger, then the list leaves the screen and a newer update arrives:
@@ -322,7 +381,7 @@ import UIKit
         host.settle()
         host.controller.setEditing(true)
         host.settle()
-        let cell = try #require(host.list.cellForItem(at: try #require(host.indexPath(of: 1))) as? UICollectionViewListCell)
+        let cell = try #require(host.indexPath(of: 1).flatMap { host.list.cellForItem(at: $0) } as? UICollectionViewListCell)
         #expect(cell.accessories.count == 1)
         allowed = [0]
         host.controller.setEditing(true)
@@ -356,8 +415,8 @@ import UIKit
         host.controller.setEditing(true)
         host.settle()
         #expect(host.list.isEditing)
-        let editable = try #require(host.list.cellForItem(at: try #require(host.indexPath(of: 0))) as? UICollectionViewListCell)
-        let fixed = try #require(host.list.cellForItem(at: try #require(host.indexPath(of: 1))) as? UICollectionViewListCell)
+        let editable = try #require(host.indexPath(of: 0).flatMap { host.list.cellForItem(at: $0) } as? UICollectionViewListCell)
+        let fixed = try #require(host.indexPath(of: 1).flatMap { host.list.cellForItem(at: $0) } as? UICollectionViewListCell)
         #expect(editable.accessories.count == 1)
         #expect(fixed.accessories.isEmpty)
         host.controller.setEditing(false)
