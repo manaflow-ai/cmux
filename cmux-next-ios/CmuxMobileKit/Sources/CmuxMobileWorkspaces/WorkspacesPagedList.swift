@@ -30,6 +30,20 @@ struct WorkspacesListEntry: Identifiable, Hashable, Codable, Sendable {
         if case .row = kind { return true }
         return false
     }
+
+    /// The row's height shape (``PagedList/pagedHeightShape(_:)``): rows with the same icon kind and
+    /// the same number of lines draw at the same height at a width and text size (the name line and
+    /// the status line truncate, never wrap), so a row the list never showed takes the height its
+    /// shape's first row measured. The old list's height cache keyed rows the same way (393692ec
+    /// `WorkspacesHeightCache`). Nil at accessibility sizes (its lines may wrap there) and for every
+    /// other item (titles, headers, a Mac's fold), which are measured each.
+    @MainActor func heightShape(accessibility: Bool) -> AnyHashable? {
+        guard case let .row(model) = kind, !accessibility else { return nil }
+        let icon = model.workspace.icon ?? ""
+        let iconKind = icon.isEmpty ? "none" : (WorkspaceSwatch.isSymbol(icon) ? "symbol" : "emoji")
+        let oneLine = !WorkspaceRow.showsStatusLine(model.workspace, status: model.status, macName: model.macName, compact: model.compact)
+        return "row.\(iconKind)\(oneLine ? ".compact" : "")"
+    }
 }
 
 /// Where the Workspaces list reads (``PagedListSource``): today, the whole list the Mac sends
