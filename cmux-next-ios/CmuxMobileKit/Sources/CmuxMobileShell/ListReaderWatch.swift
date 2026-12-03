@@ -28,7 +28,7 @@ import CoreGraphics
 /// offset is still (`slide`: an animated apply sliding it under bounds that do not move with it) is
 /// a shift too.
 ///
-/// The reader is the list's rule (`WorkspacesListController.restore`): the first row at or below
+/// The reader is the list's rule (PagedList's, `PagedListController`): the first row at or below
 /// the one being read that kept its place in the list order. A row that itself left for another
 /// place (the reader going into Needs You) is not followed: the list keeps the row after it in
 /// place, and that row is measured. Rows that kept their order are the longest run of the reader's
@@ -256,7 +256,7 @@ final class ListReaderWatchProbe: NSObject {
         }
     }
 
-    /// The first row at least half below the bars (`WorkspacesListController.readingAnchor`'s
+    /// The first row at least half below the bars (PagedList's reading row,
     /// rule); nil at the top of the list.
     private func reader(_ list: UICollectionView, _ source: UICollectionViewDiffableDataSource<String, String>) -> String? {
         let top = list.contentOffset.y + list.adjustedContentInset.top
