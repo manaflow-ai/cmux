@@ -93,11 +93,13 @@ public final class PagedListEngineList<Item: Identifiable & Equatable> where Ite
         controller = PagedListController(direction: direction, engine: engine)
     }
 
-    /// Shows `items` (top to bottom) and the older edge's state (only for paging: an engine draws
-    /// its own edge rows). Rows that came, went or changed height above a reader away from the newest
-    /// end leave what they read where it was.
-    public func update(items: [Item], edge: PagedListEdge) {
-        controller.update(items: items, edge: edge)
+    /// Shows `items` (top to bottom), the older edge's state and the newer edge's (only for paging: an
+    /// engine draws its own edge rows). `newerEdge` is `.more` while the host holds its newest rows on
+    /// disk because the reader is far above them: rows that then land at the list's bottom are rows read
+    /// back, not arrivals, and are not counted. Rows that came, went or changed height above a reader
+    /// away from the newest end leave what they read where it was.
+    public func update(items: [Item], edge: PagedListEdge, newerEdge: PagedListEdge = .end) {
+        controller.update(items: items, edge: edge, newerEdge: newerEdge)
     }
 
     /// Asks for the older page: the list calls it while the reader is within ``readAheadScreens``
@@ -105,6 +107,20 @@ public final class PagedListEngineList<Item: Identifiable & Equatable> where Ite
     public var loadMore: () -> Void {
         get { controller.loadMore }
         set { controller.loadMore = newValue }
+    }
+
+    /// Asks for the newer page: the list calls it while the reader is within ``readAheadScreens`` of
+    /// the newest row shown and the newer edge is `.more`.
+    public var loadNewer: () -> Void {
+        get { controller.loadNewer }
+        set { controller.loadNewer = newValue }
+    }
+
+    /// Rows that arrived at the newest end while it is out of the list (held behind the newer edge):
+    /// counted in ``newest``'s `unseen`.
+    public var beyondWindow: Int {
+        get { controller.newest.beyondWindow }
+        set { if controller.newest.beyondWindow != newValue { controller.newest.beyondWindow = newValue } }
     }
 
     /// Screens ahead of the older end at which the older page is asked for.

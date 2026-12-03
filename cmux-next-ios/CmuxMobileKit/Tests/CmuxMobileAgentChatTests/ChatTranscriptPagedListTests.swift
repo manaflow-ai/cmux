@@ -89,9 +89,13 @@ import UIKit
         list.show(store: replay)
         transcript.settle()
         #expect(list.snapshotApplies > applies, "the replaced session's rows are applied again")
-        let kept = list.visibleRowIDs.filter { id in list.cell(for: id).map { cellsBefore[id] == ObjectIdentifier($0) } ?? false }
+        // UIKit may hand a reloaded row the same cell object back from its reuse pool: what counts is
+        // that each shown row was dequeued and configured again for the new store (its pool is
+        // recorded at configure, and the switch cleared every one).
+        let unconfigured = list.visibleRowIDs.filter { list.lookup.shownPool[$0] == nil }
+        let reused = list.visibleRowIDs.filter { id in list.cell(for: id).map { cellsBefore[id] == ObjectIdentifier($0) } ?? false }
         #expect(!list.visibleRowIDs.isEmpty, "the replayed session shows rows")
-        #expect(kept.isEmpty, "rows \(kept) still show the old session's cells")
+        #expect(unconfigured.isEmpty, "rows \(unconfigured) were not configured for the new session (same cell object: \(reused))")
     }
 
     @Test func anOlderPageAboveAReaderMovesNothingTheyRead() throws {
@@ -138,7 +142,8 @@ import UIKit
         let after = try #require(transcript.controller.transcriptList.cell(for: before.id))
         let moved = (after.frame.minY - transcript.scroll.contentOffset.y) - before.y
         #expect(abs(moved) <= 0.5, "the row being read moved \(moved) pt")
-        #expect(transcript.controller.transcriptList.newest.unseen > 0, "turns that landed below the reader count")
+        let list = transcript.controller.transcriptList
+        #expect(list.newest.unseen > 0, "turns that landed below the reader count (following \(transcript.surface.following), away \(list.newest.isAway), newest shown \(list.shownIDs.suffix(2)), turns \(transcript.store.turns.count), offset \(transcript.scroll.contentOffset.y) of \(transcript.scroll.contentSize.height))")
         transcript.controller.scrollTranscript(toTop: false, animated: false)
         transcript.settle()
         #expect(transcript.controller.transcriptList.newest.unseen == 0, "back on the newest turn nothing is unseen")

@@ -126,9 +126,9 @@ import UIKit
             settle()
         }
 
-        func show(edge: PagedListEdge = .end) {
+        func show(edge: PagedListEdge = .end, newerEdge: PagedListEdge = .end) {
             engine.stage(rows)
-            list.update(items: rows, edge: edge)
+            list.update(items: rows, edge: edge, newerEdge: newerEdge)
         }
 
         func settle() {
@@ -206,8 +206,29 @@ import UIKit
         host.settle()
         #expect(host.list.newest.unseen == 3)
         #expect(host.list.newest.isAway)
+        // The host's jump: it follows again, moves to the newest row and says it moved the reader.
+        // Flipping `follows` alone is read at no update, layout pass or scroll step (the red at
+        // d28df55a): the jump is what the list hears.
         host.following = true
+        host.collectionView.contentOffset.y = max(0, host.collectionView.contentSize.height - host.collectionView.bounds.height)
+        host.list.readerMoved()
         host.settle()
+        #expect(host.list.newest.unseen == 0)
+    }
+
+    @Test func aJumpThatMovesNoOffsetStillClearsTheArrivals() {
+        let host = Host()
+        defer { host.close() }
+        // The reader stays at the newest end while the host stops following (a find held the rows),
+        // and rows arrive: the host's jump back moves no offset, so no scroll step reads it.
+        host.following = false
+        host.list.readerMoved()
+        host.rows += (0 ..< 2).map { Row(id: 4000 + $0) }
+        host.show()
+        host.settle()
+        #expect(host.list.newest.unseen == 2)
+        host.following = true
+        host.list.readerMoved()
         #expect(host.list.newest.unseen == 0)
     }
 
@@ -248,6 +269,49 @@ import UIKit
         host.list.readerMoved()
         host.settle()
         #expect(host.loads > 0, "within 2 screens of the oldest row the older page is asked for")
+    }
+
+    @Test func rowsReadBackAtTheNewerEdgeAreNotArrivalsButRowsBeyondTheWindowAre() {
+        let host = Host()
+        defer { host.close() }
+        host.read(10)
+        // The host spilled its newest rows to disk: the newer edge reads more.
+        host.show(newerEdge: .more)
+        host.settle()
+        // The reader scrolls down and the host reads rows back at the bottom: not new.
+        host.rows += (0 ..< 3).map { Row(id: 5000 + $0) }
+        host.show(newerEdge: .more)
+        host.settle()
+        #expect(host.list.newest.unseen == 0, "rows read back at the newer edge counted as arrivals")
+        // Rows that land behind the window are the host's to count.
+        host.list.beyondWindow = 4
+        #expect(host.list.newest.unseen == 4)
+        host.list.beyondWindow = 0
+        #expect(host.list.newest.unseen == 0)
+    }
+
+    @Test func theNewerPageIsAskedForOnlyWhileTheNewerEdgeHasMore() {
+        let host = Host()
+        defer { host.close() }
+        var newer = 0
+        host.list.loadNewer = { newer += 1 }
+        let bottom = max(0, host.collectionView.contentSize.height - host.collectionView.bounds.height)
+        // At `.end` the newest rows are all in the list: a reader near the bottom asks for nothing.
+        host.read(10)
+        host.collectionView.contentOffset.y = bottom - 300
+        host.list.readerMoved()
+        host.settle()
+        #expect(newer == 0, "the newer page was asked for at `.end`")
+        // At `.more`, far above the bottom (4 screens) nothing is asked for yet.
+        host.read(10)
+        host.show(newerEdge: .more)
+        host.settle()
+        #expect(newer == 0, "4 screens above the newest row shown the newer page was asked for")
+        // Within 2 screens of the bottom it is.
+        host.collectionView.contentOffset.y = bottom - 300
+        host.list.readerMoved()
+        host.settle()
+        #expect(newer > 0, "within 2 screens of the newest row shown the newer page was not asked for")
     }
 
     @Test func aHeldPlaceKeepsNothingUntilItIsLetGo() throws {
