@@ -1638,10 +1638,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private func takePlaceRows() {
         place.removeAll(keepingCapacity: true)
         guard collectionView.isTracking || collectionView.isDecelerating || spring.isRunning else { return }
+        // The visible items first: reading them can size the cells that came into view and move the
+        // offset for them; the places and the offset are read after that, together.
+        let visible = collectionView.indexPathsForVisibleItems.sorted()
         let top = readerTop
         let offset = collectionView.contentOffset.y
         let starts = sectionStarts()
-        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
+        for indexPath in visible {
             guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
                   attributes.frame.maxY > top + 0.5,
                   let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
@@ -1759,10 +1762,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             return
         }
         // Where the reader is as this frame is left: the next pass mid-scroll holds it there.
-        placeOffset = collectionView.contentOffset.y
         querying += 1
         takePlaceRows()
         querying -= 1
+        placeOffset = collectionView.contentOffset.y
         guard let report = probe?.frameShift else {
             // No measure (the app's lists): the ledger's interval still ends here, as it does when one
             // samples. Its `pending` decides whether an offset move pays UIKit's correction (`pays`,
