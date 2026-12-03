@@ -567,6 +567,7 @@ fn run_model(name: &'static str, rounds: u32, fail_every: u64) {
                     scope.spawn(move || {
                         let mut worker =
                             Worker::new(overlay, folder, n, seed + u64::from(round) * 977);
+                        worker.next_name = u64::from(round) * 1_000_000;
                         if let Some(saved) = saved {
                             worker.model = saved;
                         }

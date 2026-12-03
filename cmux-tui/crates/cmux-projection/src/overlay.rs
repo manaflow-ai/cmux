@@ -970,7 +970,9 @@ impl Overlay {
             if inner.inos.get(path) == Some(&ino) {
                 return ino;
             }
-            if nlink > 1 {
+            // A deleted file's number has no name left (`forget_name` drops it, under the same
+            // lock as the delete), so a number with a name and other names is a hard link.
+            if nlink > 1 && inner.paths.contains_key(&ino) {
                 // Another name of a hard-linked file: remember it under this name too.
                 inner.inos.insert(path.to_owned(), ino);
                 return ino;
@@ -1003,6 +1005,17 @@ impl Overlay {
     /// `last`: final name, so the number dies.
     fn forget_name(&self, path: &str, ino: u64, upper: Option<(u64, u64)>, last: bool) {
         let mut inner = self.lock();
+        self.forget_in(&mut inner, path, ino, upper, last);
+    }
+
+    fn forget_in(
+        &self,
+        inner: &mut Inner,
+        path: &str,
+        ino: u64,
+        upper: Option<(u64, u64)>,
+        last: bool,
+    ) {
         inner.inos.remove(path);
         if last {
             inner.paths.remove(&ino);
@@ -1016,7 +1029,7 @@ impl Overlay {
                 inner.by_upper.remove(&key);
             }
         } else {
-            self.repoint(&mut inner, ino, path);
+            self.repoint(inner, ino, path);
         }
     }
 
@@ -2350,12 +2363,23 @@ impl Overlay {
         let ino = self.ino_of(path, node);
         let parent = Self::parent_of(path);
         if let Node::Upper(stat) = node {
+            // The numbers lock stays held from the delete to the forgetting: the disk gives a
+            // freed inode number to the next new file at once, and a thread numbering that file
+            // between the two would take the deleted file's number.
+            let mut inner = self.lock();
             if dir {
                 self.in_folder(parent, || self.upper.rmdir(path))?;
             } else {
                 self.in_folder(parent, || self.upper.unlink(path))?;
             }
-            self.forget_name(path, ino, Some((stat.dev, stat.ino)), dir || stat.nlink <= 1);
+            self.forget_in(
+                &mut inner,
+                path,
+                ino,
+                Some((stat.dev, stat.ino)),
+                dir || stat.nlink <= 1,
+            );
+            drop(inner);
         } else {
             self.forget_name(path, ino, None, true);
         }
@@ -2468,6 +2492,8 @@ impl Overlay {
         let moved = self.ino_of(&from, &moved_node);
         self.upper_folder(&to_parent)?;
         let from_parent = Self::parent_of(&from).to_owned();
+        // The numbers lock spans the rename and the forgetting of what it replaced (see `remove`).
+        let mut inner = self.lock();
         self.in_folder(&from_parent, || {
             self.in_folder(&to_parent, || self.upper.rename(&from, &to, 0))
         })?;
@@ -2476,8 +2502,9 @@ impl Overlay {
                 Node::Upper(stat) => (Some((stat.dev, stat.ino)), stat.is_dir() || stat.nlink <= 1),
                 Node::Lower(_) => (None, true),
             };
-            self.forget_name(&to, ino, key, last);
+            self.forget_in(&mut inner, &to, ino, key, last);
         }
+        drop(inner);
         self.hide_lower(&from)?;
         self.unhide(&to)?;
         self.move_names(&from, &to, moved);
