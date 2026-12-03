@@ -173,6 +173,9 @@ pub(crate) struct Listing {
     /// install from the list card or the detail card carries it back, and refuses when the app
     /// asks for other scopes by then. An install without it gets the tier defaults.
     scopes_digest: String,
+    /// One click installs it ([`super::mirror::Facts::installs_in_one_click`]); otherwise the App
+    /// Store shows the native consent sheet first.
+    one_click: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -438,6 +441,7 @@ fn draws_new_tab(manifest: &Value) -> bool {
 
 pub(super) fn listing(package: &Package, record: Option<&Record>) -> Listing {
     let m = &package.manifest;
+    let facts = package.facts();
     let icon = match &m["icon"] {
         Value::String(path) => Some(IconRef::Asset(path.clone())),
         Value::Object(map) => {
@@ -464,7 +468,8 @@ pub(super) fn listing(package: &Package, record: Option<&Record>) -> Listing {
         hide_only: package.tier == Tier::FirstParty,
         shelf: Shelf::of(package),
         install: record.map(|r| state(r, Some(package))),
-        scopes_digest: package.facts().scopes_digest(),
+        scopes_digest: facts.scopes_digest(),
+        one_click: facts.installs_in_one_click(),
     }
 }
 
