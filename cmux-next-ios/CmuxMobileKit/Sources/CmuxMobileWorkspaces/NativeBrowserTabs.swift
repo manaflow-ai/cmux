@@ -315,4 +315,16 @@ enum PhoneReach: Equatable {
         self = .web
     }
 }
+
+#if DEBUG
+extension NativeBrowserTabs {
+    /// The page-history gallery's (`TabHistoryDemoRoot`): its own defaults, with `tab` on the
+    /// phone's web view at `url`.
+    public static func demo(defaults: UserDefaults, tab: String, macID: String, url: URL?) -> NativeBrowserTabs {
+        let native = NativeBrowserTabs(defaults: defaults)
+        native.open(tab: tab, macID: macID, at: url)
+        return native
+    }
+}
+#endif
 #endif
