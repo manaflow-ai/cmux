@@ -596,6 +596,78 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         #expect(connection.connectionState == .connected)
     }
 
+    /// An attach that was cancelled while its ssh preflight was finishing must not go on to launch
+    /// or replace a control connection: whoever cancelled it, the deadline included, has already
+    /// been told it failed. The preflight here exits, then keeps its output open until the test
+    /// lets go, so the cancellation lands after the preflight's own checks and before the launch.
+    /// The cached connection has ended, so an attach that went ahead would replace it.
+    @Test(.timeLimit(.minutes(1)))
+    func aCancelledAttachLaunchesNothingAfterItsPreflightFinishes() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-attach-cancel-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = root.appendingPathComponent("gate")
+        try #require(mkfifo(gate.path, 0o600) == 0)
+        let pidFile = root.appendingPathComponent("has-session.pid")
+        let ssh = try writeSSH("""
+        case "$*" in
+          *display-message*) printf '3.4\\n' ;;
+          *has-session*)
+            echo $$ > '\(pidFile.path)'
+            # Opened here, before the exit, so the release cannot arrive before anyone holds the
+            # fifo: a fifo drops what was written once nobody has it open.
+            exec 3<> '\(gate.path)'
+            ( head -n 1 <&3 > /dev/null ) &
+            ;;
+        esac
+        exit 0
+        """, in: root)
+        let exits = try writeSSH("exit 0", in: root.appendingPathComponent("exits", isDirectory: true)
+            .createdForTest())
+        let broker = try writeSSH("sleep 30 &\nwait $!", in: root.appendingPathComponent("broker", isDirectory: true)
+            .createdForTest())
+
+        let controller = RemoteTmuxController()
+        let host = RemoteTmuxHost(
+            destination: "attach-cancel-\(UUID().uuidString).test", transport: .et, transportPort: 2039,
+            transportBroker: RemoteTmuxTransportBroker(executable: broker.path))
+        controller.transportRegistry.transports[host.connectionHash] =
+            RemoteTmuxSSHTransport(host: host, sshExecutablePath: ssh.path)
+        // An ended connection for this host and session, which a launch would replace.
+        let ended = RemoteTmuxControlConnection(
+            host: host, sessionName: "work",
+            transportProfile: Fixture.SelfAuthenticatingProfile(executable: exits.path))
+        try ended.start()
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { ended.exited })
+        controller.cacheConnection(ended)
+
+        let clock = SidebarTestManualClock()
+        let (task, outcome) = startAttach(controller, host: host, clock: clock)
+        defer { task.cancel() }
+        // The preflight's last ssh has exited and been reaped; only its held output keeps it going.
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            guard let text = try? String(contentsOf: pidFile, encoding: .utf8),
+                  let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+            return Darwin.kill(pid, 0) != 0 && errno == ESRCH
+        }, "the preflight never reached its last command")
+
+        task.cancel()
+        let release = try FileHandle(forUpdating: gate)
+        release.write(Data("go\n".utf8))
+        try? release.close()
+
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { outcome.result != nil },
+                     "the cancelled attach never finished")
+        if case .success = outcome.result {
+            Issue.record("a cancelled attach must not succeed")
+        }
+        #expect(
+            controller.hasCachedConnection(hostHash: host.connectionHash),
+            "the cancelled attach went on to replace the cached connection with a new launch"
+        )
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aPreflightThatNeverAnswersStillEndsAtTheDeadline() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
@@ -622,5 +694,13 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
             return
         }
         #expect(error is RemoteTmuxAttachDeadlineExceeded, "unexpected error: \(error)")
+    }
+}
+
+private extension URL {
+    /// Creates this directory and returns it, for tests that keep each fake executable apart.
+    func createdForTest() throws -> URL {
+        try FileManager.default.createDirectory(at: self, withIntermediateDirectories: true)
+        return self
     }
 }
