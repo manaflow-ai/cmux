@@ -139,3 +139,41 @@ fn the_error_says_what_each_phase_is_doing() {
     let store = super::startup::startup_wait_error("loading-store", wait);
     assert!(store.message.contains("session index"), "{}", store.message);
 }
+
+/// Nightly soak, 2026-12-03: on a loaded Mac the catalog reload after a 177 ms login shell read took
+/// 10 s, and every first turn waited for it. That reload now runs beside the first starts: a start
+/// naming a harness the catalog has goes at once; one the reload can change (no harness named, so
+/// the default may change, or a harness the catalog lacks) waits for it, bounded.
+#[tokio::test(start_paused = true)]
+async fn only_a_start_the_login_catalog_reload_can_change_waits_for_it() {
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Memory;
+    cfg.harnesses
+        .insert("here".into(), serde_json::from_value(json!({"argv": ["/bin/true"]})).unwrap());
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    hub.begin_startup(true);
+    let quick = std::time::Duration::from_millis(1);
+    tokio::time::timeout(quick, hub.wait_login_catalog(Some("here"), None))
+        .await
+        .expect("a start naming a harness the catalog has waited for the reload");
+    for (harness, why) in [(None, "no harness named"), (Some("only-on-login-path"), "missing")] {
+        assert!(
+            tokio::time::timeout(quick, hub.wait_login_catalog(harness, None)).await.is_err(),
+            "a start the reload can change ({why}) did not wait for it"
+        );
+    }
+    let finisher = hub.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        finisher.catalog_ready.send_replace(true);
+    });
+    let started = tokio::time::Instant::now();
+    hub.wait_login_catalog(None, None).await;
+    assert_eq!(started.elapsed().as_secs(), 5, "it waited for the reload, and no longer");
+    // A reload that never ends holds a start at most LOGIN_CATALOG_WAIT.
+    hub.begin_startup(true);
+    let started = tokio::time::Instant::now();
+    hub.wait_login_catalog(None, None).await;
+    assert_eq!(started.elapsed(), super::startup::LOGIN_CATALOG_WAIT);
+}

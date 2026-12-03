@@ -20,6 +20,11 @@ use std::sync::atomic::Ordering;
 pub(crate) const NEW_SESSION_STARTUP_WAIT: std::time::Duration =
     std::time::Duration::from_secs(180);
 
+/// How long a start the catalog reload after the login environment can change waits for it
+/// ([`Hub::wait_login_catalog`]).
+// timeout: a reload stuck on a lock must not hold a start; the start resolves as the catalog is.
+pub(crate) const LOGIN_CATALOG_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// What the startup is doing in `phase` (`Hub::loading_status`), for the error a waiter gets.
 fn phase_doing(phase: &str) -> &'static str {
     match phase {
@@ -80,9 +85,11 @@ impl Hub {
     }
 
     /// What an agent start needs, run beside the chats' logs and adoption (`daemon.rs`): the
-    /// last model lists, the login environment (when requested), the catalog reloaded so PATH
-    /// discovery sees it, the launcher checks and the vault. Then agents may start
-    /// (`spawn_ready`). Returns whether the catalog was reloaded (its probes already started).
+    /// last model lists, the login environment (when requested; the shell only when no cache
+    /// stands in), the launcher checks and the vault. Then agents may start (`spawn_ready`). The
+    /// catalog reload that lets PATH discovery see the login PATH runs beside them
+    /// (`catalog_ready`; a start it can change waits, `wait_login_catalog`). Returns whether that
+    /// reload started (it starts the model probes).
     pub async fn prepare_spawns(self: &Arc<Self>) -> bool {
         let gauges = crate::gauges::global();
         // The last live model lists and the ACP agents' last probed lists (OpenCode, Gemini),
@@ -103,15 +110,32 @@ impl Hub {
                 .unwrap_or(crate::login_env::Plan { run_shell: true, wait: true });
             // An edit to a startup file reads the shell again (D26).
             crate::login_env::watch_startup_files();
-            let cached = crate::login_env::outcome() == crate::login_env::Outcome::Cached;
-            if cached {
-                reloaded = self.after_login_env().await;
-            }
+            let mut changed = crate::login_env::outcome() == crate::login_env::Outcome::Cached;
             // A read slower than `login_env::TIMEOUT` is read again in the background with
             // longer limits (`login_env::settle`), never waited on by a spawn: the daemon caches
             // the login environment even when no agent starts to ask for it.
-            if plan.run_shell && plan.wait && crate::login_env::import().await {
-                reloaded = self.after_login_env().await || reloaded;
+            if plan.run_shell && plan.wait {
+                let _phase = gauges.phase("login shell");
+                changed |= crate::login_env::import().await;
+            }
+            if changed {
+                // The harness homes come from the login env, and an agent start reads them:
+                // set before the gate opens. The catalog reload (config read, PATH discovery)
+                // runs beside the first starts instead: on a loaded Mac it took 10 s after a
+                // 177 ms shell read, and every first turn waited for it (nightly soak, 12-03).
+                // A start it can change waits for it (`wait_login_catalog`); `catalog_ready`
+                // says when it is done.
+                self.set_harness_homes(crate::adopt::HarnessHomes::from_env());
+                reloaded = true;
+                let hub = self.clone();
+                tokio::spawn(async move {
+                    let _phase = crate::gauges::global().phase("catalog after login environment");
+                    // A launcher only the login PATH finds is checked as the gate's were.
+                    if hub.reload_and_announce().await {
+                        hub.verify_launchers().await;
+                    }
+                    hub.catalog_ready.send_replace(true);
+                });
             }
             if plan.run_shell {
                 // Awaited above, only `settle` runs here (free when that read answered).
@@ -124,9 +148,13 @@ impl Hub {
                     }
                 });
             }
+            if !reloaded {
+                self.catalog_ready.send_replace(true);
+            }
+        } else {
+            self.catalog_ready.send_replace(true);
         }
         drop(login_phase);
-        self.catalog_ready.send_replace(true);
         {
             let _phase = gauges.phase("verify launchers");
             self.verify_launchers().await;
@@ -220,6 +248,29 @@ impl Hub {
     pub(crate) async fn wait_spawn_ready(&self) {
         let mut rx = self.spawn_ready.subscribe();
         let _ = rx.wait_for(|ready| *ready).await;
+    }
+
+    /// Before a new chat resolves its harness: while the catalog reload after the login
+    /// environment still runs ([`Self::prepare_spawns`]), wait for it when it can change this
+    /// start: no harness or preset named (the default may change once the login PATH's harnesses
+    /// join), or a head the catalog lacks. A start naming a harness the catalog has goes at once.
+    /// Bounded: past [`LOGIN_CATALOG_WAIT`] the start resolves against the catalog as it is.
+    pub(crate) async fn wait_login_catalog(&self, harness: Option<&str>, preset: Option<&str>) {
+        if *self.catalog_ready.borrow() {
+            return;
+        }
+        let affected = harness.is_none() && preset.is_none() || {
+            let cfg = self.config.read().await;
+            let head = harness
+                .map(str::to_owned)
+                .or_else(|| preset.and_then(|p| cfg.presets.get(p)).map(|p| p.harness.clone()));
+            head.is_none_or(|h| cfg.resolve_harness(&h).is_err())
+        };
+        if !affected {
+            return;
+        }
+        let mut rx = self.catalog_ready.subscribe();
+        let _ = tokio::time::timeout(LOGIN_CATALOG_WAIT, rx.wait_for(|ready| *ready)).await;
     }
 
     /// [`Hub::wait_spawn_ready`] for a request that must answer: past `wait` it fails with a
