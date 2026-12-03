@@ -91,6 +91,22 @@ struct PagedListShiftLedgerTests {
         #expect(ledger.pending == 0)
     }
 
+    /// The same once the layout announced each row's correction (`corrected` drops the row from what
+    /// is owed): UIKit's set for one row still pays that row's whole correction, not taken for the
+    /// person's scroll (review r6).
+    @Test func aScrollsSetPaysOneAnnouncedRowsCorrection() {
+        var ledger = PagedListShiftLedger()
+        ledger.sized(item: 7, by: 74, aboveReader: true)
+        ledger.corrected(74, item: 7)
+        ledger.sized(item: 8, by: 30, aboveReader: true)
+        ledger.corrected(30, item: 8)
+        let one = ledger.pays(74, exactly: true)
+        #expect(one)
+        #expect(abs(ledger.pending - 30) < 0.5)
+        let again = ledger.pays(74, exactly: true)
+        #expect(!again)
+    }
+
     @Test func aSampleStartsTheNextIntervalEmpty() {
         var ledger = PagedListShiftLedger()
         ledger.sized(item: 3, by: 20, aboveReader: true)

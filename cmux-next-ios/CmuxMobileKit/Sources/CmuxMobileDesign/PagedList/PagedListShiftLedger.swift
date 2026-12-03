@@ -17,6 +17,10 @@ struct PagedListShiftLedger {
     /// Rows whose correction an offset move paid as one whole row's (``pays(_:exactly:)``): a later
     /// move of the same size does not pay it again.
     private var paidRows: Set<Int> = []
+    /// Each row's whole correction this interval, as sized or as the layout announced it: what one
+    /// offset set that pays a single row moves by (``pays(_:exactly:)``). Kept after `corrected`
+    /// drops the row from `owed`.
+    private var wholes: [Int: CGFloat] = [:]
 
     /// An offset move the scroll explains: the finger, a fling, the list's own deliberate move.
     mutating func explain(_ delta: CGFloat) {
@@ -31,6 +35,7 @@ struct PagedListShiftLedger {
         } else {
             pending += delta
         }
+        if let item { wholes[item] = delta }
     }
 
     /// A row's cell sized itself `delta` taller (or shorter) than the layout had it; `aboveReader`
@@ -41,6 +46,7 @@ struct PagedListShiftLedger {
     mutating func sized(item: Int, by delta: CGFloat, aboveReader: Bool) {
         guard aboveReader else { return }
         owed[item, default: 0] += delta
+        wholes[item, default: 0] += delta
         pending += delta
     }
 
@@ -53,7 +59,7 @@ struct PagedListShiftLedger {
     mutating func pays(_ delta: CGFloat, exactly: Bool = false) -> Bool {
         guard pending != 0, delta * pending > 0, abs(delta) <= abs(pending) + 0.5 else { return false }
         if exactly, abs(delta - pending) >= 0.5 {
-            guard let row = owed.first(where: { !paidRows.contains($0.key) && abs(delta - $0.value) < 0.5 })?.key else { return false }
+            guard let row = wholes.first(where: { !paidRows.contains($0.key) && abs(delta - $0.value) < 0.5 })?.key else { return false }
             paidRows.insert(row)
         }
         pending = abs(pending - delta) < 0.5 ? 0 : pending - delta
@@ -75,5 +81,6 @@ struct PagedListShiftLedger {
         pending = 0
         owed.removeAll(keepingCapacity: true)
         paidRows.removeAll(keepingCapacity: true)
+        wholes.removeAll(keepingCapacity: true)
     }
 }
