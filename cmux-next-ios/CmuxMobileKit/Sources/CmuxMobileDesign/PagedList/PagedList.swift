@@ -52,6 +52,7 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var identifier = "pagedList"
     var probe: PagedListProbe?
     var cachesHeights = true
+    var heightShape: ((Item, UIContentSizeCategory) -> AnyHashable?)?
     var refresh: (@MainActor () async -> Void)?
     var newerEdge: PagedListEdge = .end
     var loadNewer: (@MainActor () -> Void)?
@@ -190,7 +191,7 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     private var config: PagedListConfig<Item, Row> {
         PagedListConfig(direction: direction, sections: sections, edge: edge, newerEdge: newerEdge, loadMore: loadMore,
                         loadNewer: loadNewer, retry: retry, row: row, swipeActions: swipeActions, endLabel: endLabel,
-                        identifier: identifier, probe: probe, cachesHeights: cachesHeights, refresh: refresh,
+                        identifier: identifier, probe: probe, cachesHeights: cachesHeights, heightShape: heightShape, refresh: refresh,
                         onReading: onReading, showNewest: showNewest, beyondWindow: beyondWindow, pinning: pinning,
                         animatesNewest: animatesNewest, prefetch: prefetch, cancelPrefetch: cancelPrefetch,
                         allowsFullSwipe: allowsFullSwipe, appearance: appearance, minRowHeight: minRowHeight,
@@ -400,6 +401,22 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     public func pagedCachesHeights(_ caches: Bool) -> Self {
         var copy = self
         copy.cachesHeights = caches
+        return copy
+    }
+
+    /// Rows whose height depends only on their shape: rows that `shape` gives the same non-nil value
+    /// draw at the same height at a given width and text size (a row of one-line texts whose words
+    /// don't wrap: an icon kind, one line or two). The first row of a shape is measured and the rest
+    /// take its height, rows never shown included (a windowed list's rows read back from disk), as
+    /// the Workspaces list's height cache did. Nil (the default, and for any row `shape` can't
+    /// promise: wrapping text at accessibility sizes, content that changes on its own) measures the
+    /// row itself. A row's own measured height always wins. In debug builds the second row of each
+    /// shape is measured too and a different height is logged (``PagedListController/shapeMismatches``).
+    /// `shape` gets the text size the row is sized at (the cell's own, asked at each sizing, so a text
+    /// size change asks again): return nil for a size where the row's lines may wrap.
+    public func pagedHeightShape(_ shape: @escaping (Item, UIContentSizeCategory) -> AnyHashable?) -> Self {
+        var copy = self
+        copy.heightShape = shape
         return copy
     }
 
@@ -645,6 +662,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
     let identifier: String
     let probe: PagedListProbe?
     let cachesHeights: Bool
+    let heightShape: ((Item, UIContentSizeCategory) -> AnyHashable?)?
     let refresh: (@MainActor () async -> Void)?
     let onReading: (@MainActor (Item.ID) -> Void)?
     let showNewest: (@MainActor () -> Void)?
@@ -717,6 +735,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.cachesHeights = cachesHeights
         controller.uikitContent = uikitContent
         controller.uikitHeight = uikitHeight
+        controller.heightShape = heightShape
         controller.pinning = pinning ?? (direction == .up ? .ridesBottomEdge : .keepsRows)
         controller.animatesNewest = animatesNewest
         controller.prefetch = prefetch

@@ -53,7 +53,15 @@ import UIKit
             holder.addSubview(controller.collectionView)
             window.makeKeyAndVisible()
             source = Source(rows: (0 ..< rows).map { Row(id: $0) })
-            model = PagedListModel(direction: .down, source: source, memory: .window(size))
+            // The spill's answers go to the main run loop: this test turns it from the main actor (a
+            // main-queue job), where Core Foundation doesn't drain the main queue, so the app's
+            // `DispatchQueue.main.async` never landed a read here (fleet 8a5ceca7: the reader waited
+            // at row 185 of 57...199 until the budget ran out).
+            model = PagedListModel(direction: .down, source: source, memory: .window(size), deliver: { answer in
+                let main = CFRunLoopGetMain()
+                CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue, answer)
+                CFRunLoopWakeUp(main)
+            })
             let model = model
             controller.onReading = { model.reading($0) }
             controller.loadMore = { Task { await model.loadMore() } }
@@ -73,8 +81,9 @@ import UIKit
             controller.update(items: model.items, edge: model.edge, newerEdge: model.newerEdge)
         }
 
-        /// One display frame: the model's disk reads land (the spill answers on the main queue, and
-        /// `loadMore`'s task runs there), the list shows its rows and lays out. The run loop turns
+        /// One display frame: the model's disk reads land (the spill answers on the main run loop,
+        /// ``Host/init``; `loadMore`'s task needs no turn here: the first page is the whole list),
+        /// the list shows its rows and lays out. The run loop turns
         /// here and the test never suspends, as in the other PagedList suites: an `await` per frame
         /// gave the main actor to the suites running beside it in a full kit run, about 4.7 s a step
         /// (fleet dac49ea1, ultra1-guest).
@@ -119,6 +128,19 @@ import UIKit
         var steps = 0
         var held = 0
         var stalled = 0
+        var progressed = Date()
+        // Each wait at the end of the rows in memory: from the step the reader reaches the bottom of
+        // the content with rows still to come, to the frame the window's next rows land (the
+        // reader's view of a window read: a spinner meanwhile).
+        var waits: [Double] = []
+        var waiting: (since: Date, last: Int)?
+        func waitSummary() -> String {
+            let sorted = waits.sorted()
+            let p50 = sorted.isEmpty ? 0 : sorted[sorted.count / 2] * 1000
+            let max = (sorted.last ?? 0) * 1000
+            let open = waiting.map { String(format: ", one still waiting %.0f ms", Date().timeIntervalSince($0.since) * 1000) } ?? ""
+            return String(format: "window waits n=%ld p50=%.0f ms max=%.0f ms", sorted.count, p50, max) + open
+        }
         var furthest = -1
         // Its own budget inside the suite's minute: a slow or stuck run stops and says where.
         let started = Date()
@@ -131,15 +153,28 @@ import UIKit
             let line = "#\(steps) \(ms)ms y=\(Int(host.list.contentOffset.y)) h=\(Int(host.list.contentSize.height)) read=\(host.reading() ?? -1) model=\(first)...\(last) applies=\(c.applies) full=\(c.fullApplies) edits=\(c.membershipApplies) restores=\(c.restores) follows=\(c.followsNewest) newer=\(host.model.newerEdge) unseen=\(host.model.unseenNewest)"
             trace.append(line)
         }
-        while steps < 1500, stalled < 20, Date().timeIntervalSince(started) < 40 {
+        // Stuck: no row read further down for 3 s. At the end of the rows in memory the reader waits for
+        // the next ones from disk, as a person waits on the spinner (the combined build's spill took
+        // longer than 20 quick steps: fleet 104d14fb stopped at row 185 of 199 at the bottom).
+        while steps < 4000, Date().timeIntervalSince(progressed) < 3, Date().timeIntervalSince(started) < 40 {
             steps += 1
             let maxY = host.list.contentSize.height + host.list.adjustedContentInset.bottom - host.list.bounds.height
             host.list.setContentOffset(CGPoint(x: 0, y: min(maxY, host.list.contentOffset.y + 300)), animated: false)
             host.frame()
-            // No row read further down than any before for 20 steps: the scroll is stuck (the list put
-            // it back, jumps back and forth, or the window never moved). Stop and say where.
+            let lastShown = host.model.items.last?.id ?? -1
+            if let wait = waiting, lastShown > wait.last {
+                waits.append(Date().timeIntervalSince(wait.since))
+                waiting = nil
+            }
+            let bottom = host.list.contentSize.height + host.list.adjustedContentInset.bottom - host.list.bounds.height
+            if waiting == nil, host.list.contentOffset.y >= bottom - 1, lastShown < rows - 1 {
+                waiting = (Date(), lastShown)
+            }
+            // No row read further down than any before for 3 s: the scroll is stuck (the list put it
+            // back, jumps back and forth, or the window never moved). Stop and say where.
             let now = host.reading() ?? -1
             stalled = now > furthest ? 0 : stalled + 1
+            if now > furthest { progressed = Date() }
             furthest = max(furthest, now)
             if steps % 25 == 0 || stalled == 1 { note() }
             held = max(held, host.model.items.count, host.list.numberOfItems(inSection: 0))
@@ -171,8 +206,11 @@ import UIKit
             }
         }
         note()
+        let summary = "PLWINDOW \(waitSummary()), \(steps) steps, \(Int(Date().timeIntervalSince(started) * 1000)) ms"
+        print(summary)
+        Attachment.record(summary, named: "plwindow-waits.txt")
         let path = trace.suffix(30).joined(separator: " | ")
-        let stop = "stopped at row \(host.reading() ?? -1) (furthest \(furthest)) after \(steps) steps, \(stalled) without progress, \(Int(Date().timeIntervalSince(started))) s: \(path)"
+        let stop = "\(waitSummary()); stopped at row \(host.reading() ?? -1) (furthest \(furthest)) after \(steps) steps, \(stalled) steps and \(String(format: "%.1f", Date().timeIntervalSince(progressed))) s without progress, \(Int(Date().timeIntervalSince(started))) s: \(path)"
         #expect(host.top(rows - 1) != nil, "\(stop)")
         #expect(held <= size, "held \(held) rows, more than the window of \(size)")
         #expect(arrivedAt != nil, "the scroll never passed the middle")
