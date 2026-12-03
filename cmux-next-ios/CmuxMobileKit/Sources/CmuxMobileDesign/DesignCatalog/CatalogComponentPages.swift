@@ -110,81 +110,93 @@ struct CatMenuList: View {
     }
 }
 
-/// The toolbar and the tab bar, drawn by the system (a real NavigationStack and TabView in a frame).
+/// The toolbar and the tab bar are the system's own, so they are shown as a root of their own
+/// (``CatalogBarsDemo``): a `NavigationStack` inside a pushed page would be a nested stack.
 struct CatalogBarsPage: View {
     let t: CatalogTokens
+    @State private var shows: String?
 
     var body: some View {
-        CatalogGroup(id: "toolbar", title: "Toolbar", note: t.isB ? "B: opaque bar, solid ground" : "A: system glass; content scrolls under the soft edge", t: t) {
-            VStack(spacing: 16) {
-                StateCell(state: "default", t: t) { miniStack(scrolled: false).frame(height: 190) }
-                StateCell(state: "scrolled (edge effect)", t: t) { miniStack(scrolled: true).frame(height: 190) }
+        CatalogGroup(id: "toolbar", title: "Toolbar and tab bar", note: t.isB ? "B: opaque bars, solid ground" : "A: system glass; content scrolls under the soft edge", t: t) {
+            VStack(alignment: .leading, spacing: 12) {
+                CatButton(kind: .secondary, height: 44, state: .normal, title: "Open at rest", symbol: "menubar.rectangle", t: t)
+                    .onTapGesture { shows = "toolbar" }
+                CatButton(kind: .secondary, height: 44, state: .normal, title: "Open scrolled", symbol: "arrow.down.to.line", t: t)
+                    .onTapGesture { shows = "scrolled" }
+                Text(verbatim: "cmux-dev://design-catalog?section=bars&group=toolbar (or scrolled) opens it directly.")
+                    .font(.caption).foregroundStyle(t.label2)
             }
         }
-        CatalogGroup(id: "tabbar", title: "Tab bar", note: "System TabView: Chiefs, Workspaces, Settings; badge on Chiefs", t: t) {
+        .fullScreenCover(isPresented: Binding(get: { shows != nil }, set: { if !$0 { shows = nil } })) {
+            CatalogBarsDemo(scrolled: shows == "scrolled")
+        }
+    }
+}
+
+/// A real system `TabView` (Chiefs, Workspaces, Settings; a badge on Chiefs) whose tabs each own a
+/// `NavigationStack` with a large title and toolbar circles. `scrolled`: the list starts scrolled, so the
+/// toolbar shows its scroll edge and the tab bar minimizes.
+struct CatalogBarsDemo: View {
+    let scrolled: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        CatalogTokensReader { t in
             TabView {
                 Tab {
-                    tabBody("Chiefs")
+                    tab("Chiefs", t: t)
                 } label: { Label { Text(verbatim: "Chiefs") } icon: { Image(systemName: "bubble.left.and.bubble.right") } }
                 .badge(3)
                 Tab {
-                    tabBody("Workspaces")
+                    tab("Workspaces", t: t)
                 } label: { Label { Text(verbatim: "Workspaces") } icon: { Image(systemName: "square.grid.2x2") } }
                 Tab {
-                    tabBody("Settings")
+                    tab("Settings", t: t)
                 } label: { Label { Text(verbatim: "Settings") } icon: { Image(systemName: "gearshape") } }
             }
-            .frame(height: 300)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(t.cardStroke, lineWidth: 1))
+            .tabBarMinimizeBehavior(.onScrollDown)
         }
     }
 
-    private func tabBody(_ title: String) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(0..<6, id: \.self) { index in
-                    CatRow(title: "\(title) row \(index + 1)", subtitle: "Second line", meta: "\(index + 1)m", t: t) {
-                        CatAvatar(initials: String(title.prefix(1)), size: 36, hue: CatalogColors.team[index].1, t: t)
-                    }
-                }
-            }
-        }
-        .background(t.bg)
-        .toolbarBackground(t.bg, for: .tabBar)
-        .toolbarBackgroundVisibility(t.isB ? .visible : .automatic, for: .tabBar)
-    }
-
-    private func miniStack(scrolled: Bool) -> some View {
+    private func tab(_ title: String, t: CatalogTokens) -> some View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(0..<8, id: \.self) { index in
-                            CatRow(title: "Workspace \(index + 1)", subtitle: "main · 2 agents", t: t) {
-                                Image(systemName: "folder").foregroundStyle(t.label2).frame(width: 32)
+                        ForEach(0..<24, id: \.self) { index in // visible-only: a fixed catalog sample of 24 rows
+                            CatRow(title: "\(title.dropLast()) \(index + 1)", subtitle: index == 1 ? "Approve: push tag v0.94.0?" : "Second line of row \(index + 1)",
+                                   meta: "\(index + 1)m", unread: index < 2, t: t) {
+                                CatAvatar(initials: String(title.prefix(1)) + "\(index + 1)", size: 36, hue: CatalogColors.team[index % 13].1, t: t)
+                            } trailing: {
+                                if index == 1 { CatStatusMark(state: .needsInput, t: t) }
+                                if index == 2 { CatStatusMark(state: .running, t: t) }
                             }
                             .id(index)
+                            Rectangle().fill(t.separator).frame(height: t.hairline).padding(.leading, 64)
                         }
                     }
                 }
                 .background(t.bg)
-                .onAppear { if scrolled { proxy.scrollTo(3, anchor: .top) } }
+                .task {
+                    guard scrolled else { return }
+                    try? await Task.sleep(for: .milliseconds(400))
+                    withAnimation { proxy.scrollTo(7, anchor: .top) }
+                }
             }
-            .navigationTitle(Text(verbatim: "Workspaces"))
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(Text(verbatim: title))
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button {} label: { Image(systemName: "line.3.horizontal") } }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel(Text(verbatim: "Close"))
+                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {} label: { Image(systemName: "magnifyingglass") }
                     Button {} label: { Image(systemName: "plus") }
                 }
             }
-            .toolbarBackground(t.bg, for: .navigationBar)
-            .toolbarBackgroundVisibility(t.isB ? .visible : .automatic, for: .navigationBar)
+            .toolbarBackground(t.bg, for: .navigationBar, .tabBar)
+            .toolbarBackgroundVisibility(t.isB ? .visible : .automatic, for: .navigationBar, .tabBar)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(t.cardStroke, lineWidth: 1))
     }
 }
 

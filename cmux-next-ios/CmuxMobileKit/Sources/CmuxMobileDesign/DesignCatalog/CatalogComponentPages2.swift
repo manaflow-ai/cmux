@@ -404,6 +404,8 @@ struct CatalogInputsPage: View {
 /// A real sheet (presented over the page with medium and large detents) and a menu's content.
 struct CatalogSheetsPage: View {
     let t: CatalogTokens
+    /// `group=presented`: the system sheet is up when the page appears.
+    var presentsAtOnce = false
     @State private var showsSheet = false
 
     var body: some View {
@@ -415,6 +417,11 @@ struct CatalogSheetsPage: View {
                 StateCell(state: "sheet content (as presented)", t: t) { sheetBody(dirty: false).frame(height: 300).catalogCard(t, fill: t.sheet) }
                 StateCell(state: "dirty (confirm on swipe)", t: t) { sheetBody(dirty: true).frame(height: 300).catalogCard(t, fill: t.sheet) }
             }
+        }
+        .task {
+            guard presentsAtOnce else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            showsSheet = true
         }
         .sheet(isPresented: $showsSheet) {
             sheetBody(dirty: false)

@@ -111,7 +111,7 @@ public enum DesignCatalogSection: String, CaseIterable, Identifiable, Sendable {
         case .motion: ["durations", "springs", "haptics"]
         case .icons: ["symbols", "rules"]
         case .buttons: ["primary", "secondary", "text", "destructive", "circle", "fab"]
-        case .bars: ["toolbar", "tabbar"]
+        case .bars: ["toolbar", "scrolled"]
         case .rows: ["gutter", "chief", "workspace", "settings", "toggle"]
         case .cards: ["collapsed", "running", "needs", "failed"]
         case .tabgrid: ["default", "states", "loading"]
@@ -123,7 +123,7 @@ public enum DesignCatalogSection: String, CaseIterable, Identifiable, Sendable {
         case .states: ["empty", "loading", "failed", "offline"]
         case .onboarding: ["page", "loading"]
         case .inputs: ["search", "code"]
-        case .sheets: ["sheet", "menu"]
+        case .sheets: ["sheet", "menu", "presented"]
         case .switches: ["page"]
         }
     }
@@ -175,7 +175,10 @@ public struct DesignCatalogScreen: View {
     }
 
     public var body: some View {
-        if presented {
+        if presented, path.first == .bars {
+            // The system bars need a root of their own (no stack around the TabView's stacks).
+            CatalogBarsDemo(scrolled: group == "scrolled")
+        } else if presented {
             NavigationStack(path: $path) {
                 CatalogIndex()
                     .toolbar {
@@ -253,7 +256,7 @@ struct CatalogSectionPage: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        CatalogSectionContent(section: section, t: t)
+                        CatalogSectionContent(section: section, group: group, t: t)
                     }
                     .padding(.bottom, 32)
                 }
@@ -291,6 +294,7 @@ struct CatalogSectionPage: View {
 /// The page bodies, by section.
 struct CatalogSectionContent: View {
     let section: DesignCatalogSection
+    var group: String?
     let t: CatalogTokens
 
     var body: some View {
@@ -314,7 +318,7 @@ struct CatalogSectionContent: View {
         case .states: CatalogStatesPage(t: t)
         case .onboarding: CatalogOnboardingPage(t: t)
         case .inputs: CatalogInputsPage(t: t)
-        case .sheets: CatalogSheetsPage(t: t)
+        case .sheets: CatalogSheetsPage(t: t, presentsAtOnce: group == "presented")
         case .switches: CatalogSwitchesPage(t: t)
         }
     }
