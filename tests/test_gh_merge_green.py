@@ -1235,7 +1235,7 @@ class HelperCheckoutUpdateRegression(unittest.TestCase):
         self.assertEqual(result.returncode, 0, stderr + "\n" + log)
         self.assertTrue(marker_exists, stderr + "\n" + log)
         self.assertEqual(marker_content, "updated")
-        self.assertIn("fetch --quiet origin main", log)
+        self.assertIn("fetch --no-recurse-submodules --quiet origin main", log)  # #62625: fetches skip submodule pins
         self.assertIn("merge --ff-only", log)
 
     def test_dirty_checkout_warns_and_does_not_update(self):

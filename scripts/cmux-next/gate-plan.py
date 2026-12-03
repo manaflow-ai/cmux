@@ -48,6 +48,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import cmux_next_route as route_mod  # noqa: E402
+import swift_static_suites as static_suites  # noqa: E402
 
 CMUX_CI = "~/.local/bin/cmux-ci"  # unquoted in the step line, so bash expands ~
 
@@ -356,15 +357,22 @@ def skip_only_suites(files: list[Path]) -> set[str]:
 
 
 def drop_skip_only(suites: list[str], files: list[Path]) -> tuple[list[str], list[str]]:
-    """(suites a step host can run, suites it skips whole), each sorted."""
+    """(suites a step host can run, suites it skips whole), each sorted. A name that holds no test the Debug
+    build compiles (a helper type named *Tests, a suite inside an #if the build leaves out, a suite in a string
+    literal) is dropped too: package-test-lane.sh would fail its shard on it after the build (2026-12-03,
+    AddMachineShotsTests and BlockingCheckCostTests: two shards, about 1 h 45 min of gate time)."""
     skip = skip_only_suites(files)
-    return sorted(s for s in suites if s not in skip), sorted(s for s in suites if s in skip)
+    compiled, _ = static_suites.runnable(suites, files, static_suites.package_defines(ROOT / CMUXNEXT_DIR, "debug"))
+    compiled = set(compiled)
+    return (sorted(s for s in suites if s not in skip and s in compiled),
+            sorted(s for s in suites if s in skip or s not in compiled))
 
 
 def skipped_note(skipped: list[str]) -> str:
     if not skipped:
         return ""
-    return (f"; SKIPPED {len(skipped)} suites whose every test needs a variable the step does not set or is disabled"
+    return (f"; SKIPPED {len(skipped)} suites whose every test needs a variable the step does not set or is disabled,"
+            f" or that hold no test the Debug build compiles"
             f" (a gallery or bench; run it with its variable, e.g. CMUX_TEST_REQUIRE_GUI=1 on a display step):"
             f" {', '.join(skipped)}")
 

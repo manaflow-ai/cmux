@@ -532,6 +532,10 @@ path = "tests/test_cmux_tui_lane_daemon_tests.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_linux_retry_plan.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_no_bundled_webpki_roots.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that cmux-tui compiles in no webpki root list (#25452); run python3 tests/test_cmux_tui_no_bundled_webpki_roots.py yourself after changing a cmux-tui Cargo.toml, Cargo.lock or TLS setup (about 1 s, no build)."
@@ -624,13 +628,4 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_tree_takeover.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_app_client_contract.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_app_client_contract.py"
-
-[[test]]
-path = "tests/test_cmux_tui_linux_retry_plan.py"
 lane = "linux-guard"
