@@ -19,6 +19,7 @@ is `-cmux-mobile-paged-lab DIRECTION:SCENARIO` (`CmuxMobileShell/PagedListLabRoo
 | Bounded memory | Cells are reused (O(rows on screen) views). Row heights are kept per text size (three sizes) in an LRU table bounded by `heightCap(rows:)` (four times the rows held, at least 1000); a row that leaves keeps its height (and the value it was measured for) up to `absentHeightCap(rows:)` (as many as the rows held, at least 250), so a cleared filter measures nothing again ("Heights per text size"). With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
 | No layout shift in any frame, under load | The per-frame shift measure ("Stress bench") fails a frame where the row being read moved for a reason other than the scroll | `PagedListStressUITests` (direction × speed × load), the `ios-pagedlist` bench |
 | New rows at the newest end slide in | A critically damped spring on the display link ("New rows at the newest end") | `testUpStaysOnNewestThroughKeyboardAndSend`, `testDownNewRowSlidesInAtTheTop` (slide frames > 5) |
+| The top of a `.down` list holds still at its newest end | At its newest end it rides its top edge (a search drawer, a banner, the refresh slot, by the frame or the inset), and the measure explains exactly the edge's move ("The top edge") | `PagedListTopEdgeTests` |
 | The rows ride a composer and the keyboard | `pagedBottomAccessory` pins any view to `keyboardLayoutGuide`; the list's bottom edge is its top ("Bottom edge", "Bottom accessory") | `testUpComposerRidesTheKeyboardMidList` |
 | Pages are read once | "Paging guards" | `PagedListModelGuardTests` |
 | Sections hold the reader too | A section, a section header or footer, or the list's header that comes, goes or resizes above the reader is kept like a row: the anchor, the restore and the shift measure place rows by their position in the list's flat order across sections ("Sections") | `PagedListSectionsTests`, the stress cases `STRESS-{down,up}-medium-sections` |
@@ -116,9 +117,42 @@ the offset to the pixel. Reduce Motion, or
 land out of view and the newest-rows indicator counts them.
 
 The indicator is the screen's own: `.pagedNewestIndicator { newest in ... }` draws from
-`PagedListNewest` (`unseen`, `isAway` with hysteresis, `jump`). It sits at the newest end: above the
+`PagedListNewest` (`unseen`, `isAway` with hysteresis, `jump`). `unseen` counts rows, not arrivals:
+each row once since the reader left the newest end, however often it comes back to the top (a
+conversation that posts again re-sorts there each time; Home showed "256 new" for 25 conversations).
+Rows held under a resting finger count the same way when a drag starts. Past 10,000 rows it stops
+remembering them and counts every arrival, so the count stays bounded (`PagedListArrivals`,
+`PagedListNewestCountTests`). It sits at the newest end: above the
 bottom edge of an `.up` list, under the top edge of a `.down` one, so it never covers the older edge's
 spinner or Try Again. `PagedListNewestPill` is a ready-made one; no screen uses it yet.
+
+## The top edge
+
+The top of a `.down` list is its newest end, and one rule keeps it still while the reader rests
+there (lib request I9-3: Home measured a 120 pt shift at its top, `trail=n+60.0 insetTop=0.0`).
+
+- **Riding the top edge.** Its top edge is where the rows start
+  in the window: the list's frame plus its top inset. A navigation bar's search drawer, a banner or
+  the refresh slot moves that edge, by the frame (the safe area changes) or by the inset. A `.down`
+  list at its newest end keeps its newest rows right under the edge, as an `.up` list rides its
+  bottom edge: at rest the list puts the offset at the new top (a correction) when the edge or the
+  top inset moved, and a running slide retargets to it on its own. Home's 120 pt: `PullDownSearch`'s tuck scrolls the list by the
+  drawer's height (`n+60`) and the drawer then collapses, moving the list's frame up as far; nothing
+  put the rows back under the edge, so they went up twice the drawer's height. A reader away from
+  the newest end is kept where they are instead (the anchor).
+
+A header that changes height at the newest end, and the newest slide meeting a navigation bar's
+search drawer, are not covered here: both are still open.
+
+The measure judges a `.down` list at its newest end against its top edge. It explains exactly the
+distance the edge moved in that interval, matched by value, and nothing on top of it: `eF` in the trail
+is the frame's move (also under a finger, where the rows go with the view), `eI` the inset's (only when the
+offset went with it, the list at its top before and after, as the list's ride or UIKit's own move at rest
+does; mid-slide the spring's moves are the list's own, and under a finger UIKit's paired offset move
+counts as the scroll's). Any other move in the same interval still reads as a shift: a
+frame move under a finger with a 20 pt offset jump the finger did not make reads 20 pt
+(`aFrameMoveExplainsOnlyItsOwnDistance`), and a frame move alone reads 0
+(`aFrameMoveUnderAFingerIsNoShift`).
 
 ## Memory
 

@@ -130,7 +130,7 @@ public struct PagedListNewest {
 @MainActor
 @Observable
 final class PagedListNewestState {
-    /// Arrivals the list saw while the reader was away.
+    /// Rows that arrived while the reader was away, each counted once (``PagedListArrivals``).
     var arrived = 0
     /// Arrivals a windowed model kept out of the list (they never reached it).
     var beyondWindow = 0
@@ -632,6 +632,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var lastBoundsWidth: CGFloat = 0
     /// The viewport's bottom edge in window coordinates after the last layout pass.
     private var lastBottomEdge: CGFloat?
+    /// The viewport's top edge (under the bars, a search drawer, a refresh slot) in window coordinates
+    /// after the last layout pass.
+    private var lastTopEdge: CGFloat?
+    /// The top inset after the last layout pass: the newest end moves with it even when the edge in
+    /// the window does not (the frame and the inset moving by opposite amounts).
+    private var lastTopInset: CGFloat?
     private var bottomGap: CGFloat = 0
     private var readAheadQueued = false
     /// Where the reader is, from the end of the last layout pass: what the next pass puts back.
@@ -667,6 +673,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var windowY: CGFloat
         var width: CGFloat
         var offsetY: CGFloat
+        /// For a `.down` list following its newest end, whose rows ride its top edge: the list's top in
+        /// the window (its frame) and its top inset, the edge's two parts.
+        var frameTop: CGFloat?
+        var insetTop: CGFloat = 0
     }
     private var shiftSample: ShiftSample?
     /// What the scroll explains since the last sample, and the corrections UIKit still owes.
@@ -689,7 +699,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var scrollDepth = 0
     /// Rows that arrived at the newest end under a resting finger: they slide in when it lifts, or
     /// count on the indicator when a drag starts instead.
-    private var heldArrivals = 0
+    private var heldArrivals = PagedListArrivals<Item.ID>()
+    /// The rows the indicator counts (``PagedListNewestState/arrived``): each row once since the reader
+    /// left the newest end, however often it comes back to the top.
+    private var arrivedRows = PagedListArrivals<Item.ID>()
     /// The last offset set whose own part the measure counted as the scroll.
     private var countedRequest = 0
     /// How far rows that arrived at the newest end while the person scrolled there (held out of view)
@@ -791,9 +804,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             guard let self else { return }
             // The slide ends at the newest end: the list follows it from here.
             self.followsNewest = true
-            self.heldArrivals = 0
+            self.heldArrivals.reset()
             self.heldHeight = 0
-            self.newest.arrived = 0
+            self.clearArrived()
             self.probe?.slid?(frames)
         }
         newest.jump = { [weak self] in self?.jumpToNewest() }
@@ -1107,10 +1120,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let distanceBefore = distanceToNewest
 
         // Rows that arrived at the newest end: the rows now on the newest side of the old newest row.
+        // `arrivals` (how many) drives the slide and the hold; the indicator counts `arrived` by id,
+        // each row once while the reader is away (a row that re-sorts to the top again is not new).
         let oldNewest = newestID(in: order)
         var arrivals = 0
+        var arrived: ArraySlice<Item.ID> = []
         if !slides, loaded, heldNewest, let oldNewest, oldNewest != newestID(in: newOrder), let at = newOrder.firstIndex(of: oldNewest) {
-            arrivals = direction == .down ? at : newOrder.count - 1 - at
+            arrived = direction == .down ? newOrder[..<at] : newOrder[(at + 1)...]
+            arrivals = arrived.count
         }
         let animates = animatesNewest && !UIAccessibility.isReduceMotionEnabled
         // A finger on the list, or a fling still moving it, holds the rows under it: rows that arrive
@@ -1217,11 +1234,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 // A finger rests on the list at its newest end: the rows stay under it (the anchor
                 // held them) and the new ones slide in when it lifts (the spring waits for it). A
                 // drag that starts instead counts them on the indicator.
-                heldArrivals += arrivals
+                heldArrivals.add(arrived)
                 probe?.held?(arrivals)
                 spring.run(from: collectionView.contentOffset.y, jump: !animates)
             } else {
-                newest.arrived += arrivals
+                countArrived(arrived)
             }
         }
         if rowsChanged { reportShift(used, trail: landingTrail) }
@@ -1492,12 +1509,33 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         correctOffset(by: delta)
     }
 
+    /// Counts rows that arrived while the reader is away on the indicator, each row once.
+    private func countArrived(_ ids: some Sequence<Item.ID>) {
+        guard arrivedRows.add(ids) > 0 else { return }
+        newest.arrived = arrivedRows.count
+    }
+
+    /// Rows held for a resting finger count on the indicator (a drag started, or the screen or the
+    /// status bar moved the list), each row once with those counted already.
+    private func countHeldArrivals() {
+        guard !heldArrivals.isEmpty else { return }
+        if arrivedRows.add(heldArrivals) > 0 { newest.arrived = arrivedRows.count }
+        heldArrivals.reset()
+    }
+
+    /// The reader is back at the newest end: the indicator counts from 0, and every row counts afresh
+    /// the next time they leave.
+    private func clearArrived() {
+        arrivedRows.reset()
+        if newest.arrived != 0 { newest.arrived = 0 }
+    }
+
     /// The newest-rows indicator's jump: a windowed model brings its newest rows back first.
     private func jumpToNewest() {
         interruptSeek()
         showNewest?()
         followsNewest = true
-        newest.arrived = 0
+        clearArrived()
         if newest.isAway {
             newest.isAway = false
             onAway?(false)
@@ -1510,6 +1548,24 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         } else {
             spring.run(from: collectionView.contentOffset.y)
         }
+    }
+
+    /// The viewport's top edge in window coordinates: the bars, a search drawer, the refresh slot.
+    private var topEdge: CGFloat {
+        collectionView.convert(CGPoint(x: 0, y: collectionView.bounds.minY + collectionView.adjustedContentInset.top), to: nil).y
+    }
+
+    /// A `.down` list at its newest end rides its top edge, as an `.up` one rides its bottom edge
+    /// (``stayOnNewest(edgeMove:)``): when the edge moves (a navigation bar's search drawer that
+    /// collapses or opens, a banner, the refresh slot closing), the list puts the offset at the new
+    /// top so the newest rows sit right under it. The measure judges them against the edge
+    /// (``sampleShift(from:)``), so going with it is no shift and anything else shows. The search's
+    /// tuck on launch scrolls the list by the drawer's height and the drawer then collapses, moving
+    /// the list's frame up as far: the rows end right under the edge (lib request I9-3).
+    private func rideTopEdge() {
+        let delta = newestOffset - collectionView.contentOffset.y
+        guard abs(delta) > 0.01 else { return }
+        correctOffset(by: delta)
     }
 
     /// The viewport's bottom edge in window coordinates (the keyboard, an accessory, a bar).
@@ -1581,10 +1637,19 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             guard let edgeNow, let lastBottomEdge, abs(width - lastBoundsWidth) < 0.5, abs(edgeNow - lastBottomEdge) > 0.5 else { return nil }
             return edgeNow - lastBottomEdge
         }()
+        // Only a `.down` list rides its top edge.
+        let topNow = direction == .down && collectionView.window != nil ? topEdge : nil
+        let insetNow = collectionView.adjustedContentInset.top
+        let topMoved: Bool = {
+            guard let topNow, let lastTopEdge, let lastTopInset, abs(width - lastBoundsWidth) < 0.5 else { return false }
+            return abs(topNow - lastTopEdge) > 0.5 || abs(insetNow - lastTopInset) > 0.5
+        }()
         defer {
             if places {
                 lastBoundsWidth = width
                 lastBottomEdge = edgeNow
+                lastTopEdge = topNow
+                lastTopInset = insetNow
                 takePassReading()
             }
             sampleShift(from: "layout")
@@ -1607,6 +1672,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         if direction == .up, followsNewest {
             if !collectionView.isDecelerating, !spring.isRunning, !arriving { stayOnNewest(edgeMove: edgeMove) }
+            kept = nil
+        } else if direction == .down, followsNewest {
+            // At rest the list puts its newest rows right under the moved edge; a running slide
+            // retargets to the new top itself. (The measure judges the rows against the edge.)
+            if topMoved, !collectionView.isDecelerating, !spring.isRunning, seek == nil, !scrollingToTop { rideTopEdge() }
             kept = nil
         } else if let edgeMove, pinning == .ridesBottomEdge, !followsNewest, let kept, !keeping {
             // The bottom edge moved (the keyboard, a composer that grew): what the reader sees goes
@@ -1684,8 +1754,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let current = source == "update" ? (readingSample() ?? referenceRow()) : referenceRow()
         querying -= 1
         let offsetY = collectionView.contentOffset.y
+        // A `.down` list at its newest end rides its top edge (a search drawer, a banner, the
+        // refresh slot, by the list's frame or its inset): its rows are judged against the edge.
+        let ridesTop = direction == .down && followsNewest
+        let frameTop = collectionView.convert(CGPoint(x: 0, y: collectionView.bounds.minY), to: nil).y
+        let insetTop = collectionView.adjustedContentInset.top
         defer {
-            shiftSample = current.map { ShiftSample(id: $0.id, next: $0.next, gap: $0.gap, bottom: $0.bottom, windowY: $0.windowY, width: width, offsetY: offsetY) }
+            shiftSample = current.map { ShiftSample(id: $0.id, next: $0.next, gap: $0.gap, bottom: $0.bottom, windowY: $0.windowY, width: width,
+                                                    offsetY: offsetY, frameTop: ridesTop ? frameTop : nil, insetTop: insetTop) }
             if probe?.shiftDetail != nil {
                 previousInterval = "\(source):\(trail.joined(separator: ","))/pending=\(ledger.pending)"
             }
@@ -1702,6 +1778,25 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             let starts = sectionStarts()
             guard let nextPath = dataSource.indexPath(for: next),
                   PagedListAnchorPick.keptItsPlace(oldGap: gap, newGap: flat(nextPath, starts) - flat(indexPath, starts)) else { return }
+        }
+        if let frameBefore = last.frameTop {
+            // The list's view moved in the window (the bar's search drawer collapsing or opening over
+            // a list in the safe area, a banner): its rows went with it, also under a finger.
+            let frameMove = frameTop - frameBefore
+            if abs(frameMove) > 0.01 {
+                ledger.explain(-frameMove)
+                note("eF", frameMove)
+            }
+            // Its top inset moved (a drawer over a list under the bars, the refresh slot): the rows went
+            // with it only when the offset did, the list at its top before and after (the list's ride
+            // or UIKit's own move at rest). Mid-slide the spring's moves are already the list's own, and
+            // under a finger or a fling UIKit's paired offset move counts as the scroll's.
+            let insetMove = insetTop - last.insetTop
+            if ridesTop, abs(insetMove) > 0.01, !collectionView.isTracking, !collectionView.isDecelerating,
+               abs(last.offsetY + last.insetTop) < 0.5, abs(offsetY + insetTop) < 0.5 {
+                ledger.explain(-insetMove)
+                note("eI", insetMove)
+            }
         }
         let shift = (now - last.windowY) + ledger.explained
         report(shift)
@@ -1904,7 +1999,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // list's newer-edge spinner is not followed (its rows come from disk, not live).
             followsNewest = distanceToNewest - heldHeight <= 4 && newerEdge == .end
             if !followsNewest { heldHeight = 0 }
-            if followsNewest, !wasFollowing { newest.arrived = 0 }
+            if followsNewest, !wasFollowing { clearArrived() }
             if onReading != nil, let id = readingRowID() { report(id) }
         }
         updateAway()
@@ -1938,7 +2033,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             newest.isAway = away
             onAway?(away)
         }
-        if !away, newest.arrived != 0, followsNewest { newest.arrived = 0 }
+        if !away, !arrivedRows.isEmpty, followsNewest { clearArrived() }
     }
 
     /// The top inset moves at runtime (a banner, a search drawer), or the bottom one (an accessory,
@@ -1953,10 +2048,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // held for it count as new.
         interruptSeek()
         spring.stop()
-        if heldArrivals > 0 {
-            newest.arrived += heldArrivals
-            heldArrivals = 0
-        }
+        countHeldArrivals()
         probe?.scrolling?(true)
     }
 
@@ -1994,10 +2086,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
         interruptSeek()
         spring.stop()
-        if heldArrivals > 0 {
-            newest.arrived += heldArrivals
-            heldArrivals = 0
-        }
+        countHeldArrivals()
         heldHeight = 0
         scrollingToTop = true
         return true
@@ -2006,7 +2095,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
         scrollingToTop = false
         followsNewest = direction == .down
-        if followsNewest { newest.arrived = 0 }
+        if followsNewest { clearArrived() }
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
@@ -2247,10 +2336,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         // The screen moves the list: the newest-rows slide and a fling stop where they are.
         spring.stop()
-        if heldArrivals > 0 {
-            newest.arrived += heldArrivals
-            heldArrivals = 0
-        }
+        countHeldArrivals()
         // Not following before the fling stops: an end callback UIKit runs inside the stop must not
         // start the newest-rows slide beside this scroll.
         heldHeight = 0
@@ -2295,7 +2381,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         seek = nil
         seekSpring.stop()
         followsNewest = distanceToNewest <= 4 && newerEdge == .end
-        if followsNewest { newest.arrived = 0 }
+        if followsNewest { clearArrived() }
         updateAway()
         takePlace()
         readAheadIfNear()
