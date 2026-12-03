@@ -20,6 +20,7 @@
 //! - [`chief_settings`]: the Chief's settings snapshot (files, engines, model menu, names, avatars' crop).
 //! - [`cloud`]: the cloud link state machine, the session lease, the cloud conversation client's rules,
 //!   reply errors, server reach and cloud Chief tabs.
+//! - [`cloud_home`]: the cloud Home source's event effects and the window Homes' membership rules.
 //! - [`dock`]: the Home dock (pins, placeholder shells, kept tabs, tab keys, action plans, launch cache,
 //!   pin migration, Chief moves).
 //! - [`welcome`]: first run (the welcome script and its timing, intros, switch keys, mascot picks, pet
@@ -30,6 +31,7 @@ pub mod chief_brain;
 pub mod chief_home;
 pub mod chief_settings;
 pub mod cloud;
+pub mod cloud_home;
 pub mod compose;
 pub mod dock;
 pub mod inbox;

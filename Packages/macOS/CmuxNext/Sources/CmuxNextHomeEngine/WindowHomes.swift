@@ -1,4 +1,5 @@
 public import CmuxNextDaemon
+import CmuxNextHomeModel
 import Foundation
 import os
 
@@ -77,11 +78,24 @@ public final class WindowHomes {
         guard let host else { return nil }
         let store = host.windowHomeStoreHome
         let members = host.windowHomeMembers(window)
-        if let store, members.contains(store.id) { return store }
-        if let own = members.lazy.compactMap({ host.windowHomeWorkspace($0) }).first(where: \.isWindowHome) { return own }
-        guard let store, let owner = host.windowHomeOpenOwner(of: store.id) else { return store }
-        return owner == window ? store : nil
+        // `cloud_home.window_home` (cmux-home-rules `cloud_home/windows.rs`) picks; the fallback is the store's Home.
+        let request = HomeRequest(window: window, store: store?.id, members: members,
+                                  windowHomes: members.filter { host.windowHomeWorkspace($0)?.isWindowHome == true },
+                                  storeOwner: store.flatMap { host.windowHomeOpenOwner(of: $0.id) })
+        guard let reply: HomeReply = try? HomeRules.call("cloud_home.window_home", request) else { return store }
+        guard let id = reply.home else { return nil }
+        return id == store?.id ? store : host.windowHomeWorkspace(id)
     }
+
+    private nonisolated struct HomeRequest: Encodable {
+        let window: String
+        let store: String?
+        let members: [String]
+        let windowHomes: [String]
+        let storeOwner: String?
+    }
+
+    private nonisolated struct HomeReply: Decodable { let home: String? }
 
     /// Shows window `window`'s Home in that window, making it first when it has none. Never acts
     /// in another window. Returns the Home once it is in the store (nil: it could not be made).
@@ -179,22 +193,48 @@ public final class WindowHomes {
     /// make (another client's) is never closed here.
     public func closeSurplus(previous: [String: [String]]) {
         guard let host else { return }
-        for id in pendingClose where host.windowHomeWorkspace(id) != nil {
+        var workspaces: [String: SurplusWorkspace] = [:]
+        let ids = Set(host.windowHomeWindows.values.joined()).union(pendingClose).union(closing).union(docks.keys)
+        for id in ids {
+            guard let workspace = host.windowHomeWorkspace(id) else { continue }
+            workspaces[id] = SurplusWorkspace(anyHome: workspace.isAnyHome, windowHome: workspace.isWindowHome, kind: workspace.kind ?? "")
+        }
+        // `cloud_home.window_surplus` (cmux-home-rules `cloud_home/windows.rs`) decides what closes and what is kept.
+        let request = SurplusRequest(windows: host.windowHomeWindows, previous: previous, workspaces: workspaces, made: made,
+                                     pendingClose: pendingClose, closing: closing, docks: Set(docks.keys))
+        guard let reply: SurplusReply = try? HomeRules.call("cloud_home.window_surplus", request) else { return }
+        for id in reply.closePending {
             close(id)
             host.windowHomeDropClaim(id)
         }
-        pendingClose = pendingClose.filter { host.windowHomeWorkspace($0) == nil }
-        // Only a window whose membership changed can have gained a Home.
-        for (window, members) in host.windowHomeWindows where previous[window] != members {
-            let homes = members.compactMap { host.windowHomeWorkspace($0) }.filter(\.isAnyHome)
-            guard homes.count > 1 else { continue }
-            let keep = homes.first { $0.kind == "home" }
-                ?? homes.first { previous[window]?.contains($0.id) == true } ?? homes[0]
-            for home in homes where home !== keep && home.isWindowHome && made.contains(home.id)
-                && previous.contains(where: { $0.key != window && $0.value.contains(home.id) }) { close(home.id) }
-        }
-        closing = closing.filter { host.windowHomeWorkspace($0) != nil }
-        docks = docks.filter { host.windowHomeWorkspace($0.key) != nil }
+        pendingClose = Set(reply.pending)
+        for id in reply.close { close(id) }
+        closing = closing.filter { reply.closing.contains($0) }
+        docks = docks.filter { reply.docks.contains($0.key) }
+    }
+
+    private nonisolated struct SurplusWorkspace: Encodable {
+        let anyHome: Bool
+        let windowHome: Bool
+        let kind: String
+    }
+
+    private nonisolated struct SurplusRequest: Encodable {
+        let windows: [String: [String]]
+        let previous: [String: [String]]
+        let workspaces: [String: SurplusWorkspace]
+        let made: Set<String>
+        let pendingClose: Set<String>
+        let closing: Set<String>
+        let docks: Set<String>
+    }
+
+    private nonisolated struct SurplusReply: Decodable {
+        let closePending: [String]
+        let pending: [String]
+        let close: [String]
+        let closing: [String]
+        let docks: [String]
     }
 
     private func close(_ workspace: String) {
