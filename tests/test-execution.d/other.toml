@@ -491,8 +491,7 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_head_compile.py"
-lane = "manual"
-reason = "No workflow step runs it. Unit tests of the feat-cmux-next head compile helper; run python3 tests/test_head_compile.py after changing it (seconds, no build)."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_head_tier.py"

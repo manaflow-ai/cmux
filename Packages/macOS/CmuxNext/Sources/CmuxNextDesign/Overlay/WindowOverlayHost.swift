@@ -152,6 +152,15 @@ public final class WindowOverlayHost {
         for host in Array(hosts.values) where host.window != nil && !host.isTearingDown { host.syncPanel() }
     }
 
+    #if DEBUG
+    /// Tests (``InTreePages/setForTesting(requested:engine:)``): a host whose overlay root an in-tree test left on its
+    /// window takes its panel again once the mode is off. Every other host is left as it is.
+    static func returnRootsLeftInWindow() {
+        for host in Array(hosts.values) where host.window != nil && !host.isTearingDown && host.isRootInWindow
+            && !host.usesWindowBackend { host.syncPanel() }
+    }
+    #endif
+
     /// `window` is closing (its controller tears down): its host tears down, also a host made
     /// during the close (by that teardown), which came after the close notification and never
     /// heard it, or for a window that never had a host before its close.
