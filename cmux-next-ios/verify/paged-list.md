@@ -16,7 +16,7 @@ is `-cmux-mobile-paged-lab DIRECTION:SCENARIO` (`CmuxMobileShell/PagedListLabRoo
 | No blank edge on a fling | The next page is asked for 2 screens before the edge (`UIScrollView.pagedScreensToEdge`), on every scroll step and after every update | `test*FlingsMeetRowsWithoutHitches`: >90 rows read during flings |
 | `.up` opens at, and stays on, the newest row | Each layout pass of a following list re-pins to the bottom (keyboard, rotation, a sent row, a row that grew). A short list sits at the bottom (top inset). A reader in the middle keeps the bottom edge's distance when the height changes | `testUpStaysOnNewestThroughKeyboardAndSend`, `testUpLiveRowsKeepAReaderAboveInPlace` |
 | Every state | First page: loading, failed (read again on its own, `AutoRetry`; past the quiet bound it says why, with no button), empty. Edge: more/loading (spinner), failed + Try Again, end (optional label). The spinner and the end are one height (52 pt); the failed state is taller (its message, then Try Again). An edge that changes state on screen moves no row being read: in an `.up` list read at its oldest end the edge grows upward, its Try Again stays in view | `testLoadingFirstPage`, `testFirstPageFailureRetriesOnItsOwn`, `testEmpty`, `testEdgeFailureThenTryAgain`, `testEndOfList`, `PagedListEdgeStateTests` |
-| Bounded memory | Cells are reused (O(rows on screen) views). The height cache is pruned to live rows on every update. With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
+| Bounded memory | Cells are reused (O(rows on screen) views). Row heights are kept per text size (three sizes) in an LRU table bounded by `heightCap(rows:)` (four times the rows held, at least 1000); a row that leaves keeps its height (and the value it was measured for) up to `absentHeightCap(rows:)` (as many as the rows held, at least 250), so a cleared filter measures nothing again ("Heights per text size"). With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
 | No layout shift in any frame, under load | The per-frame shift measure ("Stress bench") fails a frame where the row being read moved for a reason other than the scroll | `PagedListStressUITests` (direction × speed × load), the `ios-pagedlist` bench |
 | New rows at the newest end slide in | A critically damped spring on the display link ("New rows at the newest end") | `testUpStaysOnNewestThroughKeyboardAndSend`, `testDownNewRowSlidesInAtTheTop` (slide frames > 5) |
 | The rows ride a composer and the keyboard | `pagedBottomAccessory` pins any view to `keyboardLayoutGuide`; the list's bottom edge is its top ("Bottom edge", "Bottom accessory") | `testUpComposerRidesTheKeyboardMidList` |
@@ -63,10 +63,9 @@ spinner at the side still reading. A screen that keeps a small section as its ow
 (a few rows at most, which it can bound, such as recovery panels) passes it as another section; it is not
 counted in the window and must stay bounded on its own.
 
-Not yet (owner: the PagedList library, next PR): an animated slide when a row moves between sections at
-rest at the top; holding reorders until a scroll ends; a per-row context menu (`pagedContextMenu`); row
-heights kept per text size (`textSizeChanged` empties them today); holding updates while the list is off
-screen; edit mode (EditButton's delete circles, `.onDelete`) for Settings Devices.
+Moves between sections at rest at the top, reorders held until a scroll ends, the row context menu,
+heights per text size, updates held off screen and edit mode are in "Holding updates", "Heights per
+text size" and "Context menu and edit mode" below.
 
 ## Bottom edge
 
@@ -121,6 +120,35 @@ The indicator is the screen's own: `.pagedNewestIndicator { newest in ... }` dra
 bottom edge of an `.up` list, under the top edge of a `.down` one, so it never covers the older edge's
 spinner or Try Again. `PagedListNewestPill` is a ready-made one; no screen uses it yet.
 
+## Row engines
+
+A list that lays out and draws its own rows in UIKit (the agent chat's transcript: a one-column
+layout whose rows are laid out off the main thread, native cells beside SwiftUI ones) runs on the same
+list through a `PagedListRowEngine`, held by a `PagedListEngineList`:
+
+- The engine brings the layout and the cells. Its layout lays out one section in the order of the rows
+  the list was given, and reports every offset move it makes for a row above the reader that changed
+  height (`PagedListEngineLink.corrected`) and every size a cell gave it (`sized`): the frame-shift
+  measure tells both from a scroll.
+- The list owns the snapshot, keeping a reader away from the newest end in place (the update's anchor,
+  each layout pass at rest, the hold across a pass mid-scroll), reading the older page ahead of the
+  reader (`loadMore`, `readAheadScreens`), counting rows that arrive while the reader is away
+  (`newest`), and the shift probe.
+- The engine stages the next rows for its layout and installs them in `willApply`, which the list calls
+  after taking the reader's place from the old rows. Rows whose value changed go to `redraw`: the engine
+  draws them in place (no snapshot apply, so a streamed token is not a batch update over every visible
+  cell) or names the rows to reconfigure and those that need a new cell.
+- A UIKit host owns the newest end: its insets, the bottom edge (a composer, the keyboard), following
+  the newest row (`follows`) and jumping to it (the indicator's `jump` does nothing on an engine list;
+  `newestChanged` tells the host the count was cleared after its own scroll step). It tells the list when it moved the rows on purpose
+  (`readerMoved()`, after a jump or the keyboard; it reads `follows` again, so a jump that moved no offset
+  still clears the arrivals) and while it moves them (`holdsPlace`, a disclosure
+  that opens). The engine draws its own edge rows: the edge only says when to read.
+
+Proof: `PagedListRowEngineTests` (a one-column engine: a page landing, a row growing at rest and in an
+update, arrivals counted and cleared, a row drawn in place applying no snapshot, the read-ahead, a held
+place).
+
 ## Memory
 
 `PagedListModel(direction:source:memory: .window(N))` (rows that are `Codable`) holds every row's id in
@@ -173,6 +201,58 @@ the list's first layout pass draws the rows (or the empty state) and a sheet sli
 shown, as a refresh does. A windowed model keeps only its window of the page in memory, as with any
 page. A source that reads over the network leaves it nil (the default) and keeps the async first
 page. Tests: `PagedListFirstPageTests`.
+
+## Scrolling from the screen
+
+`PagedListControl<ID>` (one per list, `@State`, attached with `.pagedControl(_:)`) lets a screen move
+its list: `scrollTo(id, at: .top | .center | .visible, animated:, completion:)` and read
+`visibleBottom` and `frame(of:)` (both measured from the top of the list's bounds, which sits under
+the bars: the visible area starts at the list's top content inset, so a row under the bars can have a
+positive `minY`). The completion runs once with
+`.arrived`, `.interrupted` (a finger, the status bar's scroll to top, the newest-rows jump, another
+scroll; a scroll asked while a finger is on the list, the newest-rows slide runs, or from the completion
+of a scroll a finger or the jump interrupted is refused this way, as is a jump that rows sizing on the
+way kept from reaching the row) or `.notHeld` (the list doesn't show
+that row, or was released mid-scroll). `scrollTo` never
+loads a row and never retries: on `.notHeld` the screen brings the row in first (a windowed model's
+reader) and calls `scrollTo` again once the list shows it.
+An animated scroll rides a spring whose target is read each frame, so rows that land or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
+the shift measure counts it as explained, and the place it ends at is kept.
+
+## Holding updates
+
+- **Off screen.** A list with a screen pushed over it is never diffed (only a text size change or
+  edit mode turning on or off lays it out again, to size its rows): the latest update
+  waits and applies as it comes back, before the first frame it draws.
+- **Reorders while scrolling** (`.pagedHoldsReorders()`): an update that shows the same rows in another
+  order or other sections (a row into or out of Needs You, a pin) waits while a finger or a fling moves
+  the list; the rows' values and the headers update in place. It lands in one pass when the list rests
+  (the scroll's end callbacks, or a 0.1 s rest check for a scroll that ends with none). At rest at the
+  top the rows slide to their places (none with Reduce Motion); below it the row being read stays put.
+  Rows that arrive or leave apply at once.
+
+## Heights per text size
+
+Each row's measured height is kept per text size (the cell's own trait), for the value and width it was
+measured at: a text size change and back measures nothing again. The three sizes shown last are kept.
+A row the list stops showing keeps its height, so a search or filter that is cleared measures no row
+again. Such a row's entry keeps the value it was measured for, so rows the list no longer holds are
+capped separately at `absentHeightCap(rows:)` (as many as it holds, at least 250) per size: a windowed
+model's spilled values are not kept in memory here beyond that. Each size has a full-width table and an edit-mode one, each bounded
+by `heightCap(rows:)` (four times the rows held, at least 1000); the heights used longest ago go first.
+A row showing its delete control (edit mode) is narrower: its height is kept apart from the full-width
+one, and entering or leaving edit mode sizes rows again with the reader kept in place.
+
+## Context menu and edit mode
+
+`.pagedContextMenu { item in UIMenu? }` builds a row's long-press menu from its value as the menu
+opens (nil: no menu for that row). `.pagedEditable { item in Bool }` makes the screen's `EditButton`
+show the delete control on the rows it accepts, which reveals their trailing swipe actions. While a
+row's `.pagedContextMenu` menu is open (not a row's own SwiftUI `.contextMenu`), a reorder waits as it does under a finger (`.pagedHoldsReorders()`) and lands when
+the menu closes; a scroll asked from the screen, the status bar's scroll to top and the newest-rows slide hold them the
+same way until they end. A list with no
+`.pagedContextMenu` answers none of UIKit's menu methods, so rows with their own SwiftUI `.contextMenu`
+keep theirs.
 
 ## Stress bench
 
@@ -248,7 +328,7 @@ migration order: where PagedList clearly applies and the change is small comes f
 | 3 | Chief Home conversations (`ConversationsHome` / `MacHomeList`) | down | Next candidate. A SwiftUI `List` of every conversation, re-sorted live as messages land. Not paged by the Mac today; PagedList would keep the reader in place when a conversation moves to the top. Needs its swipe buttons and menus (`HomeRowSwipeButtons`, `HomeRowMenu`) ported to `PagedListAction`s and context menus |
 | 4 | Feed (`FeedCollection`, `UITableView`) | down | Already pages older events back from its disk spill (`FeedStore.loadOlder`, 30 rows before the end) and keeps its own off-main row layouts. Keep its table and swipe code until a PagedList port shows equal frame numbers on the FeedStress bench; then page it from the Mac's `hasMore` (`LiveFeed+FullReply`) |
 | 5 | Workspaces list (`WorkspacesCollection`) | down | Not paged (it lists all workspaces, already a `UICollectionView` list with a height cache). Move it to PagedList when the Mac pages it |
-| 6 | Agent chat transcript / Chief (`ChatTranscriptList`) | up | Not migrated: it lays rows out off the main thread (`ChatTranscriptLayout`, markdown while streaming). **Shares the paging measure** (`pagedScreensToEdge(.up)`) and the same anchor rules. Next: make `PagedListController`'s layout pluggable and move the transcript's controller onto it |
+| 6 | Agent chat transcript and subagent transcript (`ChatTranscriptList`) | up | The layout is pluggable (`PagedListRowEngine`, "Row engines"): the transcript's layout and cells are to run as an engine on `PagedListEngineList`, with the chat's dock as its host (port pending, stacked on #73142) |
 | — | Artifacts (`ArtifactsBrowser`, terminal `ArtifactsSheet`) | — | Not paged: a session's artifacts, bounded and filtered on the phone |
 | — | Cloud machines, Cloud automations, the Cloud chats machine picker (`CloudMachinesScreen`, `CloudAutomationsScreen`, `CloudChatsScreen`) | — | Not paged: a team's machines and automations, tens of rows, no growth while open |
 | — | Diff (`DiffCodeList`) | — | Not a paged list: one file's lines, with its own virtualized layout |
