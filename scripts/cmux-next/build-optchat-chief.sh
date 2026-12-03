@@ -202,8 +202,19 @@ if command -v rustup >/dev/null 2>&1; then
   # Both steps skip the network when the toolchain and its targets are on disk.
   # The build needs both cargo and rustc. A toolchain missing either is installed, or
   # repaired with --force (a plain install leaves a present toolchain's missing parts alone).
-  { rustup run "$toolchain" cargo --version && rustup run "$toolchain" rustc --version; } >/dev/null 2>&1 \
-    || rustup toolchain install "$toolchain" --profile minimal --force >/dev/null
+  chief_toolchain_ok() { rustup run "$toolchain" cargo --version && rustup run "$toolchain" rustc --version; }
+  if ! chief_toolchain_ok >/dev/null 2>&1; then
+    # A partial toolchain (rustc without the cargo component) survives --force on some
+    # rustup versions: name the components, then drop the directory and reinstall if
+    # it is still broken (2026-12-03 nightly-next: "cargo ... not applicable").
+    rustup toolchain install "$toolchain" --profile minimal --component cargo --component rustc --force >/dev/null || true
+    rustup component add --toolchain "$toolchain" cargo rustc >/dev/null 2>&1 || true
+    if ! chief_toolchain_ok >/dev/null 2>&1; then
+      rustup toolchain uninstall "$toolchain" >/dev/null 2>&1 || true
+      rustup toolchain install "$toolchain" --profile minimal --component cargo --component rustc >/dev/null
+    fi
+    chief_toolchain_ok >/dev/null || { echo "error: rust toolchain $toolchain has no working cargo after repair" >&2; exit 1; }
+  fi
   # shellcheck source=scripts/lib/rust-targets.sh
   source "$repo_root/scripts/lib/rust-targets.sh"
   ensure_rust_targets --toolchain "$toolchain" "${targets[@]}" >/dev/null
