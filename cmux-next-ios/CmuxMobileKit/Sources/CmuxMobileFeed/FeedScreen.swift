@@ -112,20 +112,11 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     /// thread (verify/feed-perf-20261022.md), the chips and states above them, older events read back
     /// from disk as the reader nears the end.
     private var list: some View {
-        PagedList(direction: .down, items: model.rows, phase: .loaded, edge: model.olderEdge,
-                  loadMore: { [model] in model.loadOlder() }, retry: { [model] in model.loadOlder() }) { _ in EmptyView() }
-        .pagedUIKitRows({ [model] row in FeedRowContent(row: row, model: model) },
-                        height: { [model] row, width in model.layout(for: row, width: width).height })
-        .pagedPrefetch { [model] rows in model.layOutAhead(rows) }
-        .pagedHeader { [store, reconnect, appStore] in
+        FeedEventsList(model: model, probe: probe, refresh: { [store] in await store.refresh() }) { [store, reconnect, appStore] in
             FeedListHeader(store: store, reconnect: reconnect).environment(appStore)
+        } pill: { [store, model] newest in
+            FeedNewPill(newest: newest, store: store, model: model)
         }
-        .pagedSwipeActions { [model] in model.swipeActions($0) }
-        .pagedNewestIndicator { [store, model] newest in FeedNewPill(newest: newest, store: store, model: model) }
-        .pagedRefresh { [store] in await store.refresh() }
-        .pagedProbe(probe)
-        .pagedIdentifier("feed.list")
-        .ignoresSafeArea(.keyboard)
     }
 
     private func open(_ item: FeedItem) {

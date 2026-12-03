@@ -844,6 +844,32 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
 }
 #endif
 
+/// The Feed's events on PagedList: the screen's list, and the one the tests host. UIKit rows (``FeedRowContent``)
+/// at their ``FeedRowLayout``'s height, laid out ahead off the main thread as UIKit prefetches them; the chips and
+/// states above them (`header`); the "N new" pill (`pill`); older events read as the reader nears the end.
+struct FeedEventsList<Header: View, Pill: View>: View {
+    let model: FeedPagedModel
+    var probe: PagedListProbe?
+    var refresh: (@MainActor () async -> Void)?
+    @ViewBuilder var header: () -> Header
+    @ViewBuilder var pill: (PagedListNewest) -> Pill
+
+    var body: some View {
+        var list = PagedList(direction: .down, items: model.rows, phase: .loaded, edge: model.olderEdge,
+                             loadMore: { [model] in model.loadOlder() }, retry: { [model] in model.loadOlder() }) { _ in EmptyView() }
+            .pagedUIKitRows({ [model] row in FeedRowContent(row: row, model: model) },
+                            height: { [model] row, width in model.layout(for: row, width: width).height })
+            .pagedPrefetch { [model] rows in model.layOutAhead(rows) }
+            .pagedHeader(header)
+            .pagedSwipeActions { [model] in model.swipeActions($0) }
+            .pagedNewestIndicator(pill)
+            .pagedProbe(probe)
+            .pagedIdentifier("feed.list")
+        if let refresh { list = list.pagedRefresh(refresh) }
+        return list.ignoresSafeArea(.keyboard)
+    }
+}
+
 /// A Feed row on PagedList (``PagedList/pagedUIKitRows(_:height:)``): the row's UIKit view (``FeedRowCell``, or
 /// ``FeedFoldCell`` for a fold line), placed at its ``FeedRowLayout``'s frames. No SwiftUI and no hosting view:
 /// a row that scrolls in costs placing reused views (verify/feed-perf-20261022.md).
