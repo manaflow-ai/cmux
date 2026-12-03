@@ -662,9 +662,70 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         if case .success = outcome.result {
             Issue.record("a cancelled attach must not succeed")
         }
+        // By identity: a launch that replaced `ended` and stayed cached would still count as a
+        // cached connection for this host.
         #expect(
-            controller.hasCachedConnection(hostHash: host.connectionHash),
+            controller.connection(host: host, sessionName: "work") === ended,
             "the cancelled attach went on to replace the cached connection with a new launch"
+        )
+    }
+
+    /// `attach` hands back a live connection it finds cached, and that connection belongs to
+    /// whoever started it, another attach or a mirror. A cancelled attach that reused it must leave
+    /// it running; only a connection the attach launched itself, or one that has ended, is its to
+    /// stop.
+    @Test(.timeLimit(.minutes(1)))
+    func aCancelledAttachLeavesAConnectionItReusedRunning() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-attach-shared-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pidFile = root.appendingPathComponent("has-session.pid")
+        let ssh = try writeSSH("""
+        case "$*" in
+          *display-message*) printf '3.4\\n' ;;
+          *has-session*) echo $$ > '\(pidFile.path)' ;;
+        esac
+        exit 0
+        """, in: root)
+        let client = try Fixture.securityKeyClient(in: root, connectingLaunches: [])
+
+        let controller = RemoteTmuxController()
+        let host = RemoteTmuxHost(destination: "attach-shared-\(UUID().uuidString)@example.test")
+        controller.transportRegistry.transports[host.connectionHash] =
+            RemoteTmuxSSHTransport(host: host, sshExecutablePath: ssh.path)
+        // Someone else's connection, still logging in.
+        let shared = RemoteTmuxControlConnection(
+            host: host, sessionName: "work",
+            transportProfile: Fixture.SelfAuthenticatingProfile(executable: client.path),
+            transportLoginClock: SidebarTestManualClock())
+        try shared.start()
+        defer { shared.stop() }
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            shared.isHoldingForTransportLogin
+        }, "the shared connection's prompt never arrived")
+        controller.cacheConnection(shared)
+
+        let (task, outcome) = startAttach(controller, host: host, clock: SidebarTestManualClock())
+        defer { task.cancel() }
+        // The preflight's last ssh has exited and been reaped.
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            guard let text = try? String(contentsOf: pidFile, encoding: .utf8),
+                  let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+            return Darwin.kill(pid, 0) != 0 && errno == ESRCH
+        }, "the preflight never reached its last command")
+        // Let the attach get from the preflight to its wait on the shared connection. Nothing marks
+        // that point, so this only makes the cancellation likely to land there. A correct attach
+        // passes wherever it lands; a broken one is only caught when it lands in the wait.
+        for _ in 0..<50 { await AppKitTestEventPump().drain() }
+
+        task.cancel()
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { outcome.result != nil },
+                     "the cancelled attach never finished")
+        #expect(shared.connectionState != .ended, "the cancelled attach stopped a connection it only reused")
+        #expect(
+            controller.connection(host: host, sessionName: "work") === shared,
+            "the cancelled attach evicted a connection it only reused"
         )
     }
 
