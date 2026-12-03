@@ -315,7 +315,8 @@ import UIKit
             await transcript.settle()
             worst = max(worst, moved("page \(page) streamed"))
             heldAny = max(heldAny, layouts.heldCount)
-            let size = transcript.scroll.contentSize.height
+            // Where the row being read sits in the content: only rows above it move it (the stream is below).
+            let above = try #require(list.layout.top(of: before.id))
             layouts.releaseHeld()
             stream("\(page)b")
             worst = max(worst, moved("page \(page) released, streamed again"))
@@ -323,9 +324,8 @@ import UIKit
             try #require(layouts.pending == 0, "page \(page): the held layouts never landed")
             await transcript.settle()
             worst = max(worst, moved("page \(page) layouts landed"))
-            // The stream adds height below too: the rows above must have grown more than it did.
-            let grew = abs(transcript.scroll.contentSize.height - size)
-            try #require(grew > 1, "page \(page): the held rows kept their estimated heights")
+            let grew = abs(try #require(list.layout.top(of: before.id)) - above)
+            try #require(grew > 1, "page \(page): the held rows above the reader kept their estimated heights")
         }
         Attachment.record(log.joined(separator: "\n"), named: "late-layouts-stream-trace.txt")
         try #require(heldAny > 0, "no layout was held: the test changes nothing")
@@ -381,6 +381,9 @@ import UIKit
 
     /// Review r2 of #73143, finding 6: an older page lands above a reader scrolled up while a turn
     /// streams below them. The layout's own correction and PagedList's anchor both run then.
+    /// Known library miss: 2 of 30 pinned runs on aws-m4pro-7 moved the reader 1.67 pt inside
+    /// PagedList's own update (its landing probe), filed to the library as I10-4
+    /// (cmuxterm-hq artifacts/infinite-lists/lib-requests/I10-4.md). A red here at 1.67 pt is that one.
     @Test func anOlderPageWhileATurnStreamsBelowMovesNothingTheReaderReads() async throws {
         let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
         defer { transcript.window.isHidden = true }
