@@ -5,14 +5,22 @@ import XCTest
 /// under `test ui=... profile`, printing the PagedList's update-path counters (`PLPROBE`, the list's
 /// accessibility value) every 2 s.
 final class WorkspacesLivePerfProbeUITests: XCTestCase {
-    @MainActor func testWs500Live8() {
+    @MainActor func testWs500Live8() { run(count: 500, liveHz: 8, name: "ws-500-live8") }
+    /// ws-2000 with no live changes: only the window's moves.
+    @MainActor func testWs2000() { run(count: 2000, liveHz: 0, name: "ws-2000") }
+    /// ws-10000 as listperf runs it (one pass at 8000 pt/s, about 63 s), to compare its rates with
+    /// ws-2000's (listperf: about 100 hitch ms/s against 27).
+    @MainActor func testWs10000() { run(count: 10000, liveHz: 0, name: "ws-10000", passes: 1, speed: 8000, seconds: 75) }
+
+    @MainActor private func run(count: Int, liveHz: Int, name: String, passes: Int = 6, speed: Int? = nil, seconds: TimeInterval = 22) {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_LIST_SCREEN"] = "workspaces"
-        app.launchEnvironment["CMUX_MOBILE_LIST_COUNT"] = "500"
-        app.launchEnvironment["CMUX_MOBILE_LIST_LIVE_HZ"] = "8"
-        app.launchEnvironment["CMUX_MOBILE_LIST_PASSES"] = "6"
+        app.launchEnvironment["CMUX_MOBILE_LIST_COUNT"] = "\(count)"
+        if liveHz > 0 { app.launchEnvironment["CMUX_MOBILE_LIST_LIVE_HZ"] = "\(liveHz)" }
+        app.launchEnvironment["CMUX_MOBILE_LIST_PASSES"] = "\(passes)"
+        if let speed { app.launchEnvironment["CMUX_MOBILE_LIST_SPEED"] = "\(speed)" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
         app.launch()
         let choose = app.scrollViews["setup.teams.choose"]
@@ -20,15 +28,15 @@ final class WorkspacesLivePerfProbeUITests: XCTestCase {
         let list = app.collectionViews["workspaces.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 40), "the Workspaces list")
         var last = ""
-        let end = Date().addingTimeInterval(22)
+        let end = Date().addingTimeInterval(seconds)
         while Date() < end, app.state == .runningForeground {
             RunLoop.current.run(until: Date().addingTimeInterval(2))
             guard list.exists, let value = list.value as? String, value.contains("PLPROBE"), value != last else { continue }
             last = value
-            print("WSPROBE \(value)")
+            print("WSPROBE \(name) \(value)")
         }
         let attachment = XCTAttachment(string: last)
-        attachment.name = "ws-500-live8-plprobe"
+        attachment.name = "\(name)-plprobe"
         attachment.lifetime = .keepAlways
         add(attachment)
         XCTAssertFalse(last.isEmpty, "no PLPROBE line from the list")
