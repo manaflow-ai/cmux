@@ -13,9 +13,9 @@ public enum CmuxMobilePreferences {
         /// Settings → Terminal → Jump to Bottom Button (CMUX-10): off removes the
         /// terminal's Jump to bottom row above the composer.
         public static let terminalJumpToBottom = "cmuxMobile.settings.terminalJumpToBottom"
-        /// Settings → Terminal → Terminal and Chat Toggle (off by default; Leo, 2026-11-17: "the
-        /// toggle js just so a** rn it needs more baking tiem"): on, a Claude Code or Codex tab's
-        /// page menu offers Show Chat / Show Terminal where both faces work.
+        /// The Terminal and Chat toggle (on by default, no Settings row): on, a Claude Code or Codex
+        /// tab's page menu offers Show Chat / Show Terminal where both faces work. A launch argument
+        /// (`-cmuxMobile.settings.terminalChatToggle NO`) or a test turns it off.
         public static let terminalChatToggle = "cmuxMobile.settings.terminalChatToggle"
         /// Settings → Transport → Ultra mode (off, auto, always); read at each dial (`FFIMacLinkDialer`).
         public static let ultra = "cmuxMobile.settings.ultra"
@@ -42,7 +42,7 @@ public enum CmuxMobilePreferences {
     public static let defaultKeyClicks = true
     public static let defaultPredictiveEcho = true
     public static let defaultTerminalJumpToBottom = true
-    public static let defaultTerminalChatToggle = false
+    public static let defaultTerminalChatToggle = true
     public static let defaultDismissKeyboardAfterSend = true
     /// `FollowUpBehavior.steer.rawValue`: a message sent while the agent works
     /// interrupts it instead of waiting for the turn to end.
@@ -67,7 +67,7 @@ public enum CmuxMobilePreferences {
             ? defaultTerminalJumpToBottom : defaults.bool(forKey: Key.terminalJumpToBottom)
     }
 
-    /// Whether a Claude Code or Codex tab offers Show Chat / Show Terminal (off by default).
+    /// Whether a Claude Code or Codex tab offers Show Chat / Show Terminal (on by default).
     public static func terminalChatToggle(_ defaults: UserDefaults = .standard) -> Bool {
         // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string.
         defaults.object(forKey: Key.terminalChatToggle) == nil

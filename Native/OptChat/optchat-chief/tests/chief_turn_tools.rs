@@ -7,11 +7,12 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cmux_conversation::{Op, Part, PartRef};
 use common::*;
+use optchat_chief::brain::Settings;
 use optchat_chief::subagents::{Spawner, SubagentSettings};
 use optchat_chief::tools::{Call, Orchestrator, SendCall, SleepCall};
 use serde_json::json;
@@ -869,7 +870,25 @@ fn turn_tools_send_reports_an_owner_refusal_instead_of_sent() {
 /// `send`, so no refusal goes untold.
 #[test]
 fn turn_tools_send_says_queued_and_tells_a_later_refusal() {
-    let mut h = Harness::new(default_script());
+    // A gap the second send lands inside on any host: the harness's 30 ms passed before it on
+    // the fleet (a debug build, the run loop's 10 ms waits), so it went out at once and its
+    // refusal came back on that send instead of the next one.
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Arc::new(Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Owner::default()
+    }));
+    let settings = Settings {
+        agent_gap: Duration::from_secs(2),
+        ..settings(dir.path())
+    };
+    let mut h = Harness::configured(
+        dir,
+        default_script(),
+        owner,
+        settings,
+        Arc::new(|_: &str| {}),
+    );
     running(&mut h, "two asks");
     let sp = spawner(&h);
     let first = run(&mut h, move || sp.send(send("First answer."))).expect("send answers");
