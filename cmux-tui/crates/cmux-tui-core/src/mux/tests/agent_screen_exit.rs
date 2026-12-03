@@ -796,9 +796,12 @@ fn a_lost_echos_guard_outlasts_the_older_records_a_replay_folds() {
     mux.fail_agent_report_echoes_for_test(0);
     assert!(slices_after_give_up >= 3, "the replay folded slices after the give-up");
     assert!(unsettled, "older records the replay folded cleared the lost echo's guard");
-    // A record after the give-up does clear it.
+    // A record after the give-up does clear it. It must change the entry: the last folded record
+    // already said `idle`, and an `idle` again is no new record (the journal head stays).
     tick();
-    screen(&mux, &terminal_id, "idle", crate::workspace_registry::unix_epoch_ms().unwrap());
+    let head = mux.session_journal_head().unwrap();
+    screen(&mux, &terminal_id, "working", crate::workspace_registry::unix_epoch_ms().unwrap());
+    assert!(mux.session_journal_head().unwrap() > head, "the newer record is journaled");
     for _ in 0..3 {
         assert!(mux.settle_agent_roster_for_test());
     }
