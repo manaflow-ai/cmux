@@ -53,7 +53,7 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var identifier = "pagedList"
     var probe: PagedListProbe?
     var cachesHeights = true
-    var heightShape: ((Item) -> AnyHashable?)?
+    var heightShape: ((Item, UIContentSizeCategory) -> AnyHashable?)?
     var refresh: (@MainActor () async -> Void)?
     var newerEdge: PagedListEdge = .end
     var loadNewer: (@MainActor () -> Void)?
@@ -428,7 +428,9 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     /// promise: wrapping text at accessibility sizes, content that changes on its own) measures the
     /// row itself. A row's own measured height always wins. In debug builds the second row of each
     /// shape is measured too and a different height is logged (``PagedListController/shapeMismatches``).
-    public func pagedHeightShape(_ shape: @escaping (Item) -> AnyHashable?) -> Self {
+    /// `shape` gets the text size the row is sized at (the cell's own, asked at each sizing, so a text
+    /// size change asks again): return nil for a size where the row's lines may wrap.
+    public func pagedHeightShape(_ shape: @escaping (Item, UIContentSizeCategory) -> AnyHashable?) -> Self {
         var copy = self
         copy.heightShape = shape
         return copy
@@ -683,7 +685,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
     let identifier: String
     let probe: PagedListProbe?
     let cachesHeights: Bool
-    let heightShape: ((Item) -> AnyHashable?)?
+    let heightShape: ((Item, UIContentSizeCategory) -> AnyHashable?)?
     let refresh: (@MainActor () async -> Void)?
     let onReading: (@MainActor (Item.ID) -> Void)?
     let showNewest: (@MainActor () -> Void)?
