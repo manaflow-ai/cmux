@@ -15,10 +15,31 @@ struct PagedListShiftLedger {
     /// The corrections paid since the last layout pass: the offset moved, the visible cells move
     /// in the next pass. Not an interval's: a sample does not clear it.
     private var unlaid: CGFloat = 0
+    /// Offset moves in this interval that no one explains yet but may turn out to be the reader's
+    /// (outside pushes against the list's slide, before enough of them make a run).
+    private var held: CGFloat = 0
 
     /// An offset move the scroll explains: the finger, a fling, the list's own deliberate move.
     mutating func explain(_ delta: CGFloat) {
         explained += delta
+    }
+
+    /// An offset move no one explains yet, which a later move in the same interval may show was the
+    /// reader's (``explainHeld()``).
+    mutating func hold(_ delta: CGFloat) {
+        held += delta
+    }
+
+    /// The moves held in this interval were the reader's: the scroll explains them. Moves held in an
+    /// interval already sampled were measured as shifts then and are not explained again.
+    mutating func explainHeld() {
+        explained += held
+        held = 0
+    }
+
+    /// The moves held were no one's after all (the run they began broke): they stay unexplained.
+    mutating func dropHeld() {
+        held = 0
     }
 
     /// The layout asked to move the offset by `delta` to keep the rows below a row that changed
@@ -71,6 +92,7 @@ struct PagedListShiftLedger {
     mutating func reset() {
         explained = 0
         pending = 0
+        held = 0
         owed.removeAll(keepingCapacity: true)
     }
 }

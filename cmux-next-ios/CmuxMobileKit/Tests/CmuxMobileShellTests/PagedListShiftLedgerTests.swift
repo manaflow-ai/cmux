@@ -110,4 +110,26 @@ struct PagedListShiftLedgerTests {
         ledger.settle(40)
         #expect(ledger.pending == 0)
     }
+
+    /// Outside pushes against the list's slide: held until a run of them shows they were the reader's,
+    /// then explained, only for the interval they fell in (review r8 of #73462).
+    @Test func heldPushesAreExplainedOnlyInTheirOwnInterval() {
+        var ledger = PagedListShiftLedger()
+        // Two pushes in one interval, then the third makes the run: all three explained.
+        ledger.hold(10)
+        ledger.hold(10)
+        ledger.hold(10)
+        ledger.explainHeld()
+        #expect(shift(ledger, moved: -30) == 0)
+
+        // Two pushes, sampled (each measured then), then the third in a new interval: only it.
+        ledger.reset()
+        ledger.hold(10)
+        ledger.hold(10)
+        ledger.reset()
+        ledger.hold(10)
+        ledger.explainHeld()
+        #expect(shift(ledger, moved: -10) == 0)
+        #expect(ledger.explained == 10)
+    }
 }

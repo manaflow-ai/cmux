@@ -1928,14 +1928,15 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             let now = CACurrentMediaTime()
             if now - lastAwayPush > pushGap { resetPushes() }
             awayPushes += 1
-            awayPushDeltas += delta
+            ledger.hold(delta)
             lastAwayPush = now
             if awayPushes >= pushesThatStopTheSlide {
                 // Pushed away frame after frame (a rig's display link, an app's own auto-scroll): the
                 // slide gives way and the move is the reader's. One stray step (UIKit's own, mid-slide)
                 // is not.
-                // The whole run is the reader's, the earlier pushes too (the measure saw them as "n").
-                ledger.explain(awayPushDeltas)
+                // The run is the reader's: its pushes in this interval too (ones in an interval already
+                // sampled were measured then).
+                ledger.explainHeld()
                 stopSlideForOutsideMoves()
                 explainedMoves += 1
                 movedAtRest = true
@@ -1991,8 +1992,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
     /// Outside steps in a row that pushed the offset away from the running slide's goal.
     private var awayPushes = 0
-    /// What the pushes of the current run moved the offset by.
-    private var awayPushDeltas: CGFloat = 0
     private var lastAwayPush: CFTimeInterval = 0
     private let pushesThatStopTheSlide = 3
     /// Several display frames at 60 Hz, so a driver that hitches a frame or two keeps its run (a test on
@@ -2000,7 +1999,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     var pushGap: CFTimeInterval = 0.1
     private func resetPushes() {
         awayPushes = 0
-        awayPushDeltas = 0
+        ledger.dropHeld()
     }
     /// Starts the newest-rows slide (or carries it on): a run of pushes from an earlier slide does not
     /// count toward this one.
