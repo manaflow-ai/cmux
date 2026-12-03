@@ -985,7 +985,7 @@ jobs:
       cef_shim: ${{ steps.route.outputs.cef_shim }}
       swift_canary_targets: ${{ steps.route.outputs.swift_canary_targets }}
       macos: ${{ steps.route.outputs.macos }}
-      # Why: docs/ci/cmux-next-workflow-notes.md#note-97
+      # Why: note-97
       labels: ${{ steps.route.outputs.labels }}
       # Why: note-91
       fast_tier: ${{ steps.route.outputs.fast_tier }}
@@ -1027,7 +1027,7 @@ jobs:
           fetch-depth: 2
           filter: blob:none
           sparse-checkout-cone-mode: false
-          # Why: docs/ci/cmux-next-workflow-notes.md#note-558
+          # Why: note-558
           sparse-checkout: |
             /scripts/ci/prefetch-sparse-checkout.sh
             /scripts/ci/path-route-sparse-checkout.txt
@@ -1347,7 +1347,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
       - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        # Why: note-562
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 65 * 60 ))" >> "$GITHUB_ENV"'
       - name: Give the deferred same-tree tiers a run that fills them
         env:
@@ -2365,7 +2365,7 @@ jobs:
     env:
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
     steps:
-      # Why: docs/ci/cmux-next-workflow-notes.md#note-stall-step-bounds
+      # Why: note-stall-step-bounds
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 6
         with:
@@ -3512,7 +3512,7 @@ jobs:
         if: ${{ startsWith(runner.name, 'fsr-') }}
         run: echo "FSR_CHECKOUT_T0=$(date +%s)" >> "$GITHUB_ENV"
 
-      # Why: docs/ci/cmux-next-workflow-notes.md#note-stall-step-bounds
+      # Why: note-stall-step-bounds
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 6
         with:
@@ -3994,7 +3994,7 @@ jobs:
     steps:
       # Why: note-219
       - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        # Why: note-563
         id: mirror-action
         continue-on-error: true
         timeout-minutes: 1
@@ -4480,7 +4480,7 @@ jobs:
   # Why: note-55
   # Why: 2026-11-29-daemon-test-fleet.md
       - name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        # Why: note-564
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: &drop-mirror-git-dir |
@@ -4549,7 +4549,7 @@ jobs:
     steps:
       # Why: note-246
       - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        # Why: note-563
         id: mirror-action
         continue-on-error: true
         timeout-minutes: 1
@@ -4991,7 +4991,7 @@ jobs:
 
   # Why: 2026-11-24-daemon-test-2.md, note-556
       - name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        # Why: note-564
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: *drop-mirror-git-dir
@@ -5053,7 +5053,7 @@ jobs:
     needs: [path_route, push-head-preflight, generated-files-base-red]
     if: ${{ (!cancelled() && format('{0}', vars.CI_GENERATED_FILES_LINUX) != '0' && needs.generated-files-base-red.outputs.base_red != 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(needs.path_route.outputs.labels, ',full-ci,')) && needs.path_route.outputs.generated_host == 'generated-files') && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next generated files
-    # Why: needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
+    # Why: note-566
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     container:
       image: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
@@ -5226,7 +5226,7 @@ jobs:
     steps:
       # Why: note-267
       - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        # Why: note-563
         id: mirror-action
         continue-on-error: true
         timeout-minutes: 1
@@ -5616,7 +5616,7 @@ jobs:
 
   # Why: note-63
       - name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        # Why: note-564
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: *drop-mirror-git-dir
@@ -7160,7 +7160,7 @@ jobs:
       contents: read
     steps:
       - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        # Why: note-562
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 70 * 60 ))" >> "$GITHUB_ENV"'
 
       - name: Mint the handoff token
@@ -7413,7 +7413,7 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts/ci
-      # A blob-filtered checkout retries once from a fresh repository (tests/test_cmux_next_checkout_retry.py).
+      # Why: note-565
       - name: Drop the failed checkout's repository
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"; sleep 15
@@ -7428,7 +7428,7 @@ jobs:
             scripts/ci
 
       - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        # Why: note-562
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
 
       - name: Mint the cmux-bot status token
@@ -7481,7 +7481,7 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts/ci
-      # A blob-filtered checkout retries once from a fresh repository (tests/test_cmux_next_checkout_retry.py).
+      # Why: note-565
       - name: Drop the failed checkout's repository
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"; sleep 15
@@ -7496,7 +7496,7 @@ jobs:
             scripts/ci
 
       - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        # Why: note-562
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
 
       - name: Mint the cmux-bot status token
@@ -7517,7 +7517,7 @@ jobs:
           MAC: ${{ needs.release-compile-fleet.outputs.verdict == 'pass' && 'success' || needs.release-compile-fleet.outputs.verdict == 'fail' && 'failure' || needs.release-compile.result }}
         run: bash -e scripts/ci/cmux-next-steps/compile-status-handoff-publish-the-fallback-s-verdict-as-cmux-next-compile.sh
 
-  # Why: docs/ci/cmux-next-workflow-notes.md#note-head-fail-fast
+  # Why: note-head-fail-fast
   app-compile-fleet-fail-fast:
     name: head fail-fast after app compile
     needs: app-compile-fleet
@@ -7529,7 +7529,7 @@ jobs:
       actions: write
       contents: read
 
-  # Why: docs/ci/cmux-next-workflow-notes.md#note-head-fail-fast
+  # Why: note-head-fail-fast
   fast-tier-fail-fast:
     name: head fail-fast after fast tier
     needs: fast-tier
@@ -7541,7 +7541,7 @@ jobs:
       actions: write
       contents: read
 
-  # Why: docs/ci/cmux-next-workflow-notes.md#note-head-fail-fast
+  # Why: note-head-fail-fast
   fast-tier-cargo-fail-fast:
     name: head fail-fast after fast tier (cargo)
     needs: fast-tier-cargo
@@ -7553,7 +7553,7 @@ jobs:
       actions: write
       contents: read
 
-  # Why: docs/ci/cmux-next-workflow-notes.md#note-head-fail-fast
+  # Why: note-head-fail-fast
   web-bundles-fail-fast:
     name: head fail-fast after web bundles
     needs: web-bundles
@@ -7565,7 +7565,7 @@ jobs:
       actions: write
       contents: read
 
-  # Why: docs/ci/cmux-next-workflow-notes.md#note-head-fail-fast
+  # Why: note-head-fail-fast
   generated-files-fail-fast:
     name: head fail-fast after generated files
     needs: generated-files
