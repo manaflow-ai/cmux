@@ -67,6 +67,16 @@ class WaitTests(unittest.TestCase):
         self.assertEqual(waited, 120)
         self.assertEqual(sum(slept), 120)
 
+    def test_a_spent_hour_past_the_bound_does_not_sleep(self):
+        # 2026-12-01 11:52Z: used=5000 with the reset 255 s off; a 120 s bound slept 120 s for the same refusal.
+        waited, slept, lines = self.run_wait([pool(5000)], max_wait=120, start=RESET - 255)
+        self.assertEqual((waited, slept), (0.0, []))
+        self.assertEqual(lines, [f"job-token-pace: wf/job at={RESET - 255} used=5000 allowed=4660 ahead=340 waited=0"])
+
+    def test_a_spent_hour_that_resets_within_the_bound_waits_for_it(self):
+        waited, slept, _ = self.run_wait([pool(5000), pool(0, reset=RESET + 3600)], max_wait=120, start=RESET - 60)
+        self.assertEqual(slept, [65.0])  # to the reset (60 s) plus 5 s jitter
+
     def test_unread_pool_or_no_token_never_waits(self):
         self.assertEqual(self.run_wait([None])[0], 0.0)
         self.assertEqual(self.run_wait([], env={})[0], 0.0)

@@ -25,6 +25,8 @@ waiters that read the same counter do not wake together, then reads again, at mo
 room()): a pace wait the runner cuts off mid-sleep cancels the job, while a shorter one only spends a little ahead of
 the line; `hold` writes held=true for a recurring job that can skip a tick instead. A pool that cannot be
 read is on pace (an unread pool never stops a job), and every outcome exits 0.
+A spent hour (used at the limit) whose reset is past --max-wait is not waited on either (spent_past): a refused call
+spends nothing, so that sleep saved no quota and only held a runner before the same refusal.
 
 The line opens at BURST_SHARE of the limit and rises evenly to the limit at the reset: 200, then 80 a
 minute, on the 5,000 GITHUB_TOKEN pool (an App token's larger pool scales the same way). Each run prints one line for readers to sum:
@@ -92,6 +94,12 @@ def seconds_ahead(pool: Mapping[str, int], now: float) -> float:
     return min(calls / rate(pool) * 60, max(0.0, pool["reset"] - now))
 
 
+def spent_past(pool: Mapping[str, int], now: float, left: float) -> bool:
+    """The hour is spent and resets past what this wait may still sleep: waiting saves no quota (a refused call
+    spends nothing) and only holds the runner before the same refusal, so the caller goes on at once."""
+    return pool["used"] >= pool["limit"] and pool["reset"] - now > left
+
+
 def token(env: Mapping[str, str]) -> str:
     return (env.get("JOB_TOKEN") or env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or "").strip()
 
@@ -110,8 +118,9 @@ def wait(tag: str, env: Mapping[str, str], *, max_wait: float = DEFAULT_MAX_WAIT
     waited = 0.0
     pool = read(key) if key else None
     while pool is not None:
-        due = seconds_ahead(pool, now())
-        if due <= 0 or waited >= max_wait:
+        at = now()
+        due = seconds_ahead(pool, at)
+        if due <= 0 or waited >= max_wait or spent_past(pool, at, max_wait - waited):
             break
         step = min(due + spread(), max_wait - waited)
         sleep(step)
