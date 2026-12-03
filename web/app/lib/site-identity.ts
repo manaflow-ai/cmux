@@ -2,7 +2,7 @@
  * The one source of truth for who publishes cmux.com: the organization, its
  * founders, the macOS app, and every official profile URL.
  *
- * The root layout renders `siteIdentityJsonLd()` on every page, and the footer
+ * The root layout renders `siteIdentityJsonLd(site)` on every page, and the footer
  * and community links read their URLs from `officialProfiles`. Add a profile
  * here only after checking that the page loads, names cmux or Manaflow, and
  * belongs to us (it links back to cmux.com, our GitHub, or a founder runs it).
@@ -24,9 +24,11 @@ export const officialProfiles = {
 } as const;
 
 /**
- * Profiles and listings that describe the company. Each was checked on
- * 2026-12-02: the page loads and names cmux or Manaflow, and links to
- * cmux.com, manaflow.com or github.com/manaflow-ai (or a founder moderates it).
+ * The Organization's sameAs: only profiles we own or records that are
+ * canonical for cmux itself (Lawrence, 2026-12-02). Third-party directory
+ * listings (AlternativeTo, SaaSHub, F6S) are left out: they are not ours and
+ * can tie the entity to pages we do not control. Each was checked on
+ * 2026-12-02: the page loads, names cmux, and links back or a founder runs it.
  */
 const organizationProfiles = [
   officialProfiles.x,
@@ -37,28 +39,29 @@ const organizationProfiles = [
   officialProfiles.discord,
   "https://www.reddit.com/r/cmux/",
   "https://www.ycombinator.com/companies/cmux",
-  "https://www.crunchbase.com/organization/manaflow",
   "https://www.crunchbase.com/organization/cmux",
-  "https://www.f6s.com/company/manaflow",
-  "https://manaflow.com",
 ] as const;
 
-/** Pages about the app itself: source, package indexes and directories. */
+/** The app's sameAs: its source and the package indexes and launch page for it. */
 const applicationProfiles = [
   officialProfiles.github,
   "https://formulae.brew.sh/cask/cmux",
   "https://www.npmjs.com/package/cmux",
   "https://www.producthunt.com/products/cmux",
-  "https://alternativeto.net/software/cmux/about/",
-  "https://www.saashub.com/cmux",
 ] as const;
 
-/** Every verified profile, company first, without repeats. */
-export const organizationSameAs: readonly string[] = [
-  ...new Set<string>([...organizationProfiles, ...applicationProfiles]),
-];
+export const organizationSameAs: readonly string[] = organizationProfiles;
 
 export const applicationSameAs: readonly string[] = applicationProfiles;
+
+/** Manaflow, Inc., the company that builds cmux. */
+const parentOrganization = {
+  "@type": "Organization",
+  name: "Manaflow",
+  legalName: "Manaflow, Inc.",
+  url: "https://manaflow.com",
+  sameAs: ["https://www.crunchbase.com/organization/manaflow"],
+} as const;
 
 const founder = [
   {
@@ -103,8 +106,6 @@ export function organizationJsonLd() {
     "@type": "Organization",
     "@id": ORGANIZATION_ID,
     name: "cmux",
-    alternateName: "Manaflow",
-    legalName: companyContact.legalName,
     url: SITE_URL,
     logo: {
       "@type": "ImageObject",
@@ -123,6 +124,7 @@ export function organizationJsonLd() {
       addressCountry: companyContact.addressCountry,
     },
     founder,
+    parentOrganization,
     sameAs: organizationSameAs,
   };
 }
