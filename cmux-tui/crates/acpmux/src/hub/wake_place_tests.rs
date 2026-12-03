@@ -108,7 +108,7 @@ fn the_line_names_what_was_read_and_decided() {
 }
 
 #[test]
-fn wake_place_never_picks_a_host_the_fleet_pause_refuses() {
+fn wake_place_never_picks_a_host_the_placement_deny_list_refuses() {
     let paused = |name: &str| name == "roomy";
     let d = decide_with(&facts(6), &verdict(), Some(&registry()), "here", paused);
     assert_eq!(d.to.as_deref(), Some("some"), "next most room, the paused host skipped");

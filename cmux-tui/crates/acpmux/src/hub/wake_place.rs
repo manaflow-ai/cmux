@@ -76,10 +76,10 @@ pub(crate) fn decide(
     registry: Option<&Value>,
     here: &str,
 ) -> Decision {
-    decide_with(facts, verdict, registry, here, crate::fleet_pause::refuses)
+    decide_with(facts, verdict, registry, here, crate::placement_deny::refuses)
 }
 
-/// [`decide`], with `paused` saying which hosts the fleet pause refuses: none of them is a
+/// [`decide`], with `paused` saying which hosts the placement deny list refuses: none of them is a
 /// target, so a wake never moves a chat onto a paused host.
 pub(crate) fn decide_with(
     facts: &Facts,

@@ -1,29 +1,22 @@
-//! The fleet pause as a host list: which hosts take no placed work now. The pause is the fleet
-//! tools' `machines/fleet-pause.json` (leo-workspace `tools/fleet_pause.py`, `host_paused`), which
-//! a host already has beside its fleet registry (the registry's folder, or `FLEET_PAUSE` when
-//! set). While `paused` is true, before its `deadline`, and `hosts` (globs on a host's first
-//! label) lists the hosts still running, every other host is refused as a place to put a chat:
-//! a wake or a rebalance moved chats onto a paused Cloud host that then errored them (a session
-//! pinned to one host moved to a paused one because that host was past its cap, 2026-12-03).
-//! A pause with no `hosts` list, no valid deadline or an unreadable file refuses no host, as the
-//! Python reading does.
+//! An opt-in placement deny list: hosts that take no placed work now. Off unless a person turns it
+//! on by naming a JSON file (`ACPMUX_PLACEMENT_DENY_FILE`); with no such setting nothing is
+//! refused and no file is read. The file holds `{"paused": true, "deadline": "<RFC 3339>",
+//! "hosts": ["glob", ...]}`: while `paused` is true, before `deadline`, `hosts` (globs on a
+//! host's first label) lists the hosts that still take work, and every other host is refused as a
+//! place to put a chat (a wake or a rebalance moved chats onto a host that then errored them). A
+//! list with no `hosts`, no valid deadline or an unreadable file refuses no host.
 
 use serde_json::Value;
 use std::path::PathBuf;
 
-/// Names the file to read instead of the one beside the registry.
-pub const PATH_ENV: &str = "FLEET_PAUSE";
-const FILE: &str = "fleet-pause.json";
+/// Names the file to read. Unset or empty: the list is off.
+pub const PATH_ENV: &str = "ACPMUX_PLACEMENT_DENY_FILE";
 
 fn path() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os(PATH_ENV).filter(|p| !p.is_empty()) {
-        return Some(p.into());
-    }
-    let (registry, _) = crate::hub::admission::registry_source();
-    registry.parent().filter(|d| !d.as_os_str().is_empty()).map(|d| d.join(FILE))
+    std::env::var_os(PATH_ENV).filter(|p| !p.is_empty()).map(Into::into)
 }
 
-/// The pause in `cfg` at `now_ms`: the globs of the hosts still running, when it is in force.
+/// The list in `cfg` at `now_ms`: the globs of the hosts still running, when it is in force.
 pub(crate) fn running_hosts(cfg: &Value, now_ms: i64) -> Option<Vec<String>> {
     if cfg.get("paused").and_then(Value::as_bool) != Some(true) {
         return None;
@@ -52,7 +45,7 @@ fn glob(pat: &str, name: &str) -> bool {
     }
 }
 
-/// Whether the pause `cfg` refuses `host` at `now_ms`: in force, and `host` matches none of the
+/// Whether the list `cfg` refuses `host` at `now_ms`: in force, and `host` matches none of the
 /// hosts it still runs.
 pub(crate) fn refuses_in(cfg: &Value, host: &str, now_ms: i64) -> bool {
     let Some(running) = running_hosts(cfg, now_ms) else { return false };
@@ -61,7 +54,7 @@ pub(crate) fn refuses_in(cfg: &Value, host: &str, now_ms: i64) -> bool {
     !name.is_empty() && !running.iter().any(|g| glob(g, name))
 }
 
-/// Whether the fleet pause on this host refuses `host` now.
+/// Whether the deny list refuses `host` now.
 pub fn refuses(host: &str) -> bool {
     let Some(path) = path() else { return false };
     let Ok(text) = std::fs::read_to_string(path) else { return false };
@@ -76,7 +69,7 @@ mod tests {
 
     fn cfg(paused: bool, deadline: &str) -> Value {
         json!({"paused": paused, "deadline": deadline,
-               "hosts": ["cosmic-gray", "air-blue", "cmux34"]})
+               "hosts": ["alpha", "beta-blue", "gamma9"]})
     }
     const NOW: i64 = 1_796_000_000_000; // 2026-11-30
     const LATER: &str = "2026-12-05T04:54:50+00:00";
@@ -85,9 +78,9 @@ mod tests {
     fn a_pause_refuses_every_host_it_does_not_run() {
         let c = cfg(true, LATER);
         assert!(refuses_in(&c, "scw-1", NOW));
-        assert!(refuses_in(&c, "Huge-Blue.local", NOW));
-        assert!(!refuses_in(&c, "cmux34", NOW));
-        assert!(!refuses_in(&c, "cmux34.tail1234.ts.net", NOW));
+        assert!(refuses_in(&c, "Other-Blue.local", NOW));
+        assert!(!refuses_in(&c, "gamma9", NOW));
+        assert!(!refuses_in(&c, "gamma9.tail1234.ts.net", NOW));
     }
 
     #[test]
@@ -99,10 +92,10 @@ mod tests {
     }
 
     #[test]
-    fn host_globs_match_as_the_python_reading_does() {
-        let c = json!({"paused": true, "deadline": LATER, "hosts": ["cmux*", "*-blue"]});
-        assert!(!refuses_in(&c, "cmux16", NOW));
-        assert!(!refuses_in(&c, "air-blue", NOW));
+    fn host_globs_match_as_written() {
+        let c = json!({"paused": true, "deadline": LATER, "hosts": ["gam*", "*-blue"]});
+        assert!(!refuses_in(&c, "gamma16", NOW));
+        assert!(!refuses_in(&c, "beta-blue", NOW));
         assert!(refuses_in(&c, "scw-1", NOW));
     }
 }

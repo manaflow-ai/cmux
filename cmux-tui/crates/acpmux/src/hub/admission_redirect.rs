@@ -202,10 +202,10 @@ pub(crate) fn pick(
     live: usize,
     max: Option<u64>,
 ) -> Option<Placed> {
-    pick_with(verdict, reason, live, max, crate::fleet_pause::refuses)
+    pick_with(verdict, reason, live, max, crate::placement_deny::refuses)
 }
 
-/// [`pick`], with `paused` saying which hosts the fleet pause refuses: a create never starts on
+/// [`pick`], with `paused` saying which hosts the placement deny list refuses: a create never starts on
 /// one (a paused host's model route is down, so a chat placed there dies at its first turn).
 pub(crate) fn pick_with(
     verdict: &Value,
