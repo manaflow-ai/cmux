@@ -69,7 +69,7 @@
     "rooms": ["space.new", "space.switch", "space.rename", "space.setTheme", "space.clearTheme", "palette.openCmuxSettingsFile"],
     "machines": ["device.add", "remote.connect", "newCloudMachine", "palette.auth.signIn"],
     "advanced": ["reloadConfiguration", "liveSwift.start", "liveSwift.stop"],
-    "development": []
+    "development": ["openDebugSettings"]
   },
   "sidebar_sections": [
     {

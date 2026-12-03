@@ -1,5 +1,4 @@
 #if DEBUG && os(iOS)
-import CmuxMobileAgentChat
 import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileModel
@@ -27,38 +26,21 @@ import SwiftUI
 ///   unavailable on this account), then the variants it was picked from, B and C;
 /// - `cloudmachines`: Settings → Cloud → Cloud Machines with fixed machines, plan and snapshots.
 /// - `theme-mocha`, `theme-solarized`, `theme-wallpaper`: the chrome under a Mac's theme (`MacThemeGallery`).
-/// - `stills`: what a tab card's picture draws for math, a running tool's spinner and a menu, A (the
-///   app's), B and C, each through `ImageRenderer` (`StillPictureGallery`).
-/// - `favicons`: browser tab cards with no picture: today's globe, then the site monogram (A, Settings
-///   → Advanced → Site Monograms on Tab Cards) and the variants it was picked from, B and C.
 /// - `reconnect`: a list riding out a dropped or quiet connection to the Mac with its rows kept
 ///   (Leo 2026-11-21: no "didn't answer in time"): A, the line the Chats list shows
 ///   (`ListStatusRow`), in its three states, then the variants it was picked from, B and C.
-/// - `agentmark`: a terminal agent's avatar beside a GUI agent chat's (Leo 2026-11-24: "both of them rn
-///   are just claude icon"), every variant side by side; `agentmark-a` ... `agentmark-d`, one variant on
-///   Feed-like rows (`AgentAvatarHostGallery`).
 public struct RecoveryGalleryRoot: View {
     public static var isRequested: Bool {
         ProcessInfo.processInfo.arguments.contains("-cmux-mobile-recovery-gallery")
     }
 
     let scene: String
-    /// `stills-mocha`, `agentmark-b`: one variant of a variants scene, so each gets its own shot.
-    let variant: String?
     /// `-cmux-mobile-gallery-appearance light|dark`: the scheme the shots use (else the system's).
     let scheme: ColorScheme?
 
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         let index = arguments.firstIndex(of: "-cmux-mobile-recovery-gallery")
-        let named = index.flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil } ?? "states"
-        let parts = named.split(separator: "-", maxSplits: 1).map(String.init)
-        if ["stills", "agentmark"].contains(parts[0]), parts.count == 2 {
-            scene = parts[0]
-            variant = parts[1]
-        } else {
-            scene = named
-            variant = nil
-        }
+        scene = index.flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil } ?? "states"
         let look = arguments.firstIndex(of: "-cmux-mobile-gallery-appearance").flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil }
         scheme = look == "dark" ? .dark : look == "light" ? .light : nil
     }
@@ -85,18 +67,6 @@ public struct RecoveryGalleryRoot: View {
                 reconnect
             case "theme-mocha", "theme-solarized", "theme-wallpaper":
                 MacThemeGallery(variant: scene)
-            case "stills":
-                // `stills-mocha`, `stills-solarized`: the same under a Mac's dark or light theme.
-                StillPictureGallery()
-                    .onAppear {
-                        guard let fixture = variant == "mocha" ? MacThemeGallery.mocha : variant == "solarized" ? MacThemeGallery.solarized : nil else { return }
-                        CmuxMobileMacTheme.shared.matchesMac = true
-                        CmuxMobileMacTheme.shared.apply(fixture, chatWallpaper: nil)
-                    }
-            case "favicons":
-                SiteMonogramGallery()
-            case "agentmark":
-                AgentAvatarHostGallery(variant: variant)
             default:
                 states
             }

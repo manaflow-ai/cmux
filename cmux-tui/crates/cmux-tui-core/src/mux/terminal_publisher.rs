@@ -22,7 +22,9 @@
 //! publication commits. The reader still takes and rate-limits the
 //! notifications itself (OSC 9, 777 and 99, OSC 7501 alerts, bell marks), at
 //! the output that asked for them; they queue one by one, in output order,
-//! each after the publication of the records it names. Adoption, the first
+//! each after the publication of the records it names. A terminal's OSC 7577
+//! reports and shell marks (docs/program-resume.md) queue the same way, one
+//! job per output chunk that had any. Adoption, the first
 //! view of an app terminal, a terminal read (`terminal.get`) and the topology
 //! commits still publish directly on their own threads. When a terminal's
 //! output ends (an exit, a lost host, a closed PTY), its reader or the exit
@@ -83,6 +85,9 @@ enum PublisherJob {
     Notify(SurfaceId, Vec<TerminalNotification>),
     /// The attention mark of a bell.
     Bell(SurfaceId),
+    /// The OSC 7577 reports and shell marks of its output
+    /// (`Mux::apply_program_resume`).
+    ProgramResume(Arc<Surface>, crate::program_resume::PendingReports),
 }
 
 impl PublisherJob {
@@ -96,7 +101,9 @@ impl PublisherJob {
     /// terminal's notifications and bell marks under its runtime's surface id.
     fn runtime(&self) -> Option<SurfaceId> {
         match self {
-            Self::Publish(surface) => surface.terminal_runtime_id(),
+            Self::Publish(surface) | Self::ProgramResume(surface, _) => {
+                surface.terminal_runtime_id()
+            }
             Self::Notify(surface, _) | Self::Bell(surface) => Some(*surface),
         }
     }
@@ -123,6 +130,7 @@ impl PublisherJob {
                 mux.post_terminal_notifications(surface, notifications);
             }
             Self::Bell(surface) => mux.post_bell_notification(surface),
+            Self::ProgramResume(surface, pending) => mux.apply_program_resume(&surface, pending),
         }
     }
 }
@@ -283,6 +291,16 @@ impl Mux {
         if !notifications.is_empty() {
             self.terminal_publisher.push(self, PublisherJob::Notify(surface, notifications));
         }
+    }
+
+    /// Queue what `surface`'s output brought for OSC 7577, after the jobs its
+    /// earlier output queued.
+    pub(crate) fn queue_program_resume(
+        self: &Arc<Self>,
+        surface: &Arc<Surface>,
+        pending: crate::program_resume::PendingReports,
+    ) {
+        self.terminal_publisher.push(self, PublisherJob::ProgramResume(surface.clone(), pending));
     }
 
     /// Queue the attention mark of a bell in `surface`'s terminal.

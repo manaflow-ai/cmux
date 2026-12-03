@@ -37,9 +37,9 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     var parked: [String: WorkspaceContentController] = [:]
     /// Orders `parked` by when each was parked (`mountedContents`).
     var parkSerial: UInt64 = 0
-    /// The next Cmd-N's view, built before the key in idle steps on the daemon's reserved workspace (its own slot).
+    /// The next Cmd-N's view, built before the key in idle steps on the daemon's reserved workspace (its own slot); none while memory pressure holds it.
     private(set) lazy var reservedContent = WorkspaceSpareSlot<WorkspaceContentController>(owner: "WorkspaceSpare", on: services.mainWork, wanted: { [weak self] in
-        self.map { $0.services.windows.active === $0 && $0.content != nil && $0.services.daemon.reservesWorkspace && $0.services.windows.deferredWindows.isEmpty } ?? false
+        self.map { $0.services.windows.active === $0 && $0.content != nil && $0.services.daemon.reservesWorkspace && $0.services.windows.deferredWindows.isEmpty && $0.services.memoryPressure.allowsWarming() } ?? false
     }, reserve: { [weak self] in
         self.flatMap { $0.services.agentTabs.reserveWorkspace(on: $0.services.daemon, cwd: WorkspaceSpawn().startFolder(roomFolder: $0.services.machines.local.store.profile($0.state.profileID)?.defaults?.cwd, local: true, daemonDefault: NewTerminalStart.defaultFolder(on: $0.services.daemon))) }
     }, build: { [weak self] model in
@@ -333,7 +333,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         // One synchronous swap: the old view leaves (its panes stay mounted, paused) and the new
         // one draws in the same frame, its sidebar row already listed (a listed one pays no walk of every row) and selected.
         DebugWorkspaceSwitch.kind(self, controller === reserved ? "reserved" : controller === warmed ? "prewarmed" : controller === kept ? "warm" : "cold")
-        DebugWorkspaceSwitch.mark(self, "content")
+        DebugWorkspaceSwitch.mark(self, "content"); prewarm.didShow(workspace.id) // a rest's guess came true; resting shown, its sidebar neighbors attach ahead
         sidebar.sameTurn.syncNow(rows: sidebar.sameTurn.listsAnotherSpace(than: state.profileID.rawValue) || ((controller !== kept || controller === reserved) && !sidebar.model.lists(SidebarWorkspaceID(workspace.id))))
         DebugWorkspaceSwitch.mark(self, "sidebar")
         // Catch up parked workspace theme/background before unhiding its view, so no stale color shows on switch.
@@ -499,6 +499,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     weak var focus: FocusCoordinator?
     weak var focusLog: FocusLog? // AppServices.focusLog: this window's focus changes, while it is on
     var routeInFlight: FocusRoute? // FocusRouting: the route of the move being made now
+    var responderMoveDepth = 0 // nested makeFirstResponder calls now: a routed move names only the outermost one's responder
     private(set) lazy var overlayLayer = WindowOverlayLayer(window: self)
 
     /// Zoom without AppKit's blocking animation (``WindowZoom``): every entrypoint comes here.
@@ -537,6 +538,8 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // An in-window modal overlay (in-tree pages) takes the window's key equivalents alone, as its panel did.
+        if let modal = WindowOverlayHost.inWindowModalContent(of: self) { return modal.performKeyEquivalent(with: event) }
         // A panel over this window has the keys: no Ghostty keybind below (`KeyRouter.overlayHasKeys`).
         if !isKeyWindow, let focus, KeyRouter.overlayHasKeys(focus.state) { return false }
         if let keyRouter, let focus, let controller = windowController as? WindowController, keyRouter.routeContentKeyEquivalent(event, focus: focus.state, facts: keyRouter.facts(in: self, controller: controller)) { return true }
@@ -619,7 +622,11 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
 
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         let gate = ResponderMoveGate(window: self, log: focusLog, inInputEvent: (NSApp as? CmuxApplication)?.isHandlingSendEvent() == true, focusModelApplies: focus?.isApplying == true, route: routeInFlight)
-        if gate.refuses(responder, or: { if let controller = windowController as? WindowController, AgentPaneView.refusesSelfFocus(responder, inInputEvent: gate.inInputEvent, focusModelApplies: controller.focus.isApplying, focusedPane: { controller.focus.currentState().pane }, pane: { if case .content(let pane) = FocusResponderClassifier.classify($0, in: controller) { pane } else { nil } }) { true } else { false } }) { return false }
+        // In-tree pages: a page view takes the keys only for input aimed at it, a focus-model move to its pane or cmux's own grant.
+        let routeTarget = routeInFlight != nil && responderMoveDepth == 0 ? responder : nil
+        responderMoveDepth += 1
+        defer { responderMoveDepth -= 1 }
+        if gate.refuses(responder, or: { if refusesInTreePage(responder, routeTarget: routeTarget) { return true }; if let controller = windowController as? WindowController, AgentPaneView.refusesSelfFocus(responder, inInputEvent: gate.inInputEvent, focusModelApplies: controller.focus.isApplying, focusedPane: { controller.focus.currentState().pane }, pane: { if case .content(let pane) = FocusResponderClassifier.classify($0, in: controller) { pane } else { nil } }) { return true }; return false }) { return false }
         let accepted = holdingResponderReports { () -> Bool in DebugTimings.markLaunch("window.present.first_responder_start"); let moved = BenchSpans.measure("window.makeFirstResponder") { super.makeFirstResponder(responder) }; DebugTimings.markLaunch("window.present.first_responder_done"); editTeardown.pending = editTeardown.pending || moved; return moved }
         if accepted { cursorRectHold?.firstResponderDidChange(in: self); (windowController as? WindowController)?.chiefPanelView?.firstResponderDidChange(); gate.moved(to: firstResponder) }
         return accepted
