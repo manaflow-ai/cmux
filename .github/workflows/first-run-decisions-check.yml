@@ -7,7 +7,7 @@ name: first run decisions check
 # screen counted. This counts it at the PR head in about 10 minutes, so the nightly walk only confirms.
 #
 #   app-fleet (gateway): the build fleet's Debug app for the head (compile-checks phase scheme-debug, the app
-#     first-run-setup-check.yml walks), handed to the next job as a one-day Actions artifact.
+#     first-run-setup-check.yml walks), handed to the next job through the fleet store (R2) for one day.
 #   walk (an ephemeral Blacksmith macOS 26 VM from the declared pool): a clean Mac. No Claude Code and no Codex
 #     (checked and printed; a VM that has either is "not judged", never a pass), no cmux state. The same harness as
 #     first-run-setup-check.yml, scripts/measure/first-run-setup-walk.sh mode=decisions: the shipped first launch (no
@@ -58,11 +58,17 @@ jobs:
     name: first run decisions app (build fleet)
     if: ${{ github.repository_owner == 'manaflow-ai' && (vars.CI_FIRST_RUN_DECISIONS_CHECK || '1') != '0' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
     # The fleet controller is tailnet-only, so the job that reads the fleet's app runs on the gateway runner; the
-    # Blacksmith VM below is not on the tailnet and takes the app as an Actions artifact.
+    # Blacksmith VM below is not on the tailnet and takes the app through the fleet store (R2,
+    # .github/actions/r2-artifact): an app is a large kind that Actions artifact storage does not keep
+    # (tests/test_ci_upload_artifact_retention.py).
     # The fork branch is never taken (the job's if needs manaflow-ai); it gives a fork run a hosted path (tests/test_ci_fork_runner_routing.py).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
     # The scheme-debug read waits up to 10 min for the head's app; the fetch is then about a minute.
     timeout-minutes: 20
+    # id-token: the fleet store signs the app's upload for this run's OIDC identity.
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       job: ${{ steps.app.outputs.job }}
       sha: ${{ steps.app.outputs.sha }}
@@ -82,6 +88,7 @@ jobs:
             .gitmodules
             scripts/ci/fleet_client_fetch.py
             .github/actions/fleet-client
+            .github/actions/r2-artifact
           sparse-checkout-cone-mode: false
       - name: Read the head's app from the build fleet
         id: app
@@ -120,12 +127,11 @@ jobs:
           ls -l "$RUNNER_TEMP/app/app.zip"
       - name: Hand the app to the clean VM
         if: ${{ steps.app.outputs.job != '' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: ./.github/actions/r2-artifact/upload
         with:
           name: first-run-decisions-app-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/app/app.zip
-          retention-days: 1
-          compression-level: 0
+          retention-days: 1  # retention-class: handoff
           if-no-files-found: error
 
   walk:
@@ -135,6 +141,10 @@ jobs:
     # An ephemeral Blacksmith macOS 26 VM from the declared pool, as cmux-next-pair-e2e-vm.yml: a fresh Mac each run.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 15
+    # id-token: the fleet store signs the app's download for this run's OIDC identity.
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       count: ${{ steps.walk.outputs.count }}
     env:
@@ -156,8 +166,9 @@ jobs:
             scripts/ci/xcode-pins.txt
             .xcode-version
             .gitmodules
+            .github/actions/r2-artifact
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - uses: ./.github/actions/r2-artifact/download
         with:
           name: first-run-decisions-app-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/app
@@ -196,15 +207,18 @@ jobs:
             3) echo "::warning title=first run decisions::the walk could not judge (see the log); not judged"; exit 0 ;;
             *) echo "::error title=first run decisions::the walk failed (exit $status)"; exit "$status" ;;
           esac
+      # The walk's directory (its Accessibility reads, logs and screenshots), not report.tgz, the same files packed
+      # again: a tarball is a large kind Actions artifact storage does not keep (tests/test_ci_upload_artifact_retention.py).
       - name: Keep the walk's report
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: first-run-decisions-report-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            .build/first-run-setup-walk/report.tgz
+            .build/first-run-setup-walk/
+            !.build/first-run-setup-walk/report.tgz
             ${{ runner.temp }}/walk.log
-          retention-days: 14
+          retention-days: 3  # retention-class: report
           if-no-files-found: ignore
 
   post:
