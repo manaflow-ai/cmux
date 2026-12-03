@@ -1759,6 +1759,12 @@ fn settle_phone_mode(link: &AcpmuxLink, until: Instant, session: &str) -> Result
     Err(Refusal::NotAsking)
 }
 
+/// [`super::agent_session_trust::callers_own_cloud_vm`], for the chat move's receive
+/// (`agent_transfer.rs`): a move onto the caller's own Cloud VM lands at its VM boundary.
+pub(crate) fn callers_own_cloud_vm(mux: &Mux, vm_kind: &Option<Option<String>>) -> bool {
+    super::agent_session_trust::callers_own_cloud_vm(mux, vm_kind)
+}
+
 /// A call's `vm_kind` (decoded with `present_nullable`) as the gate reads it:
 /// absent is no word, and an explicit `null` is a word that is not `owner`.
 pub(crate) fn vm_word(vm_kind: &Option<Option<String>>) -> Option<&str> {
