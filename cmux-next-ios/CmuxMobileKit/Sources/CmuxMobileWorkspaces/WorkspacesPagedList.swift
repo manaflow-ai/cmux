@@ -77,6 +77,10 @@ final class WorkspacesListSource: PagedListSource {
     func firstPageNow() -> PagedListPage<WorkspacesListEntry>? { read(after: nil) }
 
     func page(after cursor: String?) async throws -> PagedListPage<WorkspacesListEntry> {
+        #if DEBUG
+        pageCalls += 1
+        lastCursor = cursor
+        #endif
         if removalPending {
             // After the model's pending apply (it was queued on the main queue before this).
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
@@ -305,7 +309,12 @@ final class WorkspacesListSource: PagedListSource {
     }
 
     #if DEBUG
-    var pagingState: String { "generation=\(generation) pages=\(pagesRead) reading=\(reading) removalPending=\(removalPending)" }
+    private var pageCalls = 0
+    private var lastCursor: String?
+    var pagingState: String {
+        "generation=\(generation) pages=\(pagesRead) pageCalls=\(pageCalls) lastCursor=\(lastCursor ?? "nil") "
+            + "reading=\(reading) removalPending=\(removalPending)"
+    }
     #endif
 
     /// The section row `id` is in, in the list the source has now.
@@ -427,7 +436,7 @@ final class WorkspacesListFeed {
     #if DEBUG
     /// The model's and the source's paging state (a hosted test's failure message).
     var pagingState: String {
-        "phase=\(model.phase) edge=\(model.edge) items=\(model.items.count) models=\(models) "
+        "phase=\(model.phase) edge=\(model.edge) newer=\(model.newerEdge) total=\(model.total) items=\(model.items.count) models=\(models) "
             + "source: held=\(source.heldCount) complete=\(source.complete) \(source.pagingState)"
     }
 
