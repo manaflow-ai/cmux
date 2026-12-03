@@ -1,5 +1,6 @@
 import CmuxNextBrowser
 import CmuxNextBrowserTabs
+import CmuxNextDaemon
 import CmuxNextSettings
 import Foundation
 import Testing
@@ -15,10 +16,13 @@ struct BrowserDRMFallbackMoverTests {
         var steps: [String] = []
         var learned: [String] = []
         var shown: (any BrowserTab)?
+        var key = "tab1"
+        var remakeDuringCookies = false
 
         func make(_ mode: BrowserDRMFallback) -> BrowserDRMFallbackMover { BrowserDRMFallbackMover(mode: mode) { [unowned self] in self } }
 
-        func drmTabKey(of page: any BrowserTab) -> String? { shown = shown ?? page; return "tab1" }
+        func drmTabKey(of page: any BrowserTab) -> String? { shown = shown ?? page; return key }
+        func drmShown(_ key: String) -> Bool { true }
         func drmEnginePinned(_ key: String) -> Bool { pinned }
         func drmMoved(_ key: String) -> Bool { moved }
         func drmNoteMoved(_ key: String) { steps.append("noted"); moved = true }
@@ -26,8 +30,15 @@ struct BrowserDRMFallbackMoverTests {
         func drmMovesInPlace(_ key: String) -> Bool { inPlace }
         func drmMoveRecord(_ key: String) async -> Bool { steps.append("record"); return recordMoves }
         var drmRules: BrowserSiteEngines { .fallback }
-        func drmLearn(_ host: String) async throws { learned.append(host) }
-        func drmCookieStore(_ profile: BrowserProfileID) -> WKHTTPCookieStore? { nil }
+        func drmLearn(_ host: String) async throws {
+            let read = learned  // a read-modify-write, as the settings write is
+            await Task.yield()
+            learned = read + [host]
+        }
+        func drmCookieStore(_ profile: BrowserProfileID) -> WKHTTPCookieStore? {
+            if remakeDuringCookies { shown = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration()) }
+            return nil
+        }
         func drmWebKitPage(id: BrowserTabID, profile: BrowserProfileID, url: URL, zoom: Double) -> any BrowserTab {
             steps.append("webkit \(url.host() ?? "") same-id \(id == shown?.id)")
             return MockBrowserEngine(kind: .webkit).makeMockTab(BrowserTabConfiguration(id: id, initialURL: url))
@@ -77,6 +88,34 @@ struct BrowserDRMFallbackMoverTests {
         _ = off.make(.off).failed(Self.page("https://open.spotify.com/"), BrowserProtectedMedia(keySystem: "com.widevine.alpha"))
         #expect(off.steps == ["reopen open.spotify.com false"])
         #expect(off.learned.isEmpty)
+    }
+
+    /// Two tabs that fail at once both land in the learned list: the writes go one after the other.
+    @Test func twoFailuresAtOnceAreBothLearned() async {
+        let host = Host(), mover = host.make(.learned)
+        host.inPlace = false
+        let first = mover.failed(Self.page("https://listen.tidal.com/"), licence)
+        host.moved = false
+        let second = mover.failed(Self.page("https://app.roku.com/watch/1"), licence)
+        await first?.work.value
+        await second?.work.value
+        #expect(host.learned == ["listen.tidal.com", "app.roku.com"])
+    }
+
+    /// A page re-made while the cookies were copied keeps its record: nothing moves under it.
+    @Test func aPageRemadeBeforeTheRecordMovesLeavesTheRecord() async {
+        let host = Host(), mover = host.make(.learned)
+        host.remakeDuringCookies = true
+        await mover.failed(Self.page("https://listen.tidal.com/"), licence)?.work.value
+        #expect(host.steps == ["noted"])
+    }
+
+    /// A stand-in (a tab with no daemon record yet) is not moved: its daemon tab is, once it has one.
+    @Test func aStandInIsNotMoved() {
+        let host = Host(), mover = host.make(.learned)
+        host.key = ProvisionalTab.idPrefix + "1"
+        #expect(mover.failed(Self.page("https://listen.tidal.com/"), licence) == nil)
+        #expect(host.steps.isEmpty && !host.moved)
     }
 
     @Test func aLicenceFailureWithTheFallbackOffChangesNothing() {

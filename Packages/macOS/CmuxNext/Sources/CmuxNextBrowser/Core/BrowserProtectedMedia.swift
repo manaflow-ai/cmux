@@ -60,19 +60,28 @@ public nonisolated struct BrowserProtectedMedia: Sendable, Hashable {
     /// The event the probe sends after writing ``attribute``.
     static let event = "cmux-protected-media-refused"
     /// How long a player may wait for a key (`waitingforkey`) before it counts as a failure, when
-    /// no key of the document became usable and no licence answer came.
+    /// no key of the document became usable and no licence request is still in flight.
     static let waitingForKeyMilliseconds = 4000
+    /// How long a licence failure (an `update` rejected, bad key statuses, a licence request's 4xx/5xx
+    /// or network error) waits for any key of the document to become usable before it is reported:
+    /// a second session's key, a refreshed token's retry or a retried 503 clears it.
+    static let licenceGraceMilliseconds = 3000
 
     /// The page-world probe. It wraps `Navigator.prototype.requestMediaKeySystemAccess` and reports,
     /// once per document, the first of:
     ///
     /// - a protected key system refused, with no protected request of the document granted within
     ///   1.5 s (sites probe several configurations first): `refused`;
-    /// - after a grant, a licence that fails while no key of the document is usable: the session's
-    ///   `update` rejected; key statuses that are all `internal-error` or `output-restricted`; the
-    ///   HTTP request that carries a session's licence challenge (its bytes, or their base64, as the
-    ///   body of a `fetch` or `XMLHttpRequest`) answered 4xx/5xx or failing; a `waitingforkey` that
-    ///   no key or playback clears within ``waitingForKeyMilliseconds``.
+    /// - after a grant, a licence that fails and no key of the document becomes usable within
+    ///   ``licenceGraceMilliseconds``: the session's `update` rejected; key statuses that are all
+    ///   `internal-error` or `output-restricted`; the HTTP request that carries a session's licence
+    ///   challenge (its bytes, or their base64, as the body of a `fetch` or `XMLHttpRequest`)
+    ///   answered 4xx/5xx or failing;
+    /// - a `waitingforkey` that no key or playback clears within ``waitingForKeyMilliseconds``, with
+    ///   no licence request in flight then (a slow licence server is waited for).
+    ///
+    /// Once any key of the document is usable, nothing is reported (a site that plays has nothing to
+    /// fix, whatever a later request answers).
     ///
     /// Each of these is an event the page's own EME calls produce, not a poll. The page gets the
     /// original results either way; wrapped functions keep the original `toString`.
@@ -87,6 +96,8 @@ public nonisolated struct BrowserProtectedMedia: Sendable, Hashable {
       let usable = false;
       let protectedName = null;
       let waiting = 0;
+      let suspect = 0;
+      let inflight = 0;
       const pending = [];
       const report = (name, reason) => {
         if (reported) return;
@@ -96,7 +107,10 @@ public nonisolated struct BrowserProtectedMedia: Sendable, Hashable {
         root.setAttribute("\(attribute)", reason ? name + "|" + reason : name);
         document.dispatchEvent(new Event("\(event)"));
       };
-      const fail = (name, reason) => { if (!usable) report(name, reason); };
+      const fail = (name, reason) => {
+        if (usable || suspect) return;
+        suspect = setTimeout(() => { suspect = 0; if (!usable) report(name, reason); }, \(licenceGraceMilliseconds));
+      };
       const masked = (made, original) => {
         Object.defineProperty(made, "__cmuxProbe", { value: true });
         Object.defineProperty(made, "toString", { value: () => original.toString() });
@@ -114,6 +128,7 @@ public nonisolated struct BrowserProtectedMedia: Sendable, Hashable {
         usable = true;
         pending.length = 0;
         if (waiting) { clearTimeout(waiting); waiting = 0; }
+        if (suspect) { clearTimeout(suspect); suspect = 0; }
       };
       const bytesOf = (body) => {
         if (body instanceof ArrayBuffer) return new Uint8Array(body);
@@ -173,19 +188,27 @@ public nonisolated struct BrowserProtectedMedia: Sendable, Hashable {
         return result;
       });
       const answered = (info, status) => {
+        inflight = Math.max(0, inflight - 1);
         if (status >= 400) fail(info.name, "license-http-" + status);
       };
+      const lost = (info) => { inflight = Math.max(0, inflight - 1); fail(info.name, "license-network"); };
       wrap(globalThis, "fetch", (fetch) => function (input, init) {
         const info = licenceOf(init && init.body);
         const result = fetch.apply(this, arguments);
-        if (info) Promise.resolve(result).then((response) => answered(info, response.status), () => fail(info.name, "license-network"));
+        if (info) {
+          inflight += 1;
+          Promise.resolve(result).then((response) => answered(info, response.status), () => lost(info));
+        }
         return result;
       });
       if (globalThis.XMLHttpRequest) wrap(XMLHttpRequest.prototype, "send", (send) => function (body) {
         const info = licenceOf(body);
         if (info) {
-          this.addEventListener("load", () => answered(info, this.status));
-          this.addEventListener("error", () => fail(info.name, "license-network"));
+          inflight += 1;
+          this.addEventListener("load", () => answered(info, this.status), { once: true });
+          this.addEventListener("error", () => lost(info), { once: true });
+          this.addEventListener("abort", () => { inflight = Math.max(0, inflight - 1); }, { once: true });
+          this.addEventListener("timeout", () => lost(info), { once: true });
         }
         return send.apply(this, arguments);
       });
@@ -193,7 +216,12 @@ public nonisolated struct BrowserProtectedMedia: Sendable, Hashable {
         if (usable || waiting || !protectedName) return;
         const name = protectedName;
         const media = event.target;
-        waiting = setTimeout(() => { waiting = 0; fail(name, "waiting-for-key"); }, \(waitingForKeyMilliseconds));
+        const expire = () => {
+          if (inflight > 0) { waiting = setTimeout(expire, \(waitingForKeyMilliseconds)); return; }
+          waiting = 0;
+          fail(name, "waiting-for-key");
+        };
+        waiting = setTimeout(expire, \(waitingForKeyMilliseconds));
         if (media && media.addEventListener) media.addEventListener("playing", () => { if (waiting) { clearTimeout(waiting); waiting = 0; } }, { once: true });
       }, true);
       const probe = function requestMediaKeySystemAccess(keySystem, configurations) {

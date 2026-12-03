@@ -280,11 +280,14 @@ pub(super) struct GetParams {
 
 pub(super) fn update(mux: &Mux, actor: &Actor, params: UpdateTabParams) -> anyhow::Result<Value> {
     let UpdateTabParams { surface, url, title, favicon_url, profile_id, owner, engine } = params;
-    let moved = match engine {
-        Some(engine) => mux.set_frontend_browser_engine(surface, &engine)?.1,
-        None => false,
-    };
-    let (record, changed) = mux.update_frontend_browser_tab_with_owner_and_profile_as(
+    // An engine is checked before anything is written, and moved after the
+    // location: a bad request changes nothing.
+    if let Some(engine) = &engine
+        && !matches!(engine.as_str(), "webkit" | "cef")
+    {
+        anyhow::bail!("bad request: engine must be \"webkit\" or \"cef\", not {engine:?}");
+    }
+    let (mut record, changed) = mux.update_frontend_browser_tab_with_owner_and_profile_as(
         actor,
         surface,
         url,
@@ -293,6 +296,14 @@ pub(super) fn update(mux: &Mux, actor: &Actor, params: UpdateTabParams) -> anyho
         profile_id,
         owner,
     )?;
+    let moved = match engine {
+        Some(engine) => {
+            let (moved_record, moved) = mux.set_frontend_browser_engine(surface, &engine)?;
+            record.engine = moved_record.engine;
+            moved
+        }
+        None => false,
+    };
     Ok(json!({
         "surface": surface,
         "url": record.url,

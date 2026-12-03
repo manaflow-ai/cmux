@@ -59,6 +59,9 @@ public protocol BrowserDRMFallbackHost: AnyObject {
 public final class BrowserDRMFallbackMover {
     private let mode: BrowserDRMFallback
     private let host: @MainActor () -> (any BrowserDRMFallbackHost)?
+    /// The last learning write: each waits for the one before, so two tabs that fail at once both land
+    /// in `browser.learnedWebKitSites` (each write reads the list and writes it back).
+    private var learning: Task<Void, Never>?
 
     /// - Parameters:
     ///   - mode: The fallback mode.
@@ -83,7 +86,7 @@ public final class BrowserDRMFallbackMover {
     ///   tests; nil when the page has no tab.
     @discardableResult
     public func failed(_ page: any BrowserTab, _ media: BrowserProtectedMedia) -> (move: BrowserDRMFailureMove, work: Task<Void, Never>)? {
-        guard let host = host(), let key = host.drmTabKey(of: page) else { return nil }
+        guard let host = host(), let key = host.drmTabKey(of: page), !key.hasPrefix(ProvisionalTab.idPrefix) else { return nil }
         let url = page.state.url
         let move = BrowserDRMFailureMove(media: media, mode: mode, engineIsChromium: page.engineKind == .cef, enginePinned: host.drmEnginePinned(key),
                                          alreadyReopened: host.drmMoved(key), agentDriven: page.isAgentDriven,
@@ -93,13 +96,18 @@ public final class BrowserDRMFallbackMover {
         let moving = move.swaps ? url.flatMap {
             self.move(page, to: $0, background: false, notice: move.learnedHost == nil ? BrowserProtectedMedia.reopenedNotice : BrowserProtectedMedia.learnedNotice)
         } : nil
-        // task-owner: the learning write and the in-place move it waits for (tests and logs read it).
+        let before = learning
+        // task-owner: the learning write (after the one before it) and the in-place move it waits for (tests and logs read it).
         let work = Task { [weak host] in
-            if let learned = move.learnedHost, let host {
-                do { try await host.drmLearn(learned) } catch { logger.error("learning a WebKit site failed: \(String(describing: error), privacy: .public)") }
+            if let learned = move.learnedHost {
+                await before?.value
+                if let host {
+                    do { try await host.drmLearn(learned) } catch { logger.error("learning a WebKit site failed: \(String(describing: error), privacy: .public)") }
+                }
             }
             await moving?.value
         }
+        if move.learnedHost != nil { learning = work }
         return (move, work)
     }
 
@@ -118,11 +126,15 @@ public final class BrowserDRMFallbackMover {
         return Task { [weak host, weak page] in
             guard let host, let page else { return }
             if let store = host.drmCookieStore(page.profileID) { await BrowserEngineSwapCookies.carry(from: page, to: url, into: store) }
+            // Closed or re-made while the cookies were copied: the record stays as it is.
+            guard host.drmShows(page, in: key) else { return }
             guard await host.drmMoveRecord(key) else {
                 logger.error("in-place engine move refused; opening a WebKit tab")
                 return host.drmReopen(key, url: url, background: background, notice: notice)
             }
-            guard host.drmShows(page, in: key) else { return }  // closed or re-made meanwhile
+            // Closed during the record move: nothing to swap. A page re-made in that one round trip is made from
+            // the record, which says WebKit by then.
+            guard host.drmShows(page, in: key) else { return }
             host.drmSwap(key, to: host.drmWebKitPage(id: page.id, profile: page.profileID, url: page.state.url ?? url, zoom: page.state.zoom))
             host.drmNotice(notice, in: key)
         }

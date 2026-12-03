@@ -69,11 +69,13 @@ public nonisolated struct BrowserDRMFailureMove: Sendable, Equatable {
     ///   - alreadyReopened: The tab moved to WebKit once already: it never moves back and forth.
     ///   - agentDriven: An agent drives the tab. An in-place move keeps the tab's id, so the agent keeps its
     ///     tab; a move that opens a new tab would take the page from under it, so then it stays (the site is
-    ///     still learned).
+    ///     still learned). `off` keeps the behavior before: a refused key system reopens it anyway.
     ///   - movesInPlace: The move keeps the tab (``BrowserDRMFallback/swapsInPlace`` and a daemon that can).
     ///   - offTheRecord: An incognito tab: it moves, but nothing is written down.
     ///   - siteEngine: The `browser.siteEngines` rule for the page; a Chromium rule is the person's choice.
-    ///   - url: The tab's page (its host is learned; only `http` and `https`).
+    ///   - url: The tab's page (its host is learned; only `http` and `https`). Only a licence failure is
+    ///     learned: a refused key system (a page that checks for PlayReady, a CDM not installed yet) moves
+    ///     the tab but writes nothing down.
     public init(media: BrowserProtectedMedia, mode: BrowserDRMFallback, engineIsChromium: Bool, enginePinned: Bool,
                 alreadyReopened: Bool, agentDriven: Bool, movesInPlace: Bool, offTheRecord: Bool, siteEngine: BrowserDefaultEngine?, url: URL?) {
         let eligible = engineIsChromium && media.needsAnotherEngine && !enginePinned && siteEngine != .chromium
@@ -81,9 +83,9 @@ public nonisolated struct BrowserDRMFailureMove: Sendable, Equatable {
             (swaps, learnedHost) = (false, nil)
             return
         }
-        swaps = !alreadyReopened && (!agentDriven || movesInPlace)
+        swaps = !alreadyReopened && (mode == .off || !agentDriven || movesInPlace)
         let web = ["http", "https"].contains(url?.scheme?.lowercased() ?? "")
-        learnedHost = mode.learns && !offTheRecord && web ? url?.host()?.lowercased() : nil
+        learnedHost = mode.learns && media.isLicenceFailure && !offTheRecord && web ? url?.host()?.lowercased() : nil
     }
 }
 

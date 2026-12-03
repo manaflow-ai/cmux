@@ -27,11 +27,19 @@ struct BrowserDRMFallbackTests {
         #expect(move(licence, url: spotify).learnedHost == "open.spotify.com")
     }
 
-    @Test func aRefusedKeySystemMovesInEveryModeAndIsLearnedOnlyWhenLearning() {
-        #expect(move(refusal, mode: .off).swaps)
-        #expect(move(refusal, mode: .off).learnedHost == nil)
-        #expect(move(refusal, mode: .knownSites).learnedHost == nil)
-        #expect(move(refusal, mode: .learned).learnedHost == "listen.tidal.com")
+    /// A refused key system (a page checking for PlayReady, a CDM not installed yet) moves the tab but
+    /// is never learned: only a licence that failed pins a site to WebKit.
+    @Test func aRefusedKeySystemMovesInEveryModeAndIsNeverLearned() {
+        for mode in BrowserDRMFallback.allCases {
+            #expect(move(refusal, mode: mode).swaps)
+            #expect(move(refusal, mode: mode).learnedHost == nil)
+        }
+    }
+
+    /// `off` is the behavior before: a refused key system reopens an agent's tab too.
+    @Test func theOffFallbackReopensAnAgentsTabAsBefore() {
+        #expect(move(refusal, mode: .off, agent: true, inPlace: false).swaps)
+        #expect(!move(refusal, mode: .learned, agent: true, inPlace: false).swaps)
     }
 
     @Test func aLicenceFailureDoesNothingUnlessTheFallbackLearns() {

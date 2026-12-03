@@ -17,7 +17,7 @@ import Testing
     final class Host {
         var reopened: [(url: URL, background: Bool)] = []
         var tab: BrowserSiteEngineFollower.Tab? = .init(enginePinned: false, alreadyReopened: false, shown: true)
-        lazy var follower = BrowserSiteEngineFollower(rules: { .fallback }, tab: { [unowned self] _ in tab },
+        lazy var follower = BrowserSiteEngineFollower(rules: { .fallback }, mode: .learned, tab: { [unowned self] _ in tab },
                                                       reopen: { [unowned self] _, url, background in reopened.append((url, background)) })
     }
 

@@ -148,11 +148,47 @@ import WebKit
         #expect(reported == "none")
     }
 
+    /// A licence failure waits for the document's other keys: an audio session's 401 that lands before the
+    /// video session's key is usable (or a token refresh that retries) is not reported once a key is usable
+    /// within the grace.
+    @MainActor @Test func aLicenceFailureAnotherSessionsKeyClearsIsNotReported() async throws {
+        let reported = try await Self.licenceScenario("""
+            const audio = await Self.session();
+            const video = await Self.session();
+            audio.emitMessage(challenge);
+            await fetch("https://licence.example/widevine", { method: "POST", body: challenge.buffer });
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            video.emitStatuses(["usable"]);
+            await new Promise((resolve) => setTimeout(resolve, \(BrowserProtectedMedia.licenceGraceMilliseconds + 500)));
+            return "settled";
+            """, fetchStatus: 401)
+        #expect(reported == "none")
+    }
+
+    /// A player waiting for a key while its licence request is still in flight (a slow licence server)
+    /// is not reported when the bound passes: the answer brings a usable key.
+    @MainActor @Test func aSlowLicenceServerIsWaitedFor() async throws {
+        let reported = try await Self.licenceScenario("""
+            const session = await Self.session();
+            session.emitMessage(challenge);
+            const answer = fetch("https://licence.example/widevine", { method: "POST", body: challenge.buffer });
+            const video = document.createElement("video");
+            document.body.appendChild(video);
+            video.dispatchEvent(new Event("waitingforkey"));
+            await answer;
+            session.emitStatuses(["usable"]);
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            return "settled";
+            """, fetchDelayMilliseconds: BrowserProtectedMedia.waitingForKeyMilliseconds + 1500)
+        #expect(reported == "none")
+    }
+
     /// Runs `body` (an async JS function body; `challenge` and `Self.session()` in scope) in a page
     /// whose EME is a fake granting Widevine and whose `fetch` answers `fetchStatus`, after the probe.
     /// Returns what the probe wrote to `<html>`, or "none" when it reported nothing (by the body's
-    /// end when it returns a value, else within 8 s).
-    @MainActor private static func licenceScenario(_ body: String, fetchStatus: Int = 200, updateRejects: Bool = false) async throws -> String {
+    /// end when it returns a value, else within 12 s).
+    @MainActor private static func licenceScenario(_ body: String, fetchStatus: Int = 200, updateRejects: Bool = false,
+                                                     fetchDelayMilliseconds: Int = 0) async throws -> String {
         let view = try await fixturePage()
         _ = try await view.callAsyncJavaScript("""
             class FakeSession extends EventTarget {
@@ -164,7 +200,10 @@ import WebKit
             const keys = { createSession() { return new FakeSession(); } };
             const access = { keySystem: "com.widevine.alpha", createMediaKeys() { return Promise.resolve(keys); } };
             Navigator.prototype.requestMediaKeySystemAccess = function () { return Promise.resolve(access); };
-            window.fetch = async () => new Response("", { status: \(fetchStatus) });
+            window.fetch = async () => {
+              await new Promise((resolve) => setTimeout(resolve, \(fetchDelayMilliseconds)));
+              return new Response("", { status: \(fetchStatus) });
+            };
             return true;
             """, contentWorld: .page)
         _ = try await view.evaluateJavaScript(BrowserProtectedMedia.probeScript + ";true")
@@ -180,7 +219,7 @@ import WebKit
             };
             const run = (async () => { \(body) })();
             const ended = await Promise.race([heard, run.then((value) => value === undefined ? heard : "ended"),
-                                             new Promise((resolve) => setTimeout(() => resolve("timeout"), 8000))]);
+                                             new Promise((resolve) => setTimeout(() => resolve("timeout"), 12000))]);
             return document.documentElement.getAttribute("\(BrowserProtectedMedia.attribute)") ?? "none";
             """, contentWorld: .page)
         return reported as? String ?? "none"
