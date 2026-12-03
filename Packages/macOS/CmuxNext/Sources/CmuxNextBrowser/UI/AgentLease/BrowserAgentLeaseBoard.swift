@@ -91,8 +91,15 @@ public final class BrowserAgentLeaseBoard {
 
     /// `chrome` shows pages: the guard checks it while an agent drives its tab.
     func track(_ chrome: BrowserChromeView) {
-        chromes[ObjectIdentifier(chrome)] = WeakChrome(chrome: chrome)
+        let presenter = chromes[ObjectIdentifier(chrome)]?.presenter ?? BrowserAgentLeasePresenter(chrome: chrome)
+        chromes[ObjectIdentifier(chrome)] = WeakChrome(chrome: chrome, presenter: presenter)
         chromes = chromes.filter { $0.value.chrome != nil }
+    }
+
+    /// `chrome` shows a tab (each bind): it shows that tab's lease, and the guard checks it.
+    public func follow(_ chrome: BrowserChromeView) {
+        track(chrome)
+        chromes[ObjectIdentifier(chrome)]?.presenter.follow()
     }
 
     // MARK: Input guard
@@ -226,7 +233,7 @@ public final class BrowserAgentLeaseBoard {
     private func tabOfCard(under event: NSEvent, in window: NSWindow?) -> String? {
         guard let window, window is OverlayHostPanel else { return nil }
         for chrome in drivenChromes() {
-            guard let card = chrome.agentLeaseCard, card.window === window else { continue }
+            guard let card = BrowserAgentLeasePresenter.card(on: chrome), card.window === window else { continue }
             if card.bounds.contains(card.convert(event.locationInWindow, from: nil)) { return chrome.tab.id.rawValue }
         }
         return nil
@@ -248,5 +255,6 @@ public final class BrowserAgentLeaseBoard {
 
     private struct WeakChrome {
         weak var chrome: BrowserChromeView?
+        let presenter: BrowserAgentLeasePresenter
     }
 }

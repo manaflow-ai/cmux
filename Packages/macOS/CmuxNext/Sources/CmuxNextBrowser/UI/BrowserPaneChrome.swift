@@ -19,15 +19,13 @@ public final class BrowserPaneChrome {
     /// The pane's chrome, showing `tab` with its `state`: made with the pane's first browser tab, rebound for every later one.
     @discardableResult
     public func bind(_ tab: any BrowserTab, state: BrowserChromeTabState) -> BrowserChromeView {
-        if let chrome {
-            chrome.bind(tab, state: state)
-            return chrome
-        }
-        let chrome = BrowserChromeView(tab: tab, suggestionEngine: state.suggestionEngine ?? OmniboxSuggestionEngine())
+        let chrome = self.chrome ?? BrowserChromeView(tab: tab, suggestionEngine: state.suggestionEngine ?? OmniboxSuggestionEngine())
         // Shortcuts route through the action registry (browser* actions).
-        chrome.handlesDefaultShortcuts = false
+        if self.chrome == nil { chrome.handlesDefaultShortcuts = false }
         chrome.bind(tab, state: state)
         self.chrome = chrome
+        // The shown tab's automation lease on its page: the agent's border and card, the Hand back pill.
+        BrowserAgentLeaseBoard.shared.follow(chrome)
         return chrome
     }
 

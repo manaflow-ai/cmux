@@ -331,12 +331,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
                 if let link = requests.linkTitles.title(for: tab.url, showing: item.title, untitled: Strings.untitledBrowser), loading() { item.title = link }
             }
             browserIcon(key: tab.id, recordFavicon: incognito ? nil : tab.faviconURL, recordURL: tab.url, known: (tab, incognito)).apply(to: &item)
-            item.audio = BrowserTabAudio.badge(services.cache.existingBrowser(tab.id)?.tab.state)
-            // An agent's lease on the page (BrowserAgentLeaseBoard): its breathing browser glyph while it drives,
-            // its still dot while the person holds the tab.
-            if let lease = BrowserAgentLeaseBoard.shared.lease(for: tab.id) {
-                item.presence = AgentCursorPresenceColors.shared.tabPresence(of: lease, store: daemon.store)
-            }
+            BrowserTabMarks.apply(to: &item, tab: tab.id, state: services.cache.existingBrowser(tab.id)?.tab.state, store: daemon.store)
         }
         // `tabs.shellIconTheme` machine: a shell tab draws its machine's icon (a remote terminal's: the machine it runs on).
         let shellMachine = tab.kind == .remoteTerminal ? tab.remote.flatMap { services.machines.daemon(session: $0.sessionID)?.machineID } : daemon.machineID
