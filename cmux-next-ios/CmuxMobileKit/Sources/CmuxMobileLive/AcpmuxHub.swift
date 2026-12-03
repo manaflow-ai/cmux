@@ -169,6 +169,9 @@ public final class AcpmuxHub {
     var missingIDs: Set<String> = []
     /// Pinned ids being read by id (``isResolving(_:)``); observed: a screen waits on them.
     var resolvingIDs: Set<String> = []
+    /// Pinned ids whose last read by id failed, and when: a pass waits
+    /// ``AcpmuxSessionCap/unreadRetry`` before asking again.
+    @ObservationIgnored var unreadSince: [String: Date] = [:]
     /// The list position the hub's rows are current to, across its connections
     /// (`AcpmuxHub+ListFollow.swift`): a reconnect with the whole list held reads only the rows
     /// changed since it.
@@ -308,6 +311,7 @@ public final class AcpmuxHub {
         readingRest = false
         // Reads by id under way belong to the old connection: this one reads its pins again.
         if !resolvingIDs.isEmpty { resolvingIDs = [] }
+        unreadSince = [:]
         deltas = AcpmuxDeltas()
         if let old = connection { Task { await old.close() } }
         connection = nil

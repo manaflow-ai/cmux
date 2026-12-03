@@ -146,6 +146,11 @@ extension AcpmuxHub {
                 guard !Task.isCancelled, self.connection === connection else { return }
                 resolvingIDs.subtract(unlisted)
                 listed.formUnion(rows.map(\.id))
+                // A kept chat whose read failed keeps the row an earlier connection left (an open
+                // chat, a workspace row's title), not none; a later pass reads it again.
+                let failed = unlisted.filter { sessions[$0] != nil && !listed.contains($0) && !missingIDs.contains($0) }
+                listed.formUnion(failed)
+                for id in unlisted where !listed.contains(id) && !missingIDs.contains(id) { unreadSince[id] = Date() }
             }
         } else if !droppedSinceWatch {
             // The whole list: a kept chat it did not list is gone.

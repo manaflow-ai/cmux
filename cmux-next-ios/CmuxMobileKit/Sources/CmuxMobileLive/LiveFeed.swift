@@ -215,12 +215,15 @@ public final class LiveFeed: FeedActions {
         guard let hub else { throw AcpmuxConnection.RPCError(code: 0, message: "Not connected to your Mac", reason: nil) }
         let sessions: [AcpmuxSession]
         var byID: [String: AcpmuxSession]
+        // Asks the Feed held before any read: only these can be found answered by this refresh.
+        // An ask that arrives while a read is out is newer than what the read says.
+        let askedBefore = Set(openAsks.keys)
+        var readWhole = false
         if let followed = try await hub.followList(timeout: .seconds(20)) {
             // The changed chats, and any waiting chat whose ask this Feed does not hold (a card
             // answered from a notification, or an ask missed): the pending set, no list read.
             // The follow already moved the hub's cursor, so a pending read that fails must not
             // lose its changes: the held rows stand in for the pending set then.
-            let askedBefore = Set(openAsks.keys)
             let waiting = (try? await hub.pendingChats(timeout: .seconds(20))) ?? nil
             byID = hub.sessions
             for session in waiting ?? [] { byID[session.id] = session }
@@ -243,9 +246,13 @@ public final class LiveFeed: FeedActions {
         } else {
             sessions = try await hub.wholeList("_acpmux/watch", ["enabled": .bool(true)], timeout: .seconds(20)).compactMap(AcpmuxSession.init)
             byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            readWhole = true
         }
         hydrate(sessions)
-        for (sessionID, asks) in openAsks where (byID[sessionID]?.pendingPermissions ?? 0) == 0 {
+        // A capped read (the pending set, the newest rows) answers for the asks held before it,
+        // and only where the hub does not hold the chat as waiting now (its watch is newer).
+        for (sessionID, asks) in openAsks where (byID[sessionID]?.pendingPermissions ?? 0) == 0
+            && (readWhole || (askedBefore.contains(sessionID) && (hub.sessions[sessionID]?.pendingPermissions ?? 0) == 0)) {
             openAsks[sessionID] = nil
             for id in asks { askKinds[id] = nil }
             for id in asks { store.resolveElsewhere(id, text: "Answered") }

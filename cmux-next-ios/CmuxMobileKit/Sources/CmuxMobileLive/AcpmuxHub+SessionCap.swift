@@ -51,6 +51,9 @@ struct AcpmuxSessionCap {
     /// as its agent) until the pins change again.
     static let infoReadsPerPass = 32
     static let infoReadsAtOnce = 4
+    /// Seconds before a pinned chat whose read by id failed is asked for again by a pass the pins
+    /// did not change for (a person asking again, a tap, reads it at once).
+    static let unreadRetry: TimeInterval = 30
 
     /// The ids to let go of so `rows` fits: none while it holds at most ``limit``, else the oldest
     /// down to ``trimmedTo``. Never one of `kept` (open and pinned chats); a chat with a pending
@@ -134,6 +137,9 @@ extension AcpmuxHub {
             let kept = kept
             if !missingIDs.isSubset(of: kept) { missingIDs.formIntersection(kept) }
         }
+        // A screen asking for a chat (not the workspace rows, set on every tree) tries a failed
+        // read again at once.
+        if holder != .workspaceRows { for id in ids { unreadSince[id] = nil } }
         resolvePins()
     }
 
@@ -196,20 +202,34 @@ extension AcpmuxHub {
     /// missing).
     func resolvePins() {
         guard isReady, let connection, !readingRest else { return }
-        let wanted = kept.filter { sessions[$0] == nil && !missingIDs.contains($0) && !resolvingIDs.contains($0) }
+        let now = Date()
+        let wanted = kept.filter {
+            sessions[$0] == nil && !missingIDs.contains($0) && !resolvingIDs.contains($0)
+                && (unreadSince[$0].map { now.timeIntervalSince($0) >= AcpmuxSessionCap.unreadRetry } ?? true)
+        }
         guard !wanted.isEmpty else { return }
         if listWhole {
             missingIDs.formUnion(wanted)
             return
         }
-        resolvingIDs.formUnion(wanted)
+        // Without `{ids}` one pass reads at most ``AcpmuxSessionCap/infoReadsPerPass``: only those
+        // are loading; the rest are asked for on a later pass.
+        var asked = wanted.sorted()
+        if !capabilities.contains(AcpmuxSessionCap.idsCapability) { asked = Array(asked.prefix(AcpmuxSessionCap.infoReadsPerPass)) }
+        resolvingIDs.formUnion(asked)
         Task { [weak self] in
             guard let self else { return }
-            let read = await self.readByID(wanted.sorted(), on: connection, timeout: .seconds(20))
-            // A newer connection cleared these and reads them itself (``bind``).
-            guard self.connection === connection else { return }
-            self.resolvingIDs.subtract(wanted)
-            if !read.isEmpty { self.onWatchEvent?(.sessionsRead(read)) }
+            let read = await self.readByID(asked, on: connection, timeout: .seconds(20))
+            // A newer connection cleared these and reads them itself (``bind``); a connection
+            // that only closed leaves nothing to wait on.
+            guard self.connection === connection || self.connection == nil else { return }
+            self.resolvingIDs.subtract(asked)
+            // An id the read did not answer waits ``AcpmuxSessionCap/unreadRetry`` before the
+            // next pass asks again (pins are set on every tree the Mac sends).
+            let got = Set(read.map(\.id))
+            for id in asked where !got.contains(id) && !self.missingIDs.contains(id) { self.unreadSince[id] = Date() }
+            for id in got { self.unreadSince[id] = nil }
+            if !read.isEmpty, self.connection === connection { self.onWatchEvent?(.sessionsRead(read)) }
         }
     }
 
