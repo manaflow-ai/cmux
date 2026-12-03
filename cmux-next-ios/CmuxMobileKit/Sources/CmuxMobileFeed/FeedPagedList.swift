@@ -447,6 +447,13 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         mutateState(id) { $0.quoteExpanded.toggle() }
     }
 
+    /// The list left its newest rows or came back to them: back at them, the store's window shrinks to its
+    /// size again (as the table did at its top).
+    func awayChanged(_ away: Bool) {
+        trace("away \(away) rows \(rows.count) items \(store.items.count) olderOnDisk \(store.olderOnDisk) offset \(Int(list?.contentOffset.y ?? 0))")
+        if !away { store.restoreWindow() }
+    }
+
     // MARK: A toggled row keeps its top
 
     /// The row the person just toggled (Show more or less, a quote) and where its top was on screen: it stays
@@ -462,8 +469,24 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     }
 
     /// Puts the toggled row's top back where it was (each offset or content size change for a second after
-    /// the toggle, while the person does not move the list).
+    /// the toggle, while the person does not move the list), after the run-loop turn's layout: a move inside
+    /// the list's layout pass is the list's own, and its keeping puts its anchor back over it.
     private func holdKeptTop() {
+        guard keptTop != nil, !keptTopScheduled else { return }
+        keptTopScheduled = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.keptTopScheduled = false
+                self.list?.layoutIfNeeded()
+                self.applyKeptTop()
+            }
+        }
+    }
+
+    @ObservationIgnored private var keptTopScheduled = false
+
+    private func applyKeptTop() {
         guard !holdingTop, let kept = keptTop, let list else { return }
         guard CACurrentMediaTime() < kept.until, !list.isTracking, !list.isDecelerating else {
             keptTop = nil
@@ -804,12 +827,17 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         let now = CACurrentMediaTime()
         guard now - lastRestTrace > 0.25 else { return }
         lastRestTrace = now
-        let who = Thread.callStackSymbols.dropFirst(3).compactMap { frame -> String? in
-            for name in ["PagedList", "Feed", "UICollectionView", "UIScrollView", "Accessibility", "AX"] where frame.contains(name) {
-                return String(frame.split(separator: " ").dropFirst(3).first ?? "").prefix(90).description
-            }
-            return nil
-        }.prefix(6).joined(separator: " < ")
+        // The frames that say who moved it: the list's, the Feed's (not this observer's), accessibility's,
+        // and UIKit's own offset setters, each as its symbol (up to " + offset").
+        let who = Thread.callStackSymbols.dropFirst(3).prefix(40).compactMap { frame -> String? in
+            guard !frame.contains("attach4from"), !frame.contains("traceRestMove") else { return nil }
+            guard ["PagedList", "Feed", "ccessib", "AX", "ContentOffset", "scrollTo", "adjust", "layoutSubviews", "updateVisibleCells"]
+                .contains(where: { frame.contains($0) }) else { return nil }
+            let fields = frame.split(separator: " ", omittingEmptySubsequences: true)
+            guard fields.count > 3 else { return nil }
+            let symbol = fields.dropFirst(3).prefix { $0 != "+" }.joined(separator: " ")
+            return String(symbol.prefix(80))
+        }.prefix(8).joined(separator: " < ")
         trace("rest move \(Int(was))->\(Int(y)) by \(who)")
     }
 
@@ -940,7 +968,7 @@ struct FeedEventsList<Header: View, Pill: View>: View {
             .pagedProbe(probe)
             // Back at the newest events, the store's window goes back to its size: events read back from disk
             // while the reader was deep in history go back to disk (as the Feed's table did at its top).
-            .pagedOnAwayChange { [model] away in if !away { model.store.restoreWindow() } }
+            .pagedOnAwayChange { [model] away in model.awayChanged(away) }
             .pagedIdentifier("feed.list")
         if let refresh { list = list.pagedRefresh(refresh) }
         return list.ignoresSafeArea(.keyboard)
