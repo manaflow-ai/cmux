@@ -214,7 +214,9 @@ final class ListStressRig: NSObject {
             shell.tab = .feed
         case "home":
             MacHomeFeed.shared.seedStressRows(count: settings.count, macID: "mac-studio")
-            if ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_HUD"] == "1" {
+            // The HUD also for listperf's frame log (I9-4: the update and hosting costs in its console).
+            let environment = ProcessInfo.processInfo.environment
+            if environment["CMUX_MOBILE_LIST_HUD"] == "1" || environment["CMUX_MOBILE_FRAMELOG"] == "1" {
                 homeHUD = HomeStressHUD(changes: { [weak self] in self?.liveChanges ?? 0 })
             }
             shell.tab = .home
@@ -666,6 +668,10 @@ final class ListStressRig: NSObject {
         live?.cancel()
         flood?.logSummary()
         Self.running = nil
+        if let line = homeHUD?.line(changes: liveChanges) {
+            // The list's update and hosting costs over the run (I9-4), for listperf's console.
+            log.notice("FRAMELOG list-stress hud \(line, privacy: .public)")
+        }
         log.notice("FRAMELOG list-stress-done \(self.settings.screen ?? "-", privacy: .public) passes=\(self.pass, privacy: .public)")
         if settings.exitsWhenDone {
             FrameLogFile.flush()
@@ -741,6 +747,9 @@ final class HomeStressHUD {
             }
         }
     }
+
+    /// The HUD's JSON now.
+    func line(changes: Int) -> String { hud.json(edge: "end", changes: changes) }
 
     isolated deinit {
         refresh?.cancel()
