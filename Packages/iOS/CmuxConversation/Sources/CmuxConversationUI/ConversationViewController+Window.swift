@@ -131,8 +131,7 @@ extension ConversationViewController {
               activeFlights.isEmpty, pendingFlight == nil, replyTarget == nil, editingMessageID == nil,
               !isSelecting, replyOverlay == nil, let reader = readerMessageIndex() else { return }
         let keep = ConversationStore.windowKeepBelow
-        var pinned = selectedRowIDs
-        if let revealRowID { pinned.insert(revealRowID) }
+        let pinned = heldOpenRowIDs()
         let messages = store.messages
         let below = messages.count - 1 - reader
         if below > keep {
@@ -144,6 +143,15 @@ extension ConversationViewController {
             let kept = messages[floor...].reduce(0) { $0 + ($1.seq == nil ? 0 : 1) }
             store.trimOlder(keepingNewest: kept, preserving: pinned)
         }
+    }
+
+    /// Rows the interface holds open: selected, revealed, replied to, being edited.
+    func heldOpenRowIDs() -> Set<String> {
+        var pinned = selectedRowIDs
+        if let revealRowID { pinned.insert(revealRowID) }
+        if let editingMessageID { pinned.insert(editingMessageID) }
+        if let reply = replyTarget { pinned.insert(reply.id) }
+        return pinned
     }
 
     /// The message whose bubble is the first under the reader's top edge.

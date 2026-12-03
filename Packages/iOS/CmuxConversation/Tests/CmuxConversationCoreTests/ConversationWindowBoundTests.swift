@@ -225,6 +225,57 @@ import Testing
         #expect(store.unreadCount == 10)
     }
 
+    /// An edit made to a row the detached window shares with the device's snapshot of the newest
+    /// is what the newest shows when the reader jumps back (never the old text).
+    @Test func anEditInsideADetachedWindowSurvivesShowNewest() async throws {
+        let (backend, store, cache) = try await loadedStore(total: 400, pages: 8)
+        defer { cache.removeAll() }
+        #expect(store.trimNewer(below: "m200", keepingBelow: 30))
+        var edited = backend.makeMessage(seq: 210, sender: "lc")
+        edited.text = "edited inside the window"
+        store.apply(.message(edited, eventSeq: 401))
+        #expect(store.message(id: "m210")?.text == "edited inside the window")
+        store.saveTranscript()
+        store.showNewest()
+        #expect(!store.isDetached)
+        #expect(store.message(id: "m210")?.text == "edited inside the window")
+    }
+
+    /// A message deleted for me never comes back through a live change that lands below a
+    /// detached window: not in the window, not on the device.
+    @Test func aDeletedMessageStaysOffTheDeviceWhileDetached() async throws {
+        let (backend, store, cache) = try await loadedStore(total: 400, pages: 8)
+        defer { cache.removeAll() }
+        let rowID = try #require(store.message(id: "m300")?.rowID)
+        store.deleteLocally(rowIDs: [rowID])
+        store.saveTranscript()
+        cache.flush()
+        #expect(store.trimNewer(below: "m200", keepingBelow: 30))
+        var edited = backend.makeMessage(seq: 300, sender: "lc")
+        edited.text = "edited after delete"
+        store.apply(.message(edited, eventSeq: 401))
+        cache.flush()
+        let stored = await cache.newer("k", afterSeq: 299, limit: 1)
+        #expect(stored?.messages.first?.id != "m300")
+        try await readNewerToTheEnd(store)
+        #expect(store.message(id: "m300") == nil)
+    }
+
+    /// A Send Later row cancelled elsewhere while the window is detached does not come back
+    /// when the window holds the newest again.
+    @Test func aCancelledSendLaterRowStaysGoneAfterAttach() async throws {
+        let (_, store, cache) = try await loadedStore(total: 400, pages: 8)
+        defer { cache.removeAll() }
+        #expect(store.trimNewer(below: "m200", keepingBelow: 30))
+        let scheduled = ConversationMessage(id: "sched-x", seq: nil, clientMessageID: "x", senderID: "me", sentAt: Date(),
+                                            text: "later", delivery: .sent, scheduledAt: Date().addingTimeInterval(600))
+        store.apply(.message(scheduled, eventSeq: 401))
+        store.apply(.scheduledRemoved(id: "sched-x", clientMessageID: "x", eventSeq: 402))
+        store.showNewest()
+        #expect(!store.isDetached)
+        #expect(store.message(id: "sched-x") == nil)
+    }
+
     /// MEM-CAP: 10,000 messages, read from the newest to the first and back down. The window
     /// never holds more than the cap, as the transcript bounds it (the reader keeps the window
     /// within `windowTrimThreshold` plus a page), and every message is read once each way.

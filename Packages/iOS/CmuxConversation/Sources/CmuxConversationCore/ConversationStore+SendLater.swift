@@ -255,6 +255,8 @@ extension ConversationStore {
 
     /// `scheduled.removed`: drop the row unless it already became the sent message.
     func removeScheduledRow(id: String, clientMessageID: String?) {
+        // A detached window keeps its Send Later rows with the newest (`heldLocal`).
+        heldLocal.removeAll { $0.isScheduled && ($0.id == id || (clientMessageID != nil && $0.clientMessageID == clientMessageID)) }
         let index = indexByID[id] ?? clientMessageID.flatMap { clientID in
             messages.firstIndex { $0.clientMessageID == clientID && $0.isScheduled }
         }
@@ -268,7 +270,7 @@ extension ConversationStore {
     /// while the request was out stay; rows the server no longer has go.
     func refreshScheduled() {
         scheduledRefreshTask?.cancel()
-        let knownBefore = Set(messages.filter { $0.isScheduled && !$0.id.hasPrefix("local:") }.map(\.id))
+        let knownBefore = Set((messages + heldLocal).filter { $0.isScheduled && !$0.id.hasPrefix("local:") }.map(\.id))
         scheduledRefreshTask = Task { [weak self] in
             var attempt = 0
             while !Task.isCancelled {
@@ -279,6 +281,7 @@ extension ConversationStore {
                     let serverIDs = Set(list.map(\.id))
                     var changed = false
                     for stale in knownBefore.subtracting(serverIDs) {
+                        self.heldLocal.removeAll { $0.id == stale && $0.isScheduled }
                         if let index = self.indexByID[stale], self.messages[index].isScheduled {
                             self.messages.remove(at: index)
                             self.sortAndReindex()

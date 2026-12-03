@@ -1207,7 +1207,7 @@ public final class ConversationStore {
     private var detachedIncomingFoldedHead = 0
     static let detachedIncomingLimit = 1000
     /// Failed sends and Send Later rows: they end the transcript, so they wait with the newest.
-    private var heldLocal: [ConversationMessage] = []
+    var heldLocal: [ConversationMessage] = []
     /// A lagged reconnect came while detached: the newest messages are read from the server
     /// again when the reader returns to them.
     private var detachedStale = false
@@ -1217,6 +1217,10 @@ public final class ConversationStore {
     private var admittingNewer = false
     /// Set while the newest pages apply: their rows go in whatever the window holds.
     private var isApplyingPages = false
+
+    /// Rows the interface holds open (selection, reveal, reply, edit): any trim the store makes on
+    /// its own (a gap refresh in `attach(refresh:)`) keeps them, as the interface's trims do.
+    public var heldOpenRowIDs: (@MainActor () -> Set<String>)?
 
     /// Rows the window keeps below the reader when it bounds itself (`trimNewer`): several
     /// screens, so the reader's own scroll never reaches the edge before `loadNewer` lands.
@@ -1238,6 +1242,10 @@ public final class ConversationStore {
     /// history, the rest with the window's held rows. Returns whether it is a new arrival.
     @discardableResult
     private func holdBeyondWindow(_ message: ConversationMessage) -> Bool {
+        // Deleted for me: never back on the device (`deletedWritten` would not delete it again).
+        if deletedMessageIDs.contains(message.id) || message.clientMessageID.map(deletedClientIDs.contains) == true {
+            return false
+        }
         if message.seq != nil, let clientID = message.clientMessageID {
             heldLocal.removeAll { $0.seq == nil && $0.clientMessageID == clientID }
         }
@@ -1468,7 +1476,7 @@ public final class ConversationStore {
         sortAndReindex()
         guard refresh, hasLoadedNewest else { return }
         // Recovery reads down to the oldest kept row: keep few, so it is a few pages.
-        trimOlder(keepingNewest: Self.windowKeepBelow)
+        trimOlder(keepingNewest: Self.windowKeepBelow, preserving: heldOpenRowIDs?() ?? [])
         loadNewest(rebase: true)
     }
 

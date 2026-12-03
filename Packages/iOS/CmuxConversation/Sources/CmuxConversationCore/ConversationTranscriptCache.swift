@@ -226,8 +226,17 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
         if asNewest {
             memory[key] = Self.snapshot(info: info, meID: meID, messages: messages, limit: limit)
         } else if var held = memory[key] {
+            // The window left the newest messages: the snapshot keeps its rows, but a row it
+            // shares with the window takes the window's version (an edit, tapback or unsend made
+            // while detached), so `showNewest` never brings an old one back.
             held.info = info
             held.meID = meID
+            if !before.isEmpty {
+                for index in held.messages.indices {
+                    if let current = before[held.messages[index].id] { held.messages[index] = current }
+                }
+                held.messages.removeAll { newlyDeleted.contains($0.id) }
+            }
             memory[key] = held
         }
         guard !changed.isEmpty || !newlyDeleted.isEmpty || infoChanged || reachedStart else { return }
