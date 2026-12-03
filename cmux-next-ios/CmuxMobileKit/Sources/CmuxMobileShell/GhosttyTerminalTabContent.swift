@@ -128,17 +128,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         guard tab.kind == .terminal, !tab.hasEndedShell, let sessionProvider else { return }
         // A live host already shows it (a warm tab): nothing to start.
         if hosts[tab.id] != nil, liveTabs.contains(tab.id), hostMacs[tab.id] == workspace.macID { return }
-        ahead.warm(AheadKey(macID: workspace.macID, tabID: tab.id)) {
-            guard let session = sessionProvider(tab, workspace.macID) else { return nil }
-            // A Fit to Phone page claims its size when it starts, so its first replay comes at the
-            // phone's grid. One started ahead would replay at the Mac's grid and reflow when the
-            // claim lands: such a page attaches on its own. A projected page (the default) does not.
-            guard TerminalProjectingSession.isEnabled(for: session.programName) else {
-                session.stop()
-                return nil
-            }
-            return session
-        }
+        ahead.warm(AheadKey(macID: workspace.macID, tabID: tab.id)) { sessionProvider(tab, workspace.macID) }
     }
 
     func letGoAttachAhead() {

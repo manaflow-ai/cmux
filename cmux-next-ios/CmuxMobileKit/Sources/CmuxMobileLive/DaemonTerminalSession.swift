@@ -577,7 +577,22 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             return
         }
         log.notice("surface \(self.surface, privacy: .public): page adopted the attach ahead (\(kept.events.count, privacy: .public) events, \(kept.outputBytes, privacy: .public) bytes)")
-        for event in kept.events { handler(event) }
+        guard claimsSize else {
+            for event in kept.events { handler(event) }
+            handler(.connection(connectionState))
+            return
+        }
+        // A page that claims its size (Fit to Phone): the attach ahead claimed none, so its replay
+        // is at the Mac's grid. Through the reclaim hold now that the claim is on: a grid the
+        // phone did not ask for is held while the claim (queued above) brings the phone's grid
+        // and its replay, so the page never paints the Mac's width and then reflows. A grid that
+        // already is the phone's passes straight through.
+        for event in kept.events {
+            switch event {
+            case .output, .paintMark, .hostGrid, .alternateScreen: show(event)
+            default: handler(event)
+            }
+        }
         handler(.connection(connectionState))
     }
 

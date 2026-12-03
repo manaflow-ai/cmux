@@ -1,5 +1,4 @@
 #if os(iOS)
-import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileTerminal
 import CmuxMobileWorkspaces
@@ -101,28 +100,6 @@ import UIKit
         #expect(rig.content.ahead.count == rig.content.ahead.limits.limit)
         let ahead = rig.made().dropFirst(shown)
         #expect(ahead.filter { $0.stops == 0 }.count == rig.content.ahead.limits.limit)
-    }
-
-    /// A Fit to Phone page claims its size as it starts, so its first replay is at the phone's grid;
-    /// one started ahead (no claim) would paint the Mac's grid, then reflow. Such a page attaches on its own.
-    @Test func aFitToPhoneProgramStartsNoAttachAhead() throws {
-        let rig = try Self.rig()
-        defer { rig.content.reset() }
-        let program = "fit-ahead-\(UUID().uuidString)"
-        let memory = TerminalFitToPhoneMemory()
-        memory.set(true, for: program)
-        defer { UserDefaults.standard.removeObject(forKey: TerminalFitToPhoneMemory.keyPrefix + program) }
-        let tab = WorkspaceTab(id: "term-fit", kind: .terminal, title: program)
-        var workspace = rig.workspace
-        workspace.tabs.append(tab)
-        rig.content.attachAhead(for: tab, in: workspace)
-        #expect(rig.content.ahead.count == 0, "a Fit to Phone page's attach started ahead")
-        #expect(rig.made().count == 1)
-        #expect(rig.made()[0].aheadStarts == 0)
-        #expect(rig.made()[0].stops == 1)
-        // A projected program (the default) still starts one.
-        rig.content.attachAhead(for: rig.workspace.tabs[0], in: rig.workspace)
-        #expect(rig.content.ahead.count == 1)
     }
 
     @Test func goingToTheBackgroundLetsGoOfEveryAttachAhead() throws {

@@ -58,6 +58,7 @@ import Testing
 
     /// A Fit to Phone page claims its size once it adopts the session: the attach ahead
     /// claimed none, and the page's claimer (which assumes a session starts claiming) is obeyed.
+    /// (What the page draws meanwhile: ``aClaimingPageNeverDrawsTheMacsGridTheAttachAheadBrought()``.)
     @Test func theAdoptingPageClaimsItsSizeAndNothingWasClaimedBefore() async throws {
         let mac = StreamingMac()
         mac.daemon.afterAttach = nil
@@ -76,6 +77,43 @@ import Testing
         let claim = try #require(mac.commands("resize-surface").last, "the adopting page never claimed its size")
         #expect(claim["cols"] as? Int == 54)
         #expect(claim["rows"] as? Int == 42)
+    }
+
+    /// A Fit to Phone page (the default) adopting an attach ahead: that attach claimed no size, so
+    /// the Mac replayed its own grid. The page never draws it: it is held while the page's claim
+    /// goes out, and the Mac's answer at the phone's grid is the page's first screen (no wide
+    /// load-in, then a reflow).
+    @Test func aClaimingPageNeverDrawsTheMacsGridTheAttachAheadBrought() async throws {
+        let daemon = FakeTerminalDaemon()
+        daemon.afterAttach = nil
+        let link = MockMacLink { service, line in daemon.respond(service, line) }
+        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+            DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
+        }
+        defer { session.stop() }
+        session.reclaimWait = .seconds(30)
+        #expect(session.startAhead {})
+        try await waitUntil { session.isAttached }
+        #expect(session.isAttached, "the attach ahead never attached")
+        #expect(daemon.recorded.filter { $0["cmd"] as? String == "resize-surface" }.isEmpty)
+
+        // The page: its size, then its start (viewDidLayoutSubviews), claiming as a Fit to Phone page does.
+        var events: [TerminalSessionEvent] = []
+        session.resize(columns: 50, rows: 20)
+        session.start { events.append($0) }
+        #expect(!events.contains(.hostGrid(columns: 80, rows: 24)), "the page drew the Mac's grid the attach ahead brought: \(events)")
+        try await waitUntil { !daemon.recorded.filter { $0["cmd"] as? String == "resize-surface" }.isEmpty }
+        let claim = try #require(daemon.recorded.last { $0["cmd"] as? String == "resize-surface" }, "the adopting page never claimed its size")
+        #expect(claim["cols"] as? Int == 50)
+        #expect(claim["rows"] as? Int == 20)
+
+        // The Mac answers at the phone's grid: that is the page's first grid.
+        let narrow = Data("narrow-rows".utf8)
+        session.handle(FakeTerminalDaemon.line(["event": "resized", "surface": 7, "cols": 50, "rows": 20,
+                                                "replay": narrow.base64EncodedString()]))
+        let grids = events.compactMap { if case .hostGrid(let c, let r) = $0 { "\(c)x\(r)" } else { nil } }
+        #expect(grids == ["50x20"], "the page's grids: \(grids)")
+        #expect(events.last == .output(narrow))
     }
 
     @Test func anAttachAheadLetGoClosesItsChannel() async throws {
