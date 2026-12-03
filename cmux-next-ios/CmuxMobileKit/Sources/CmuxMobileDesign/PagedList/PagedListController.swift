@@ -1,4 +1,5 @@
 #if os(iOS)
+import os
 import SwiftUI
 import UIKit
 
@@ -514,6 +515,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// Rows keep their measured height while their value is the same; off for rows whose height
     /// depends on state outside the item.
     var cachesHeights = true
+    /// A row's shape (``PagedList/pagedHeightShape(_:)``): rows of one shape share a measured height
+    /// at a width and text size. Nil: each row's own.
+    var heightShape: ((Item) -> AnyHashable?)?
     /// A long press's menu for a row, built from the row's value as it opens (nil: no menu).
     var contextMenu: ((Item) -> UIMenu?)? {
         didSet {
@@ -600,6 +604,23 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
     /// Counts each store and read of a height, for ``KnownHeight/used``.
     private var heightClock = 0
+    /// Heights by row shape (``heightShape``), per table, with the width they were measured at: a
+    /// row with no height of its own takes its shape's at that exact width. A few shapes a list;
+    /// past ``shapeCap`` a table starts again. Dropped with the text size's table (``keep(textSize:)``).
+    private var shapeHeights: [HeightTable: [AnyHashable: (width: CGFloat, height: CGFloat)]] = [:]
+    static var shapeCap: Int { 64 }
+    private static var shapeLog: Logger { Logger(subsystem: "dev.cmux.mobile", category: "PagedList") }
+    /// Rows that took their shape's height (tests).
+    private(set) var shapeHits = 0
+    #if DEBUG
+    /// The shapes whose height a second row was measured against, per table, and the height
+    /// expected for a shape being checked now (debug only: a shape function that promises one height
+    /// for rows that draw another shows in the test logs, at no cost in release).
+    private var shapesChecked: [HeightTable: Set<AnyHashable>] = [:]
+    private var shapeChecks: [HeightTable: [AnyHashable: CGFloat]] = [:]
+    /// Rows measured at another height than their shape's (debug; tests).
+    private(set) var shapeMismatches = 0
+    #endif
     /// The most heights a text size's table keeps: four times the rows the list holds, and at least
     /// ``minHeightCap``, so a windowed list's table stays bounded with its window (MEM-CAP).
     static func heightCap(rows: Int) -> Int { max(4 * rows, minHeightCap) }
@@ -951,12 +972,25 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         if probe?.cost != nil { sizing.timed = { [weak self] ms in self?.cost("row.measure", ms) } }
         if cachesHeights {
+            let shape = heightShape?(item)
             sizing.knownHeight = { [weak self] width, size in
                 guard let self else { return nil }
                 let table = HeightTable(size: size, narrowed: self.showsDeleteControl(id))
-                guard let known = self.heights[table]?[id], known.width == width, known.item == item else { return nil }
-                self.heightClock += 1
-                self.heights[table]?[id]?.used = self.heightClock
+                // The row's own height first, then its shape's.
+                if let known = self.heights[table]?[id], known.width == width, known.item == item {
+                    self.heightClock += 1
+                    self.heights[table]?[id]?.used = self.heightClock
+                    return known.height
+                }
+                guard let shape, let known = self.shapeHeights[table]?[shape], known.width == width else { return nil }
+                #if DEBUG
+                if self.shapesChecked[table, default: []].insert(shape).inserted {
+                    // The second row of this shape is measured, and checked against it (`measured`).
+                    self.shapeChecks[table, default: [:]][shape] = known.height
+                    return nil
+                }
+                #endif
+                self.shapeHits += 1
                 return known.height
             }
             // The value this cell draws: a measure is of it, whatever the row's value is by then.
@@ -970,6 +1004,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 let table = HeightTable(size: size, narrowed: self.showsDeleteControl(id))
                 self.heights[table, default: [:]][id] = KnownHeight(width: width, height: height, item: item, used: self.heightClock)
                 self.boundHeights(at: table)
+                guard let shape else { return }
+                #if DEBUG
+                if let expected = self.shapeChecks[table]?.removeValue(forKey: shape), abs(expected - height) > 0.5 {
+                    self.shapeMismatches += 1
+                    let text = "PagedList: a row of shape \(shape) measured \(height) pt, its shape \(expected) pt (width \(width), \(size.rawValue)): the screen's pagedHeightShape promises one height for rows that draw another"
+                    Self.shapeLog.error("\(text, privacy: .public)")
+                }
+                #endif
+                if self.shapeHeights[table, default: [:]].count >= Self.shapeCap, self.shapeHeights[table]?[shape] == nil {
+                    self.shapeHeights[table] = [:]
+                }
+                self.shapeHeights[table, default: [:]][shape] = (width, height)
             }
         } else {
             sizing.measured = { [weak self] _, _, _ in self?.rowMeasures += 1 }
@@ -2744,6 +2790,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard textSizes.count > Self.keptTextSizes else { return }
         let dropped = textSizes.removeFirst()
         heights = heights.filter { $0.key.size != dropped }
+        shapeHeights = shapeHeights.filter { $0.key.size != dropped }
+        #if DEBUG
+        shapesChecked = shapesChecked.filter { $0.key.size != dropped }
+        shapeChecks = shapeChecks.filter { $0.key.size != dropped }
+        #endif
         headHeights = headHeights.filter { $0.key.textSize != dropped }
     }
 
