@@ -1112,12 +1112,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 continue
             }
             let spent = CACurrentMediaTime() - start
-            // A row expected to overrun the budget waits for a frame with more to spare. One row goes
-            // anyway in a frame with half a row to spare after 3 that sized nothing: rows dearer than any
-            // frame's spare time still get sized. A frame with none sizes nothing (the move goes
-            // unsized at the window's end rather than adding to a busy frame).
-            let starved = sized == 0 && budget >= sizingRowCost / 2 && sizingStarved >= 3
-            if spent + sizingRowCost > budget, !starved { break }
+            guard Self.sizesRow(spent: spent, budget: budget, rowCost: sizingRowCost,
+                                starvedFrames: sized == 0 ? sizingStarved : 0) else { break }
             let rowStart = CACurrentMediaTime()
             let item = sizingQueue[sizingNext]
             sizingNext += 1
@@ -1160,6 +1156,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         sizingQueue = []
         sizingNext = 0
         sizingDone = nil
+    }
+
+    /// Whether a frame with `budget` to spare, `spent` of it used, sizes one more row costing about
+    /// `rowCost`. A row expected to overrun the budget waits for a frame with more to spare, except
+    /// the first of a frame after 3 that sized nothing (`starvedFrames`), given half a row (at most
+    /// half a ``sizingSlice``) to spare: rows dearer than any frame's spare time still get sized. A
+    /// frame with none sizes nothing (the move goes unsized at the window's end rather than adding
+    /// to a busy frame).
+    static func sizesRow(spent: CFTimeInterval, budget: CFTimeInterval, rowCost: CFTimeInterval,
+                         starvedFrames: Int) -> Bool {
+        if spent + rowCost <= budget { return true }
+        return starvedFrames >= 3 && budget > 0 && budget >= min(rowCost, sizingSlice) / 2
     }
 
     private func finishSizing(_ sized: Bool) {
