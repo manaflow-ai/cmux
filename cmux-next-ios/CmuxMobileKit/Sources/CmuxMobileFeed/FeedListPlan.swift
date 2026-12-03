@@ -50,6 +50,9 @@ final class FeedRowLayoutCache<Value> {
         entries[key.item.id] = (key, value)
     }
 
+    /// Row `id`'s last layout, whatever key it was made for (its key may have changed since).
+    func latest(_ id: String) -> Value? { entries[id]?.value }
+
     func value(for key: FeedRowKey, compute: () -> Value) -> Value {
         if let hit = cached(key) { return hit }
         let value = compute()
