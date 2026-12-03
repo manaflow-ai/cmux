@@ -1848,7 +1848,8 @@ public final class AgentChatStore {
     /// the newest turns kept: the oldest completed ones go to a new segment at the end of the newer
     /// disk, so the chat holds the cap however long the reader stays up.
     private func trimNewestBehindWindow() {
-        guard let gap = newerGapIndex, newerDrain == nil else { return }
+        // (Not while a reconnect gap fills: its turns are rewritten in place, counted from its end.)
+        guard gapFiller == nil, let gap = newerGapIndex, newerDrain == nil else { return }
         let newest = turns.count - (gap + 1)
         guard newest > Self.windowKeep + Self.spillPageSize else { return }
         var end = turns.count - Self.windowKeep
@@ -1881,14 +1882,20 @@ public final class AgentChatStore {
         return []
     }
 
-    /// Segments made for the newer disk so far (each gets its own folder).
+    /// The newer disk's first segment, made once; later segments go in folders beside its own.
+    @ObservationIgnored private var newerBase: RowSpill<AgentTurn>?
+    /// Segments made for the newer disk so far.
     @ObservationIgnored private var newerSegmentsMade = 0
 
-    /// A new segment of the newer disk, in its own folder beside the one `makeNewerSpill` names (a
-    /// spill's pages are its folder's files: two segments in one folder would read each other's).
+    /// A new segment of the newer disk, each in its own folder (a spill's pages are its folder's
+    /// files: two segments in one folder would read each other's).
     private func newerSegment() -> RowSpill<AgentTurn> {
-        let base = makeNewerSpill()
+        let base = newerBase ?? makeNewerSpill()
         newerSegmentsMade += 1
+        guard newerBase != nil else {
+            newerBase = base
+            return base
+        }
         let folder = base.directory.deletingLastPathComponent()
             .appending(path: "\(base.directory.lastPathComponent)-\(newerSegmentsMade)", directoryHint: .isDirectory)
         return RowSpill(directory: folder, pageSize: base.pageSize, maxRows: base.maxRows)
@@ -2237,6 +2244,8 @@ public final class AgentChatStore {
         gapPriorQueued = []
         gapBeforeTurnID = nil
         isFillingGap = false
+        // Turns that arrived behind a reader's window while the gap filled wait for it no longer.
+        trimNewestBehindWindow()
     }
 
     /// Whether `id` (a turn's id or a `TurnRow.id`) was on screen as replayed history,

@@ -211,7 +211,17 @@ import UIKit
         let store = Self.longChat(1_000)
         await Self.scrollUp(store, to: 300)
         #expect(store.turnsOnDiskNewer > 100)
+        // The list asks for newer pages while the jump waits for the one on its way: every load
+        // that starts before the jump moves the newer disk must land first.
         store.loadNewer()
+        let jump = Task { @MainActor in await store.showNewest() }
+        var asks = 0
+        while store.newerDrain == nil, !store.showsNewest || store.isLoadingNewer, asks < 200 {
+            await Task.yield()
+            store.loadNewer()
+            asks += 1
+        }
+        #expect(await jump.value)
         await store.showNewestNow()
         #expect(store.showsNewest)
         #expect(store.turnsOnDiskNewer == 0)
@@ -271,9 +281,30 @@ import UIKit
         let at = try #require(store.turns.firstIndex { $0.id == after.id })
         let predecessor = "t\(Self.index(after) - 1)"
         #expect(store.turnBefore(at)?.id == predecessor, "the edit forks after \(predecessor), not \(gapLast.id)")
-        // During the jump's move the newest turns' first one follows the newest on the newer disk too.
-        let shownBefore = try #require(store.turnBefore(try #require(store.turns.firstIndex { $0.id == gapLast.id })))
-        #expect(shownBefore.id == "t\(Self.index(gapLast) - 1)")
+        // During the jump's move (the newer disk still on its way under the older one), the first
+        // newest turn follows the newest on the newer disk too.
+        #expect(await store.showNewest())
+        try #require(store.newerDrain != nil, "the move runs after the jump returns")
+        #expect(store.turns.first?.id == after.id)
+        #expect(store.turnBefore(0)?.id == predecessor, "during the move the edit forks after \(predecessor)")
+        await store.showNewestNow()
+        #expect(store.turnBefore(0)?.id == predecessor, "after the move the edit forks after \(predecessor)")
+    }
+
+    @Test func aRunningTurnBehindTheWindowStaysInMemoryAndTheCapHoldsOnceItEnds() async throws {
+        let store = Self.longChat(600)
+        await Self.scrollUp(store, to: 200)
+        store.apply(.batch(SmoothChatTests.turn(600, finished: false)))
+        AgentChatSpillTests.fill(store, count: 300, from: 601)
+        #expect(store.turns.contains { $0.id == "t600" }, "the running turn went to disk")
+        store.apply(.update(.agentMessageChunk(text: " more", messageId: "m600")))
+        #expect(store.turns.first { $0.id == "t600" }?.answerMarkdown.hasSuffix("more") == true, "its stream found it")
+        store.apply(.turnResult(turnId: "t600", status: .completed, errorText: nil, at: Date(timeIntervalSince1970: 1_000_000)))
+        AgentChatSpillTests.fill(store, count: 10, from: 901)
+        #expect(store.turns.count <= AgentChatStore.turnsCap, "turns held \(store.turns.count) > cap once the turn ended")
+        Self.expectInOrder(store, "after the running turn ended")
+        await store.showNewestNow()
+        #expect(await Self.readAll(store) == Array(0..<911), "a turn went missing, came back twice or out of order")
     }
 
     // MARK: The list
