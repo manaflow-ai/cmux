@@ -87,7 +87,7 @@ import SwiftUI
 
     /// `stills: 50 bytes 31.2 MB scale 1.45 drawn 63 stale 0`, for the trace.
     var summary: String {
-        String(format: "stills %d bytes %.1f MB scale %.2f drawn %d stale %d", stills.count, Double(bytes) / 1_048_576,
+        String(format: "stills %ld bytes %.1f MB scale %.2f drawn %ld stale %ld", stills.count, Double(bytes) / 1_048_576,
                layout?.scale ?? 0, renders, stale.count)
     }
 
