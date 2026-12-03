@@ -13,9 +13,9 @@ import { locale, t, text } from "../strings";
 import { isExperimentalRow, useBetaChips } from "../betaChips";
 import { PHASE1_CONDITIONAL, PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
 import { BetaChip } from "./BetaChip";
+import { Highlight } from "./Highlight";
 import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
-import { Highlight } from "./Highlight";
 import { RowNotes } from "./RowNotes";
 import { RowNotice } from "./RowNotice";
 
@@ -52,7 +52,6 @@ const TEXT_FIELDS =
  * renders when its props or its own key's state change, never for another key's change. */
 export const SettingRow = memo(function SettingRow({
   row,
-  query = "",
   focused = false,
   filtered = false,
   inactive = false,
@@ -63,9 +62,8 @@ export const SettingRow = memo(function SettingRow({
   /** A search result: a switch or menu draws its face (EditorFace.tsx) until the pointer enters the
    * row or the row takes the focus; then its real editor. */
   lazyEditor?: boolean;
-  /** Marked in the title, summary and key. */
-  query?: string;
-  /** A search result: its key shows, even when `query` marks nothing in it. */
+  /** A search result: its key shows; the search's terms are marked in the title, summary and key
+   * (Highlight, from the results' SearchMarks). */
   searching?: boolean;
   focused?: boolean;
   /** Shown but off: it applies only to a choice not made now (Change Picture without a shuffle). */
@@ -104,17 +102,17 @@ export const SettingRow = memo(function SettingRow({
       <div className="row-main">
         <ContextMenu className="row-label" items={menu}>
           <div className="row-title" id={labelId}>
-            <Highlight text={titleText} query={query} />
+            <Highlight text={titleText} />
             {beta && <BetaChip />}
           </div>
           {summaryText && (
             <div className="row-help">
-              <Highlight text={summaryText} query={query} />
+              <Highlight text={summaryText} />
             </div>
           )}
-          {(searching || query) && (
+          {searching && (
             <div className="row-key">
-              <Highlight text={row.key} query={query} />
+              <Highlight text={row.key} />
             </div>
           )}
           <RowStatus settingKey={row.key} state={state} />
