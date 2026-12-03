@@ -1475,7 +1475,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private func itemsInView() -> [IndexPath] {
         let visible = collectionView.indexPathsForVisibleItems
         let viewport = collectionView.bounds
-        guard !visible.isEmpty, !visible.contains(where: { collectionView.layoutAttributesForItem(at: $0)?.frame.intersects(viewport) ?? false }),
+        guard false, !visible.isEmpty, !visible.contains(where: { collectionView.layoutAttributesForItem(at: $0)?.frame.intersects(viewport) ?? false }),
               let inView = layout.layoutAttributesForElements(in: viewport) else { return visible.sorted() }
         return inView.filter { $0.representedElementCategory == .cell }.map(\.indexPath).sorted()
     }
