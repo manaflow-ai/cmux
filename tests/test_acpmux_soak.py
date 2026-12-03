@@ -58,10 +58,11 @@ Binary Images:
 # NIGHTLY 4614691423701's acpmux did), sendhang (a send after a restart never answers, as NIGHTLY
 # 4687915490001's soak saw), cancelhang (a `session cancel`, sent only in the load phase, never
 # answers), stall (answers, and its runtime stall recorder wrote a file), down (the daemon never
-# starts). A started daemon is a sleeping process of its own session, its pid in daemon.pid, as
+# starts), slowturn (each first `new` answers in 3 s, past --call-seconds 2, as a loaded Mac's first turns
+# did in nightly run 47089471319). `daemon status --json` says a startup whose login environment took 9.9 s. A started daemon is a sleeping process of its own session, its pid in daemon.pid, as
 # acpmux writes it; a stop ends it.
 STUB = r'''#!/usr/bin/env python3
-import os, signal, subprocess, sys, time
+import json, os, signal, subprocess, sys, time
 mode = os.environ["STUB_MODE"]
 home = os.environ["ACPMUX_HOME"]
 args = sys.argv[1:]
@@ -72,6 +73,12 @@ if args[:1] == ["--version"]:
 if args[:2] in (["daemon", "start"], ["daemon", "status"]):
     if mode == "down":
         sys.exit(1)
+    if args[1] == "status" and "--json" in args:
+        print(json.dumps({"gauges": {"startup": [
+            {"name": "socket ready", "atMs": 2000, "ms": 0},
+            {"name": "login environment", "atMs": 2100, "ms": 9900},
+            {"name": "agents may spawn", "atMs": 12000, "ms": 0}]}}))
+        sys.exit(0)
     if args[1] == "start" and not os.path.exists(pidfile):
         daemon = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -90,6 +97,8 @@ hung = {"hang": "history", "sendhang": "send", "cancelhang": "session"}.get(mode
 if args[:1] == [hung] and os.path.exists(os.path.join(home, "restarted")):
     sys.stderr.write("stub: waiting on the daemon\n"); sys.stderr.flush()
     time.sleep(30)
+if mode == "slowturn" and args[:1] == ["new"]:
+    time.sleep(3)
 if mode == "stall":
     os.makedirs(os.path.join(home, "stalls"), exist_ok=True)
     open(os.path.join(home, "stalls", "stall-1.txt"), "w").write("stacks")
@@ -148,6 +157,31 @@ class AcpmuxSoakTests(unittest.TestCase):
         self.assertIn("stub daemon log line", self.stderr)
         self.assertNotIn("\x1b[", self.stderr)
         self.assertTrue((out / "daemon.log").is_file())
+
+    def test_a_first_turn_slower_than_a_call_but_within_its_turn_bound_passes(self) -> None:
+        # Nightly run 47089471319: 8 first `new ... hello` turns past 20 s on a loaded Mac whose spawn gate
+        # opened 10 s after them, the daemon answering all along. A turn is bounded as a turn.
+        status, report, _ = self.soak("slowturn")
+        self.assertEqual(status, 0, report)
+        self.assertEqual(report["verdict"], "pass")
+        self.assertEqual(report["hangs"], [])
+
+    def test_each_start_records_the_daemons_slow_startup_phases(self) -> None:
+        status, report, _ = self.soak("ok")
+        self.assertEqual(status, 0, report)
+        # The first start and the one restart (--rounds 1).
+        self.assertEqual(len(report["starts"]), 2, report)
+        for start in report["starts"]:
+            self.assertEqual(start["agents_may_spawn_ms"], 12000)
+            self.assertEqual([p["name"] for p in start["slow"]], ["login environment"])
+
+    def test_a_hang_names_where_startup_stood(self) -> None:
+        status, report, _ = self.soak("sendhang")
+        self.assertEqual(status, 1, report)
+        capture = report["capture"]
+        if "startup" in capture:  # absent only when the capture found no pid or stack reader
+            self.assertEqual(capture["startup"]["agents_may_spawn_ms"], 12000)
+            self.assertIn("login environment", self.stderr)
 
     def test_a_soak_that_passes_takes_no_capture(self) -> None:
         status, report, _ = self.soak("ok")

@@ -36,6 +36,14 @@ next runs, so nothing said what held those sends. Now the first call that misses
 daemon's threads taken while it still waits (macOS `/usr/bin/sample`, Linux /proc; `capture` in
 report.json, the file in --out), each hang keeps the call's stderr and the host's load, and a failed
 soak prints the threads, the daemon's own stall captures and daemon.log's tail into the step log.
+
+A chat's first turn is bounded as a turn, not as a call. Nightly run 47089471319 (2026-12-03, a Mac at
+load 10 under memory pressure) failed the soak on the 8 first `new ... hello` calls at 20 s: the daemon
+answered all along (its log has every `session/new`), but its spawn gate ("agents may start") opened 10 s
+after the calls came, and each call waits for its agent to start and answer. That first batch now has
+TURN_SECONDS (its own `--timeout`); every other call keeps CALL_SECONDS. The daemon's startup phases
+(`daemon status --json` `gauges.startup`) go into report.json after each start and into the evidence at a
+hang, so a slow start names its phase instead of passing for a hang.
 """
 from __future__ import annotations
 
@@ -98,6 +106,11 @@ for line in sys.stdin:
 # waits as long for a capture still running before it judges, reports or stops the daemon.
 CAPTURE_SECONDS = 60
 CAPTURE_WAIT = CAPTURE_SECONDS + 15
+# A chat's first turn on a daemon just started: its spawn gate, the agent's start and its answer. The
+# `new ... --timeout` the soak sends says the same bound.
+TURN_SECONDS = 60
+# A startup phase this long is named in the report and the evidence.
+SLOW_PHASE_MS = 1000
 
 
 def linux_threads(pid: int) -> str:
@@ -281,6 +294,8 @@ class Soak:
             except OSError:
                 continue  # a temporary file the daemon removed meanwhile
         capture["home"] = home
+        # Where startup stood: a phase still running (ms null) or a slow one is what the hung calls waited on.
+        capture["startup"] = self.startup(seconds=5)
 
     def evidence(self, stalls: list[Path]) -> None:
         """A failed soak's evidence, printed into the step log: the runner's temp folder goes at the job's
@@ -307,6 +322,11 @@ class Soak:
                 say("  " + line)
         elif capture:
             say(f"acpmux-soak: no stacks at the hang of `{capture['call']}`: {capture.get('error')}")
+        startup = capture.get("startup")
+        if startup:
+            say(f"acpmux-soak: the daemon's startup at the hang: agents may spawn at "
+                f"{startup.get('agents_may_spawn_ms')} ms; slow or running phases: "
+                f"{json.dumps(startup.get('slow', startup.get('error')))}")
         for p in stalls[:2]:
             # On macOS the stall recorder's file is `sample` output too: its first lines are the header and the
             # main thread, so the stuck workers come from its top-of-stack sort and call graph.
@@ -328,12 +348,30 @@ class Soak:
         if self.capture is not None:
             self.capture_done.wait(CAPTURE_WAIT)
 
+    def startup(self, seconds: float = 10) -> dict:
+        """The daemon's startup phases (`daemon status --json` `gauges.startup`): the slow ones, the spawn gate's
+        time, or why they could not be read. Outside `cli`: a status that does not answer is not a hang."""
+        try:
+            done = subprocess.run([self.bin, "daemon", "status", "--json"], env=self.env, cwd=self.root / "proj",
+                                  capture_output=True, text=True, errors="replace", timeout=seconds,
+                                  stdin=subprocess.DEVNULL)
+            phases = json.loads(done.stdout)["gauges"]["startup"]
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as e:
+            return {"error": f"no startup phases: {e!r}"[:300]}
+        if not isinstance(phases, list):
+            return {"error": "no startup phases: gauges.startup is not a list"}
+        slow = [{"name": p.get("name"), "atMs": p.get("atMs"), "ms": p.get("ms")} for p in phases
+                if isinstance(p, dict) and (p.get("ms") is None or p.get("ms", 0) >= SLOW_PHASE_MS)]
+        gate = next((p.get("atMs") for p in phases if isinstance(p, dict) and p.get("name") == "agents may spawn"),
+                    None)
+        return {"agents_may_spawn_ms": gate, "slow": slow}
+
     def stalls(self) -> list[Path]:
         d = self.home / "stalls"
         return sorted(d.iterdir()) if d.is_dir() else []
 
-    def at_once(self, calls: list[tuple[str, ...]]) -> None:
-        threads = [threading.Thread(target=self.cli, args=c) for c in calls]
+    def at_once(self, calls: list[tuple[str, ...]], seconds: float | None = None) -> None:
+        threads = [threading.Thread(target=self.cli, args=c, kwargs={"seconds": seconds}) for c in calls]
         for t in threads:
             t.start()
         for t in threads:
@@ -359,15 +397,18 @@ def soak(acpmux: str, out: Path, chats: int, rounds: int, load: float, call_seco
             report.update(verdict="cannot-run", reason="the daemon did not start: " +
                           ((started.stderr or started.stdout).strip()[-300:] if started else "no answer in 90 s"))
             return 3
-        # Chats with history: each answered once, and another agent's message in its inbox.
-        s.at_once([("new", "-d", "-n", n, "-m", "soak", "--no-parent", "--quiet", "--timeout", "60", "hello")
-                   for n in names])
+        # Chats with history: each answered once, and another agent's message in its inbox. Each `new` is a
+        # whole turn on a daemon just started (its spawn gate, the agent's start, its answer): TURN_SECONDS.
+        s.at_once([("new", "-d", "-n", n, "-m", "soak", "--no-parent", "--quiet", "--timeout", str(TURN_SECONDS),
+                    "hello") for n in names], seconds=max(call_seconds, TURN_SECONDS))
+        report["starts"] = [s.startup()]
         s.at_once([("send", "--no-wait", "--from", "soak-sender", "--class", "fyi", n, "a note for later")
                    for n in names])
         for r in range(rounds):
             s.cli("daemon", "stop", seconds=90)
             if s.cli("daemon", "start", seconds=90) is None:
                 break
+            report["starts"].append(s.startup())
             calls: list[tuple[str, ...]] = [("pending",), ("ls", "--all")]
             for n in names:
                 calls += [("send", "--no-wait", "--from", "soak-sender", n, f"round {r}"),
