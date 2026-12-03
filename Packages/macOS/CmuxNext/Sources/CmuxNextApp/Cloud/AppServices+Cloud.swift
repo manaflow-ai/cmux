@@ -6,6 +6,7 @@ import CmuxNextAgentPane
 import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextCloud
+import CmuxNextCloudPlace
 import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDesign
@@ -88,8 +89,9 @@ extension AppServices {
                     surfaceHosts: phoneSurfaceHosts(),
                     cloudLinks: { [weak self] in await self?.phoneCloudLinks() ?? MobileHostCloudLinks() },
                     chatMove: { [weak self] session, toCloud in
-                        guard let self else { return CloudPhoneMoveStrings.noTab }
-                        return self.phoneChatMove(session: session, toCloud: toCloud)
+                        let reasons = CloudPlacePhoneMoveReasons(noTab: CloudPhoneMoveStrings.noTab, moving: CloudPhoneMoveStrings.moving,
+                                                                 onCloud: CloudPhoneMoveStrings.onCloud, onThisMac: CloudPhoneMoveStrings.onThisMac)
+                        return self?.phoneChatMove(session: session, toCloud: toCloud, reasons: reasons) ?? reasons.noTab
                     },
                     settings: { [weak self] in self?.settings },
                     bundleID: environment.launch.bundleID, computerName: { await MacName().computerName() })
