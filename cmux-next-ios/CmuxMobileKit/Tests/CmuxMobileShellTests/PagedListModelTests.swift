@@ -578,11 +578,45 @@ struct PagedListModelGuardTests {
         #expect(model.windowMoves == moves, "the move went before the sizing answered")
         answers.last?(true)
         await drain(model)
-        // 47 of the 50 ahead were sized; the 3 that shifted in are asked for, and the move goes.
-        #expect(asked.count == 3, "the rest were not asked for")
-        #expect(asked.last?.count == 50, "asked \(asked.last?.count ?? 0) rows (the list skips the ones it sized)")
+        // 47 of the 50 ahead were sized; the 3 that shifted in are asked for (all 50: the list skips
+        // the ones it sized), and the move goes (its new rows ahead are asked for once they land).
+        #expect(asked.count >= 3, "the rest were not asked for")
+        #expect(asked.count >= 3 && asked[2].count == 50, "asked \(asked.count >= 3 ? asked[2].count : 0) rows")
         #expect(model.windowMoves == moves + 1, "the move still waits with 3 rows unsized")
         #expect(model.preparedMoves == 2)
+        #expect(model.valuesInMemory <= 200)
+    }
+
+    /// A move that goes ahead unsized (the reader reached the window's end first) leaves the sizing
+    /// running for rows no longer ahead: the new rows ahead are asked for at once, not after it.
+    @Test func aSizingForRowsNoLongerAheadIsReplaced() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...1999), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { try await script.page($0) }
+        var asked: [[Int]] = []
+        var answers: [@MainActor (Bool) -> Void] = []
+        model.prepare = { rows, done in
+            asked.append(rows.map(\.id))
+            answers.append(done)
+        }
+        await model.loadFirst()
+        await drain(model)
+        #expect(asked.count == 1 && asked.first?.first == 150)
+        // Within the margin of the window's end, the sizing unanswered: the move goes unsized.
+        model.reading(140)
+        await drain(model)
+        #expect(model.unpreparedMoves == 1)
+        #expect(asked.count == 2, "the new rows ahead waited behind the sizing of rows no longer ahead")
+        #expect(asked.last?.first == 200, "asked for \(asked.last?.first ?? -1)...")
+        // The replaced sizing answering late counts for nothing.
+        answers.first?(true)
+        #expect(asked.count == 2)
+        // The current one answering lets the next move go sized.
+        answers.last?(true)
+        await drain(model)
+        model.reading(180)
+        await drain(model)
+        #expect(model.preparedMoves == 1, "the move after it went unsized")
         #expect(model.valuesInMemory <= 200)
     }
 

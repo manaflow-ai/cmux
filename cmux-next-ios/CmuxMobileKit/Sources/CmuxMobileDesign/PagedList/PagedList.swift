@@ -289,7 +289,10 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     /// A header (``pagedHeader(_:)``) that draws only what `id` says (its input: the values it shows,
     /// or a version that changes with them): an update with the same `id`, a window move or a
     /// page landing, neither draws it again nor measures it again at the same width and text size.
-    /// Its height is kept per `id`. Give it everything the header reads, or a change of it shows late.
+    /// Its height is kept per `id`, width and text size, and used for every fit: everything the
+    /// header reads goes in `id`, its height's inputs too (a view that resizes itself, an image
+    /// that loads, keeps the height it had for that id). While `id` is unchanged the header drawn is
+    /// the one made for it: actions it captures are those of that draw.
     public func pagedHeader(id: some Hashable, @ViewBuilder _ header: @escaping () -> some View) -> Self {
         var copy = self
         copy.listHeader = { AnyView(header()) }
@@ -722,7 +725,6 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.listFooter = listFooter
         controller.listHeaderID = listHeaderID
         controller.listFooterID = listFooterID
-        // A windowed model's moves wait for the list to size the rows they bring (I9-4).
         controller.onSelect = onSelect
         controller.selectable = selectable
         controller.onAway = onAway
@@ -743,18 +745,26 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         if controller.newest.beyondWindow != beyondWindow { controller.newest.beyondWindow = beyondWindow }
         controller.setRefresh(refresh)
         // After every other setting (the sizing ahead reads the height cache and edit settings).
-        // Again when the model's sizing is no one's (another list over it took it, then went away).
-        if controller.preparesFor !== windowPrepare?.model || (windowPrepare.map { $0.owner() == nil } ?? false) {
+        // Again when the model's sizing is no one's (another list over it took it, then went away),
+        // and when the list starts or stops being able to size rows ahead: a list that can't (no
+        // height cache, list cells) gives the model no sizing at all, so its moves never wait.
+        let sizes = controller.sizesAhead
+        if controller.preparesFor !== windowPrepare?.model || controller.preparesSizes != sizes
+            || (sizes && (windowPrepare.map { $0.owner() == nil } ?? false)) {
             controller.detachPrepare?(controller)
             controller.detachPrepare = nil
+            controller.cancelSizing()
             controller.reportScreenRows = nil
             controller.preparesFor = windowPrepare?.model
+            controller.preparesSizes = sizes
             if let windowPrepare {
-                controller.detachPrepare = windowPrepare.detach
                 controller.reportScreenRows = windowPrepare.screenRows
-                windowPrepare.attach(controller) { [weak controller] rows, done in
-                    guard let controller else { return done(false) }
-                    controller.premeasure(rows, done: done)
+                if sizes {
+                    controller.detachPrepare = windowPrepare.detach
+                    windowPrepare.attach(controller) { [weak controller] rows, done in
+                        guard let controller else { return done(false) }
+                        controller.premeasure(rows, done: done)
+                    }
                 }
             }
         }
