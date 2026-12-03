@@ -91,6 +91,9 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                       let tab = workspace.tabs.first(where: { $0.id == item.tabID }) else {
                     // A chat with no tab in a workspace on the Mac (one the Mac started on its own):
                     // the reply was never sent, so it must not read as sent.
+                    #if DEBUG
+                    if let refused = FeedScreenRig.refusedLater() { return refused }
+                    #endif
                     return .failed("Open this chat in cmux on the Mac to answer it.")
                 }
                 let mac = appStore.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? "Mac"
@@ -394,6 +397,52 @@ final class FeedMenuProbe {
 @MainActor
 enum FeedScreenRig {
     static let scroller = FeedAutoScroller(config: FeedStressRig.shared.config)
+    /// UI tests: CMUX_MOBILE_FEED_REPLY_REFUSAL takes a reply to an event with no chat on a Mac and refuses it
+    /// later, as a Mac's refusal arrives after the send (``refusedLater()``): `<seconds>` after the send, or
+    /// `signal` when the test posts the Darwin notification ``refuseSignal`` (`RigSignal` in the UI tests).
+    /// A test reads the closed row first and then refuses: a timer from the send raced the close, and on a
+    /// slow simulator (654cd906, 5.1 s from Send to the read) the line had come before the row was read.
+    static let replyRefusal = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_REPLY_REFUSAL"]
+    static let refuseSignal = "dev.cmux.mobile.rig.feed-reply-refuse"
+    /// The chats waiting for ``refuseSignal``.
+    private static var waitingRefusal: [AgentChatStore] = []
+    private static let signalToken = NSObject()
+    private static let listening: Void = {
+        // The callback may come on any thread; it hops to the main actor.
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(signalToken).toOpaque(),
+                                        { _, _, _, _, _ in
+                                            DispatchQueue.main.async {
+                                                MainActor.assumeIsolated {
+                                                    for chat in FeedScreenRig.waitingRefusal { FeedScreenRig.refuse(chat) }
+                                                    FeedScreenRig.waitingRefusal = []
+                                                }
+                                            }
+                                        },
+                                        refuseSignal as CFString, nil, .deliverImmediately)
+    }()
+
+    /// A reply sent to a chat that refuses it later (``replyRefusal``): its refusal line comes under the
+    /// reply after the row has closed its field. Nil without the rig.
+    static func refusedLater() -> FeedRouting.ReplyOutcome? {
+        guard let refusal = replyRefusal, refusal == "signal" || Double(refusal) != nil else { return nil }
+        let summary = AgentSessionSummary(id: "feed-refusal", name: "Refusal", harness: "codex", agentName: "Codex", cwd: "~",
+                                          workspaceTitle: "cmux", macName: "Mac")
+        let chat = AgentChatStore(source: StartingAgentSource(summary: summary))
+        if refusal == "signal" {
+            _ = listening
+            waitingRefusal.append(chat)
+        } else if let delay = Double(refusal) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(delay))
+                refuse(chat)
+            }
+        }
+        return .sent(chat)
+    }
+
+    private static func refuse(_ chat: AgentChatStore) {
+        chat.clientError = "The Mac did not take this reply."
+    }
 }
 #endif
 
