@@ -17,7 +17,7 @@ extension CrashReporter {
         info: [String: Any] = Bundle.main.infoDictionary ?? [:],
         defaults: UserDefaults = .standard,
         managed: any ManagedPreferenceReader = ManagedPreferenceLocation.reader(keys: [CrashReportingPolicy.disableTelemetryPolicyKey]),
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment, processName: String = ProcessInfo.processInfo.processName
     ) -> CrashReporter {
         let forced = managed.read().forced[CrashReportingPolicy.disableTelemetryPolicyKey]?.boolValue == true
         return CrashReporter(policy: CrashReportingPolicy(
@@ -27,7 +27,7 @@ extension CrashReporter {
             isDebugBuild: DevTools.isDebugBuild,
             telemetryOptIn: CrashReportingPolicy.telemetryOptIn(in: defaults),
             managedDisablesTelemetry: forced,
-            processEnvironment: environment), identity: CrashReportIdentity(defaults: defaults, info: info))
+            processEnvironment: environment, processName: processName), identity: CrashReportIdentity(defaults: defaults, info: info))
     }
 }
 
