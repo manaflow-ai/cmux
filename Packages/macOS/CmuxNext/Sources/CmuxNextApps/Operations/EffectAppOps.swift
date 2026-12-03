@@ -3,7 +3,7 @@ import CmuxNextCompat
 import CmuxNextDesign
 import Foundation
 
-/// The `effect` family (`cmux.effect.*`, scope `effects:play`): short visual effects the app runs for
+/// The `effect` family (`cmux.effect.*`, scope `effect:write`): short visual effects the app runs for
 /// an extension, so a typing toy (power mode) can spark at the cursor and nudge the window without
 /// drawing over a terminal itself or running anything per frame. The render server plays each one
 /// (`CAEmitterLayer`, a `CAKeyframeAnimation`); its layer leaves when it ends, so an idle app holds

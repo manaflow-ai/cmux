@@ -402,8 +402,8 @@ export function generate(): Record<string, string> {
     "system_calendar.request_access": { scope: "system_calendar:read", class: "mutation" },
     // Short visual effects the Mac app plays (EffectAppOps in CmuxNextApps): sparks at a terminal's cursor and a
     // nudge of the front window, rate-limited per app, none under Reduce Motion; nothing per frame is the extension's.
-    "effect.sparks": { scope: "effects:play", class: "mutation" },
-    "effect.shake": { scope: "effects:play", class: "mutation" }
+    "effect.sparks": { scope: "effect:write", class: "mutation" },
+    "effect.shake": { scope: "effect:write", class: "mutation" }
   }
   Object.assign(scopes, hostOps)
   const signals = loadSignals(scopes, types)
@@ -542,9 +542,9 @@ ${render(root, "  ")}
   }
   /** Short visual effects the cmux app plays for the extension on the render server: nothing per frame is the extension's, nothing stays running once one ends, none under Reduce Motion. */
   effect: {
-    /** \`effect.sparks\` (mutation, scope \`effects:play\`): a burst of sparks at the cursor of \`terminal\` (a \`term_…\` id, as \`terminal.input\` names it; without it, the focused terminal of the front window), \`intensity\` 0-1 (default 0.5), \`color\` \`#RRGGBB\`. At most 30 a second per app. */
+    /** \`effect.sparks\` (mutation, scope \`effect:write\`): a burst of sparks at the cursor of \`terminal\` (a \`term_…\` id, as \`terminal.input\` names it; without it, the focused terminal of the front window), \`intensity\` 0-1 (default 0.5), \`color\` \`#RRGGBB\`. At most 30 a second per app. */
     sparks: CmuxOp<{ terminal?: string; intensity?: number; color?: string }, CmuxEffectShown>
-    /** \`effect.shake\` (mutation, scope \`effects:play\`): nudges the front window's content (sidebar and title bar too) a few points and back in about a quarter second, only while cmux is the active app; \`intensity\` 0-1 (default 0.5). One at a time, at most 4 a second per app. */
+    /** \`effect.shake\` (mutation, scope \`effect:write\`): nudges the front window's content (sidebar and title bar too) a few points and back in about a quarter second, only while cmux is the active app; \`intensity\` 0-1 (default 0.5). One at a time, at most 4 a second per app. */
     shake: CmuxOp<{ intensity?: number }, CmuxEffectShown>
   }
   palette: CmuxPalette

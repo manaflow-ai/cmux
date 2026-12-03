@@ -714,11 +714,11 @@
       "class": "read"
     },
     "effect.shake": {
-      "scope": "effects:play",
+      "scope": "effect:write",
       "class": "mutation"
     },
     "effect.sparks": {
-      "scope": "effects:play",
+      "scope": "effect:write",
       "class": "mutation"
     },
     "feed.adopt": {
