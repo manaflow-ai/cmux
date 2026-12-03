@@ -106,11 +106,6 @@ impl Overlay {
     }
 
     /// Keeps numbers of the moved path's tree.
-    pub(super) fn move_names(&self, from: &str, to: &str, moved: u64) {
-        let mut inner = self.lock();
-        self.move_names_in(&mut inner, from, to, moved);
-    }
-
     pub(super) fn move_names_in(&self, inner: &mut Inner, from: &str, to: &str, moved: u64) {
         let prefix = format!("{from}/");
         let below = names_below(&inner.inos, &prefix);

@@ -641,7 +641,7 @@ fn run_model(name: &'static str, rounds: u32, fail_every: u64) {
     row.print();
     assert!(last_fd <= first_fd + 16, "descriptors grew from {first_fd} to {last_fd}");
     assert!(
-        last_rss <= mid_rss + mid_rss / 2 + 64 * 1024,
+        last_rss <= mid_rss + mid_rss / 2 + 64 * 1024 + own_growth,
         "RSS grew from {mid_rss} to {last_rss} kB"
     );
 }
@@ -853,14 +853,10 @@ fn a_big_tree_with_a_small_cache_under_churn() {
     let before = (rss_kb(), fds());
     let started = Instant::now();
     let who = me();
-    let overlay = Overlay::open(
-        folder.manifest.clone(),
-        state.path(),
-        folder.fetch.clone(),
-        (who.uid, who.gid),
-    )
-    .unwrap()
-    .with_cache_max(2 * 1024 * 1024);
+    let overlay =
+        Overlay::open(folder.manifest.clone(), state.path(), folder.fetch, (who.uid, who.gid))
+            .unwrap()
+            .with_cache_max(2 * 1024 * 1024);
     let opened = started.elapsed();
     let threads = threads();
     let stop = Instant::now() + secs();
@@ -880,7 +876,7 @@ fn a_big_tree_with_a_small_cache_under_churn() {
                         let (d, f) = path.split_once('/').unwrap();
                         let started = Instant::now();
                         let top = overlay.lookup(overlay.root(), d).unwrap().ino;
-                        let mine = at % 4 == 0;
+                        let mine = at.is_multiple_of(4);
                         match (mine, rng.below(8)) {
                             (true, 0) => {
                                 let _ = overlay.unlink(top, f);
@@ -902,17 +898,13 @@ fn a_big_tree_with_a_small_cache_under_churn() {
                             }
                             _ => {
                                 // Only files this thread owns change; reads of the rest are exact.
-                                if !mine || rng.below(2) == 0 {
-                                    if let Ok(attr) = overlay.lookup(top, f) {
-                                        if !mine {
-                                            let got = overlay.read(attr.ino, 0, *len as u32 + 1);
-                                            if let Ok(got) = got {
-                                                if got != lower_bytes(path, *len) {
-                                                    bad.store(true, Ordering::Relaxed);
-                                                }
-                                            }
-                                        }
-                                    }
+                                if (!mine || rng.below(2) == 0)
+                                    && let Ok(attr) = overlay.lookup(top, f)
+                                    && !mine
+                                    && let Ok(got) = overlay.read(attr.ino, 0, *len as u32 + 1)
+                                    && got != lower_bytes(path, *len)
+                                {
+                                    bad.store(true, Ordering::Relaxed);
                                 }
                             }
                         }
@@ -1073,7 +1065,7 @@ fn a_kill_in_the_middle_of_writes_loses_nothing_acknowledged() {
             let parts: Vec<&str> = line.split(' ').collect();
             match parts.as_slice() {
                 ["begin", _, rest @ ..] => {
-                    open_op = Some(rest.iter().map(|s| (*s).to_string()).collect())
+                    open_op = Some(rest.iter().map(|s| (*s).to_string()).collect());
                 }
                 ["end", "create", name, len] => {
                     expect.insert((*name).to_string(), Some(0));

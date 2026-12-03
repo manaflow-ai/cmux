@@ -1905,7 +1905,7 @@ fn a_folder_made_over_a_deleted_lower_file_moves_like_any_new_folder() {
     overlay.unlink(root, "big.bin").unwrap();
     overlay.rename(root, "docs", root, "big.bin", 0).unwrap();
     overlay.mkdir(root, "other", 0o755, me()).unwrap();
-    overlay.rename(root, "big.bin", root, "other", crate::upper::RENAME_EXCHANGE).unwrap();
+    overlay.rename(root, "big.bin", root, "other", RENAME_EXCHANGE).unwrap();
 }
 
 #[test]
