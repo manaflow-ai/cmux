@@ -7081,7 +7081,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another account already registered this Mac's iPhone connection, and a new one could not be set up. Turn iPhone connections off and on to try again."
+            "value": "Another account holds this Mac's iPhone connection. Turn it off and on."
           }
         },
         "ar": {
