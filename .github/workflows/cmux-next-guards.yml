@@ -569,8 +569,9 @@ jobs:
   # on a pull request that reaches its inputs (compared with its base) and on every push (here, and in the release-notary job).
   ci-guard-group:
     name: cmux-next CI guard group
-    # A guard worker per GiB of the slot's memory, at most one per core: the head and the base each run every routed
-    # group, on every pull request and push (175-359 s on 4 vCPU with 8 workers, when the list was 442 steps).
+    # A guard worker per core of the slot, not of the host (its cores, its cgroup cpu.max quota and a GiB of its memory
+    # each cap the count): the head and the base each run every routed group, on every pull request and push (175-359 s
+    # on 4 vCPU with 8 workers, when the list was 442 steps).
     # Linux only: the persistent cmux-linux pool, never a mini (on a mini 24 of its steps went red: no python3.9 or
     # node, temp-cwd scripts).
     needs: [coalesce, fast-check-route, full-carry]
