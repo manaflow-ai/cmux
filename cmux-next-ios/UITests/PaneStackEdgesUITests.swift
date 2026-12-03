@@ -68,6 +68,11 @@ final class PaneStackEdgesUITests: XCTestCase {
         attach("\(p)-0-folded")
         assertBadgesClear(app, "\(p) folded")
         XCTAssertGreaterThanOrEqual(badges(app).count, min(n, 2), "a badge on every stack on screen")
+        // The workspace header stays in its band above the first row, at any text size.
+        let title = app.staticTexts["workspace.grid.title"]
+        if title.exists, let top = badges(app).first {
+            XCTAssertLessThanOrEqual(title.frame.maxY, top.frame.minY, "\(p): the header \(title.frame) covers the first row's badge \(top.frame)")
+        }
 
         // The second stack (the right column's on a phone): opening it wraps onto the next row,
         // between its folded neighbours.
@@ -109,15 +114,18 @@ final class PaneStackEdgesUITests: XCTestCase {
         assertBadgesClear(app, "\(p) folded")
         let big = app.buttons.matching(NSPredicate(format: "label == 'Show 120 tabs in Pane 4'")).firstMatch
         XCTAssertTrue(big.waitForExistence(timeout: 5), "the 120-tab pane's badge\n\(app.debugDescription)")
-        // Open the nine next to the two, then the 120.
-        if let nine = app.buttons.matching(NSPredicate(format: "label == 'Show 9 tabs in Pane 2'")).allElementsBoundByIndex.first {
+        // Open the nine next to the two, then fold it (its badge reads "Stack Pane 2" open), then the 120.
+        let nine = app.buttons.matching(NSPredicate(format: "label == 'Show 9 tabs in Pane 2'")).firstMatch
+        if nine.waitForExistence(timeout: 5) {
             nine.tap()
             burst("\(p)-1-opening-nine")
             pause(1.4)
             attach("\(p)-2-nine-open")
             assertBadgesClear(app, "\(p) nine open")
-            nine.tap()
+            app.buttons.matching(NSPredicate(format: "label == 'Stack Pane 2'")).firstMatch.tap()
             pause(1.4)
+        } else {
+            XCTFail("the 9-tab pane's badge\n\(app.debugDescription)")
         }
         big.tap()
         burst("\(p)-3-opening-120")
