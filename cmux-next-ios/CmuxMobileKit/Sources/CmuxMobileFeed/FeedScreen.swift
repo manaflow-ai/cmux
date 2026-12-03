@@ -55,6 +55,9 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 }
             .overlay(alignment: .bottom) { DoneUndoBar(store: store) }
             .overlay(alignment: .top) { newPill }
+            #if DEBUG
+            .overlay(alignment: .bottomLeading) { if FeedWebCensusProbe.isEnabled { FeedWebCensusProbe() } }
+            #endif
             .background(Color.cmuxMobileBackground)
             .navigationTitle("Feed")
             .navigationBarTitleDisplayMode(.inline)
