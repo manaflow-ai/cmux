@@ -98,8 +98,8 @@ pub trait OpRouter: Send + Sync {
     /// `{"live": bool}` for a stream with a push channel). Called once, on the
     /// first app subscription.
     fn start_events(&self, publish: StreamPublish);
-    /// An app subscribed to `terminal.input`: arm the person-typing signal (mux/input_signal.rs).
-    fn input_demand(&self, _publish: crate::mux::input_signal::Publish) {}
+    /// An app subscribed to `terminal.input`: arm the person-typing signal (server/activity/input_signal.rs).
+    fn input_demand(&self, _publish: crate::server::activity::input_signal::Publish) {}
     /// For a stream fed by a push channel outside this machine (`github.changed`, the Cloud's
     /// webhooks): whether that channel is live now. A new subscriber hears `{"live": bool}` first,
     /// so a watch knows whether to keep its slow re-read. `None` for every other stream.

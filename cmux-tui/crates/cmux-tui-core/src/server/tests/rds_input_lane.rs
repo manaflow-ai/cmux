@@ -525,7 +525,7 @@ fn an_activity_subscriber_hears_the_persons_keys_on_both_arms() {
     }
 }
 
-/// `terminal.input` (mux/input_signal.rs): with an app listening, a person's keys reach it as `{terminal, count}`
+/// `terminal.input` (server/activity/input_signal.rs): with an app listening, a person's keys reach it as `{terminal, count}`
 /// on both arms, at once for the first key and in one trailing event for the keys of the window after it; an
 /// unattached connection's `send` (an agent, a script) never counts; and a window no app heard disarms the signal,
 /// so a key costs one atomic load again.
@@ -542,11 +542,11 @@ fn terminal_input_hears_the_persons_keys_with_counts_and_never_automation() {
             .as_str()
             .to_owned();
         let (heard, events) = mpsc::channel::<Value>();
-        let listening = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let listening = Arc::new(AtomicBool::new(true));
         let listen = Arc::clone(&listening);
-        connection.mux.input_signal.arm(move || {
+        connection.mux.activity.input.arm(move || {
             Box::new(move |body| {
-                let on = listen.load(std::sync::atomic::Ordering::SeqCst);
+                let on = listen.load(Ordering::SeqCst);
                 if on {
                     let _ = heard.send(body);
                 }
@@ -600,20 +600,20 @@ fn terminal_input_hears_the_persons_keys_with_counts_and_never_automation() {
             }
         }
         assert!(
-            events.recv_timeout(crate::mux::input_signal::WINDOW * 4).is_err(),
+            events.recv_timeout(activity::input_signal::WINDOW * 4).is_err(),
             "lane {lane}: an unattached send counted as the person's typing"
         );
 
         // Nobody heard the next window: the signal disarms and later keys are not counted.
-        listening.store(false, std::sync::atomic::Ordering::SeqCst);
+        listening.store(false, Ordering::SeqCst);
         connection.submit("unheard", b'u');
         connection.settle(&["unheard"]);
         let deadline = Instant::now() + Duration::from_secs(3);
-        while connection.mux.input_signal.is_armed() && Instant::now() < deadline {
+        while connection.mux.activity.input.is_armed() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(
-            !connection.mux.input_signal.is_armed(),
+            !connection.mux.activity.input.is_armed(),
             "lane {lane}: a window no app heard left the signal armed"
         );
         agent_scheduler.finish_and_wait();

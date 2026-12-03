@@ -338,7 +338,6 @@ pub(crate) use tab_strip::StripRequest;
 pub(crate) mod creating_input;
 #[cfg(unix)]
 mod holder_late;
-pub(crate) mod input_signal;
 mod loss_causes;
 mod orphan_hosts;
 mod pending_terminals;
@@ -956,8 +955,6 @@ pub struct Mux {
     pub(crate) access_requests: crate::access_request_store::AccessRequests,
     /// VM activity facts for `subscribe-activity` (server/activity.rs).
     pub(crate) activity: crate::server::activity::ActivityStream,
-    /// `terminal.input` for extensions: a person's typing, counted per terminal and throttled (`mux/input_signal.rs`).
-    pub(crate) input_signal: input_signal::InputSignal,
     idle_close: Mutex<idle_close::IdleCloseTracker>,
     /// Wakes the idle-close reaper when a policy changes.
     idle_close_waker: Mutex<Option<std::sync::mpsc::Sender<idle_close::ReaperMessage>>>,

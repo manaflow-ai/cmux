@@ -73,9 +73,9 @@ impl Mux {
     }
 
     /// The person's input to `surface` counts toward its next `terminal.input` event (one atomic
-    /// load while no app listens, `mux/input_signal.rs`).
+    /// load while no app listens, `server/activity/input_signal.rs`).
     fn note_person_typed(&self, surface: &Surface) {
-        self.input_signal.note(surface.terminal_public_id().map(|id| id.as_str()));
+        self.activity.input.note(surface.terminal_public_id().map(|id| id.as_str()));
     }
 
     /// The terminal's next output is the echo of this input (server/activity.rs `ECHO_CAPABILITY`).

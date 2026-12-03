@@ -2,7 +2,7 @@
 //! terminal X" signal for extensions, with counts and never the keys or text, so an extension that
 //! reacts to typing (a combo counter, a focus timer) stops polling `terminal.output_read`.
 //!
-//! Only a person's input counts: [`Mux::note_terminal_input`] calls [`InputSignal::note`] on the
+//! Only a person's input counts: `Mux::note_terminal_input` calls [`InputSignal::note`] on the
 //! same branches that note the person's input time for the activity stream (a client attached to
 //! the terminal, or a connection that speaks for the person), so an extension's input, or an
 //! agent's or a script's one-shot `send` that never attached, never fires it.

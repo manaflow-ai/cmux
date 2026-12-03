@@ -109,10 +109,10 @@ impl OpRouter for MuxRouter {
         });
     }
 
-    /// The person typed with an app listening: arm the mux's signal (`mux/input_signal.rs`).
-    fn input_demand(&self, publish: crate::mux::input_signal::Publish) {
+    /// The person typed with an app listening: arm the mux's signal (`server/activity/input_signal.rs`).
+    fn input_demand(&self, publish: crate::server::activity::input_signal::Publish) {
         if let Some(mux) = self.mux.upgrade() {
-            mux.input_signal.arm(|| publish);
+            mux.activity.input.arm(|| publish);
         }
     }
 
