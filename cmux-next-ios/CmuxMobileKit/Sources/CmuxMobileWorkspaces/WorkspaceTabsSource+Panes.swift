@@ -45,7 +45,7 @@ extension WorkspaceTabsSource {
     /// A workspace its Mac has not laid out yet, or a tab no pane lists (screen sharing), shows the
     /// grid's tabs.
     public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] {
-        let listed = allTabs
+        let listed = tabs
         guard let pane = layout?.panes.first(where: { $0.tabIDs.contains(id) }) else { return tabs }
         let byID = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let inPane = pane.tabIDs.compactMap { byID[$0] }
