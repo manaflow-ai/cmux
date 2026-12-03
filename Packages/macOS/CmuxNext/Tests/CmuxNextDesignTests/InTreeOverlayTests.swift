@@ -274,10 +274,15 @@ import Testing
                                          identifier: "cmux.dialog.pageConfirmation")
             let id = center.present(install, in: .window(window)) { _ in }
             defer { center.dismiss(id) }
-            let card = try #require(center.dialog(id)?.view)
-            card.layoutSubtreeIfNeeded()
+            let region = try #require(center.dialog(id)?.view)
+            region.layoutSubtreeIfNeeded()
+            let host = try #require(WindowOverlayHost.existingHost(for: window))
+            // A window change (the app's launch places the window) makes the dimmed region fill the window, as in
+            // the app's shots (the whole page went unpainted: base red after the first fix).
+            for handle in host.presentedHandles { handle.onWindowGeometryChange?() }
+            let card = try #require(center.dialog(id)?.cardRect.map { region.convert($0, to: nil) })
             let rects = WindowOverlayHost.inWindowOverlayRects(of: window)
-            #expect(rects.contains { $0.contains(Self.middle(of: card)) }, "the card is under the page's paint: \(rects)")
+            #expect(rects.contains { $0.contains(NSPoint(x: card.midX, y: card.midY)) }, "the card is under the page's paint: \(rects)")
             #expect(!rects.contains { $0.contains(NSPoint(x: 5, y: 5)) }, "the page beside the card keeps its paint: \(rects)")
         }
     }
