@@ -18,6 +18,12 @@ fn held(count: usize, anchor: Option<&str>, complete: bool) -> Held {
     Held { count, anchor: anchor.map(str::to_owned), complete, total: None }
 }
 
+/// The rows a client holds: each id with the digest it last read.
+type HeldRows = Vec<(String, Option<u64>)>;
+
+/// A request grown one past a bound, the bound's wire name and its size.
+type BoundCase = (fn(&mut RequestSize), &'static str, usize);
+
 fn places<'a>(order: &[&'a str]) -> HashMap<&'a str, usize> {
     order.iter().enumerate().map(|(at, id)| (*id, at)).collect()
 }
@@ -179,7 +185,7 @@ impl Fixture {
     }
 
     /// What a client holds after reading the whole list: its chunks, every row listed current.
-    fn holding(&self) -> (Held, Vec<Chunk>, Vec<(String, Option<u64>)>) {
+    fn holding(&self) -> (Held, Vec<Chunk>, HeldRows) {
         let held = Held {
             count: self.order.len(),
             anchor: self.order.last().cloned(),
@@ -414,7 +420,7 @@ fn a_request_past_a_bound_is_refused_by_name() {
     };
     assert_eq!(check_request(&at_bounds), Ok(()));
     assert_eq!(check_request(&RequestSize::default()), Ok(()));
-    let cases: [(fn(&mut RequestSize), &str, usize); 5] = [
+    let cases: [BoundCase; 5] = [
         (|size| size.chunks += 1, "prefix", MAX_CHUNKS),
         (|size| size.rows += 1, "rows", MAX_ROWS),
         (|size| size.need += 1, "need", MAX_NEED),
