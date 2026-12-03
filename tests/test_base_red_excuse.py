@@ -3160,6 +3160,97 @@ class MergeTrainTurnAwayIsNoRed(unittest.TestCase):
             self.judge()
 
 
+class FastGatesHeadCompileFixedOnBase(unittest.TestCase):
+    """cmux#71641 at de2c108a (2026-12-03): its fast gates' fleet test compile, which builds the head itself, failed in
+    RemoteAcpmuxPromptGateTests.swift, a file the PR does not change and cmux#72660 had fixed on the base the gates
+    named. The refusal said "the pull request's own ... fix it". Now it names the base commit and the base merge, in
+    the words the lander's red_step answers with that merge (FAILING_TESTS_PASS_ON_BASE); every other shape is refused
+    as the PR's own, as before."""
+
+    TESTED = "c" * 40
+    FIXER = "d" * 40
+    FILE = "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/RemoteAcpmuxPromptGateTests.swift"
+    TESTS = "compile (Swift test targets, build fleet)"
+    STEP = "Read the fleet test compile"
+    # leo-workspace tools/land_judge/rules/base_red.py: the words red_step answers with a base merge
+    LANDER = re.compile(r"(?P<job>'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"): \d+ (?:failing test|red file)\(s\) "
+                        r"pass(?:,| or) do not run")
+
+    def red_log(self, sha=HEAD, path=None):
+        where = f"/home/ci/lanes/pool-2/cmux/{path or self.FILE}"
+        return log(self.TESTS, self.STEP,
+                   f"fleet compile result for {sha}: fail (tip check fail: build fleet job 1f: {where}:16:37: error: "
+                   "type 'RemoteAcpmuxPromptGateTests.Count",
+                   f"##[error]a test target of CmuxNext does not compile at {sha}: tip check fail: build fleet job 1f: "
+                   f"{where}:16:37: error: type 'RemoteAcpmuxPrompt")
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.gh.jobs = {1: failed_job(1, 10, self.TESTED, name=self.TESTS, step=self.STEP),
+                        2: failed_job(2, 10, self.TESTED, name="report the lane receipt audit", step="Report")}
+        self.gh.logs = {1: self.red_log(), 2: log("report the lane receipt audit", "Report", "curl: (22) 503")}
+        self.pr_files = [{"filename": "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefHome.swift"}]
+        self.base_files = [{"filename": self.FILE}, {"filename": "README.md"}]
+        self.status = {"context": excuse.FAST_GATES_STATUS, "state": "failure",
+                       "target_url": f"https://github.com/{REPO}/actions/runs/10", "description": f"base {self.TESTED}"}
+        original = self.gh.json
+
+        def json(route, *, paginate=False):
+            self.gh.routes.append(route)
+            if route.endswith(f"commits/{HEAD}/check-runs?filter=all&per_page=100"):
+                return [{"check_runs": []}]
+            if route.endswith(f"commits/{HEAD}/status?per_page=100"):
+                return {"statuses": [copy.deepcopy(self.status)]}
+            if route == f"repos/{REPO}/compare/feat-cmux-next...{HEAD}":
+                return {"merge_base_commit": {"sha": BASE_SHA}, "files": copy.deepcopy(self.pr_files)}
+            if route == f"repos/{REPO}/compare/{BASE_SHA}...{self.TESTED}":
+                return {"status": "ahead", "files": copy.deepcopy(self.base_files)}
+            if route.startswith(f"repos/{REPO}/commits?sha={self.TESTED}&path="):
+                return [{"sha": self.FIXER, "commit": {"message": "cmux NEXT: CmuxNextAgentPaneTests compiles again "
+                                                                  "(#72660)\n\nbody"}}]
+            return original(route, paginate=paginate)
+
+        self.gh.json = json
+
+    def refusal(self):
+        with self.assertRaises(excuse.Refused) as refused:
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[excuse.FAST_GATES_STATUS])
+        return str(refused.exception)
+
+    def test_a_head_compile_red_the_base_changed_names_the_fix_and_the_base_merge(self):
+        why = self.refusal()
+        self.assertIn("1 red file(s) pass or do not run", why)
+        self.assertIn(f"{self.FILE} by {self.FIXER[:12]} (cmux NEXT: CmuxNextAgentPaneTests compiles again (#72660))",
+                      why)
+        self.assertIn(f"merge-base {BASE_SHA[:12]}", why)
+        self.assertIn(f'--needs-newer-base "{excuse.FAST_GATES_STATUS}"', why)
+        self.assertNotIn("the pull request's own", why)
+        found = self.LANDER.search(why)
+        self.assertIsNotNone(found, why)
+        self.assertEqual(found["job"], f"'{excuse.FAST_GATES_STATUS}'")
+
+    def test_an_error_in_a_file_the_pr_changes_is_its_own(self):
+        self.pr_files.append({"filename": self.FILE})
+        self.assertIn("the pull request's own", self.refusal())
+
+    def test_an_error_in_a_file_the_base_did_not_change_is_its_own(self):
+        self.base_files = [{"filename": "README.md"}]
+        self.assertIn("the pull request's own", self.refusal())
+
+    def test_a_compile_of_another_commit_is_its_own(self):
+        self.gh.logs[1] = self.red_log(sha="e" * 40)
+        self.assertIn("the pull request's own", self.refusal())
+
+    def test_another_red_verdict_job_is_its_own(self):
+        self.gh.jobs[3] = failed_job(3, 10, self.TESTED, name="fast gates", step="Run the gates")
+        self.gh.logs[3] = log("fast gates", "Run the gates", "##[error]TS2307")
+        self.assertIn("the pull request's own", self.refusal())
+
+    def test_a_base_that_did_not_move_past_the_merge_base_is_its_own(self):
+        self.status["description"] = f"base {BASE_SHA}"
+        self.assertIn("the pull request's own", self.refusal())
+
+
 class StatusOnlyChecks(unittest.TestCase):
     """A same-tree run posts 'cmux-next daemon tests (same-tree)' as a commit status, not a check run (cmux#30294):
     it is judged by the job behind it, in the run its target_url links."""

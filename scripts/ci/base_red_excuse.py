@@ -4746,6 +4746,79 @@ def fast_gates_job_red(name: str, job: dict) -> str | None:
     return (f"'{name}'{where} is the pull request's own: the fast gates ran on it merged with the base and already "
             "passed every red the base has too, never a base red; fix what its log says this change adds, or "
             "dispatch them again on the tip if that base is stale")
+
+
+# The fast gates' build-fleet Swift compiles (compile-swift, compile-swift-tests in cmux-next-fast-gates.yml) compile the
+# pull request's head itself, not its merge with the base (the step's own words: "does not compile at $HEAD_SHA"). A
+# head cut before a base fix carries the base's old red there, and FAST_GATES_STATUS's refusal ("the fast gates ran on
+# it merged with that base") sent its lane to fix code it never touched: cmux#71641 at de2c108a (2026-12-03) was
+# stopped red_not_excused on "RemoteAcpmuxPromptGateTests.CountingClient does not conform", a test file the PR does not
+# change, which cmux#72660 (87b1f6e9cf8) had fixed on the base the gates named. Five PRs sat on that red at once.
+# When every red verdict job of the run is such a compile of exactly this head, and every file its errors name is one
+# the PR does not change and the base changed after the head's merge-base, the refusal names that base commit and the
+# base merge as the step (still not excused: the head does not compile; the merge gets a head that may). Its words
+# carry red_step's "N red file(s) pass or do not run" (leo-workspace land_judge rules/base_red.py
+# FAILING_TESTS_PASS_ON_BASE), so the lander runs that base merge itself. Any other red job, an error in a file the PR
+# changes or the base did not, or a compile of another commit: the PR's own, as before.
+# Detector: tests/test_base_red_excuse.py FastGatesHeadCompileFixedOnBase.
+SWIFT_FLEET_COMPILE_JOBS = frozenset({"compile (Swift app, build fleet)", "compile (Swift test targets, build fleet)"})
+# cmux-next-fast-gates.yml jobs that give FAST_GATES_STATUS no verdict of their own (its post job folds only the gates'
+# and compiles' results in): a red one beside a compile red changes nothing above.
+FAST_GATES_NO_VERDICT_JOBS = frozenset({"post " + FAST_GATES_STATUS, "merged before its gates went red",
+                                        "report the lane receipt audit", "resolve head and base", "compile route"})
+HEAD_COMPILE_RED = re.compile(r"does not compile at ([0-9a-f]{40})\b")
+COMPILE_ERROR_PATH = re.compile(r"(?<![\w./+@-])(/?[\w.+@-]+(?:/[\w.+@-]+)+\.[A-Za-z]+):\d+(?::\d+)?: (?:fatal )?error:")
+
+
+def head_compile_fixed_on_base(repo: str, base: str, sha: str, name: str, jobs: list[dict], tested: str, github,
+                               evidence: "Evidence | None" = None) -> str | None:
+    """The refusal for red NAME at SHA when its red JOBS are only the fast gates' fleet compiles of SHA itself failing in
+    files the PR does not change and TESTED (a base commit or BASE) changed after SHA's merge-base (the rule above),
+    naming the newest base commit that changed each; None when that is not shown, for the caller's own refusal."""
+    judged = [job for job in jobs if job.get("conclusion") == "failure"
+              and (short := str(job.get("name") or "").rsplit(" / ", 1)[-1]) not in FAST_GATES_NO_VERDICT_JOBS
+              and not short.startswith("head fail-fast after ")]
+    if not judged or any(str(job.get("name") or "").rsplit(" / ", 1)[-1] not in SWIFT_FLEET_COMPILE_JOBS
+                         for job in judged):
+        return None
+    paths: set[str] = set()
+    for job in judged:
+        text = github.log(repo, job) or ""
+        found = set(COMPILE_ERROR_PATH.findall(text))
+        if set(HEAD_COMPILE_RED.findall(text)) != {sha} or not found:
+            return None  # a compile of another commit, or no error line to place
+        paths |= found
+    diff = github.json(f"repos/{repo}/compare/{base}...{sha}")
+    merge_base = evidence.merge_base(sha, diff) if evidence is not None else str(
+        ((diff.get("merge_base_commit") if isinstance(diff, dict) else None) or {}).get("sha") or "")
+    files = diff.get("files") if isinstance(diff, dict) else None
+    if not re.fullmatch(r"[0-9a-f]{40}", merge_base) or not isinstance(files, list) or len(files) >= COMPARE_FILES_CAP:
+        return None
+    mine = {str(path) for file in files if isinstance(file, dict)
+            for path in (file.get("filename"), file.get("previous_filename")) if path}
+    moved = github.json(f"repos/{repo}/compare/{merge_base}...{tested}")
+    theirs = moved.get("files") if isinstance(moved, dict) else None
+    if not isinstance(theirs, list) or len(theirs) >= COMPARE_FILES_CAP or moved.get("status") != "ahead":
+        return None
+    changed = {str(file.get("filename")) for file in theirs if isinstance(file, dict) and file.get("filename")}
+    placed: dict[str, str] = {}
+    for path in sorted(paths):
+        # The fleet prints its checkout's absolute path: the repository path is the base-changed file it ends in.
+        at = [file for file in changed if path == file or path.endswith("/" + file)]
+        if len(at) != 1 or any(path == file or path.endswith("/" + file) for file in mine):
+            return None
+        placed[path] = at[0]
+    fixers = []
+    for file in sorted(set(placed.values())):
+        commits = github.json(f"repos/{repo}/commits?sha={tested}&path={file}&per_page=1")
+        newest = commits[0] if isinstance(commits, list) and commits and isinstance(commits[0], dict) else {}
+        subject = str((newest.get("commit") or {}).get("message") or "").split("\n", 1)[0]
+        fixers.append(f"{file} by {str(newest.get('sha') or '?')[:12]}" + (f" ({subject[:120]})" if subject else ""))
+    return (f"'{name}': {len(placed)} red file(s) pass or do not run on the base past this head: not this change's own "
+            f"red but one the base already changed: its fleet compile ran on {sha[:12]} itself, not merged, and every "
+            f"error is in a file this PR does not change that {base} changed after its merge-base {merge_base[:12]} "
+            f"({'; '.join(fixers)}); base-merge for a new head: gh pr update-branch N --needs-newer-base "
+            f"\"{FAST_GATES_STATUS}\"")
 # The controller's required-checks pool posts its verdicts as commit statuses (manaflow-checks[bot]); a failed one says
 # "failed on the cmux pool (exit 1); rerun: POST /v1/required-checks/rerun?head=<sha>". cmux#49885 at 8b11f0c2
 # (2026-11-22): 'clippy (changed cmux-tui packages)' failed there while its Actions twin of the same name was skipped by
@@ -4889,6 +4962,14 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
         description = status.get("description") or ""
         tested = re.search(r"\bbase ([0-9a-f]{40})\b", description)
         run = re.search(r"/actions/runs/(\d+)", status.get("target_url") or "")
+        if base and run:
+            # A fleet compile of the head itself, red only in files the base changed since (the rule above).
+            jobs = [found for page in github.json(f"repos/{repo}/actions/runs/{run[1]}/jobs?filter=latest&per_page=100",
+                                                  paginate=True) if isinstance(page, dict)
+                    for found in page.get("jobs") or []]
+            if (fixed := head_compile_fixed_on_base(repo, base, sha, name, jobs, tested[1] if tested else base, github,
+                                                    evidence)) is not None:
+                raise Refused(fixed)
         raise Refused(f"'{name}': {state} at base {tested[1][:12] if tested else '(none named)'}"
                       f"{f' (run {run[1]})' if run else ''} is the pull request's own: the fast gates ran on it merged "
                       "with that base, never a base red; fix it, or dispatch them again on the tip if that base is stale")
