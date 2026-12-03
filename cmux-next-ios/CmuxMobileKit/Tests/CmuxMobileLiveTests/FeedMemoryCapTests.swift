@@ -241,7 +241,8 @@ import Testing
         #expect(store.newerOnDisk == 2000)
         let task = Task { await store.returnToNewest() }
         var spins = 0
-        while store.returningIDs.count < 200, spins < 10_000 {
+        // Pages come back nearest the window first: wait until the return holds some of the newest 500.
+        while store.returningIDs.compactMap(Self.number).filter({ $0 >= 2500 }).count < 2, spins < 100_000 {
             await Task.yield()
             spins += 1
         }
@@ -255,6 +256,71 @@ import Testing
         #expect(store.item(id: read)?.isRead == true, "\(read), read while the return held it, came back unread")
         #expect(store.item(id: removed) == nil, "\(removed), withdrawn while the return held it, came back")
         #expect(Set(store.items.map(\.id)).count == store.items.count)
+    }
+
+    /// Back and forth in the middle of history: down to the cap, up a page, down again, and so on. The
+    /// window stays one run of consecutive events at every step (the newer stack's floor follows the
+    /// pages read back, so a row dropped again goes onto the stack in order), never over the cap.
+    @Test func backAndForthKeepsTheWindowInOrder() async {
+        let store = Self.store(events: 6000)
+        defer { store.useSpill(nil) }
+        var broken: [String] = [], over = 0, steps = 0
+        func check(_ step: String) {
+            steps += 1
+            if store.items.count > Self.cap { over += 1 }
+            if !Self.isOneRun(store.items) {
+                broken.append("\(step): \(store.items.first?.id ?? "-")...\(store.items.last?.id ?? "-") (\(store.items.count))")
+            }
+        }
+        for _ in 0..<15 {
+            await store.loadOlderPage()
+            check("down")
+        }
+        for round in 0..<6 {
+            for _ in 0..<(round % 3 + 1) {
+                await store.loadNewerPage()
+                check("up \(round)")
+            }
+            for _ in 0..<(round % 2 + 2) {
+                await store.loadOlderPage()
+                check("down \(round)")
+            }
+        }
+        // And all the way back up: every event above the window comes back once, in order.
+        while store.newerOnDisk > 0 {
+            await store.loadNewerPage()
+            check("top")
+        }
+        #expect(broken.isEmpty, "the window broke order or had a gap: \(broken.prefix(5))")
+        #expect(over == 0)
+        #expect(store.items.first?.id == "e5999")
+        #expect(steps > 30)
+    }
+
+    /// An event the Mac reports late, at a time between the window and the newest events on disk, is
+    /// history, not new: it waits above the window and comes back at its place in time.
+    @Test func aLateEventAboveTheWindowComesBackAtItsTime() async {
+        let store = Self.store(events: 3000)
+        defer { store.useSpill(nil) }
+        while store.olderOnDisk > 0 { await store.loadOlderPage() }
+        // e1500 was never reported; the Mac reports it now (another Mac's ledger, read late).
+        var late = FeedSpillTests.item(1500, bytes: Self.bodyBytes)
+        late.id = "late"
+        late.createdAt = late.createdAt.addingTimeInterval(0.5)
+        store.mergeHistory([late])
+        #expect(store.item(id: "late") == nil, "the late event landed above the reader")
+        #expect(store.unseenNewIDs.isEmpty, "a late history event counted as new")
+        var placed = 0, misplaced = 0
+        while store.newerOnDisk > 0 {
+            await store.loadNewerPage()
+            let ids = store.items.map(\.id)
+            guard let at = ids.firstIndex(of: "late") else { continue }
+            // At the window's bottom once e1500 went back to disk below it.
+            let below = at + 1 < ids.count ? ids[at + 1] == "e1500" : true
+            if at > 0, ids[at - 1] == "e1501", below { placed += 1 } else { misplaced += 1 }
+        }
+        #expect(placed > 0 && misplaced == 0, "the late event showed \(placed) times between e1501 and e1500, \(misplaced) elsewhere")
+        #expect(store.unseenNewIDs.isEmpty)
     }
 
     /// An open ask never leaves memory as the window slides past it either way, and is never held twice.
