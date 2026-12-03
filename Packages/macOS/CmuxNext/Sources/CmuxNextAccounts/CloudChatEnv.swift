@@ -1,7 +1,6 @@
 public import CmuxNextAgentPane
 public import CmuxNextCloud
 import CmuxNextCompat
-import CmuxNextWakeups
 public import Foundation
 import os
 
@@ -123,26 +122,12 @@ public struct CloudChatEnv {
         // The machine's declared secrets this Mac holds, read as its own delivery does; none when the machine has not
         // applied its config yet or the index is unreadable, so the chat's variables still arrive.
         let declared = await declaredValues(machineID, api: api)
-        // A delivery the machine marks retryable (a dial step, a timeout, busy) is sent again after the shared backoff while
-        // the first send is under 30 s old: it replaces the machine's whole set, so a second send lands the same, and the
-        // start's Retry would run the whole start again. A child that said nothing, or a thrown error (no bundled cmux,
-        // signed out), is final: no resend fixes those.
-        let values = Ledger.merged(declared: declared, chat: chat), started = ContinuousClock.now
-        var spacing = Backoff(initial: .seconds(1), maximum: .seconds(4))
-        func send() async throws -> CloudDaemon.SealedDelivery {
-            do {
-                return try await api.deliverSealedSecrets(machineID, values: values)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): transport failed")
-                throw failure(Strings.failed, code: "cloud.chat_env.delivery")
-            }
-        }
-        var sealed = try await send()
-        while case .failed(_, _, true) = sealed, ContinuousClock.now - started < .seconds(30) {
-            try await spacing.wait(owner: "cloud.chatEnv.delivery")
-            sealed = try await send()
+        let sealed: CloudDaemon.SealedDelivery
+        do {
+            sealed = try await api.deliverSealedSecrets(machineID, values: Ledger.merged(declared: declared, chat: chat))
+        } catch {
+            chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): transport failed")
+            throw failure(Strings.failed, code: "cloud.chat_env.delivery")
         }
         guard case .wrote = sealed else {
             chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): the machine refused")
