@@ -141,6 +141,14 @@ const variants: Record<string, { note: string; props: Props }> = {
     note: "Picked: an attention item (a paused queue) tints the dot amber.",
     props: { items: [queuePaused] },
   },
+  "over-capacity": {
+    note: 'Picked: the provider over capacity alone shows no dot and no words in the footer (Leo, 2026-11-29: "dont have that dot", "don\'t show this").',
+    props: { items: [capacity] },
+  },
+  "rate-limited": {
+    note: "Picked: a rate limit alone shows no dot either; it passes on its own.",
+    props: { items: [rateLimited] },
+  },
   "provider-quiet": {
     note: 'Picked: a provider\'s rate limit or "over capacity" alone shows no dot and no words in the footer (Leo, 2026-11-29: "dont have that dot", "don\'t show this"); the card still lists them when something else shows the dot.',
     props: { items: [rateLimited, capacity] },
@@ -148,6 +156,10 @@ const variants: Record<string, { note: string; props: Props }> = {
   problem: {
     note: "Picked: a problem (the agent did not start) tints the dot red and is announced once.",
     props: { items: [stuck] },
+  },
+  "provider-with-other": {
+    note: "Picked: when something else (a machine link down) shows the dot, it keeps that one's amber, and its card still lists the capacity and rate-limit rows.",
+    props: { items: [offline, capacity, rateLimited], initial: "pinned" },
   },
   many: {
     note: "Picked: three items, one dot at the worst level; the card lists them worst first.",
