@@ -683,6 +683,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // The store reads one more page ahead of this (`AgentChatStore.readAheadScreens`).
         paged.readAheadScreens = CGFloat(AgentChatStore.readAheadScreens)
         paged.loadMore = { [weak self] in self?.loadOlder() }
+        paged.loadNewer = { [weak self] in
+            guard let self, self.source.pagesHistory else { return }
+            self.store.loadNewer()
+        }
         collectionView.onLayout = { [weak self] in self?.laidOut() }
         lookup.showAll = { [weak self] id in self?.showAll(id) }
         layout.followsBottom = { [weak self] in self.map { $0.surface.following && $0.showsNewest } ?? true }
@@ -786,10 +790,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// come back as they near the bottom. Rows that leave above the reader keep what they read in
     /// place (PagedList); rows that leave or land below it move nothing in an `.up` list.
     func keepReaderWindow() {
+        // The newer page is PagedList's to ask for (`newerEdge`, `loadNewer`), as the older one is.
         guard source.pagesHistory, loaded, !surface.holdsTranscript, collectionView.bounds.height > 0 else { return }
-        if !store.showsNewest, collectionView.pagedScreensToNewest(.up) < paged.readAheadScreens {
-            store.loadNewer()
-        }
         guard !surface.following || !store.showsNewest else { return }
         let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         guard let reading = layout.firstRow(below: top).flatMap({ rows[$0.id]?.turnID }) else { return }
@@ -833,6 +835,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// `.loading` by a reload mid-load stopped the reading ahead for good after a page that brought
     /// no new turns (nothing reloads then). A page on its way is checked live in ``loadOlder()``.
     /// The tab grid's card holds its transcript: it reads nothing.
+    /// The newer edge's state for PagedList: `.more` while a reader's window hides newer turns on
+    /// disk (PagedList then asks `loadNewer` as the reader nears the bottom, and turns read back
+    /// there are not counted as new).
+    private var newerEdge: PagedListEdge {
+        source.pagesHistory && !store.showsNewest ? .more : .end
+    }
+
     private var olderEdge: PagedListEdge {
         guard readsAhead, !surface.holdsTranscript else { return .end }
         // `.more` while items wait on disk, whether or not they can be read back now (the window is
@@ -1309,7 +1318,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // PagedList keeps a reader away from the newest row in place through the rows that came, went
         // or changed height above them (its anchor, taken before the layout takes `items`).
         layout.staged = items
-        paged.update(items: ids.map { ChatTranscriptRowItem(id: $0, stamp: stamps[$0] ?? 0) }, edge: olderEdge)
+        // Turns that landed behind a reader's window never reach the list: the store counts them.
+        paged.beyondWindow = source.pagesHistory ? store.arrivedBehindWindow : 0
+        paged.update(items: ids.map { ChatTranscriptRowItem(id: $0, stamp: stamps[$0] ?? 0) }, edge: olderEdge, newerEdge: newerEdge)
         if layout.staged != nil {
             // Nothing PagedList shows changed (a native layout landed with the row's real height):
             // the layout takes the items, and the next pass keeps the reader where they were.
