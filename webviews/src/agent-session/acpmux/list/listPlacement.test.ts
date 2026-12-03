@@ -160,6 +160,19 @@ describe("placeList", () => {
     );
   });
 
+  test("a kept row whose height was read since is placed again with the new rows", () => {
+    const rows = makeRows(50);
+    const drawn = new Map<string, number>();
+    const heightAt = (rowsNow: readonly { id: string }[]) => (index: number) => drawn.get(rowsNow[index]!.id);
+    const placed = placeList(rows, estimateOf(rows), 600, 0, heightAt(rows));
+    // Row 5 was read at 300 px after `placed`, and rows arrived at the end before the next placement.
+    drawn.set("row-5", 300);
+    const longer = [...rows, ...makeRows(5, 50)];
+    const next = placeList(longer, estimateOf(longer), 600, 0, heightAt(longer), placed, [5]);
+    expect(next.layout.geometry.heightAt(5)).toBe(300);
+    expect(tops(next)).toEqual(tops(placeList(longer, estimateOf(longer), 600, 0, heightAt(longer))));
+  });
+
   test("another width places every row again", () => {
     const rows = makeRows(10);
     const placed = placeList(rows, estimateOf(rows), 600, 0, () => 80);

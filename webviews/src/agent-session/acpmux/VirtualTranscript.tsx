@@ -774,7 +774,7 @@ export function VirtualTranscript(props: VirtualTranscriptProps) {
   useStreamAppendDeclaration(props.working === true);
   // The anchored list (list/AnchoredList.tsx, clean slate step 4) draws a live chat's transcript behind its flag.
   if (props.streams && anchoredListEnabled())
-    return <AnchoredList {...(stable as VirtualTranscriptProps)} references={references} />;
+    return <AnchoredListMemo {...(stable as VirtualTranscriptProps)} references={references} />;
   return <TranscriptViewMemo {...(stable as VirtualTranscriptProps)} references={references} />;
 }
 
@@ -8047,3 +8047,4 @@ function TranscriptView({
 }
 
 const TranscriptViewMemo = React.memo(TranscriptView);
+const AnchoredListMemo = React.memo(AnchoredList);

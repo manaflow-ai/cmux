@@ -170,7 +170,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   useLayoutEffect(() => {
     engine.listen({
       placed: (top) => minimapPlaced.current?.(top),
-      nearTop: (rising, fill) => void onLoadOlder?.(fill, rising),
+      nearTop: (rising, fill) => onLoadOlder?.(fill, rising),
       rested: (place) => onAnchor?.(place),
     });
   }, [engine, onLoadOlder, onAnchor]);
