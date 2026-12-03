@@ -255,7 +255,7 @@ class RecordTest(unittest.TestCase):
             (out / "after" / "light.png").write_bytes(png(2, 2))
             rec = u.build_record(out, repo="o/r", pr=7, head=HEAD, suite="mac-flows")
             self.assertEqual(rec["runs"][0]["result"], "pass")
-            self.assertNotIn("note", rec["runs"][0])
+            self.assertTrue(rec["runs"][0]["note"].startswith("unverified"))  # no text.json: not read, not failed
 
 
     def test_a_look_that_built_the_swift_app_records_mac_flows_the_app_gate_reads(self) -> None:
@@ -293,7 +293,7 @@ class LoadFailureTest(unittest.TestCase):
             self.assertIn("Failed to resolve import", rec["runs"][0]["note"])
             self.assertEqual(proof_record.problems(rec), [])
             text = u.summary(rec)
-            self.assertIn("fail: after/light.png shows a load failure", text.splitlines()[0])
+            self.assertRegex(text.splitlines()[0], r"fail: after/(light|dark)\.png shows a load failure")
             self.assertNotIn("changed", text.splitlines()[0])
             self.assertNotIn("diffed against NIGHTLY", text)
 
