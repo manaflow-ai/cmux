@@ -1520,7 +1520,7 @@ jobs:
       - &x4
         name: Build the cmux-next source archive
         id: source_archive
-        if: &next-source-archive-step inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
+        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
         env:
           CMUX_NEXT_SOURCE_ARCHIVE_TARBALL: ${{ vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE == '1' && '1' || '0' }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
@@ -1528,14 +1528,14 @@ jobs:
 
       - &x5
         name: libghostty-vt Zig packages are covered by the notices
-        if: *next-source-archive-step
+        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/helper-zig-packages-notices.sh
 
       - &x6
         name: Upload the cmux-next source archive
         id: upload-the-cmux-next-source-archive
         continue-on-error: true
-        if: *next-source-archive-step
+        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
         uses: *a-upload
         with:
           name: cmux-next-source-archive
@@ -5590,7 +5590,7 @@ jobs:
 
       - name: Publish nightly release assets
         id: publish_assets
-        if: *publish-main-step
+        if: needs.decide.outputs.should_publish == 'true' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && needs.decide.outputs.track != 'nightly-next'
         env:
           GH_TOKEN: ${{ github.token }}
           CMUX_RELEASE_RATE_LIMIT_SECONDS: "1800"
@@ -5779,7 +5779,7 @@ jobs:
 
       - name: Move channel release tag to built commit
         id: move-channel-release-tag
-        if: *publish-main-step
+        if: needs.decide.outputs.should_publish == 'true' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && needs.decide.outputs.track != 'nightly-next'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.release-tag-token.outputs.token }}
