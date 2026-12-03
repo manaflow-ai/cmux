@@ -472,6 +472,11 @@ public final class AndroidEmulatorPaneCoordinator {
         inputContinuation?.finish()
         inputContinuation = nil
         inputPumpTask = nil
+        // A launch still in flight owns no emulator yet. Cancelling it stops whatever it
+        // spawned, so track it until that teardown is done; quit waits for tracked work.
+        if case .launching = status, let launch = connectTask {
+            Self.track(pid: nil) { await launch.value }
+        }
         connectTask?.cancel()
         connectTask = nil
         streamTask?.cancel()
@@ -511,11 +516,6 @@ public final class AndroidEmulatorPaneCoordinator {
     /// Quit-time entry point: begins the shutdown without blocking, so the app can await
     /// `pendingShutdownTasks` in its terminate-later phase.
     public func beginApplicationTerminationShutdown() {
-        // A launch still in flight owns no emulator yet. Cancelling it stops whatever it
-        // spawned, so quit tracks the launch task until that teardown is done.
-        if case .launching = status, let launch = connectTask {
-            Self.track(pid: nil) { await launch.value }
-        }
         shutDownOwnedEmulator()
         disconnect()
     }
