@@ -114,3 +114,25 @@ fn stop_wakes_a_waiting_call() {
     });
     wait_for_lease(&app, "W", "cleared", Option::is_none);
 }
+
+/// Review of the takeover change: `timeoutMs: 0` is the protocol's "no
+/// timeout" (`protocol::timeout_of`), so such a call waits for the hand
+/// back (up to the host's cap); it never refuses at once, which would make
+/// an agent call again in a loop.
+#[test]
+fn a_call_without_a_timeout_waits_for_the_hand_back() {
+    let (app, provider) = FakeApp::start(vec![tab("W", "webkit")]);
+    let first = session(&provider, "webkit", "s1");
+    first.call("tab.navigate", &json!({"targetId": "W", "url": "https://b.test/"})).unwrap();
+    user(&app, "take_over", "W");
+    wait_for_lease(&app, "W", "user_driving", |l| {
+        l.as_ref().is_some_and(|l| l.state == LeaseState::UserDriving)
+    });
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| first.call("input.key", &json!({"targetId": "W", "timeoutMs": 0})));
+        wait_for_lease(&app, "W", "waiting", |l| l.as_ref().is_some_and(|l| l.waiting));
+        user(&app, "hand_back", "W");
+        let woken = waiting.join().unwrap().unwrap_err();
+        assert_eq!(woken.error_name.as_deref(), Some("stale_after_hand_back"), "{woken}");
+    });
+}

@@ -1,0 +1,92 @@
+import AppKit
+@testable import CmuxNextBrowser
+import CmuxNextTestSupport
+import Foundation
+import Testing
+
+/// The input guard of a page an agent drives (`BrowserAgentLeaseBoard.blocksInput`, Lawrence 2026-12-03),
+/// from the review of the takeover change: it keeps the person's presses off the page, and nothing else.
+/// A release whose press it kept stays off; a release of a later press that went elsewhere reaches its view;
+/// tracking events of views around the page (a tab chip, a divider) reach them even over the page.
+@MainActor @Suite(.serialized, .closesItsWindows) struct BrowserAgentLeaseInputGuardTests {
+    private struct Fixture {
+        let board = BrowserAgentLeaseBoard()
+        let tab: MockBrowserTab
+        let pane = BrowserPaneChrome()
+        let chrome: BrowserChromeView
+        let window: NSWindow
+
+        init() {
+            tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://a.example/")))
+            tab.load(URL(string: "https://a.example/")!)
+            chrome = pane.bind(tab, state: BrowserChromeTabState())
+            window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            chrome.frame = window.contentLayoutRect
+            window.contentView = chrome
+            chrome.layoutSubtreeIfNeeded()
+            board.track(chrome)
+            board.set(.init(agent: "a12", session: "s1", agentDrives: true), for: tab.id.rawValue)
+        }
+
+        func close() {
+            window.close()
+            pane.drop()
+            tab.close()
+        }
+
+        /// The middle of the page, in window coordinates.
+        var onPage: NSPoint {
+            let page = tab.contentView
+            return page.convert(NSPoint(x: page.bounds.midX, y: page.bounds.midY), to: nil)
+        }
+
+        /// A point in the window off the page (the toolbar above it).
+        var offPage: NSPoint {
+            let page = tab.contentView.convert(tab.contentView.bounds, to: nil)
+            return NSPoint(x: page.midX, y: min(page.maxY + 8, window.contentLayoutRect.maxY - 2))
+        }
+
+        func mouse(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+
+        func enterExit(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
+            NSEvent.enterExitEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                   context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
+        }
+    }
+
+    @Test func aPressOnTheDrivenPageStaysOffItWithItsRelease() {
+        let f = Fixture()
+        defer { f.close() }
+        #expect(f.board.blocksInput(f.mouse(.leftMouseDown, at: f.onPage), keyWindow: f.window))
+        #expect(f.board.blocksInput(f.mouse(.leftMouseUp, at: f.onPage), keyWindow: f.window))
+        #expect(!f.board.blocksInput(f.mouse(.leftMouseDown, at: f.offPage), keyWindow: f.window), "the toolbar takes its click")
+    }
+
+    /// A kept press whose release never came (the button went up over another app) must not swallow the
+    /// release of the person's next press elsewhere: that view would see a press with no release.
+    @Test func theReleaseOfALaterPressElsewhereReachesItsView() {
+        let f = Fixture()
+        defer { f.close() }
+        #expect(f.board.blocksInput(f.mouse(.leftMouseDown, at: f.onPage), keyWindow: f.window))
+        // Its release went to another app. The next press lands on the toolbar.
+        #expect(!f.board.blocksInput(f.mouse(.leftMouseDown, at: f.offPage), keyWindow: f.window))
+        #expect(!f.board.blocksInput(f.mouse(.leftMouseUp, at: f.offPage), keyWindow: f.window),
+                "the toolbar's press lost its release")
+    }
+
+    /// Entered and exited events belong to their tracking area's view (a tab chip, a divider, the sidebar),
+    /// not to the page under the pointer: the chip's exit arrives with the pointer already over the page.
+    @Test func trackingEventsOfViewsAroundThePagePass() {
+        let f = Fixture()
+        defer { f.close() }
+        #expect(!f.board.blocksInput(f.enterExit(.mouseExited, at: f.onPage), keyWindow: f.window),
+                "a view's exit over the page was kept from it (its hover stays on)")
+        #expect(!f.board.blocksInput(f.enterExit(.mouseEntered, at: f.onPage), keyWindow: f.window))
+        #expect(f.board.hoveredTab == f.tab.id.rawValue, "the pointer over the driven page still opens its card")
+        #expect(f.board.blocksInput(f.mouse(.mouseMoved, at: f.onPage), keyWindow: f.window), "the page sees no hover of its own")
+    }
+}
