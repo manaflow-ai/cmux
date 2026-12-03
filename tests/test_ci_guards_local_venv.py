@@ -11,6 +11,7 @@ packages import.
 from __future__ import annotations
 
 import os
+import select
 import subprocess
 import tempfile
 import textwrap
@@ -28,7 +29,15 @@ VENV_PYTHON = textwrap.dedent(
     #!/usr/bin/env bash
     here="$(cd "$(dirname "$0")/.." && pwd)"
     if [[ "$1" == -c ]]; then [[ -f "$here/installed" ]]; exit; fi
-    if [[ "$1" == -m && "$2" == pip ]]; then touch "$here/installed"; exit 0; fi
+    if [[ "$1" == -m && "$2" == pip ]]; then
+      echo "$here" >> "$STUB_INSTALL_LOG"
+      if [[ "${STUB_PAUSE_INSTALL:-}" == 1 ]]; then
+        echo "install started"
+        read -r _
+      fi
+      touch "$here/installed"
+      exit 0
+    fi
     echo "RAN-IN $here"
     """
 )
@@ -65,6 +74,7 @@ class GuardsLocalVenvTests(unittest.TestCase):
             **os.environ,
             "PATH": f"{sysbin}{os.pathsep}{os.environ['PATH']}",
             "STUB_VENV_PYTHON": str(stubs / "venv-python3"),
+            "STUB_INSTALL_LOG": str(self.tmp / "installs"),
             "CMUX_GUARDS_VENV": str(self.venv),
         }
 
@@ -104,6 +114,39 @@ class GuardsLocalVenvTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"RAN-IN {self.venv}", result.stdout)
         self.assertTrue((self.venv / "keep").is_file(), "a ready venv is not rebuilt")
+
+    def test_concurrent_guards_share_one_repair(self) -> None:
+        command = ["bash", str(SCRIPT), "--list"]
+        with subprocess.Popen(
+            command,
+            env={**self.env, "STUB_PAUSE_INSTALL": "1"},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as first:
+            try:
+                ready, _, _ = select.select([first.stdout], [], [], 5)
+                self.assertTrue(ready, "the first guard never started installing")
+                self.assertEqual(first.stdout.readline().strip(), "install started")
+                with subprocess.Popen(
+                    command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+                ) as second:
+                    try:
+                        with self.assertRaises(subprocess.TimeoutExpired):
+                            second.communicate(timeout=1)
+                    finally:
+                        first_out, first_err = first.communicate(input="continue\n", timeout=5)
+                        second_out, second_err = second.communicate(timeout=5)
+            finally:
+                if first.poll() is None:
+                    first.kill()
+
+        self.assertEqual(first.returncode, 0, first_err)
+        self.assertEqual(second.returncode, 0, second_err)
+        self.assertIn(f"RAN-IN {self.venv}", first_out)
+        self.assertIn(f"RAN-IN {self.venv}", second_out)
+        self.assertEqual((self.tmp / "installs").read_text().splitlines(), [str(self.venv)])
 
 
 if __name__ == "__main__":
