@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import Foundation
 
 /// What a transcript list (`ChatTranscriptList`) shows: an agent chat's turns, or one subagent's
@@ -23,11 +24,15 @@ struct ChatTranscriptSource {
     /// top; nil for a chat, whose history pages through the store (`pagesHistory`).
     var earlier: Earlier?
 
+    /// The older rows' paging, in ``PagedList``'s terms: a `.up` list over this source takes
+    /// `edge` as its older edge and `load` as its `loadMore`, with no other change.
     struct Earlier {
         /// Older items wait on disk and none is on its way back.
         var canLoad: () -> Bool
         /// Reads the newest page on disk back in front of the rows.
         var load: () -> Void
+        /// The older edge: `.more` (on disk), `.loading` (a page on its way back) or `.end`.
+        var edge: () -> PagedListEdge = { .end }
     }
 
     /// An agent chat: the store's turns.
@@ -52,13 +57,15 @@ struct ChatTranscriptSource {
                              frame: { [unowned store] in
                                  guard let agent = store.subagent(id) else { return nil }
                                  let parent = agent.parent.flatMap { store.subagent($0)?.name } ?? store.summary.name
-                                 return (store.subagentItemsOnDisk(id) == 0 ? parent : nil, SubagentFooter(agent, offline: store.isOffline))
+                                 return (store.subagentItemsOnDisk(id) == 0 ? parent : nil,
+                                         SubagentFooter(agent, offline: store.isOffline, quietStatus: store.quietStatus))
                              },
                              turnRows: { [unowned store] turn in
                                  store.subagent(id).map { memo.rows(for: $0).rows } ?? turn.rows
                              },
                              earlier: Earlier(canLoad: { [unowned store] in store.subagentCanLoadEarlier(id) },
-                                              load: { [unowned store] in store.loadEarlierSubagentItems(id) }))
+                                              load: { [unowned store] in store.loadEarlierSubagentItems(id) },
+                                              edge: { [unowned store] in store.subagentOlderEdge(id) }))
     }
 
     /// A subagent's transcript as a turn: its task is the prompt (none without a task, nor while

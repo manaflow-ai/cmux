@@ -1267,7 +1267,15 @@ class FeatWorkflowTests(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", hand_off["if"])
         self.assertEqual(hand_off["permissions"], {"actions": "write"})
         self.assertNotIn("environment", hand_off)
-        self.assertEqual(workflow_jobs.secret_names(hand_off), set())
+        # Its only secrets are the dispatch's identities (#66375, tests/test_ci_pr_dispatch_pool.py): the CI pool's
+        # tokens (contents: read, actions: write; cmux-next-hot-verify.yml) and the key cmux-bot's token is minted
+        # from, asking for actions: write and nothing else. Never the terms list; a new secret fails here.
+        self.assertEqual(workflow_jobs.secret_names(hand_off),
+                         {"CI_POOL_TOKEN_1", "CI_POOL_TOKEN_2", "CMUX_BOT_APP_KEY"})
+        mints = [step for step in hand_off["steps"] if "create-github-app-token" in str(step.get("uses", ""))]
+        self.assertEqual(len(mints), 1)
+        self.assertEqual({key: value for key, value in mints[0]["with"].items() if key.startswith("permission-")},
+                         {"permission-actions": "write"})
         dispatch = "\n".join(str(step.get("run", "")) for step in hand_off["steps"])
         self.assertRegex(dispatch, r"gh workflow run cmux-next-media\.yml .*--ref feat-cmux-next")
         self.assertIn('publish_run="$GITHUB_RUN_ID"', dispatch)
