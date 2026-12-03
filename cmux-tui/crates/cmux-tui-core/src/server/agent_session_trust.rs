@@ -38,6 +38,8 @@ use serde_json::{Value, json};
 use super::agent_session_start::{connect, store_host, vm_word};
 use super::{MessageWriter, Refusal, SurfaceId, ok, refuse};
 use crate::mux::Mux;
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 
 pub const AGENT_SESSION_TRUST_CAPABILITY: &str = "agent-session-trust-v1";
@@ -175,7 +177,7 @@ pub(super) fn home_rule(cwd: &str, home_confirmed: bool) -> Result<(), Refusal> 
 /// VM, #28788). The machine kind gate ran before, so a word it refused never
 /// reaches here.
 pub(super) fn callers_own_cloud_vm(mux: &Mux, vm_kind: &Option<Option<String>>) -> bool {
-    vm_word(vm_kind) == Some("owner") && mux.control_clients.agent_sessions.starts.on_cloud_vm()
+    vm_word(vm_kind) == Some("owner") && mux.control_clients().agent_sessions.starts.on_cloud_vm()
 }
 
 /// The folder a start on the caller's own Cloud VM runs in when no folder was
@@ -298,14 +300,14 @@ pub(super) fn routed(
     if params.home_confirmed || params.vm_kind.is_some() {
         return Err(fail(Refusal::BadRequest));
     }
-    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return Err(fail(Refusal::NotTrusted));
     }
     mux.agent_host_gate(client, None).map_err(fail)?;
     if !own_agent_tab(mux, params.surface) {
         return Err(fail(Refusal::UnknownTab));
     }
-    let socket = mux.control_clients.agent_sessions.socket().ok_or(fail(Refusal::Unavailable))?;
+    let socket = mux.control_clients().agent_sessions.socket().ok_or(fail(Refusal::Unavailable))?;
     let Some(_slot) = CallSlot::take() else { return Err(fail(Refusal::Limit)) };
     run(mux, &socket, &params).map_err(fail)
 }

@@ -79,6 +79,19 @@ class ClientTransport(str, Enum):
 class CloseReason(str, Enum):
     SESSION_END = 'session_end'
 
+class ColumnDockEdge(str, Enum):
+    LEFT = 'left'
+    RIGHT = 'right'
+    TOP = 'top'
+    BOTTOM = 'bottom'
+
+class ColumnDockMode(str, Enum):
+    DOCKED = 'docked'
+    OVERLAY = 'overlay'
+
+class ColumnDockRole(str, Enum):
+    AGENT_CHAT = 'agent_chat'
+
 class ColumnMoveDirection(str, Enum):
     LEFT = 'left'
     RIGHT = 'right'
@@ -592,6 +605,18 @@ class CloudConversationPresenceParticipant:
     __cmux_schema_path__: ClassVar[str] = 'types/CloudConversationPresenceParticipant'
     participant: str
     viewing: bool
+
+
+@dataclass(frozen=True)
+class ColumnDock:
+    __cmux_schema_path__: ClassVar[str] = 'types/ColumnDock'
+    edge: ColumnDockEdge
+    mode: ColumnDockMode
+    allow_tabs: Union[bool, MissingType] = field(default=MISSING)
+    permanent: Union[bool, MissingType] = field(default=MISSING)
+    pinned: Union[bool, MissingType] = field(default=MISSING)
+    role: Union[ColumnDockRole, MissingType] = field(default=MISSING)
+    extra: Mapping[str, Any] = field(default_factory=dict, metadata={'cmux_extra': True})
 
 
 @dataclass(frozen=True)
@@ -1125,7 +1150,7 @@ class LayoutColumnNode:
     id: Id
     layout: Layout
     width: float
-    dock: Union[JsonValue, MissingType] = field(default=MISSING)
+    dock: Union[ColumnDock, MissingType] = field(default=MISSING)
     rows: Union[List[LayoutRowNode], MissingType] = field(default=MISSING)
 
 
@@ -1362,6 +1387,25 @@ class ProcessInfoResult:
     pid: Union[int, None]
     foreground_cwd: Union[str, None, MissingType] = field(default=MISSING)
     foreground_executable: Union[str, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
+class ProgramResumeRecord:
+    __cmux_schema_path__: ClassVar[str] = 'types/ProgramResumeRecord'
+    terminal_id: str
+    accepted_at_ms: int
+    argv: List[str]
+    cwd: Union[str, None]
+    cwd_from_key: bool
+    exited_at_ms: Union[int, None]
+    owner_pid: int
+    state: str
+
+
+@dataclass(frozen=True)
+class ProgramResumeRecordsResult:
+    __cmux_schema_path__: ClassVar[str] = 'types/ProgramResumeRecordsResult'
+    records: List[ProgramResumeRecord]
 
 
 @dataclass(frozen=True)
@@ -4355,6 +4399,13 @@ class ListWorkspacesRequest:
 
 
 @dataclass(frozen=True)
+class LiveAutoRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/live-auto/request'
+    op: str
+    worktree: Union[str, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
 class MachineListeningTcpRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/machine-listening-tcp/request'
     pass
@@ -4841,6 +4892,12 @@ class ProcessInfoRequest:
 
 
 @dataclass(frozen=True)
+class ProgramResumeRecordsRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/program-resume-records/request'
+    terminal_id: Union[str, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
 class PutBlobRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/put-blob/request'
     data: str
@@ -4903,6 +4960,14 @@ class ReattachViewRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/reattach-view/request'
     surface: Id
     counts: Union[bool, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
+class RecordNotificationDeliveryRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/record-notification-delivery/request'
+    desktop: str
+    notification: int
+    reason: Union[str, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -5835,6 +5900,15 @@ class UrlOpenResultRequest:
 class UrlOpenSubscribeRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/url-open-subscribe/request'
     terminal_ids: List[str]
+
+
+@dataclass(frozen=True)
+class VaultEnvRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/vault-env/request'
+    access_token: str
+    action: str
+    params: Union[JsonValue, None]
+    platform_origin: str
 
 
 @dataclass(frozen=True)
@@ -7008,6 +7082,9 @@ __all__ = [
     'BrowserProviderHosting',
     'ClientTransport',
     'CloseReason',
+    'ColumnDockEdge',
+    'ColumnDockMode',
+    'ColumnDockRole',
     'ColumnMoveDirection',
     'ColumnSide',
     'ConversationThreadStatus',
@@ -7062,6 +7139,7 @@ __all__ = [
     'ClientSize',
     'CloseTerminalResult',
     'CloudConversationPresenceParticipant',
+    'ColumnDock',
     'ColumnPin',
     'ConversationChange',
     'ConversationImportMessage',
@@ -7140,6 +7218,8 @@ __all__ = [
     'PhoneLinkOfferResult',
     'PingResult',
     'ProcessInfoResult',
+    'ProgramResumeRecord',
+    'ProgramResumeRecordsResult',
     'ProviderWorkspaceMutationResult',
     'ReadScreenResult',
     'ReadScrollbackResult',
@@ -7465,6 +7545,7 @@ __all__ = [
     'ListTerminalsRequest',
     'ListWorkspaceGroupsRequest',
     'ListWorkspacesRequest',
+    'LiveAutoRequest',
     'MachineListeningTcpRequest',
     'MachineUsageRequest',
     'MarkWorkspacesProviderManagedRequest',
@@ -7514,6 +7595,7 @@ __all__ = [
     'PingRequest',
     'ProcessCensusRequest',
     'ProcessInfoRequest',
+    'ProgramResumeRecordsRequest',
     'PutBlobRequest',
     'PutFrontendProjectionRequest',
     'PutSessionRequest',
@@ -7521,6 +7603,7 @@ __all__ = [
     'ReadScreenRequest',
     'ReadScrollbackRequest',
     'ReattachViewRequest',
+    'RecordNotificationDeliveryRequest',
     'RegisterBrowserProviderRequest',
     'ReleaseAttachedViewSizeRequest',
     'ReleaseSurfaceSizeRequest',
@@ -7633,6 +7716,7 @@ __all__ = [
     'UrlOpenClaimRequest',
     'UrlOpenResultRequest',
     'UrlOpenSubscribeRequest',
+    'VaultEnvRequest',
     'VtStateRequest',
     'WaitForRequest',
     'WsListenRequest',

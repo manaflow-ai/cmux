@@ -24,6 +24,11 @@ XCRUN_TOOL="${CMUX_XCRUN_TOOL:-xcrun}"
 HDIUTIL_TOOL="${CMUX_HDIUTIL_TOOL:-hdiutil}"
 SPCTL_TOOL="${CMUX_SPCTL_TOOL:-spctl}"
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+# The DMG's signature goes through codesign-retry.sh (it runs CMUX_CODESIGN_TOOL), which signs again when only
+# Apple's timestamp service failed. nightly-next run 46975378741 (2026-12-02) signed its app on the second try
+# and then lost the DMG's bare signature to the same outage 58 s later: "A timestamp was expected but was not
+# found.", a red nightly.
+CODESIGN_RETRY_TOOL="$ROOT_DIR/scripts/codesign-retry.sh"
 SMOKE_TOOL="${CMUX_SMOKE_TOOL:-$ROOT_DIR/scripts/smoke-launch-macos-app.sh}"
 VERIFY_METADATA_TOOL="${CMUX_VERIFY_METADATA_TOOL:-$ROOT_DIR/scripts/verify-app-bundle-channel-metadata.sh}"
 # CMUX_DEFER_LAUNCH_SMOKES=true: skip the launch smokes here. The caller runs
@@ -213,7 +218,7 @@ package_signed_dmg() {
   fi
   # Apple's wait can pass the CI keychain's short idle lock.
   "$SIGNING_KEYCHAIN_TOOL" unlock
-  "$CODESIGN_TOOL" --force --timestamp --keychain build.keychain \
+  CMUX_CODESIGN_TOOL="$CODESIGN_TOOL" "$CODESIGN_RETRY_TOOL" --force --timestamp --keychain build.keychain \
     --sign "$APPLE_SIGNING_IDENTITY" \
     "$out"
   "$CODESIGN_TOOL" --verify --verbose=2 "$out"

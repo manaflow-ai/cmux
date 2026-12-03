@@ -11,9 +11,29 @@ Design: plans/cmux-next/ios-testflight-builder-DESIGN.md.
   ios_internal_builder.py status [--json]                print the last tick
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import dataclasses
+import importlib.util
 import datetime as dt
 import json
 import os
@@ -58,17 +78,40 @@ MIN_UPLOAD_GAP = dt.timedelta(minutes=15)
 # under this prefix and built by the same builder. The plan tells them from nightlies by that branch's tip.
 YOLO_PREFIX = "ios-yolo/"
 
-# Paths that change the iPhone app besides the local packages CmuxMobileKit names.
+# What ships in the iPhone app (Leo, 2026-11-30: "why did i get a testflight build with "no new app changes since
+# last update" why would it say that if it's true why would it even build"). The plan built on any path under
+# cmux-next-ios/ plus the builder's own scripts, and on any change at all once the last upload was 12 h old, while
+# the note counted only app code: 9ed01ae57b09 (build 20261130213252) uploaded for one Rust test file
+# (cmux-mobile-host/tests/host.rs) and told testers "No app changes since the last build (42ae21f876a9)". Both now
+# read the same answer, shipped_prefixes() at the head and ships() per path: cmux-next-ios/ without what the
+# archive never compiles, the icon, the Xcode pins, the local Swift packages project.yml and CmuxMobileKit link
+# (transitively) with their plugins' repo inputs, and every input of the Rust FFI build (ios_link_ffi_key.py).
 STATIC_PREFIXES = (
     "cmux-next-ios/",
     "AppIcon.icon/",
-    "cmux-tui/crates/cmux-wg/",
-    "cmux-tui/crates/cmux-transport/",
-    ".github/workflows/ios-internal-nightly.yml",
-    ".github/workflows/ios-internal-nightly-trigger.yml",
-    "scripts/ci/ios_internal_builder.py",
-    "scripts/cmux-next/check-app-store-rules.py",
+    ".xcode-version",
+    "scripts/ci/xcode-pins.txt",
 )
+APP_DIR = "cmux-next-ios/"
+# Never compiled into the app, wherever it sits: test targets and folders, benchmarks, examples, Rust unit-test
+# siblings (`foo_tests.rs`, `tests.rs`: `#[cfg(test)] mod`), and documents (a Markdown file under Resources/ is
+# bundled, so it ships).
+NOT_SHIPPED = re.compile(r"(?:^|/)(?:[\w.-]*Tests|tests?|benches|examples)/|Tests?\.swift$|(?:^|/|_)tests\.rs$"
+                         r"|^(?!.*/Resources/).*\.md$")
+# A `#[cfg(test)]` item in a Rust file: the attribute, then `mod name;` or `mod name {` up to the `}` line at the
+# attribute's own indentation. Only that shape is stripped, so a brace inside a string never cuts real code.
+CFG_TEST_MOD = re.compile(r"^(?P<i>[ \t]*)#\[cfg\(test\)\]\n(?:(?P=i)#\[[^\n]*\]\n)*(?P=i)(?:pub(?:\([^)]*\))? )?mod \w+"
+                          r"(?:;\n|[ \t]*\{\n(?:.*\n)*?(?P=i)\}\n)", re.M)
+# Inside cmux-next-ios/: what the archive does not build into the app. Its Rust crates ship only when the FFI links
+# them, and ios_link_ffi_key.py's closure names those crates as prefixes of their own.
+APP_DIR_NOT_SHIPPED = re.compile(
+    r"^cmux-next-ios/(?:UITests|FlowSuite|verify|AppStoreReview|backend|design|contract|reliability-matrix"
+    r"|rust/crates)/|^cmux-next-ios/scripts/(?!testflight-build\.sh$)")
+# When the Rust closure cannot be read (no tomllib, a manifest git cannot show): every crate counts (builds more,
+# never misses one).
+RUST_FALLBACK = ("cmux-tui/", "cmux-next-ios/rust/crates/")
+PACKAGE_PATH = re.compile(r'\.package\(\s*path:\s*"([^"]+)"')
+PLUGIN_REPO_VAR = re.compile(r'let\s+(\w+)\s*=\s*\w+\.appending\((?:path:\s*)?"((?:\.\./)+)"\)')
 
 
 # ---- pure logic (tests/test_ios_internal_builder.py) ----
@@ -91,28 +134,81 @@ def marketing_version(project_yml: str) -> str:
     return match.group(1)
 
 
-def package_paths(package_swift: str) -> list[str]:
-    """Repo-relative directories of the local packages cmux-next-ios/CmuxMobileKit/Package.swift depends on."""
-    base = Path("cmux-next-ios/CmuxMobileKit")
+def _join(base: str, rel: str) -> str:
+    parts: list[str] = [p for p in base.split("/") if p]
+    for piece in rel.split("/"):
+        if piece == "..":
+            if parts:
+                parts.pop()
+        elif piece not in ("", "."):
+            parts.append(piece)
+    return "/".join(parts)
+
+
+def package_paths(package_swift: str, base: str = "cmux-next-ios/CmuxMobileKit") -> list[str]:
+    """Repo-relative directories ("/"-ended) of the local packages a Package.swift in BASE depends on."""
+    return [_join(base, rel) + "/" for rel in PACKAGE_PATH.findall(package_swift)]
+
+
+def swift_packages(read) -> list[str]:
+    """Every local Swift package directory the app builds ("/"-ended, sorted): project.yml's packages, then each
+    Package.swift's `.package(path:)`, transitively. read(path) is the file's text at the commit, None if absent."""
+    project = read(PROJECT_YML) or ""
+    # project.yml's `path:` lines name packages and also plists and source folders: a seed counts only with a
+    # Package.swift. A `.package(path:)` dependency always counts.
+    seeds = [_join(APP_DIR, rel) + "/" for rel in re.findall(r"^\s+path:\s*(\S+)\s*$", project, re.M)]
+    todo = [(s, False) for s in [*seeds, PACKAGE_SWIFT.rsplit("/", 1)[0] + "/"]]
+    seen: set[str] = set()
+    while todo:
+        pkg, named = todo.pop()
+        if pkg in seen:
+            continue
+        text = read(pkg + "Package.swift")
+        if text is None and not named:
+            continue
+        seen.add(pkg)
+        todo += [(dep, True) for dep in package_paths(text or "", pkg.rstrip("/"))]
+    return sorted(seen)
+
+
+def plugin_inputs(package: str, sources: dict[str, str]) -> list[str]:
+    """Repo files a package's build plugins read (`<repo>.appending("...")`): sources is plugin path -> text."""
     out = []
-    for rel in re.findall(r'\.package\(\s*path:\s*"([^"]+)"', package_swift):
-        parts: list[str] = list(base.parts)
-        for piece in Path(rel).parts:
-            if piece == "..":
-                if parts:
-                    parts.pop()
-            elif piece != ".":
-                parts.append(piece)
-        out.append("/".join(parts) + "/")
+    for path, text in sources.items():
+        for var, up in PLUGIN_REPO_VAR.findall(text):
+            base = _join(package, up)
+            out += [_join(base, rel) for rel in re.findall(rf'\b{var}\.appending\((?:path:\s*)?"([^"]+)"\)', text)]
     return out
 
 
-def relevant_prefixes(package_swift: str | None) -> tuple[str, ...]:
-    return STATIC_PREFIXES + tuple(package_paths(package_swift or ""))
+def ships(path: str, prefixes: tuple[str, ...]) -> bool:
+    """Whether a change to PATH changes the app: under a shipped prefix and not a test, document or builder file."""
+    if NOT_SHIPPED.search(path):
+        return False
+    for pre in prefixes:
+        if path == pre or (pre.endswith("/") and path.startswith(pre)):
+            if pre != APP_DIR or not APP_DIR_NOT_SHIPPED.search(path):
+                return True
+    return False
+
+
+def shipped_changes(paths: list[str], prefixes: tuple[str, ...]) -> list[str]:
+    return [p for p in paths if ships(p, prefixes)]
+
+
+def without_test_modules(rust: str) -> str:
+    """Rust source without its `#[cfg(test)]` modules: what a release build compiles."""
+    return CFG_TEST_MOD.sub("", rust if rust.endswith("\n") else rust + "\n")
+
+
+def only_tests_moved(before: str | None, after: str | None) -> bool:
+    """A Rust file whose change is only inside `#[cfg(test)]` modules (#70036 moved inline tests to `_tests.rs`
+    siblings in crates the app links: "no code change")."""
+    return before is not None and after is not None and without_test_modules(before) == without_test_modules(after)
 
 
 def touches_ios(paths: list[str], prefixes: tuple[str, ...]) -> bool:
-    return any(p == pre or (pre.endswith("/") and p.startswith(pre)) for p in paths for pre in prefixes)
+    return any(ships(p, prefixes) for p in paths)
 
 
 def _parse(stamp: str) -> dt.datetime:
@@ -157,7 +253,8 @@ def plan(head: str, runs: list[dict], changed: list[str] | None, has_cmux_next_i
     runs: this builder's runs, newest first: {id, sha, status, conclusion, created_at, submittable, yolo}.
     A yolo run (an ios-yolo/ stack, not a feat-cmux-next head) is never a nightly's base and never counts as a
     nightly failure; waiting, it is not replaced; uploaded or running, it counts for MIN_UPLOAD_GAP.
-    changed: files changed from the last uploaded SHA to head; None when unknown.
+    changed: files changed from the last uploaded SHA to head; None when unknown. Only the ones that ship in the app
+    (ships(path, prefixes)) start a build.
     since_failure: files changed from the newest failed run's SHA to head; None when unknown or not failing.
     force: a person dispatched the trigger; the failure backoff does not apply.
     builder_sha: BUILDER_REF's tip, None when unknown. A failure whose run's "builder" (the BUILDER_REF commit it
@@ -187,7 +284,6 @@ def plan(head: str, runs: list[dict], changed: list[str] | None, has_cmux_next_i
         kind = "submittable" if waiting.get("submittable") else "YOLO"
         return Decision(False, f"{kind} build run {waiting.get('id')} of {waiting['sha'][:12]} is waiting to "
                                "start; a dispatch now would replace it", base)
-    stale = last_ok is None or now - _parse(last_ok["created_at"]) >= FALLBACK_AFTER
     def on_older_builder(r: dict) -> bool:
         return bool(builder_sha and r.get("builder") and r["builder"] != builder_sha)
 
@@ -222,11 +318,13 @@ def plan(head: str, runs: list[dict], changed: list[str] | None, has_cmux_next_i
         return Decision(True, "no upload yet from this builder", base)
     if changed is None:
         return Decision(True, "change since the last upload is unknown; building (fail open)", base)
-    if touches_ios(changed, prefixes):
-        return Decision(True, f"iOS change since {base[:12]}", base)
-    if stale:
-        return Decision(True, f"periodic fallback: last upload is over {FALLBACK_AFTER} old", base)
-    return Decision(False, f"no iOS change since {base[:12]}", base)
+    app = shipped_changes(changed, prefixes)
+    if app:
+        more = f" and {len(app) - 1} more" if len(app) > 1 else ""
+        return Decision(True, f"app change since {base[:12]}: {app[0]}{more}", base)
+    # No time-based fallback: a build with nothing new in the app reached testers as "No app changes since the
+    # last build" (Leo, 2026-11-30). A person who wants one anyway dispatches the builder with the SHA.
+    return Decision(False, f"nothing that ships in the app changed since {base[:12]}", base)
 
 
 def admit(env: dict, free_bytes: int, min_free: int = MIN_FREE_BYTES) -> tuple[bool, str]:
@@ -282,7 +380,7 @@ def _gh_api(args: list[str], runner=subprocess.run, sleep=time.sleep, attempts: 
             wait = 10 * 2 ** attempt  # 10 s, 20 s, 40 s: inside a secondary limit's usual window
             print(f"::warning::gh api {args[0]}: {detail}; retry {attempt + 1}/{attempts - 1} in {wait}s",
                   file=sys.stderr)
-            sleep(wait)
+            job_deadline.sleep(wait, "gh api (rate limit)", sleep=sleep)
     raise GitHubUnavailable(detail)
 
 
@@ -325,7 +423,7 @@ def with_api_wait(read, budget: dt.timedelta, what: str, runner=subprocess.run, 
             wait = min(left, API_WAIT_STEP_S if reset is None else reset + 5)
             print(f"::warning::GitHub API unavailable for {what}: {str(error)[:200]}; trying again in {int(wait)}s "
                   f"({int(left)}s of {int(budget.total_seconds())}s left)")
-            sleep(wait)
+            job_deadline.sleep(wait, "GitHub read (rate limit)", sleep=sleep)
     raise GitHubUnavailable(f"{what}: gave up after 10000 tries")
 
 
@@ -347,7 +445,35 @@ def builder_runs(runner=subprocess.run, sleep=time.sleep) -> list[dict]:
                          "conclusion": r.get("conclusion"), "created_at": r["created_at"],
                          "builder": r.get("head_sha"),
                          "submittable": "(submittable)" in (r.get("display_title") or "")})
+    for r in [r for r in runs if r["status"] == "completed" and r["conclusion"] == "failure"][:NO_RUNNER_CHECKS]:
+        if archive_never_ran(r["id"], runner=runner, sleep=sleep):
+            r["conclusion"] = "cancelled"
+            r["no_runner"] = True
     return runs
+
+
+# A run whose archive never got a runner is no build attempt: it says nothing about the commit or the builder.
+# Run 46081613482 (2026-11-27 23:17Z): GitHub gave up on the archive job ("The job was not acquired by Runner of
+# type self-hosted even after multiple attempts"), cancelled it with no runner, and the run concluded failure.
+# The plan read that as an infra failure of the head and held every automatic INTERNAL build for 6 h (decide run
+# 46083735879) while the phone-link fix waited for TestFlight. Such a run now counts as cancelled, so the next
+# push builds. Only the newest few failures are read (one jobs call each), which covers the backoff's window.
+NO_RUNNER_CHECKS = 3
+
+
+def archive_never_ran(run_id: int, runner=subprocess.run, sleep=time.sleep) -> bool:
+    """Whether the run's archive job ended without a runner (cancelled before it started a step). False when unsure."""
+    try:
+        data = _gh_json([f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=30"], runner=runner, sleep=sleep, attempts=2)
+    except (subprocess.CalledProcessError, GitHubUnavailable, OSError, ValueError):
+        return False
+    jobs = data.get("jobs") if isinstance(data, dict) else None
+    if not isinstance(jobs, list):
+        return False
+    archive = [j for j in jobs if isinstance(j, dict) and str(j.get("name", "")).startswith("Archive")]
+    if not archive or any(j.get("conclusion") == "failure" for j in jobs if isinstance(j, dict)):
+        return False
+    return all(j.get("conclusion") == "cancelled" and not j.get("runner_name") for j in archive)
 
 
 def yolo_shas(runner=subprocess.run, sleep=time.sleep) -> set[str]:
@@ -374,6 +500,52 @@ def _show(repo: str, sha: str, path: str) -> str | None:
         return _git(repo, "show", f"{sha}:{path}")
     except subprocess.CalledProcessError:
         return None
+
+
+def _ffi_key_module():
+    """scripts/ci/ios_link_ffi_key.py, loaded by path so `python3 -I` works."""
+    spec = importlib.util.spec_from_file_location("ios_link_ffi_key", Path(__file__).with_name("ios_link_ffi_key.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def rust_inputs(repo: str, sha: str) -> tuple[str, ...]:
+    """The Rust FFI build's inputs at SHA as prefixes (crate directories "/"-ended, workspace files exact); every
+    crate (RUST_FALLBACK) when the closure cannot be read."""
+    try:
+        ffi = _ffi_key_module()
+        if ffi.tomllib is None:
+            raise RuntimeError("no tomllib (Python 3.11+)")
+        ffi.REPO = repo
+        packages, files = ffi.input_paths(sha)
+        return tuple(d.rstrip("/") + "/" for d in packages) + tuple(files)
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - any failure reads as "every crate ships"
+        print(f"warning: the Rust FFI's inputs at {sha[:12]} are unreadable ({error}); every crate counts",
+              file=sys.stderr)
+        return RUST_FALLBACK
+
+
+def shipped_prefixes(repo: str, sha: str) -> tuple[str, ...]:
+    """Every path prefix whose change changes the app built from SHA (ships() filters tests and builder files)."""
+    packages = swift_packages(lambda path: _show(repo, sha, path))
+    plugins: list[str] = []
+    for pkg in packages:
+        try:
+            listed = _git(repo, "ls-tree", "-r", "--name-only", sha, "--", pkg + "Plugins").split()
+        except subprocess.CalledProcessError:
+            listed = []
+        sources = {f: _show(repo, sha, f) or "" for f in listed if f.endswith(".swift")}
+        plugins += plugin_inputs(pkg.rstrip("/"), sources)
+    out = [*STATIC_PREFIXES, *packages, *plugins, *rust_inputs(repo, sha)]
+    return tuple(dict.fromkeys(out))
+
+
+def release_changes(repo: str, base: str, head: str, changed: list[str], prefixes: tuple[str, ...]) -> list[str]:
+    """CHANGED without the shipped Rust files whose release code is the same at BASE and HEAD (only_tests_moved).
+    Reads both versions of those files only; any other file stays as it is."""
+    return [p for p in changed
+            if not (p.endswith(".rs") and ships(p, prefixes) and only_tests_moved(_show(repo, base, p), _show(repo, head, p)))]
 
 
 def changed_files(repo: str, base: str | None, head: str) -> list[str] | None:
@@ -484,11 +656,14 @@ def cmd_plan(head: str, repo: str, runner=subprocess.run, sleep=time.sleep, forc
     tip = builder_tip(repo)
     first = plan(head, runs, [], has_cmux_next_ios, dt.datetime.now(dt.timezone.utc), STATIC_PREFIXES, ready)
     changed = changed_files(repo, first.base, head) if first.base else None
+    prefixes = shipped_prefixes(repo, head)
+    if changed:
+        changed = release_changes(repo, first.base, head, changed, prefixes)
     _, newest_failure = failure_streak(sorted((r for r in runs if not r.get("yolo")), key=lambda r: (_parse(r["created_at"]), r.get("id", 0)),
                                               reverse=True))
     since_failure = changed_files(repo, newest_failure["sha"], head) if newest_failure else None
     decision = plan(head, runs, changed, has_cmux_next_ios, dt.datetime.now(dt.timezone.utc),
-                    relevant_prefixes(_show(repo, head, PACKAGE_SWIFT)), ready,
+                    prefixes, ready,
                     since_failure=since_failure, force=force, builder_sha=tip)
     _write_outputs(decision)
     if decision.reason.startswith("BLOCKED"):

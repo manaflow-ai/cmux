@@ -58,6 +58,13 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     /// the request is awaited (WebKit pictures a hidden page).
     func beginThumbnail() -> BrowserPictureRequest
 
+    /// Whether a ``beginThumbnail()`` asked in the turn the page hides is answered after the hide. False for a
+    /// Chromium page in cmux's own view tree (in-tree pages): such a page draws only while it shows, so the picture
+    /// would wait for its next show, and until then Chromium keeps a page with a picture pending "hidden but
+    /// painting" (its document hidden, its animation frames, timers and media running, a freeze refused). The
+    /// default is true.
+    var picturesAtHide: Bool { get }
+
     /// Evaluates a script and returns its completion value.
     /// - Parameters:
     ///   - world: The page's world or an isolated one.
@@ -141,12 +148,18 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     /// The shown page's own background, as the engine read it from the document (`pageBackdropARGB`): the ground its
     /// pane shows when it closes (``BrowserChromeView`` as `PaneGroundReporting`). The default is nil: the chrome's.
     var pageGround: CGColor? { get }
+
+    /// The tab is a plain pane, not a page: its chrome never shows the address bar row (a Cloud machine's
+    /// desktop, https://github.com/manaflow-ai/cmux/issues/66910). The default is false.
+    var hidesToolbar: Bool { get }
 }
 
 extension BrowserTab {
     public func thumbnail() async throws -> CGImage { try await snapshot() }
 
     public func beginThumbnail() -> BrowserPictureRequest { BrowserPictureRequest { try await self.thumbnail() } }
+
+    public var picturesAtHide: Bool { true }
 
     /// Engines without Chromium password autofill have nothing to withhold.
     /// The favicon at `url` as this tab fetches it: the app's cookieless fetch, unless the
@@ -171,6 +184,7 @@ extension BrowserTab {
     public var isExtensionWindow: Bool { false }
     public var siteZoomLevels: SiteZoomLevels? { nil }
     public var pageGround: CGColor? { nil }
+    public var hidesToolbar: Bool { false }
     public func setPasswordFillAllowedByProfile(_ allowed: Bool) {}
 
     public func zoomIn() { setZoom(BrowserZoom.zoomIn(from: state.zoom)) }

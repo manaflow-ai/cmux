@@ -76,6 +76,10 @@ public final class MockAgentSession: AgentSessionSource {
         if summary.status == .waiting { startWaitingTurn() }
         let replayed = batch ?? []
         batch = nil
+        #if os(iOS)
+        // The mock stands in for the Mac: its history is the chat's reply (R2), never a phone cache.
+        if !replayed.isEmpty { LaunchMarks.shared.firstContent("chat", cached: false) }
+        #endif
         var head: [AgentSessionEvent] = [.batch(replayed)]
         // `CMUX_MOBILE_MOCK_LINK=down`: the chat's history is there, its Mac is not.
         if link == .down { head.append(.status(.disconnected)) }
@@ -107,18 +111,11 @@ public final class MockAgentSession: AgentSessionSource {
         switch intent {
         case .prompt(let text, let attachments, let steer, let sentID, _):
             // The client's id comes back on the echo, as acpmux does: the store
-            // matches its send to it (`chat_send_acked`, a resend's dedupe) and the turn it drew as sent.
+            // matches its send to it (`chat_send_acked`, a resend's dedupe).
             let promptID = sentID.isEmpty ? UUID().uuidString : sentID
             if running != nil, !steer {
                 queued.append((promptID, text, attachments))
                 emit(.queued(text: text, promptId: promptID, position: queued.count))
-            } else if DeveloperOptions.mockEchoDelay > .zero {
-                // DEBUG: a Mac's round trip before the prompt comes back.
-                let delay = DeveloperOptions.mockEchoDelay
-                Task { [weak self] in
-                    try? await Task.sleep(for: delay)
-                    self?.startTurn(text: text, attachments: attachments, promptID: promptID)
-                }
             } else {
                 startTurn(text: text, attachments: attachments, promptID: promptID)
             }
@@ -184,8 +181,6 @@ public final class MockAgentSession: AgentSessionSource {
             emit(.dequeued(promptId: promptID))
         case .resumeQueue:
             emit(.queuePaused(false, reason: nil))
-        case .cancelSend, .deleteSend, .retrySend:
-            break
         case .answerElevation(let ask, _):
             emit(.elevationDecision(id: ask.id))
         }
@@ -378,7 +373,10 @@ public final class MockAgentSession: AgentSessionSource {
                 content: [.content(.text(MockStressContent.testOutput(index)))],
                 rawInput: .object(["command": .string("swift test --filter Link")])
             ))))
-            let answer = MockStressContent.answer(index)
+            // `LIST_TALL_ANSWER=1`: the last turn's answer is the 240-line log (the shared block
+            // builder's tall-row check, as on a subagent's transcript).
+            let tall = ListStressSettings.shared.tallAnswer && index == count - 1
+            let answer = (tall ? MockStressContent.giantPrompt(index) : MockStressContent.answer(index))
                 + (ListStressSettings.shared.screen == "artifacts" ? "\n\n" + MockStressContent.artifacts(index) : "")
             emit(.update(.agentMessageChunk(text: answer, messageId: "\(turnID)-m")))
             emit(.turnResult(turnId: turnID, status: .completed, errorText: nil, at: at.addingTimeInterval(1)))

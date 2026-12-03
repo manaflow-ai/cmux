@@ -54,6 +54,7 @@
 # Credentials come from the caller's environment (GIT_CONFIG_* extraheader).
 # CMUX_BASE_AUTOFIX_AREAS names the area script (default: autofix-areas.sh beside this one).
 # CMUX_BASE_AUTOFIX_HELD names a file for the list of held files.
+# bash32-parse: skip (base-autofix-land.sh runs it on Linux; mapfile)
 set -euo pipefail
 remote="${1:?usage: $0 REMOTE BRANCH BASE_SHA}"
 branch="${2:?usage: $0 REMOTE BRANCH BASE_SHA}"
@@ -105,7 +106,7 @@ output_areas() {
       # tip holds what the old one wrote.
       web/data/next-docs/settings-reference.generated.json) echo settings; echo shortcuts ;;
       web/data/next-docs/*.generated.json) echo actions; echo shortcuts ;;
-      cmux-tui/crates/cmux-app-host/generated/* | Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/*) echo apphost; echo actions ;;
+      cmux-tui/crates/cmux-app-host/generated/* | cmux-tui/crates/cmux-app-host/schema/merged/* | Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/*) echo apphost; echo actions ;;
       scripts/lint-namespace-types-ratchet.txt) echo ratchets ;;
       # The undeclared-job record (base-autofix.sh 6).
       scripts/ci/job-inputs-always.json) echo jobinputs ;;
@@ -116,6 +117,8 @@ output_areas() {
       # The Cargo locks (base-autofix.sh --locks) follow every Cargo manifest (autofix-areas.sh locks); before
       # cmux-tui/*, which would claim cmux-app-ffi's lock for formatting.
       Cargo.lock | */Cargo.lock) echo locks ;;
+      # The phone's app-level API contract (base-autofix.sh 5b2); unclaimed, it would never land on a moved tip.
+      cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json | cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.surface.json) echo phoneapi ;;
       # The iPhone app's uniffi Swift bindings (base-autofix.sh 5a).
       cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/*) echo iosffi ;;
       # Undeclared jobs recorded as runs-always (base-autofix.sh 6, job_inputs.py fix).
@@ -136,7 +139,7 @@ export_of() {
 # The exports a file is generated from (base-autofix.sh). The snapshot is derived again instead.
 built_from() {
   case "$1" in
-    web/data/cmux-shortcuts.generated.json | cmux-tui/crates/cmux-app-host/generated/* \
+    web/data/cmux-shortcuts.generated.json | cmux-tui/crates/cmux-app-host/generated/* | cmux-tui/crates/cmux-app-host/schema/merged/* \
       | Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/*) echo actions ;;
     */generated/strings.json | web/data/next-docs/settings-reference.generated.json) echo settings ;;
     web/data/next-docs/*.generated.json) echo actions ;;
@@ -197,6 +200,33 @@ settings_inputs_same() { # <made-at> <tip>
   [[ -n "$made" && "$made" == "$stamp" ]] || return 1
   git diff --quiet "$1" "$2" -- scripts/cmux-next/regenerate-settings-exports.sh 2>/dev/null
 }
+# The phone API contract (phone-api.json and its surface, base-autofix.sh 5b2) is a function of the files
+# cmux-mobile-host's phone_api_contract test reads and the code it runs: the two protocol IRs, hostd's allow
+# lists, the lowering, the compat checker, and their workspace's lock and toolchain. Its area
+# (autofix-areas.sh phoneapi) is wider: the whole acpmux crate, whose source moves with nearly every merge.
+# A contract made from a repair tree whose real inputs are the tip's is exactly what the tip would make,
+# however much acpmux source moved. 2026-11-30: run 46484315465 regenerated it for #69418's _meta.acpmux
+# abiMin and machine, ~25 acpmux merges landed during the run, the area move held it, the window cancelled
+# every run after, and committed_contract_is_generated_and_compatible stayed red on every iOS pull request
+# (cmux#70325). Fails closed: a diff that can't be read counts as moved.
+phoneapi_inputs=(
+  cmux-tui/spec/sdk-schema.json
+  cmux-tui/crates/acpmux/spec/acpmux-protocol.json
+  cmux-tui/crates/cmux-api-compat
+  cmux-next-ios/rust/crates/cmux-mobile-host
+  cmux-next-ios/rust/crates/cmux-mobile-api
+  ':(exclude)cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json'
+  ':(exclude)cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.surface.json'
+  cmux-next-ios/rust/crates/cmux-mobile-link
+  cmux-next-ios/rust/Cargo.toml
+  cmux-next-ios/rust/Cargo.lock
+  cmux-next-ios/rust/rust-toolchain.toml
+  cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive
+  scripts/cmux-next/base-autofix.sh
+)
+phoneapi_inputs_same() { # <repair> <tip>
+  git diff --quiet --no-renames "$1" "$2" -- "${phoneapi_inputs[@]}" 2>/dev/null
+}
 
 held=""
 # CMUX_BASE_AUTOFIX_HELD names a file that gets the held files, one per line,
@@ -210,6 +240,46 @@ trap 'if [[ -n "${CMUX_BASE_AUTOFIX_HELD:-}" ]]; then if ((held_exit)); then pri
 # The action catalog's swift_parity test in checkout DIR. land.sh injects its write token through
 # git's config environment. Cargo executes build scripts/tests: none may inherit publication
 # credentials. The parent retains its authentication for fetch/push; only this check runs without it.
+# Every stale Cargo.lock regenerated in the checkout at the tip (cargo-locks.py fix: `cargo update
+# --workspace`, a resolve that builds nothing) and staged. Fails, leaving the tree as it was, when the fixer
+# is missing, leaves a lock stale (`left:`), or writes anything but a tracked Cargo.lock: a file it creates
+# counts (the fixer only rewrites the tip's tracked locks), and is removed again. Like action_parity, cargo
+# sees no publication credentials.
+remake_locks() {
+  local top out changed untracked created
+  top="$(git rev-parse --show-toplevel)"
+  [[ -f "$top/scripts/cmux-next/cargo-locks.py" ]] || {
+    echo "::warning::no scripts/cmux-next/cargo-locks.py on ${tip:0:12}; the held Cargo locks wait for the next run" >&2
+    return 1
+  }
+  untracked="$(git -C "$top" -c core.quotePath=false ls-files --others --exclude-standard | LC_ALL=C sort)"
+  out="$(
+    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+    for auth_var in "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
+      [[ -z "$auth_var" ]] || unset "$auth_var"
+    done
+    cd "$top" && python3 scripts/cmux-next/cargo-locks.py fix 2>&1
+  )" || true
+  printf '%s\n' "$out" | grep -E '^(fixed|left|stale|unchecked):' || true
+  changed="$(git -C "$top" diff --name-only)"
+  created="$(LC_ALL=C comm -13 <(printf '%s\n' "$untracked") \
+    <(git -C "$top" -c core.quotePath=false ls-files --others --exclude-standard | LC_ALL=C sort) | sed '/^$/d')"
+  if grep -q '^left:' <<<"$out" || [[ -n "$created" ]] || grep -vqE '(^|/)Cargo\.lock$' <<<"${changed:-Cargo.lock}"; then
+    echo "::warning::the Cargo locks could not be made again on ${tip:0:12}; they wait for the next run" >&2
+    git -C "$top" checkout --quiet -- . 2>/dev/null || true
+    [[ -z "$created" ]] || (cd "$top" && mapfile -t strays <<<"$created" && git clean --quiet -f -- "${strays[@]}") || true
+    return 1
+  fi
+  [[ -z "$changed" ]] || (cd "$top" && mapfile -t locks <<<"$changed" && git add -- "${locks[@]}")
+  echo "Made the Cargo locks again on ${tip:0:12}: ${changed:-none was stale there}"
+}
+# Ends the run on a hold when every file this repair writes waits for the newer run.
+held_everything() {
+  held_exit=1
+  echo "::error::$branch moved to ${tip:0:12} after ${base:0:12} and changed the inputs or the files of everything this repair writes; the newer run repairs them:" >&2
+  printf '%s' "$held" | sed 's/^/  /' >&2
+  exit 1
+}
 action_parity() { # <dir>
   (
     unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
@@ -247,7 +317,7 @@ rejected_on=""
 # The compile gate's verdicts in this push ("pass|fail PATCH_ID" lines), and the Swift files it held this attempt.
 compile_verdicts=""
 for ((attempt = 1; attempt <= attempts; attempt++)); do
-  git fetch --quiet --no-tags "$remote" "refs/heads/$branch" || {
+  git fetch --no-recurse-submodules --quiet --no-tags "$remote" "refs/heads/$branch" || {
     echo "::error::cannot read $branch from the remote" >&2
     exit 1
   }
@@ -350,6 +420,12 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       echo "The settings exports' inputs are unchanged on ${tip:0:12} (its sources give the source stamp of ${settings_from:0:12}); they are not held for the settings area's move."
       moved_areas="$(grep -vx settings <<<"$moved_areas" || true)"
     fi
+    if grep -qx phoneapi <<<"$moved_areas" \
+      && grep -qE '^cmux-next-ios/rust/crates/cmux-mobile-api/phone-api(\.surface)?\.json$' <<<"$todo" \
+      && phoneapi_inputs_same "$repair" "$tip"; then
+      echo "The phone API contract's inputs are the same on ${tip:0:12} as in this repair; it is not held for the phoneapi area's move."
+      moved_areas="$(grep -vx phoneapi <<<"$moved_areas" || true)"
+    fi
     # A bad SETTINGS_MADE_AT is a workflow defect: the exports wait and the run fails with an error.
     if [[ -n "$settings_unproven" ]]; then
       echo "::error::$settings_unproven; they wait." >&2
@@ -438,13 +514,19 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       echo "$branch at ${tip:0:12} already holds what is left of this repair; nothing to push."
       exit 0
     fi
-    if ((${#kept[@]} == 0)); then
-      held_exit=1
-      echo "::error::$branch moved to ${tip:0:12} after ${base:0:12} and changed the inputs or the files of everything this repair writes; the newer run repairs them:" >&2
-      printf '%s' "$held" | sed 's/^/  /' >&2
-      exit 1
+    # A held Cargo lock needs no file of the repair: it is made again on the tip below. So a repair whose
+    # every file waits still goes onto the tip when one of them is a lock, and ends on the hold only after
+    # the remake. #68106 put the remake after this exit, so a repair that wrote only cmux-tui/Cargo.lock,
+    # held by a moved manifest, still ended here and left the tip's lock stale; its own test was red the
+    # first time the checks job ran it (d81b2bd0, 2026-12-02).
+    if ((${#kept[@]} == 0)) && ! grep -qE '(^|/)Cargo\.lock$' <<<"$held"; then
+      held_everything
     fi
-    echo "$branch moved to ${tip:0:12} after ${base:0:12} (attempt $attempt of $attempts); writing ${#kept[@]} repaired file(s) onto it."
+    if ((${#kept[@]})); then
+      echo "$branch moved to ${tip:0:12} after ${base:0:12} (attempt $attempt of $attempts); writing ${#kept[@]} repaired file(s) onto it."
+    else
+      echo "$branch moved to ${tip:0:12} after ${base:0:12} (attempt $attempt of $attempts); every repaired file waits, so only its held Cargo locks are made again on it."
+    fi
     git checkout --quiet --detach "$tip"
     for path in "${kept[@]}"; do
       if [[ "$path" == "$snapshot" ]]; then
@@ -465,8 +547,22 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
         held+="$snapshot"$'\n'
       fi
     fi
+    # The Cargo locks are made again on the tip, as the snapshot is: a lock is the manifests' resolve and
+    # nothing else, so the tip's own lock is derived there rather than held. 2026-11-29: #67155 moved
+    # cmux-rd-host to 0.2.11 and left cmux-tui/Cargo.lock stale. Run 46267761313 fixed the lock at 13:58Z,
+    # but every base push in the next half hour moved a Cargo manifest, so the moved-tip landing held
+    # the lock. The candidate then built swift_parity --locked against the tip's stale lock, which failed
+    # before naming a test, so the whole repair was refused. The base stayed red on every --locked
+    # cargo step, and the merge train's tips with it.
+    if grep -qE '(^|/)Cargo\.lock$' <<<"$held"; then
+      if remake_locks; then
+        held="$(grep -vE '(^|/)Cargo\.lock$' <<<"$held" | sed '/^$/d' || true)"
+        [[ -z "$held" ]] || held+=$'\n'
+      fi
+    fi
     if git diff --cached --quiet; then
       if [[ -n "$held" ]]; then
+        ((${#kept[@]})) || held_everything
         held_exit=1
         echo "::error::$branch ${tip:0:12} already holds the repairs that could land; left to the next run:" >&2
         printf '%s' "$held" | sed 's/^/  /' >&2
@@ -577,6 +673,9 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       echo "::error::pushed the repair without its Swift changes, which the build fleet did not pass; not pushed:" >&2
       printf '%s\n' "$compile_held" | sed 's/^/  /' >&2
       echo "next: fix the generator that wrote them (base-autofix.sh), or the base if it does not compile on its own." >&2
+      # CMUX_BASE_AUTOFIX_COMPILE_HELD names a file for them: base-autofix-land.sh fails the run for them
+      # even when it leaves the held files to the next run.
+      [[ -z "${CMUX_BASE_AUTOFIX_COMPILE_HELD:-}" ]] || printf '%s\n' "$compile_held" > "$CMUX_BASE_AUTOFIX_COMPILE_HELD"
       [[ -z "$held" ]] || held_exit=1
       exit 1
     fi

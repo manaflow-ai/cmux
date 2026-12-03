@@ -5,10 +5,13 @@ import Observation
 /// The link transport (PROTOCOL.md "Transport switch", verify/hybrid-link.md).
 /// WireGuard (the default) carries the link and opens a WebRTC media session
 /// beside it for browser video; WebRTC carries everything on one peer
-/// connection. The picker lists WireGuard first.
+/// connection. Tailscale Only rides the person's own tailnet through the
+/// Tailscale app's VPN, and the built-in WireGuard never runs (PROTOCOL.md
+/// "Tailscale-only links"). The picker lists WireGuard first.
 public enum TransportKind: String, CaseIterable, Identifiable, Sendable, Codable {
     case wireguard
     case webrtc
+    case tailscale
 
     public var id: String { rawValue }
 
@@ -17,6 +20,7 @@ public enum TransportKind: String, CaseIterable, Identifiable, Sendable, Codable
         switch self {
         case .webrtc: "WebRTC only"
         case .wireguard: "WireGuard"
+        case .tailscale: "Tailscale only"
         }
     }
 
@@ -25,6 +29,15 @@ public enum TransportKind: String, CaseIterable, Identifiable, Sendable, Codable
         switch self {
         case .webrtc: String(localized: "WebRTC only")
         case .wireguard: String(localized: "WireGuard (recommended)")
+        case .tailscale: String(localized: "Tailscale only")
+        }
+    }
+
+    /// The Transport page's second line under the row title.
+    public var pickerDetail: String? {
+        switch self {
+        case .tailscale: String(localized: "Use your tailnet through the Tailscale app. cmux's own WireGuard stays off.")
+        case .webrtc, .wireguard: nil
         }
     }
 
@@ -33,7 +46,8 @@ public enum TransportKind: String, CaseIterable, Identifiable, Sendable, Codable
     /// PROTOCOL.md "Transport switch"), Relay only applies to both.
     public func settingsValue(blockUDP: Bool, relayOnly: Bool) -> String {
         if blockUDP, self == .wireguard { return "\(title), UDP blocked" }
-        if relayOnly { return "\(title), relay only" }
+        // Tailscale only uses no relay: the developer dial policies do not apply.
+        if relayOnly, self != .tailscale { return "\(title), relay only" }
         return title
     }
 
@@ -187,6 +201,24 @@ public enum UltraConnection: String, CaseIterable, Identifiable, Sendable, Codab
     }
 }
 
+/// Settings → Transport → Tailscale Carrier (RFD 0164 T5): whether a Mac's Tailscale addresses join the
+/// race beside the Wi-Fi paths and the relay. Off by default; off makes no Tailscale call.
+public enum TailnetCarrier: String, CaseIterable, Identifiable, Sendable, Codable {
+    case off
+    case directOnly = "direct-only"
+    case on
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .off: "Off"
+        case .directOnly: "Direct Only"
+        case .on: "On"
+        }
+    }
+}
+
 /// Device-local preferences (SPEC section 9), persisted in `UserDefaults`.
 @MainActor
 @Observable
@@ -212,15 +244,7 @@ public final class SettingsStore {
     public var keyClicks: Bool { didSet { save(keyClicks, "keyClicks") } }
     /// Read by the terminal composer (`CmuxMobilePreferences.terminalJumpToBottom`).
     public var terminalJumpToBottom: Bool { didSet { save(terminalJumpToBottom, "terminalJumpToBottom") } }
-    /// Read by the terminal composer, which also toggles it from its + menu
-    /// (`CmuxMobilePreferences.terminalComposerAutocorrect`).
-    public var terminalComposerAutocorrect: Bool {
-        didSet { save(terminalComposerAutocorrect, "terminalComposerAutocorrect") }
-    }
-    /// Settings → Terminal → Terminal and Chat Toggle (off by default). Read by the workspace tabs
-    /// (`CmuxMobilePreferences.terminalChatToggle`) through the same key.
-    public var terminalChatToggle: Bool { didSet { save(terminalChatToggle, "terminalChatToggle") } }
-    /// Settings → Terminal → Plain Scroll in Full-Screen Apps (on by default). Read by the terminal
+    /// Settings → Terminal → Plain Scroll in Full-Screen Apps (off by default). Read by the terminal
     /// (`CmuxMobilePreferences.terminalPlainScroll`) at each drag through the same key.
     public var terminalPlainScroll: Bool { didSet { save(terminalPlainScroll, "terminalPlainScroll") } }
     /// Settings → Terminal → Zoom Full-Screen Apps (off by default). Read by the terminal
@@ -228,7 +252,7 @@ public final class SettingsStore {
     public var terminalZoomFullScreenApps: Bool {
         didSet { save(terminalZoomFullScreenApps, "terminalZoomFullScreenApps") }
     }
-    /// Settings → Terminal → Find in Whole History (on by default). Read by the terminal
+    /// Settings → Terminal → Find in Whole History (off by default). Read by the terminal
     /// (`CmuxMobilePreferences.terminalHistoryFind`) at each search.
     public var terminalHistoryFind: Bool { didSet { save(terminalHistoryFind, "terminalHistoryFind") } }
     /// Read by the terminal (`CmuxMobilePreferences.predictiveEcho`) through the same key.
@@ -240,7 +264,6 @@ public final class SettingsStore {
     }
     /// Read by the terminal (`CmuxMobilePreferences.terminalFitToPhone`) when a page opens.
     public var terminalFitToPhone: Bool { didSet { save(terminalFitToPhone, "terminalFitToPhone") } }
-    public var terminalPhoneProjection: Bool { didSet { save(terminalPhoneProjection, "terminalPhoneProjection") } }
     /// Settings → Browser → Open New Pages. Read by the workspace tabs
     /// (`BrowserOpenDefault.current`) through the same key when a new browser tab appears.
     public var browserOpenDefault: BrowserOpenDefault { didSet { save(browserOpenDefault.rawValue, "browserOpenDefault") } }
@@ -258,9 +281,16 @@ public final class SettingsStore {
     /// phone and the Mac share a network. Off: always the relay. Read at each dial
     /// (`FFIMacLinkDialer`) through the same key.
     public var lanDirect: Bool { didSet { save(lanDirect, "lanDirect") } }
+    /// Settings → Transport → Tailscale Carrier (off by default). Read at each dial
+    /// (`FFIMacLinkDialer.applyTailnetCarrierToCore`) through the same key.
+    public var tailnetCarrier: TailnetCarrier { didSet { save(tailnetCarrier.rawValue, "tailnetCarrier") } }
     /// Settings → Transport → Quiet Cloud Connections (off by default). Read by the Cloud pages
     /// (`CmuxMobilePreferences.quietCloudConnect`) through the same key.
     public var quietCloudConnect: Bool { didSet { save(quietCloudConnect, "quietCloudConnect") } }
+    /// Settings → Transport → Fall Back to WireGuard (off by default): with Tailscale only, a dial
+    /// that finds Tailscale off (on the iPhone or the Mac) uses the built-in WireGuard instead of
+    /// failing. Read at each dial (`TailscaleOnly.fallsBack`) through the same key.
+    public var tailscaleFallback: Bool { didSet { save(tailscaleFallback, "tailscaleFallback") } }
     /// Settings → Transport → Agent CLI Screen Changes (off by default): agent CLI terminals
     /// come as cell deltas (`agent-cli-hybrid-v1`). Read at each terminal attach.
     public var agentCLIHybrid: Bool { didSet { save(agentCLIHybrid, "agentCLIHybrid") } }
@@ -301,35 +331,34 @@ public final class SettingsStore {
         self.defaults = defaults
         func string(_ key: String) -> String? { defaults.string(forKey: "cmuxMobile.settings.\(key)") }
         func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: "cmuxMobile.settings.\(key)") as? Bool ?? fallback }
+        // Before any read below or a terminal page's: a Fit to Phone "off" from the projection
+        // era no longer keeps a terminal projected (the original terminal, Leo 2026-11-30).
+        TerminalFitDefault.forgetProjectionEraChoices(defaults)
         // A saved choice stays; an install that never chose gets WireGuard
         // (it used to get WebRTC; verify/hybrid-link.md).
         transport = string("transport").flatMap(TransportKind.init(rawValue:)) ?? .fallback
         appearance = string("appearance").flatMap(AppearanceMode.init(rawValue:)) ?? .system
-        hapticsEnabled = bool("hapticsEnabled", false)
+        hapticsEnabled = bool("hapticsEnabled", true)
         terminalFontSize = defaults.object(forKey: "cmuxMobile.settings.terminalFontSize") as? Int ?? Self.defaultTerminalFontSize
         dismissKeyboardAfterSend = bool("dismissKeyboardAfterSend", true)
         swipeDownCollapsesComposer = defaults.object(forKey: "cmuxMobile.settings.swipeDownCollapsesComposer") == nil
             ? false : defaults.bool(forKey: "cmuxMobile.settings.swipeDownCollapsesComposer")
         followUp = string("followUp").flatMap(FollowUpBehavior.init(rawValue:)) ?? .queue
         wrapCode = bool("wrapCode", false)
-        keyClicks = bool("keyClicks", false)
+        keyClicks = bool("keyClicks", true)
         // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string
         // (CmuxMobilePreferences.terminalJumpToBottom reads the key the same way).
         terminalJumpToBottom = defaults.object(forKey: "cmuxMobile.settings.terminalJumpToBottom") == nil
             ? true : defaults.bool(forKey: "cmuxMobile.settings.terminalJumpToBottom")
-        terminalComposerAutocorrect = defaults.object(forKey: "cmuxMobile.settings.terminalComposerAutocorrect") == nil
-            ? false : defaults.bool(forKey: "cmuxMobile.settings.terminalComposerAutocorrect")
-        terminalChatToggle = defaults.object(forKey: "cmuxMobile.settings.terminalChatToggle") == nil
-            ? false : defaults.bool(forKey: "cmuxMobile.settings.terminalChatToggle")
         terminalPlainScroll = defaults.object(forKey: "cmuxMobile.settings.terminalPlainScroll") == nil
             ? TerminalScrollDefault.plainScroll : defaults.bool(forKey: "cmuxMobile.settings.terminalPlainScroll")
         terminalZoomFullScreenApps = bool("terminalZoomFullScreenApps", false)
-        terminalHistoryFind = bool("terminalHistoryFind", true)
+        terminalHistoryFind = bool("terminalHistoryFind", false)
         predictiveEcho = bool("predictiveEcho", true)
         predictiveEchoFullScreen = defaults.object(forKey: "cmuxMobile.settings.predictiveEchoFullScreen") == nil
             ? false : defaults.bool(forKey: "cmuxMobile.settings.predictiveEchoFullScreen")
-        terminalFitToPhone = bool("terminalFitToPhone", false)
-        terminalPhoneProjection = bool("terminalPhoneProjection", false)
+        // The terminal's own default (`TerminalFitDefault`): the toggle shows what a page opening now does.
+        terminalFitToPhone = bool("terminalFitToPhone", TerminalFitDefault.fitToPhone)
         browserOpenDefault = string("browserOpenDefault").flatMap(BrowserOpenDefault.init(rawValue:)) ?? BrowserOpenDefault.fallback
         cloudAutoMode = bool("cloudAutoMode", false)
         // The earlier "Ultra mode on cellular" switch: on reads as Always.
@@ -340,7 +369,9 @@ public final class SettingsStore {
         defaults.set(ultra.rawValue, forKey: "cmuxMobile.settings.ultra")
         alignKeepalives = bool("alignKeepalives", false)
         lanDirect = bool("lanDirect", true)
+        tailnetCarrier = string("tailnetCarrier").flatMap(TailnetCarrier.init(rawValue:)) ?? .off
         quietCloudConnect = bool("quietCloudConnect", false)
+        tailscaleFallback = bool("tailscaleFallback", false)
         agentCLIHybrid = bool("agentCLIHybrid", false)
         macScreenOverLink = bool("macScreenOverLink", false)
         // The earlier three switches: Finished off reads as "Only when I'm needed".

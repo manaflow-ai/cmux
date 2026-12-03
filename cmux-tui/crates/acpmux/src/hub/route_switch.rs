@@ -20,13 +20,14 @@ impl Hub {
         let (dir, _) = crate::routes::places(&*self.config.read().await);
         let found = crate::routes::find(dir.as_deref(), route_id)
             .map_err(|e| RpcError::invalid_params(format!("route {route_id}: {}", e.message())))?;
-        found.check_local_launch().map_err(|e| route_error(&e))?;
         if !found.serves(family) {
             return Err(RpcError::invalid_params(format!(
                 "route {route_id} does not serve the {family} harness"
             )));
         }
-        found.check_local_harness(Some(profile)).map_err(|e| route_error(&e))
+        found
+            .check_local_harness(Some(profile))
+            .map_err(|e| gated_route_error(&e, "route.new.local_harness"))
     }
 
     /// The route env of a spawn, applied over `env`: the session's chat
@@ -80,7 +81,6 @@ impl Hub {
             _ => None,
         };
         let Some((id, scope)) = routes::spawn_route(
-            dir.as_deref(),
             &bindings,
             session.unwrap_or_default(),
             workspace,
@@ -99,35 +99,35 @@ impl Hub {
             routes::find(dir.as_deref(), &id)
         }
         .map_err(|e| {
-            route_error(&routes::RouteError::NotFound(format!(
+            gated_route_error(&routes::RouteError::NotFound(format!(
                 "{e}: this {scope}'s route is gone; put its file back in ~/.config/{next}/routes \
                  or pick another account in the chat's Account menu",
                 next = cmux_config::NEXT_DIR
-            )))
+            )), "route.spawn.gone")
         })?;
         if !route.serves(&family) {
             if matches!(scope, "chat" | "profile") {
-                return Err(route_error(&routes::RouteError::BadParams(format!(
-                    "route {id} does not serve the {family} harness"
-                ))));
+                return Err(gated_route_error(
+                    &routes::RouteError::BadParams(format!(
+                        "route {id} does not serve the {family} harness"
+                    )),
+                    "route.spawn.other_family",
+                ));
             }
             return Ok(None);
         }
-        route.check_local_harness(Some(profile)).map_err(|e| route_error(&e))?;
+        route
+            .check_local_harness(Some(profile))
+            .map_err(|e| gated_route_error(&e, "route.spawn.local_harness"))?;
         let home = route.file.account_home.clone().map(PathBuf::from);
         let name = route.name();
         let moved = route.clone();
         let before = route_account::home_var(&family).and_then(|var| env.get(var).cloned());
         let fam = family.clone();
-        let marker_root = self.vm_marker_root();
-        let spawn_env = env.clone();
-        let route_env = tokio::task::spawn_blocking(move || {
-            let gateway = cloud_gateway(&marker_root, &spawn_env);
-            routes::env_for_on(&route, &fam, &state, gateway.as_deref())
-        })
-        .await
-        .map_err(|e| RpcError::internal(e.to_string()))?
-        .map_err(|e| route_error(&e))?;
+        let route_env = tokio::task::spawn_blocking(move || routes::env_for(&route, &fam, &state))
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?
+            .map_err(|e| gated_route_error(&e, "route.spawn.env"))?;
         routes::apply(env, &route_env);
         let chatgpt = moved.file.kind == routes::RouteKind::ChatgptPlan;
         if chatgpt {
@@ -486,15 +486,11 @@ impl Hub {
             // where it is.
             let family = crate::config::derive_family(&meta.harness, profile);
             let state2 = state.clone();
-            let marker_root = self.vm_marker_root();
             let found = found.clone();
-            tokio::task::spawn_blocking(move || {
-                let gateway = cloud_gateway(&marker_root, &Default::default());
-                routes::env_for_on(&found, &family, &state2, gateway.as_deref())
-            })
-            .await
-            .map_err(|e| RpcError::internal(e.to_string()))?
-            .map_err(|e| route_error(&e))?;
+            tokio::task::spawn_blocking(move || routes::env_for(&found, &family, &state2))
+                .await
+                .map_err(|e| RpcError::internal(e.to_string()))?
+                .map_err(|e| route_error(&e))?;
         }
         if let (Some(found), Some(profile)) = (&found, &profile)
             && route_account::has_home(&meta)
@@ -607,17 +603,8 @@ impl Hub {
         self.child_for(session).await.map(|_| ())
     }
 
-    /// A restart left for a turn's end (a route switch, an update's `restart_harnesses`, an
-    /// unproven host's `restart_unproven`) when work runs below the chat as its turn ends
-    /// (`idle.rs` `holds_work_below`: a background subagent or process, a sub-session at work),
-    /// which the harness's exit would end: it waits. The agent restarts once nothing runs in it
-    /// (`Session::respawn_when_quiet`), or at the end of a later turn that leaves nothing below;
-    /// `route_switch` stays set for that turn. True when it waits.
-    ///
-    /// Before, the turn's end restarted it whatever ran below, though `restart_harnesses` says
-    /// such a session keeps its agent: on cosmic-gray (2026-11-26) a coordinator's agent ended at
-    /// 11:54, 12:19, 12:39 and 13:38Z, each at its first turn end after a cmux NIGHTLY install
-    /// and the restart that followed, and about 15 background subagents with it each time.
+    /// Defer a route switch or harness update at turn end while its child still hosts work.
+    /// The quiet reaper can take over once the work ends, or a later turn can finish the switch.
     pub(super) fn restart_waits_for_work_below(self: &Arc<Self>, session: &Session) -> bool {
         if !self.holds_work_below(session) {
             return false;
@@ -707,30 +694,15 @@ impl Hub {
 impl Hub {
     /// An adopted agent whose host (an older build) recorded no caller token
     /// cannot prove its session, so its sub-session tools are refused. It
-    /// restarts as `acpmux session restart` asks, in the same conversation
-    /// and keeping its sub-sessions, once it is between turns: a recovered
-    /// turn ends its process when it ends (`hosts.rs`), a later turn moves it
-    /// before the next one (`turns.rs`), and an idle agent ends now and starts
-    /// again at its next prompt. Never during a turn or an open permission
-    /// prompt.
+    /// hibernates only after the idle gates and process census find no work. The next
+    /// prompt starts it with a caller token on the same conversation, keeping its
+    /// sub-sessions. A turn ending alone is not proof that it is quiet.
     pub(super) fn restart_unproven(self: &Arc<Self>, session: &Arc<Session>, proven: bool) {
         if proven {
             return;
         }
-        tracing::info!(session = %session.id, "adopted agent has no caller token this daemon knows (an older host build): restarting it between turns for its sub-session tools");
-        session.route_switch.store(true, Ordering::SeqCst);
-        let hub = self.clone();
-        let session = session.clone();
-        tokio::spawn(async move {
-            let _turn = session.turn_lock.lock().await;
-            if hub.route_child_is_idle(&session)
-                && !session.read_meta(super::credentials::claude_login_needs_restart)
-                && !hub.restart_waits_for_work_below(&session)
-                && session.route_switch.swap(false, Ordering::SeqCst)
-            {
-                hub.detach_child(&session).await;
-            }
-        });
+        tracing::info!(session = %session.id, "adopted agent has no caller token this daemon knows (an older host build): waiting for quiet to restart it for its sub-session tools");
+        self.respawn_when_quiet_required(session);
     }
 }
 
@@ -747,7 +719,6 @@ fn local_chatgpt_route(
         return None;
     }
     let (id, _) = routes::spawn_route(
-        dir,
         &routes::bindings(home),
         &meta.id,
         meta.session_env.get("CMUX_WORKSPACE_ID").map(String::as_str),
@@ -813,7 +784,6 @@ impl Hub {
         // The route the spawn ran on (`routes::spawn_route`); a profile's own only for codex,
         // whose logins this moves between.
         let bound = routes::spawn_route(
-            dir.as_deref(),
             &routes::bindings(&state),
             &session.id,
             workspace,
@@ -878,9 +848,9 @@ impl Hub {
                     session,
                     "mux",
                     "route_changed",
-                    json!({"from": id, "to": next.id, "when": "after-turn", "reason": "fallback"}),
+                    json!({"from": id, "to": next.id, "when": "when-quiet", "reason": "fallback"}),
                 );
-                session.route_switch.store(true, Ordering::SeqCst);
+                self.respawn_when_quiet_required(session);
                 out.set_path(&["fallback", "applied"], json!(true));
             }
         }
@@ -951,25 +921,41 @@ pub(crate) fn route_error(e: &routes::RouteError) -> RpcError {
         other => RpcError::invalid_params(other.message().to_owned()),
     };
     match e.reason() {
-        Some(reason) => base.with_data(json!({"reason": reason})),
+        // A route refusal names its check, as `spawn::claude_route_unavailable` does: a start
+        // whose new machine is deleted next leaves nothing else that says which check fired
+        // (production probe 2026-11-29 10:00Z refused with no gate on an image with #66356).
+        Some(reason) => base.with_data(match route_gate(e) {
+            Some(gate) => json!({"reason": reason, "gate": gate}),
+            None => json!({"reason": reason}),
+        }),
         None => base,
     }
 }
 
-/// This machine's model plane origin when it is a cmux Cloud machine
-/// (`routes::cloud_gateway_origin`), read with the spawn's env over the daemon's.
-fn cloud_gateway(
-    root: &std::path::Path,
-    env: &std::collections::BTreeMap<String, String>,
-) -> Option<String> {
-    let var =
-        |k: &str| env.get(k).cloned().or_else(|| std::env::var(k).ok()).filter(|v| !v.is_empty());
-    let home =
-        var("HOME").map(std::path::PathBuf::from).or_else(dirs::home_dir).unwrap_or_default();
-    routes::cloud_gateway_origin(root, &home, &var)
+/// [`route_error`] that also names the check that refused (`data.gate`, a code of lowercase
+/// letters, `.` and `_`), as `spawn::claude_route_unavailable` does: a spawn's route refusal
+/// reaches the app as `agent_session.route_unavailable` whatever its `route.*` reason, and
+/// without a gate it could not say which check refused (production start matrix, run
+/// 46249053113, 2026-11-29: "Claude's model route isn't available" with no gate).
+pub(crate) fn gated_route_error(e: &routes::RouteError, gate: &'static str) -> RpcError {
+    let error = route_error(e);
+    match e.reason() {
+        Some(reason) => error.with_data(json!({"reason": reason, "gate": gate})),
+        None => error,
+    }
 }
 
-#[cfg(test)]
+/// The check behind a `route.*` refusal (a code of lowercase, `.` and `_`, as the start passes on).
+fn route_gate(e: &routes::RouteError) -> Option<&'static str> {
+    match e {
+        routes::RouteError::Unavailable(_) => Some("route.binding.unavailable"),
+        routes::RouteError::NotFound(_) => Some("route.binding.not_found"),
+        routes::RouteError::BadParams(_) => Some("route.binding.invalid"),
+        _ => None,
+    }
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "route_switch_route_failure_tests.rs"]
 mod route_failure_tests;
 
@@ -979,12 +965,13 @@ fn subscription_error(reason: &'static str) -> RpcError {
 
 fn connection_error(reason: &str, provider: &str) -> RpcError {
     let message = match reason {
+        // retry-prompt-ok: only the person can sign in again
         "reauth_required" | "signed_out" => format!("Reconnect {provider} in Settings > Models."),
         "keychain_locked" => format!("Unlock your Mac's keychain to use {provider}."),
         "keychain_other_build" => {
             crate::subscription_store::Error::KeychainOtherBuild.message().into()
         }
-        "network" => format!("{provider} is offline. Try again when you are connected."),
+        "network" => format!("{provider} is offline."),
         _ => format!("{provider} is temporarily unavailable."),
     };
     RpcError::invalid_params(message).with_data(json!({"reason": reason}))

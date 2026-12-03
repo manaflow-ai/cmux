@@ -1031,6 +1031,94 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "terminal_incarnation", true, "\"value\"")
 	})
+	t.Run("ColumnDock.AllowTabs", func(t *testing.T) {
+		var missing ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.AllowTabs != nil {
+			t.Fatal("AllowTabs did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "allow_tabs", false, "")
+		var nullValue ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\",\"allow_tabs\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field allow_tabs accepted null")
+		}
+		var presentValue ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\",\"allow_tabs\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.AllowTabs == nil {
+			t.Fatal("AllowTabs lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "allow_tabs", true, "true")
+	})
+	t.Run("ColumnDock.Permanent", func(t *testing.T) {
+		var missing ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Permanent != nil {
+			t.Fatal("Permanent did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "permanent", false, "")
+		var nullValue ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\",\"permanent\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field permanent accepted null")
+		}
+		var presentValue ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\",\"permanent\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Permanent == nil {
+			t.Fatal("Permanent lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "permanent", true, "true")
+	})
+	t.Run("ColumnDock.Pinned", func(t *testing.T) {
+		var missing ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Pinned != nil {
+			t.Fatal("Pinned did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "pinned", false, "")
+		var nullValue ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\",\"pinned\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field pinned accepted null")
+		}
+		var presentValue ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\",\"pinned\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Pinned == nil {
+			t.Fatal("Pinned lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "pinned", true, "true")
+	})
+	t.Run("ColumnDock.Role", func(t *testing.T) {
+		var missing ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Role != nil {
+			t.Fatal("Role did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "role", false, "")
+		var nullValue ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\",\"role\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field role accepted null")
+		}
+		var presentValue ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\",\"role\":\"agent_chat\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Role == nil {
+			t.Fatal("Role lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "role", true, "\"agent_chat\"")
+	})
 	t.Run("ColumnPin.Role", func(t *testing.T) {
 		var missing ColumnPin
 		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"mode\":\"value\"}"), &missing); err != nil {
@@ -3225,13 +3313,13 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("non-nullable field dock accepted null")
 		}
 		var presentValue LayoutColumnNode
-		if err := json.Unmarshal([]byte("{\"id\":1,\"layout\":{\"pane\":1,\"type\":\"leaf\"},\"width\":1.5,\"dock\":{\"value\":true}}"), &presentValue); err != nil {
+		if err := json.Unmarshal([]byte("{\"id\":1,\"layout\":{\"pane\":1,\"type\":\"leaf\"},\"width\":1.5,\"dock\":{\"edge\":\"left\",\"mode\":\"docked\"}}"), &presentValue); err != nil {
 			t.Fatal(err)
 		}
 		if presentValue.Dock == nil {
 			t.Fatal("Dock lost its value")
 		}
-		assertGeneratedFieldJSON(t, presentValue, "dock", true, "{\"value\":true}")
+		assertGeneratedFieldJSON(t, presentValue, "dock", true, "{\"edge\":\"left\",\"mode\":\"docked\"}")
 	})
 	t.Run("LayoutColumnNode.Rows", func(t *testing.T) {
 		var missing LayoutColumnNode
@@ -4426,6 +4514,50 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("PID did not preserve a required value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "pid", true, "1")
+	})
+	t.Run("ProgramResumeRecord.Cwd", func(t *testing.T) {
+		var missing ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd_from_key\":true,\"exited_at_ms\":null,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":\"value\"}"), &missing); err == nil {
+			t.Fatal("missing required nullable field cwd decoded successfully")
+		}
+		var nullValue ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd\":null,\"cwd_from_key\":true,\"exited_at_ms\":null,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":\"value\"}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Cwd.IsSet() || !nullValue.Cwd.IsNull() {
+			t.Fatal("Cwd did not preserve required null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "cwd", true, "null")
+		var presentValue ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd\":\"value\",\"cwd_from_key\":true,\"exited_at_ms\":null,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Cwd.Get(); !ok {
+			t.Fatal("Cwd did not preserve a required value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "cwd", true, "\"value\"")
+	})
+	t.Run("ProgramResumeRecord.ExitedAtMs", func(t *testing.T) {
+		var missing ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd\":null,\"cwd_from_key\":true,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":\"value\"}"), &missing); err == nil {
+			t.Fatal("missing required nullable field exited_at_ms decoded successfully")
+		}
+		var nullValue ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd\":null,\"cwd_from_key\":true,\"exited_at_ms\":null,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":\"value\"}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.ExitedAtMs.IsSet() || !nullValue.ExitedAtMs.IsNull() {
+			t.Fatal("ExitedAtMs did not preserve required null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "exited_at_ms", true, "null")
+		var presentValue ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd\":null,\"cwd_from_key\":true,\"exited_at_ms\":1,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.ExitedAtMs.Get(); !ok {
+			t.Fatal("ExitedAtMs did not preserve a required value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "exited_at_ms", true, "1")
 	})
 	t.Run("RemoteHostAppPermissions.Accessibility", func(t *testing.T) {
 		var missing RemoteHostAppPermissions
@@ -25275,6 +25407,58 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "since", true, "{\"epoch\":\"value\",\"seq\":1}")
 	})
+	t.Run("LiveAutoRequest.Worktree", func(t *testing.T) {
+		var missing LiveAutoRequest
+		if err := json.Unmarshal([]byte("{\"op\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Worktree.IsAbsent() {
+			t.Fatal("Worktree did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "worktree", false, "")
+		var nullValue LiveAutoRequest
+		if err := json.Unmarshal([]byte("{\"op\":\"value\",\"worktree\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Worktree.IsNull() {
+			t.Fatal("Worktree did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "worktree", true, "null")
+		var presentValue LiveAutoRequest
+		if err := json.Unmarshal([]byte("{\"op\":\"value\",\"worktree\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Worktree.Get(); !ok {
+			t.Fatal("Worktree did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "worktree", true, "\"value\"")
+	})
+	t.Run("LiveAutoOptions.Worktree", func(t *testing.T) {
+		var missing LiveAutoOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Worktree.IsAbsent() {
+			t.Fatal("Worktree did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "worktree", false, "")
+		var nullValue LiveAutoOptions
+		if err := json.Unmarshal([]byte("{\"worktree\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Worktree.IsNull() {
+			t.Fatal("Worktree did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "worktree", true, "null")
+		var presentValue LiveAutoOptions
+		if err := json.Unmarshal([]byte("{\"worktree\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Worktree.Get(); !ok {
+			t.Fatal("Worktree did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "worktree", true, "\"value\"")
+	})
 	t.Run("MintTerminalRendererRequest.TtlMs", func(t *testing.T) {
 		var missing MintTerminalRendererRequest
 		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err != nil {
@@ -33833,6 +34017,58 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "size", true, "1")
 	})
+	t.Run("ProgramResumeRecordsRequest.TerminalID", func(t *testing.T) {
+		var missing ProgramResumeRecordsRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.TerminalID.IsAbsent() {
+			t.Fatal("TerminalID did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "terminal_id", false, "")
+		var nullValue ProgramResumeRecordsRequest
+		if err := json.Unmarshal([]byte("{\"terminal_id\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.TerminalID.IsNull() {
+			t.Fatal("TerminalID did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "terminal_id", true, "null")
+		var presentValue ProgramResumeRecordsRequest
+		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.TerminalID.Get(); !ok {
+			t.Fatal("TerminalID did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "terminal_id", true, "\"value\"")
+	})
+	t.Run("ProgramResumeRecordsOptions.TerminalID", func(t *testing.T) {
+		var missing ProgramResumeRecordsOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.TerminalID.IsAbsent() {
+			t.Fatal("TerminalID did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "terminal_id", false, "")
+		var nullValue ProgramResumeRecordsOptions
+		if err := json.Unmarshal([]byte("{\"terminal_id\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.TerminalID.IsNull() {
+			t.Fatal("TerminalID did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "terminal_id", true, "null")
+		var presentValue ProgramResumeRecordsOptions
+		if err := json.Unmarshal([]byte("{\"terminal_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.TerminalID.Get(); !ok {
+			t.Fatal("TerminalID did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "terminal_id", true, "\"value\"")
+	})
 	t.Run("PutFrontendProjectionRequest.ExpectedGeneration", func(t *testing.T) {
 		var missing PutFrontendProjectionRequest
 		if err := json.Unmarshal([]byte("{\"frontend\":\"value\",\"projection\":null,\"schema_version\":1,\"scope\":\"value\",\"subject_key\":\"value\"}"), &missing); err != nil {
@@ -34656,6 +34892,58 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Counts did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "counts", true, "true")
+	})
+	t.Run("RecordNotificationDeliveryRequest.Reason", func(t *testing.T) {
+		var missing RecordNotificationDeliveryRequest
+		if err := json.Unmarshal([]byte("{\"desktop\":\"value\",\"notification\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Reason.IsAbsent() {
+			t.Fatal("Reason did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "reason", false, "")
+		var nullValue RecordNotificationDeliveryRequest
+		if err := json.Unmarshal([]byte("{\"desktop\":\"value\",\"notification\":1,\"reason\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Reason.IsNull() {
+			t.Fatal("Reason did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "reason", true, "null")
+		var presentValue RecordNotificationDeliveryRequest
+		if err := json.Unmarshal([]byte("{\"desktop\":\"value\",\"notification\":1,\"reason\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Reason.Get(); !ok {
+			t.Fatal("Reason did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "reason", true, "\"value\"")
+	})
+	t.Run("RecordNotificationDeliveryOptions.Reason", func(t *testing.T) {
+		var missing RecordNotificationDeliveryOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Reason.IsAbsent() {
+			t.Fatal("Reason did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "reason", false, "")
+		var nullValue RecordNotificationDeliveryOptions
+		if err := json.Unmarshal([]byte("{\"reason\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Reason.IsNull() {
+			t.Fatal("Reason did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "reason", true, "null")
+		var presentValue RecordNotificationDeliveryOptions
+		if err := json.Unmarshal([]byte("{\"reason\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Reason.Get(); !ok {
+			t.Fatal("Reason did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "reason", true, "\"value\"")
 	})
 	t.Run("RegisterBrowserProviderRequest.BearerToken", func(t *testing.T) {
 		var missing RegisterBrowserProviderRequest
@@ -45705,6 +45993,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "name", true, "\"value\"")
 	})
+	t.Run("VaultEnvRequest.Params", func(t *testing.T) {
+		var missing VaultEnvRequest
+		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"action\":\"value\",\"platform_origin\":\"value\"}"), &missing); err == nil {
+			t.Fatal("missing required nullable field params decoded successfully")
+		}
+		var nullValue VaultEnvRequest
+		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"action\":\"value\",\"params\":null,\"platform_origin\":\"value\"}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Params.IsSet() || !nullValue.Params.IsNull() {
+			t.Fatal("Params did not preserve required null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "params", true, "null")
+		var presentValue VaultEnvRequest
+		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"action\":\"value\",\"params\":{\"value\":true},\"platform_origin\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Params.Get(); !ok {
+			t.Fatal("Params did not preserve a required value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "params", true, "{\"value\":true}")
+	})
 	t.Run("WSListenRequest.AllowOrigin", func(t *testing.T) {
 		var missing WSListenRequest
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -49432,6 +49742,18 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 			t.Fatal("missing required field viewing decoded successfully")
 		}
 	})
+	t.Run("ColumnDock.Edge", func(t *testing.T) {
+		var decoded ColumnDock
+		if err := json.Unmarshal([]byte("{\"mode\":\"docked\"}"), &decoded); err == nil {
+			t.Fatal("missing required field edge decoded successfully")
+		}
+	})
+	t.Run("ColumnDock.Mode", func(t *testing.T) {
+		var decoded ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\"}"), &decoded); err == nil {
+			t.Fatal("missing required field mode decoded successfully")
+		}
+	})
 	t.Run("ColumnPin.Edge", func(t *testing.T) {
 		var decoded ColumnPin
 		if err := json.Unmarshal([]byte("{\"mode\":\"value\"}"), &decoded); err == nil {
@@ -50924,6 +51246,60 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 		var decoded ProcessInfoResult
 		if err := json.Unmarshal([]byte("{\"command\":null,\"cwd\":null}"), &decoded); err == nil {
 			t.Fatal("missing required field pid decoded successfully")
+		}
+	})
+	t.Run("ProgramResumeRecord.AcceptedAtMs", func(t *testing.T) {
+		var decoded ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"argv\":[],\"cwd\":null,\"cwd_from_key\":true,\"exited_at_ms\":null,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field accepted_at_ms decoded successfully")
+		}
+	})
+	t.Run("ProgramResumeRecord.Argv", func(t *testing.T) {
+		var decoded ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"cwd\":null,\"cwd_from_key\":true,\"exited_at_ms\":null,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field argv decoded successfully")
+		}
+	})
+	t.Run("ProgramResumeRecord.Cwd", func(t *testing.T) {
+		var decoded ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd_from_key\":true,\"exited_at_ms\":null,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field cwd decoded successfully")
+		}
+	})
+	t.Run("ProgramResumeRecord.CwdFromKey", func(t *testing.T) {
+		var decoded ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd\":null,\"exited_at_ms\":null,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field cwd_from_key decoded successfully")
+		}
+	})
+	t.Run("ProgramResumeRecord.ExitedAtMs", func(t *testing.T) {
+		var decoded ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd\":null,\"cwd_from_key\":true,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field exited_at_ms decoded successfully")
+		}
+	})
+	t.Run("ProgramResumeRecord.OwnerPID", func(t *testing.T) {
+		var decoded ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd\":null,\"cwd_from_key\":true,\"exited_at_ms\":null,\"state\":\"value\",\"terminal_id\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field owner_pid decoded successfully")
+		}
+	})
+	t.Run("ProgramResumeRecord.State", func(t *testing.T) {
+		var decoded ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd\":null,\"cwd_from_key\":true,\"exited_at_ms\":null,\"owner_pid\":1,\"terminal_id\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field state decoded successfully")
+		}
+	})
+	t.Run("ProgramResumeRecord.TerminalID", func(t *testing.T) {
+		var decoded ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd\":null,\"cwd_from_key\":true,\"exited_at_ms\":null,\"owner_pid\":1,\"state\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field terminal_id decoded successfully")
+		}
+	})
+	t.Run("ProgramResumeRecordsResult.Records", func(t *testing.T) {
+		var decoded ProgramResumeRecordsResult
+		if err := json.Unmarshal([]byte("{}"), &decoded); err == nil {
+			t.Fatal("missing required field records decoded successfully")
 		}
 	})
 	t.Run("ProviderWorkspaceMutationResult.Key", func(t *testing.T) {
@@ -55696,6 +56072,12 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 			t.Fatal("missing required field groups decoded successfully")
 		}
 	})
+	t.Run("LiveAutoRequest.Op", func(t *testing.T) {
+		var decoded LiveAutoRequest
+		if err := json.Unmarshal([]byte("{}"), &decoded); err == nil {
+			t.Fatal("missing required field op decoded successfully")
+		}
+	})
 	t.Run("MarkWorkspacesProviderManagedRequest.Authority", func(t *testing.T) {
 		var decoded MarkWorkspacesProviderManagedRequest
 		if err := json.Unmarshal([]byte("{}"), &decoded); err == nil {
@@ -56210,6 +56592,18 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 		var decoded ReattachViewRequest
 		if err := json.Unmarshal([]byte("{}"), &decoded); err == nil {
 			t.Fatal("missing required field surface decoded successfully")
+		}
+	})
+	t.Run("RecordNotificationDeliveryRequest.Desktop", func(t *testing.T) {
+		var decoded RecordNotificationDeliveryRequest
+		if err := json.Unmarshal([]byte("{\"notification\":1}"), &decoded); err == nil {
+			t.Fatal("missing required field desktop decoded successfully")
+		}
+	})
+	t.Run("RecordNotificationDeliveryRequest.Notification", func(t *testing.T) {
+		var decoded RecordNotificationDeliveryRequest
+		if err := json.Unmarshal([]byte("{\"desktop\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field notification decoded successfully")
 		}
 	})
 	t.Run("RegisterBrowserProviderRequest.Authentication", func(t *testing.T) {
@@ -57056,6 +57450,30 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 		var decoded URLOpenSubscribeRequest
 		if err := json.Unmarshal([]byte("{}"), &decoded); err == nil {
 			t.Fatal("missing required field terminal_ids decoded successfully")
+		}
+	})
+	t.Run("VaultEnvRequest.AccessToken", func(t *testing.T) {
+		var decoded VaultEnvRequest
+		if err := json.Unmarshal([]byte("{\"action\":\"value\",\"params\":null,\"platform_origin\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field access_token decoded successfully")
+		}
+	})
+	t.Run("VaultEnvRequest.Action", func(t *testing.T) {
+		var decoded VaultEnvRequest
+		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"params\":null,\"platform_origin\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field action decoded successfully")
+		}
+	})
+	t.Run("VaultEnvRequest.Params", func(t *testing.T) {
+		var decoded VaultEnvRequest
+		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"action\":\"value\",\"platform_origin\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field params decoded successfully")
+		}
+	})
+	t.Run("VaultEnvRequest.PlatformOrigin", func(t *testing.T) {
+		var decoded VaultEnvRequest
+		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"action\":\"value\",\"params\":null}"), &decoded); err == nil {
+			t.Fatal("missing required field platform_origin decoded successfully")
 		}
 	})
 	t.Run("VTStateRequest.Surface", func(t *testing.T) {
@@ -59341,6 +59759,18 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 			t.Fatal("required non-nullable field viewing accepted null")
 		}
 	})
+	t.Run("ColumnDock.Edge", func(t *testing.T) {
+		var decoded ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":null,\"mode\":\"docked\"}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field edge accepted null")
+		}
+	})
+	t.Run("ColumnDock.Mode", func(t *testing.T) {
+		var decoded ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field mode accepted null")
+		}
+	})
 	t.Run("ColumnPin.Edge", func(t *testing.T) {
 		var decoded ColumnPin
 		if err := json.Unmarshal([]byte("{\"edge\":null,\"mode\":\"value\"}"), &decoded); err == nil {
@@ -60719,6 +61149,48 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 		var decoded PingResult
 		if err := json.Unmarshal([]byte("{\"ok\":true,\"protocol\":1,\"version\":null}"), &decoded); err == nil {
 			t.Fatal("required non-nullable field version accepted null")
+		}
+	})
+	t.Run("ProgramResumeRecord.AcceptedAtMs", func(t *testing.T) {
+		var decoded ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":null,\"argv\":[],\"cwd\":null,\"cwd_from_key\":true,\"exited_at_ms\":null,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field accepted_at_ms accepted null")
+		}
+	})
+	t.Run("ProgramResumeRecord.Argv", func(t *testing.T) {
+		var decoded ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":null,\"cwd\":null,\"cwd_from_key\":true,\"exited_at_ms\":null,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field argv accepted null")
+		}
+	})
+	t.Run("ProgramResumeRecord.CwdFromKey", func(t *testing.T) {
+		var decoded ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd\":null,\"cwd_from_key\":null,\"exited_at_ms\":null,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field cwd_from_key accepted null")
+		}
+	})
+	t.Run("ProgramResumeRecord.OwnerPID", func(t *testing.T) {
+		var decoded ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd\":null,\"cwd_from_key\":true,\"exited_at_ms\":null,\"owner_pid\":null,\"state\":\"value\",\"terminal_id\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field owner_pid accepted null")
+		}
+	})
+	t.Run("ProgramResumeRecord.State", func(t *testing.T) {
+		var decoded ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd\":null,\"cwd_from_key\":true,\"exited_at_ms\":null,\"owner_pid\":1,\"state\":null,\"terminal_id\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field state accepted null")
+		}
+	})
+	t.Run("ProgramResumeRecord.TerminalID", func(t *testing.T) {
+		var decoded ProgramResumeRecord
+		if err := json.Unmarshal([]byte("{\"accepted_at_ms\":1,\"argv\":[],\"cwd\":null,\"cwd_from_key\":true,\"exited_at_ms\":null,\"owner_pid\":1,\"state\":\"value\",\"terminal_id\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field terminal_id accepted null")
+		}
+	})
+	t.Run("ProgramResumeRecordsResult.Records", func(t *testing.T) {
+		var decoded ProgramResumeRecordsResult
+		if err := json.Unmarshal([]byte("{\"records\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field records accepted null")
 		}
 	})
 	t.Run("ProviderWorkspaceMutationResult.Key", func(t *testing.T) {
@@ -64915,6 +65387,12 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 			t.Fatal("required non-nullable field groups accepted null")
 		}
 	})
+	t.Run("LiveAutoRequest.Op", func(t *testing.T) {
+		var decoded LiveAutoRequest
+		if err := json.Unmarshal([]byte("{\"op\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field op accepted null")
+		}
+	})
 	t.Run("MarkWorkspacesProviderManagedRequest.Authority", func(t *testing.T) {
 		var decoded MarkWorkspacesProviderManagedRequest
 		if err := json.Unmarshal([]byte("{\"authority\":null}"), &decoded); err == nil {
@@ -65405,6 +65883,18 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 		var decoded ReattachViewRequest
 		if err := json.Unmarshal([]byte("{\"surface\":null}"), &decoded); err == nil {
 			t.Fatal("required non-nullable field surface accepted null")
+		}
+	})
+	t.Run("RecordNotificationDeliveryRequest.Desktop", func(t *testing.T) {
+		var decoded RecordNotificationDeliveryRequest
+		if err := json.Unmarshal([]byte("{\"desktop\":null,\"notification\":1}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field desktop accepted null")
+		}
+	})
+	t.Run("RecordNotificationDeliveryRequest.Notification", func(t *testing.T) {
+		var decoded RecordNotificationDeliveryRequest
+		if err := json.Unmarshal([]byte("{\"desktop\":\"value\",\"notification\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field notification accepted null")
 		}
 	})
 	t.Run("RegisterBrowserProviderRequest.Authentication", func(t *testing.T) {
@@ -66233,6 +66723,24 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 		var decoded URLOpenSubscribeRequest
 		if err := json.Unmarshal([]byte("{\"terminal_ids\":null}"), &decoded); err == nil {
 			t.Fatal("required non-nullable field terminal_ids accepted null")
+		}
+	})
+	t.Run("VaultEnvRequest.AccessToken", func(t *testing.T) {
+		var decoded VaultEnvRequest
+		if err := json.Unmarshal([]byte("{\"access_token\":null,\"action\":\"value\",\"params\":null,\"platform_origin\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field access_token accepted null")
+		}
+	})
+	t.Run("VaultEnvRequest.Action", func(t *testing.T) {
+		var decoded VaultEnvRequest
+		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"action\":null,\"params\":null,\"platform_origin\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field action accepted null")
+		}
+	})
+	t.Run("VaultEnvRequest.PlatformOrigin", func(t *testing.T) {
+		var decoded VaultEnvRequest
+		if err := json.Unmarshal([]byte("{\"access_token\":\"value\",\"action\":\"value\",\"params\":null,\"platform_origin\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field platform_origin accepted null")
 		}
 	})
 	t.Run("VTStateRequest.Surface", func(t *testing.T) {
@@ -67900,6 +68408,24 @@ func TestGeneratedConstrainedFieldsRejectUnknownValues(t *testing.T) {
 			t.Fatal("invalid constrained field closed decoded successfully")
 		}
 	})
+	t.Run("ColumnDock.Edge", func(t *testing.T) {
+		var decoded ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"__cmux_invalid__\",\"mode\":\"docked\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field edge decoded successfully")
+		}
+	})
+	t.Run("ColumnDock.Mode", func(t *testing.T) {
+		var decoded ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"__cmux_invalid__\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field mode decoded successfully")
+		}
+	})
+	t.Run("ColumnDock.Role", func(t *testing.T) {
+		var decoded ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\",\"role\":\"__cmux_invalid__\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field role decoded successfully")
+		}
+	})
 	t.Run("ConversationThreadSummary.Status", func(t *testing.T) {
 		var decoded ConversationThreadSummary
 		if err := json.Unmarshal([]byte("{\"authors\":[],\"last_reply_at\":null,\"last_reply_seq\":null,\"reply_count\":1,\"root\":\"value\",\"status\":\"__cmux_invalid__\"}"), &decoded); err == nil {
@@ -68784,6 +69310,37 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 		decoded.Closed = bool(false)
 		if _, err := json.Marshal(decoded); err == nil {
 			t.Fatal("invalid constrained field closed encoded successfully")
+		}
+	})
+	t.Run("ColumnDock.Edge", func(t *testing.T) {
+		var decoded ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\"}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		decoded.Edge = ColumnDockEdge("__cmux_invalid__")
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field edge encoded successfully")
+		}
+	})
+	t.Run("ColumnDock.Mode", func(t *testing.T) {
+		var decoded ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\"}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		decoded.Mode = ColumnDockMode("__cmux_invalid__")
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field mode encoded successfully")
+		}
+	})
+	t.Run("ColumnDock.Role", func(t *testing.T) {
+		var decoded ColumnDock
+		if err := json.Unmarshal([]byte("{\"edge\":\"left\",\"mode\":\"docked\"}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		invalidValue := ColumnDockRole("__cmux_invalid__")
+		decoded.Role = &invalidValue
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field role encoded successfully")
 		}
 	})
 	t.Run("ConversationThreadSummary.Status", func(t *testing.T) {
@@ -70082,12 +70639,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 1972
-	generatedOptionalNullableFieldCount    = 1365
-	generatedRequiredNullableFieldCount    = 178
-	generatedOptionalNonnullableFieldCount = 429
-	generatedRequiredFieldCount            = 1667
-	generatedRequiredNonnullableFieldCount = 1489
-	generatedConstrainedFieldCount         = 139
-	generatedEncodedConstrainedFieldCount  = 139
+	generatedFieldShapeCount               = 1985
+	generatedOptionalNullableFieldCount    = 1371
+	generatedRequiredNullableFieldCount    = 181
+	generatedOptionalNonnullableFieldCount = 433
+	generatedRequiredFieldCount            = 1685
+	generatedRequiredNonnullableFieldCount = 1504
+	generatedConstrainedFieldCount         = 142
+	generatedEncodedConstrainedFieldCount  = 142
 )

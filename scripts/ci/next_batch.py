@@ -50,6 +50,9 @@ BRANCH_PREFIX = "next-batch/"
 WORKFLOW = "cmux-next-batch.yml"
 HEAVY_WORKFLOW = "cmux-next.yml"
 TUI_WORKFLOW = "cmux-tui-artifacts.yml"
+# Re-pins the app FFI after a merge; its push trigger never fires for a job-token
+# merge, so after_landing dispatches it (a no-op when nothing newer is published).
+REPIN_WORKFLOW = "app-ffi-repin.yml"
 # A group's extra lanes (docs/ci/cmux-next-batch.md#groups), dispatched on its branch.
 WEB_WORKFLOW = "cmux-next-web.yml"
 # The base's own web verdict: since 2026-11-21 feat-cmux-next's ci-web.yml runs in the post-merge batch tier (suite
@@ -282,7 +285,8 @@ class GitHub:
             ["gh", *args], input=input_text, capture_output=True, text=True, env=self.env,
         )
         if check and completed.returncode != 0:
-            raise RuntimeError(f"gh {' '.join(args[:3])} failed: {completed.stderr.strip()[-500:]}")
+            from github_refusal import gh_reason  # noqa: PLC0415 - only a failure needs it
+            raise RuntimeError(f"gh {' '.join(args[:3])} failed: {gh_reason(completed.stderr)}")
         return completed
 
     def api(self, path: str, *args: str, method: str = "GET", body: dict | None = None) -> Any:
@@ -2174,14 +2178,30 @@ class Controller:
                 "Next: land it yourself on this receipt (`gh pr merge --squash --match-head-commit`).")
 
     def risk_evidence(self, pr: PullRequest) -> str:
-        """Why the head's `risk evidence` doesn't let it land ("" when every run of it passed)."""
+        """Why the head's `risk evidence` doesn't let it land ("" unless its newest finished run is red).
+
+        The newest run that was not skipped decides, as in the per-PR lander's own risk evidence gate
+        (`scripts/gh-merge-*`). A newer event (a description edit, a sign-off label, ready for review) cancels the
+        grade in flight on the same head (risk-tier.yml's cancel-in-progress), so an older cancelled run is
+        superseded, never red: reading every run held such a head forever. The same-named `person-pass` job is
+        skipped on every agent pull request; skipped runs only decide when nothing else ran. A queued or running
+        one is not waited for: since cmux#69412 its findings are warnings and the job passes (Leo, 2026-11-30:
+        "dude stop having the risk evidence gate")."""
         try:
             runs = self.gh.api(f"repos/{self.args.repo}/commits/{pr.sha}/check-runs?check_name=risk%20evidence&per_page=100") or {}
         except RuntimeError as error:
             return f"risk evidence unreadable ({str(error)[-120:]})"
-        for run in runs.get("check_runs", []):
-            if run.get("status") != "completed" or (run.get("conclusion") or "") not in PASS:
-                return "risk evidence has not passed on this head"
+        listed = sorted((run for run in runs.get("check_runs", []) if run.get("name", "risk evidence") == "risk evidence"),
+                        key=lambda run: run.get("id") or 0)
+        ran = [run for run in listed if (run.get("conclusion") or "") != "skipped"] or listed
+        if not ran:
+            return ""
+        newest = ran[-1]
+        if newest.get("status") != "completed":
+            return ""
+        if (newest.get("conclusion") or "") not in PASS:
+            return (f"risk evidence ended {newest.get('conclusion')} on this head: re-run it (edit the description "
+                    "or push), the job summary names the cause")
         return ""
 
     def merge_one(self, pr: PullRequest, validation: Validation) -> str:
@@ -2238,7 +2258,7 @@ class Controller:
                 break
             except RuntimeError as error:
                 log(f"could not queue the next batch on {ref}: {error}")
-        for workflow in (HEAVY_WORKFLOW, TUI_WORKFLOW):
+        for workflow in (HEAVY_WORKFLOW, TUI_WORKFLOW, REPIN_WORKFLOW):
             try:
                 self.gh.dispatch(workflow, BASE)
             except RuntimeError as error:

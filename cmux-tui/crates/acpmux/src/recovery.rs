@@ -82,9 +82,17 @@ pub mod kind {
     /// A Cloud machine's model call found the owner's own gateway (their Mac) not connected:
     /// the Mac is asleep, offline or not running cmux (`inference.gateway_offline`, `_gone`).
     pub const GATEWAY_OFFLINE: &str = "gateway.offline";
+    /// A joined machine's model route (the team's model plane through the hub) refused the
+    /// machine credential its egress proxy sent: the route's or the join's, never the person's
+    /// sign-in; the turn is continued once the route answers (`turn_errors::is_route_refused`).
+    pub const ROUTE_REFUSED: &str = "route.refused";
     /// The owner's gateway answered, but the agent's sign-in on their Mac is missing or expired
     /// (`inference.gateway_login`).
     pub const GATEWAY_LOGIN: &str = "gateway.login";
+    /// A Cloud chat runs on the owner's credential, which only their Mac sends, and this machine
+    /// has none since it restarted (a pause and resume): the Mac is offline or cmux is closed
+    /// (`hub/credentials.rs`).
+    pub const NEEDS_MAC: &str = "credentials.needs_mac";
     /// The agent does not know the model it was asked to run (Claude Code's
     /// `unrecognized_model`, an API's `model_not_found`; `model_catalog::is_model_error`). acpmux
     /// retries such a turn once under the model's catalog id when it has one
@@ -648,6 +656,6 @@ pub fn spawn_failed(e: &anyhow::Error, harness: &str, program: &str, cwd: &Path)
     }))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "recovery_tests.rs"]
 mod tests;

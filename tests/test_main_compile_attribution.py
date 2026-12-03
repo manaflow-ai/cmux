@@ -261,5 +261,45 @@ class Workflows(unittest.TestCase):
         self.assertEqual(data["run-name"], "Main compile probe ${{ inputs.sha }}")
 
 
+class QuotaDefers(unittest.TestCase):
+    """2026-11-30 23:43Z: the read App's hour was spent (12500 of 12500) and Analyze's first read
+    got 403 "API rate limit exceeded for installation", which turned main red. A spent quota now
+    defers: the job exits 0 with state=deferred, and the report job (red or green only) is skipped."""
+
+    def test_a_spent_quota_defers_instead_of_failing(self):
+        import argparse
+        import io
+        import os
+        import tempfile
+        import urllib.error
+        from unittest import mock
+
+        body = b'{"message": "API rate limit exceeded for installation ID 175618676."}'
+        refused = urllib.error.HTTPError("https://api.github.com/x", 403, "Forbidden", {}, io.BytesIO(body))
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch("urllib.request.urlopen", side_effect=refused), \
+                mock.patch.object(mca, "first_parents", return_value=[TWO, AD, FF, ED]), \
+                mock.patch.dict(os.environ, {"GH_TOKEN": "t", "READ_TOKEN": "r",
+                                             "GITHUB_OUTPUT": f"{tmp}/out"}):
+            args = argparse.Namespace(head=ED, log_wait=0, out=f"{tmp}/r.json", summary_out=f"{tmp}/s.md")
+            self.assertEqual(mca.command_analyze(args), 0)
+            outputs = Path(f"{tmp}/out").read_text()
+            self.assertIn("state=deferred\n", outputs)
+            self.assertIn("fix=false\n", outputs)
+            self.assertIn("quota is spent", Path(f"{tmp}/s.md").read_text())
+
+    def test_other_refusals_still_fail(self):
+        import io
+        import urllib.error
+        from unittest import mock
+
+        refused = urllib.error.HTTPError("https://api.github.com/x", 404, "Not Found", {}, io.BytesIO(b"{}"))
+        gh = mca.GitHub("manaflow-ai/cmux", "t")
+        with mock.patch("urllib.request.urlopen", side_effect=refused):
+            with self.assertRaises(RuntimeError) as caught:
+                gh.get("repos/manaflow-ai/cmux/actions/runs/1")
+        self.assertNotIsInstance(caught.exception, mca.RateLimited)
+
+
 if __name__ == "__main__":
     unittest.main()

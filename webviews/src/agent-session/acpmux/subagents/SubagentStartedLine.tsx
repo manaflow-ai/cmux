@@ -46,7 +46,7 @@ export function SubagentStartedLine({ row }: { row: AcpmuxRow }) {
     <AgentIdentity
       harness={foreignHarness(agents[index]!.harness, harness, badge)}
       tone={agentTone(agents[index]!.id)}
-      size={14}
+      size={16}
       fallback={SUBAGENT_FALLBACK}
     />
   );
@@ -54,9 +54,19 @@ export function SubagentStartedLine({ row }: { row: AcpmuxRow }) {
   // awkward as ui"): seven chips on one line were a letter or two each, so the crowd reads as a count.
   if (agents.length >= STARTED_CROWD_FROM && crowdArm !== "chips") {
     const sentence = t(lineKey, { name: list.format(allNames) });
-    // Each icon names its subagent under the pointer and opens it, as the chips did.
+    // Each icon names its subagent under the pointer and, while they work, opens it, as the chips did.
+    // Once they all finished it opens nothing: the line is a record, and its icons only name them.
     const face = (index: number) => {
       const agent = agents[index]!;
+      if (row.startedEndedLine)
+        return (
+          <SubagentChipPreview key={agent.id} agent={agent} name={allNames[index]}>
+            {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex, jsx-a11y/prefer-tag-over-role -- a mark drawn from two glyphs, named as one image; focusable for its card, with no action */}
+            <span className="cv-subagent-started__face" role="img" aria-label={allNames[index]} tabIndex={0}>
+              {identity(index)}
+            </span>
+          </SubagentChipPreview>
+        );
       return (
         <SubagentChipPreview key={agent.id} agent={agent} name={allNames[index]}>
           <button
@@ -79,7 +89,7 @@ export function SubagentStartedLine({ row }: { row: AcpmuxRow }) {
         <TranscriptActivityRow
           icon={face(0)}
           className="cv-subagent-started"
-          attributes={{ "data-crowd": crowdArm }}
+          attributes={{ "data-crowd": crowdArm, ...(row.startedEndedLine && { "data-ended": "" }) }}
           ariaLabel={sentence}
           chevron={false}
           before={
@@ -162,6 +172,10 @@ export function SubagentStartedLine({ row }: { row: AcpmuxRow }) {
       <TranscriptActivityRow
         icon={identity(0)}
         className="cv-subagent-started"
+        attributes={{
+          ...(row.startedEndedLine && { "data-ended": "" }),
+          ...(!after && !more && { "data-name-ends": "" }),
+        }}
         ariaLabel={t(lineKey, { name: list.format([...names, ...restNames]) })}
         chevron={false}
         before={

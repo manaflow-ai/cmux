@@ -154,12 +154,7 @@ impl SurfaceEncoder for VideoToolbox {
         let mut pixel_buffer: CVPixelBufferRef = null_mut();
         // SAFETY: wraps the live surface in a new pixel buffer (no copy); released below.
         let status = unsafe {
-            CVPixelBufferCreateWithIOSurface(
-                std::ptr::null(),
-                frame.io_surface,
-                std::ptr::null(),
-                &mut pixel_buffer,
-            )
+            CVPixelBufferCreateWithIOSurface(null(), frame.io_surface, null(), &mut pixel_buffer)
         };
         if status != 0 || pixel_buffer.is_null() {
             return Err(format!("CVPixelBufferCreateWithIOSurface failed: {status}").into());
@@ -171,6 +166,7 @@ impl SurfaceEncoder for VideoToolbox {
         };
         let result = source.and_then(|buffer| {
             let r = self.encode_buffer(buffer, force_idr || resized, pts_us, out);
+            self.last_from_pixel_buffer = false;
             if buffer != pixel_buffer {
                 // SAFETY: releasing the scaled buffer `scale` returned (back to its pool);
                 // the encode has completed.
@@ -206,6 +202,35 @@ impl VideoToolbox {
         }
         let scaler = self.scaler.as_mut().ok_or("no pixel transfer session")?;
         scaler.scale(source, width, height)
+    }
+
+    /// For a measurement only (`cmux-rd encode-selftest --scale`): fills `pic` at the encoder's
+    /// size, scales it on the GPU to the picture size ([`VideoToolbox::set_picture_size`]) as a
+    /// captured surface on the resolution ladder is, and encodes that. Returns the IDR flag and
+    /// the scale's own time in ms (the transfer is complete when it returns).
+    pub fn encode_i420_scaled(
+        &mut self,
+        pic: &crate::I420,
+        force_idr: bool,
+        pts_us: i64,
+        out: &mut Vec<u8>,
+    ) -> Res<(bool, f64)> {
+        out.clear();
+        self.idr_cause = None;
+        let (width, height) =
+            self.picture.ok_or("encode_i420_scaled needs set_picture_size first")?;
+        let resized = self.ensure_session(width, height)?;
+        self.apply_color(ColorTag::Srgb);
+        self.fill(pic)?;
+        let start = std::time::Instant::now();
+        let scaled = self.scale(self.pixel_buffer, width, height)?;
+        let scale_ms = start.elapsed().as_secs_f64() * 1e3;
+        let r = self.encode_buffer(scaled, force_idr || resized, pts_us, out);
+        self.last_from_pixel_buffer = false;
+        // SAFETY: releasing the scaled buffer `scale` returned (back to its pool); the encode
+        // has completed.
+        unsafe { CFRelease(scaled as CFTypeRef) };
+        r.map(|idr| (idr, scale_ms))
     }
 }
 

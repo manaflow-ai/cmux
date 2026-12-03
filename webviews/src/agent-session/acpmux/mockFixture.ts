@@ -1089,27 +1089,27 @@ export const mockSessions: MockSession[] = [
 /// `HOST/NAME` no daemon knows, and code that only looks like one.
 export const SESSION_LINKS_SESSION = "mock-session-links";
 export const SESSION_LINK_REFS = {
-  swarm: "https://cmux.com/deeplink/agent?host=gcp-agent-lane-7&session=01a19ee7-0000-7de2-862f-0b255ab41dd0",
-  lane: "https://cmux.com/deeplink/agent?host=gcp-agent-lane-2&session=01a18a4b-0000-7950-b4c1-d1053077a7b7",
-  name: "gcp-agent-lane-1/opus-session-info",
+  swarm: "https://cmux.com/deeplink/agent?host=box-agent-lane-7&session=01a19ee7-0000-7de2-862f-0b255ab41dd0",
+  lane: "https://cmux.com/deeplink/agent?host=box-agent-lane-2&session=01a18a4b-0000-7950-b4c1-d1053077a7b7",
+  name: "box-agent-lane-1/opus-session-info",
   notYours:
     "https://cmux.com/deeplink/agent?harness=claude&session=0cfd5322-0000-4e01-b71c-aaf0edfb4de8&host=elsewhere",
-  unknown: "gcp-agent-lane-9/nobody-here",
+  unknown: "box-agent-lane-9/nobody-here",
   path: "src/app",
 };
 /// What the mock `_acpmux/resolve` answers: each query that names a session this daemon lists,
 /// and that session (a fixture chat, so a click opens something). Any other query is not found.
 export const mockResolvable: Record<string, { sessionId: string; name: string; host: string }> = {
-  "01a19ee7-0000-7de2-862f-0b255ab41dd0": { sessionId: "mock-zsh", name: "codex-swarm-07", host: "gcp-agent-lane-7" },
+  "01a19ee7-0000-7de2-862f-0b255ab41dd0": { sessionId: "mock-zsh", name: "codex-swarm-07", host: "box-agent-lane-7" },
   "01a18a4b-0000-7950-b4c1-d1053077a7b7": {
     sessionId: "mock-ghostty-config",
     name: "lane-2",
-    host: "gcp-agent-lane-2",
+    host: "box-agent-lane-2",
   },
-  "gcp-agent-lane-1/opus-session-info": {
+  "box-agent-lane-1/opus-session-info": {
     sessionId: "mock-notice-mid-reply",
     name: "opus-session-info",
-    host: "gcp-agent-lane-1",
+    host: "box-agent-lane-1",
   },
   // A lane's shell-sent message names only its sender (SESSION_LINKS_SESSION's received lines).
   "review-box/session-info-lane": {
@@ -1147,7 +1147,7 @@ export function sessionSummary(session: MockSession, now: number, turnCount: num
 
 /// Listed session `index` of a large list (bench/update-one.bench.ts): an idle finished chat with a
 /// title, a status dot and a cost, no history; every tenth one unread. Five wait on the person at every
-/// size from 100 (the first hundred hold them), so the lists the home draws stay the same as it grows.
+/// size from 100 (the first hundred hold them), so what waits on the person stays the same as it grows.
 export function listedSession(index: number, now: number): Record<string, unknown> {
   const waiting = index < 100 && index % 20 === 7;
   return {

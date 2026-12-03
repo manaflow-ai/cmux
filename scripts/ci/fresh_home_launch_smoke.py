@@ -71,6 +71,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 import plistlib
@@ -94,6 +95,9 @@ PASS, FAIL, USAGE, CANNOT_RUN = 0, 1, 2, 3
 AFTER_RENDER = None
 # A caller's preparation of the fresh home before the app starts: prepare(env) (None for the nightly smoke).
 PREPARE_HOME = None
+# A caller's extra launch arguments for the first arm's app (scripts/ci/stable_next_ui_journey.py passes
+# -CMUXPageProfiler YES: a launch argument reaches UserDefaults' argument domain, so nothing is written).
+LAUNCH_ARGS: list = []
 # A caller whose ready state is not Home (scripts/cmux-next/idle_cpu.py: any visible window) sets this to
 # ready(snapshot) -> bool; it replaces only the Home-tab check, never the first_window_frame_committed mark.
 # None (the nightly smoke): home_rendered, Home's tab selected or covered by the first-run page.
@@ -145,6 +149,17 @@ CREATE TABLE cookies(creation_utc INTEGER NOT NULL, host_key TEXT NOT NULL, top_
 CREATE UNIQUE INDEX cookies_unique_index ON cookies(host_key, top_frame_site_key, has_cross_site_ancestor,
   name, path, source_scheme, source_port);
 """
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 class CannotRun(Exception):
@@ -374,10 +389,34 @@ def detach(mount: Path) -> None:
 # 2026-11-22). A harness that measures a real Sparkle update passes updater=True.
 UPDATER_OFF_VARIABLE = "CMUX_DISABLE_AUTO_UPDATE"
 
+# Stage 0 (LaunchShell) in a no-activate launch (AppEnvironment.launchShellKey). The warm launches set it, so each
+# writes launch_shell.* and the board's saved-image row (app_warm_launch_stub_visible_idle_median_ms) fills beside the
+# relaunch-to-Home row, which then times the launch a person gets, stage 0 included.
+LAUNCH_SHELL_VARIABLE = "CMUX_NEXT_LAUNCH_SHELL"
 
-def fresh_env(root: Path, socket_path: Path, marks_fd: int, updater: bool = False) -> dict[str, str]:
+
+# A bench arm's own app variables (scripts/measure/beachball-long-chat.sh arm-env=): CMUX_FRESH_HOME_ARM_ENV="K=V+K=V"
+# names them, and only the names here may reach the app; every other runner variable stays out, as below.
+ARM_ENV_VARIABLE = "CMUX_FRESH_HOME_ARM_ENV"
+ARM_ENV_ALLOWED = frozenset({"CMUX_NEXT_LARGE_CHAT_RENDERERS"})
+
+
+def arm_env(text: str | None) -> dict[str, str]:
+    """TEXT's K=V+K=V pairs; ValueError for a name outside ARM_ENV_ALLOWED or an item with no '='."""
+    pairs: dict[str, str] = {}
+    for item in filter(None, (text or "").split("+")):
+        name, sep, value = item.partition("=")
+        if not sep or name not in ARM_ENV_ALLOWED:
+            raise ValueError(f"arm env {item!r}: only {sorted(ARM_ENV_ALLOWED)} may reach the app, as NAME=VALUE")
+        pairs[name] = value
+    return pairs
+
+
+def fresh_env(root: Path, socket_path: Path, marks_fd: int, updater: bool = False,
+              launch_shell: bool = False) -> dict[str, str]:
     """No runner variable reaches the app (no token, no key, no CMUX_* routing): only these. The app's updater is
-    off (UPDATER_OFF_VARIABLE) unless UPDATER."""
+    off (UPDATER_OFF_VARIABLE) unless UPDATER. LAUNCH_SHELL: stage 0 (LaunchShell, the saved image of the last
+    window) runs as in a person's launch (LAUNCH_SHELL_VARIABLE); a no-activate launch skips it otherwise."""
     home = root / "h"
     for sub in ("Library/Preferences", "Library/Application Support", "Library/Caches", "Library/Logs"):
         (home / sub).mkdir(parents=True, exist_ok=True)
@@ -399,6 +438,9 @@ def fresh_env(root: Path, socket_path: Path, marks_fd: int, updater: bool = Fals
     }
     if not updater:
         env[UPDATER_OFF_VARIABLE] = "1"
+    if launch_shell:
+        env[LAUNCH_SHELL_VARIABLE] = "1"
+    env.update(arm_env(os.environ.get(ARM_ENV_VARIABLE)))
     return env
 
 
@@ -431,6 +473,12 @@ def login_keychain(env: dict) -> None:
     log(f"fresh home login keychain: {keychain}")
 
 
+def lock_stem(bundle_id: str) -> str:
+    """The lock's name, per account: the defaults domain it guards is the account's own, and a lock another account
+    made in the shared /tmp cannot be opened (EACCES; startup-matrix fresh-install on a shared Mac, 2026-11-29)."""
+    return f"cmux-fresh-smoke-{os.getuid()}-{bundle_id}"
+
+
 class DefaultsAside:
     """The bundle's defaults domain, set aside for the run under a per-bundle lock and put back after it.
 
@@ -444,7 +492,7 @@ class DefaultsAside:
         self.bundle_id = bundle_id
         self.tool = os.environ.get("CMUX_FRESH_SMOKE_DEFAULTS_TOOL") or shutil.which("defaults")
         lock_dir = os.environ.get("CMUX_FRESH_SMOKE_LOCK_DIR") or "/tmp"
-        stem = os.path.join(lock_dir, f"cmux-fresh-smoke-{bundle_id}")
+        stem = os.path.join(lock_dir, lock_stem(bundle_id))
         self.lock_path = stem + ".lock"
         self.backup = Path(stem + ".aside.plist")
         self.lock = None
@@ -1056,7 +1104,7 @@ def reap_stale_roots(bundle_id: str, root: Path, lock_path: str) -> list[int]:
     while this run holds LOCK_PATH, so no other root that held the same lock belongs to a live smoke; a root from
     before the note existed counts as holding the default lock. Stops by exact pid, logged; leaves the folders."""
     stopped = []
-    default_lock = os.path.join("/tmp", f"cmux-fresh-smoke-{bundle_id}.lock")
+    default_lock = os.path.join("/tmp", lock_stem(bundle_id) + ".lock")
     for other in sorted(root.parent.glob("cmux-fresh-*")):
         if other == root or not other.is_dir():
             continue
@@ -1139,8 +1187,39 @@ def system_log_errors(pid: int, since: float, limit: int = 40) -> list[str]:
     return (keyed or lines)[:limit]
 
 
-def screenshot(out: Path) -> str | None:
+# The capture gate the measure scripts share (scripts/measure/unattended_capture.py). A checkout without it is treated
+# as unattended: the smoke's CI jobs check out only the scripts they name (a scheduled run uses main's workflow and
+# its list), and none of them is watched; the shot is only a diagnostic, and a prompt left on a screen nobody answers
+# costs more than its loss.
+UNATTENDED_CAPTURE = Path(__file__).resolve().parents[1] / "measure" / "unattended_capture.py"
+
+
+def screenshot_refusal(gate: Path = UNATTENDED_CAPTURE) -> str | None:
+    """Why this run takes no screenshot, or None when it may. `screencapture` here runs as a child of the job (the
+    runner's bash is its responsible process), so on a screen nobody watches macOS shows '"bash" is requesting to
+    bypass the system private window picker' (Allow / Open System Settings only) and leaves it up for days: on
+    2026-11-30 and 2026-12-01 the nightly launch smoke's shot left one on two shared Macs, and every later run there
+    met it. A person's run (no CI or fleet env, or CMUX_CAPTURE_ATTENDED=1) shoots as before."""
+    try:
+        spec = importlib.util.spec_from_file_location("unattended_capture", gate)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except (OSError, ImportError, AttributeError):
+        return f"no capture gate at {gate} (a sparse checkout): not shot, as on any screen nobody watches"
+    except Exception as error:  # a broken gate never fails a good launch, and never shoots
+        return f"the capture gate at {gate} did not load ({type(error).__name__}): not shot"
+    try:
+        return module.capture_refusal()
+    except Exception as error:
+        return f"the capture gate failed ({type(error).__name__}): not shot"
+
+
+def screenshot(out: Path, refusal: Callable[[], str | None] = screenshot_refusal) -> str | None:
     if shutil.which("screencapture") is None:
+        return None
+    refused = refusal()
+    if refused:
+        print(f"fresh-home smoke: no screenshot: {refused}", file=sys.stderr)
         return None
     path = out / "fresh-home.png"
     try:
@@ -1164,7 +1243,7 @@ def wait_for_marks(marks_fd: int | None, seconds: float) -> None:
         time.sleep(seconds)  # sleep-ok: the caller's poll tick when there is no mark pipe to wait on
         return
     try:
-        select.select([marks_fd], [], [], seconds)
+        (_readable([marks_fd], seconds), [], [])
     except (OSError, ValueError):
         time.sleep(seconds)  # sleep-ok: the caller's poll tick when the pipe cannot be selected
 
@@ -1514,7 +1593,7 @@ def warm_launches(args: argparse.Namespace, root: Path, app: Path, executable: s
         marks_read, marks_write = os.pipe()
         try:
             try:
-                env = fresh_env(root, socket_path, marks_write)
+                env = fresh_env(root, socket_path, marks_write, launch_shell=True)
                 log(f"==> warm launch {i} of {args.warm}: the same HOME={env['HOME']}, {args.warm_seconds:.0f}s")
                 with open(root / f"app-warm{i}.log", "wb") as app_log:
                     process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable),
@@ -1588,7 +1667,8 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
         report["live_copies"] = live_copies(bundle_id)
         launched_wall = time.time() - 1
         with open(root / "app.log", "wb") as app_log:
-            process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES"],
+            process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES",
+                                        *LAUNCH_ARGS],
                                        env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL, stdout=app_log,
                                        stderr=subprocess.STDOUT, pass_fds=(marks_write,), start_new_session=True)
         report["pid"] = process.pid

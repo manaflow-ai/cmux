@@ -84,6 +84,9 @@ pub(super) const WARM_EVERY: Duration = Duration::from_secs(25);
 /// 2026-11-27). A dead server is still found within this, not the link's
 /// 45 s keepalive timeout; it is the TURN dial's own UDP answer wait.
 pub(super) const TURN_SERVER_CHECK_FLOOR: Duration = Duration::from_secs(2);
+// A fast server check (`TurnCarrier::fast_server_bound`) is never longer than this one.
+const _: () =
+    assert!(TURN_SERVER_CHECK_FLOOR.as_millis() == super::super::turn::FAST_CHECK_CEILING.as_millis());
 
 /// The phone app is in the background ([`set_app_backgrounded`]). False
 /// until it says (and always on the Mac), so nothing changes for a side
@@ -302,6 +305,29 @@ impl Paths {
     /// The route the selector sends on: an alive path.
     pub fn current(&self) -> Option<Route> {
         self.route_of_id(self.current_id())
+    }
+
+    /// The fastest other alive path that does not share the current one's
+    /// way out (RFD 0229 Next 2): a relay, TURN or hop path beside a direct
+    /// one, or the other way round. Plain UDP to a second address of the
+    /// peer leaves through the same socket and network, so it is no second
+    /// path. `None` without a current path.
+    pub fn second_live(&self) -> Option<Route> {
+        let current = self.current_id()?;
+        let current_direct = self.selector.path(current)?.kind.class().is_direct();
+        let current_carrier = self.route_of_id(Some(current))?.carrier;
+        self.entries
+            .iter()
+            .filter(|entry| entry.id != current)
+            .filter_map(|entry| {
+                let view = self.selector.path(entry.id)?;
+                let independent =
+                    entry.route.carrier != current_carrier || view.kind.class().is_direct() != current_direct;
+                (view.state == PathState::Alive && independent)
+                    .then_some((view.rtt_us.unwrap_or(u64::MAX), entry.route))
+            })
+            .min_by_key(|(rtt_us, _)| *rtt_us)
+            .map(|(_, route)| route)
     }
 
     /// The path the selector sends on has a send unanswered for

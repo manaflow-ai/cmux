@@ -45,6 +45,9 @@ public nonisolated struct CloudMoveCLI: Sendable {
         /// outage; cmux-platform#1192), as Rust read it: the start card offers Retry. A rate limit's window in seconds.
         public var retryable = false
         public var retryAfterS: Int?
+        /// Where the run's time went, flat, in ms, as Rust read its line (`cli::phases`): the place view keeps it with the
+        /// step the run was (``CloudPlaceFlows/phases(_:_:_:)``), so the move probe can say which part of a slow step was slow.
+        public var phases: [String: Int]?
 
         public init(ok: Bool, errorCode: String? = nil, error: String? = nil, sessionID: String? = nil, transferID: String? = nil,
                     conflicts: [String] = [], side: String? = nil, updated: Bool = false, build: String? = nil, notOlder: Bool = false,
@@ -117,14 +120,17 @@ public nonisolated struct CloudMoveCLI: Sendable {
         /// The ledger keeps a sent create's route (this cmux-tui and this app's Rust core both know it). Without it a
         /// retry could not tell a direct send from a relayed one, so every create of the start is the relay's.
         public var keepsCreateRoute: Bool = false
+        /// The automatic pick reused `machine` (not one the person chose, nor one made for this send): when it never connects
+        /// (paused, stuck starting), the send plans again without it, a new machine or another of the person's (Rust's `falls_back`).
+        public var fallsBack: Bool = false
 
         public init(machine: String? = nil, newName: String? = nil, createKey: String, tabKey: String,
                     environmentId: String? = nil, setup: CloudStartSetup? = nil, targetPane: String? = nil,
                     createTeam: String? = nil, createSent: Bool = false, madeForSend: Bool = false,
-                    createRoute: CloudCreateRoute? = nil, keepsCreateRoute: Bool = false) {
+                    createRoute: CloudCreateRoute? = nil, keepsCreateRoute: Bool = false, fallsBack: Bool = false) {
             (self.machine, self.newName, self.createKey, self.tabKey, self.targetPane) = (machine, newName, createKey, tabKey, targetPane)
             (self.createTeam, self.createSent, self.environmentId, self.setup) = (createTeam, createSent, environmentId, setup)
-            (self.madeForSend, self.createRoute, self.keepsCreateRoute) = (madeForSend, createRoute, keepsCreateRoute)
+            (self.madeForSend, self.createRoute, self.keepsCreateRoute, self.fallsBack) = (madeForSend, createRoute, keepsCreateRoute, fallsBack)
         }
 
         /// Whether the app's create for this start may go straight to the Cloud API as the person (`ownCreate`):
@@ -136,7 +142,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
         /// The route to record with a send on `route`: nil for a ledger that keeps none (it takes no `--route`).
         public func recorded(_ route: CloudCreateRoute) -> CloudCreateRoute? { keepsCreateRoute ? route : nil }
 
-        enum CodingKeys: String, CodingKey { case machine, newName, createKey, tabKey, targetPane, createTeam, createSent, environmentId, ensuredEnvironment, setup, madeForSend, createRoute, keepsCreateRoute }
+        enum CodingKeys: String, CodingKey { case machine, newName, createKey, tabKey, targetPane, createTeam, createSent, environmentId, ensuredEnvironment, setup, madeForSend, createRoute, keepsCreateRoute, fallsBack }
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -154,6 +160,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
             // A route this app does not know is none: with the create sent, that is the relay (``CloudMachineRequest/createRoute(personsOwnCreate:team:)``).
             createRoute = try container.decodeIfPresent(String.self, forKey: .createRoute).flatMap(CloudCreateRoute.init(rawValue:))
             keepsCreateRoute = try container.decodeIfPresent(Bool.self, forKey: .keepsCreateRoute) ?? false
+            fallsBack = try container.decodeIfPresent(Bool.self, forKey: .fallsBack) ?? false
         }
     }
 
@@ -215,13 +222,18 @@ public nonisolated struct CloudMoveCLI: Sendable {
         case refused(StartChatPreflightRefusal)
         /// `bytes`: what the copy sends (`estimate_bytes`); `size`: the chat size that holds it (`needed_size`), nil past
         /// the largest. Both nil when the preflight could not read the folder (a cmux-tui that answers no size).
-        case passed(bytes: Int64?, size: CloudChatSize?)
+        /// `footprint`: the least size a projected folder wants for its whole listing and reads (`footprint_size`,
+        /// cmux-tui `preflight::footprint_size`), which a first pass's bytes do not show; nil for a folder an `sm`
+        /// machine serves, one that is copied, or a cmux-tui that answers none.
+        case passed(bytes: Int64?, size: CloudChatSize?, footprint: CloudChatSize? = nil)
 
         /// The answer an object names: a refusal (``StartChatPreflightRefusal``), else a pass with its fields.
         public init(answer: [String: Any]) {
             if let refusal = StartChatPreflightRefusal(answer: answer) { self = .refused(refusal); return }
             let bytes = (answer["estimate_bytes"] as? NSNumber)?.int64Value
-            self = .passed(bytes: bytes, size: (answer["needed_size"] as? String).flatMap(CloudChatSize.init(rawValue:)))
+            let footprint = (answer["projected"] as? Bool) == true
+                ? (answer["footprint_size"] as? String).flatMap(CloudChatSize.init(rawValue:)) : nil
+            self = .passed(bytes: bytes, size: (answer["needed_size"] as? String).flatMap(CloudChatSize.init(rawValue:)), footprint: footprint)
         }
 
         /// The size to ask the machine's create for (nil: the chat size), or the start's refusal: a folder the largest
@@ -230,9 +242,9 @@ public nonisolated struct CloudMoveCLI: Sendable {
         public func size(folder: String) throws -> CloudChatSize? {
             switch self {
             case .refused(let refusal): throw refusal
-            case .passed(let bytes?, nil):
+            case .passed(let bytes?, nil, _):
                 throw StartChatPreflightRefusal(message: "\(folder) is too big for a Cloud machine", folder: folder, bytes: Double(bytes))
-            case .passed(_, let size): return size
+            case .passed(_, let size, _): return size
             }
         }
     }
@@ -402,8 +414,9 @@ public nonisolated struct CloudMoveCLI: Sendable {
 
     /// ``startChatWarmSpare(platform:account:access:install:end:claimed:ready:generation:scope:currentScope:)``'s warm,
     /// with the spare it named whether or not a copy is asked; nil with no spare, a teammate's, or a refusal.
-    public func startChatWarmedSpare(platform: URL, account: String, access: String, install: String) async -> WarmedSpare? {
-        let request = Self.spareWarmRequest(platform: platform, account: account, end: nil, claimed: nil)
+    public func startChatWarmedSpare(platform: URL, account: String, access: String, install: String,
+                                     size: (cpu: Int, memoryMb: Int, diskMb: Int)? = nil) async -> WarmedSpare? {
+        let request = Self.spareWarmRequest(platform: platform, account: account, end: nil, claimed: nil, size: size)
         return Self.warmedSpare(await spareWarmReply(request, access: access, install: install), account: account)
     }
 
@@ -432,14 +445,18 @@ public nonisolated struct CloudMoveCLI: Sendable {
     }
 
     /// The `warm-spare` request: a warm, the end of its copy (`end`), or the copy a reserve's or claim's machine asks for (`claimed`).
-    static func spareWarmRequest(platform: URL, account: String, end: SpareWarmEnd?, claimed: String?, ready: String? = nil) -> [String: Any] {
+    static func spareWarmRequest(platform: URL, account: String, end: SpareWarmEnd?, claimed: String?, ready: String? = nil,
+                                 size: (cpu: Int, memoryMb: Int, diskMb: Int)? = nil) -> [String: Any] {
         var request: [String: Any] = ["platform": platform.absoluteString, "account": account]
         switch end {
         case .installed(let machine): request["installed"] = machine
         case .verified(let machine): request["verified"] = machine
         case .finished(let machine): request["finished"] = machine
         case .abandoned(let machine): request["abandoned"] = machine
-        case nil: request["claimed"] = claimed; request["ready"] = claimed == nil ? ready : nil
+        case nil:
+            request["claimed"] = claimed
+            request["ready"] = claimed == nil ? ready : nil
+            if let size { request["size"] = ["cpu": size.cpu, "memory_mb": size.memoryMb, "disk_mb": size.diskMb] }
         }
         return request
     }

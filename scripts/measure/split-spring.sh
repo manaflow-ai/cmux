@@ -172,13 +172,13 @@ if [[ -z "$app" ]]; then
   # Streamed, not `| tail -n 40`: the tail held back reload.sh's pre-build lines (the pin-cmux-tui.sh wait, the
   # cargo and web-bundle builds) until it exited, which read as a hang (cmux20-bench step 0b17cb3f). The
   # xcodebuild compile itself still prints nothing until reload.sh exits (it keeps that in its own log).
-  # reload.sh keeps its own log in /tmp/cmux-reload-<tag>.log and prints nothing while xcodebuild runs: follow that
+  # reload.sh keeps its own log (scripts/lib/reload-log-path.sh names it) and prints nothing while xcodebuild runs: follow that
   # log into this step's output, so a hang or a long build names its step (FC-1: cmux-austin-mini-1 step 9e972777
   # stopped after 45 min with no output after "reload starting").
   # Only an EXIT trap while reload.sh runs: bash runs a TERM/INT/HUP trap only after the foreground pipeline ends (a
   # hung reload never does), while an EXIT trap alone runs at once when such a signal ends the script.
   echo "split-spring: building the app (reload.sh --tag $tag)"
-  follow_log "/tmp/cmux-reload-$tag.log"
+  follow_log "$(./scripts/lib/reload-log-path.sh "$tag")"
   trap 'unfollow_log; heartbeat_stop' EXIT
   CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log"
   unfollow_log
@@ -398,11 +398,12 @@ import json, sys
 sys.path.insert(0, "scripts/cmux-next")
 try:
     import split_scale_metrics as ssm
-    rows = json.load(open(sys.argv[1])).get("row_table")
+    report = json.load(open(sys.argv[1]))
+    rows, base_sha = report.get("row_table"), report.get("baseline_sha")
 except Exception:
-    rows = None
+    rows = base_sha = None
 if rows:
     print("\n## Split table (report-only)\n")
-    print(ssm.row_table_markdown(rows))
+    print(ssm.row_table_markdown(rows, base_sha=base_sha))
 PY
 exit "$status"

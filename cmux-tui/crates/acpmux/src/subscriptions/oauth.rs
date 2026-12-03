@@ -27,6 +27,7 @@ pub(super) struct Endpoints {
     pub kimi_china: String,
     pub kimi_global_api: String,
     pub kimi_china_api: String,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub openrouter: String,
 }
 
@@ -159,7 +160,7 @@ impl OAuth {
             return Ok(client);
         }
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = Client::builder()
+        let client = cmux_egress::client_builder("acpmux::subscriptions::oauth")
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(20))
             .build()
@@ -514,7 +515,7 @@ fn copilot_api_url(raw: &str) -> Option<String> {
     .then(|| url.origin().ascii_serialization())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[test]
 fn copilot_api_url_accepts_only_github_copilot_origins() {
     assert_eq!(
@@ -576,3 +577,7 @@ fn form(request: RequestBuilder, pairs: &[(&str, &str)]) -> RequestBuilder {
         .header("Content-Type", "application/x-www-form-urlencoded")
         .body(crate::chatgpt::oauth::form_encode(pairs))
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "oauth_seeded_tests.rs"]
+mod seeded_tests;

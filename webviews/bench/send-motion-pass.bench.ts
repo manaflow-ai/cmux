@@ -79,7 +79,7 @@ const LOAD_MS = Number(flag("--load") ?? 0);
 const ARM = flag("--arm");
 const CHAT_MOTION = flag("--chat-motion");
 const HISTORY = Number(flag("--history") ?? 4);
-/// The flags that take a value: a number after one of them is that value, not the rounds.
+/// Flags that take a value: a number after one is its value, not the rounds.
 const VALUED = new Set(["--engines", "--think-ms", "--json", "--load", "--arm", "--chat-motion", "--history"]);
 const ROUNDS = Number(argv.find((arg, index) => /^\d+$/.test(arg) && !VALUED.has(argv[index - 1] ?? "")) ?? 3);
 if (
@@ -97,9 +97,9 @@ if (
   );
   process.exit(2);
 }
-/// What the round sends into, for the report and the JSON: "open" (an idle chat) or "mid-turn", "+loadN" under load.
+/// What the round sends into, for the report and JSON: "open" (idle chat) or "mid-turn", "+loadN" under load.
 export const MODE = `${MID_TURN ? "mid-turn" : "open"}${LOAD_MS > 0 ? `+load${LOAD_MS}` : ""}${ARM ? `+arm=${ARM}` : ""}${CHAT_MOTION ? `+${CHAT_MOTION}` : ""}${HISTORY !== 4 ? `+history${HISTORY}` : ""}`;
-/// A row that moves more than this in one frame jumped; under it, a step of a motion.
+/// A row moving more than this in one frame jumped; less is a motion step.
 export const JUMP_PX = 2;
 
 const webviews = path.resolve(import.meta.dir, "..");
@@ -107,7 +107,7 @@ const SESSION = "0190a000-0000-7000-8000-0000000000e9";
 const LIVE = "thinking-live";
 const PROMPT = "Find every retry loop and fix the cap";
 const THOUGHT = "Looking for every retry loop: the fetch client, the socket reconnect and the upload queue";
-/// `--mid-turn`: the turn already running when the reader sends, and its call still in flight.
+/// `--mid-turn`: the turn already running when the reader sends, its call in flight.
 const RUNNING_PROMPT = "Map where the client backs off";
 const RUNNING_THOUGHT = "Searching the client for its backoff helpers first";
 const RUNNING_CALL = "t-running";
@@ -162,7 +162,7 @@ function answer(method: string): unknown {
       return { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } };
     case "_acpmux/watch":
       return { sessions: [summary()] };
-    // The history, and with `--mid-turn` the turn running in it (`openRunningTurn`).
+    // The history, plus the running turn with `--mid-turn` (`openRunningTurn`).
     case "_acpmux/attach":
       return { session: summary(), lastSeq: events.length, events: events.slice() };
     case "_acpmux/events":
@@ -184,13 +184,13 @@ const changed = () =>
     }),
   );
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-/// When the stand-in sent the turn's first thinking chunk (Date.now()).
+/// Date.now() when the stand-in sent the first thinking chunk.
 let thoughtSentAt = 0;
 let turnDone: Promise<void> = Promise.resolve();
 /// Whether the pane sent this round's prompt request yet.
 let prompted = false;
 
-/// The turn, as acpmux and an agent run it; answers the prompt request when it ends.
+/// The turn as acpmux and an agent run it; answers the prompt request at its end.
 async function runTurn(ws: Socket, id: number, promptId: string | undefined) {
   status = "running";
   emit("mux", "user_message", { text: PROMPT, ...(promptId ? { promptId } : {}) });
@@ -201,8 +201,8 @@ async function runTurn(ws: Socket, id: number, promptId: string | undefined) {
   ws.send(JSON.stringify({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } }));
 }
 
-/// `--mid-turn`: the chat opens with a turn running, its call in flight, as another prompt (an earlier one, or one
-/// another client sent) left it. Recorded before the page attaches, so the attach carries it.
+/// `--mid-turn`: the chat opens with a turn running and its call in flight, left by an earlier or another client's
+/// prompt. Recorded before the page attaches, so the attach carries it.
 function openRunningTurn() {
   status = "running";
   record("mux", "user_message", { text: RUNNING_PROMPT, promptId: "p-running" });
@@ -222,9 +222,9 @@ function openRunningTurn() {
   );
 }
 
-/// `--mid-turn`: the prompt is a steer into the running turn, as acpmux runs one for Claude Code: its record (steer,
-/// waiting) at once; the call in flight runs on `THINK_MS` and ends; the agent reads the steer at its next step
-/// (acpmux `steer_read`, and the steer's request answers `steered`); the turn goes on to its end.
+/// `--mid-turn`: the prompt steers the running turn, as acpmux does for Claude Code: record (steer, waiting) at once;
+/// the in-flight call runs `THINK_MS` and ends; the agent reads the steer next step (`steer_read`, request answers
+/// `steered`); the turn continues to its end.
 async function steerTurn(ws: Socket, id: number, promptId: string | undefined) {
   emit("mux", "user_message", { text: PROMPT, steer: true, ...(promptId ? { promptId } : {}) });
   await sleep(THINK_MS);
@@ -239,7 +239,7 @@ async function steerTurn(ws: Socket, id: number, promptId: string | undefined) {
   await work();
 }
 
-/// The turn's work from its first thinking chunk to its end (shared by both modes).
+/// The turn's work from first thinking chunk to end (both modes).
 async function work() {
   thoughtSentAt = Date.now();
   for (const word of THOUGHT.split(" ")) {
@@ -302,9 +302,8 @@ const rest = (page: Page) =>
   });
 
 export type Sample = { id: string; kind: string; x: number; y: number; width: number; height: number };
-/// A mounted row's place in the thread: `y` from the thread's top, so neither the view's offset nor the thread's
-/// follow glide (a translate of the whole thread) moves it; a row's own move (its top, a glide of its own) does.
-/// `live`: the running turn's status line (the live zone's row, drawn below); `sent`: the sent prompt's bubble.
+/// A mounted row's place: `y` from the thread's top, so view offset and the thread's follow glide don't move it, but
+/// a row's own move does. `live`: the running turn's status line; `sent`: the sent prompt's bubble.
 export type Placed = { id: string; y: number; height: number; live: boolean; sent: boolean };
 export type Frame = {
   at: number;
@@ -316,8 +315,8 @@ export type Frame = {
   /** The sent prompt's bubble is in the view. */
   sentShown: boolean;
 };
-/// Samples every row box in the transcript's view, and the composer's, once per painted frame, in the view's
-/// coordinates, with the wall time (Date.now(), the stand-in's clock) of each.
+/// Per painted frame, samples every row box in the transcript view and the composer's, in view coordinates, with
+/// wall time (Date.now(), the stand-in's clock).
 const startSampling = (page: Page, thoughtText: string) =>
   page.evaluate(
     ({ thoughtText, prompt, liveId }) => {
@@ -349,14 +348,14 @@ const startSampling = (page: Page, thoughtText: string) =>
             width: composer.width,
             height: composer.height,
           });
-        // Running finite animations (the follow glide, a fold): their frames are motion, not layout jumps.
+        // Running finite animations (follow glide, fold): their frames are motion, not jumps.
         const anims = document
           .getAnimations()
           .filter(
             (animation) =>
               animation.playState === "running" && Number.isFinite(animation.effect?.getComputedTiming().endTime),
           ).length;
-        // Every mounted row's place in the thread, and which is the sent bubble (the row holding the prompt's text).
+        // Every mounted row's place in the thread; the sent bubble is the row holding the prompt's text.
         const thread = scroller.querySelector<HTMLElement>(".acpmux-thread") ?? scroller;
         const origin = thread.getBoundingClientRect().top;
         const order: Placed[] = [];
@@ -393,7 +392,7 @@ const startSampling = (page: Page, thoughtText: string) =>
     { thoughtText, prompt: PROMPT, liveId: LIVE },
   );
 
-/// `--load MS`: from now on every frame busy-waits `ms` and a 120 ms long task runs every 500 ms, until `stopLoad`.
+/// `--load MS`: until `stopLoad`, every frame busy-waits `ms` and a 120 ms long task runs every 500 ms.
 const startLoad = (page: Page, ms: number) =>
   page.evaluate((ms) => {
     const w = window as unknown as { __stopLoad?: () => void };
@@ -433,33 +432,32 @@ export type Round = {
   userMs: number | null;
   thoughtMs: number | null;
   liveHeights: number[];
-  /** How often the live line changed height between the send and the first thinking chunk: its slot. */
+  /** Live line height changes between send and first thinking chunk: its slot. */
   slotResizes: number;
-  /** The harness's painted-frame interval, p95 (ms): how sparse the sampler was. */
+  /** Painted-frame interval p95 (ms): how sparse the sampler was. */
   frameP95: number;
-  /** The frames of the send's first second, each row as `id y+h`, for reading what moved. */
+  /** Frames of the send's first second, rows as `id y+h`. */
   trace: string[];
-  /** Return to the first frame that shows the sent bubble in view. */
+  /** Return to the first frame showing the sent bubble in view. */
   rowMs: number | null;
-  /** The frames after it first painted in which the sent bubble moved in the thread or changed order. */
+  /** Frames after first paint where the sent bubble moved in the thread or changed order. */
   bubbleMoves: BubbleMove[];
-  /** The frames in which the running turn's status line is drawn and is not the last row. */
+  /** Frames where the running status line is drawn and not the last row. */
   liveLast: LiveLast[];
   /** Return to the send's last motion before the agent's first output (ms). */
   settledMs: number | null;
   /** Frames in that span in which a row in view moved. */
   settleSteps: number;
-  /** Painted frames from the Return to the first that draws the bubble where it rests. */
+  /** Painted frames from the Return to the first drawing the bubble at rest. */
   placeFrames: number | null;
 };
-/// A frame in which the sent bubble moved in the thread by `dy`, or rows went from one side of it to the other
-/// (`crossed`: the rows that did).
+/// A frame where the sent bubble moved by `dy`, or rows crossed it (`crossed`).
 export type BubbleMove = { frame: number; ms: number; dy: number; crossed: string[] };
-/// A frame in which the status line was not the last row: `last` was under it.
+/// A frame where the status line was not last: `last` was under it.
 export type LiveLast = { frame: number; ms: number; last: string };
 
-/// The sent bubble's moves after it first painted (pure): see `BubbleMove`. A frame that has the bubble unmounted
-/// (scrolled out of the mounted range) is skipped; the next frame that has it is compared with the last that did.
+/// The sent bubble's moves after first paint (pure); see `BubbleMove`. Frames with the bubble unmounted are skipped;
+/// the next frame having it is compared with the last that did.
 export function bubbleMoves(frames: Frame[], sentAt: number): BubbleMove[] {
   const moves: BubbleMove[] = [];
   const start = frames.findIndex((frame) => frame.sentShown);
@@ -488,7 +486,7 @@ export function bubbleMoves(frames: Frame[], sentAt: number): BubbleMove[] {
   return moves;
 }
 
-/// The frames in which the running turn's status line is drawn and another row is drawn under it (pure).
+/// Frames where the running status line is drawn with another row under it (pure).
 export function liveLastViolations(frames: Frame[], sentAt: number): LiveLast[] {
   const out: LiveLast[] = [];
   for (const [index, frame] of frames.entries()) {
@@ -499,7 +497,7 @@ export function liveLastViolations(frames: Frame[], sentAt: number): LiveLast[] 
   return out;
 }
 
-/// The round's numbers (pure). `sentAt` is the Return's wall time, `thoughtAt` the first thinking chunk's.
+/// The round's numbers (pure). `sentAt`: the Return's wall time; `thoughtAt`: the first thinking chunk's.
 export function measure(
   frames: Frame[],
   view: { width: number; height: number },
@@ -518,12 +516,11 @@ export function measure(
       ),
   );
   const box = scoreBoxFrames(boxFrames, view, { restedAtStart: true });
-  // A jump: a row seen the frame before moved (or resized) by more than JUMP_PX at once. One jump per frame:
-  // the row that moved most.
+  // A jump: a row seen the frame before moved or resized by more than JUMP_PX. One per frame: the biggest mover.
   const jumps: Jump[] = [];
   for (let index = 1; index < frames.length; index++) {
-    // A move while an animation already ran in the frame before is that animation's step (a glide on the
-    // compositor, sampled only as often as the main thread paints); a move with none running is the layout's own.
+    // A move while an animation ran the frame before is its step (compositor glide, sampled at main-thread paint rate);
+    // with none running it is layout's own.
     if (frames[index - 1]!.anims > 0) continue;
     const before = new Map(frames[index - 1]!.rows.map((row) => [row.id, row]));
     let worst: Jump | undefined;
@@ -553,8 +550,8 @@ export function measure(
   const user = first((frame) =>
     frame.rows.some((row) => !rows0.has(row.id) && row.id !== LIVE && row.id !== "composer"),
   );
-  // The thought's row: the first row after the send that is neither the sent prompt nor the line (a live thought
-  // draws as its one-line row, its words inside it).
+  // The thought's row: first row after the send that is neither the sent prompt nor the line (a live thought
+  // draws as one row).
   const sentRow = user?.rows.find((row) => !rows0.has(row.id) && row.id !== LIVE && row.id !== "composer")?.id;
   const shown = first(
     (frame) =>
@@ -567,19 +564,19 @@ export function measure(
     ),
   ];
   const bubble = first((frame) => frame.sentShown);
-  // The order rules hold while the turn runs: its end folds the turn's work in one motion and the live line
-  // leaves for the footer, which moves rows by design. The running frames end where the turn's footer draws.
+  // Order rules hold only while the turn runs: its end folds work in one motion and the live line leaves for the
+  // footer, moving rows by design. Running frames end where the footer draws.
   const earlier = new Set(frames[0]?.order.map((row) => row.id) ?? []);
   const ended = frames.findIndex((frame) =>
     frame.order.some((row) => row.id.startsWith("summary-") && !earlier.has(row.id)),
   );
   const running = ended < 0 ? frames : frames.slice(0, ended);
-  // The send's own motion: from the Return to the agent's first output (the first thought, or the think time), the
-  // frames in which a row in view moved, and where the bubble rests at the span's end.
+  // The send's motion: from the Return to the agent's first output (first thought, or think time), the frames where
+  // a row in view moved, and where the bubble rests at the end.
   const quietUntil = thoughtAt || sentAt + THINK_MS;
   const from = frames.findIndex((frame) => frame.at >= sentAt);
   const span = from < 0 ? [] : frames.slice(Math.max(0, from - 1)).filter((frame) => frame.at < quietUntil);
-  // The frame before the Return, the first one moves are read against; not one of the send's own.
+  // The frame before the Return: the baseline moves are read against, not a send motion.
   const opening = from > 0 ? 1 : 0;
   const sentIn = (frame: Frame) => {
     const id = frame.order.find((row) => row.sent)?.id;
@@ -589,7 +586,7 @@ export function measure(
   let settleSteps = 0;
   for (let index = 1; index < span.length; index++) {
     const before = new Map(span[index - 1]!.rows.map((row) => [row.id, row]));
-    // The transcript's rows: the composer's card shrinking as it lets the prompt go is the composer's own.
+    // Transcript rows only: the composer card shrinking as the prompt leaves is its own.
     const moved = span[index]!.rows.some((row) => {
       if (row.id === "composer") return false;
       const was = before.get(row.id);
@@ -633,7 +630,7 @@ export function measure(
         .sort((a, b) => a - b);
       return gaps.length ? gaps[Math.floor(0.95 * (gaps.length - 1))]! : 0;
     })(),
-    // Up to 800 ms past the first thought, the frames that differ from the one before.
+    // Frames up to 800 ms past the first thought that differ from the previous.
     trace: frames
       .filter((frame) => frame.at - (thoughtAt || sentAt + 1000) <= 800)
       .map(
@@ -659,8 +656,8 @@ async function round(browser: Browser, url: string): Promise<Round> {
       await page.addInitScript((arm) => {
         (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "follow-motion": arm };
       }, ARM);
-    // The product's frame budget runs as in the app (frameBudget.ts keeps an automated page's motion
-    // unless it asks): the bench measures what a person sees.
+    // Frame budget runs as in the app (frameBudget.ts keeps an automated page's motion unless asked): the bench
+    // measures what a person sees.
     await page.addInitScript(() => Object.assign(window, { cmuxFrameBudget: "on" }));
     if (CHAT_MOTION)
       await page.addInitScript((mode) => {
@@ -686,7 +683,7 @@ async function round(browser: Browser, url: string): Promise<Round> {
     const sentAt = Date.now();
     await page.keyboard.press("Enter");
     await sleep(THINK_MS + 200);
-    // Under load the prompt request can come late: wait for it, so `turnDone` is this round's turn.
+    // Under load the prompt request can be late: wait so `turnDone` is this round's.
     const until = Date.now() + 15_000;
     while (!prompted && Date.now() < until) await sleep(20);
     if (!prompted) throw new Error("the pane sent no prompt request");

@@ -103,6 +103,28 @@ class DaemonHome(unittest.TestCase):
             self.assertIsNone(tsf.daemon_home_for(None, user, 501))
 
 
+class DaemonHomeFromLockTest(unittest.TestCase):
+    """Step 74766dab (2026-11-29): neither the daemon's env nor the build homes named the home; the daemon.lock it holds
+    open does."""
+
+    def test_finds_the_home_of_the_daemon_serving_the_socket(self):
+        rows = [(10, 1, "/x/acpmux daemon run"), (11, 1, "/y/acpmux daemon run"), (12, 1, "/z/other")]
+        files = {10: ["/h/a/daemon.lock", "/tmp/acpmux-501/aaaa.sock"],
+                 11: ["/h/b/daemon.lock", "/tmp/acpmux-501/bbbb.sock"]}
+        self.assertEqual(tsf.daemon_home_from_lock("/tmp/acpmux-501/bbbb.sock", rows, files.get), "/h/b")
+
+    def test_none_when_no_daemon_serves_it(self):
+        rows = [(10, 1, "/x/acpmux daemon run")]
+        files = {10: ["/h/a/daemon.lock", "/tmp/acpmux-501/aaaa.sock"]}
+        self.assertIsNone(tsf.daemon_home_from_lock("/tmp/acpmux-501/cccc.sock", rows, files.get))
+        self.assertIsNone(tsf.daemon_home_from_lock(None, rows, files.get))
+
+    def test_an_unreadable_process_is_skipped(self):
+        def files(pid):
+            raise OSError("gone")
+        self.assertIsNone(tsf.daemon_home_from_lock("/s.sock", [(10, 1, "acpmux daemon run")], files))
+
+
 class AgentsSetup(unittest.TestCase):
     """Agents.__init__ as the NIGHTLY runs it: the real Control over a fake socket, only the Mac helpers (the bundle's
     acpmux and its socket lookup) stubbed. A keyword that clashes with Control.action's own parameters fails here."""

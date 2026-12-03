@@ -37,6 +37,21 @@ public struct ShellLaunchOptions: Sendable {
     /// DEBUG: open setup on the Connect your Mac step, with no Mac until a
     /// few seconds in (the presence flip, for recordings).
     public var setupPairDemo = false
+    /// DEBUG: open setup on this page (`SetupFlow.Step` case name), the pages
+    /// before it under it (`-cmux-mobile-setup-step notifications`).
+    public var setupStep: String?
+    /// DEBUG: setup's active space has no Mac online (`-cmux-mobile-setup-no-mac`).
+    public var setupNoMac = false
+    /// DEBUG: setup's account has never connected a Mac (`-cmux-mobile-setup-never-paired`;
+    /// implies `-cmux-mobile-setup-no-mac`).
+    public var setupNeverPaired = false
+    /// DEBUG: where mock setup's online Macs stand on this iPhone
+    /// (`-cmux-mobile-setup-approval STATE[,STATE…]`, one per online Mac: connecting, asking,
+    /// refused, allowed; default allowed). `demo`: connecting until Connect your Mac shows, then
+    /// the Mac asks and allows the phone a few seconds later (recordings).
+    public var setupApproval: String?
+    /// DEBUG: Welcome shows a failed sign-in's message (`-cmux-mobile-welcome-error`).
+    public var welcomeError = false
     /// DEBUG: open Settings on this page (`SettingsRoute` case name).
     public var settingsPage: String?
     /// A launch with no demo or forced page goes back to the workspace and
@@ -56,6 +71,12 @@ public struct ShellLaunchOptions: Sendable {
         initialEmail = value("-cmux-mobile-email")
         setupPairDemo = arguments.contains("-cmux-mobile-setup-pair")
         if setupPairDemo { forceSetup = true }
+        setupStep = value("-cmux-mobile-setup-step")
+        setupNeverPaired = arguments.contains("-cmux-mobile-setup-never-paired")
+        setupNoMac = setupNeverPaired || arguments.contains("-cmux-mobile-setup-no-mac")
+        setupApproval = value("-cmux-mobile-setup-approval")
+        if setupStep != nil || setupNoMac { forceSetup = true }
+        welcomeError = arguments.contains("-cmux-mobile-welcome-error")
         settingsPage = value("-cmux-mobile-settings-page")
         restoresLastLocation = initialTab == nil && settingsPage == nil && demo == nil && !sidebarOpen
             && !arguments.contains("-CmuxMobileDemo") && DeveloperOptions.launchDemo == nil
@@ -75,8 +96,6 @@ public struct RootView: View {
     @State private var keyboard = MobileKeyboardFrameTracker()
     @Environment(\.scenePhase) private var scenePhase
     @State private var launchFinished = false
-    /// The startup spring: the shell's arrival from the launch mark.
-    private static let startupSpring = Animation.spring(response: 0.55, dampingFraction: 0.86)
     @State private var previewSweepStarted = false
     /// Live data from sign-in on (setup included); nil in mock mode.
     @State private var live: LiveCoordinator?
@@ -95,21 +114,30 @@ public struct RootView: View {
     /// cleared on sign-out, where Welcome crossfades in, settled.
     @State private var welcomeCut = false
     @AppStorage("cmuxMobile.setupComplete") private var setupComplete = false
+    /// Setup ended in this session (its last page, or nothing left to ask). The shell follows it
+    /// at once, whatever the stored flag reads back: a launch argument (`-cmuxMobile.setupComplete
+    /// NO`, `-cmux-mobile-setup-step`) pins the stored flag, and setup could never be left. Cleared
+    /// on sign-out.
+    @State private var setupFinished = false
     /// The account whose preferences are live (`AccountPreferences`); sign-out
     /// puts them away under it.
     @State private var accountUserID: String?
     /// A Mac's invite for a new machine (`https://cmux.com/pair?i=…`): Pair Another Machine, its code filled in.
     @State private var machineInvite: MachineInvite?
-    /// A chat share page the phone opened (`ChatShareOpener`), in a Safari view signed in as this account.
-    @State private var chatSharePage: ChatShareOpener.Page?
     /// The signed-in shell's one model, kept across this view's updates (`ShellView.init`).
     @State private var shellModel = KeptModel<ShellModel>()
+    #if DEBUG
+    /// The pair demo's mock approval (`runSetupPairDemo`), over `-cmux-mobile-setup-approval`.
+    @State private var mockApproval: String?
+    #endif
     /// App Store plans (Settings → Plan), built once for the process so its
     /// `Transaction.updates` listener outlives every screen; nil hides Plan.
     @State private var billing: BillingModel?
     private let options: ShellLaunchOptions
 
     public init(auth: CmuxMobileAuthModel, store: AppStore, options: ShellLaunchOptions = ShellLaunchOptions()) {
+        // Settings → Transport's Tailscale row asks the link core whether this iPhone is on a tailnet.
+        TailscaleStatus.probe = { TailscaleOnly.isConnected() }
         _auth = State(initialValue: auth)
         // Live auth: teams, Macs and workspaces come only from Stack and the
         // Mac (the sample data stays only for mock mode).
@@ -130,6 +158,7 @@ public struct RootView: View {
 
     private var destination: Destination {
         guard auth.isSignedIn else { return .welcome }
+        if setupFinished { return .shell }
         return accountSetupComplete && !options.forceSetup ? .shell : .setup
     }
 
@@ -155,9 +184,16 @@ public struct RootView: View {
                             signOut: { Task { await auth.signOut() } },
                             teamPicked: { _ in live?.activeTeamChanged() },
                             personalPicked: { live?.selectPersonal() },
-                            teamCreated: teamCreated
+                            teamCreated: teamCreated,
+                            initialStep: setupInitialStep,
+                            approvals: { setupApprovals() },
+                            askMacs: { askSetupMacs() },
+                            askAgain: { live?.retry(macID: $0) },
+                            useAllowedMac: { live?.focusAllowedMac() },
+                            planPage: setupPlanPage
                         ) {
                             setupComplete = true
+                            setupFinished = true
                             theme.haptics.success()
                         }
                     case .shell:
@@ -173,17 +209,7 @@ public struct RootView: View {
                 // after sign-in included.
                 .transition(welcomeCut && destination == .welcome
                     ? .asymmetric(insertion: .identity, removal: .opacity.animation(theme.motion.gentle.animation.unlessReduceMotion))
-                    : destination == .shell
-                        // Startup (Leo, 2026-11-22: "claude code has such a nice animation on
-                        // startup"): as the launch chevron shrinks away, the shell settles in from
-                        // just past full size on a soft spring, so the app arrives rather than
-                        // swaps. Render only: the shell is laid out and takes touches from its
-                        // first frame. A new chat it opens on then plays its own entrance. The
-                        // same arrival follows sign-in and setup.
-                        ? .asymmetric(insertion: .opacity.combined(with: .scale(scale: 1.04))
-                                        .animation(Self.startupSpring.unlessReduceMotion),
-                                      removal: .opacity.animation(theme.motion.gentle.animation.unlessReduceMotion))
-                        : .opacity.animation(theme.motion.gentle.animation.unlessReduceMotion))
+                    : .opacity.animation(theme.motion.gentle.animation.unlessReduceMotion))
             } else {
                 // Welcome redraws this mark on its first frame and animates it
                 // from there, so on that path the swap is a true cut: an
@@ -206,18 +232,7 @@ public struct RootView: View {
             if phase == .active {
                 keyboard.dropKeyboardWithoutOwner()
                 HomeNewMessage.appActiveChanged()
-            } else if phase == .background {
-                // Where the person was is on disk before the app may be killed.
-                LastPlaceMemory.shared.flush()
             }
-        }
-        // The vault (Settings → Cloud → Vault): at launch and back in the app, seal the person's
-        // Cloud machines what they should hold, off the main thread and bounded; nothing is sent
-        // when the vault is off on this phone.
-        .onChange(of: scenePhase, initial: true) { _, phase in
-            guard phase == .active else { return }
-            VaultSync.shared.install()
-            VaultTriggers.foreground()
         }
         // A fold or unfold resizes the window with no rotation: the app's orientations follow it.
         .onGeometryChange(for: Bool.self) { proxy in
@@ -283,6 +298,18 @@ public struct RootView: View {
                 open(opened)
             }
             if options.setupPairDemo { await runSetupPairDemo() }
+            if options.setupNoMac, let index = store.teams.firstIndex(where: { $0.id == store.activeTeamID }) {
+                store.teams[index].macs = []
+            }
+            if options.setupNeverPaired { store.accountMacCount = 0 }
+            // Several approval states: as many of the space's Macs come online, for captures of the list.
+            let approvalStates = options.setupApproval?.split(separator: ",").count ?? 0
+            if auth.isMock, approvalStates > 1, let index = store.teams.firstIndex(where: { $0.id == store.activeTeamID }) {
+                for mac in store.teams[index].macs.indices.prefix(approvalStates) { store.teams[index].macs[mac].isOnline = true }
+            }
+            if options.welcomeError, !auth.isSignedIn {
+                auth.errorMessage = CmuxMobileAuthModel.message(for: URLError(.notConnectedToInternet), provider: .google)
+            }
             // The hand-off's --no-auth proof (DogfoodReadiness): this launch resolved signed out.
             if !auth.isSignedIn, !auth.isMock { DogfoodReadiness(auth: auth).writeSignedOut(apiBase: auth.apiBaseURL) }
             #endif
@@ -337,9 +364,6 @@ public struct RootView: View {
                 MachineInviteSheet(invite: invite) { machineInvite = nil }
             }
         }
-        .sheet(item: $chatSharePage) { page in
-            ChatShareSafariView(url: page.url).ignoresSafeArea()
-        }
         .onChange(of: auth.teamList.phase, initial: true) { _, _ in planSetup() }
         .onChange(of: asksNotifications) { _, _ in planSetup() }
         .task(id: auth.isSignedIn) {
@@ -361,35 +385,129 @@ public struct RootView: View {
             machineInvite = invite
         case .link(let link):
             NotificationRouter.shared.open(link: link)
-        case .chatShare(let share):
-            log.info("opening a chat share \(share.page.rawValue, privacy: .public) link")
-            Task { @MainActor in
-                let token = auth.isSignedIn && !auth.isMock ? try? await auth.accessToken() : nil
-                chatSharePage = await ChatShareOpener.page(for: share, token: token)
-            }
         }
     }
 
     private var setupSteps: [SetupFlow.Step] {
         if options.setupPairDemo { return [.pairMac, .notifications] }
+        #if DEBUG
+        // Captures of one page: every page, in setup's order, so Back walks them all.
+        // The plans page only with a billing model (BillingDemo in captures), as in a real plan.
+        if options.setupStep != nil { return SetupFlow.order.filter { $0 != .createTeam && ($0 != .plan || billing != nil) } }
+        #endif
         // Until the team list loads, the team step shows its loading state
-        // (and a failed list still lets the user choose Personal).
-        return setupPlan ?? [.team, .pairMac] + (asksNotifications == true ? [.notifications] : [])
+        // (and a failed list still lets the user choose Personal). The intro
+        // is the root from the first frame, so the plan never swaps it.
+        return setupPlan ?? SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: asksNotifications == true)
     }
+
+    /// Setup's plans page over this account's billing model; none (and no page) without one
+    /// (mock sign-in, a build with no billing service).
+    private var setupPlanPage: SetupFlow.PlanPage? {
+        guard let billing else { return nil }
+        return SetupFlow.PlanPage(skips: { billing.account.setupSkipsPlans }) { next in
+            AnyView(OnboardingPlansPage(next: next).environment(billing))
+        }
+    }
+
+    /// DEBUG: the page `-cmux-mobile-setup-step` opens on.
+    private var setupInitialStep: SetupFlow.Step? {
+        #if DEBUG
+        return options.setupStep.flatMap(SetupFlow.Step.init(rawValue:))
+        #else
+        return nil
+        #endif
+    }
+
+    /// The active space's online Macs and where each stands on this iPhone, for Connect your
+    /// Mac: live, each Mac's answer on its own link (`LiveCoordinator.macAccess`); mock, allowed,
+    /// unless a DEBUG launch argument or the pair demo says otherwise.
+    private func setupApprovals() -> [MacApproval] {
+        if let live {
+            return live.ownOnlineMacs.map { mac in
+                let state: MacApproval.State = switch live.macAccess[mac.id] {
+                case .allowed?: .allowed
+                case .asking?: .asking
+                case .refused?: .refused
+                case .failed(let reason, let canRetry)?: .failed(reason, canRetry: canRetry)
+                // No answer yet: connecting, unless a dial failed or the session ended.
+                case nil: switch live.linkTrouble(macID: mac.id) {
+                    case .unreachable?: .unreachable
+                    case .signedOut?: .signedOut
+                    case nil: .connecting
+                    }
+                }
+                return MacApproval(id: mac.id, name: mac.name, state: state)
+            }
+        }
+        let macs = store.activeTeam?.listedMacs.filter(\.isOnline) ?? []
+        #if DEBUG
+        // `demo` starts connecting from the first frame, so setup plans Connect your Mac whenever
+        // the team list arrives (its flip runs once the page shows, `askSetupMacs`).
+        let spec = mockApproval ?? (options.setupApproval == "demo" ? "connecting" : options.setupApproval)
+        let states = spec?.split(separator: ",").compactMap(Self.mockApprovalState) ?? []
+        #else
+        let states: [MacApproval.State] = []
+        #endif
+        return macs.enumerated().map { index, mac in
+            MacApproval(id: mac.id, name: mac.name, state: states.isEmpty ? .allowed : states[min(index, states.count - 1)])
+        }
+    }
+
+    /// Connect your Mac is on screen: every online Mac of the space dials, so each one asks
+    /// about this iPhone (only the focused Mac dials during setup otherwise).
+    private func askSetupMacs() {
+        if let live {
+            live.showing(macIDs: nil)
+            return
+        }
+        #if DEBUG
+        guard options.setupApproval == "demo", mockApproval == nil else { return }
+        mockApproval = "connecting"
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            mockApproval = "asking"
+            try? await Task.sleep(for: .seconds(3.5))
+            mockApproval = "allowed"
+        }
+        #endif
+    }
+
+    #if DEBUG
+    private static func mockApprovalState(_ name: Substring) -> MacApproval.State? {
+        switch name {
+        case "connecting": .connecting
+        case "asking": .asking
+        case "refused": .refused
+        case "unreachable": .unreachable
+        case "failed": .failed(LinkPairing.identityChanged, canRetry: false)
+        // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
+        case "failed-retry": .failed(String(localized: "Nobody answered on the Mac in time. Try again, then click Allow there."), canRetry: true)
+        case "signed-out": .signedOut
+        case "allowed": .allowed
+        default: nil
+        }
+    }
+    #endif
 
     /// Fixes setup's steps once the account's teams are known.
     private func planSetup() {
-        // The review demo's space is local: setup never waits on the Stack team list for it.
+        // The review demo's space is local: setup never waits on the Stack team list for it. Its
+        // demo Mac has no live link, so it counts as allowed (`setupApprovals`) and Connect your
+        // Mac is planned only when it is offline, as before.
         guard auth.teamList.isLoaded || auth.isReviewDemo, setupPlan == nil, let asksNotifications else { return }
-        var steps: [SetupFlow.Step] = []
         let count = auth.isMock || auth.isReviewDemo ? store.teams.count : auth.teamList.teams.count
-        if count != 1 { steps.append(.team) }
-        if !(store.activeTeam?.macs.contains(where: \.isOnline) ?? false) { steps.append(.pairMac) }
-        if asksNotifications { steps.append(.notifications) }
+        let steps = SetupFlow.plan(teamCount: count,
+                                   macReady: MacApproval.anyAllowed(setupApprovals()),
+                                   asksNotifications: asksNotifications,
+                                   sellsPlans: billing != nil)
         setupPlan = steps
         log.info("setup plan: \(String(describing: steps), privacy: .public)")
         // Nothing to set up (one team, a Mac online, notifications decided).
-        if steps.isEmpty, destination == .setup { setupComplete = true }
+        if steps.isEmpty, destination == .setup {
+            setupComplete = true
+            if !options.forceSetup { setupFinished = true }
+        }
     }
 
     private func syncTeams() {
@@ -456,6 +574,7 @@ public struct RootView: View {
         }
         shellModel.discard { $0.cloudChats = nil }
         setupPlan = nil
+        setupFinished = false
         asksNotifications = nil
         if auth.isMock {
             // The next account starts on Home, not in this one's workspace.
@@ -463,9 +582,6 @@ public struct RootView: View {
             setupComplete = false
         } else {
             AccountSignOut().signedOut(userID: accountUserID, session: ending)
-            // Its tab cards' pictures show its chats and pages: they leave the disk too.
-            if let accountUserID { TabCardSnapshots.shared.signedOut(accountID: accountUserID) }
-            MacTabCards.shared.signedOut()
             accountUserID = nil
         }
         store.resetForSignOut()
@@ -602,7 +718,11 @@ public struct RootView: View {
         }
         try? await Task.sleep(for: .seconds(4))
         guard elsewhere else {
+            // The Mac appears and asks about this iPhone; its person allows it a few seconds later.
+            mockApproval = "asking"
             store.teams[index].macs = macs
+            try? await Task.sleep(for: .seconds(3.5))
+            mockApproval = "allowed"
             return
         }
         guard let other = store.teams.first(where: { $0.id != store.activeTeamID }) else { return }
@@ -657,6 +777,7 @@ struct ShellView: View {
     /// App Store plans from the root (nil hides Settings → Plan).
     @Environment(BillingModel.self) private var billing: BillingModel?
     @State private var shell: ShellModel
+    @State private var inviteEmail = ""
     private let options: ShellLaunchOptions
     /// RootView's coordinator; it can arrive after the shell is built.
     private let live: LiveCoordinator?
@@ -706,20 +827,12 @@ struct ShellView: View {
         .modifier(BillingDemoSheet(billing: billing))
         #endif
         .cmuxMobileToast($shell.toast)
-        // Shake anywhere: copy this launch's log and open the bug report form (ShakeToReport).
-        .shakeToReportBug()
         .modifier(LiveCallHost(shell: shell))
-        #if canImport(CmuxMobileLinkFFI)
-        // Another device waiting for a linked Mac's Allow: answered here (ask-45c37458ea).
-        .overlay(alignment: .top) {
-            if let requests = live?.pairRequests { PairRequestsOverlay(requests: requests) }
-        }
-        #endif
         .sheet(item: $shell.shareURL) { item in
             ShareSheet(url: item.url).presentationDetents([.medium, .large])
         }
         .sheet(item: $shell.cloudChats) { item in
-            CloudChatsScreen(shell: shell, attention: item.attention, task: item.task)
+            CloudChatsScreen(shell: shell, attention: item.attention)
         }
         .sheet(item: $shell.messagingChief) { subject in
             ChiefMessageAboutSheet(subject: subject, sending: shell.sendingToChief) { text in shell.sendToChief(text, about: subject) }
@@ -758,16 +871,14 @@ struct ShellView: View {
             get: { shell.invitingTeam != nil },
             set: { if !$0 { shell.invitingTeam = nil } }
         )) {
-            // The address stays until it is sent (ShellModel.inviteEmailDraft); Send waits for one.
-            TextField("Email", text: $shell.inviteEmailDraft)
+            TextField("Email", text: $inviteEmail)
                 .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
                 .keyboardType(.emailAddress)
-            Button("Cancel", role: .cancel) { shell.inviteEmailDraft = "" }
+            Button("Cancel", role: .cancel) { inviteEmail = "" }
             Button("Send") {
-                if let team = shell.invitingTeam { shell.sendInvite(email: shell.inviteEmailDraft, to: team) }
+                if let team = shell.invitingTeam { shell.sendInvite(email: inviteEmail, to: team) }
+                inviteEmail = ""
             }
-                .disabled(!InviteEmail.isPlausible(shell.inviteEmailDraft))
                 .keyboardShortcut(.defaultAction)
         } message: {
             Text("They'll get an email invitation to join.")
@@ -805,8 +916,6 @@ struct ShellView: View {
         // the shared store from each one: an endless update loop at launch.
         // A tapped notification decides where the app opens instead.
         .onAppear {
-            // The last place's one small file, read now, before the restored chat's first frame.
-            _ = LastPlaceMemory.shared
             if options.restoresLastLocation, NotificationRouter.shared.pending == nil { shell.beginRestore() }
         }
         .onChange(of: shell.lastOpenLocation) { _, location in
@@ -878,8 +987,11 @@ private struct WorkspaceDataObserver: ViewModifier {
     let shell: ShellModel
 
     func body(content: Content) -> some View {
+        // Keyed on the store's revision and the active space's Macs, never on the workspaces
+        // themselves: comparing every workspace (twice, filtered once more for the active
+        // space) ran on each Mac update while the person scrolled any tab.
         content
-            .onChange(of: shell.store.activeWorkspaces) { _, _ in
+            .onChange(of: ActiveWorkspacesKey(store: shell.store)) { _, _ in
                 shell.continueRestore()
             }
             .onChange(of: shell.store.macData) { _, _ in
@@ -890,13 +1002,27 @@ private struct WorkspaceDataObserver: ViewModifier {
             .onChange(of: shell.live?.workspaces.tree?.surfaces ?? [:]) { _, _ in
                 shell.terminalTabs.liveDataChanged()
             }
-            .onChange(of: shell.store.workspaces) { _, _ in
+            .onChange(of: shell.store.workspacesRevision) { _, _ in
                 // A terminal page shown before the tree arrived (a launch
                 // restore) attaches now (design/terminal R1-0).
                 shell.terminalTabs.liveDataChanged()
                 // A tapped notification waits for its Mac's tree (a cold launch), then opens.
                 if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
             }
+    }
+}
+
+/// What the active space's workspaces depend on, in a few integers and ids: the store's
+/// revision (any workspace changed), the active space and its Macs.
+private struct ActiveWorkspacesKey: Equatable {
+    var revision: Int
+    var teamID: String
+    var macIDs: [String]
+
+    @MainActor init(store: AppStore) {
+        revision = store.workspacesRevision
+        teamID = store.activeTeamID
+        macIDs = store.activeTeam?.macs.map(\.id) ?? []
     }
 }
 
@@ -923,8 +1049,15 @@ private struct LinkSettingsObserver: ViewModifier {
             .onChange(of: blockUDPPreference) { _, _ in
                 shell.live?.setBlockUDP(DeveloperOptions.blockUDP)
             }
-            .onChange(of: scenePhase) { _, phase in
+            .onChange(of: scenePhase) { old, phase in
                 if phase == .active {
+                    // R1: a warm return from the background is a tap whose content marks start again
+                    // (not the cold launch's first activation: process start is that tap).
+                    if old == .background {
+                        LaunchMarks.shared.rearm(tap: "foreground")
+                        // The page kept on screen (memory) is the first content a warm return draws.
+                        LaunchMarks.shared.firstContent("shown", cached: true)
+                    }
                     shell.live?.foreground()
                     // The content extension's replies, and those waiting for the app.
                     PushReplies.shared.drainOutbox()
@@ -954,7 +1087,13 @@ extension ShellView {
 
 extension CmuxMobileModel.TransportKind {
     /// The link layer's transport for the Settings choice.
-    var link: CmuxMobileTransport.TransportKind { self == .webrtc ? .webRTC : .wireGuard }
+    var link: CmuxMobileTransport.TransportKind {
+        switch self {
+        case .webrtc: .webRTC
+        case .wireguard: .wireGuard
+        case .tailscale: .tailnet
+        }
+    }
 }
 
 /// The live Chief call over the signed-in shell: the full-screen call, the
@@ -1034,16 +1173,10 @@ struct ShellTabs: View {
 
     var body: some View {
         @Bindable var shell = shell
-        // SwiftUI writes the selection on every tap of a tab, the selected one too: a write of the
-        // value it already has is that re-tap (pop to the root, then scroll to the top).
-        let selection = Binding<RootTab>(get: { shell.tab }, set: { tab in
-            if tab == shell.tab { shell.retapped(tab) } else { shell.tab = tab }
-        })
-        TabView(selection: selection) {
+        TabView(selection: $shell.tab) {
             Tab("Home", systemImage: "house", value: RootTab.home) {
                 HomeScreen(shell: shell)
                     .modifier(TabBarVisibility(shell: shell, tab: .home))
-                    .modifier(TabRetapScroll(shell: shell, tab: .home))
                     .modifier(TabBarProbeHost())
             }
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
@@ -1051,7 +1184,6 @@ struct ShellTabs: View {
                     .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.atRoot(.workspaces),
                                    started: { shell.startedTask($0) })
                     .modifier(TabBarVisibility(shell: shell, tab: .workspaces))
-                    .modifier(TabRetapScroll(shell: shell, tab: .workspaces))
                     .modifier(TabBarProbeHost())
             }
             .badge(shell.store.attentionCount)
@@ -1079,13 +1211,7 @@ struct ShellTabs: View {
                         machines: { AnyView(CloudMachinesScreen(openChats: { shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil) })
                             .id(ChiefSources.shared.personalListIdentity)) },
                         automations: { AnyView(CloudAutomationsScreen().id(ChiefSources.shared.personalListIdentity)) },
-                        connectGitHub: { AnyView(GitHubConnectRow()) },
-                        vault: {
-                            AnyView(Group {
-                                if let model = VaultModel.live() { VaultScreen(model: model) }
-                            }
-                            .id(ChiefSources.shared.vaultKeyAccount))
-                        }
+                        connectGitHub: { AnyView(GitHubConnectRow()) }
                     ),
                     inviteToTeam: { shell.invite(to: $0) },
                     saveAppearance: { shell.saveAppearance($0, for: $1) }
@@ -1094,16 +1220,12 @@ struct ShellTabs: View {
                 }
                 .id(shell.auth.user?.id)
                 .modifier(TabBarVisibility(shell: shell, tab: .settings))
-                .modifier(TabRetapScroll(shell: shell, tab: .settings))
                 .modifier(TabBarProbeHost())
             }
         }
         .tabBarMinimizeBehavior(.never)
-        // One pane on a phone, a list beside its detail unfolded (Rust's `window_layout`).
-        .modifier(ShellWindowLayoutReader())
         .tint(theme.colors.label.color)
         .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
-        .cmuxMobileSensoryFeedback(.selection, trigger: shell.tabRetaps)
         // A closed ask's notification leaves Notification Center; only when an ask opens or
         // closes, or the Feed finishes reading its Macs.
         .task(id: NeedsYouNotices.key(FeedStore.shared)) { await NeedsYouNotices.sync(FeedStore.shared) }
@@ -1130,7 +1252,7 @@ private struct FeedTabContent: View {
 
     var body: some View {
         @Bindable var shell = shell
-        CmuxMobileFeed.FeedScreen(path: $shell.feedPath, scrollToTop: shell.topRequests[.feed, default: 0], reconnect: {
+        CmuxMobileFeed.FeedScreen(path: $shell.feedPath, reconnect: {
             await shell.live?.reconnectFeeds()
         }) { SidebarToolbarItem(sidebar: shell.sidebar) }
     }

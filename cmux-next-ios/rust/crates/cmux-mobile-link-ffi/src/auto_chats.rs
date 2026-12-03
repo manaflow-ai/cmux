@@ -83,7 +83,8 @@ impl From<AutoCloudError> for AutoChatError {
             AutoCloudError::Http { status, raw_code, message, .. } => {
                 Self::Refused { status, code: raw_code, message }
             }
-            AutoCloudError::Transport { message } => Self::Unreachable { message },
+            // Not signed in is retryable the same: the app reads it as no answer.
+            AutoCloudError::Transport { message, .. } => Self::Unreachable { message },
             AutoCloudError::Decoding { message } => Self::Unreadable { message },
         }
     }

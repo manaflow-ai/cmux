@@ -82,6 +82,12 @@ pub fn request(ask: &MachineAsk, machine: &str) -> OpRequest {
 /// The reply line for the platform's answer: `{ok: true, outcome, message, machine, ...}`, or a
 /// refusal with the platform's code.
 pub fn reply_for(answer: &Answer) -> Value {
+    reply_named(answer, "machine request")
+}
+
+/// [`reply_for`] for any `cloud.vm.machine.*` op whose answer carries `outcome`; `what` names
+/// the ask in the refusals ("machine request", "keep-warm request").
+pub fn reply_named(answer: &Answer, what: &str) -> Value {
     match answer {
         Answer::Http { status: 200, body } if body.get("ok") == Some(&json!(true)) => {
             match body.get("value") {
@@ -92,7 +98,7 @@ pub fn reply_for(answer: &Answer) -> Value {
                     reply.insert("ok".into(), json!(true));
                     Value::Object(reply)
                 }
-                _ => refusal("machine.bad_answer", "cmux did not answer the machine request."),
+                _ => refusal("machine.bad_answer", &format!("cmux did not answer the {what}.")),
             }
         }
         Answer::Http { body, .. }
@@ -100,30 +106,29 @@ pub fn reply_for(answer: &Answer) -> Value {
                 && body.pointer("/error/code").is_some_and(Value::is_string) =>
         {
             let code = body.pointer("/error/code").and_then(Value::as_str).unwrap_or_default();
-            let message = body
-                .pointer("/error/message")
-                .and_then(Value::as_str)
-                .unwrap_or("cmux refused the machine request.");
+            let refused = format!("cmux refused the {what}.");
+            let message =
+                body.pointer("/error/message").and_then(Value::as_str).unwrap_or(&refused);
             if code == "cloud.op.unknown" || code == "op.unknown" {
                 return refusal(
                     "machine.unavailable",
-                    "cmux Cloud here does not take machine requests yet.",
+                    &format!("cmux Cloud here does not take {what}s yet."),
                 );
             }
             refusal(code, message)
         }
         Answer::Http { status: 401 | 403, .. } => {
-            refusal("auth.refused", "cmux refused this machine's request.")
+            refusal("auth.refused", &format!("cmux refused this machine's {what}."))
         }
         Answer::Http { status: 429, .. } => {
             refusal("rate_limited", "cmux is rate limited. Wait a moment, then retry.")
         }
         Answer::Http { .. } => {
-            refusal("machine.unavailable", "cmux did not answer the machine request.")
+            refusal("machine.unavailable", &format!("cmux did not answer the {what}."))
         }
         Answer::Transport => refusal(
             "machine.unreachable",
-            "Check this machine's connection and retry the machine request.",
+            &format!("Check this machine's connection and retry the {what}."),
         ),
     }
 }

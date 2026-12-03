@@ -23,6 +23,13 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -153,7 +160,11 @@ class PreflightWeb(unittest.TestCase):
         full = {"pull_request": {"labels": [{"name": pr_router.FULL_CI}]}}
         self.assertTrue(self.answer(never, event=full)[0])
         self.assertTrue(self.answer(never, env={"CI_ROUTER_WEB_EXACT": "0"})[0])
-        self.assertTrue(self.answer(never, start=["pr-pipeline.yml"])[0], "no checkout when the callee does not start")
+
+    def test_a_head_the_preflight_does_not_start_at_gets_the_exact_answer(self) -> None:
+        # The callee runs with no start gate, so its web job's own answer decides here too.
+        self.assertFalse(self.answer(lambda root, files: (False, "none"), start=["pr-pipeline.yml"])[0])
+        self.assertTrue(self.answer(lambda root, files: (True, "one"), start=["pr-pipeline.yml"])[0])
 
 
 class Workflow(unittest.TestCase):

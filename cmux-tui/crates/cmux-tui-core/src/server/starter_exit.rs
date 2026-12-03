@@ -76,7 +76,7 @@ impl Drop for StopFence<'_> {
     fn drop(&mut self) {
         if !self.committed {
             self.mux
-                .control_clients
+                .control_clients()
                 .cancel_daemon_handoff(orphan_shutdown::ORPHAN_SHUTDOWN_REQUESTER);
         }
     }
@@ -89,7 +89,7 @@ impl Drop for StopFence<'_> {
 pub(crate) fn stop_for_exited_starter(mux: &Arc<Mux>) -> bool {
     // Fence new clients while the terminals end. A client still connected is
     // not waited for: the process the owner serves is gone.
-    if !mux.control_clients.begin_owner_shutdown(false) {
+    if !mux.control_clients().begin_owner_shutdown(false) {
         return false;
     }
     let mut fence = StopFence { mux, committed: false };
@@ -97,7 +97,7 @@ pub(crate) fn stop_for_exited_starter(mux: &Arc<Mux>) -> bool {
         eprintln!("cmux-tui: --exit-with-pid could not end every terminal: {error:#}");
     }
     if mux
-        .control_clients
+        .control_clients()
         .commit_daemon_handoff_after_ack(orphan_shutdown::ORPHAN_SHUTDOWN_REQUESTER, || Ok(()))
         .is_err()
     {

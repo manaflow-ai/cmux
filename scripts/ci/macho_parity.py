@@ -31,6 +31,9 @@ import sys
 ACCEPTED_LOAD_COMMAND_DIFFS = {
     "LC_DYLD_CHAINED_FIXUPS", "LC_DYLD_EXPORTS_TRIE", "LC_DYLD_INFO", "LC_DYLD_INFO_ONLY",
     "LC_SOURCE_VERSION", "LC_DATA_IN_CODE", "LC_FUNCTION_STARTS", "LC_UUID",
+    # Hints for the final link's ADRP/LDR folding: cctools-port ld64 keeps them in a relocatable
+    # (ld -r) object, Apple's ld drops them. The final link reads or ignores them; the code is the same.
+    "LC_LINKER_OPTIMIZATION_HINT",
 }
 # Apple clang probes large C stack frames by calling ___chkstk_darwin. Upstream
 # clang with -fstack-clash-protection probes the same frames inline, so the
@@ -75,6 +78,15 @@ def _symbols(path: str, *flags: str) -> list[str]:
     return sorted({n for n in names if n and not n.endswith(":")})
 
 
+def exported_names(nm_m: str) -> list[str]:
+    """Global defined symbols from `llvm-nm -m -g --defined-only`, less private externs.
+    A private extern is hidden from every image; Apple's ld -r leaves a private-extern C common
+    (zstd's g_ZSTD_threading_useless_symbol) as a common, which bare `llvm-nm -g` lists as exported."""
+    names = (normalize_symbol(line.split()[-1]) for line in nm_m.splitlines()
+             if line.strip() and not line.endswith(":") and "private external" not in line)
+    return sorted(set(names))
+
+
 def is_fat(path: str) -> bool:
     with open(path, "rb") as handle:
         return handle.read(4) in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf")
@@ -106,7 +118,7 @@ def inspect(path: str) -> dict:
         "load_commands": sorted(set(re.findall(r"cmd (LC_[A-Z0-9_]+)", headers))),
         "dylibs": sorted(set(dylibs)),
         "undefined": _symbols(path, "-u"),
-        "exported": _symbols(path, "-g", "--defined-only"),
+        "exported": exported_names(_run("llvm-nm", "-m", "-g", "--defined-only", path)),
     }
 
 

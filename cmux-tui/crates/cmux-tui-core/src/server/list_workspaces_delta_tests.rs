@@ -4,7 +4,9 @@
 use super::super::tests::captured_writer;
 use super::*;
 use crate::SurfaceOptions;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 use crate::server::{Command, handle_command};
+use cmux_json::JsonSet as _;
 
 fn cursor(ring: &WorkspaceDeltaRing, seq: u64) -> DeltaCursor {
     DeltaCursor { epoch: ring.epoch().to_string(), seq }

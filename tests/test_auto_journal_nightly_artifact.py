@@ -10,6 +10,13 @@ import plistlib
 import subprocess
 import tempfile
 import unittest
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/cmux-next/auto-journal-nightly-artifact.py"
 spec = importlib.util.spec_from_file_location("journal_artifact", SCRIPT)
@@ -33,6 +40,17 @@ class FeedTests(unittest.TestCase):
                            (self.feed("https://example.com/nightly.dmg"), BUILD)]:
             with self.subTest(build=build, xml=xml), self.assertRaises(ValueError):
                 artifact.pick_build(xml, build)
+
+    def test_rolled_off_build_names_what_the_feed_holds(self):
+        with self.assertRaisesRegex(ValueError, f"4592220755202 is not in the feed .*holds {BUILD}"):
+            artifact.pick_build(self.feed(), "4592220755202")
+
+    def test_no_build_picks_the_newest_numbered_one(self):
+        older = self.feed().split(b"<channel>")[1].split(b"</channel>")[0].replace(BUILD.encode(), b"4592220755100")
+        xml = self.feed().replace(b"</channel>", older + b"</channel>")
+        self.assertEqual(artifact.newest_build(xml), BUILD)
+        with self.assertRaisesRegex(ValueError, "no numbered NIGHTLY"):
+            artifact.newest_build(b"<rss><channel></channel></rss>")
 
     def test_published_subdirectory_and_enclosure_version(self):
         url = f"https://files-next.cmux.com/nightly-next/next/cmux-nightly-next-macos-arm64-{BUILD}.dmg"

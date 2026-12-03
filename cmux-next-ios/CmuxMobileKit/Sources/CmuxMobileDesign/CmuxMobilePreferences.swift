@@ -15,17 +15,14 @@ public enum CmuxMobilePreferences {
         /// in its cell. Read by the terminal (`TerminalSurfacePrediction`).
         public static let predictiveEchoFullScreen = "cmuxMobile.settings.predictiveEchoFullScreen"
         /// Settings → Terminal → Fit to Phone: on resizes the Mac's terminal to
-        /// the phone; off keeps the Mac's grid unless phone-side re-wrap is enabled.
-        public static let terminalFitToPhone = "cmuxMobile.settings.terminalFitToPhone"
-        public static let terminalPhoneProjection = "cmuxMobile.settings.terminalPhoneProjection"
+        /// the phone (as before); off, the phone re-wraps it at its own width.
+        public static let terminalFitToPhone = TerminalFitDefault.globalKey
         /// Settings → Terminal → Jump to Bottom Button (CMUX-10): off removes the
         /// terminal's Jump to bottom row above the composer.
         public static let terminalJumpToBottom = "cmuxMobile.settings.terminalJumpToBottom"
-        /// The terminal composer's Autocorrect toggle (its + menu, Settings → Terminal).
-        public static let terminalComposerAutocorrect = "cmuxMobile.settings.terminalComposerAutocorrect"
-        /// Settings → Terminal → Terminal and Chat Toggle (off by default; Leo, 2026-11-17: "the
-        /// toggle js just so a** rn it needs more baking tiem"): on, a Claude Code or Codex tab's
-        /// page menu offers Show Chat / Show Terminal where both faces work.
+        /// The Terminal and Chat toggle (on by default, no Settings row): on, a Claude Code or Codex
+        /// tab's page menu offers Show Chat / Show Terminal where both faces work. A launch argument
+        /// (`-cmuxMobile.settings.terminalChatToggle NO`) or a test turns it off.
         public static let terminalChatToggle = "cmuxMobile.settings.terminalChatToggle"
         /// Settings → Terminal → Plain Scroll in Full-Screen Apps (off by default; Leo, 2026-11-24: "we can
         /// just treat the scroll like any pedestrian scroll"): on, a drag toward older rows in a full-screen
@@ -48,6 +45,9 @@ public enum CmuxMobilePreferences {
         /// Settings → Transport → Direct on Wi-Fi (on by default); read at each dial
         /// (`FFIMacLinkDialer.applyLanDirectToCore`, the same key).
         public static let lanDirect = "cmuxMobile.settings.lanDirect"
+        /// Settings → Transport → Tailscale Carrier (off by default; `off`, `direct-only`, `on`); read at
+        /// each dial (`FFIMacLinkDialer.applyTailnetCarrierToCore`, the same key).
+        public static let tailnetCarrier = "cmuxMobile.settings.tailnetCarrier"
         /// Settings → Transport → Agent CLI Screen Changes (off by default): a Claude Code,
         /// Codex or opencode terminal comes as the cells that changed, not its PTY bytes.
         /// Read at each terminal attach (`DaemonTerminalSession.agentCLIHybridDefaultsKey`).
@@ -90,21 +90,18 @@ public enum CmuxMobilePreferences {
     /// The sizes Settings offers (and the terminal accepts).
     public static let terminalFontSizes = 9...24
     public static let defaultWrapCode = false
-    public static let defaultKeyClicks = false
+    public static let defaultKeyClicks = true
     public static let defaultPredictiveEcho = true
     public static let defaultPredictiveEchoFullScreen = false
-    public static let defaultTerminalFitToPhone = false
-    public static let defaultTerminalPhoneProjection = false
+    /// `TerminalFitDefault` holds the value Settings reads too.
+    public static let defaultTerminalFitToPhone = TerminalFitDefault.fitToPhone
     public static let defaultTerminalJumpToBottom = true
-    /// Off: a shell line is not prose. On for talking to an agent CLI in
-    /// prose (Leo, 2026-11-24: "an autocorect toggle in the terminal composer").
-    public static let defaultTerminalComposerAutocorrect = false
-    public static let defaultTerminalChatToggle = false
+    public static let defaultTerminalChatToggle = true
     /// Off again (iOS regression row 18, Aziz 2026-11-26, Leo "Ok"); `TerminalScrollDefault` holds the value Settings reads too.
     public static let defaultTerminalPlainScroll = TerminalScrollDefault.plainScroll
     public static let defaultQuietCloudConnect = false
     public static let defaultTerminalZoomFullScreenApps = false
-    public static let defaultTerminalHistoryFind = true
+    public static let defaultTerminalHistoryFind = false
     public static let defaultDismissKeyboardAfterSend = true
     public static let defaultTabCardMonograms = false
     /// Off until Leo picks it up (2026-11-24: "don't unilaterally MERGE ui stuff yet ... having people be able to
@@ -134,19 +131,13 @@ public enum CmuxMobilePreferences {
         defaults.object(forKey: Key.keyClicks) as? Bool ?? defaultKeyClicks
     }
 
-    public static func terminalComposerAutocorrect(_ defaults: UserDefaults = .standard) -> Bool {
-        // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string.
-        defaults.object(forKey: Key.terminalComposerAutocorrect) == nil
-            ? defaultTerminalComposerAutocorrect : defaults.bool(forKey: Key.terminalComposerAutocorrect)
-    }
-
     public static func terminalJumpToBottom(_ defaults: UserDefaults = .standard) -> Bool {
         // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string.
         defaults.object(forKey: Key.terminalJumpToBottom) == nil
             ? defaultTerminalJumpToBottom : defaults.bool(forKey: Key.terminalJumpToBottom)
     }
 
-    /// Whether a Claude Code or Codex tab offers Show Chat / Show Terminal (off by default).
+    /// Whether a Claude Code or Codex tab offers Show Chat / Show Terminal (on by default).
     public static func terminalChatToggle(_ defaults: UserDefaults = .standard) -> Bool {
         // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string.
         defaults.object(forKey: Key.terminalChatToggle) == nil
@@ -196,18 +187,13 @@ public enum CmuxMobilePreferences {
             ? defaultPredictiveEchoFullScreen : defaults.bool(forKey: Key.predictiveEchoFullScreen)
     }
 
-    /// The Mac's terminal resizes to the phone (on), or keeps its size while
-    /// the phone re-wraps it at its own width (off, the default;
+    /// The Mac's terminal resizes to the phone (on, the default: the original
+    /// phone-claimed grid, Leo 2026-11-29), or keeps its size while
+    /// the phone re-wraps it at its own width (off;
     /// `TerminalProjectingSession`). Read when a terminal page opens.
     public static func terminalFitToPhone(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: Key.terminalFitToPhone) == nil
             ? defaultTerminalFitToPhone : defaults.bool(forKey: Key.terminalFitToPhone)
-    }
-
-    /// Phone-side re-wrap is opt-in; otherwise the phone renders the Mac's grid.
-    public static func terminalPhoneProjection(_ defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: Key.terminalPhoneProjection) == nil
-            ? defaultTerminalPhoneProjection : defaults.bool(forKey: Key.terminalPhoneProjection)
     }
 
     /// A downward swipe inside a composer's text collapses it (`ComposerSwipeCollapse`). Read as each swipe begins.

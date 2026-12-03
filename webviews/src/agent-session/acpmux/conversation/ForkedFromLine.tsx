@@ -28,26 +28,38 @@ export function ForkedFromLine({ text, forkedFrom }: { text: string; forkedFrom:
   const open = chats?.openSender ?? chats?.open;
   const { trigger, card } = useSessionHover(forkedFrom.parentId, open);
   const parts = forkedFromParts(text, forkedFrom.chat);
-  if (!parts || !open) return <div className="acpmux-muted">{text}</div>;
+  if (!parts || !open)
+    return (
+      <div className="cv-tools">
+        <div className="cv-tool cv-notice">
+          <span className="cv-tool__text">{text}</span>
+        </div>
+      </div>
+    );
   const [before, after] = parts;
   const label = t("subagents.open", { name: forkedFrom.chat });
   return (
-    <div className="acpmux-muted cv-forked-from" data-forked-from={forkedFrom.parentId}>
-      {before}
-      <AgentTag
-        name={forkedFrom.chat}
-        className="cv-forked-from__chat"
-        ariaLabel={label}
-        title={label}
-        hover={trigger}
-        attributes={openSessionAttributes(forkedFrom.parentId, chats?.openSender !== undefined)}
-        onClick={(event) => {
-          event.stopPropagation();
-          open(forkedFrom.parentId);
-        }}
-      />
-      {after}
-      {card}
+    // One line on the shared row metric (conversation.css `.cv-tools`), as every status line is.
+    <div className="cv-tools">
+      <div className="cv-tool cv-notice cv-forked-from" data-forked-from={forkedFrom.parentId}>
+        <span className="cv-tool__text">
+          {before}
+          <AgentTag
+            name={forkedFrom.chat}
+            className="cv-forked-from__chat"
+            ariaLabel={label}
+            title={label}
+            hover={trigger}
+            attributes={openSessionAttributes(forkedFrom.parentId, chats?.openSender !== undefined)}
+            onClick={(event) => {
+              event.stopPropagation();
+              open(forkedFrom.parentId);
+            }}
+          />
+          {after}
+        </span>
+        {card}
+      </div>
     </div>
   );
 }

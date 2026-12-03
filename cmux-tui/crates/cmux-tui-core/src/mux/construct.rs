@@ -216,8 +216,10 @@ impl Mux {
         // One stage S1 switch for the mux (R-DAEMON-STATE): on, the values a person's key reads are published (the
         // state's routes, the client registry's facts, the link peers, the host proxy authors) and the surface
         // admission budget reserves with atomics.
-        let input_lane = crate::rds_switch::InputLaneSwitch::from_env();
+        let input_lane = Arc::new(crate::rds_switch::InputLaneSwitch::from_env());
         let lane_on = input_lane.on();
+        let apps = Arc::<crate::apps::AppsSlot>::default();
+        let scripts = Arc::<crate::scripts::ScriptsSlot>::default();
         // Opened before the struct build so that the open has its own entry.
         let opening = Instant::now();
         let committed_snapshots = crate::resource_api::CommittedSnapshots::open(
@@ -295,6 +297,7 @@ impl Mux {
             #[cfg(test)]
             terminal_create_after_terminal_reservation: Mutex::new(None),
             pending_terminal_hosts: Mutex::new(HashMap::new()),
+            program_resume: Mutex::new(Default::default()),
             reserved_in_process_terminals: Mutex::new(HashMap::new()),
             #[cfg(test)]
             viewport_split_after_spawn: Mutex::new(None),
@@ -466,7 +469,19 @@ impl Mux {
             exit_settles: Arc::default(),
             terminal_respawns: terminal_respawn::TerminalRespawns::from_env(),
             daemon_shutdown_waker: Mutex::new(None),
-            control_clients: crate::server::ClientRegistry::new(input_lane),
+            clients: (crate::server_hooks::server_hooks().new_clients)(
+                Arc::clone(&input_lane),
+                Arc::clone(&apps),
+                Arc::clone(&scripts),
+            ),
+            apps,
+            tasks: Default::default(),
+            scripts,
+            browser_host: Default::default(),
+            remote_host: Default::default(),
+            remote_agents: Default::default(),
+            computer_use: Default::default(),
+            input_lane,
             tree_reply_flight: Default::default(),
             workspace_delta: Default::default(),
             #[cfg(unix)]
@@ -497,7 +512,7 @@ impl Mux {
             shell_runs: crate::shell_runs::ShellRuns::default(),
             history: crate::history_ops::HistoryHost::default(),
             surface_operation_admission: Arc::new(
-                crate::server::ServerSurfaceOperationAdmission::new(lane_on),
+                crate::worker_admission::ServerSurfaceOperationAdmission::new(lane_on),
             ),
             pairing: PairingBroker::new(),
             #[cfg(test)]

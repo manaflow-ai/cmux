@@ -1036,6 +1036,46 @@ fleet_submit_mac; echo "JOB=$MAC_JOB"''', {'CMUX_CI': str(ci), 'CNX_REVIEW_BUILD
                 self.assertIn('--build', args)
                 self.assertEqual((state / 'mac-ref').read_text().strip(), ref)
 
+    def test_a_saved_mac_job_the_fleet_ended_is_submitted_again(self):
+        # gcp-default-1121, 2026-11-30: a run stopped while its Mac job queued wrote no terminal receipt; the
+        # fleet cancelled the job ("expired unread"), and the next run resumed it and waited on a dead job.
+        for state_name, resubmit in (('cancelled', True), ('failed', True), ('queued', False), ('running', False)):
+            with self.subTest(state=state_name), tempfile.TemporaryDirectory() as temp:
+                ci = Path(temp) / 'cmux-ci'
+                ci.write_text('#!/bin/sh\n'
+                              'if [ "$1" = status ]; then echo \'{"id": "old123", "state": "%s"}\'; exit 0; fi\n'
+                              'for a in "$@"; do echo "$a"; done > "%s/args"\necho \'{"id": "new456"}\'\n' % (state_name, temp))
+                ci.chmod(0o755)
+                state = Path(temp) / 'state'
+                state.mkdir()
+                (state / 'mac-ref').write_text(SHA + '\n')
+                (state / 'cmux-job').write_text('old123\n')
+                r = bash(f'''source "{REVIEW}"; SLUG={TAG} SHA={SHA} STATE="{state}" WORKSPACE=w CMUX_CI="{ci}"
+fleet_submit_mac; echo "JOB=$MAC_JOB"''', {'CMUX_CI': str(ci)})
+                if resubmit:
+                    self.assertIn('JOB=new456', r.stdout, r.stderr)
+                    self.assertIn('fleet job old123 ended without a build; submitting it again', r.stdout)
+                    self.assertEqual((state / 'cmux-job').read_text().strip(), 'new456')
+                    self.assertTrue((state / 'cmux-job.old123.failed').exists())
+                else:
+                    self.assertIn('JOB=old123', r.stdout, r.stderr)
+                    self.assertIn('resuming fleet job old123', r.stdout)
+                    self.assertFalse((Path(temp) / 'args').exists())
+
+    def test_a_saved_mac_job_whose_receipt_says_it_passed_is_not_asked_again(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ci = Path(temp) / 'cmux-ci'
+            ci.write_text('#!/bin/sh\necho "$1" >> "%s/calls"\necho \'{"id": "x", "state": "cancelled"}\'\n' % temp)
+            ci.chmod(0o755)
+            state = Path(temp) / 'state'
+            state.mkdir()
+            (state / 'cmux-job').write_text('old123\n')
+            (state / 'cmux-terminal.json').write_text('{"state": "succeeded"}\n')
+            r = bash(f'''source "{REVIEW}"; SLUG={TAG} SHA={SHA} STATE="{state}" WORKSPACE=w CMUX_CI="{ci}"
+fleet_submit_mac; echo "JOB=$MAC_JOB"''', {'CMUX_CI': str(ci)})
+            self.assertIn('JOB=old123', r.stdout, r.stderr)
+            self.assertFalse((Path(temp) / 'calls').exists())
+
     def test_a_build_the_fleet_does_not_queue_says_what_the_client_said(self):
         # Before: `KeyError: 'id'` on stderr and "printed no job id"; the client's reason was lost.
         with tempfile.TemporaryDirectory() as temp:
@@ -2294,8 +2334,13 @@ try_script_mode() {{ echo try; }}; try_get_app || echo "fail=$TRY_FAIL"''', {'CM
         fleet = flow[:flow.index('  verdict:')]
         self.assertEqual(fleet.count('outcome=built'), 1)
         self.assertIn('if [[ "$state" == done ]]; then echo "outcome=built"', fleet)
-        # Only events that bring a new head: a second run at one head cancelled the first one's step (a0a4b2d1).
-        self.assertIn('types: [opened, synchronize]\n', flow)
+
+    def test_a_pull_request_does_not_ask_the_fleet_for_the_dev_app(self):
+        flow = (ROOT / '.github/workflows/cmux-next-ios-try-ahead.yml').read_text()
+        head = flow.split('\njobs:', 1)[0]
+        self.assertNotIn('\n  pull_request:', head)
+        self.assertIn('\n  workflow_dispatch:', head)
+        self.assertIn("github.event_name == 'pull_request' &&", flow)
 
     def test_the_fleet_job_reads_its_verdict_from_the_steps_own_state(self):
         # 2026-11-26, a0a4b2d1: the controller refused the submit (HTTP 409, client exit 1, no step) and the job

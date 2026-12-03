@@ -1,14 +1,14 @@
 import type { ChiefBrainDO } from "../chief-brain/brain-do.ts"
 import { writeConfig } from "../chief-brain/brain-store.ts"
-import { CcError, freestyle, vmName } from "./vm.ts"
-import { freestyleCustomer } from "../providers/freestyle/customer.ts"
+import { CcError, vmName } from "./vm.ts"
 import { freestyleIdleSeconds } from "../auto-pause.ts"
+import { providerCall } from "../machine-providers.ts"
 import type { Env } from "../env.ts"
 import { execAs, grant, LINUX_USERS, revokeGrant, revokeIdentity } from "./sandbox-access.ts"
 import { fileVerb, snapshotVerb, snapsOf, takeSnapshot } from "./sandbox-files.ts"
 import { computerActing, computerOf, computerUsedAt, computerVerb, controlOf, forgetComputer, humanHasControl, humanHasControlRefusal, humanInput, ownerShot, runInput, SCREEN, setControl, type Control } from "./sandbox-computer.ts"
 import { COMPUTER_PLAN_REQUIRED, ownerComputerEntitled, ownerEntitled, PLAN_REQUIRED } from "./sandbox-plan.ts"
-import { costOf, GROW_FS, GUEST_SIZE, guestOf, hasSize, planOf, resourcesOf, sizeOf, toFreestyle, type Guest, type Resources, type Size } from "./sandbox-size.ts"
+import { costOf, GROW_FS, GUEST_SIZE, guestOf, hasSize, planOf, resourcesOf, sizeOf, type Guest, type Resources, type Size } from "./sandbox-size.ts"
 
 /**
  * The Chief's own sandbox VMs (`chief-vm` in the turn machine; msg 8200 items 6 and 13): machines that outlive a
@@ -90,13 +90,54 @@ const vmOf = (r: Record<string, unknown>): Vm => ({
   idle_timeout_seconds: typeof r.idleTimeoutSeconds === "number" ? r.idleTimeoutSeconds : null,
   ttl_seconds: typeof r.ttlSeconds === "number" ? r.ttlSeconds : null
 })
-/** The VM at Freestyle: its record, null when it is gone (expired, deleted), "unknown" when Freestyle did not answer. */
+/**
+ * One provider call on the platform (cmux-platform src/server/apiProviders/chiefVm/sandbox.ts): the provider's status,
+ * JSON body and message, or null when it got no answer (reads, pause and delete). A platform failure is a CcError.
+ */
+type Reply = { status: number; json: unknown; message: string | null }
+const vmCall = async (b: ChiefBrainDO, method: string, ...args: Array<unknown>): Promise<Reply | null> => {
+  try {
+    return (await providerCall(b.doEnv, { kind: "chiefVm", method, args })) as Reply | null
+  } catch (e) {
+    throw new CcError(e instanceof Error ? e.message : `${method}: failed`)
+  }
+}
+const okReply = (r: Reply | null): boolean => r !== null && r.status >= 200 && r.status < 300
+
+/** The VM at the provider: its record, null when it is gone (expired, deleted), "unknown" when it did not answer. */
 const fetchVm = async (b: ChiefBrainDO, id: string): Promise<Vm | null | "unknown"> => {
-  const res = await freestyle(b.doEnv, "GET", `/v5/vms/${encodeURIComponent(id)}`, undefined, 10_000).catch(() => null)
-  if (!res) return "unknown"
-  if (res.status === 404) return void (await res.body?.cancel().catch(() => undefined)), null
-  const r = (await res.json().catch(() => null)) as Record<string, unknown> | null
-  return res.ok && r ? vmOf(r) : "unknown"
+  const r = await vmCall(b, "sandbox.get", id).catch(() => null)
+  if (!r) return "unknown"
+  if (r.status === 404) return null
+  const rec = r.json as Record<string, unknown> | null
+  return okReply(r) && rec ? vmOf(rec) : "unknown"
+}
+
+/**
+ * Reads the account VM list once for list/cap operations. A Chief already owns the
+ * ids in its durable list, so this is only a state refresh; the per-id `own` check
+ * remains the authorization path for commands that target one VM.
+ *
+ * The provider list is paginated. Stop as soon as every requested id is found, or
+ * on a short page. A failed list returns null so callers retain the old per-id
+ * behavior during a transient provider/API rollout.
+ */
+const listVms = async (b: ChiefBrainDO, ids: ReadonlySet<string>): Promise<Map<string, Vm> | null> => {
+  const found = new Map<string, Vm>()
+  if (ids.size === 0) return found
+  for (let offset = 0; offset <= 100_000; offset += 100) {
+    const r = await vmCall(b, "sandbox.listPage", offset).catch(() => null)
+    if (!r || !okReply(r)) return null
+    const body = r.json as { vms?: unknown } | null
+    if (!Array.isArray(body?.vms)) return null
+    for (const raw of body.vms) {
+      if (!raw || typeof raw !== "object" || typeof (raw as { id?: unknown }).id !== "string") continue
+      const id = (raw as { id: string }).id
+      if (ids.has(id)) found.set(id, vmOf(raw as Record<string, unknown>))
+    }
+    if (found.size === ids.size || body.vms.length < 100) return found
+  }
+  return found
 }
 /** A sandbox as the Chief sees it: the record plus its size and cost per hour. */
 const view = (s: Sandbox, v: Vm | "unknown") => (v === "unknown" ? { ...s, state: "unknown" } : { ...s, state: v.state, display_name: v.display_name, resources: v.resources, cost: costOf(v.resources), idle_timeout_seconds: v.idle_timeout_seconds, ttl_seconds: v.ttl_seconds, metadata: v.metadata })
@@ -107,8 +148,12 @@ const liveCount = async (b: ChiefBrainDO) => (await live(b)).length
 const live = async (b: ChiefBrainDO) => {
   const out: Array<ReturnType<typeof view>> = []
   const gone = new Set<string>()
-  for (const s of listOf(b)) {
-    const v = await fetchVm(b, s.id)
+  const saved = listOf(b)
+  const listed = await listVms(b, new Set(saved.map((s) => s.id)))
+  for (const s of saved) {
+    // A list failure falls back to the previous exact-id reads. This keeps list/cap
+    // available while preserving the old outage behavior.
+    const v = listed ? (listed.get(s.id) ?? null) : await fetchVm(b, s.id)
     if (v === null) gone.add(s.id)
     else out.push(view(s, v))
   }
@@ -146,17 +191,13 @@ const own = async (b: ChiefBrainDO, agent: string, raw: unknown): Promise<{ s: S
   return { s, vm }
 }
 
-const errOf = async (res: Response) => {
-  const m = ((await res.json().catch(() => null)) as { message?: unknown } | null)?.message
-  return typeof m === "string" ? `: ${m.slice(0, 300)}` : ""
-}
+const errOf = (r: Reply) => (r.message ? `: ${r.message}` : "")
 const passStatus = (n: number) => (n === 400 || n === 409 || n === 429 ? n : 502)
 
 /** Starts a paused or stopped VM. */
 const startVm = async (b: ChiefBrainDO, id: string): Promise<Out | null> => {
-  const res = await freestyle(b.doEnv, "POST", `/v5/vms/${encodeURIComponent(id)}/start`, {}, 90_000)
-  if (!res.ok) return { status: passStatus(res.status), json: { error: `not started (${res.status})${await errOf(res)}` } }
-  await res.body?.cancel().catch(() => undefined)
+  const r = (await vmCall(b, "sandbox.start", id))!
+  if (!okReply(r)) return { status: passStatus(r.status), json: { error: `not started (${r.status})${errOf(r)}` } }
   return null
 }
 
@@ -175,9 +216,9 @@ const grow = async (b: ChiefBrainDO, vm: Vm, want: Size): Promise<Out> => {
     const bad = await startVm(b, vm.id)
     if (bad) return bad
   }
-  const res = await freestyle(b.doEnv, "POST", `/v5/vms/${encodeURIComponent(vm.id)}/resize`, toFreestyle(want), 120_000)
-  if (!res.ok) return { status: passStatus(res.status), json: { error: `Freestyle did not resize it (${res.status})${await errOf(res)}` } }
-  const after = resourcesOf(((await res.json().catch(() => null)) as { resources?: unknown } | null)?.resources)
+  const rz = (await vmCall(b, "sandbox.resize", vm.id, want))!
+  if (!okReply(rz)) return { status: passStatus(rz.status), json: { error: `the provider did not resize it (${rz.status})${errOf(rz)}` } }
+  const after = resourcesOf((rz.json as { resources?: unknown } | null)?.resources)
   const df = disk ? (await execAs(b, vm.id, { command: GROW_FS, timeout_ms: 120_000, user: "root" }).catch(() => ({ stdout: "" }))).stdout.trim() : undefined
   // CPUs and memory come online in the guest about a second after Freestyle answers: wait for them (at most 15 s).
   let guest: Guest | null = null
@@ -289,20 +330,10 @@ const create = async (b: ChiefBrainDO, agent: string, owner: string | null, req:
     const cap = capOf(b, agent)
     if (now.length >= cap) return { status: 429, json: { error: `at most ${cap} sandboxes; delete one first (chief-vm delete ID)`, vms: now } }
     const name = vmName(env).replace("-ccb-", "-ccs-")
-    const res = await freestyle(env, "POST", "/v5/vms", {
-      slug: name,
-      snapshotId: snapshot,
-      idleTimeoutSeconds: freestyleIdleSeconds(env, IDLE_S),
-      ttlSeconds: TTL_S,
-      automaticRestart: false,
-      ...rest,
-      metadata: { ...(metadata ?? {}), [OWNER_KEY]: agent },
-      ...freestyleCustomer(owner),
-      firewall: { rules: [{ action: "allow", source: {}, destination: { public: true } }] }
-    }, 120_000)
-    const body = (await res.json().catch(() => null)) as { id?: string; vmId?: string } | null
+    const made = (await vmCall(b, "sandbox.create", { name, snapshot, idleSeconds: IDLE_S, ttlSeconds: TTL_S, settings: rest, metadata: { ...(metadata ?? {}), [OWNER_KEY]: agent }, owner }))!
+    const body = made.json as { id?: string; vmId?: string } | null
     const id = body?.id ?? body?.vmId
-    if (!res.ok || !id) return { status: 502, json: { error: `Freestyle did not make the VM (${res.status})` } }
+    if (!okReply(made) || !id) return { status: 502, json: { error: `the provider did not make the VM (${made.status})` } }
     const s: Sandbox = { id, name, created_at: Date.now() }
     save(b, [...listOf(b), s])
     return s
@@ -323,7 +354,7 @@ const create = async (b: ChiefBrainDO, agent: string, owner: string | null, req:
     return { status: 200, json: { ...made, ...(g.status === 200 ? { resources: gj.resources, cost: gj.cost, ...(gj.df ? { df: gj.df } : {}) } : { resources: vm.resources, cost: costOf(vm.resources), resize_error: gj.error }) } }
 }
 
-/** `owner`: the Chief's owner, the Freestyle customer of the sandboxes it makes (customer.ts). */
+/** `owner`: the Chief's owner, tagged as the customer of the sandboxes it makes (on the platform). */
 export async function ccSandbox(b: ChiefBrainDO, agent: string, raw: unknown, legacy: ReadonlyArray<Sandbox> = [], owner: string | null = null): Promise<Out> {
   const req = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Req
   const env = b.doEnv
@@ -337,7 +368,7 @@ export async function ccSandbox(b: ChiefBrainDO, agent: string, raw: unknown, le
     // Sandboxes and a computer are cmux Cloud: the owner's plan first (sandbox-plan.ts).
     const paid = req.action === "create" || req.action === "fork"
     if (paid && !(await ownerEntitled(b, owner))) return PLAN_REQUIRED()
-    // The Chief's own computer, every verb on it (setup, screenshot, click, ...): Plus, Pro or Max only.
+    // The Chief's own computer, every verb on it (setup, screenshot, click, ...): Plus, Pro, Max or Team only.
     if (req.action === "computer" && !(await ownerComputerEntitled(b, owner))) {
       const r = COMPUTER_PLAN_REQUIRED()
       return { status: r.status, json: { code: r.code, error: r.error, details: r.details } }
@@ -350,7 +381,6 @@ export async function ccSandbox(b: ChiefBrainDO, agent: string, raw: unknown, le
     const { s, vm } = o
     // Checked when the action starts: an exec already running may finish after the person takes over.
     if (heldFromChief(b, vm.id, req)) return humanHasControlRefusal(b, "this sandbox (your computer)")
-    const at = `/v5/vms/${encodeURIComponent(vm.id)}`
     switch (req.action) {
       case "get":
         return { status: 200, json: { vm: view(s, vm) } }
@@ -359,9 +389,9 @@ export async function ccSandbox(b: ChiefBrainDO, agent: string, raw: unknown, le
         if (typeof settings === "string") return { status: 400, json: { error: settings } }
         if (Object.keys(settings).length === 0) return { status: 400, json: { error: "update needs name, metadata, idle_seconds or ttl_seconds" } }
         if (settings.metadata) settings.metadata = { ...(settings.metadata as object), [OWNER_KEY]: agent }
-        const res = await freestyle(env, "PATCH", at, settings)
-        if (!res.ok) return { status: passStatus(res.status), json: { error: `not updated (${res.status})${await errOf(res)}` } }
-        const r = (await res.json().catch(() => null)) as Record<string, unknown> | null
+        const up = (await vmCall(b, "sandbox.update", vm.id, settings))!
+        if (!okReply(up)) return { status: passStatus(up.status), json: { error: `not updated (${up.status})${errOf(up)}` } }
+        const r = up.json as Record<string, unknown> | null
         return { status: 200, json: { vm: view(s, r ? vmOf({ ...r, id: vm.id }) : vm) } }
       }
       case "resize": {
@@ -371,9 +401,9 @@ export async function ccSandbox(b: ChiefBrainDO, agent: string, raw: unknown, le
         return await grow(b, vm, size)
       }
       case "pause": {
-        const res = await freestyle(env, "POST", `${at}/pause`, {}, 90_000)
-        if (!res.ok) return { status: passStatus(res.status), json: { error: `not paused (${res.status})${await errOf(res)}` } }
-        await res.body?.cancel().catch(() => undefined)
+        const pr = await vmCall(b, "sandbox.pause", vm.id)
+        if (!pr) throw new CcError("pause: no answer")
+        if (!okReply(pr)) return { status: passStatus(pr.status), json: { error: `not paused (${pr.status})${errOf(pr)}` } }
         return { status: 200, json: { id: vm.id, state: "paused", cost: costOf(vm.resources) } }
       }
       case "start": {
@@ -422,9 +452,8 @@ export async function ccSandbox(b: ChiefBrainDO, agent: string, raw: unknown, le
       }
       case "delete": {
         await revokeGrant(b, vm.id)
-        const res = await freestyle(env, "DELETE", at).catch(() => null)
-        await res?.body?.cancel().catch(() => undefined)
-        if (!res || !(res.ok || res.status === 404)) return { status: 502, json: { error: `not deleted (${res?.status ?? "no answer"})` } }
+        const res = await vmCall(b, "sandbox.remove", vm.id).catch(() => null)
+        if (!res || !(okReply(res) || res.status === 404)) return { status: 502, json: { error: `not deleted (${res?.status ?? "no answer"})` } }
         save(b, listOf(b).filter((x) => x.id !== vm.id))
         forgetComputer(b, vm.id)
         return { status: 200, json: { deleted: vm.id } }
@@ -440,9 +469,8 @@ export async function ccSandbox(b: ChiefBrainDO, agent: string, raw: unknown, le
 export const ccSandboxRetire = async (b: ChiefBrainDO): Promise<{ paused: number; revoked: boolean }> => {
   let paused = 0
   for (const s of listOf(b)) {
-    const res = await freestyle(b.doEnv, "POST", `/v5/vms/${encodeURIComponent(s.id)}/pause`, {}, 90_000).catch(() => null)
-    await res?.body?.cancel().catch(() => undefined)
-    if (res?.ok) paused++
+    const res = await vmCall(b, "sandbox.pause", s.id).catch(() => null)
+    if (okReply(res)) paused++
   }
   return { paused, revoked: await revokeIdentity(b) }
 }
@@ -456,9 +484,8 @@ export const ccSandboxPurge = async (b: ChiefBrainDO): Promise<{ deleted: number
     const gone = new Set<string>()
     for (const s of all) {
       await revokeGrant(b, s.id).catch(() => undefined)
-      const res = await freestyle(b.doEnv, "DELETE", `/v5/vms/${encodeURIComponent(s.id)}`).catch(() => null)
-      await res?.body?.cancel().catch(() => undefined)
-      if (res && (res.ok || res.status === 404)) gone.add(s.id)
+      const res = await vmCall(b, "sandbox.remove", s.id).catch(() => null)
+      if (res && (okReply(res) || res.status === 404)) gone.add(s.id)
     }
     const rest = listOf(b).filter((x) => !gone.has(x.id))
     save(b, rest)
@@ -585,9 +612,8 @@ export const ccComputerProvision = async (b: ChiefBrainDO, agent: string, owner:
 /** Deletes sandbox `id` this object made and drops it from the list; never throws. One Freestyle did not delete stays listed (its TTL ends it). */
 const dropSandbox = async (b: ChiefBrainDO, id: string): Promise<void> => {
   await revokeGrant(b, id).catch(() => undefined)
-  const res = await freestyle(b.doEnv, "DELETE", `/v5/vms/${encodeURIComponent(id)}`).catch(() => null)
-  await res?.body?.cancel().catch(() => undefined)
-  if (!res || !(res.ok || res.status === 404)) return
+  const res = await vmCall(b, "sandbox.remove", id).catch(() => null)
+  if (!res || !(okReply(res) || res.status === 404)) return
   save(b, listOf(b).filter((x) => x.id !== id))
   forgetComputer(b, id)
 }

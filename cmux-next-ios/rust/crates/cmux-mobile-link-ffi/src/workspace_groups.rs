@@ -392,8 +392,9 @@ pub struct GroupEditHeld {
 /// members' group over refreshes while it is in flight, and after the Mac's
 /// yes until a refresh shows it or `GROUP_EDIT_CONFIRM_WINDOW` passes; then the Mac's
 /// state wins again (another device may change it). Only the latest edit of a
-/// workspace counts: a refused earlier tap does not undo a later one. Each
-/// refreshed row's hold is `pending_group_edit_step`.
+/// workspace counts: a refused earlier tap does not undo a later one, and a
+/// refused latest tap goes back to what the Mac holds, not to an earlier tap
+/// the Mac never took. Each refreshed row's hold is `pending_group_edit_step`.
 #[derive(Debug, Default, uniffi::Object)]
 pub struct GroupEditLedger {
     inner: Mutex<Ledger>,
@@ -403,11 +404,19 @@ pub struct GroupEditLedger {
 struct LedgerEdit {
     edit: PendingGroupEdit,
     generation: u64,
+    /// The group the Mac holds for the workspace as far as this phone knows: an earlier edit's
+    /// group the Mac accepted, or the group shown before an earlier edit it refused. A refusal of
+    /// this edit puts it back. None: no earlier edit of this run has been answered yet, so the
+    /// group shown before this edit is the Mac's (the rows `refused` is given).
+    mac: Option<Option<PhoneWorkspaceGroup>>,
 }
 
 #[derive(Debug, Default)]
 struct Ledger {
     edits: HashMap<String, LedgerEdit>,
+    /// Each unanswered edit's group and whether it holds, by generation: the Mac's yes to an
+    /// earlier edit tells a later edit of the same workspace what the Mac holds now.
+    unanswered: HashMap<u64, (Option<PhoneWorkspaceGroup>, bool)>,
     generation: u64,
 }
 
@@ -434,9 +443,16 @@ impl GroupEditLedger {
         self.with(|l| {
             l.generation += 1;
             let generation = l.generation;
+            l.unanswered.insert(generation, (group.clone(), holds));
             for id in workspace_ids {
+                // What the Mac holds carries over from the edit this one replaces: its group once
+                // the Mac accepted it, else what that edit knew.
+                let mac = l.edits.get(&id).and_then(|earlier| match earlier.edit.answered_at {
+                    Some(_) => Some(earlier.edit.group.clone()),
+                    None => earlier.mac.clone(),
+                });
                 let edit = PendingGroupEdit { group: group.clone(), holds, sent_at: None, answered_at: None };
-                l.edits.insert(id, LedgerEdit { edit, generation });
+                l.edits.insert(id, LedgerEdit { edit, generation, mac });
             }
             generation
         })
@@ -451,42 +467,71 @@ impl GroupEditLedger {
                     e.edit.sent_at = Some(at);
                 }
             }
-        })
+        });
     }
 
     /// The Mac accepted the edit at `at` seconds: refreshes keep it until one
     /// shows it (a non-holding edit is done).
     pub fn answered(&self, workspace_ids: Vec<String>, generation: u64, at: f64) {
         self.with(|l| {
+            let accepted = l.unanswered.remove(&generation);
             for id in workspace_ids {
-                let Some(e) = l.edits.get_mut(&id).filter(|e| e.generation == generation) else {
+                let Some(e) = l.edits.get_mut(&id) else { continue };
+                if e.generation > generation {
+                    // An earlier tap's yes: the Mac holds its group now, whatever the later tap's
+                    // answer. A new group the Mac named itself is not known by its group here.
+                    if let Some((group, holds)) = &accepted {
+                        e.mac = holds.then(|| group.clone());
+                    }
                     continue;
-                };
+                }
+                if e.generation != generation {
+                    continue;
+                }
                 if e.edit.holds {
                     e.edit.answered_at = Some(at);
                 } else {
                     l.edits.remove(&id);
                 }
             }
-        })
+        });
     }
 
     /// Forgets every edit (sign-in); generations keep counting, so a request
     /// from before never matches a later edit.
     pub fn remove_all(&self) {
-        self.with(|l| l.edits.clear())
+        self.with(|l| {
+            l.edits.clear();
+            l.unanswered.clear();
+        });
     }
 
-    /// The Mac refused the edit: the workspaces it was still the latest edit
-    /// of (those to roll back), in the order given.
-    pub fn refused(&self, workspace_ids: Vec<String>, generation: u64) -> Vec<String> {
+    /// The Mac refused the edit. `rows` are its workspaces with the group each showed just
+    /// before it. Returns the workspaces it was still the latest edit of (those to roll back),
+    /// in the order given, each with the group the Mac holds: an earlier edit's group the Mac
+    /// accepted, or the group shown before this run of edits, never an earlier tap the Mac
+    /// refused too (eight quick folder taps, all refused when their channel closed, left the
+    /// folder as the seventh tap had it, closed, while the Mac had it open; 2026-11-28).
+    pub fn refused(&self, rows: Vec<GroupEditRow>, generation: u64) -> Vec<GroupEditRow> {
         self.with(|l| {
+            l.unanswered.remove(&generation);
             let mut latest = Vec::new();
-            for id in workspace_ids {
-                if l.edits.get(&id).is_some_and(|e| e.generation == generation) {
-                    l.edits.remove(&id);
-                    latest.push(id);
+            for row in rows {
+                let Some(e) = l.edits.get_mut(&row.id) else { continue };
+                if e.generation > generation {
+                    // An earlier tap refused: the Mac still holds what showed before it, unless
+                    // an answer before it already said what the Mac holds.
+                    if e.mac.is_none() {
+                        e.mac = Some(row.group);
+                    }
+                    continue;
                 }
+                if e.generation != generation {
+                    continue;
+                }
+                let mac = e.mac.take();
+                l.edits.remove(&row.id);
+                latest.push(GroupEditRow { group: mac.unwrap_or(row.group), id: row.id });
             }
             latest
         })

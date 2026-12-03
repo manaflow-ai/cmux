@@ -48,7 +48,7 @@ fn viewer(mux: &Arc<Mux>, capability: bool) -> Viewer {
 
 fn declaring(mux: &Arc<Mux>, capabilities: &[&str]) -> Viewer {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     if !capabilities.is_empty() {
         handle_command(
             mux,

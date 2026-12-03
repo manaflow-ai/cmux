@@ -412,6 +412,21 @@ const firstRunProps = {
   onShowAll: () => {},
 };
 
+test("bare modifiers leave the new tab's first-use refresh for actual input", async () => {
+  let touches = 0;
+  await act(async () => root!.render(<NewTabScreen {...firstRunProps} onTouched={() => touches++} />));
+  const field = await promptField();
+  for (const key of ["Meta", "Shift", "Control", "Alt", "CapsLock", "Fn", "AltGraph"]) {
+    await press(field, key);
+    await press(field, key, { repeat: true });
+  }
+  expect(touches).toBe(0);
+  await press(field, "a");
+  expect(touches).toBe(1);
+  await press(field, "b");
+  expect(touches).toBe(1);
+});
+
 /// What the page told the host about toasts (`pane.toastAvoidance`), with the composer card drawn
 /// 90 px tall at the page's foot.
 function watchToastReports() {
@@ -1030,7 +1045,7 @@ test("the `/` menu opens mid-prompt with the skills and writes the pick in place
       row.textContent?.trim(),
     );
   await typePrompt("/");
-  // Skills first, A to Z, then the other commands in their order (folderCommands.ts skillsFirst).
+  // Skills first, A to Z, then the other commands in their order (toolMentions.ts slashMenuCommands).
   expect(names()).toEqual(["/review-pr", "/model", "/compact"]);
   await typePrompt("/comp");
   expect(names()).toEqual(["/compact"]);
@@ -3442,4 +3457,43 @@ test("a `/name` the agent has no command for still offers its file", async () =>
   });
   await typePrompt("/tmp ");
   expect(document.querySelector('.nt-row[data-type="open"]')).toBeTruthy();
+});
+
+test("clicking Extensions, Browser Profile, and More in the New Tab omnibar triggers onToolbarMenu", async () => {
+  const clicks: Array<{ button: string; width: number; height: number }> = [];
+  await act(async () => {
+    root!.render(
+      <NewTabScreen
+        {...firstRunProps}
+        snapshot={noChat()}
+        omnibar={{
+          tabs: [],
+          workspaces: [],
+          folders: [],
+          history: [],
+          sessions: [],
+          commands: [],
+          profiles: [{ id: "default", name: "Default" }],
+        }}
+        onToolbarMenu={(button, rect) => {
+          clicks.push({ button, width: rect.width, height: rect.height });
+        }}
+      />,
+    );
+  });
+  const extBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Extensions"]');
+  const profileBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Profile: Default"]');
+  const moreBtn = document.querySelector<HTMLButtonElement>('button[aria-label="More"]');
+  expect(extBtn).toBeTruthy();
+  expect(profileBtn).toBeTruthy();
+  expect(moreBtn).toBeTruthy();
+
+  await act(async () => {
+    extBtn!.click();
+    profileBtn!.click();
+    moreBtn!.click();
+  });
+
+  expect(clicks.map((entry) => entry.button)).toEqual(["extensions", "profile", "more"]);
+  expect(clicks.every((entry) => entry.width >= 1 && entry.height >= 1)).toBe(true);
 });

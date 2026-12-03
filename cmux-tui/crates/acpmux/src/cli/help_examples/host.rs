@@ -40,6 +40,13 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine echo",
+        &[
+            ("Time 20 round trips to a hub machine", "acpmux machine echo mini-3"),
+            ("Time 200 round trips for steadier percentiles", "acpmux machine echo mini-3 -n 200"),
+        ],
+    ),
+    (
         "machine pick",
         &[
             ("See where a new agent session should go, and why", "acpmux machine pick"),
@@ -333,6 +340,25 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine drain",
+        &[
+            (
+                "Say what emptying mini-3 would carry, wait for and leave",
+                "acpmux machine drain mini-3 --dry-run",
+            ),
+            ("Empty mini-3 between its chats' turns", "acpmux machine drain mini-3"),
+            (
+                "Empty it onto one machine within two hours, running turns moved live",
+                "acpmux machine drain mini-3 --to mini-4 --deadline 2h",
+            ),
+            (
+                "Keep it empty: move what arrives until the hold ends",
+                "acpmux machine drain mini-3 --sweep",
+            ),
+        ],
+    ),
+    ("machine undrain", &[("Let work be placed on mini-3 again", "acpmux machine undrain mini-3")]),
+    (
         "machine hold",
         &[
             (
@@ -423,6 +449,29 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine working-set",
+        &[
+            (
+                "Measure this machine's working set (idle machines only)",
+                "acpmux machine working-set",
+            ),
+            (
+                "Measure one cgroup in smaller steps",
+                "acpmux machine working-set --cgroup user.slice --step-permille 10",
+            ),
+        ],
+    ),
+    (
+        "machine pipe",
+        &[
+            (
+                "Carry stdin and stdout to devbox's ssh port, held across restarts",
+                "acpmux machine pipe devbox",
+            ),
+            ("Carry them to another loopback port there", "acpmux machine pipe devbox --port 2222"),
+        ],
+    ),
+    (
         "machine key",
         &[
             ("Print the line a new machine adds to authorized_keys", "acpmux machine key"),
@@ -432,8 +481,8 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
         "machine broker-forward",
         &[(
-            "Reach huge-blue's lane-gh broker over the carrier for lane-gh here",
-            "acpmux machine broker-forward huge-blue --socket ~/.cache/lane-gh/carrier.sock",
+            "Reach build-box's lane-gh broker over the carrier for lane-gh here",
+            "acpmux machine broker-forward build-box --socket ~/.cache/lane-gh/carrier.sock",
         )],
     ),
     (

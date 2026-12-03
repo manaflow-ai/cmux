@@ -101,13 +101,18 @@ UNGATED_BLACKSMITH_ALLOWED = {
         "report text that prints the lane's effective label, not a runs-on value"
     ),
     ("cmux-next-fast-tier-seed.yml",
-     '[{"pool": "blacksmith", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 30},'): (
+     '[{"pool": "blacksmith", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 50},'): (
         "a seed pool row in the `due` job, which runs only when github.repository == 'manaflow-ai/cmux' "
         "(stricter than the owner check); the seed job reading it has the same gate"
     ),
     ("cmux-next-fast-tier-seed.yml",
-     '{"pool": "blacksmith-root2", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 30}]'): (
+     '{"pool": "blacksmith-root2", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 50},'): (
         "the second seed root's pool row in the same `due` job (github.repository == 'manaflow-ai/cmux'); "
+        "the seed job reading it has the same gate"
+    ),
+    ("cmux-next-fast-tier-seed.yml",
+     '{"pool": "blacksmith-root3", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-3/cmux", "timeout": 50}]'): (
+        "the third seed root's pool row in the same `due` job (github.repository == 'manaflow-ai/cmux'); "
         "the seed job reading it has the same gate"
     ),
 }
@@ -133,6 +138,7 @@ RELEASE_JOBS_FORK_GATED = {
     "sign-live-code-variant": "signs, notarizes and publishes the live code variant on the signing Mac; starts with the owner fork branch",
     "restore-historical-notes": "restores nightly-next release notes under the publish lease; runs only on manaflow-ai/cmux (an owner-only job), on the nightly JIT runner",
     "nightly-next-pkg": "builds, signs, notarizes and uploads the pre-warming .pkg on the signing Mac; starts with the owner fork branch",
+    "nightly-next-variant-from-r2": "reads the tested DMG back from R2 and uploads the variant artifact; ubuntu-24.04 behind the owner fork branch",
 }
 
 
@@ -191,6 +197,11 @@ TRUSTED_RUNNER_EXPRESSION = (
 # leaves the trusted selector after it unchanged, so it can only ever add that one literal label.
 PR_CONTROL_FIRST_OPERAND = "vars.CI_PR_CONTROL_SKIP_FLEET != '1' && 'cmux-gcp-pr-control-jit-x64' || "
 REPAIR_FIRST_OPERAND = "vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || "
+# The required merge gates (backend-migrations.yml) run on the reserved gate label alone, a literal no variable moves:
+# one-job GCP JIT VMs, deleted after the job. #70102 dropped its CI_GATE_SKIP_FLEET switch and the fallback after it
+# (goal linux-pickers-gone: no variable picks a Linux runner; #68244 had already retired that fallback's Blacksmith label).
+GATE_LABEL = "cmux-gcp-gate-jit-x64"
+TRUSTED_GATE_EXPRESSION = f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{GATE_LABEL}' }}}}"
 # The selector frozen to the label it resolved to (scripts/ci/one_linux_label.py freeze_line, 2026-11-24: CI_TRUSTED_RUNNER
 # held blacksmith-4vcpu-ubuntu-2404 and both skip switches '1'): one listed ephemeral label as a literal, which no
 # variable can move.
@@ -198,7 +209,7 @@ TRUSTED_RUNNER_FROZEN = tuple(
     f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{label}' }}}}" for label in TRUSTED_RUNNER_LABELS)
 TRUSTED_RUNNER_EXPRESSIONS = (TRUSTED_RUNNER_EXPRESSION, *TRUSTED_RUNNER_FROZEN, *(
     TRUSTED_RUNNER_EXPRESSION.replace("'ubuntu-24.04' || ", "'ubuntu-24.04' || " + operand, 1)
-    for operand in (PR_CONTROL_FIRST_OPERAND, REPAIR_FIRST_OPERAND)))
+    for operand in (PR_CONTROL_FIRST_OPERAND, REPAIR_FIRST_OPERAND)), TRUSTED_GATE_EXPRESSION)
 TRUSTED_RUNNER_LINE = re.compile(
     r"^\s*runs-on:\s*(?:" + "|".join(map(re.escape, TRUSTED_RUNNER_EXPRESSIONS)) + r")\s*(?:#.*)?$")
 # The one named exception: language-boundaries.yml keeps the selector that still admits ubuntu-24.04, because its
@@ -1849,6 +1860,19 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         fixture = {**jobs, "publish-release-notes": listed}
         self.assertEqual(unclassified_release_jobs(fixture), set())
         self.assertEqual(stale_release_classifications(fixture), set())
+
+    def test_the_gate_label_passes_only_as_the_literal_gate_selector(self) -> None:
+        gate = TRUSTED_GATE_EXPRESSION
+        self.assertTrue(trusted_runner_line("backend-migrations.yml", f"    runs-on: {gate}"))
+        for variant in (
+            gate.replace(GATE_LABEL, "cmux-linux"),
+            gate.replace(f"'{GATE_LABEL}'", "vars.GATE_RUNNER"),
+            # #68244's switched form: CI_GATE_SKIP_FLEET=1 fell back to a hosted label, which the trusted selector refuses.
+            gate.replace(f"'{GATE_LABEL}'", f"vars.CI_GATE_SKIP_FLEET != '1' && '{GATE_LABEL}' || 'ubuntu-24.04'"),
+            gate.replace("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ", ""),
+        ):
+            with self.subTest(runs_on=variant):
+                self.assertFalse(trusted_runner_line("backend-migrations.yml", f"    runs-on: {variant}"))
 
     def test_trusted_runner_selector_admits_only_ephemeral_labels(self) -> None:
         self.assertEqual(outsider_runner_errors("x.yml", f"jobs:\n  a:\n    runs-on: {TRUSTED_RUNNER_EXPRESSION}\n"), [])

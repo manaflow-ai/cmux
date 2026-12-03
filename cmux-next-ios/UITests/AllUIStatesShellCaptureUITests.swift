@@ -41,16 +41,30 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
             },
             Scene(group: g, id: "onboarding-demo", args: ["-cmux-mobile-demo", "onboarding"], env: Self.signedOut, signedIn: false,
                   frames: [("onboarding-welcome", 1.5), ("onboarding-email", 3.5), ("onboarding-code", 6.5),
-                           ("onboarding-team", 10), ("onboarding-notifications", 14), ("onboarding-shell", 19)]),
+                           ("onboarding-intro", 11.5), ("onboarding-team", 14), ("onboarding-notifications", 16),
+                           ("onboarding-shell", 20)]),
             Scene(group: g, id: "setup-teams-loading", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"],
-                  env: ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_MOCK_TEAMS_DELAY": "60"], signedIn: false, ready: .element("setup.teams.loading")),
+                  env: ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_MOCK_TEAMS_DELAY": "60"], signedIn: false,
+                  ready: .element("setup.intro.skip")) { app in
+                // Setup opens on the intro; Skip leaves it for the next step.
+                C.steps([
+                    { C.tap(app.buttons["setup.intro.skip"], "intro Skip") },
+                    { C.wait(C.any(app, "setup.teams.loading"), "teams loading") },
+                ])
+            },
             Scene(group: g, id: "setup-teams-choose", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"],
-                  env: ["CMUX_MOBILE_MOCK_AUTH": "1"], signedIn: false) { app in
-                C.wait(app.scrollViews["setup.teams.choose"], "team chooser")
+                  env: ["CMUX_MOBILE_MOCK_AUTH": "1"], signedIn: false, ready: .element("setup.intro.skip")) { app in
+                C.steps([
+                    { C.tap(app.buttons["setup.intro.skip"], "intro Skip") },
+                    { C.wait(app.scrollViews["setup.teams.choose"], "team chooser") },
+                ])
             },
             Scene(group: g, id: "setup-create-team", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"],
-                  env: ["CMUX_MOBILE_MOCK_AUTH": "1"], signedIn: false) { app in
-                C.tap(C.any(app, "setup.teams.create"), "Create team row")
+                  env: ["CMUX_MOBILE_MOCK_AUTH": "1"], signedIn: false, ready: .element("setup.intro.skip")) { app in
+                C.steps([
+                    { C.tap(app.buttons["setup.intro.skip"], "intro Skip") },
+                    { C.tap(C.any(app, "setup.teams.create"), "Create team row") },
+                ])
             },
             Scene(group: g, id: "setup-signout-confirm", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"],
                   env: ["CMUX_MOBILE_MOCK_AUTH": "1"], signedIn: false) { app in
@@ -136,7 +150,7 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
                   frames: [("workspaces-loading", 3.0), ("workspaces-failed", 5.0), ("workspaces-offline-banner", 8.0),
                            ("macs-asleep", 11.0), ("no-macs-connect", 13.0), ("toast-paired", 16.5)]),
         ]
-        for banner in ["connected", "reconnecting", "offline", "no-network", "pairing", "pairing-reset"] {
+        for banner in ["connected", "reconnecting", "offline", "pairing", "pairing-reset"] {
             scenes.append(Scene(group: g, id: "banner-\(banner)", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-banner-demo", banner]))
         }
         scenes.append(Scene(group: g, id: "banner-signed-out", args: ["-cmux-mobile-recovery-gallery", "signedout"]))
@@ -165,6 +179,26 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
         }
         scenes += [
             Scene(group: g, id: "page-transport-details", args: ["-cmux-mobile-settings-page", "transport", "-cmux-mobile-transport-details", "YES"]),
+            // Tailscale Carrier (RFD 0164 T5): Off by default, the open menu, and On.
+            Scene(group: g, id: "transport-tailnet-off", args: ["-cmux-mobile-settings-page", "transport"]) { app in
+                C.scrollTo(app, C.any(app, "settings.transport.tailnetCarrier"), "Tailscale Carrier row")
+            },
+            Scene(group: g, id: "transport-tailnet-menu", args: ["-cmux-mobile-settings-page", "transport"]) { app in
+                C.steps([
+                    { C.scrollTo(app, C.any(app, "settings.transport.tailnetCarrier"), "Tailscale Carrier row") },
+                    { () -> String? in
+                        // A menu picker opens from its trailing value ("Off ⌃"); the row's centre is its label.
+                        let row = C.any(app, "settings.transport.tailnetCarrier")
+                        guard C.onScreen(row) else { return "Tailscale Carrier picker is not on screen" }
+                        row.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+                        return nil
+                    },
+                    { C.label(app, contains: "Direct Only").waitForExistence(timeout: 5) ? nil : "Tailscale Carrier menu did not open" },
+                ])
+            },
+            Scene(group: g, id: "transport-tailnet-on", args: ["-cmux-mobile-settings-page", "transport", "-cmuxMobile.settings.tailnetCarrier", "on"]) { app in
+                C.scrollTo(app, C.any(app, "settings.transport.tailnetCarrier"), "Tailscale Carrier row")
+            },
             Scene(group: g, id: "devices-remove-this-phone", args: ["-cmux-mobile-settings-page", "devices"]) { app in
                 C.steps([{ C.scrollDown(app, times: 3) }, { C.tap(C.any(app, "settings.removeThisPhone"), "Remove this iPhone") }])
             },

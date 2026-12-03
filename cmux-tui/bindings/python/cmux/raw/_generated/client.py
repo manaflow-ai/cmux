@@ -468,6 +468,9 @@ class GeneratedClientMixin:
     def list_workspaces(self, *, after: Union[int, None, MissingType] = MISSING, known: Union[ListWorkspacesKnown, None, MissingType] = MISSING, limit: Union[int, None, MissingType] = MISSING, since: Union[ListWorkspacesSince, None, MissingType] = MISSING) -> Tree:
         return self._invoke_command('list-workspaces', ListWorkspacesRequest(after=after, known=known, limit=limit, since=since))
 
+    def live_auto(self, op: str, *, worktree: Union[str, None, MissingType] = MISSING) -> JsonValue:
+        return self._invoke_command('live-auto', LiveAutoRequest(op=op, worktree=worktree))
+
     def machine_listening_tcp(self) -> MachineListeningTcpResult:
         return self._invoke_command('machine-listening-tcp', MachineListeningTcpRequest())
 
@@ -609,6 +612,9 @@ class GeneratedClientMixin:
     def process_info(self, surface: Id) -> ProcessInfoResult:
         return self._invoke_command('process-info', ProcessInfoRequest(surface=surface))
 
+    def program_resume_records(self, *, terminal_id: Union[str, None, MissingType] = MISSING) -> ProgramResumeRecordsResult:
+        return self._invoke_command('program-resume-records', ProgramResumeRecordsRequest(terminal_id=terminal_id))
+
     def put_blob(self, data: str, media_type: str) -> JsonValue:
         return self._invoke_command('put-blob', PutBlobRequest(data=data, media_type=media_type))
 
@@ -629,6 +635,9 @@ class GeneratedClientMixin:
 
     def reattach_view(self, surface: Id, *, counts: Union[bool, None, MissingType] = MISSING) -> ReattachViewResult:
         return self._invoke_command('reattach-view', ReattachViewRequest(surface=surface, counts=counts))
+
+    def record_notification_delivery(self, desktop: str, notification: int, *, reason: Union[str, None, MissingType] = MISSING) -> JsonValue:
+        return self._invoke_command('record-notification-delivery', RecordNotificationDeliveryRequest(desktop=desktop, notification=notification, reason=reason))
 
     def register_browser_provider(self, authentication: BrowserProviderAuthentication, endpoint: str, provider_id: str, targets: List[BrowserProviderTarget], *, bearer_token: Union[str, None, MissingType] = MISSING, hosting: Union[BrowserProviderHosting, None, MissingType] = MISSING) -> BrowserProviderSnapshot:
         return self._invoke_command('register-browser-provider', RegisterBrowserProviderRequest(authentication=authentication, endpoint=endpoint, provider_id=provider_id, targets=targets, bearer_token=bearer_token, hosting=hosting))
@@ -945,6 +954,9 @@ class GeneratedClientMixin:
     def url_open_subscribe(self, terminal_ids: List[str]) -> Any:
         return self._open_command_stream('url-open-subscribe', UrlOpenSubscribeRequest(terminal_ids=terminal_ids))
 
+    def vault_env(self, access_token: str, action: str, params: Union[JsonValue, None], platform_origin: str) -> JsonValue:
+        return self._invoke_command('vault-env', VaultEnvRequest(access_token=access_token, action=action, params=params, platform_origin=platform_origin))
+
     def vt_state(self, surface: Id) -> VtStateResult:
         return self._invoke_command('vt-state', VtStateRequest(surface=surface))
 
@@ -1110,6 +1122,7 @@ GeneratedClientMixin.list_terminal_commands.__cmux_command__ = COMMANDS['list-te
 GeneratedClientMixin.list_terminals.__cmux_command__ = COMMANDS['list-terminals']
 GeneratedClientMixin.list_workspace_groups.__cmux_command__ = COMMANDS['list-workspace-groups']
 GeneratedClientMixin.list_workspaces.__cmux_command__ = COMMANDS['list-workspaces']
+GeneratedClientMixin.live_auto.__cmux_command__ = COMMANDS['live-auto']
 GeneratedClientMixin.machine_listening_tcp.__cmux_command__ = COMMANDS['machine-listening-tcp']
 GeneratedClientMixin.machine_usage.__cmux_command__ = COMMANDS['machine-usage']
 GeneratedClientMixin.mark_workspaces_provider_managed.__cmux_command__ = COMMANDS['mark-workspaces-provider-managed']
@@ -1157,6 +1170,7 @@ GeneratedClientMixin.pin_workspace.__cmux_command__ = COMMANDS['pin-workspace']
 GeneratedClientMixin.ping.__cmux_command__ = COMMANDS['ping']
 GeneratedClientMixin.process_census.__cmux_command__ = COMMANDS['process-census']
 GeneratedClientMixin.process_info.__cmux_command__ = COMMANDS['process-info']
+GeneratedClientMixin.program_resume_records.__cmux_command__ = COMMANDS['program-resume-records']
 GeneratedClientMixin.put_blob.__cmux_command__ = COMMANDS['put-blob']
 GeneratedClientMixin.put_frontend_projection.__cmux_command__ = COMMANDS['put-frontend-projection']
 GeneratedClientMixin.put_session.__cmux_command__ = COMMANDS['put-session']
@@ -1164,6 +1178,7 @@ GeneratedClientMixin.quick_terminal.__cmux_command__ = COMMANDS['quick-terminal'
 GeneratedClientMixin.read_screen.__cmux_command__ = COMMANDS['read-screen']
 GeneratedClientMixin.read_scrollback.__cmux_command__ = COMMANDS['read-scrollback']
 GeneratedClientMixin.reattach_view.__cmux_command__ = COMMANDS['reattach-view']
+GeneratedClientMixin.record_notification_delivery.__cmux_command__ = COMMANDS['record-notification-delivery']
 GeneratedClientMixin.register_browser_provider.__cmux_command__ = COMMANDS['register-browser-provider']
 GeneratedClientMixin.release_attached_view_size.__cmux_command__ = COMMANDS['release-attached-view-size']
 GeneratedClientMixin.release_surface_size.__cmux_command__ = COMMANDS['release-surface-size']
@@ -1269,6 +1284,7 @@ GeneratedClientMixin.url_open.__cmux_command__ = COMMANDS['url-open']
 GeneratedClientMixin.url_open_claim.__cmux_command__ = COMMANDS['url-open-claim']
 GeneratedClientMixin.url_open_result.__cmux_command__ = COMMANDS['url-open-result']
 GeneratedClientMixin.url_open_subscribe.__cmux_command__ = COMMANDS['url-open-subscribe']
+GeneratedClientMixin.vault_env.__cmux_command__ = COMMANDS['vault-env']
 GeneratedClientMixin.vt_state.__cmux_command__ = COMMANDS['vt-state']
 GeneratedClientMixin.wait_for.__cmux_command__ = COMMANDS['wait-for']
 GeneratedClientMixin.ws_listen.__cmux_command__ = COMMANDS['ws-listen']

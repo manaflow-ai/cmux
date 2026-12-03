@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { translate, useT } from "./i18n";
 import { Notice as UiNotice } from "../../ui/Notice";
 import { useNoticeTurn } from "./noticeSlotModel";
@@ -84,9 +85,13 @@ export function PlanScopeDriftCard({ drift, onStop }: { drift: PlanScopeDrift; o
 }
 
 /** A calm, persistent warning when the approved plan no longer covers an edit area. */
-export function PlanScopeDriftNotice({ sessionId }: { sessionId?: string }) {
+function PlanScopeDriftNoticeView({ sessionId }: { sessionId?: string }) {
   const drift = usePlanScopeDrift(sessionId);
   const { shown } = useNoticeTurn("plan-scope-drift", "status", Boolean(drift));
   if (!shown || !drift) return null;
   return <PlanScopeDriftCard drift={drift} />;
 }
+
+// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
+// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
+export const PlanScopeDriftNotice = memo(PlanScopeDriftNoticeView);

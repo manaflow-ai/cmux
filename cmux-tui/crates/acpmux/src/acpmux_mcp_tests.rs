@@ -5,6 +5,9 @@ use crate::config::{Config, HarnessProfile, PermissionPolicy, StoreMode};
 use cmux_json::JsonSet as _;
 use std::collections::BTreeMap;
 
+#[path = "acpmux_mcp_budget_tests.rs"]
+mod budget;
+
 pub(super) async fn daemon() -> (Arc<crate::hub::Hub>, Arc<Client>, cmux_unix_socket::TestDir) {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     let mut harnesses = BTreeMap::new();
@@ -106,7 +109,9 @@ fn the_tools_say_they_message_other_sessions_instead_of_the_shell() {
             "machine_read",
             "machine_edit",
             "machine_exec",
-            "machine_request"
+            "machine_request",
+            "machine_keep_warm",
+            "machine_preview"
         ]
     );
     let send = tools[0]["description"].as_str().unwrap();
@@ -1339,14 +1344,14 @@ fn github_status_is_listed_with_its_instruction() {
     assert!(!crate::mcp_hint::names(&chief).any(|n| n == crate::github_status::TOOL));
 }
 
-/// Every chat's `acpmux` server lists `wrap_up` and tells the agent to end a turn with it; a Chief
+/// Every chat's `acpmux` server lists `wrap_up` and tells the agent when to end a turn with it; a Chief
 /// turn's allowlist leaves it out like any other tool.
 #[test]
 fn wrap_up_is_listed_with_its_instruction() {
     let all = tools_with_artifacts(false);
     assert!(crate::mcp_hint::names(&all).any(|n| n == "wrap_up"));
     let text = instructions(&all).unwrap();
-    assert!(text.contains("call wrap_up as your last step"), "{text}");
+    assert!(text.contains("wrap_up as your last step only when a decision waits"), "{text}");
     let chief = allowed(all, Some(crate::agent_tools::CHIEF_TURN_TOOLS));
     assert!(!crate::mcp_hint::names(&chief).any(|n| n == "wrap_up"));
 }
@@ -1561,6 +1566,31 @@ async fn inbox_reply_with_no_session_in_its_thread_sends_to_the_thread_sender_by
     assert_eq!(r["isError"], true, "{r}");
 }
 
+/// 2026-11-27: lanes woken with the person's asks called inbox_read with the thread id's shape
+/// and every letter changed, read an empty thread with no error, and ended their turns. An id
+/// this inbox does not hold is read as its one thread of that shape, else refused naming them.
+#[test]
+fn an_unknown_thread_id_is_read_as_its_one_listed_thread_of_that_shape() {
+    let ids = ["from:one-host/main-ask-coord", "from:vm-host-2/asks-router", "pr:12"];
+    let like = |t: &str| thread_like(t, &ids);
+    assert_eq!(like("uegh:pew-yfka/jcoy-ufb-xrjkw"), Some("from:one-host/main-ask-coord"));
+    assert_eq!(like("from:one-host/main-ask-coord"), Some("from:one-host/main-ask-coord"));
+    assert_eq!(like("uegh:pew-yfka/jcoy-uf-xrjkw"), None, "a different shape is no match");
+    assert_eq!(like("pr:34"), None, "short ids share shapes too often to guess");
+    let twins = ["from:lane-aa/x-yy", "from:lane-bb/z-ww"];
+    assert_eq!(thread_like("qwer:asdf-gh/j-kl", &twins), None, "two of the shape: no guess");
+}
+
+#[tokio::test]
+async fn an_unknown_thread_read_is_an_error_not_an_empty_thread() {
+    let (_hub, client, _dir) = daemon().await;
+    let me = session(&client, "read-me").await;
+    let r =
+        inbox_tool(&client, &me, "inbox_read", &json!({"thread": "uegh:pewclu-yfka/jcoyso"})).await;
+    assert_eq!(r["isError"], true, "{r}");
+    assert!(text(&r).contains("no thread uegh:pewclu-yfka/jcoyso here"), "{r}");
+}
+
 #[test]
 fn a_threads_sender_names_come_from_its_relay_its_name_then_its_key() {
     let thread = json!({"messages": [
@@ -1659,39 +1689,4 @@ fn only_the_always_loaded_tools_skip_toolsearch() {
     for name in ["wrap_up", "bg_start", "bg_output", "who_else", "inbox_read", "inbox_reply"] {
         assert!(list.iter().any(|t| t["name"] == name), "{name} is still listed");
     }
-}
-
-/// Why the bloat was possible: nothing measured what a tool costs, so a description, a field
-/// or a whole sub-schema could grow by a sentence per fix and nobody saw it. Codex sends every
-/// schema on every turn, and Claude reads a result's `structuredContent` whole, so these bytes
-/// are tokens. This fails when one tool's schema, or a server's whole list, goes past its
-/// budget; `--nocapture` prints every size. A tool that needs more says why in its own budget.
-#[test]
-fn every_tool_schema_fits_its_byte_budget() {
-    const PER_TOOL: usize = 3 * 1024;
-    let mut over = Vec::new();
-    for (server, list, budget) in [
-        // 28 KiB at #55308 (11-24); the tools added since earn the rest: settings_ask (#56129,
-        // #56432), look (#55387), team_listen (#53713), watch_add's time wakes (#55530) and
-        // wrap_up's customize answers (#54952), 31.1 KiB in all on 11-25. machine_request (#56624,
-        // 970 B) merged without that count: 32,836 B on 11-26, so its own text was cut to fit
-        // (32,745 B).
-        ("acpmux", tools(), 32 * 1024),
-        ("cmux-subsessions", crate::subsession_mcp::tools(), 11 * 1024),
-    ] {
-        let mut total = 0;
-        for tool in list.as_array().into_iter().flatten() {
-            let bytes = tool.to_string().len();
-            total += bytes;
-            println!("SCHEMA {server} {} {bytes}", tool["name"].as_str().unwrap_or("?"));
-            if bytes > PER_TOOL {
-                over.push(format!("{server}/{}: {bytes} B > {PER_TOOL}", tool["name"]));
-            }
-        }
-        println!("SCHEMA {server} TOTAL {total}");
-        if total > budget {
-            over.push(format!("{server}: {total} B of schemas > {budget}"));
-        }
-    }
-    assert!(over.is_empty(), "tool schemas over budget (shorten them): {over:#?}");
 }

@@ -174,6 +174,17 @@ expect "push, coalesced" push deferred "was coalesced"
 printf '%s\n' '{"jobs":[{"name":"coalesce / coalesce","conclusion":"success"},{"name":"cmux-tui tree preflight","conclusion":"success"}]}' \
   > "$TMP/api/repos/o/r/actions/runs/4/jobs"
 expect "push, success without a tree" push failed "success: u4"
+# A coalesced run whose channel keeper the next push's run cancelled ends cancelled, not success:
+# still coalesced, so deferred (run 46270917871 at dff8aab4, 2026-11-29). Its preflight ran: a red.
+coalesced_cancelled='{"total_count":1,"workflow_runs":[{"id":4,"status":"completed","conclusion":"cancelled","html_url":"u4","pull_requests":[]}]}'
+printf '%s\n' '{"jobs":[{"name":"coalesce / coalesce","conclusion":"success"},{"name":"cmux-tui tree preflight","conclusion":"skipped"},{"name":"keep the feat-cmux-next channel on the newest tested tree","conclusion":"cancelled"}]}' \
+  > "$TMP/api/repos/o/r/actions/runs/4/jobs"
+set_runs "$coalesced_cancelled"
+expect "push, coalesced and its channel keeper cancelled" push deferred "was coalesced"
+printf '%s\n' '{"jobs":[{"name":"coalesce / coalesce","conclusion":"success"},{"name":"cmux-tui tree preflight","conclusion":"cancelled"}]}' \
+  > "$TMP/api/repos/o/r/actions/runs/4/jobs"
+expect "push, cancelled after its preflight started" push failed "cancelled: u4"
+set_runs "$coalesced_run"
 # Unreadable jobs: not proven coalesced, so a red as before.
 rm -f "$TMP/api/repos/o/r/actions/runs/4/jobs"
 expect "push, coalesced run's jobs unreadable" push failed "success: u4"

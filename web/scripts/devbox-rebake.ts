@@ -146,7 +146,7 @@ export function settledAwaiting(
   return awaiting.filter((pending) => drift.some((problem) => isAwaitingRebake(problem, pending)));
 }
 
-export type SnapshotRow = { id: string; slug?: string | null };
+export type SnapshotRow = { id: string; slug?: string | null; displayName?: string | null };
 
 /** The rebake version a snapshot slug belongs to, or null for any snapshot the rebake did not make. */
 export function rebakeVersionOfSlug(slug: string | null | undefined): string | null {
@@ -157,6 +157,25 @@ export function rebakeVersionOfSlug(slug: string | null | undefined): string | n
     if (rest.endsWith(`-${size}`)) return rest.slice(0, -size.length - 1);
   }
   return rest;
+}
+
+/**
+ * The bake (build-devbox-freestyle.ts) and the sizes (derive-devbox-sizes.ts) name every snapshot they
+ * take `cmux devbox <slug> (...)`, with the slug they meant to give it.
+ */
+const DEVBOX_DISPLAY_NAME = /^cmux devbox (\S+) \(/;
+
+/**
+ * The rebake version a snapshot belongs to: by its slug, else by the slug its display name carries.
+ * A slug is not durable. A slug collision leaves a new snapshot slugless, and `--replace-slug` or a
+ * pointer move blanks the old holder's slug. Keyed on the slug alone, prune never saw those
+ * snapshots again, and they stayed on the account for good.
+ */
+export function rebakeVersionOfRow(row: SnapshotRow): string | null {
+  const bySlug = rebakeVersionOfSlug(row.slug);
+  if (bySlug !== null || row.slug) return bySlug;
+  const named = DEVBOX_DISPLAY_NAME.exec(row.displayName ?? "");
+  return named ? rebakeVersionOfSlug(named[1]) : null;
 }
 
 /**
@@ -172,12 +191,12 @@ export function pruneSelection(
 ): SnapshotRow[] {
   if (!Number.isInteger(keep) || keep < 1) throw new Error(`--keep must be a positive integer, got ${keep}`);
   const referenced = new Set(manifests.flatMap((manifest) => manifest.images.map((entry) => entry.imageId)));
-  const versions = [...new Set(snapshots.map((row) => rebakeVersionOfSlug(row.slug)).filter((v): v is string => v !== null))]
+  const versions = [...new Set(snapshots.map((row) => rebakeVersionOfRow(row)).filter((v): v is string => v !== null))]
     .sort()
     .reverse();
   const kept = new Set(versions.slice(0, keep));
   return snapshots.filter((row) => {
-    const version = rebakeVersionOfSlug(row.slug);
+    const version = rebakeVersionOfRow(row);
     return version !== null && !kept.has(version) && !referenced.has(row.id);
   });
 }

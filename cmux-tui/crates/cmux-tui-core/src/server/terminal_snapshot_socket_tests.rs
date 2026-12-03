@@ -44,7 +44,7 @@ fn snapshot_viewer_stream_carries_positions_digest_and_requested_snapshots() {
     let mux = Mux::new_for_test("snapshot-socket", SurfaceOptions::default());
     let surface = mux.new_workspace(None, None).unwrap();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let version = ghostty_vt::snapshot_version();
     let reply = handle_command(
         &mux,
@@ -121,7 +121,7 @@ fn a_client_without_snapshot_gets_the_replay_stream() {
     let mux = Mux::new_for_test("snapshot-socket-replay", SurfaceOptions::default());
     let surface = mux.new_workspace(None, None).unwrap();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     handle_command(
         &mux,
         client,
@@ -172,7 +172,7 @@ fn an_identity_attach_to_a_reopened_terminal_streams_under_its_tab_surface() {
     assert_ne!(mux.resource_surface_for_terminal(&terminal_id), Some(view));
 
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     handle_command(
         &mux,
         client,
@@ -259,7 +259,7 @@ fn attach_snapshot_viewer(
     surface: &crate::Surface,
 ) -> (super::super::MessageWriter, std::sync::Arc<BoundedOutbound>, u64) {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     handle_command(
         mux,
         client,
@@ -311,7 +311,7 @@ fn record_tags(snapshot: &[u8]) -> Vec<u16> {
 fn snapshot_history_capability_is_advertised() {
     let mux = Mux::new_for_test("snapshot-history-identify", SurfaceOptions::default());
     let (writer, _outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let identity =
         handle_command(&mux, client, command(json!({"cmd": "identify"})), &writer).unwrap();
     let capabilities = identity["capabilities"].as_array().expect("capabilities");
@@ -507,7 +507,7 @@ fn attach_local_history_viewer(
     surface: &crate::Surface,
 ) -> (super::super::MessageWriter, std::sync::Arc<BoundedOutbound>, u64) {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     handle_command(
         mux,
         client,
@@ -542,7 +542,7 @@ fn hex(bytes: &[u8]) -> String {
 fn snapshot_local_history_capability_is_advertised() {
     let mux = Mux::new_for_test("snapshot-local-history-identify", SurfaceOptions::default());
     let (writer, _outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let identity =
         handle_command(&mux, client, command(json!({"cmd": "identify"})), &writer).unwrap();
     let capabilities = identity["capabilities"].as_array().expect("capabilities");
@@ -799,7 +799,7 @@ fn attach_images_viewer(
     local_history: bool,
 ) -> (super::super::MessageWriter, std::sync::Arc<BoundedOutbound>, u64) {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     handle_command(
         mux,
         client,
@@ -838,7 +838,7 @@ fn drain_snapshot(outbound: &BoundedOutbound, ready: &Value) -> Vec<u8> {
 fn the_former_snapshot_images_capability_is_not_advertised() {
     let mux = Mux::new_for_test("snapshot-images-identify", SurfaceOptions::default());
     let (writer, _outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let identity =
         handle_command(&mux, client, command(json!({"cmd": "identify"})), &writer).unwrap();
     let capabilities = identity["capabilities"].as_array().expect("capabilities");
@@ -877,7 +877,7 @@ fn a_png_transmission_reaches_an_identity_attach_in_ghostsnp() {
     assert!(stored.1 > 0, "the Kitty image generation moved");
 
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     handle_command(
         &mux,
         client,
@@ -1075,7 +1075,7 @@ fn a_hidden_snapshot_viewer_gets_output_once_a_second_and_at_once_when_shown() {
     let mux = Mux::new_for_test("snapshot-hidden-batch", SurfaceOptions::default());
     let surface = mux.new_workspace(None, None).unwrap();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let version = ghostty_vt::snapshot_version();
     handle_command(
         &mux,
@@ -1195,7 +1195,7 @@ fn a_hidden_snapshot_viewer_gets_no_scroll_changed_until_shown() {
     let mux = Mux::new_for_test("snapshot-hidden-scroll", SurfaceOptions::default());
     let surface = mux.new_workspace(None, None).unwrap();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let version = ghostty_vt::snapshot_version();
     handle_command(
         &mux,
@@ -1265,7 +1265,7 @@ fn a_hidden_viewer_of_a_busy_program_wakes_its_reader_at_most_once_per_second() 
     let mux = Mux::new_for_test("snapshot-hidden-busy-program", SurfaceOptions::default());
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let version = ghostty_vt::snapshot_version();
     handle_command(
         &mux,
@@ -1324,7 +1324,7 @@ fn byte_attach_vt_state(
     extra: Value,
 ) -> Value {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let mut request = json!({"cmd": "attach-surface", "surface": surface.id});
     for (key, value) in extra.as_object().expect("fields") {
         request[key] = value.clone();
@@ -1340,7 +1340,7 @@ fn byte_attach_vt_state(
 fn replay_history_rows_capability_is_advertised() {
     let mux = Mux::new_for_test("replay-history-rows-identify", SurfaceOptions::default());
     let (writer, _outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let identity =
         handle_command(&mux, client, command(json!({"cmd": "identify"})), &writer).unwrap();
     let capabilities = identity["capabilities"].as_array().expect("capabilities");
@@ -1416,7 +1416,7 @@ fn latest_screen_first_bench() {
             quiet_surface_with_scrollback_limit("latest-screen-bench", history, 50_000_000);
         let attach = |extra: Value| {
             let (writer, outbound) = captured_writer();
-            let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+            let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
             let mut request = json!({"cmd": "attach-surface", "surface": surface.id});
             for (key, value) in extra.as_object().expect("fields") {
                 request[key] = value.clone();

@@ -55,8 +55,15 @@ def bundled_acpmux(bundle: Path) -> Path:
     return Path(override) if override else bundle / "Contents" / "Resources" / "bin" / "acpmux"
 
 
-def route_file(home: Path) -> Path:
-    return home / ".config" / "cmux" / "routes" / ROUTE_NAME
+def route_file(home: Path, name: str = ROUTE_NAME) -> Path:
+    return home / ".config" / "cmux" / "routes" / name
+
+
+# The connection fields a failed Cloud start's evidence keeps from the app's own daemon: no email, label or token.
+SEEN_FIELDS = ("id", "kind", "families", "enabled", "signed_in", "sign_in_reason", "serves_cloud", "can_serve_cloud")
+# The daemon log lines that say what became of the imported login: its first refresh, a Keychain read.
+LOG_WORDS = ("chatgpt", "refresh", "keychain", "codex", "sign")
+LOG_KEEP = 20
 
 
 def daemon_env(acp_home: Path, sock: Path, user_home: Path) -> dict[str, str]:
@@ -117,6 +124,9 @@ class Import:
         self.tmp_root = tmp_root
         self.home: Path | None = None
         self.route_existed = True
+        # The route names present before the import: the import may write `chatgpt-N.toml` when `chatgpt` is taken
+        # (staging run 46178641771 made `chatgpt-2`), and only the one this run wrote is cleared.
+        self.routes_before: set[str] = set()
         self.connection: dict | None = None
 
     def _fail(self, code: str, said: str) -> dict:
@@ -131,6 +141,8 @@ class Import:
             return self._fail("codex.import_input", f"no executable acpmux at {exe}")
         self.exe = exe
         self.route_existed = route_file(self.user_home).exists()
+        routes = route_file(self.user_home).parent
+        self.routes_before = {p.name for p in routes.glob("*.toml")} if routes.is_dir() else set()
         self.home = Path(tempfile.mkdtemp(prefix="ccp-acp-", dir=self.tmp_root))
         os.chmod(self.home, 0o700)
         secret = self.home / "codex-auth.json"
@@ -201,6 +213,42 @@ class Import:
                 proc.kill()
             proc.wait(timeout=STOP_WAIT_S)
 
+    def route_name(self) -> str:
+        """The route file this run's import wrote: its connection's id (`chatgpt`, `chatgpt-2`, ...)."""
+        conn_id = (self.connection or {}).get("id")
+        if isinstance(conn_id, str) and conn_id and "/" not in conn_id and not conn_id.startswith("."):
+            return f"{conn_id}.toml"
+        return ROUTE_NAME
+
+    def seen(self, call=None) -> dict:
+        """What the app's own daemon on the imported home says of its connections, for a Cloud start the gate refused
+        ("No Cloud connection serves codex yet", runs 46133860048 and 46178641771 with the import ok): each row's
+        readiness fields and the daemon log's lines about the login. Never a token, an email or a label."""
+        if self.home is None:
+            return {"error": "no imported home"}
+        out: dict = {"imported_id": (self.connection or {}).get("id")}
+        try:
+            answer = (call or self.call)(self.home / "acpmux.sock", "_acpmux/connections", {}, 10)
+        except OSError as err:
+            answer = {"error": {"message": f"the app's daemon socket: {err}"}}
+        if answer.get("error"):
+            err = answer["error"] if isinstance(answer["error"], dict) else {}
+            out["connections_error"] = str(err.get("message") or "")[:200]
+        else:
+            rows = (answer.get("result") or {}).get("connections") if isinstance(answer.get("result"), dict) else None
+            out["connections"] = [{k: row.get(k) for k in SEEN_FIELDS if k in row}
+                                  for row in (rows or []) if isinstance(row, dict)]
+        lines = []
+        for log in sorted(self.home.glob("*.log")):
+            try:
+                text = log.read_text(errors="replace")
+            except OSError:
+                continue
+            lines += [f"{log.name}: {line[-300:]}" for line in text.splitlines()
+                      if any(word in line.lower() for word in LOG_WORDS)]
+        out["log"] = lines[-LOG_KEEP:]
+        return out
+
     def clear(self) -> list[str]:
         """After the app quit: stops whatever daemon still serves the run's home (the app's own outlives it while a
         client or task holds it), then removes the home and, when the run wrote it, the route; what is left."""
@@ -212,11 +260,12 @@ class Import:
                 self.run([str(self.exe), "daemon", "shutdown"], env=env, capture_output=True, timeout=30)
             except (OSError, subprocess.TimeoutExpired):
                 pass  # none running, or it would not stop: the home's removal below says what is left
-        if not self.route_existed:
+        name = self.route_name()
+        if name not in self.routes_before and not (name == ROUTE_NAME and self.route_existed):
             try:
-                route_file(self.user_home).unlink(missing_ok=True)
+                route_file(self.user_home, name).unlink(missing_ok=True)
             except OSError as err:
-                left.append(f"route {ROUTE_NAME}: {err}")
+                left.append(f"route {name}: {err}")
         if self.home is not None:
             shutil.rmtree(self.home, ignore_errors=True)
             if self.home.exists():

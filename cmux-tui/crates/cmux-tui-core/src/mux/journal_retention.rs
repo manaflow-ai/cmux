@@ -286,9 +286,7 @@ impl Mux {
             return CaptureOutcome::Skipped;
         }
         // A handoff can still be cancelled: keep the batch pending.
-        if self.journal_retention.teardown_active()
-            || self.control_clients.daemon_handoff_in_progress()
-        {
+        if self.journal_retention.teardown_active() || self.clients.daemon_handoff_in_progress() {
             return CaptureOutcome::Deferred;
         }
         let Some(first) = batch.first() else { return CaptureOutcome::Skipped };
@@ -343,7 +341,7 @@ impl Mux {
     /// terminals and a daemon without terminals. Respawn is unix only.
     pub(super) fn wants_shutdown_checkpoint(&self) -> bool {
         if cfg!(not(unix))
-            || self.control_clients.daemon_handoff_in_progress()
+            || self.clients.daemon_handoff_in_progress()
             || self.journal_retention.teardown_active()
         {
             return false;

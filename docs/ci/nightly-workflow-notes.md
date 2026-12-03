@@ -63,12 +63,6 @@ build-nightly-app, Mark the kept Release DerivedData built (dedicated nightly-ne
 
 cmux-next ships THIRD_PARTY_LICENSES.md for exactly what this nightly bundles: the daemon, app host and Cloud server come from this tree (pin-cmux-tui.sh tree mode), so the notices do too, with exact closures from `cargo tree`. build-nightly-inputs generates them on Linux beside this job; they are taken when generated at this commit, else generated here as before. The Release build copied the committed file; bundle-notices replaces that copy with this tree's. The sign job verifies the bundle against scripts/cmux-next/notices/bundle-map.json. The dedicated builder's next build may build on this DerivedData only after this one finished (nightly_build_state.py); a build that failed or was cancelled leaves it unmarked, so the next one starts clean.
 
-## note-11
-
-pick-nightly-sign-runner, owned:
-
-An owned label (glaeda-...) or empty: the verify jobs then take the nightly build runner. They read it only while `attempt` is the run's own attempt (a re-run of failed jobs that keeps this job takes `alternate`). Outside attempt 1 of a push (the rescue's workflow_run watch) it stands only once the owned-pool-watch marker is uploaded, as pick-nightly-build-runner's does. The all-nightly reservation is the first owned choice for the secret-free verify and DMG-image jobs. It is deliberately an exact capability check: an unset, stale or foreign value falls through to the normal owned picker. Release-pool signing jobs consume sign_owned instead and keep their existing keychain and claim contract.
-
 ## note-12
 
 sign-release-notes (the job):
@@ -237,11 +231,11 @@ The upload runs after the feed is written, but it still holds nightly-next-one-p
 
 ## note-33
 
-Both cmux15 and ultra1 carry `glaeda-trusted-next-signing` on multiple runners. The shared `nightly-next-one-push` group serializes admission even when the optional picker pins a run to a signer, so two builds cannot run concurrently.
+Both cmux15 and ultra1 carry `glaeda-trusted-next-signing` on multiple runners. A single `nightly-next-one-push` group serialized both Macs; removing it without pinning the runner could send both builds to the same Mac and leave the other idle.
 
-For a push or loop retry, `pick-nightly-next-signer` reads the runner census and active jobs. It chooses a free signer with no queued build, preferring cmux15 on a tie. If both are busy, it prefers a signer finishing its current work. `nightly-next-one` takes the shared `nightly-next-one-push` group with `cancel-in-progress: false`, while its runner pin still requires both the literal signing label and that runner’s label. A failed or stale pick falls back to the signing label alone. Non-loop dispatches keep their run-specific groups.
+For a push or loop retry, `pick-nightly-next-signer` reads the runner census and active jobs. It chooses a free signer with no queued build, preferring cmux15 on a tie. If both are busy, it prefers a signer finishing its current work. `nightly-next-one` takes `nightly-next-one-push-<host>` with `cancel-in-progress: false`. Its runner pin requires both the literal signing label and that runner’s label. A failed or stale pick falls back to cmux15’s group and the signing label alone, not a guaranteed cmux15 pin. One-slot and explicit one-mini mode skip the pick and keep the legacy `nightly-next-one-push` group, so a finishing build and its queued successor cannot overlap. Non-loop dispatches keep their run-specific groups.
 
-Main’s rolling rule defaults to one slot. `NIGHTLY_NEXT_SLOTS=2` may choose the second signer for capacity, but the shared push group still admits one build at a time. The Macs share a publication lease: under that lease the publisher rechecks the live feed, and the conditional feed write compares build number and source ancestry before replacing it. Finishing late cannot roll the authoritative appcast back. The release mirror has its own lease and can lag the feed; the two are not an atomic write.
+Main’s rolling rule defaults to one slot. Enable `NIGHTLY_NEXT_SLOTS=2` only after both changes land and existing legacy-group builds drain; likewise drain the per-host groups when switching back to one. The Macs share a publication lease: under that lease the publisher rechecks the live feed, and the conditional feed write compares build number and source ancestry before replacing it. Finishing late cannot roll the authoritative appcast back. The release mirror has its own lease and can lag the feed; the two are not an atomic write.
 
 The pick accepts a census up to 50 min old (CENSUS_MAX_AGE_SECONDS), not the pool's 5 min: vars are read when the run starts and the pick runs after resolve (~13 min), so on 2026-11-22 runs 44990363506, 44992267457 and 44993740115 read censuses 30, 36 and 23 min old, every pick fell back to the label alone in nightly-next-one-push-cmux15, and the second build waited for the first (run 44992267457 waited 6 min at the slot, left it, and its retry fed 8ff8e496 56 min after landing). Who holds each host still comes from the live jobs listing.
 
@@ -329,17 +323,6 @@ resume, or a build_sha without the step). It scans file contents, so the strip
 before transfer does not hide anything from it, and it covers what
 build-nightly-app adds after the compile (cmux-symbols.bin). The password-reader proof reads symbols with nm, which the
 strip removes, so it stays right after the compile in build-nightly-app.
-
-## note-41
-
-Above `- name: Pick a drained owned Mac for the signing jobs` in `.github/workflows/nightly.yml`.
-
-Leo, 2026-10-28: the release signing jobs may run on owned Macs ("we can just read the code"). A mini
-that runs no job now is offered, pinned by its runner label, else an idle nightly slot on the least busy
-mini, which glaeda drains for the job (no new job starts there while it waits, 3600 s at most, then the
-Blacksmith twin signs); glaeda gives a signing job the whole mini (the exclusive class) and the job's
-first step checks that claim (scripts/ci/signing-runner-claim.sh).
-Off unless vars.CI_SIGN_OWNED is 1; any failure leaves it empty and the signing jobs take Blacksmith.
 
 ## note-42
 
@@ -482,7 +465,24 @@ paths, and nothing read it before a publish: a tree whose shelf was red could st
 A red shelf no longer holds a publish (Leo, 2026-11-25: "we need to make sure we can just have stuff be ok"): a
 NIGHTLY blocks on four things (compiles, signed and notarized, launch smoke, update from the previous NIGHTLY).
 `report-nightly-shelf-red` opens or updates "NIGHTLY App Store shelf is red". Webview checks: stale part unless
-`NIGHTLY_COMPONENT_GATES=block`. Route: resolve-nightly-cmux-tui-client's `cmux-linux` (no secret, no Mac).
+`NIGHTLY_COMPONENT_GATES=block`.
+
+Route: the nightly's reserved Linux label `cmux-gcp-nightly-x64` on every attempt (no secret, no Mac; a fork takes
+GitHub-hosted Ubuntu). It was `cmux-linux`, which the owned elastic hosts (ovh-N-el-wK, hetzner-N-el-wK) also serve,
+each slot under a cgroup `memory.max` of 8 GiB. The shelf's cold build has one rustc bigger than that: measured with
+a RUSTC_WRAPPER in cmux run 47004098296 (rustc 1.95, `CARGO_BUILD_JOBS=1`), the acpmux lib peaks at 12.9 GiB with
+debug 0 and 14.0 GiB with line tables, and the same rebuild under `MemoryMax=8G` was killed in acpmux. So no job
+count saves it there: the nightly-next shelf on ovh-2-el-w11 (job 143853692974, 2026-12-02) died with rustc
+"signal: 9, SIGKILL" in cmux-tui-core and acpmux, while every green nightly shelf that day ran on a 25 GiB pool slot.
+`cmux-gcp-nightly-x64` is served by the GCE pool (25 GiB slots), the one-job 16 vCPU `cmux-gha-runner-ng-` VMs,
+gcp-agent-lane-1 and the 24 GiB ovh-2-N/hetzner-2-N runners, never an elastic slot. This departs from RFD 0021,
+which keeps that label for the essential jobs' first attempts (the test_nightly_owned_minis_only.NIGHTLY_PINNED_JOBS
+route), for this advisory job only and on every attempt, since a rerun on `cmux-linux` can land on an elastic slot and die
+(test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS). app-store-shelf.yml keeps `cmux-linux`. Undo it once elastic
+slots get about 24 GiB, as every green shelf had: the pool's job-start hook gives a slot one cargo job per 3 GiB
+(cmuxterm-hq linux-runner-pool pool.sh, `cmux-cargo-jobs:`), so a 16 GiB slot runs 5 rustcs at once, and in job
+143853692974 acpmux (12.9 GiB) and cmux-tui-core (7.9 GiB) were compiling together. 16 GiB holds only with
+`CARGO_BUILD_JOBS=1`.
 
 ## note-54
 

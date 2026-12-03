@@ -6,11 +6,13 @@ import { keyedIconProps } from "../../../ui/DialogButton";
 import { focusRoute } from "../../../ui/focusRoute";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { userMessage } from "../../shared/userMessage";
-import { useStore } from "../context";
+import { useSettingsState, useStore } from "../context";
 import { Icon } from "../icons";
 import { SETTINGS_SENTENCES, type ModelConnection, type ModelsState } from "../ops";
 import {
   isDeviceSignIn,
+  isGoogleSignIn,
+  MAC_GOOGLE_SIGN_IN_HARNESS,
   providerDialogTitle,
   regionForUrl,
   providerName,
@@ -22,6 +24,7 @@ import { t } from "../strings";
 import { ChatGPTBrowserForm, ChatGPTDeviceForm } from "./ChatGPTDevicePanel";
 import { ClaudeLoginForm } from "./ClaudeLoginForm";
 import { ClaudeSetupTokenForm, ClaudeTokenForm } from "./ClaudeSetupTokenForm";
+import { GoogleLoginForm } from "./GoogleLoginForm";
 import { ConnectionError, ConnectionFooter, ConnectionRegion, SignInWaiting } from "./ModelConnectionFields";
 import { ModelEndpointForm } from "./ModelEndpointForm";
 import { ModelKeyForm } from "./ModelKeyForm";
@@ -50,6 +53,7 @@ export function ModelConnectionDialog({
   setSaving,
   onClose,
   onDismiss,
+  onPickProvider,
   target,
   edit,
   onKeyReplaced,
@@ -74,6 +78,7 @@ export function ModelConnectionDialog({
   setSaving(saving: boolean): void;
   onClose(): void;
   onDismiss(): void;
+  onPickProvider?(id: string): void;
   target?: string;
   edit?: ModelConnection;
   onKeyReplaced?(): void;
@@ -155,7 +160,7 @@ export function ModelConnectionDialog({
         if (!open) dismiss();
       }}
       className="models-dialog ui-glass ui-glass-floats"
-      backdropClassName="models-dialog-backdrop"
+      backdropClassName="ui-glass-scrim"
       initialFocus={heading}
       finalFocus={returnFocus}
       onKeyDown={(event) => {
@@ -211,7 +216,9 @@ export function ModelConnectionDialog({
                     ? cloud
                       ? "settingsWindow.models.claude.cloudBody"
                       : "settingsWindow.models.dialog.claude.description"
-                    : provider.dialog.description,
+                    : !cloud && provider.kind === "subscription" && isGoogleSignIn(provider.signIn)
+                      ? "settingsWindow.models.dialog.antigravity.description"
+                      : provider.dialog.description,
                 )}
               </DialogDescription>
             )}
@@ -318,7 +325,18 @@ export function ModelConnectionDialog({
             provider?.kind === "subscription" &&
             !directClaude &&
             !browserPending &&
-            (isDeviceSignIn(provider.signIn) ? (
+            (cloud && (provider.id === "antigravity" || provider.id === "gemini") ? (
+              <GoogleLoginForm
+                agent={provider.id}
+                models={models}
+                busy={busy}
+                run={run}
+                onClose={onClose}
+                onCancel={onDismiss}
+                onUseApiKey={onPickProvider ? () => onPickProvider("google") : undefined}
+                error={error}
+              />
+            ) : isDeviceSignIn(provider.signIn) ? (
               <ChatGPTDeviceForm
                 signIn={provider.signIn}
                 models={models}
@@ -340,14 +358,10 @@ export function ModelConnectionDialog({
                 onCancel={onDismiss}
               />
             ))}
-          {allowChatGPTBrowser && !devicePending && !accountSignIn.running && (
-            <ChatGPTBrowserForm
-              models={models}
-              busy={busy}
-              failure={accountFamily ? error : null}
-              run={run}
-              onClose={onClose}
-            />
+          {/* ChatGPT signs in with a device code (the Connect above). The browser form only shows a
+              browser sign-in already running (its wait and Cancel); it never starts one beside Connect. */}
+          {browserPending && !devicePending && !accountSignIn.running && (
+            <ChatGPTBrowserForm models={models} busy={busy} failure={null} run={run} onClose={onClose} />
           )}
         </div>
       )}
@@ -461,6 +475,16 @@ function LocalSignInForm({
   onCancel(): void;
 }) {
   const store = useStore();
+  // agy isn't on this Mac yet: Connect installs it first (Leo, 2026-11-30: "cmux needs to be able to install
+  // agy for you in its either model picker or settings Model or both"). The host runs Google's installer,
+  // then agy's sign-in, in one terminal tab.
+  const harnesses = useSettingsState().harnesses;
+  const installsFirst =
+    isGoogleSignIn(signIn) &&
+    !!harnesses &&
+    !harnesses.loading &&
+    !harnesses.problem &&
+    !harnesses.harnesses.some((row) => row.id === MAC_GOOGLE_SIGN_IN_HARNESS && !row.problem);
   const [failure, setFailure] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
   const starting = useRef(false);
@@ -471,7 +495,13 @@ function LocalSignInForm({
     setWaiting(true);
     setFailure(null);
     try {
-      if (target) {
+      if (isGoogleSignIn(signIn)) {
+        // agy's own Google sign-in in a terminal tab (acpmux `harness login`), never `reauth`: the
+        // Accounts list knows no "antigravity", so that answered "Something went wrong" every time.
+        const reply = await store.runHarnesses({ action: "signIn", id: MAC_GOOGLE_SIGN_IN_HARNESS });
+        if (!reply.ok) setFailure(userMessage(reply.error, SETTINGS_SENTENCES));
+        else onClose();
+      } else if (target) {
         const reply = await store.runHarnesses({ action: "accountSignIn", account: target });
         if (!reply.ok) setFailure(userMessage(reply.error, SETTINGS_SENTENCES));
         else onClose();
@@ -503,6 +533,7 @@ function LocalSignInForm({
         busy={busy}
         failed={!!(failure || error)}
         connectAction="localSignIn"
+        label={installsFirst && !(failure || error) ? t("settingsWindow.models.antigravity.installConnect") : undefined}
         loading={waiting}
       />
     </form>

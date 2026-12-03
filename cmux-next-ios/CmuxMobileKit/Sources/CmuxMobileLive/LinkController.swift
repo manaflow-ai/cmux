@@ -1,4 +1,7 @@
 import CmuxConnectivityTelemetry
+#if canImport(CmuxMobileLinkFFI)
+import func CmuxMobileLinkFFI.setAppBackgrounded
+#endif
 import class CmuxMobileModel.ConnectTimeline
 import enum CmuxMobileModel.DeveloperOptions
 import enum CmuxMobileModel.UserFacingError
@@ -21,6 +24,7 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "link")
 @Observable
 public final class LinkController {
     public private(set) var phase: LinkMachine.Phase = .idle
+    public private(set) var target: LinkMachine.Target?
     public private(set) var link: (any MacLink)?
     /// This Mac's data is on screen (a terminal, the Feed, a chat). With the
     /// app in front, the Rust link then runs its foreground probe
@@ -38,8 +42,6 @@ public final class LinkController {
     public var dialGeneration: Int { machine.generation }
     /// The Mac holds the current link while the app is suspended.
     public var isParked: Bool { machine.isParked }
-    /// The app is in the background as far as this link knows (`.background` until `.resume`).
-    public var isBackgrounded: Bool { machine.isBackgrounded }
     @ObservationIgnored private let dialer: any MacLinkDialer
     /// Resolves a Mac id to a dial endpoint (nil until the phone is registered).
     @ObservationIgnored public var endpoint: @MainActor (String) -> LinkEndpoint? = { _ in nil }
@@ -53,6 +55,8 @@ public final class LinkController {
     @ObservationIgnored private let events: LinkConnectivityEvents
     @ObservationIgnored private var dialTask: Task<Void, Never>?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
+    /// The foreground stall bound of the dial in flight (``LinkMachine/Effect/dialDeadline(generation:after:)``).
+    @ObservationIgnored private var stallTask: Task<Void, Never>?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     /// A heartbeat is armed: it probes the link on its beats.
@@ -171,14 +175,15 @@ public final class LinkController {
         accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String
     ) {
         machine = LinkMachine(transport: transport, relayOnly: relayOnly, blockUDP: blockUDP)
+        if UserDefaults.standard.bool(forKey: LinkMachine.fastForegroundRetryKey) {
+            machine.useFastForegroundRetry(seed: UInt64.random(in: .min ... .max))
+        }
         self.dialer = dialer
         self.clock = clock
         self.beat = beat
         self.events = LinkConnectivityEvents(telemetry: telemetry)
         self.accessToken = accessToken
     }
-
-    public var target: LinkMachine.Target? { machine.target }
 
     /// Warms the next dial in `teamID` (signaling socket, ICE servers); logs the steps.
     public func prewarm(baseURL: URL, teamID: String, deviceID: String) {
@@ -316,6 +321,9 @@ public final class LinkController {
             break
         }
         quickProbe = (event == .foreground || isResume) && effects.contains { if case .probe = $0 { true } else { false } }
+        if target != machine.target {
+            target = machine.target
+        }
         if phase != machine.phase {
             log.info("link \(String(describing: self.machine.phase), privacy: .public)")
             phase = machine.phase
@@ -329,7 +337,9 @@ public final class LinkController {
             events.media(media)
         }
         if case .waiting(_, _, let reason, _) = machine.phase { lastFailure = reason }
-        if machine.phase.isConnected { lastFailure = nil }
+        // Connected, closed (idle) or the Mac offline: a failure from before is not this Mac's state
+        // now (Connect your Mac would say "Can't reach" for a Mac that came back).
+        if machine.phase.isConnected || machine.phase == .idle || machine.phase == .macOffline { lastFailure = nil }
         // Before the effects: a background probe still out is cancelled first, so a probe an
         // effect starts now (a short resume's quick probe) is the one that runs.
         if wasBackgrounded != machine.isBackgrounded, phase.isConnected {
@@ -357,6 +367,7 @@ public final class LinkController {
         case .close:
             closeStandby()
             dialTask?.cancel()
+            stallTask?.cancel()
             watchTask?.cancel()
             heartbeatTask?.cancel()
             probeTask?.cancel()
@@ -374,6 +385,7 @@ public final class LinkController {
         case .dial(let generation, let macID, let transport):
             dialTask?.cancel()
             retryTask?.cancel()
+            stallTask?.cancel()
             guard var endpoint = endpoint(macID) else {
                 events.dialSkipped(macID: macID)
                 send(.dialFailed(generation: generation, reason: "not registered yet"))
@@ -437,6 +449,13 @@ public final class LinkController {
                     }
                     self?.send(.dialFailed(generation: generation, reason: Self.reason(error)))
                 }
+            }
+        case .dialDeadline(let generation, let delay):
+            stallTask?.cancel()
+            let clock = clock
+            stallTask = Task { [weak self] in
+                do { try await clock.sleep(for: delay) } catch { return }
+                self?.send(.dialStalled(generation: generation))
             }
         case .scheduleRetry(let generation, let delay):
             retryTask?.cancel()
@@ -667,6 +686,10 @@ public final class LinkController {
 
     private func applyForegroundProbe() {
         link?.setForegroundProbe(onScreen && !machine.isBackgrounded)
+        #if canImport(CmuxMobileLinkFFI)
+        // Rust stops the 750 ms direct re-probe while backgrounded (`set_app_backgrounded`).
+        setAppBackgrounded(backgrounded: machine.isBackgrounded)
+        #endif
     }
 
     /// The keyboard is coming up over this link's terminal or chat: the

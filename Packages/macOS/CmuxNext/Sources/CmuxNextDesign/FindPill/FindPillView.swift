@@ -33,26 +33,21 @@ public final class FindPillView: NSView {
     /// policy beside the shared find field so terminal and browser pills get the same treatment.
     public static func shouldForwardArrowKeyDown(keyCode: UInt16, flags: NSEvent.ModifierFlags,
                                                  hasMarkedText: Bool) -> Bool {
+        // The rule is cmux-design-core's `overlay.findForwardsArrow`; a non-arrow never asks.
         guard !hasMarkedText, (123...126).contains(keyCode) else { return false }
-        let normalizedFlags = flags
-            .intersection(.deviceIndependentFlagsMask)
-            .subtracting([.numericPad, .function, .capsLock])
-        switch normalizedFlags {
-        case [], [.shift], [.option], [.option, .shift], [.command], [.command, .shift]:
-            return true
-        default:
-            return false
-        }
+        let request = ArrowRequest(keyCode: keyCode, flags: Self.flagNames(flags), hasMarkedText: hasMarkedText)
+        return DesignCore.value("overlay.findForwardsArrow", request, as: Bool.self, else: false)
     }
 
-    /// Whether `responder` is the field editor currently editing this pill's query.
+    /// Whether `responder` is the field editor currently editing a find field: this pill's query, or another
+    /// ``FindFieldOwner``'s (the browser pane's Chrome find bar).
     public static func ownsFieldEditor(_ responder: NSResponder?) -> Bool {
         guard let editor = responder as? NSTextView, editor.isFieldEditor else { return false }
-        if editor.delegate is FindPillView { return true }
+        if editor.delegate is any FindFieldOwner { return true }
         guard let field = editor.delegate as? NSTextField else { return false }
         var view: NSView? = field
         while let current = view {
-            if current is FindPillView { return true }
+            if current is any FindFieldOwner { return true }
             view = current.superview
         }
         return false
@@ -280,7 +275,9 @@ public final class FindPillView: NSView {
             superview?.needsLayout = true // hosts frame the pill to its fitting width
         }
         showsNoMatches = noMatches
-        let enabled = canStep ?? (!text.isEmpty && !noMatches)
+        let enabled = DesignCore.value("overlay.findStepsEnabled",
+                                       StepsRequest(text: text, noMatches: noMatches, canStep: canStep),
+                                       as: Bool.self, else: canStep ?? true)
         for button in stepButtons where button.isEnabled != enabled { button.isEnabled = enabled }
         applyColors()
     }
@@ -372,6 +369,12 @@ public final class FindPillView: NSView {
         onQueryChange?(field.stringValue)
     }
 }
+
+/// A view that owns a find field whose arrows go to its field editor (``FindPillView/forwardArrowKeyDown(_:in:)``):
+/// the find pill, and the browser pane's Chrome find bar.
+public protocol FindFieldOwner: AnyObject {}
+
+extension FindPillView: FindFieldOwner {}
 
 extension FindPillView: NSTextFieldDelegate {
     public func controlTextDidChange(_ notification: Notification) {

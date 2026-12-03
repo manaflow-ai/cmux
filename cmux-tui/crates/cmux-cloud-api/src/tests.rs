@@ -1263,7 +1263,7 @@ fn a_clone_token_is_an_installation_token_for_that_repository_reading_only() {
     );
     for bad in [
         answer("ghp_a", "acme/web", read.clone()),
-        answer("ghs_a-b", "acme/web", read.clone()),
+        answer("ghs_a b", "acme/web", read.clone()),
         answer("ghs_a", "acme/api", read),
         answer("ghs_a", "acme/web", json!({ "contents": "write" })),
         answer("ghs_a", "acme/web", json!({ "issues": "read" })),
@@ -1273,7 +1273,7 @@ fn a_clone_token_is_an_installation_token_for_that_repository_reading_only() {
     }
     assert_eq!(clone_token(None, "acme/web"), None);
     assert!(is_installation_token(&format!("ghs_{}", "a".repeat(251))));
-    assert!(!is_installation_token(&format!("ghs_{}", "a".repeat(252))));
+    assert!(!is_installation_token(&format!("ghs_{}", "a".repeat(2045))));
 }
 
 // MARK: transport

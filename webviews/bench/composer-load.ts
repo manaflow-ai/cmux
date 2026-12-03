@@ -53,13 +53,17 @@ export function displayBudgets(refreshMs: number, appHz = APP_DISPLAY_HZ): { p95
   return { p95: round(APP_BUDGET_P95_MS + extra), p99: round(APP_BUDGET_P99_MS + extra) };
 }
 
-/// The refresh of the display a page drew at, from its frame intervals (pure): their 10th percentile. A dropped
-/// frame makes an interval longer and never shorter, so even a busy page's fastest intervals are its display's
-/// refresh; with no intervals, Chromium's own 60 Hz.
+/// The refresh of the display a page drew at, from its frame intervals (pure): their median. Not their fastest: a
+/// late frame makes the next interval short as well as its own long, since the next frame still runs on its vsync, so
+/// a busy 60 Hz WebKit page's 10th percentile read 13 ms (L1, 11-29 job 43d376f5b294983ea6fc46cc: intervals 12 to 14
+/// ms 85 times, 16 ms 266 times, of 693) and its budget shrank to 20.67 ms on a display that refreshes every 16.7. A
+/// late frame and its early follower sit on both sides of the median, and dropped frames only lengthen intervals, so
+/// the median is the refresh while fewer than half the frames drop. With too few frames, Chromium's own 60 Hz.
 export function displayRefreshMs(intervals: readonly number[]): number {
   const sorted = intervals.filter((ms) => Number.isFinite(ms) && ms > 0).sort((a, b) => a - b);
   if (sorted.length < 10) return 1000 / 60;
-  return sorted[Math.floor((sorted.length - 1) * 0.1)]!;
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
 export async function seedComposer(surface: Surface, turns: number, errors?: string[]) {
@@ -243,14 +247,36 @@ export async function runComposerLoad(
     late.push(Math.max(0, performance.now() - due));
     await page.keyboard.press(expected[i]!);
   }
-  // Flush only the final key's frame. Streams remain active through this read.
+  // Flush the final key's frame, then wait for its sample: perf.ts pushes a key's sample from a task posted after
+  // its frame, and under load that task can run after two more frames. On the 2026-11-28 12:2xZ fleet nightly
+  // (run 46142019929) WebKit L2's read came before the last key's sample: 499 samples while the prompt already
+  // held all 500 characters (the 499th sample read chars 500), so the row read "key count mismatch" for a key
+  // that was typed and drawn. The wait is bounded and changes no timing (each sample carries its own keydown and
+  // paint times); a key that never draws still fails the count and text check below. Streams stay on through it.
   await page.evaluate(
     () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
   );
+  await page
+    .waitForFunction((want) => (window as any).cmuxAcpmuxDebug.typingKeys() >= want, keys, {
+      polling: 50,
+      timeout: 5_000,
+    })
+    .catch((error: Error) => {
+      // Past the bound the count check below fails the row; anything else (no typingKeys) is a harness fault.
+      if (error.name !== "TimeoutError") throw error;
+    });
   await options.typing?.stop();
   const result = await page.evaluate(() => {
     const debug = (window as any).cmuxAcpmuxDebug;
-    return { typing: debug.typingStats(), renders: debug.renders(), watch: (window as any).__finishTypingWatch() };
+    return {
+      typing: debug.typingStats(),
+      renders: debug.renders(),
+      watch: (window as any).__finishTypingWatch(),
+      // Finished animations a fill still holds in effect: each is resolved again on every style pass, so a
+      // count that grows with the chat (a `both` entrance on every row: 114 in one WebKit L1 run) slows
+      // every streamed frame.
+      held: document.getAnimations().filter((a) => a.playState === "finished").length,
+    };
   });
   if (options.probe)
     console.log(
@@ -369,6 +395,7 @@ export async function runComposerLoad(
     to_presented_p95: presented.length ? stage(presented, 0.95) : undefined,
     to_listener_p95: result.typing.to_listener.p95_ms,
     to_work_p95: result.typing.to_work.p95_ms,
+    held_animations: result.held,
     frames_over_16_ms: result.watch.frames.filter((ms: number) => ms > 16).length,
     longest_observed_task_ms: result.watch.longest_observed_task_ms,
     long_task_supported: result.watch.long_task_supported,

@@ -54,7 +54,7 @@ fn a_burst_is_one_change_and_the_thread_ends_with_its_owner() {
         Some(Usable::from([("en0".to_owned(), IpAddr::from([10, 0, 0, reads as u8]))]))
     };
     let thread = std::thread::spawn(move || {
-        run_until(imp::Socket(reader), ended, usable, || counted.signal(), || {});
+        run_until(imp::Socket(vec![reader]), ended, usable, || counted.signal(), || {});
     });
     std::thread::sleep(SETTLE * 3);
     assert_eq!(*receiver.borrow(), 1, "a burst of three messages is one change");
@@ -86,7 +86,7 @@ fn an_idle_watch_never_wakes_and_ends_when_its_owner_drops() {
     let counted = checks.clone();
     let thread = std::thread::spawn(move || {
         run_until(
-            imp::Socket(reader),
+            imp::Socket(vec![reader]),
             ended,
             || None,
             || {},
@@ -142,7 +142,7 @@ fn a_burst_that_leaves_the_addresses_as_they_were_is_no_change() {
     let counted = generation;
     let thread = std::thread::spawn(move || {
         run_until(
-            imp::Socket(reader),
+            imp::Socket(vec![reader]),
             ended,
             || Some(read.lock().unwrap().clone()),
             || counted.signal(),

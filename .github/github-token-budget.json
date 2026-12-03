@@ -1,7 +1,8 @@
 {
   "_doc": [
-    "Every workflow step that calls the GitHub API with the repository's GITHUB_TOKEN (1,000 REST requests an hour, shared by every workflow), as `workflow file: step name` -> why it may, and its calls per run where known.",
+    "Every workflow step that calls the GitHub API with the repository's GITHUB_TOKEN (one installation bucket, 12,500 REST requests an hour on 2026-11-28 and 5,000 on earlier days, resetting near :55, shared by every workflow; 403s once spent), as `workflow file: step name` -> why it may, and its calls per run where known.",
     "scripts/ci/github_token_budget_lint.py warns (never fails) on a step that spends the token and is not here. Prefer git (ls-remote, fetch --filter=blob:none), the event payload or an App token over a new line.",
+    "The base-red decides (scripts/ci/base_red_skip.py in cmux-next.yml, cmux-next-guards.yml, cloud-journey-pr.yml, pr-pipeline.yml and cmux-next-pr-pipeline-linux-batch.yml) read secrets.BASE_RED_READ_TOKEN first: a one-repo actions-read token of their own App (leo-workspace gh-app-roles.json quota-goblin-9021, actions_only, pushed by gh_app_token.py push.actions_secrets), so they spend neither this bucket nor the routing App installation (164690637) that the controller and 57 steps share. github.token is GH_TOKEN_FALLBACK, read after a 403 or 429. While the secret is unset github.token reads first, and in cmux-next.yml, cmux-next-guards.yml and cloud-journey-pr.yml a routing App token answers its 403 (#54723's order).",
     "\"baseline 2026-11-04\" marks a step that was already there when this file started; replace it with a reason when you touch the step."
   ],
   "steps": {
@@ -87,6 +88,7 @@
     "cmux-next-dev-daily.yml: Resolve the source run": "baseline 2026-11-04",
     "cmux-next-fast-gates.yml: Post the cmux-next/fast-gates status": "baseline 2026-11-04",
     "cmux-next-fast-gates.yml: Resolve the head and the base": "baseline 2026-11-04",
+    "cmux-next-fast-gates.yml: Route the pull request (scripts/ci/fast_check_route.py)": "a dispatch only: one pulls/N/files read (one page per 100 files, at most 30), no retry; a failed read runs every gate. It skips the whole gates job (about 5 runner-minutes) on a pull request that touches no gate input",
     "cmux-next-generated-catch-up.yml: Select PRs that conflict with feat-cmux-next": "polls (tests/test_ci_no_github_token_polling.py): per feat-cmux-next push, only while a PR's mergeable is UNKNOWN: re-lists open PRs every 20 s, at most 5 more times",
     "cmux-next-hot-verify.yml: Dispatch the look": "one workflow dispatch per eligible same-repo PR push, no poll; a skipped plan spends nothing",
     "cmux-next-hot-verify.yml: Is the gallery advisory also on this head": "one runs list (per_page=1) per posted look, to add the first-look note",
@@ -151,6 +153,7 @@
     "cmux-tui-release.yml: Dispatch registry publishers": "polls (tests/test_ci_no_github_token_polling.py): a release, by hand: finds the publisher runs it dispatched",
     "cmux-tui-tree-request.yml: Check the commit is on feat-cmux-next": "baseline 2026-11-04",
     "cmux-tui-tree-request.yml: Dispatch one publisher when the tree is missing": "baseline 2026-11-04",
+    "cmux-tui.yml: Fail fast (cancel the run)": "one POST per failed job of a full run, none on a green run (the step runs only after a failure): a red run stops instead of running ~56% of its job-minutes on (2026-11-29)",
     "cmux-tui.yml: Rust god-file check": "baseline 2026-11-04",
     "feature-flag-review-drift.yml: Open or update the review date issue": "baseline 2026-11-04",
     "fleet-compile-check.yml: Compile-check the app on the build fleet and post fleet/compile-check": "polls (tests/test_ci_no_github_token_polling.py): retry only: two status POSTs, each retried after 429/5xx/no answer or a rate-limit 403, at most 6 tries",

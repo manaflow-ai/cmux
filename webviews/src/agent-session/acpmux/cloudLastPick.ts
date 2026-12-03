@@ -6,21 +6,58 @@
 // it and its first send names it, so a Cloud chat never starts on the agent This Mac last used.
 // This page's storage ends with the launch, so the app keeps a copy (`newTab.remember` with
 // `place: "cloud"`, AgentPaneLastPicks `cloud`) and the New Tab context brings it back (`lastPicks.cloud`).
-import { useMemo, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { postNative } from "./native";
 
-export type CloudLastPick = { harness: string; model?: string };
+/// `effort`: the level picked with it (model-picker-local-cloud-state), so a level comes back with its
+/// model; a pick of another agent names its own or none.
+export type CloudLastPick = { harness: string; model?: string; effort?: string };
 
 const STORAGE_KEY = "cmux.acpmux.cloudLastPick";
 
-const listeners = new Set<() => void>();
+type HookState = { pick: CloudLastPick | undefined; version: number };
+
+const listeners = new Set<(pick: CloudLastPick | undefined, version: number) => void>();
+let pageVersion = 0;
+let lastPagePick: CloudLastPick | undefined;
+
+function emit(pick: CloudLastPick | undefined): void {
+  pageVersion += 1;
+  lastPagePick = pick;
+  for (const listener of listeners) listener(pick, pageVersion);
+}
+
+function createPageStore() {
+  let state: HookState = { pick: cloudLastPick(), version: pageVersion };
+  return {
+    subscribe(notify: () => void) {
+      const onEvent = (pick: CloudLastPick | undefined, version: number) => {
+        if (version <= state.version) return;
+        state = { pick, version };
+        notify();
+      };
+      listeners.add(onEvent);
+      if (pageVersion > state.version) {
+        onEvent(lastPagePick, pageVersion);
+      }
+      return () => {
+        listeners.delete(onEvent);
+      };
+    },
+    getSnapshot: () => state.pick,
+  };
+}
 
 function parse(value: unknown): CloudLastPick | undefined {
   const pick = value as Partial<CloudLastPick> | null;
   if (typeof pick?.harness !== "string" || pick.harness === "" || pick.harness.length > 128) return undefined;
   const model =
     typeof pick.model === "string" && pick.model !== "" && pick.model.length <= 256 ? pick.model : undefined;
-  return model ? { harness: pick.harness, model } : { harness: pick.harness };
+  const effort =
+    typeof pick.effort === "string" && pick.effort !== "" && pick.effort !== "default" && pick.effort.length <= 128
+      ? pick.effort
+      : undefined;
+  return { harness: pick.harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
 
 type Stored = { pick?: CloudLastPick; picked?: boolean };
@@ -41,7 +78,7 @@ function write(stored: Stored): void {
   } catch {
     // Storage unavailable: the next Cloud page starts on This Mac's last pick, as before.
   }
-  for (const listener of listeners) listener();
+  emit(stored.pick);
 }
 
 /** The Cloud pick last made, if any. */
@@ -56,6 +93,13 @@ export function seedCloudLastPick(value: unknown): void {
   if (pick) write({ pick });
 }
 
+/** Re-reads Cloud's remembered pick from shared storage when a parked spare page is adopted by a
+ *  new tab (App.tsx `adoptForTab`), without ever mutating an already-open composer when another
+ *  tab writes to localStorage. */
+export function refreshCloudLastPickForAdoption(): void {
+  emit(cloudLastPick());
+}
+
 /// Remembers `pick` as Cloud's: the agent and model the next page with Cloud picked starts on.
 /// `post` sends it to the app (a page's `callNative`); else the page's native bridge.
 export function rememberCloudPick(
@@ -65,10 +109,19 @@ export function rememberCloudPick(
   const kept = parse(pick);
   if (!kept) return;
   const before = read().pick;
-  // A pick naming no model keeps the model last picked on the same agent.
-  const next = kept.model || before?.harness !== kept.harness ? kept : before;
+  // A pick naming no model keeps the model (and a pick naming no level, the level) last picked on the
+  // same agent.
+  const same = before?.harness === kept.harness ? before : undefined;
+  const model = kept.model ?? same?.model;
+  const effort = kept.effort ?? same?.effort;
+  const next: CloudLastPick = { harness: kept.harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
   write({ pick: next, picked: true });
-  const params = { agent: next.harness, ...(next.model ? { model: next.model } : {}), place: "cloud" };
+  const params = {
+    agent: next.harness,
+    ...(next.model ? { model: next.model } : {}),
+    ...(next.effort ? { effort: next.effort } : {}),
+    place: "cloud",
+  };
   const direct = post ? undefined : globalThis.window?.cmuxAcpmuxActions?.["newTab.remember"];
   const send = post ?? ((method: string, body: typeof params) => (direct ? direct(body) : postNative(method, body)));
   try {
@@ -85,18 +138,12 @@ export function clearCloudLastPick(): void {
   } catch {
     // Nothing kept.
   }
-  for (const listener of listeners) listener();
+  emit(undefined);
 }
 
-/** `cloudLastPick()`, drawn again when a pick is remembered or the app's copy arrives. */
+/** `cloudLastPick()` for this page: snapshotted on open (and refreshed on spare adoption), updated
+ *  by picks made on this page or the app's seed, never overwritten mid-compose by another tab. */
 export function useCloudLastPick(): CloudLastPick | undefined {
-  const key = useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => JSON.stringify(cloudLastPick() ?? null),
-    () => "null",
-  );
-  return useMemo(() => (JSON.parse(key) as CloudLastPick | null) ?? undefined, [key]);
+  const [store] = useState(createPageStore);
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, () => undefined);
 }

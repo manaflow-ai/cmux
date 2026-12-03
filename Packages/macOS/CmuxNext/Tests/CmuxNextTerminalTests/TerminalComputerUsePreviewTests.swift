@@ -129,29 +129,24 @@ struct TerminalComputerUsePreviewTests {
         #expect(card.place.y == 1)
     }
 
-    @Test func closeLeavesTheChipAndTheChipBringsTheCardBack() throws {
+    @Test func closeDismissesTheCardPermanentlyWithNoShowPreviewChip() throws {
         let card = TerminalComputerUsePreview()
         card.movable = true
         var closed: [String] = []
-        var shownAgain: [String] = []
         card.onClose = { closed.append($0) }
-        card.onShow = { shownAgain.append($0) }
         card.show(Self.card())
         card.perform(NSSelectorFromString("close"))
-        #expect(card.collapsed && closed == ["terminal:t1:42"])
-        #expect(card.intrinsicContentSize.width < TerminalComputerUsePreview.width, "the chip, not the card")
-        // The daemon's hidden card keeps the chip.
+        #expect(card.isHidden && closed == ["terminal:t1:42"])
+        // The daemon's hidden card stays completely dismissed with nothing in its place.
         var hidden = Self.card()
         hidden.hidden = true
         card.show(hidden)
-        #expect(card.collapsed)
-        card.perform(NSSelectorFromString("showAgain"))
-        #expect(!card.collapsed && shownAgain == ["terminal:t1:42"])
+        #expect(card.isHidden)
         #expect(TerminalComputerUsePreview.Card(json: ["session": "s", "frame": Self.frame, "hidden": true,
                                                        "place": ["x": 0, "y": 0.5, "size": "large"]])?.place == .init(x: 0, y: 0.5, size: .large))
     }
 
-    @Test func fullSizeFillsTheRoomAndAClickBringsItBack() {
+    @Test func expandButtonTogglesFloatingSizeAndNeverTakesOverThePane() {
         let card = TerminalComputerUsePreview()
         card.area = CGRect(x: 12, y: 12, width: 976, height: 500)
         card.movable = true
@@ -159,18 +154,31 @@ struct TerminalComputerUsePreviewTests {
         card.onMove = { _, move in sizes.append(move.size) }
         card.show(Self.card())
         card.toggleFull()
-        #expect(card.full && sizes == [.full])
-        #expect(card.intrinsicContentSize.width <= 976 && card.intrinsicContentSize.height <= 500)
-        #expect(card.intrinsicContentSize.width > TerminalComputerUsePreview.expandedWidth)
+        #expect(card.expanded && !card.full && sizes == [.large])
+        #expect(card.intrinsicContentSize.width <= TerminalComputerUsePreview.expandedWidth)
         card.toggleExpanded()
-        #expect(card.place.size == .small && sizes == [.full, .small])
+        #expect(card.place.size == .small && sizes == [.large, .small])
     }
 
-    /// Labs > Show Preview Features off (the default): the top right card a click enlarges, with no
-    /// drag, no full size and no chip; a close takes it away, and the daemon's place or hidden card is
-    /// not drawn.
+    @Test func manualEdgeResizePreservesAspectRatioAndClampsToArea() {
+        let card = TerminalComputerUsePreview()
+        card.area = CGRect(x: 12, y: 12, width: 776, height: 576)
+        card.movable = true
+        card.frame = CGRect(x: 200, y: 200, width: 200, height: 125)
+        card.layout()
+        #expect(card.resizeEdge(at: CGPoint(x: 198, y: 2)) == .se)
+        #expect(card.resizeEdge(at: CGPoint(x: 100, y: 60)) == nil)
+        let grown = card.resizedFrame(from: card.frame, edge: .e, delta: CGPoint(x: 100, y: 0))
+        #expect(grown.width == 300 && grown.minX == 200)
+        let shrunk = card.resizedFrame(from: card.frame, edge: .se, delta: CGPoint(x: -500, y: 0))
+        #expect(shrunk.width == TerminalComputerUsePreview.minWidth)
+    }
+
+    /// With controls explicitly turned off: the top right card a click enlarges, with no drag and
+    /// no expand button; a close dismisses it, and the daemon's place is not drawn.
     @Test func withTheControlsOffTheCardIsTheTopRightOne() {
         let card = TerminalComputerUsePreview()
+        card.movable = false
         card.area = CGRect(x: 12, y: 12, width: 776, height: 576)
         var closed: [String] = []
         card.onClose = { closed.append($0) }
@@ -179,18 +187,39 @@ struct TerminalComputerUsePreviewTests {
         card.show(placed)
         let size = CGSize(width: 180, height: 112)
         #expect(card.origin(for: size) == CGPoint(x: 608, y: 476), "the top-trailing corner, not the daemon's place")
-        #expect(!card.full)
-        card.toggleFull()
-        #expect(!card.full)
+        #expect(!card.full && card.expanded)
         card.toggleExpanded()
-        #expect(card.expanded)
+        #expect(!card.expanded)
         card.perform(NSSelectorFromString("close"))
-        #expect(card.isHidden && card.card == nil && !card.collapsed && closed == ["terminal:t1:42"])
+        #expect(card.isHidden && closed == ["terminal:t1:42"])
         var hidden = Self.card()
         hidden.hidden = true
         card.show(hidden)
-        #expect(card.isHidden && !card.collapsed, "no chip")
-        card.movable = true
-        #expect(card.collapsed && !card.isHidden, "turned on, the hidden card shows as the chip")
+        #expect(card.isHidden, "no chip")
+    }
+
+    /// The tip is drawn in the scaled cursor's points, so it comes back within rounding.
+    static func near(_ point: CGPoint?, _ expected: CGPoint) -> Bool {
+        guard let point else { return false }
+        return abs(point.x - expected.x) < 0.001 && abs(point.y - expected.y) < 0.001
+    }
+
+    @Test func cursorIsTheSharedAgentCursorAndGlidesAndRipplesOnClick() {
+        let card = TerminalComputerUsePreview()
+        #expect(card.movable, "dragging and controls are on by default")
+        card.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
+        card.show(Self.card())
+        #expect(!card.agentCursor.root.isHidden)
+        #expect(card.agentCursor.root.superlayer != nil, "the shared agent cursor draws in the card")
+        #expect(Self.near(card.cursorTip, CGPoint(x: 100, y: 75)))
+        var moved = Self.card()
+        moved.pointer = CGPoint(x: 0.75, y: 0.5)
+        moved.clicks = 3
+        card.show(moved)
+        #expect(Self.near(card.cursorTip, CGPoint(x: 150, y: 50)))
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            #expect(card.agentCursor.body.animation(forKey: "glide") != nil)
+            #expect(card.agentCursor.root.sublayers?.contains { $0.animation(forKey: "ripple") != nil } == true)
+        }
     }
 }

@@ -534,10 +534,12 @@ name = "cmux-agent-pane-policy"
 version = "0.1.0"
 dependencies = [
  "cmux-unix-socket",
+ "regex",
  "serde",
  "serde_json",
  "sha2",
  "unicode-normalization",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -608,6 +610,15 @@ dependencies = [
  "cmux-cloud-start-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cmux-cloud-phone-acp"
+version = "0.1.0"
+dependencies = [
+ "cmux-deadline",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -696,6 +707,7 @@ dependencies = [
  "base64 0.22.1",
  "cmux-scope",
  "cmux-transport",
+ "cmux-unix-socket",
  "getrandom 0.3.4",
  "hmac",
  "serde_json",
@@ -763,6 +775,7 @@ dependencies = [
  "cmux-api-compat",
  "cmux-build-space",
  "cmux-bundle",
+ "cmux-cloud-phone-acp",
  "cmux-deadline",
  "cmux-egress",
  "cmux-fault",
@@ -778,6 +791,7 @@ dependencies = [
  "cmux-rd-proto",
  "cmux-relay-snapshot",
  "cmux-tab-snapshots",
+ "cmux-tailnet-local",
  "cmux-terminal-projection",
  "cmux-transport",
  "cmux-wg",
@@ -801,14 +815,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
-]
-
-[[package]]
-name = "cmux-mobile-last-place"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -838,6 +844,7 @@ dependencies = [
  "cmux-terminal-projection",
  "cmux-transport",
  "cmux-wg",
+ "cmux-wire-lockstep",
  "flate2",
  "futures-util",
  "getrandom 0.3.4",
@@ -883,7 +890,6 @@ dependencies = [
  "cmux-mobile-auto",
  "cmux-mobile-core",
  "cmux-mobile-host",
- "cmux-mobile-last-place",
  "cmux-mobile-link",
  "cmux-mobile-tailnet",
  "cmux-rd-core",
@@ -894,10 +900,8 @@ dependencies = [
  "cmux-rd-screen",
  "cmux-relay-snapshot",
  "cmux-share-approval",
- "cmux-tab-snapshots",
  "cmux-terminal-prediction",
  "cmux-terminal-projection",
- "cmux-vault-e2e",
  "cmux-vnc",
  "cmux-window-rules",
  "libc",
@@ -916,7 +920,6 @@ dependencies = [
  "uniffi",
  "url",
  "uuid",
- "zeroize",
 ]
 
 [[package]]
@@ -1017,6 +1020,7 @@ dependencies = [
 name = "cmux-rd-proto"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "serde",
  "serde_json",
 ]
@@ -1114,6 +1118,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-tailnet-local"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "cmux-process",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-terminal-prediction"
 version = "0.1.0"
 dependencies = [
@@ -1149,21 +1163,6 @@ name = "cmux-unix-socket"
 version = "0.1.0"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "cmux-vault-e2e"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chacha20poly1305",
- "getrandom 0.3.4",
- "hpke",
- "rand_core 0.9.5",
- "serde",
- "serde_json",
- "sha2",
- "zeroize",
 ]
 
 [[package]]
@@ -1205,8 +1204,17 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-normalization",
  "unicode-segmentation",
  "uuid",
+]
+
+[[package]]
+name = "cmux-wire-lockstep"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1831,26 +1839,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
 dependencies = [
  "digest",
-]
-
-[[package]]
-name = "hpke"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f65d16b699dd1a1fa2d851c970b0c971b388eeeb40f744252b8de48860980c8f"
-dependencies = [
- "aead",
- "aes-gcm",
- "chacha20poly1305",
- "digest",
- "generic-array",
- "hkdf",
- "hmac",
- "rand_core 0.9.5",
- "sha2",
- "subtle",
- "x25519-dalek",
- "zeroize",
 ]
 
 [[package]]

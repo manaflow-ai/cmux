@@ -34,6 +34,25 @@ it) comes from the engine's receipt.json and must name the head this run tested:
     <!-- cmux-hot-verify sha=<PR head 40> app=<CMUXCommit> layers=<web,rust,customize> source=<worktree|pr> -->
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__)), '../ci'))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import base64
@@ -504,7 +523,7 @@ def gh(*args: str, body: str | None = None) -> str:
         if wait is None or waited + wait > QUOTA_WAIT_SECONDS:
             raise Refused(f"{what} failed: {why}" + (f" (after {int(waited)}s waiting for quota)" if waited else ""))
         print(f"hot-verify-ci: {what} is out of quota; trying again in {int(wait)}s", file=sys.stderr)
-        time.sleep(wait)
+        job_deadline.sleep(wait, "GitHub read (rate limit)")
         waited += wait
 
 
@@ -604,7 +623,7 @@ RESULT_STATES = ("done", "failed", "cancelled", "unsubmitted")
 
 def look_result(text: str, pr: int, head: str) -> dict:
     """The controller's look_result (cmuxterm-hq build-fleet/cmd/controller/hot_verify_look.go) for PR at HEAD:
-    {state, step, url (the signed out.tar GET, or ""), reason}. Refused when it names another PR or head."""
+    {state, step, url (the signed out.tar GET, or ""), lost ("queue" or ""), reason}. Refused when it names another PR or head."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -622,7 +641,12 @@ def look_result(text: str, pr: int, head: str) -> dict:
     code = data.get("exit_code")
     reason = " ".join(str(data.get("error") or "").split())[:300]
     waited = data.get("queued_s")
-    return {"state": state, "step": step, "url": url,
+    # queue: the controller cancelled the step because no fleet Mac started it within its queue bound
+    # (hot_verify_look.go hotLookQueueFor). The pool the look waits for was full the whole time; a second look
+    # queues behind the same backlog (2026-11-25 10Z: 211 looks queued, 9 of 19 GUI Macs claim-paused by runner
+    # jobs), so the result run starts none.
+    capped = state == "cancelled" and reason.startswith("no fleet Mac took the look within")
+    return {"state": state, "step": step, "url": url, "lost": "queue" if capped else "",
             "reason": f"step {step or 'none'} {state}" + (f" (exit {code})" if isinstance(code, int) else "")
                       + (f" after {waited} s in the queue" if isinstance(waited, int) and waited > 0 else "")
                       + (f": {reason}" if reason else "")}
@@ -683,7 +707,7 @@ def main(argv: list[str] | None = None) -> int:
             print(nightly_commit(a.feed.read_text(errors="replace") if a.feed.is_file() else ""))
         elif a.command == "result":
             found = look_result(os.environ.get("LOOK_RESULT", ""), a.pr, a.head)
-            print("".join(f"{key}={found[key]}\n" for key in ("state", "step", "url", "reason")), end="")
+            print("".join(f"{key}={found[key]}\n" for key in ("state", "step", "url", "lost", "reason")), end="")
         elif a.command == "stage":
             print(json.dumps(stage(a.path, a.pr, a.head, a.stage, a.text)))
         elif a.command == "render":

@@ -30,7 +30,7 @@ import {
   proWelcomeFulfillments,
   stripeCustomers,
   stripeSubscriptions,
-  subrouterTenants,
+  modelPoolTenants,
   vaultCliAuthRequests,
   vaultSessions,
   vaultSnapshots,
@@ -64,7 +64,7 @@ import {
 } from "../../../services/account/deletionLock";
 import {
   unauthorized,
-  withSubrouterAuthorizationDeadline,
+  withModelPoolAuthorizationDeadline,
 } from "../../../services/vms/auth";
 import {
   VmAccountDeletionIdentityRevocationError,
@@ -86,7 +86,7 @@ import {
 } from "../../../services/vms/presencePublisher";
 import { authorizeCronRequest } from "../../../services/cronAuth";
 import { reportError } from "../../../services/observability/report";
-import { createHostedSubrouterClient } from "../../../services/subrouter/hostedClient";
+import { createHostedModelPoolClient } from "../../../services/modelPool/hostedClient";
 import { OBSERVED_DESTROY_CLEANUP_METADATA_KEY, type CloudVmRow } from "../../../services/vms/repository";
 import {
   destroyVm,
@@ -173,8 +173,8 @@ type AccountDeletionResumeCheckpoint = "hosted" | null;
 type AccountDeletionTombstoneStart =
   | {
       readonly kind: "started";
-      readonly hostedSubrouterDeletedTeamIds: readonly string[];
-      readonly hostedSubrouterDeletionStarted: boolean;
+      readonly hostedModelPoolDeletedTeamIds: readonly string[];
+      readonly hostedModelPoolDeletionStarted: boolean;
       readonly resumeCheckpoint: AccountDeletionResumeCheckpoint;
     }
   | { readonly kind: "pending" }
@@ -258,11 +258,11 @@ export async function DELETE(request: Request): Promise<Response> {
 
 /**
  * Vercel Cron entrypoint. Finishes account deletions that stopped at the
- * hosted Subrouter tenant step without asking the user to request deletion
+ * hosted model pool gateway tenant step without asking the user to request deletion
  * again. Everything before that step already completed once, and every step
  * is idempotent, so a resume replays the same path with a server-side Stack
  * user. The hosted step needs the user's own Stack token, so resumes run only
- * while hosted Subrouter is not configured (it is retired).
+ * while hosted model pool gateway is not configured (it is retired).
  */
 export async function GET(request: Request): Promise<Response> {
   const auth = authorizeCronRequest(request);
@@ -283,7 +283,7 @@ async function resumeStalledAccountDeletions(): Promise<{
   readonly completed: number;
   readonly retryable: number;
 }> {
-  if (hostedSubrouterServiceConfigured()) {
+  if (hostedModelPoolServiceConfigured()) {
     return { resumed: 0, completed: 0, retryable: 0 };
   }
   const startedAt = Date.now();
@@ -522,7 +522,7 @@ async function deleteAccount(
   progress.accountDeletionTombstoneStarted = true;
   progress.resumeCheckpoint = tombstoneStart.resumeCheckpoint;
   progress.stage = "configuration";
-  const hostedSubrouter = createHostedSubrouterClient();
+  const hostedModelPool = createHostedModelPoolClient();
   // Validate required production configuration before metadata, billing,
   // access, VM, vault, or tenant cleanup can mutate the account. Pass the
   // validated snapshot to the later request so environment changes cannot
@@ -531,9 +531,9 @@ async function deleteAccount(
   progress.stage = "account_scope";
   const accountScope = await accountDeletionScopeForUser(stackUser);
   progress.stage = "configuration";
-  const hostedSubrouterDeletionRequired = hostedSubrouterServiceConfigured();
-  if (hostedSubrouterDeletionRequired) {
-    hostedSubrouter.assertTenantDeletionConfigured();
+  const hostedModelPoolDeletionRequired = hostedModelPoolServiceConfigured();
+  if (hostedModelPoolDeletionRequired) {
+    hostedModelPool.assertTenantDeletionConfigured();
   }
   progress.stage = "posthog";
   // The tombstone blocks new forwards before this fail-prone external call.
@@ -586,16 +586,16 @@ async function deleteAccount(
   await deleteAccountIdentityLeasesPublicationsAndVms(userId, accountScope.teamIds, progress, context.gcpCredential);
   progress.stage = "networking_vault";
   await deleteAccountNetworkingAndVault(userId, progress);
-  if (hostedSubrouterDeletionRequired) {
+  if (hostedModelPoolDeletionRequired) {
     progress.stage = "hosted_subrouter";
     await refreshAccountDeletionTombstoneLease(userId);
     progress.resumeCheckpoint = "hosted";
-    const hostedDeletion = await deleteHostedSubrouterTenantsForAccount({
+    const hostedDeletion = await deleteHostedModelPoolTenantsForAccount({
       userId,
       accessToken,
       teamIds: accountScope.teamIds,
-      completedTeamIds: tombstoneStart.hostedSubrouterDeletedTeamIds,
-      client: hostedSubrouter,
+      completedTeamIds: tombstoneStart.hostedModelPoolDeletedTeamIds,
+      client: hostedModelPool,
       beforeDeletion: () => {
         progress.destructiveCleanupStarted = true;
       },
@@ -915,22 +915,22 @@ function reportAccountDeletionFailure(
 }
 
 /**
- * Hosted Subrouter tenant deletion runs only while a deployment names the
+ * Hosted model pool gateway tenant deletion runs only while a deployment names the
  * service. The hosted deployments (sr.cmux.com, staging.sr.cmux.com) were
  * retired on 2026-09-30, and a deployment without SUBROUTER_HOSTED_URL has no
  * tenant to delete, so the step completes as a no-op. A named service with a
  * missing control token still fails closed before any mutation.
  */
-function hostedSubrouterServiceConfigured(): boolean {
+function hostedModelPoolServiceConfigured(): boolean {
   return Boolean(process.env.SUBROUTER_HOSTED_URL?.trim());
 }
 
-async function deleteHostedSubrouterTenantsForAccount(input: {
+async function deleteHostedModelPoolTenantsForAccount(input: {
   readonly userId: string;
   readonly accessToken: string;
   readonly teamIds: readonly string[];
   readonly completedTeamIds: readonly string[];
-  readonly client: ReturnType<typeof createHostedSubrouterClient>;
+  readonly client: ReturnType<typeof createHostedModelPoolClient>;
   readonly beforeDeletion: () => void;
 }): Promise<{ readonly complete: boolean }> {
   const completed = new Set(input.completedTeamIds);
@@ -966,7 +966,7 @@ async function currentDeletableStackUser(request: Request): Promise<DeletableSta
 
   const tokenStore = { accessToken, refreshToken };
   const app = getStackServerApp();
-  return await withSubrouterAuthorizationDeadline(async () => {
+  return await withModelPoolAuthorizationDeadline(async () => {
     const user = await app.getUser({ tokenStore });
     const candidate = user as Partial<DeletableStackUser>;
     if (!user || typeof candidate.delete !== "function" || typeof candidate.update !== "function") {
@@ -999,8 +999,8 @@ async function markAccountDeletionTombstonePending(userId: string): Promise<Acco
         userIdHash: accountDeletionTombstones.userIdHash,
         status: accountDeletionTombstones.status,
         updatedAt: accountDeletionTombstones.updatedAt,
-        hostedSubrouterDeletedTeamIds:
-          accountDeletionTombstones.hostedSubrouterDeletedTeamIds,
+        hostedModelPoolDeletedTeamIds:
+          accountDeletionTombstones.hostedModelPoolDeletedTeamIds,
       })
       .from(accountDeletionTombstones)
       .where(eq(accountDeletionTombstones.userIdHash, userIdHash))
@@ -1023,13 +1023,13 @@ async function markAccountDeletionTombstonePending(userId: string): Promise<Acco
         .where(eq(accountDeletionTombstones.userIdHash, userIdHash));
       return {
         kind: "started",
-        hostedSubrouterDeletedTeamIds: uniqueNonEmptyStrings(
-          existing.hostedSubrouterDeletedTeamIds ?? [],
+        hostedModelPoolDeletedTeamIds: uniqueNonEmptyStrings(
+          existing.hostedModelPoolDeletedTeamIds ?? [],
         ),
-        hostedSubrouterDeletionStarted:
+        hostedModelPoolDeletionStarted:
           existing.status === "hosted_delete_pending" ||
-          uniqueNonEmptyStrings(existing.hostedSubrouterDeletedTeamIds ?? []).length > 0,
-        // The legacy Subrouter is retired, so a legacy_delete_pending
+          uniqueNonEmptyStrings(existing.hostedModelPoolDeletedTeamIds ?? []).length > 0,
+        // The legacy model pool gateway is retired, so a legacy_delete_pending
         // tombstone from an older deployment resumes at the same retryable
         // post-cleanup checkpoint as a hosted one.
         resumeCheckpoint: "hosted",
@@ -1059,14 +1059,14 @@ async function markAccountDeletionTombstonePending(userId: string): Promise<Acco
           errorMessage: null,
         },
       });
-    const hostedSubrouterDeletedTeamIds = uniqueNonEmptyStrings(
-      existing?.hostedSubrouterDeletedTeamIds ?? [],
+    const hostedModelPoolDeletedTeamIds = uniqueNonEmptyStrings(
+      existing?.hostedModelPoolDeletedTeamIds ?? [],
     );
     return {
       kind: "started",
-      hostedSubrouterDeletedTeamIds,
-      hostedSubrouterDeletionStarted:
-        hostedSubrouterDeletedTeamIds.length > 0,
+      hostedModelPoolDeletedTeamIds,
+      hostedModelPoolDeletionStarted:
+        hostedModelPoolDeletedTeamIds.length > 0,
       resumeCheckpoint: null,
     };
   });
@@ -1079,8 +1079,8 @@ async function markAccountDeletionTombstoneHostedTeamDeleted(
   await cloudDb()
     .update(accountDeletionTombstones)
     .set({
-      hostedSubrouterDeletedTeamIds:
-        sql`${accountDeletionTombstones.hostedSubrouterDeletedTeamIds} || ${JSON.stringify([teamId])}::jsonb`,
+      hostedModelPoolDeletedTeamIds:
+        sql`${accountDeletionTombstones.hostedModelPoolDeletedTeamIds} || ${JSON.stringify([teamId])}::jsonb`,
       updatedAt: new Date(),
     })
     .where(eq(accountDeletionTombstones.userIdHash, accountDeletionUserHash(userId)));
@@ -1108,8 +1108,8 @@ async function markAccountDeletionTombstoneCompleted(userId: string): Promise<vo
       status: "completed",
       updatedAt: now,
       completedAt: now,
-      legacySubrouterRetiredTenantIds: [],
-      hostedSubrouterDeletedTeamIds: [],
+      legacyModelPoolRetiredTenantIds: [],
+      hostedModelPoolDeletedTeamIds: [],
       errorMessage: null,
     })
     .where(eq(accountDeletionTombstones.userIdHash, accountDeletionUserHash(userId)));
@@ -1166,8 +1166,8 @@ async function markAccountDeletionTombstoneCleanupIncomplete(userId: string, err
       status: "cleanup_incomplete",
       updatedAt: now,
       completedAt: now,
-      legacySubrouterRetiredTenantIds: [],
-      hostedSubrouterDeletedTeamIds: [],
+      legacyModelPoolRetiredTenantIds: [],
+      hostedModelPoolDeletedTeamIds: [],
       errorMessage: sanitizedErrorSummary(error),
     })
     .where(eq(accountDeletionTombstones.userIdHash, accountDeletionUserHash(userId)));
@@ -2041,8 +2041,8 @@ async function deleteCmuxOwnedAccountRows(userId: string, accountTeamIds: readon
       eq(devices.userId, userId),
       inArray(devices.teamId, deletionTeamIds),
     ));
-    await tx.delete(subrouterTenants).where(
-      inArray(subrouterTenants.teamId, deletionTeamIds),
+    await tx.delete(modelPoolTenants).where(
+      inArray(modelPoolTenants.teamId, deletionTeamIds),
     );
     await tx.delete(vaultCliAuthRequests).where(
       eq(vaultCliAuthRequests.userId, userId),

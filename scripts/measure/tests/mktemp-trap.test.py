@@ -7,7 +7,10 @@ each filled a bench Mac's disk. The rule, checked statically on every script (so
 forget it):
 
   1. A script with `mktemp -d` registers an EXIT trap (or git_fixture_trap_exit) in the same file.
-  2. After the `mktemp -d`, no bare `exec CMD`: exec replaces the shell and drops the trap.
+  2. After the `mktemp -d`, no bare `exec CMD`: exec replaces the shell and drops the trap. A here-document's body
+     is text the script hands to another program, not a line this shell runs: cloud-api-idle-spawns.sh writes a
+     wrapper whose `exec` hands its own process to the real cmux on purpose. Only a body whose terminator line comes
+     is skipped, so a `<<` that starts no here-document (a shift in `$(( ))`) hides no line after it.
 
 Each registration block that also traps TERM and INT (its `mktemp -d` line down to its trap lines) is also run in bash
 with an injected failure (a failing command under set -e, exit 3, TERM, INT): the folder must be gone and
@@ -34,10 +37,33 @@ TRAP = re.compile(r"(^|[;&{(]|then|do)\s*trap\s+\S.*\bEXIT\b|\bgit_fixture_trap_
 EXEC = re.compile(r"^\s*(\w+=\S+\s+)*exec\s+[^\s<>&0-9-]")
 
 
+# `<<WORD`, `<<-WORD`, `<<'WORD'`, `<<"WORD"`; not a `<<<` here-string.
+HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+
+
 def code_lines(text):
     for number, line in enumerate(text.splitlines(), 1):
         if not line.lstrip().startswith("#"):
             yield number, line
+
+
+def heredoc_body_lines(text):
+    """The line numbers of every here-document body and its terminator line. A `<<` whose terminator line never
+    comes is not taken for a here-document, so it hides nothing."""
+    lines = text.splitlines()
+    body, index = set(), 0
+    while index < len(lines):
+        start, index = index, index + 1
+        if lines[start].lstrip().startswith("#"):
+            continue
+        for match in HEREDOC.finditer(lines[start]):
+            strip_tabs, word = match.group(1) == "-", match.group(3)
+            end = next((i for i in range(index, len(lines))
+                        if (lines[i].lstrip("\t") if strip_tabs else lines[i]) == word), None)
+            if end is not None:
+                body.update(range(index + 1, end + 2))
+                index = end + 1
+    return body
 
 
 def violations(name, text):
@@ -48,8 +74,9 @@ def violations(name, text):
     found = []
     if not any(TRAP.search(line) for _, line in lines):
         found.append(f"{name}:{made[0]}: mktemp -d without an EXIT trap in the same file")
+    data = heredoc_body_lines(text)
     for n, line in lines:
-        if n > made[0] and EXEC.match(line):
+        if n > made[0] and n not in data and EXEC.match(line):
             found.append(f"{name}:{n}: exec after mktemp -d drops the EXIT trap")
     return found
 
@@ -59,6 +86,13 @@ FIXTURES = {
     "exec-drops-trap": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT\nexec python3 x.py\n', 1),
     "env-exec-drops-trap": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT\nFOO=1 exec python3 x.py\n', 1),
     "ok": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT INT TERM\npython3 x.py\n', 0),
+    # A wrapper written through a here-document execs in its own process; an exec after the body is this shell's.
+    "ok-exec-in-heredoc": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT\ncat >"$out/w" <<W\n#!/bin/bash\n'
+                           'exec real "\\$@"\nW\ncat >"$out/v" <<-\'V\'\n\texec real "$@"\n\tV\npython3 x.py\n', 0),
+    "exec-after-heredoc": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT\ncat >"$out/w" <<W\nexec real\nW\n'
+                           'exec python3 x.py\n', 1),
+    "exec-after-unclosed-heredoc": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT\necho $((1 <<n))\n'
+                                    'exec python3 x.py\n', 1),
     "ok-no-mktemp": ("echo hi\nexec python3 x.py\n", 0),
     "ok-comment": ("# mktemp -d is described here\necho hi\n", 0),
 }
@@ -83,7 +117,11 @@ def registration_blocks(text):
 
 SOURCE_LINE = re.compile(r'^(?:\.|source)\s+"?(?:\$root/|\$\{root\}/)?(scripts/[A-Za-z0-9_./-]+\.sh)"?\s*$')
 # `exec 9>&1` (a bare fd duplication, no command) only opens a descriptor: app-at-commit.sh keeps its caller's stdout so.
-LIBRARY_TOP = re.compile(r"^(#|$|\}|[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{|[A-Za-z_][A-Za-z0-9_]*=|exec(\s+[0-9]+[<>]&?[0-9-]+)+\s*$)")
+# `. "$(dirname "${BASH_SOURCE[0]}")/NAME.sh"` sources a sibling library (app-at-commit.sh's remove-scratch.sh).
+LIBRARY_TOP = re.compile(
+    r"^(#|$|\}|[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{|[A-Za-z_][A-Za-z0-9_]*=|exec(\s+[0-9]+[<>]&?[0-9-]+)+\s*$"
+    r'|\.\s+"\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)/[A-Za-z0-9_-]+\.sh"\s*$)'
+)
 
 
 def function_library(path):

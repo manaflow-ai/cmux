@@ -55,13 +55,16 @@ fallback_cache="$(mktemp -d)"
 # Both looks share one CMUX_TUI_TREE_PROBE_CACHE (pin-cmux-tui.sh), so the second keeps the first's
 # tree keys and "not published" verdicts for its first 50 commits instead of computing and probing
 # them again. Run 45941175424 (2026-11-27) spent 217 s here, ahead of the signer.
+# The second look ends with the feat-cmux-next channel's tree (CMUX_TUI_TREE_CHANNEL_LOOK, pin-cmux-tui.sh):
+# run 46157002388 (2026-11-28) found none in 300 commits while c6cd14b5's tree, 384 commits back, was
+# published and under 24 h old.
 fallback_search() {
   CMUX_TUI_TREE_PROBE_CACHE="$fallback_cache" CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_SAME_PATHS="" CMUX_TUI_TREE_DISPATCH="" GITHUB_STEP_SUMMARY="" \
     CMUX_TUI_TREE_SEARCH_COMMITS="$1" bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published </dev/null
 }
 set -m
 { fallback_search "${CMUX_TUI_TREE_SEARCH_COMMITS:-50}" \
-    || fallback_search "${CMUX_TUI_TREE_FALLBACK_SEARCH_COMMITS:-300}"; } >"$fallback_out" 2>"$fallback_err" &
+    || CMUX_TUI_TREE_CHANNEL_LOOK=1 fallback_search "${CMUX_TUI_TREE_FALLBACK_SEARCH_COMMITS:-300}"; } >"$fallback_out" 2>"$fallback_err" &
 fallback_pid=$!
 set +m
 fallback_began=$SECONDS
@@ -124,12 +127,20 @@ if [[ -n "$fallback" && "${fallback_source:-}" =~ ^[0-9a-f]{40}$ ]]; then
   fallback_depth=()
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] && fallback_depth=(--depth=1)
   git cat-file -e "$fallback_source^{commit}" 2>/dev/null \
-    || bash scripts/ci/timeout.sh 90 git fetch -q --no-tags ${fallback_depth[@]+"${fallback_depth[@]}"} origin "$fallback_source" 2>/dev/null || true
+    || bash scripts/ci/timeout.sh 90 git fetch --no-recurse-submodules -q --no-tags ${fallback_depth[@]+"${fallback_depth[@]}"} origin "$fallback_source" 2>/dev/null || true
   covers_rc=0
-  covers="$(python3 scripts/ci/nightly_fallback_covers.py --app-commit "$TIP_SHA" --client-commit "$fallback_source" 2>/dev/null)" || covers_rc=$?
+  # The fallback-tree check older-tree-for-tip.sh (the nightly-next tick) and the bundle step ask too.
+  covers="$(python3 scripts/ci/nightly_fallback_covers.py --app-commit "$TIP_SHA" --client-commit "$fallback_source" \
+    --app-references . 2>/dev/null)" || covers_rc=$?
   missing="$(sed -n 's/^missing=//p' <<<"$covers" | head -1)"
   phase "fallback capabilities (exit $covers_rc)" "$began"
-  if (( covers_rc == 1 )); then
+  if (( covers_rc == 3 )); then
+    # The tip's app fails check-app-capability-references.py: no tree passes the bundle's check, its own
+    # included, and the bundle step fails at once on it rather than wait for one.
+    echo "::warning title=cmux-tui tree::the tip's app fails check-app-capability-references.py, so no cmux-tui tree fits it; the bundle step will fail on it"
+    fallback=""
+    fallback_note="none: the tip's app fails check-app-capability-references.py, so no tree fits it"
+  elif (( covers_rc == 1 )); then
     echo "::warning title=cmux-tui tree::fallback tree $fallback_key of $fallback_source lacks ${missing}, which the tip's app needs; the bundle step waits for the tip's tree instead"
     fallback=""
     fallback_note="none: tree \`$fallback_key\` of \`$fallback_source\` lacks \`${missing}\`, which the tip's app needs; the bundle step waits for the tip's tree"

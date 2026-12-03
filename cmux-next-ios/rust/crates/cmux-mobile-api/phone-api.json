@@ -11528,6 +11528,7 @@
       "additionalProperties": false,
       "properties": {
         "abi": true,
+        "abiMin": true,
         "adopt": true,
         "agentSessionId": true,
         "answeredBy": true,
@@ -11545,6 +11546,7 @@
         "chunkDeltas": true,
         "class": true,
         "cliHost": true,
+        "cloudRegistryId": true,
         "compression": true,
         "context": true,
         "createKey": true,
@@ -11570,6 +11572,7 @@
         "inlineParts": true,
         "interrupt": true,
         "localAppToken": true,
+        "machine": true,
         "mcpServers": true,
         "messageId": true,
         "messageSender": true,
@@ -11601,6 +11604,7 @@
         "requireFullAccess": true,
         "resend": true,
         "restricted": true,
+        "roles": true,
         "route": true,
         "senderHarness": true,
         "senderHarnessChecked": true,
@@ -11621,6 +11625,7 @@
         "topic": true,
         "via": true,
         "vmBoundary": true,
+        "waitForLink": true,
         "waitStart": true,
         "workflowAllowedTools": true,
         "workspaceId": true,
@@ -12435,6 +12440,13 @@
             "null"
           ]
         },
+        "cursor": {
+          "description": "With `turns`: the window before the one whose reply gave this cursor (opaque).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "inOrder": {
           "description": "True: answered in order, after every line already queued to this connection, as an attach\nis. A pane's stall check sets it: it compares the newest record with what the stream has\ndelivered, so an answer ahead of the records queued before it reads a healthy stream as\nstalled (`server/outbound.rs` `reply_lane`). Default false: a tool call's read goes ahead.",
           "type": [
@@ -12492,6 +12504,15 @@
             "string",
             "null"
           ]
+        },
+        "turns": {
+          "description": "A window of the chat's newest turns (1 to 200): the records from the prompt that opened\nthe `turns`-th newest turn on, read without walking the rest of the log\n(`Hub::turn_window`). `limit` and `maxBytes` still bound it. Cannot combine with\n`sinceSeen`, `afterSeq`, `beforeSeq` or `promptIndex`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -12506,6 +12527,13 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "cursor": {
+          "description": "With `turns`: the cursor of the window before this one; null when this one reaches the\nlog's start. Sent back as `cursor` with `turns`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "events": {
           "items": {
@@ -12529,6 +12557,15 @@
         },
         "seenSeq": {
           "description": "The cutover used by sinceSeen, null on a first visit. Absent from ordinary pages.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "turns": {
+          "description": "With `turns`: how many turns the window starts at (fewer than asked: the chat has no more).",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -14193,6 +14230,10 @@
         "enforcement": {
           "$ref": "#/types/acpmux.Enforcement"
         },
+        "ephemeral": {
+          "description": "A one-shot session purged when the connection that made it closes (`acpmux run\n--ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client\nnever draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.",
+          "type": "boolean"
+        },
         "eventCount": {
           "format": "uint64",
           "minimum": 0,
@@ -14433,6 +14474,13 @@
           "items": true,
           "type": "array"
         },
+        "pendingEffort": {
+          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pendingPermissions": {
           "format": "uint64",
           "minimum": 0,
@@ -14646,6 +14694,10 @@
           },
           "description": "Tags that have not expired.",
           "type": "object"
+        },
+        "taint": {
+          "description": "Its taint letters, sorted (RFD 0179 idea 11, `hub/taint.rs`): `A` it ran an admin merge\n(`gh pr merge --admin`), `O` it overrode a guard (`GUARD_OVERRIDE=`, `LAND_JUDGE_OVERRIDE=`),\n`R` it forced a rerun (`gh run rerun --force`). Kept for the session's life, so a report\nabout it says it ran something unusual; empty, and absent from a peer on an older acpmux,\nwhen it did none.",
+          "type": "string"
         },
         "timeBreakdown": {
           "anyOf": [
@@ -15173,6 +15225,10 @@
         "enforcement": {
           "$ref": "#/types/acpmux.Enforcement"
         },
+        "ephemeral": {
+          "description": "A one-shot session purged when the connection that made it closes (`acpmux run\n--ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client\nnever draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.",
+          "type": "boolean"
+        },
         "eventCount": {
           "format": "uint64",
           "minimum": 0,
@@ -15404,6 +15460,13 @@
             "null"
           ]
         },
+        "pendingEffort": {
+          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pendingPermissions": {
           "format": "uint64",
           "minimum": 0,
@@ -15614,6 +15677,10 @@
           },
           "description": "Tags that have not expired.",
           "type": "object"
+        },
+        "taint": {
+          "description": "Its taint letters, sorted (RFD 0179 idea 11, `hub/taint.rs`): `A` it ran an admin merge\n(`gh pr merge --admin`), `O` it overrode a guard (`GUARD_OVERRIDE=`, `LAND_JUDGE_OVERRIDE=`),\n`R` it forced a rerun (`gh run rerun --force`). Kept for the session's life, so a report\nabout it says it ran something unusual; empty, and absent from a peer on an older acpmux,\nwhen it did none.",
+          "type": "string"
         },
         "timeBreakdown": {
           "anyOf": [
@@ -16276,7 +16343,7 @@
           "type": "string"
         },
         "stalledSince": {
-          "description": "Since when it has stalled: no tool call in flight and no sign of its\nmodel since then, for `stalledTurnMs` or more (`hub/activity.rs`);\nnull while it has not.",
+          "description": "Since when it has stalled: no tool call in flight and no sign of its\nmodel since then, for `stalledTurnMs` or more, or a call in flight\n2 min past the bound it declared, from then (`hub/activity.rs`);\nnull while it has not.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -16296,6 +16363,18 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "wchan": {
+          "anyOf": [
+            {
+              "$ref": "#/types/acpmux.Wchan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What it sleeps on (RFD 0179 idea 12): its oldest tool call in flight; null while none is."
         }
       },
       "required": [
@@ -16306,7 +16385,8 @@
         "stalledSince",
         "startedAt",
         "turnId",
-        "turnSeq"
+        "turnSeq",
+        "wchan"
       ],
       "type": "object"
     },
@@ -16554,6 +16634,43 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "acpmux.Wchan": {
+      "description": "A running turn's oldest tool call in flight (`TurnSummary::wchan`, `hub/activity.rs`).",
+      "properties": {
+        "boundMs": {
+          "description": "The bound it declared at its start (`rawInput.timeout`, ms); null when it declared none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "startedAt": {
+          "description": "When acpmux first saw it, ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "description": "Its title, masked (`secret_scan`) and cut; null while untitled.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toolCallId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "boundMs",
+        "startedAt",
+        "title",
+        "toolCallId"
+      ],
       "type": "object"
     },
     "daemon.ActivitySnapshot": {
@@ -17148,6 +17265,52 @@
     "daemon.ColorHex": {
       "type": "string"
     },
+    "daemon.ColumnDock": {
+      "properties": {
+        "allow_tabs": {
+          "type": "boolean"
+        },
+        "edge": {
+          "$ref": "#/types/daemon.ColumnDockEdge"
+        },
+        "mode": {
+          "$ref": "#/types/daemon.ColumnDockMode"
+        },
+        "permanent": {
+          "type": "boolean"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "role": {
+          "$ref": "#/types/daemon.ColumnDockRole"
+        }
+      },
+      "required": [
+        "edge",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "daemon.ColumnDockEdge": {
+      "enum": [
+        "left",
+        "right",
+        "top",
+        "bottom"
+      ]
+    },
+    "daemon.ColumnDockMode": {
+      "enum": [
+        "docked",
+        "overlay"
+      ]
+    },
+    "daemon.ColumnDockRole": {
+      "enum": [
+        "agent_chat"
+      ]
+    },
     "daemon.ColumnPin": {
       "additionalProperties": false,
       "properties": {
@@ -17340,6 +17503,38 @@
       "required": [
         "pane",
         "surfaces"
+      ],
+      "type": "object"
+    },
+    "daemon.FloatingPane": {
+      "additionalProperties": false,
+      "properties": {
+        "h": {
+          "format": "float64",
+          "type": "number"
+        },
+        "pane": {
+          "$ref": "#/types/daemon.Id"
+        },
+        "w": {
+          "format": "float64",
+          "type": "number"
+        },
+        "x": {
+          "format": "float64",
+          "type": "number"
+        },
+        "y": {
+          "format": "float64",
+          "type": "number"
+        }
+      },
+      "required": [
+        "h",
+        "pane",
+        "w",
+        "x",
+        "y"
       ],
       "type": "object"
     },
@@ -18070,7 +18265,7 @@
       "additionalProperties": false,
       "properties": {
         "dock": {
-          "$ref": "#/types/daemon.JsonValue",
+          "$ref": "#/types/daemon.ColumnDock",
           "x-since": 12
         },
         "id": {
@@ -19576,7 +19771,10 @@
           "x-since": 12
         },
         "floating": {
-          "$ref": "#/types/daemon.JsonValue",
+          "items": {
+            "$ref": "#/types/daemon.FloatingPane"
+          },
+          "type": "array",
           "x-since": 12
         },
         "group": {

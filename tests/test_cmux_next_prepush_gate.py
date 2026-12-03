@@ -8,6 +8,7 @@ runs. The base already carries a `try!` (base debt): only what a push adds count
 """
 import contextlib
 import importlib.util
+import io
 import json
 import sys
 import os
@@ -38,6 +39,7 @@ _process_gone_spec.loader.exec_module(process_gone)
 
 
 SOURCE = Path(__file__).resolve().parents[1]
+CLASSIC_IDS_TSV_MAX_ROWS = 477  # RFD 0212: frozen at the split; it may only fall
 INSTALLER = "scripts/install-git-hooks.sh"
 GATE = "scripts/cmux-next/prepush-gate.py"
 
@@ -2692,6 +2694,22 @@ pub fn reset(snapshot: &Snapshot) {
         self.assertEqual(result.returncode, 0, output)
         self.assertNotIn("now has 0 process-scan line(s)", output)
 
+    def test_a_classic_ids_row_added_for_an_untouched_script_puts_the_script_in_the_trees(self):
+        # #62254: the state-roots scanner reads scripts/cmux-next too, but ratchet_row_files kept only CHANGED_SCOPES
+        # rows, so a row added for an untouched script left it out of both trees and read as "no longer has".
+        spec = importlib.util.spec_from_file_location("prepush_gate_row_scopes", SOURCE / GATE)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        script = "scripts/cmux-next/harness/daemon.py"
+        self.write(script, 'p = os.path.join(home, "cmux", "harnesses")\n')
+        self.commit("base: a harness naming a Classic folder, no row")
+        self.write("scripts/cmux-next/classic-ids-baseline.tsv", f'{script}\tjoin(home, "cmux")\t1\tkeep\tharness\n')
+        self.commit("adds its row")
+
+        files = gate.ratchet_row_files(self.repo, "HEAD~1", "HEAD")
+
+        self.assertIn(script, files)
+
     def test_each_ratchet_baseline_shape_takes_only_lower_rows(self):
         spec = importlib.util.spec_from_file_location("prepush_gate_ratchet_rows", SOURCE / GATE)
         gate = importlib.util.module_from_spec(spec)
@@ -2712,6 +2730,49 @@ pub fn reset(snapshot: &Snapshot) {
             "raw-flock-baseline.tsv", "spawn-owner-baseline.tsv", "app-id-special-cases-baseline.tsv",
             "swift-type-scale-baseline.tsv", "focus-routes-baseline.tsv", "visible-only-baseline.tsv",
             "keychain-no-prompt-baseline.tsv", "classic-ids-baseline.tsv"})
+
+    def test_classic_ids_entry_files_are_rows_of_the_baseline(self):
+        # RFD 0212: a row lives in classic-ids-baseline.d/<path, / as %2F>.tsv. The installed copy's entry files fold
+        # into its baseline file before the lowering, and REV's entry files are REV's rows: a row moved from the frozen
+        # file into its entry file is the same row, and a deleted entry file deletes its rows.
+        spec = importlib.util.spec_from_file_location("prepush_gate_classic_entries", SOURCE / GATE)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        name = "classic-ids-baseline.tsv"
+        self.write(f"scripts/cmux-next/{name}", "# header\n")
+        self.write("scripts/cmux-next/classic-ids-baseline.d/a.rs.tsv", "a.rs\t.config/cmux\t1\tmove\tx\n")
+        self.commit("pushed: a.rs's row in its entry file, b.rs's entry file deleted")
+        installed = self.root / "installed"
+        (installed / "classic-ids-baseline.d").mkdir(parents=True)
+        (installed / name).write_text("# header\na.rs\t.config/cmux\t1\tmove\tx\n")
+        (installed / "classic-ids-baseline.d" / "b.rs.tsv").write_text("b.rs\tjoin(\"cmux\")\t1\tmove\tx\n")
+
+        taken = gate.lower_ratchet_baselines(self.repo, "HEAD", installed)
+
+        self.assertEqual((installed / name).read_text(), "# header\na.rs\t.config/cmux\t1\tmove\tx\n")
+        self.assertFalse((installed / "classic-ids-baseline.d").exists())
+        self.assertEqual(taken, [f'{name}: b.rs join("cmux") 1 -> 0 (row deleted)'])
+
+    def test_a_classic_ids_entry_file_added_for_an_untouched_script_puts_it_in_the_trees(self):
+        spec = importlib.util.spec_from_file_location("prepush_gate_classic_entry_scopes", SOURCE / GATE)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        script = "scripts/cmux-next/harness/daemon.py"
+        self.write(script, 'p = os.path.join(home, "cmux", "harnesses")\n')
+        self.commit("base: a harness naming a Classic folder, no row")
+        self.write("scripts/cmux-next/classic-ids-baseline.d/scripts%2Fcmux-next%2Fharness%2Fdaemon.py.tsv",
+                   f'{script}\tjoin(home, "cmux")\t1\tkeep\tharness\n')
+        self.commit("adds its entry file")
+
+        self.assertIn(script, gate.ratchet_row_files(self.repo, "HEAD~1", "HEAD"))
+
+    def test_the_frozen_classic_ids_baseline_never_grows(self):
+        # RFD 0212: every push that added a Classic read edited this one file (24 of the replay's PRs conflicted on
+        # it). A new row goes in its own file under classic-ids-baseline.d/; the frozen file only shrinks.
+        rows = [line for line in (SOURCE / "scripts/cmux-next/classic-ids-baseline.tsv").read_text().splitlines()
+                if line.strip() and not line.startswith("#")]
+        self.assertLessEqual(len(rows), CLASSIC_IDS_TSV_MAX_ROWS, "a new classic-ids row goes in its own file: "
+                             "scripts/cmux-next/classic-ids-baseline.d/<its path, / as %2F>.tsv")
 
     def test_classic_ids_baseline_takes_a_deleted_row(self):
         # A push that moves a Classic cache root and deletes its classic-ids row was refused as "no longer has ...:
@@ -4125,6 +4186,76 @@ class CargoManifestParseTests(unittest.TestCase):
         head = self.commit("other toml")
         self.assertEqual(_cargo_gate().cargo_manifest_problems(self.repo, self.base, head), [])
 
+
+
+class GodFileWarningTests(unittest.TestCase):
+    """2026-11-28: Aziz's sidebar PRs (cmux#64304, cmux#64305) grew Swift files past the god-file budget; CI's full-ci
+    checks job named them after the tests ran, and the move commit cost another CI round (about 1 h 20 min each). The
+    hook now names such a file at the push, from git objects, and never refuses."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.gate = load_gate_tools()
+        cls.gate.load_push_range(SOURCE, SOURCE / "scripts/cmux-next")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = git_fixture_env.init_repo(Path(self.tmp.name) / "repo")
+
+    commit = MergeUpstreamRunTests.commit
+
+    def lines(self, n: int) -> str:
+        return "".join(f"let v{i} = {i}\n" for i in range(n))
+
+    def warn(self, base: str, head: str) -> tuple[list[str], str]:
+        own = sys.modules[self.gate.PUSH_RANGE_MODULE].OwnRange(head=head, base=base)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(err):
+            rows = self.gate.god_file_warning(self.repo, [own])
+        return rows, err.getvalue()
+
+    def test_a_swift_file_grown_past_its_budget_is_named_and_the_push_is_not_refused(self):
+        path = f"{PKG}/Sources/CmuxNextSidebar/SidebarListView.swift"
+        base = self.commit(path, self.lines(390))
+        head = self.commit(path, self.lines(547))
+        rows, said = self.warn(base, head)
+        self.assertEqual(len(rows), 1, said)
+        self.assertIn("SidebarListView.swift: 547 lines (390 -> 547; allowance 400, past CI's hard ceiling 480)", rows[0])
+        self.assertIn("never refuses", said)
+
+    def test_a_file_already_over_budget_that_the_push_shrinks_or_leaves_is_quiet(self):
+        path = f"{PKG}/Sources/CmuxNextSidebar/GroupHeaderRowView.swift"
+        base = self.commit(path, self.lines(855))
+        other = self.commit(f"{PKG}/Sources/CmuxNextSidebar/Other.swift", self.lines(10))
+        self.assertEqual(self.warn(base, other)[0], [])
+        head = self.commit(path, self.lines(830))
+        self.assertEqual(self.warn(base, head)[0], [])
+
+    def test_a_grown_over_budget_file_and_a_new_one_are_named_with_their_tier(self):
+        grown = f"{PKG}/Sources/CmuxNextSidebar/GroupHeaderRowView.swift"
+        base = self.commit(grown, self.lines(830))
+        self.commit(grown, self.lines(855))
+        head = self.commit(f"{PKG}/Tests/CmuxNextSidebarTests/BigTests.swift", self.lines(650))
+        rows, _ = self.warn(base, head)
+        self.assertEqual(len(rows), 2, rows)
+        self.assertIn("GroupHeaderRowView.swift: 855 lines (830 -> 855; allowance 400, past CI's hard ceiling 480)", " ".join(rows))
+        self.assertIn("BigTests.swift: 650 lines (new; allowance 600, ratchet debt on CI 720)", " ".join(rows))
+
+    def test_a_rust_file_reads_its_baseline_row_at_the_base(self):
+        path = "cmux-tui/crates/big/src/lib.rs"
+        self.commit("scripts/cmux-next/godfile-baseline.tsv", f"# header\nrust-file\t{path}\t1200\t50\n")
+        base = self.commit(path, "fn a() {}\n" * 1100)
+        within = self.commit(path, "fn a() {}\n" * 1150)
+        self.assertEqual(self.warn(base, within)[0], [], "under its baseline row: not a god file yet")
+        past = self.commit(path, "fn a() {}\n" * 1250)
+        rows, _ = self.warn(base, past)
+        self.assertEqual(rows, [f"{path}: 1250 lines (1100 -> 1250; allowance 1200, ratchet debt on CI 1400)"])
+
+    def test_other_paths_are_never_measured(self):
+        base = self.commit("scripts/other.swift", self.lines(10))
+        head = self.commit("scripts/other.swift", self.lines(900))
+        self.assertEqual(self.warn(base, head)[0], [])
 
 
 if __name__ == "__main__":

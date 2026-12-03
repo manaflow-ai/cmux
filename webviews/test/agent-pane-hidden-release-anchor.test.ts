@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { PAPERCUT_CHAT, papercutEvents } from "./support/papercutChat";
+import { drawnAwayScript } from "./support/drawnAwayScript";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
@@ -231,5 +232,78 @@ await requireBrowserLane("agent-pane-hidden-release-anchor.test.ts", async () =>
         expect(Math.abs(after.offset - before.offset)).toBeLessThanOrEqual(1);
         await page.close();
       });
+
+    // A chat tab the pane stopped showing waits drawn off screen (AgentPageDrawnParking.swift): the host's
+    // script makes the page read hidden, but the engine keeps drawing it, and the switch back shows the
+    // last frame it drew at once. Letting go of the rows there drew the wallpaper and the composer over
+    // an empty transcript, which the switch back showed before the rows came back
+    // (https://github.com/manaflow-ai/cmux/issues/66573).
+    test("parked drawn: every frame while away and the first frame back draw the rows", async () => {
+      const page = await open();
+      const before = await read(page);
+      expect(before.count).toBeGreaterThan(0);
+
+      await page.evaluate(drawnAwayScript(true));
+      expect(await page.evaluate(() => document.visibilityState)).toBe("hidden");
+      // Frames the parked page paints, past the task the release waits.
+      const away = await page.evaluate(
+        () =>
+          new Promise<{ count: number; released: boolean }[]>((resolve) => {
+            const read = (window as unknown as { readAnchor: () => Anchor }).readAnchor;
+            const frames: { count: number; released: boolean }[] = [];
+            window.cmuxAfterPaint(() => {
+              const { count, released } = read();
+              frames.push({ count, released });
+              if (frames.length < 20) return true;
+              resolve(frames);
+              return false;
+            });
+          }),
+      );
+      expect(away.filter((frame) => frame.count === 0 || frame.released)).toEqual([]);
+      await nextTask(page);
+      const parked = await read(page);
+      expect({ count: parked.count, released: parked.released, top: parked.top }).toEqual({
+        count: before.count,
+        released: false,
+        top: before.top,
+      });
+
+      const shown = await firstFrameAfter(page, () => page.evaluate(drawnAwayScript(false)));
+      expect({ released: shown.released, top: shown.top }).toEqual({ released: false, top: before.top });
+      expect(shown.count).toBeGreaterThan(0);
+      expect(Math.abs(shown.offset - before.offset)).toBeLessThanOrEqual(1);
+      await page.close();
+    });
+
+    // Past its keep the parking lets the page go hidden for real (the engine stops drawing it): then the
+    // rows go, and come back in the first frame the engine draws, before the host's own "shown" script.
+    test("parked, then hidden by the engine: released, and drawn back in the engine's first frame", async () => {
+      const page = await open();
+      const before = await read(page);
+      // The engine's own answer (Chromium's, under the host's script), which the host's script reads too.
+      await page.evaluate(() => {
+        const flag = window as unknown as { engineHidden: boolean };
+        flag.engineHidden = false;
+        Object.defineProperty(Document.prototype, "visibilityState", {
+          configurable: true,
+          get: () => (flag.engineHidden ? "hidden" : "visible"),
+        });
+      });
+      await page.evaluate(drawnAwayScript(true));
+      const engineHides = (hidden: boolean) =>
+        page.evaluate((hidden) => {
+          (window as unknown as { engineHidden: boolean }).engineHidden = hidden;
+          (window as unknown as { chatnftHide: (next: boolean) => void }).chatnftHide(hidden);
+        }, hidden);
+      await engineHides(true);
+      await nextTask(page);
+      expect((await read(page)).released).toBe(true);
+      const shown = await firstFrameAfter(page, () => engineHides(false));
+      expect(await page.evaluate(() => document.visibilityState)).toBe("hidden");
+      expect({ released: shown.released, top: shown.top }).toEqual({ released: false, top: before.top });
+      expect(shown.count).toBeGreaterThan(0);
+      await page.close();
+    });
   });
 });

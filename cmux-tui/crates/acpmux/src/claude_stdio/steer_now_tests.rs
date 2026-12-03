@@ -315,4 +315,15 @@ async fn a_steer_that_stops_the_step_says_no_one_stopped_you() {
         panic!()
     };
     assert!(!text_of(&written[0]).contains("[acpmux]"), "{written:?}");
+
+    // The person's own Send now asked for the stop: their words go alone, never followed by
+    // "no one asked you to stop" (`PERSON_STEER_NOW`, set by the hub).
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    turn_with(&t, shell("toolu_sh", false)).await;
+    let meta = json!({"steer": true, "steerNow": true, super::PERSON_STEER_NOW: true});
+    let Outbound::Lines(written) = t.outbound(&prompt(2, "Stop and answer me", meta)).await else {
+        panic!()
+    };
+    assert!(written.iter().any(is_interrupt), "the person's Send now stops the step: {written:?}");
+    assert_eq!(text_of(&written[0]), "Stop and answer me", "{written:?}");
 }

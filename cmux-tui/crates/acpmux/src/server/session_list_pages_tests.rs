@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! `_acpmux/sessions` and `_acpmux/watch` with no `limit` answer the whole list, and on a daemon
 //! that mirrors a fleet that list passes the 15 MiB message limit: one daemon's 5241 rows were
 //! 17 MB with tools on 2026-10-30, and about 2.3 KB a row without. Such a list was refused as

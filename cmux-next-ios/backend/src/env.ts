@@ -57,6 +57,12 @@ export interface Env {
   readonly TURN_SELF_URLS?: string
   readonly TURN_SELF_SECRET?: string
   readonly ICE_TTL_SECONDS?: string
+  /**
+   * `on` keeps the cached Cloudflare TURN answer in the Cache API of the colo that took the request too (RFD 0142
+   * C3, src/ice.ts): a new isolate reads it there before the one shared Durable Object. Absent or anything else:
+   * off (the default); every isolate miss reads the Durable Object, as before.
+   */
+  readonly ICE_COLO_CACHE?: string
   /** Optional owned hop/1 PoP. Both values are required to mint scoped tickets. */
   readonly HOP_RELAY_URL?: string
   readonly HOP_RELAY_TICKET_SECRET?: string
@@ -76,6 +82,11 @@ export interface Env {
   readonly NOTIFY_LIMIT?: RateLimit
   /** Mailbox replies per user (PROTOCOL.md "Reply mailbox"). */
   readonly MAILBOX_LIMIT?: RateLimit
+  /**
+   * Store-and-forward limits per plan (src/mailbox-limits.ts, PROTOCOL.md "Limits per plan"): JSON keyed by plan.
+   * Absent or unreadable: every account gets the free limits.
+   */
+  readonly MAILBOX_PLAN_LIMITS?: string
   /** Team creations per user (they make Stack teams with the server key). */
   readonly TEAM_LIMIT?: RateLimit
   /** Milliseconds before an isolate retries a failed team hub retire (default 10 s; tests set 0). */

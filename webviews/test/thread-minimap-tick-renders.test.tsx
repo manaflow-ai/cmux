@@ -5,11 +5,14 @@
 // scroll and rendered the list each time, and it built each row's list item itself, so every drawn
 // row was a new element too (60 of 60, cmux#46148). Counted with the pane's render counter
 // (perf.ts `renders`, perfRender.ts).
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
+import { railFrame } from "./support/railFrame";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
+// 2,000 prompts mount in jsdom: ~10 s on a loaded runner, past bun's 5 s default.
+setDefaultTimeout(120_000);
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -97,6 +100,9 @@ test("a scroll, an edited prompt and a hover render only the rail's rows they ch
   try {
     acpmuxPerf.resetRenders();
     await render(rows);
+    // A chat's ticks draw in the frame after its first paint (#59677, ticksFrame.ts): this test
+    // landed after that change without drawing them, so it read an empty list (0 ticks) on every run.
+    await railFrame();
     const list = document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
     const drawn = () =>
       new Set([...list.querySelectorAll<HTMLElement>("[data-tick]")].map((tick) => tick.dataset.tick));

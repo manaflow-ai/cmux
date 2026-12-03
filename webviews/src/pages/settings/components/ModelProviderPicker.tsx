@@ -3,6 +3,7 @@ import { useCallback, useId, useRef, useState, type RefObject } from "react";
 import { Button } from "../../../ui/Button";
 import { DrivenList, DrivenRow } from "../../../ui/DrivenList";
 import { cx } from "../../../ui/cx";
+import { focusRoute } from "../../../ui/focusRoute";
 import { Input } from "../../../ui/Input";
 import { Popover } from "../../../ui/Popover";
 import { usePopoverTrigger } from "../../../ui/popoverTrigger";
@@ -72,7 +73,7 @@ export function ModelProviderPicker({
       </Button>
       <Popover
         id={triggerProps["aria-controls"]}
-        className="models-picker"
+        className={cx("models-picker", cloud && "models-picker-cloud")}
         anchor={anchor}
         align="start"
         open={open && anchor !== null}
@@ -107,7 +108,7 @@ function ProviderOptions({
   const listId = useId();
   const optionId = (id: string) => `${listId}-${id}`;
   const matches = searchProviders(query).filter(
-    (provider) => provider.group !== "local" && canAddProvider(provider, cloud),
+    (provider) => provider.group !== "local" && canAddProvider(provider, cloud) && !providerDisabledReason(provider),
   );
   // Two columns: Plans (a subscription or a coding plan: both a monthly plan the person signs in with) and API keys
   // (a vendor's key or a gateway's: both a key the person pastes), the common keys first. A search filters both.
@@ -127,7 +128,7 @@ function ProviderOptions({
   ] as const;
   const choices = [
     ...groups.flatMap(({ providers }) => providers.filter((p) => !providerDisabledReason(p)).map((p) => p.id)),
-    ...(!cloud ? [custom] : []),
+    custom,
   ];
   // The column view's arrows: Plans is one column, the keys grid two. Right and Left cross between them on the same
   // row; Down and Up move within a column (a grid row at a time) and past either end reach Add custom provider.
@@ -174,48 +175,65 @@ function ProviderOptions({
   const searchLabel = t("settingsWindow.models.catalog.searchProviders");
   return (
     <>
-      <div className="models-search">
-        <Icon name="search" />
-        <Input
-          type="search"
-          variant="plain"
-          role="combobox"
-          tabIndex={0}
-          ref={search}
-          value={query}
-          placeholder={searchLabel}
-          aria-label={searchLabel}
-          aria-expanded="true"
-          aria-autocomplete="list"
-          aria-controls={listId}
-          aria-activedescendant={active ? optionId(active) : undefined}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setHighlight(null);
-          }}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter" && active) {
-              event.preventDefault();
-              onPick(active);
-            } else if (!searching && choices.length > 0 && isArrow(event.key)) {
-              // The two columns move in two dimensions: across Plans and the keys grid, down a column.
-              event.preventDefault();
-              const id = gridStep(active, event.key);
-              if (id) {
+      <div className="models-search-bar">
+        <div className="models-search">
+          <Icon name="search" />
+          <Input
+            type="search"
+            variant="plain"
+            role="combobox"
+            tabIndex={0}
+            ref={search}
+            value={query}
+            placeholder={searchLabel}
+            aria-label={searchLabel}
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls={listId}
+            aria-activedescendant={active ? optionId(active) : undefined}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setHighlight(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter" && active) {
+                event.preventDefault();
+                onPick(active);
+              } else if (!searching && choices.length > 0 && isArrow(event.key)) {
+                // The two columns move in two dimensions: across Plans and the keys grid, down a column.
+                event.preventDefault();
+                const id = gridStep(active, event.key);
+                if (id) {
+                  setHighlight(id);
+                  document.getElementById(optionId(id))?.scrollIntoView?.({ block: "nearest" });
+                }
+              } else if (choices.length > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                event.preventDefault();
+                const current = active ? choices.indexOf(active) : -1;
+                const next = event.key === "ArrowDown" ? current + 1 : current < 0 ? choices.length - 1 : current - 1;
+                const id = choices[(next + choices.length) % choices.length]!;
                 setHighlight(id);
                 document.getElementById(optionId(id))?.scrollIntoView?.({ block: "nearest" });
               }
-            } else if (choices.length > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-              event.preventDefault();
-              const current = active ? choices.indexOf(active) : -1;
-              const next = event.key === "ArrowDown" ? current + 1 : current < 0 ? choices.length - 1 : current - 1;
-              const id = choices[(next + choices.length) % choices.length]!;
-              setHighlight(id);
-              document.getElementById(optionId(id))?.scrollIntoView?.({ block: "nearest" });
-            }
-          }}
-        />
+            }}
+          />
+          {query && (
+            <Button
+              bare
+              type="button"
+              className="models-search-clear"
+              aria-label="Clear search"
+              onClick={() => {
+                setQuery("");
+                setHighlight(null);
+                focusRoute(search.current, "person", "provider search cleared");
+              }}
+            >
+              <Icon name="xmark" />
+            </Button>
+          )}
+        </div>
       </div>
       <DrivenList kind="listbox" id={listId} className="models-picker-list" label={searchLabel} data-models-catalog="">
         <div
@@ -270,10 +288,12 @@ function ProviderOptions({
                                 {t("settingsWindow.models.catalog.disabled")}
                               </span>
                             </span>
-                            <small className="row-help">{reason}</small>
+                            {reason !== t("settingsWindow.models.catalog.disabled") && (
+                              <small className="row-help">{reason}</small>
+                            )}
                           </span>
                         ) : (
-                          <span>{providerName(provider)}</span>
+                          <span className="models-picker-name">{providerName(provider)}</span>
                         )}
                       </DrivenRow>
                     );
@@ -288,25 +308,23 @@ function ProviderOptions({
             </div>
           )}
         </div>
-        {!cloud && (
-          <div className="models-picker-footer" role="presentation">
-            <DrivenRow
-              id={optionId(custom)}
-              kind="option"
-              className="ui-menu-item models-picker-option"
-              data-models-choice={custom}
-              data-highlighted={active === custom ? "" : undefined}
-              aria-selected={active === custom}
-              onPointerEnter={(event) => {
-                if (event.pointerType !== "touch") setHighlight(custom);
-              }}
-              onPick={() => onPick(custom)}
-            >
-              <Icon name="plus" />
-              {t("settingsWindow.models.addCustom")}
-            </DrivenRow>
-          </div>
-        )}
+        <div className="models-picker-footer" role="presentation">
+          <DrivenRow
+            id={optionId(custom)}
+            kind="option"
+            className="ui-menu-item models-picker-option"
+            data-models-choice={custom}
+            data-highlighted={active === custom ? "" : undefined}
+            aria-selected={active === custom}
+            onPointerEnter={(event) => {
+              if (event.pointerType !== "touch") setHighlight(custom);
+            }}
+            onPick={() => onPick(custom)}
+          >
+            <Icon name="plus" />
+            {t("settingsWindow.models.addCustom")}
+          </DrivenRow>
+        </div>
       </DrivenList>
     </>
   );

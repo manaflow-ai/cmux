@@ -312,6 +312,12 @@ async fn run_on(
     let hosts = agent_host::hosts_dir();
     let before = sweep::running_hosts(&hosts).len();
     let client = connect(false).await?;
+    // The daemon this stop ends, by the pid it wrote in its lock: its exit is what the wait below
+    // looks for, also when the next daemon takes the lock before the wait sees it free.
+    #[cfg(unix)]
+    let stopping = crate::daemon::live_holder_pid(&crate::config::home().join("daemon.lock"));
+    #[cfg(not(unix))]
+    let stopping: Option<u32> = None;
     let mut params = if keep_agents { json!({}) } else { json!({"endAgents": true}) };
     if restart {
         params.set("restart", json!(true));
@@ -345,11 +351,37 @@ async fn run_on(
     drop(client);
     // The daemon holds its lock until it exits, so a `daemon start` right
     // after this cannot lose the lock to the stopping one.
-    if !crate::daemon::wait_for_exit().await {
+    match crate::daemon::wait_for_exit_of(stopping).await {
+        crate::daemon::Exited::Released => {}
         // A daemon that still runs still owns its hosts: none is touched.
-        return Err(anyhow!(
-            "the daemon did not exit after `_acpmux/shutdown`; its agent hosts were not checked"
-        ));
+        crate::daemon::Exited::StillHeld => {
+            let pid = stopping.map(|p| format!(" (pid {p})")).unwrap_or_default();
+            return Err(anyhow!(
+                "the daemon{pid} did not exit after `_acpmux/shutdown`; its agent hosts were not checked"
+            ));
+        }
+        // It exited and another client started the next daemon at once (the app on its
+        // daemon's drop): that daemon owns this home's hosts now, so none is swept from here.
+        crate::daemon::Exited::Succeeded(next_pid) => {
+            let next = next_pid.map(|p| format!(" (pid {p})")).unwrap_or_default();
+            tracing::info!("the daemon exited; another client started the next one{next} at once");
+            if quiet {
+                return Ok(None);
+            }
+            if json_out {
+                print_json(&json!({
+                    "stopped": true,
+                    "endAgents": end_agents,
+                    "successor": next_pid,
+                    "agentHosts": {"before": before, "swept": false},
+                }));
+            } else {
+                println!(
+                    "stopped; another client started the next daemon{next} at once, so its hosts were left to it"
+                );
+            }
+            return Ok(None);
+        }
     }
     // Pooled hosts are hidden sessions: they never wait for a next daemon.
     let (kept, ending): (Vec<_>, Vec<_>) =

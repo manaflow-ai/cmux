@@ -119,7 +119,11 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         return Some(0);
     }
     let fail = |code: &str, message: &str, exit: i32| {
-        super::app::failure(code, &format!("cmux: {message}"), global.output, exit)
+        super::wire::print_local_error(
+            &serde_json::json!({ "code": code, "message": format!("cmux: {message}"), "details": {}, "retryable": false }),
+            global.output,
+            exit,
+        )
     };
     let ask = match parse(rest) {
         Ok(ask) => ask,

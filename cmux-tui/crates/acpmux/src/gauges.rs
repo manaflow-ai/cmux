@@ -106,6 +106,7 @@ impl Gauges {
             "workerLag": worker_lag().status(),
             "carrier": carrier::global().status(),
             "hookAnswers": hook_answers().status(),
+            "promptLegs": prompt_legs().status(),
         })
     }
 }
@@ -171,6 +172,51 @@ pub struct PeerNotices {
     pub snapshot_reads: AtomicU64,
     /// Loaded copies unloaded to keep the store's memory bound (`Store::trim_memory`).
     pub snapshot_unloads: AtomicU64,
+    /// Copies a bound took before they were written (`Store::trim_kept`, `Store::trim_memory`):
+    /// each one is counted here, and the log tells them once a minute.
+    pub snapshot_bound_evictions: AtomicU64,
+    /// Where a run of changed rows (`hub/peers/changes.rs`) spends its time, by stage: each
+    /// notice's wait in its shard's queue, then per run the rows built before the writer lock,
+    /// the wait for that lock, its hold, and the announcements after it. A fan-out round whose
+    /// last reply grows with its send order is one of these queues (sessions-2000-attached).
+    pub stages: NoticeStages,
+}
+
+/// [`PeerNotices::stages`]: one ring per stage, and the runs' count and rows.
+#[derive(Default)]
+pub struct NoticeStages {
+    /// The notice loop's waits on a full shard queue (every other shard waits with it).
+    pub dispatch_blocked: Latencies,
+    pub shard_wait: Latencies,
+    pub build: Latencies,
+    pub lock_wait: Latencies,
+    pub lock_hold: Latencies,
+    pub announce: Latencies,
+    pub run: Latencies,
+    pub runs: AtomicU64,
+    pub run_rows: AtomicU64,
+}
+
+impl NoticeStages {
+    /// A run of `rows` changed rows was applied.
+    pub fn ran(&self, rows: usize) {
+        self.runs.fetch_add(1, Ordering::Relaxed);
+        self.run_rows.fetch_add(rows as u64, Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "dispatchBlocked": self.dispatch_blocked.status(),
+            "shardWait": self.shard_wait.status(),
+            "build": self.build.status(),
+            "lockWait": self.lock_wait.status(),
+            "lockHold": self.lock_hold.status(),
+            "announce": self.announce.status(),
+            "run": self.run.status(),
+            "runs": self.runs.load(Ordering::Relaxed),
+            "runRows": self.run_rows.load(Ordering::Relaxed),
+        })
+    }
 }
 
 const KINDS_KEPT: usize = 64;
@@ -221,6 +267,8 @@ impl PeerNotices {
             "kindsMs": kinds.iter().map(|(k, (_, us))| (k.clone(), us / 1000)).collect::<std::collections::BTreeMap<_, _>>(),
             "snapshotReads": self.snapshot_reads.load(Ordering::Relaxed),
             "snapshotUnloads": self.snapshot_unloads.load(Ordering::Relaxed),
+            "snapshotBoundEvictions": self.snapshot_bound_evictions.load(Ordering::Relaxed),
+            "stages": self.stages.status(),
         })
     }
 }
@@ -464,6 +512,81 @@ pub fn attach_latency() -> &'static Latencies {
     RING.get_or_init(Latencies::default)
 }
 
+/// `gauges.promptLegs`: where one `session/prompt` spends its time on this daemon, by leg
+/// (sessions-2000-attached: a fan-out round's latency grows with its send order, and the
+/// controller's notice stages are under 1 ms, so the queue is on the prompt's way out).
+/// From the request's read on its connection: `serveWait` to its handler's start; from there
+/// `toForward` to a peer forward's start, `toAdmitted` to the host's admitted run, `toTurnStarted`
+/// to its `turn_started` record, `toAgent` to the hand-off to the agent. On a forward:
+/// `linkIn`, its wait to enter the link's queue; `linkWrite`, queued to written on the socket;
+/// `linkNoticeBlock`, the link task's wait to hand an inbound notice on (it writes nothing then).
+#[derive(Default)]
+pub struct PromptLegs {
+    pub serve_wait: Latencies,
+    pub to_forward: Latencies,
+    pub to_admitted: Latencies,
+    pub to_turn_started: Latencies,
+    pub to_agent: Latencies,
+    pub link_in: Latencies,
+    pub link_write: Latencies,
+    /// Prompt frames queued on a link and not yet written, by (peer, request key).
+    queued: Mutex<std::collections::HashMap<(String, String), Instant>>,
+    queued_n: AtomicUsize,
+}
+
+impl PromptLegs {
+    /// A prompt's frame `key` entered `peer`'s link queue.
+    pub fn queued(&self, peer: &str, key: &str) {
+        let mut q = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        // Bounded: a link that never writes them keeps at most this many.
+        if q.len() < 65_536 {
+            q.insert((peer.to_owned(), key.to_owned()), Instant::now());
+            self.queued_n.store(q.len(), Ordering::Relaxed);
+        }
+    }
+
+    /// The frame `key` was written on `peer`'s link.
+    pub fn written(&self, peer: &str, key: &str) {
+        if self.queued_n.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        let mut q = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = q.remove(&(peer.to_owned(), key.to_owned())) {
+            self.link_write.record(at.elapsed());
+        }
+        self.queued_n.store(q.len(), Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "serveWait": self.serve_wait.status(),
+            "toForward": self.to_forward.status(),
+            "toAdmitted": self.to_admitted.status(),
+            "toTurnStarted": self.to_turn_started.status(),
+            "toAgent": self.to_agent.status(),
+            "linkIn": self.link_in.status(),
+            "linkWrite": self.link_write.status(),
+        })
+    }
+}
+
+pub fn prompt_legs() -> &'static PromptLegs {
+    static LEGS: OnceLock<PromptLegs> = OnceLock::new();
+    LEGS.get_or_init(PromptLegs::default)
+}
+
+tokio::task_local! {
+    /// When this task's `session/prompt` was read on its connection ([`PromptLegs`]).
+    pub static PROMPT_READ: Option<Instant>;
+}
+
+/// Records `ring` as the time since this task's prompt was read, when it serves one.
+pub fn prompt_leg(ring: fn(&PromptLegs) -> &Latencies) {
+    if let Ok(Some(read)) = PROMPT_READ.try_with(|read| *read) {
+        ring(prompt_legs()).record(read.elapsed());
+    }
+}
+
 /// A request that opens a chat's view, timed in [`attach_latency`].
 pub fn opens_a_chat(method: &str) -> bool {
     matches!(method, crate::rpc::method::MUX_ATTACH | crate::rpc::method::SESSION_LOAD)
@@ -519,12 +642,12 @@ impl FanoutClock {
     }
 
     /// One connection's fan-out task queued the event; the last one records the sample.
-    pub fn taken(&self) {
-        self.taken_into(fanout_latency());
+    /// Returns whether it was the last one (the event's rows can go: `EventRow::release`).
+    pub fn taken(&self) -> bool {
+        self.taken_into(fanout_latency())
     }
 
     /// Connections' fan-out tasks yet to take the event.
-    #[cfg(test)]
     pub fn owed(&self) -> usize {
         self.left.load(Ordering::Acquire)
     }
@@ -534,14 +657,16 @@ impl FanoutClock {
         self.sent_ns.load(Ordering::Relaxed) > 0
     }
 
-    fn taken_into(&self, ring: &Latencies) {
+    fn taken_into(&self, ring: &Latencies) -> bool {
         let less = |left: usize| left.checked_sub(1);
         if self.left.fetch_update(Ordering::AcqRel, Ordering::Acquire, less) == Ok(1) {
             let sent = Duration::from_nanos(self.sent_ns.load(Ordering::Relaxed));
             if !sent.is_zero() {
                 ring.record(global().born.elapsed().saturating_sub(sent));
             }
+            return true;
         }
+        false
     }
 }
 
@@ -602,7 +727,7 @@ pub fn overloaded(load: Option<f64>, cores: usize) -> bool {
 
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(not(unix))]
-fn host_overloaded() -> bool {
+pub(crate) fn host_overloaded() -> bool {
     false
 }
 
@@ -617,7 +742,7 @@ fn host_cores() -> usize {
 
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(unix)]
-fn host_overloaded() -> bool {
+pub(crate) fn host_overloaded() -> bool {
     let mut load = [0f64; 1];
     // SAFETY: `load` holds the one sample asked for.
     let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1;
@@ -799,7 +924,9 @@ async fn canary_from(
 /// Why not a wake with no timer at all, from tokio's `on_thread_unpark` hook: that wake is put in
 /// the waking worker's own LIFO slot, which no other worker takes, so a task that blocks that
 /// worker also holds the canary and its lag is never seen; and every other wake would cost the
-/// canary one more. The 4 s look stays, off the runtime: 0.25 thread wakes a second, no worker.
+/// canary one more. The 4 s look stays, off the runtime and only while a worker is awake: with
+/// every worker parked it sleeps until the runtime's unpark hook ([`runtime_unparked`]) says one
+/// woke, so an idle daemon's watch wakes no thread at all.
 struct IdleWatch {
     state: Mutex<WatchState>,
     changed: std::sync::Condvar,
@@ -823,6 +950,7 @@ impl Drop for IdleWatchGuard {
     fn drop(&mut self) {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner).stopped = true;
         self.0.changed.notify_all();
+        wake_resting_watch();
     }
 }
 
@@ -890,9 +1018,66 @@ impl IdleWatch {
                     u64::try_from(CANARY_IDLE_PERIOD.as_millis()).unwrap_or(u64::MAX),
                     Ordering::Relaxed,
                 );
+                // Every worker asleep: none runs a task that could block it, so there is nothing
+                // to look at until one wakes. The look every `every` woke an idle daemon 0.25
+                // times a second (cmux20-bench 2026-12-02); it now waits for the runtime's next
+                // unpark, then looks `every` later as before.
+                drop(state);
+                Self::rest(metrics);
+                last_busy = busy();
+                state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             }
         }
     }
+
+    /// Sleeps while every worker of the runtime is parked, until one unparks (at most
+    /// [`WATCH_REST_BOUND`]). Without the hook (a runtime built elsewhere) it does not sleep.
+    fn rest(metrics: &tokio::runtime::RuntimeMetrics) {
+        if !WATCH_HOOKED.load(Ordering::Relaxed) {
+            return;
+        }
+        let turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // Set before the look: an unpark after it ends the sleep.
+        WATCH_RESTING.store(true, Ordering::SeqCst);
+        if workers_running(metrics) {
+            WATCH_RESTING.store(false, Ordering::SeqCst);
+            return;
+        }
+        let _turn = WATCH_REST
+            .1
+            .wait_timeout_while(turn, WATCH_REST_BOUND, |_| WATCH_RESTING.load(Ordering::SeqCst))
+            .unwrap_or_else(PoisonError::into_inner);
+        WATCH_RESTING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The canary's watch sleeps on a runtime whose workers all sleep ([`IdleWatch::rest`]); the first
+/// worker that unparks ends the sleep ([`runtime_unparked`]).
+static WATCH_RESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set at the first unpark the hook sees: only a runtime that runs the hook may rest the watch.
+static WATCH_HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WATCH_REST: (Mutex<()>, std::sync::Condvar) = (Mutex::new(()), std::sync::Condvar::new());
+/// The longest the watch rests before it looks again, in case a runtime's hook is not this one.
+const WATCH_REST_BOUND: Duration = Duration::from_secs(600);
+
+/// The runtime's unpark hook (`cli/entry.rs`, beside `runtime_stall::unparked`): a worker woke, so
+/// a resting canary watch looks again. One atomic load per unpark otherwise.
+pub(crate) fn runtime_unparked() {
+    if !WATCH_HOOKED.load(Ordering::Relaxed) {
+        WATCH_HOOKED.store(true, Ordering::Relaxed);
+    }
+    if WATCH_RESTING.load(Ordering::SeqCst) {
+        let _turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
+        WATCH_RESTING.store(false, Ordering::SeqCst);
+        WATCH_REST.1.notify_all();
+    }
+}
+
+/// Ends a resting watch's sleep (its canary is gone).
+fn wake_resting_watch() {
+    let _turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
+    WATCH_RESTING.store(false, Ordering::SeqCst);
+    WATCH_REST.1.notify_all();
 }
 
 /// Whether any worker of the runtime is unparked now: tokio counts each park and each unpark of a
@@ -906,6 +1091,7 @@ pub fn daemon_status() -> Value {
     let mut status = global().status();
     if let Some(fields) = status.as_object_mut() {
         fields.insert("queues".into(), crate::server::queue_gauge::status());
+        fields.insert("log".into(), crate::log_repeats::status());
     }
     status
 }
@@ -1048,6 +1234,6 @@ fn peak_rss_bytes() -> Option<u64> {
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "gauges_tests.rs"]
 mod tests;

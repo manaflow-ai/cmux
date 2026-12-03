@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import sys
@@ -132,6 +133,15 @@ def rust_enum_variants(source: str, name: str) -> set[str]:
             body,
         )
     )
+
+
+def wire_enum_variants(source: str, name: str) -> set[str]:
+    """A wire enum's variants without a tolerant reader's unit `Unknown` (cmux#67458: the
+    catch-all for a name a newer peer sends, never a name of the protocol itself)."""
+    variants = rust_enum_variants(source, name)
+    if re.search(r"(?m)^    Unknown[ \t]*,?[ \t]*(?://.*)?$", rust_enum_body(source, name)):
+        variants.discard("Unknown")
+    return variants
 
 
 def camel_to_kebab(name: str) -> str:
@@ -303,6 +313,8 @@ def command_profiles() -> dict[str, set[str]]:
 
 
 def rust_raw_string_end(source: str, start: int) -> int | None:
+    if source[start] not in "rbc":
+        return None
     if source.startswith(("br", "cr"), start):
         marker = start + 2
     elif source.startswith("r", start):
@@ -323,6 +335,14 @@ def rust_raw_string_end(source: str, start: int) -> int | None:
 RUST_CHARACTER_LITERAL_RE = re.compile(r"'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)|[^'\\\n])'")
 
 
+# The only characters that can open a raw string, character literal, string or comment; strip_rust_comments
+# jumps from one to the next. It stepped through every character, testing four prefixes at each, and
+# the spec inventory read the same server sources about 5,000 times, so its checker tests took about
+# 2 minutes of every spec checks job (job 141534511100, 2026-11-29: 34 tests in 122.9 s).
+RUST_COMMENT_SCAN_RE = re.compile(r"""[rbc'"/]""")
+
+
+@functools.lru_cache(maxsize=None)
 def strip_rust_comments(source: str) -> str:
     output = list(source)
     index = 0
@@ -370,12 +390,18 @@ def strip_rust_comments(source: str) -> str:
                     output[offset] = " "
             index = end
             continue
-        index += 1
+        following = RUST_COMMENT_SCAN_RE.search(source, index + 1)
+        index = following.start() if following else len(source)
     return "".join(output)
 
 
 def rust_token_spans(source: str) -> list[tuple[str, int, int]]:
     """Tokenize Rust with offsets so source exclusions preserve surrounding code."""
+    return list(_rust_token_spans(source))
+
+
+@functools.lru_cache(maxsize=None)
+def _rust_token_spans(source: str) -> tuple[tuple[str, int, int], ...]:
     tokens: list[tuple[str, int, int]] = []
     identifier_re = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
     index = 0
@@ -418,7 +444,7 @@ def rust_token_spans(source: str) -> list[tuple[str, int, int]]:
         if source[index] in "{}()[],:;!.=#":
             tokens.append((source[index], index, index + 1))
         index += 1
-    return tokens
+    return tuple(tokens)
 
 
 def rust_tokens(source: str) -> list[str]:
@@ -426,6 +452,7 @@ def rust_tokens(source: str) -> list[str]:
     return [token for token, _, _ in rust_token_spans(source)]
 
 
+@functools.lru_cache(maxsize=None)
 def strip_rust_test_modules(source: str) -> str:
     """Blank cfg(test) modules, retaining production code on either side."""
     spans = rust_token_spans(strip_rust_comments(source))
@@ -633,7 +660,32 @@ def serialized_literal_event_names(source: str) -> set[str]:
     return names
 
 
-CONTROL_EVENT_MODULES = ("server/url_open.rs", "server/clipboard_read.rs", "server/activity.rs")
+# machine_state_push.rs left server/ in #64801 (RFD 0174 step 3b); its apps-cloud-machine
+# event still goes to the app on its control connection. activity_stream.rs left
+# server/activity.rs in #67161 (step 3f) with the activity-changed worker.
+CONTROL_EVENT_MODULES = (
+    "server/url_open.rs",
+    "server/clipboard_read.rs",
+    "server/activity.rs",
+    "machine_state_push.rs",
+    "activity_stream.rs",
+)
+
+
+def modules_that_build_events(names: set[str]) -> dict[str, list[str]]:
+    """The cmux-tui-core production files whose json! builds each of `names` (relative to
+    cmux-tui/), for the stale-event error: a module that left server/ says where it went."""
+    found: dict[str, list[str]] = {}
+    root = TUI / "crates/cmux-tui-core/src"
+    for path in sorted(root.rglob("*.rs")) if root.is_dir() else []:
+        relative = path.relative_to(root)
+        if path.name.endswith("_tests.rs") or "tests" in relative.parts[:-1]:
+            continue
+        source = strip_rust_comments(strip_rust_test_modules(path.read_text()))
+        tokens = rust_tokens(source)
+        for name in sorted(json_macro_event_names(tokens, rust_string_constants(tokens)) & names):
+            found.setdefault(name, []).append(str(path.relative_to(TUI)))
+    return found
 
 
 # server/ modules (and their child directories) whose events are not in the
@@ -644,6 +696,9 @@ SERVER_MODULES_OUTSIDE_RAW_SDK = frozenset(
     {
         "agent_session_attach",
         "agent_session_stream",  # Existing attach events moved here; same wire family.
+        # cmux#66086: rides the owner's agent session attachment stream, dispatched
+        # beside agent-session-attach; same wire family.
+        "agent_session_host_call",
         "loopback_forward",
         "scripts",
         "terminal_snapshot",
@@ -652,8 +707,10 @@ SERVER_MODULES_OUTSIDE_RAW_SDK = frozenset(
 
 
 # Modules of cmux-tui-core that hold control-protocol serializers outside
-# src/server/ (the tree JSON, `tree_wire`: RFD 0174 server cycle step 2).
-WIRE_MODULES_BELOW_SERVER = ("tree_wire",)
+# src/server/ (the tree JSON, `tree_wire`: RFD 0174 server cycle step 2; the
+# Cloud machine state push and its `apps-cloud-machine` events,
+# `machine_state_push`: step 3b, cmux#64801).
+WIRE_MODULES_BELOW_SERVER = ("tree_wire", "machine_state_push")
 
 
 def server_module_sources() -> list[str]:
@@ -720,6 +777,12 @@ def event_names() -> set[str]:
         module_tokens = rust_tokens(source)
         module_constants = rust_string_constants(module_tokens)
         names.update(json_macro_event_names(module_tokens, module_constants))
+
+    # The VM activity stream's worker sends `activity-changed` itself, below server since #67161.
+    activity = TUI / "crates/cmux-tui-core/src/activity_stream.rs"
+    if activity.exists():
+        source = strip_rust_comments(strip_rust_test_modules(activity.read_text()))
+        names.update(json_macro_event_names(rust_tokens(source), {}))
 
     # The local conversation owner builds its subscribe-stream events itself.
     conversations = TUI / "crates/cmux-tui-core/src/conversation_store.rs"
@@ -815,9 +878,14 @@ def event_streams() -> dict[str, set[str]]:
         fail("raw SDK catalog events must be an object")
     stale_sdk_events = sorted(set(sdk_events) - runtime_events)
     if stale_sdk_events:
+        moved = modules_that_build_events(set(stale_sdk_events))
         fail(
             "raw SDK event metadata references events absent from Rust: "
             + ", ".join(stale_sdk_events)
+            + "".join(
+                f"; {name} is built in {', '.join(paths)}: add the module to CONTROL_EVENT_MODULES"
+                for name, paths in sorted(moved.items())
+            )
         )
 
     streams_by_event: dict[str, set[str]] = {}
@@ -1200,11 +1268,13 @@ def secondary_protocols() -> dict[str, object]:
     )
     provider_requests = {
         camel_to_snake(name)
-        for name in rust_enum_variants(provider_source, "ProviderRequest")
+        for name in wire_enum_variants(provider_source, "ProviderRequest")
     }
+    # `Unknown` is how a reader takes an event a newer provider sends (#67458), not an event on
+    # the wire.
     provider_events = {
         camel_to_snake(name)
-        for name in rust_enum_variants(provider_source, "ProviderEvent")
+        for name in wire_enum_variants(provider_source, "ProviderEvent")
     }
 
     agent_source = strip_rust_comments(
@@ -1212,7 +1282,7 @@ def secondary_protocols() -> dict[str, object]:
     )
     agent_messages = {
         camel_to_snake(name)
-        for name in rust_enum_variants(agent_source, "Message")
+        for name in wire_enum_variants(agent_source, "Message")
     }
 
     management_source = strip_rust_comments(

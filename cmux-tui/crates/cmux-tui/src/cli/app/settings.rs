@@ -121,6 +121,7 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
         ("set", [path, value]) => {
             // A JSON value when it parses as one, else the literal string.
             let value = serde_json::from_str(value).unwrap_or(Value::String((*value).clone()));
+            let value = super::super::command::clamp_value(resolve_alias(path), value)?;
             ("settings.set", json!({ "path": resolve_alias(path), "value": value }))
         }
         ("reset", [path]) => ("settings.reset", json!({ "path": resolve_alias(path) })),

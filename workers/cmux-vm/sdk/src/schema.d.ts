@@ -804,7 +804,7 @@ export interface paths {
         put?: never;
         /**
          * Issue an agent key
-         * @description Issue an agent key. Requires the vm:write scope, from a credential that is not itself an agent key or limited to specific resources. The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. Defaults: scopes vm:read, vm:write, vm:exec, ttlSeconds 14400 (at most 86400, never past the issuer's expiry), maxVms 5 (at most 20), maxUsdPerHour 2 (at most 50). When it expires or is revoked, its VMs and their client sessions are deleted within minutes.
+         * @description Issue an agent key. Requires the vm:write scope, from a credential that is not itself an agent key or limited to specific resources. The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. Defaults: scopes vm:read, vm:write, vm:exec, ttlSeconds 14400 (at most 86400, never past the issuer's expiry), maxVms 5 (at most 20), maxUsdPerHour 2 (at most 50). When it expires or is revoked, its VMs and their client sessions are deleted within minutes; a VM a client still holds a live client session for is kept up to 24 hours longer, then deleted.
          */
         post: operations["agents.createAgentKey"];
         delete?: never;
@@ -825,7 +825,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke an agent key and delete its VMs
-         * @description Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.
+         * @description Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). A VM a client still holds a live client session for is kept up to 24 hours, then deleted; revoke that session to free it sooner. Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.
          */
         delete: operations["agents.revokeAgentKey"];
         options?: never;
@@ -1530,11 +1530,20 @@ export interface components {
             creationKey?: components["schemas"]["VmCreationKey"];
             /** @description a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
             pendingSnapshotId?: string;
+            /** @description Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried. */
+            retryAfterMs?: components["schemas"]["NonNegativeInt"];
+            /** @description With retryAfterMs: how many creates are ahead of this one in that queue. */
+            queueAhead?: components["schemas"]["NonNegativeInt"];
             /** @enum {string} */
             _tag: "ServiceUnavailable";
         };
         /** @description Server-issued recovery handle; use as Idempotency-Key. Not an authentication credential. */
         VmCreationKey: string;
+        /**
+         * int
+         * @description an integer
+         */
+        NonNegativeInt: number;
         NotFound: {
             message: string;
             creationKey?: components["schemas"]["VmCreationKey"];
@@ -1606,6 +1615,8 @@ export interface components {
             maxRunSeconds: number | null;
             /** @description Deletes the VM once it has gone this long without running; each start resets the clock. Null: never. */
             autoDeleteSeconds: number | null;
+            /** @description Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never. */
+            ttlSeconds: number | null;
             createdAt: string;
             updatedAt: string;
             /**
@@ -1699,6 +1710,11 @@ export interface components {
              * @description Delete the VM once it has gone this many seconds without running; each start resets the clock, and a running VM is never deleted for this. 0 deletes it as soon as it stops. -1 or omitted: never.
              */
             autoDeleteSeconds?: components["schemas"]["Int"];
+            /**
+             * between(-1, 31536000)
+             * @description Delete the VM this many seconds after it is created, whether it is running, paused or stopped. A deadline, not an idle window: nothing resets it, not even a start. -1 or omitted: never.
+             */
+            ttlSeconds?: components["schemas"]["Int"];
             labels?: components["schemas"]["Labels"];
             /** @description Create the VM on this mesh's private network, so it is on the network from its first boot. Needs the mesh:write scope and a mesh of the caller's team (404 otherwise). The VM is reachable only after PUT /v1/meshes/{meshId}/vms/{vmId}, which applies the mesh's access rules; that call is still required, and is faster for a VM created this way. Omit to create the VM on no network. */
             meshId?: string;
@@ -1794,6 +1810,8 @@ export interface components {
             maxRunSeconds: number | null;
             /** @description Deletes the VM once it has gone this long without running; each start resets the clock. Null: never. */
             autoDeleteSeconds: number | null;
+            /** @description Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never. */
+            ttlSeconds: number | null;
             createdAt: string;
             updatedAt: string;
             /**
@@ -1859,6 +1877,11 @@ export interface components {
              * @description Delete the VM once it has gone this many seconds without running; each start resets the clock, and a running VM is never deleted for this. 0 deletes it as soon as it stops. -1 or omitted: never.
              */
             autoDeleteSeconds?: components["schemas"]["Int"];
+            /**
+             * between(-1, 31536000)
+             * @description Delete the VM this many seconds after it is created, whether it is running, paused or stopped. A deadline, not an idle window: nothing resets it, not even a start. -1 or omitted: never.
+             */
+            ttlSeconds?: components["schemas"]["Int"];
             labels?: {
                 [key: string]: string;
             };

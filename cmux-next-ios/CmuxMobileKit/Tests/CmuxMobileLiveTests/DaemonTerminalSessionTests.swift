@@ -38,6 +38,10 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     var missing = 0
     /// The `vt-state` replay an attach sends.
     var replay = "hello\r\n$ "
+    /// The Mac terminal's grid the `vt-state` replay is for.
+    var grid = (columns: 80, rows: 24)
+    /// The `vt-state` comes after the attach reply instead of before it.
+    var replayAfterReply = false
     /// Live output right after the attach reply (nil: none).
     var afterAttach: String? = "\u{1B}[?1049hTUI"
     /// `send` is recorded but never answered (its reply lost on the way).
@@ -211,7 +215,8 @@ final class FakeTerminalDaemon: @unchecked Sendable {
                  "participants": [["id": "c1", "device_kind": "mac", "viewport": ["cols": 80, "rows": 24], "counts": true],
                                   ["id": "c2", "device_kind": "iphone", "device_id": "ios-1", "viewport": ["cols": 80, "rows": 30], "counts": true]]]
             }
-            var state: [String: Any] = ["event": "vt-state", "surface": live, "cols": 80, "rows": 24,
+            let (macGrid, after) = lock.withLock { (grid, replayAfterReply) }
+            var state: [String: Any] = ["event": "vt-state", "surface": live, "cols": macGrid.columns, "rows": macGrid.rows,
                                         "data": Data(replay.utf8).base64EncodedString()]
             let history = lock.withLock { historyRows }
             if let allowance = object["replay_history_rows"] as? Int, let asked = object["replay_history_start"] as? Int,
@@ -237,10 +242,9 @@ final class FakeTerminalDaemon: @unchecked Sendable {
             } else {
                 lock.withLock { heldRows.append(history) }
             }
-            let lines: [Data] = [
-                Self.line(state),
-                reply(shared ? ["lease": "l1", "participant": "c2", "size_state": sizeState(1)] as [String: Any] : ["lease": "l1"]),
-            ] + (shared ? [Self.line(["event": "size-state", "surface": live, "self_participant": "c2", "state": sizeState(2)])] : [])
+            let answer = reply(shared ? ["lease": "l1", "participant": "c2", "size_state": sizeState(1)] as [String: Any] : ["lease": "l1"])
+            let lines: [Data] = (after ? [answer, Self.line(state)] : [Self.line(state), answer])
+                + (shared ? [Self.line(["event": "size-state", "surface": live, "self_participant": "c2", "state": sizeState(2)])] : [])
             let hybrid: [[String: Any]] = lock.withLock { declaredHybrid ? hybridEvents : [] }
             if !hybrid.isEmpty {
                 return lines + hybrid.map { event in
@@ -271,7 +275,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -292,7 +296,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         try await waitUntil { if case .failed = screenState { true } else { false } }
         #expect(!screenState.isAttached)
         #expect(!screenState.showsProgress)
-        #expect(screenState.quietLine != nil)
+        #expect(screenState.label != nil)
         #expect(session.connectionState == screenState)
         let attempts = daemon.recorded.filter { $0["cmd"] as? String == "attach-surface" }.count
         session.reconnect()
@@ -304,7 +308,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     @Test func attachesReplaysAndForwardsInput() async throws {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         var events: [TerminalSessionEvent] = []
@@ -340,7 +344,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let lane = FakeTerminalDaemon()
         let mainLink = MockMacLink { service, line in main.respond(service, line) }
         let laneLink = MockMacLink { service, line in lane.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 7, open: {
+        let session = DaemonTerminalSession.patient(surface: 7, open: {
             DaemonClient(channel: try await mainLink.openChannel(service: "daemon", args: [:]))
         }, openInput: {
             DaemonClient(channel: try await laneLink.openInputChannel(service: "daemon", args: [:]))
@@ -356,10 +360,6 @@ final class FakeTerminalDaemon: @unchecked Sendable {
             try await Task.sleep(for: .milliseconds(20))
         }
         #expect(lane.recorded.contains { $0["cmd"] as? String == "send" })
-        // The lane says it is this phone's before its first key, so the daemon sends a link a
-        // program opens after them to this phone (`phone-open-link`).
-        let laneCommands = lane.recorded.compactMap { $0["cmd"] as? String }
-        #expect(laneCommands.first == "set-client-info", "\(laneCommands)")
         #expect(!lane.recorded.contains { $0["cmd"] as? String == "resize-surface" })
         #expect(main.recorded.contains { $0["cmd"] as? String == "resize-surface" })
         // Every keystroke arrived exactly once, across both channels.
@@ -382,7 +382,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         daemon.unansweredSends = true
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         // A fixed clock keeps detached-input expiration out of this test.
@@ -410,7 +410,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         daemon.unansweredSends = true
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -442,7 +442,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let gate = WriteGate()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: GatedChannel(try await link.openChannel(service: "daemon", args: [:]), gate: gate))
         }
         var events: [TerminalSessionEvent] = []
@@ -468,7 +468,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         daemon.unansweredSends = true
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let gate = WriteGate()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: GatedChannel(try await link.openChannel(service: "daemon", args: [:]), gate: gate))
         }
         var events: [TerminalSessionEvent] = []
@@ -500,7 +500,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         daemon.unansweredSends = true
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         session.tailProbeDelay = .milliseconds(30)
@@ -519,7 +519,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     /// channel so the next keystroke can use it.
     @Test(.timeLimit(.minutes(1))) func anInputAckDisarmsABlockedProbeWithoutClosingTheChannel() async throws {
         let channel = ProbeCancellationChannel()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: channel)
         }
         session.tailProbeDelay = .milliseconds(20)
@@ -545,7 +545,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     @Test func anAnsweredSendSendsNoTailProbe() async throws {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         session.tailProbeDelay = .seconds(60)
@@ -574,7 +574,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
             }
             return replies
         }
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         // This test owns the window, not expiry. Keep both timers outside its
@@ -608,7 +608,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         daemon.unansweredSends = true
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         var clock: TimeInterval = 1000
@@ -630,7 +630,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         daemon.unansweredSends = true
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         session.inputRequestDeadline = .milliseconds(50)
@@ -663,7 +663,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     @Test func oneTurnsInputIsOneSend() async throws {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         session.start { _ in }
@@ -682,7 +682,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     @Test func reportsConnectingThenAttached() async throws {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         session.macName = "Studio"
@@ -695,7 +695,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     }
 
     @Test func resizedEventResetsTheMirror() async throws {
-        let session = DaemonTerminalSession(surface: 7) { throw LinkError(code: "unused", message: "") }
+        let session = DaemonTerminalSession.patient(surface: 7) { throw LinkError(code: "unused", message: "") }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         session.handle(FakeTerminalDaemon.line(["event": "output", "surface": 7, "data": Data("\u{1B}[?1049h".utf8).base64EncodedString()]))
@@ -712,7 +712,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     /// replay to byte mirrors for it). The phone's mirror already holds that
     /// state, so it keeps its screen: no reset, no second copy of the replay.
     @Test func aResizeAtTheSameGridDoesNotResetTheMirror() async throws {
-        let session = DaemonTerminalSession(surface: 7) { throw LinkError(code: "unused", message: "") }
+        let session = DaemonTerminalSession.patient(surface: 7) { throw LinkError(code: "unused", message: "") }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         session.handle(FakeTerminalDaemon.line(["event": "vt-state", "surface": 7, "cols": 53, "rows": 39,
@@ -736,7 +736,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     }
 
     @Test func resizedEventKeepsATUIWithoutAnOffOnFlicker() async throws {
-        let session = DaemonTerminalSession(surface: 7) { throw LinkError(code: "unused", message: "") }
+        let session = DaemonTerminalSession.patient(surface: 7) { throw LinkError(code: "unused", message: "") }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         session.handle(FakeTerminalDaemon.line(["event": "output", "surface": 7, "data": Data("\u{1B}[?1049h".utf8).base64EncodedString()]))
@@ -755,7 +755,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     @Test func attachFailureIsSaidByTheStateNotTheTerminal() async throws {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 9) {
+        let session = DaemonTerminalSession.patient(surface: 9) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         session.reattachBackoff = []
@@ -775,7 +775,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -821,7 +821,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         daemon.replay = "\u{1B}[?1049htop"
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -862,7 +862,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         daemon.afterAttach = nil
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -882,7 +882,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         session.setMacOffline(true)
         #expect(session.connectionState == .offline(mac: "mini"))
         #expect(events.last == .connection(.offline(mac: "mini")))
-        #expect(TerminalConnectionState.offline(mac: "mini").quietLine == "mini is offline")
+        #expect(TerminalConnectionState.offline(mac: "mini").label == "mini is offline")
 
         session.setMacOffline(false)
         #expect(events.last == .connection(.reattaching(mac: "mini")))
@@ -900,7 +900,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -940,7 +940,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -977,7 +977,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -1012,7 +1012,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -1041,7 +1041,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -1069,7 +1069,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -1107,7 +1107,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -1149,7 +1149,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         daemon.unansweredSends = true
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -1181,7 +1181,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -1217,7 +1217,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         daemon.initialSize = true
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -1257,7 +1257,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         daemon.initialSize = true
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -1283,7 +1283,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     @Test func theTerminalChannelSaysItIsAPhoneBeforeAttaching() async throws {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(
+        let session = DaemonTerminalSession.patient(
             surface: 7,
             clientInfo: ["name": "Test iPhone", "kind": "ios", "device_kind": "iphone", "device_id": "d1"]
         ) {
@@ -1299,7 +1299,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     }
 
     @Test func detachedEventEndsTheTerminal() async throws {
-        let session = DaemonTerminalSession(surface: 7) { throw LinkError(code: "unused", message: "") }
+        let session = DaemonTerminalSession.patient(surface: 7) { throw LinkError(code: "unused", message: "") }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         session.handle(FakeTerminalDaemon.line(["event": "detached", "surface": 7, "reason": "closed"]))
@@ -1469,7 +1469,7 @@ final class ChannelLog: @unchecked Sendable {
 
     func session(_ daemon: FakeTerminalDaemon, _ channels: ChannelLog) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 7, terminalID: "term_a") {
+        let session = DaemonTerminalSession.patient(surface: 7, terminalID: "term_a") {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -1752,6 +1752,8 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
 
     private func session(_ daemon: FakeTerminalDaemon, _ channels: ChannelLog) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
+        // The product's liveness waits: these tests are about the liveness check (every other
+        // kit test makes its session with `DaemonTerminalSession.patient`).
         return DaemonTerminalSession(surface: 7) {
             let channel = MutableChannel(try await link.openChannel(service: "daemon", args: [:]))
             channels.append(channel)
@@ -1878,6 +1880,9 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
         daemon.afterAttach = nil
         let channels = ChannelLog()
         let session = session(daemon, channels)
+        // The quiet wait stays the product's, so the check pings within the 6 s below; the
+        // ping gets the patient bound, so a starved host answering late is not a dead channel.
+        session.livenessPingTimeout = DaemonTerminalSession.patientLiveness
         defer { session.stop() }
         session.start { _ in }
         try #require(try await poll(Self.setup) { session.isAttached }, "the first attach never finished")

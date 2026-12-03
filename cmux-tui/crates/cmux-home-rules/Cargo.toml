@@ -10,6 +10,7 @@ description = "The rules and projection behind the Mac Home, chat list and Chief
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+unicode-segmentation = { workspace = true }
 
 [lints]
 workspace = true

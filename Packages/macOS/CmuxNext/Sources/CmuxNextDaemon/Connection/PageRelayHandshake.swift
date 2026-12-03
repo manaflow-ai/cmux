@@ -12,14 +12,12 @@ enum PageRelayHandshake {
     static func run(_ transport: LineTransport, configuration: DaemonConnectionConfiguration) async throws -> DaemonIdentity {
         let timeout = configuration.requestTimeout
         let first = await transport.pipeline([PipelinedLine(IdentifyRequest())], timeout: timeout)
-        let identity = try WireCoding.decodeResponse(IdentifyRequest.Response.self, from: first[0].get().line)
-        guard identity.app == "cmux-tui", identity.protocolVersion == 12 else {
+        let line = try first[0].get().line
+        let identity = try WireCoding.decodeResponse(IdentifyRequest.Response.self, from: line)
+        // Rust decides the app, the protocol window and `origin-claim-v1` (HandshakeVerdict).
+        if let refusal = HandshakeVerdict.pageRelayRefusal(identifyReply: line) {
             transport.close()
-            throw identity.app == "cmux-tui" ? DaemonError.unsupportedProtocol(identity.protocolVersion) : DaemonError.wrongApp(identity.app)
-        }
-        guard identity.supports(DaemonClientRole.originClaimCapability) else {
-            transport.close()
-            throw DaemonError.missingCapabilities([DaemonClientRole.originClaimCapability])
+            throw refusal
         }
         // The page this relay serves, only to a daemon that knows page ids (an older one would
         // refuse nothing but apply no page list).

@@ -43,8 +43,7 @@ final class FocusedTabBarUITests: XCTestCase {
         // The address capsule this test drives (Settings › Horizontal tabs off).
         app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
         app.launch()
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+        app.passFirstRunSetup()
         return app
     }
 

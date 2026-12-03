@@ -179,14 +179,31 @@ pub fn tui_crates(crates: &Path) -> Result<Vec<PathBuf>, String> {
         }
         let text = read_source(&manifest).map_err(|e| e.to_string())?;
         if text.lines().any(|l| l.trim_start().starts_with("ratatui")) {
-            out.push(dir.join("src"));
+            out.push(lib_root(&dir, &text).map_err(|e| format!("{}: {e}", manifest.display()))?);
         }
     }
     out.sort();
+    out.dedup();
     if out.is_empty() {
         return Err(format!("{}: no crate depends on ratatui", crates.display()));
     }
     Ok(out)
+}
+
+/// The folder of a crate's library code: the folder of its `[lib] path` when it sets one
+/// (cmux-tui-lib builds `../cmux-tui/src/main.rs`, #60340), else `src`. A path that leaves
+/// the crate is canonicalized, so two crates that build one tree give one root.
+fn lib_root(dir: &Path, manifest: &str) -> Result<PathBuf, String> {
+    let table: toml::Table = manifest.parse().map_err(|e: toml::de::Error| e.to_string())?;
+    let path = table.get("lib").and_then(|lib| lib.get("path")).and_then(toml::Value::as_str);
+    let Some(path) = path else {
+        // A missing `src` stays as it is: the scan names it.
+        let src = dir.join("src");
+        return Ok(src.canonicalize().unwrap_or(src));
+    };
+    let folder =
+        dir.join(path).parent().map(Path::to_path_buf).unwrap_or_else(|| dir.to_path_buf());
+    folder.canonicalize().map_err(|e| format!("[lib] path {path}: {e}"))
 }
 
 /// A path whose code is test, bench or example code, judged no further.

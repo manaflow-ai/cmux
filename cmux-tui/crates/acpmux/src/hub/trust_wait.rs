@@ -167,15 +167,35 @@ impl Hub {
         self.trust_waits.changed.notify_waiters();
     }
 
-    /// The family of the harness named `harness` (a profile, a family or `HEAD/MODEL`).
-    async fn trust_family(&self, harness: &str) -> String {
+    /// The agent whose folder trust answers for the harness named `harness` (a profile, a family
+    /// or `HEAD/MODEL`): its family, `claude` for every profile of acpmux's own Claude Code backend
+    /// (`trust_family_of`).
+    pub(crate) async fn trust_family(&self, harness: &str) -> String {
         let cfg = self.config.read().await;
         cfg.resolve_harness(harness)
             .ok()
             .and_then(|resolved| {
-                cfg.harnesses.get(&resolved).map(|p| crate::config::derive_family(&resolved, p))
+                cfg.harnesses
+                    .get(&resolved)
+                    .map(|p| crate::web_modes::profile_mode_family(&resolved, p))
             })
             .unwrap_or_else(|| harness.to_owned())
+    }
+
+    /// The agent whose folder trust answers for a session of the profile `profile` and family
+    /// `family`: `claude` when the profile is kind `claude-stdio` (a launcher such as `claude-sr2`
+    /// runs Claude Code, and Claude Code's trust answers for it), else `family`. Keyed by the
+    /// launcher's own family, the gate and the pane read the stricter of Claude's and Codex's
+    /// levels, so a folder trusted once for Claude asked again for every alias (cmux#66062).
+    /// No config entry (a folder profile, an entry removed): `family`, never wider.
+    pub(crate) async fn trust_family_of(&self, profile: &str, family: String) -> String {
+        let cfg = self.config.read().await;
+        crate::web_modes::trusted_mode_family(cfg.harnesses.get(profile), family)
+    }
+
+    /// [`Self::trust_family_of`] for a session's meta.
+    pub(crate) async fn session_trust_family(&self, meta: &crate::store::SessionMeta) -> String {
+        self.trust_family_of(&meta.harness, crate::web_modes::family_of(meta)).await
     }
 
     /// The folder's trust for an agent of `family`, read off the async runtime.
@@ -324,7 +344,7 @@ impl Hub {
         if pm.remote_origin || !full_access_by_cmux(&pm) {
             return false;
         }
-        let family = self.trust_family(&pm.harness).await;
+        let family = self.session_trust_family(&pm).await;
         let own = pm.cwd.to_string_lossy();
         let decided = self
             .trust_level_of(paths, &own, &family)

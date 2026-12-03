@@ -46,7 +46,9 @@ use anyhow::{Context as _, bail};
 use super::place;
 use super::skips::{self, Skips, Why};
 
-pub(super) use super::listed::{add_entry, add_working, entry_in, git_text, open_listed, walk_in};
+#[cfg(test)]
+pub(super) use super::listed::entry_in;
+pub(super) use super::listed::{add_entry, add_working, git_text, open_listed, walk_in};
 
 /// Where one file to push comes from.
 #[derive(Clone, Debug)]
@@ -224,7 +226,25 @@ pub(super) fn collect(
     rules: Rules,
     cap: Option<super::size_cap::Cap>,
 ) -> anyhow::Result<LocalSet> {
-    let (mut set, stopped) = listed(folder, rules, cap)?;
+    collect_within(folder, rules, cap, &|_| true)
+}
+
+/// [`collect`] of a folder outside git that enters only the folders `enter` takes (by their
+/// paths from `folder`; a refused one counts once as skipped): a held copy's head lists only
+/// the folders its files can be in. A git folder is listed whole, as git lists it.
+pub(super) fn collect_within(
+    folder: &Path,
+    rules: Rules,
+    cap: Option<super::size_cap::Cap>,
+    enter: &(dyn Fn(&str) -> bool + Sync),
+) -> anyhow::Result<LocalSet> {
+    let mut set = LocalSet::new(Skips::new(folder));
+    set.cap = cap;
+    let stopped = match list_into(&mut set, folder, rules, enter) {
+        Ok(()) => false,
+        Err(error) if error.is::<super::size_cap::FileLimit>() => true,
+        Err(error) => return Err(error),
+    };
     if stopped || set.cap.as_ref().is_some_and(super::size_cap::Cap::past) {
         first_pass(&mut set, stopped);
     }
@@ -240,13 +260,17 @@ pub(super) fn listed(
 ) -> anyhow::Result<(LocalSet, bool)> {
     let mut set = LocalSet::new(Skips::new(folder));
     set.cap = cap;
-    let stopped = match list_into(&mut set, folder, rules) {
+    let stopped = match list_into(&mut set, folder, rules, &|_| true) {
         Ok(()) => false,
         Err(error) if error.is::<super::size_cap::FileLimit>() => true,
         Err(error) => return Err(error),
     };
     Ok((set, stopped))
 }
+
+#[path = "local_projection.rs"]
+mod projection;
+pub(super) use projection::{harness, listed_projection};
 
 /// Whether `relative` is a repository's own state (`.git` or inside one, at any depth).
 pub(super) fn in_history(relative: &str) -> bool {
@@ -299,18 +323,41 @@ pub(super) fn first_pass(set: &mut LocalSet, stopped: bool) {
 
 /// [`collect`]'s listing into `set`, ended by the first error (a cap's
 /// [`super::size_cap::FileLimit`] among them).
-fn list_into(set: &mut LocalSet, folder: &Path, rules: Rules) -> anyhow::Result<()> {
+fn list_into(
+    set: &mut LocalSet,
+    folder: &Path,
+    rules: Rules,
+    enter: &(dyn Fn(&str) -> bool + Sync),
+) -> anyhow::Result<()> {
     let Some(git) = GitDirs::of(folder)? else {
-        return walk_plain(set, rules, &|_| true, folder, folder);
+        return walk_plain(set, rules, enter, folder, folder);
     };
     set.git = true;
+    add_worktree(set, folder, rules, &[])?;
+    if rules == Rules::Copy {
+        note_ignored(set, folder);
+    }
+    // A share of files sends no git state (`cmux link access` keeps no `.git` path), so it reads none:
+    // an unreadable reflog or config never fails it.
+    if rules == Rules::Share {
+        return Ok(());
+    }
+    add_git_state(set, &git, &|_| true)
+}
+
+fn add_worktree(
+    set: &mut LocalSet,
+    folder: &Path,
+    rules: Rules,
+    pathspec: &[&str],
+) -> anyhow::Result<()> {
     // Each untracked heavy folder is named once, as the folder.
     let mut heavy_named: BTreeSet<String> = BTreeSet::new();
     let top = place::Dir::open(folder)?;
     let mut chain = place::Chain::default();
     // Each file is counted as git lists it: past the copy's limit the listing stops there.
     let mut skipped = 0;
-    working_files(folder, &mut skipped, &mut |path, untracked| {
+    working_files_at(folder, pathspec, &mut skipped, &mut |path, untracked| {
         if untracked
             && rules == Rules::Copy
             && let Some(heavy) = heavy_folder(folder, &path)
@@ -332,17 +379,17 @@ fn list_into(set: &mut LocalSet, folder: &Path, rules: Rules) -> anyhow::Result<
         add_working(set, &mut chain, &top, folder, &path)
     })?;
     set.skipped += skipped;
-    if rules == Rules::Copy {
-        note_ignored(set, folder);
-    }
-    // A share of files sends no git state (`cmux link access` keeps no `.git` path), so it reads none:
-    // an unreadable reflog or config never fails it.
-    if rules == Rules::Share {
-        return Ok(());
-    }
+    Ok(())
+}
+
+fn add_git_state(
+    set: &mut LocalSet,
+    git: &GitDirs,
+    enter: &dyn Fn(&str) -> bool,
+) -> anyhow::Result<()> {
     let linked = git.own != git.common;
     let common = place::Dir::open(&git.common)?;
-    walk_in(&common, "", &mut |relative, dir, name, entry| {
+    walk_in(&common, "", enter, &mut |relative, dir, name, entry| {
         if linked && is_per_worktree(relative) {
             return Ok(());
         }
@@ -350,7 +397,7 @@ fn list_into(set: &mut LocalSet, folder: &Path, rules: Rules) -> anyhow::Result<
     })?;
     if linked {
         let own = place::Dir::open(&git.own)?;
-        walk_in(&own, "", &mut |relative, dir, name, entry| {
+        walk_in(&own, "", enter, &mut |relative, dir, name, entry| {
             if relative == "commondir" || relative == "gitdir" {
                 return Ok(());
             }
@@ -361,7 +408,7 @@ fn list_into(set: &mut LocalSet, folder: &Path, rules: Rules) -> anyhow::Result<
     // hold (a loose object or pack of the same hash is the same data).
     for borrowed in borrowed_objects(&git.common.join("objects"))? {
         let handle = place::Dir::open(&borrowed)?;
-        walk_in(&handle, "", &mut |relative, dir, name, entry| {
+        walk_in(&handle, "", &|_| true, &mut |relative, dir, name, entry| {
             if borrowed_skipped(relative) {
                 return Ok(());
             }
@@ -473,7 +520,7 @@ pub(super) fn heavy_folder<'a>(top: &Path, relative: &'a str) -> Option<&'a str>
 /// `.config` of mode 000) fails nothing.
 pub(super) fn collect_files(
     folder: &Path,
-    enter: &dyn Fn(&str) -> bool,
+    enter: &(dyn Fn(&str) -> bool + Sync),
 ) -> anyhow::Result<LocalSet> {
     // The folder or one above it being git's own state (`bare/objects`, say).
     if folder.ancestors().any(git_state) {
@@ -544,7 +591,7 @@ fn work_tree_top(folder: &Path) -> anyhow::Result<Option<PathBuf>> {
     Ok(Some(std::fs::canonicalize(top).unwrap_or_else(|_| PathBuf::from(top))))
 }
 
-fn listed_files(folder: &Path, enter: &dyn Fn(&str) -> bool) -> anyhow::Result<LocalSet> {
+fn listed_files(folder: &Path, enter: &(dyn Fn(&str) -> bool + Sync)) -> anyhow::Result<LocalSet> {
     let mut set = LocalSet::new(Skips::new(folder));
     let Some(top) = work_tree_top(folder)? else {
         walk_plain(&mut set, Rules::Share, enter, folder, folder)?;
@@ -761,11 +808,27 @@ pub(super) fn working_files(
     skipped: &mut u64,
     each: &mut dyn FnMut(String, bool) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
+    working_files_at(folder, &[], skipped, each)
+}
+
+fn working_files_at(
+    folder: &Path,
+    pathspec: &[&str],
+    skipped: &mut u64,
+    each: &mut dyn FnMut(String, bool) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let listing = |options: &[&str], emit: &mut dyn FnMut(Vec<u8>) -> anyhow::Result<()>| {
+        let mut args = vec!["--literal-pathspecs", "ls-files", "-z"];
+        args.extend_from_slice(options);
+        args.push("--");
+        args.extend_from_slice(pathspec);
+        git_listing(folder, &args, emit)
+    };
     // A conflicted path is listed once a stage; it goes once.
     let mut tracked: HashSet<String> = HashSet::new();
     let submodules = checked_out_submodules(folder);
     let mut inside: Vec<String> = Vec::new();
-    git_listing(folder, &["ls-files", "-z", "--cached"], &mut |path| {
+    listing(&["--cached"], &mut |path| {
         let Ok(path) = String::from_utf8(path) else {
             *skipped += 1;
             return Ok(());
@@ -790,7 +853,7 @@ pub(super) fn working_files(
         })?;
         each(format!("{prefix}.git"), false)?;
     }
-    git_listing(folder, &["ls-files", "-z", "--others", "--exclude-standard"], &mut |path| {
+    listing(&["--others", "--exclude-standard"], &mut |path| {
         let Ok(path) = String::from_utf8(path) else {
             *skipped += 1;
             return Ok(());
@@ -914,6 +977,18 @@ fn is_per_worktree(relative: &str) -> bool {
     PER_WORKTREE.iter().any(|name| relative == *name || relative.starts_with(&format!("{name}/")))
 }
 
+/// Allowed Git state, including state in modules. Once inside refs, logs or objects,
+/// names are user refs or hashes; a branch called `hooks` still goes.
+pub(super) fn git_state_path(relative: &str) -> bool {
+    let mut parts = relative.split('/');
+    let Some(top) = parts.next() else { return false };
+    GIT_TOP.contains(&top)
+        && !std::iter::once(top)
+            .chain(parts)
+            .take_while(|part| !matches!(*part, "refs" | "logs" | "objects"))
+            .any(|part| matches!(part, "hooks" | "worktrees" | "lfs" | "FETCH_HEAD"))
+}
+
 /// Adds the file at `relative` of a git folder as `.git/<relative>`, by the
 /// rules in the module doc.
 fn add_git(
@@ -924,43 +999,16 @@ fn add_git(
     name: &str,
     entry: place::Entry,
 ) -> anyhow::Result<()> {
-    let parts: Vec<&str> = relative.split('/').collect();
-    if !GIT_TOP.contains(&parts[0]) || relative.ends_with(".lock") {
-        return Ok(());
-    }
-    // Paths of this Mac: the borrowed objects go instead ([`collect`]).
-    if matches!(relative, "objects/info/alternates" | "objects/info/http-alternates") {
-        return Ok(());
-    }
-    // Below refs/, logs/ and objects/ names are refs and hashes, never
-    // hooks or config files, so a branch called `hooks` still goes.
-    let data_at = parts.iter().position(|part| matches!(*part, "refs" | "logs" | "objects"));
-    let before_data = &parts[..data_at.unwrap_or(parts.len())];
-    if before_data.iter().any(|part| matches!(*part, "hooks" | "worktrees" | "lfs" | "FETCH_HEAD"))
-    {
-        return Ok(());
-    }
     let target = format!(".git/{relative}");
-    let read = || git_text(dir, name, &entry, path);
-    if data_at.is_none() && matches!(name, "config" | "config.worktree") {
-        let Some(bytes) = read()? else { return Ok(()) };
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        let bytes = clean_config(&text).into_bytes();
-        let size = bytes.len() as u64;
-        let source = Source::Bytes(bytes);
-        set.add(target, LocalFile { source, permissions: 0o644, id: None }, size)?;
-        return Ok(());
+    match walk::git_pick(relative, path, dir, name, &entry)? {
+        walk::GitPick::Leave => Ok(()),
+        walk::GitPick::Bytes(bytes) => {
+            let size = bytes.len() as u64;
+            let source = Source::Bytes(bytes);
+            set.add(target, LocalFile { source, permissions: 0o644, id: None }, size)
+        }
+        walk::GitPick::AsIs => add_entry(set, target, path, dir, name, entry),
     }
-    if data_at.is_some_and(|index| parts[index] == "logs") {
-        let Some(bytes) = read()? else { return Ok(()) };
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        let cleaned: String = text.split_inclusive('\n').map(without_user_info).collect();
-        let size = cleaned.len() as u64;
-        let source = Source::Bytes(cleaned.into_bytes());
-        set.add(target, LocalFile { source, permissions: 0o644, id: None }, size)?;
-        return Ok(());
-    }
-    add_entry(set, target, path, dir, name, entry)
 }
 
 /// Whether the machine's file owner can hold a file at `relative`: no name
@@ -993,7 +1041,7 @@ pub(super) fn permissions_of(mode: u32) -> u32 {
 fn walk_plain(
     set: &mut LocalSet,
     rules: Rules,
-    enter: &dyn Fn(&str) -> bool,
+    enter: &(dyn Fn(&str) -> bool + Sync),
     top: &Path,
     dir: &Path,
 ) -> anyhow::Result<()> {
@@ -1013,92 +1061,17 @@ fn walk_plain(
         }
     }
     let ignores = if rules == Rules::Copy { plain_ignores(top, dir) } else { Vec::new() };
-    walk_plain_in(set, rules, enter, top, dir, &handle, &ignores)
+    walk_plain_in(set, rules, enter, top, dir, handle, ignores)
 }
+
+#[path = "local_walk.rs"]
+mod walk;
+use walk::walk_plain_in;
 
 /// Whether opening a folder failed because something else is at its name
 /// now (a symlink, a file).
 pub(super) fn swapped(error: &std::io::Error) -> bool {
     matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR))
-}
-
-/// [`walk_plain`] in the folder `dir` that `handle` holds open.
-fn walk_plain_in(
-    set: &mut LocalSet,
-    rules: Rules,
-    enter: &dyn Fn(&str) -> bool,
-    top: &Path,
-    dir: &Path,
-    handle: &place::Dir,
-    ignores: &[ignore::gitignore::Gitignore],
-) -> anyhow::Result<()> {
-    let names = handle.names().with_context(|| format!("cannot list {}", dir.display()))?;
-    for name in names {
-        let path = dir.join(&name);
-        let Ok(relative) = path.strip_prefix(top) else { continue };
-        let Some(relative) = relative.to_str() else {
-            set.skips.note(&relative.to_string_lossy(), Why::NameNotUtf8);
-            continue;
-        };
-        if relative == ".DS_Store" {
-            continue;
-        }
-        let name = relative.rsplit('/').next().unwrap_or(relative);
-        let entry =
-            handle.entry(name).with_context(|| format!("cannot read {}", path.display()))?;
-        match entry {
-            place::Entry::Missing => {}
-            place::Entry::Dir => {
-                if let Some(why) =
-                    skips::credential(relative, true).filter(|_| rules == Rules::Copy)
-                {
-                    set.skips.note(&format!("{relative}/"), why);
-                } else if rules == Rules::Copy && skips::heavy(dir, name) {
-                    set.skips.note(&format!("{relative}/"), Why::Heavy);
-                } else if rules == Rules::Copy && ignored_by(ignores, &path, true) {
-                    set.skips.note(&format!("{relative}/"), Why::Ignored);
-                } else if !enter(relative) {
-                    set.skipped = set.skipped.saturating_add(1);
-                } else {
-                    match handle.child(name) {
-                        Ok(Some(child)) => {
-                            let mut inner = ignores.to_vec();
-                            if rules == Rules::Copy {
-                                inner.extend(read_gitignore(&path));
-                            }
-                            walk_plain_in(set, rules, enter, top, &path, &child, &inner)?;
-                        }
-                        Ok(None) => {}
-                        // A symlink or file there since it was listed: as any entry.
-                        Err(error) if swapped(&error) => {
-                            let now = handle.entry(name)?;
-                            if !matches!(now, place::Entry::Dir) {
-                                entry_in(set, rules, relative, &path, handle, name, now)?;
-                            }
-                        }
-                        Err(error) => {
-                            return Err(error)
-                                .with_context(|| format!("cannot list {}", path.display()));
-                        }
-                    }
-                }
-            }
-            other => {
-                // A secret keeps its own reason; any other ignored file stays here as ignored.
-                if rules == Rules::Copy
-                    && ignored_by(ignores, &path, false)
-                    && skips::secret_at(top, relative)
-                        .or_else(|| skips::credential(relative, false))
-                        .is_none()
-                {
-                    set.skips.note(relative, Why::Ignored);
-                } else {
-                    entry_in(set, rules, relative, &path, handle, name, other)?;
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Sections whose settings may go, with the keys kept in each (lower case).
