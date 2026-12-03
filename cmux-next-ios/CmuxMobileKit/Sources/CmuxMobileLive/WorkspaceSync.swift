@@ -717,7 +717,9 @@ public final class WorkspaceSync {
                     let held = listsKnown ? await projection.known : nil
                     let sendsKnown = listsKnown
                     let params = Self.listParams(known: held, sendsKnown: sendsKnown)
-                    let reply = try await client.requestOrdered("list-workspaces", params: params)
+                    // A whole tree (1.3 MB at 300 workspaces) over a slow link takes longer than a
+                    // fixed deadline; it counts from the last bytes received instead.
+                    let reply = try await client.requestReceiving("list-workspaces", params: params)
                     guard self.client === client, !Task.isCancelled else { return }
                     if sendsKnown, Self.isUnchanged(reply.data) {
                         let next = await projection.rearrange(arrangement)
@@ -783,7 +785,9 @@ public final class WorkspaceSync {
     private func loadArrangementIfStale(_ client: DaemonClient) async {
         guard arrangementStale else { return }
         arrangementStale = false
-        let personal = try? await client.request("list-personal")
+        // As large as a whole list (1.9 MB on a Mac with a long history): its deadline counts
+        // from the last bytes received.
+        let personal = try? await client.requestReceiving("list-personal").data
         let layout = try? await client.resourceRequest("sidebar_layout.get", deadline: .seconds(10))
         let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
         let next = await Task.detached { Self.arrangement(personal: personal, layout: layout, document: document) }.value
