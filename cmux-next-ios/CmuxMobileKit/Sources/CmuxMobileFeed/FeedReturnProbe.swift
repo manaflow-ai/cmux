@@ -10,11 +10,14 @@ import UIKit
 /// the screen and attaches what this writes.
 ///
 /// Each round: scroll down in bursts (resting between them, as a reader does, so pages load) until a
-/// row #1,100 or older shows; the status bar's return (UIKit asks `scrollViewShouldScrollToTop`, then
-/// scrolls to the top when it says yes); deep again; the "N new" pill's action once it shows. After
-/// each return: the landing (the list at its true top, no jump under way), then every ~16 ms for 3 s (`n=` says how many samples the main thread allowed)
-/// the offset from the top and the first event row (id, top). Lines go to `Documents/memcap-return.txt`
-/// and the log (`dev.cmux.mobile`, `memcap`), the last `MEMCAP-DONE`.
+/// row #1,100 or older shows; the status bar's return; deep again; the "N new" pill's action once it
+/// shows. The status bar's return is UIKit's path without the touch: `scrollViewShouldScrollToTop`,
+/// then, when it says yes (base), an animated scroll to the top (UIKit's own also ends in
+/// `scrollViewDidScrollToTop`, which the base list does not implement). After each return: the
+/// landing (the offset at the top, no jump under way), then the offset and the first event row (id,
+/// top) about every 16 ms (`n=`) until 3 s after the Feed's newest event is the first row (see
+/// `measure`). Lines go to `Documents/memcap-return.txt` and the log (`dev.cmux.mobile`, `memcap`),
+/// the last `MEMCAP-DONE`.
 @MainActor
 final class FeedReturnProbe {
     static let nonce = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_RETURN_PROBE"]
@@ -116,9 +119,10 @@ final class FeedReturnProbe {
     private func statusBar(round: Int) async {
         guard let table else { return }
         // As UIKit does for a status-bar tap: the delegate first, then its own scroll to the top.
+        let known = newestKnown()
         let uikit = table.delegate?.scrollViewShouldScrollToTop?(table) ?? true
         if uikit { table.setContentOffset(CGPoint(x: table.contentOffset.x, y: topOffset), animated: true) }
-        await measure("round=\(round) via=statusbar-\(uikit ? "uikit" : "list")")
+        await measure("round=\(round) via=statusbar-\(uikit ? "uikit" : "list")", newest: known)
     }
 
     private func pill(round: Int) async {
@@ -128,62 +132,84 @@ final class FeedReturnProbe {
         func count() -> Int { list.control.newAbove + list.context.store.unseenNewIDs.count }
         let t0 = Date()
         while count() == 0 || list.control.atTop, Date().timeIntervalSince(t0) < 30 { await pause(0.2) }
-        let count = count()
-        guard count > 0, !list.control.atTop else {
+        let shown = count()
+        guard shown > 0, !list.control.atTop else {
             note("MEMCAP-SLIDE round=\(round) via=pill landed=no-pill")
             return
         }
         // The pill's action (`FeedScreen`: `list.scrollToTop()`).
+        let known = newestKnown()
         list.control.scrollToTop()
-        await measure("round=\(round) via=pill count=\(count)")
+        await measure("round=\(round) via=pill count=\(shown)", newest: known)
     }
 
-    private func measure(_ label: String) async {
+    private static func live(_ id: String) -> Int? {
+        id.hasPrefix("stress-live-") ? Int(id.dropFirst("stress-live-".count)) : nil
+    }
+
+    /// The newest live event the Feed has (in the list's window or waiting as unseen), before a return:
+    /// the return has come back to the Feed's newest once a row this new or newer is first.
+    private func newestKnown() -> Int {
+        guard let store = list?.context.store else { return -1 }
+        return (store.visibleItems.map(\.id) + store.unseenNewIDs).compactMap(Self.live).max() ?? -1
+    }
+
+    /// From the moment the offset is at the top with no jump under way (what the reader sees as landed),
+    /// samples the offset and the first row until 3 s after the first row is the Feed's newest (at most
+    /// 20 s). Every first-row change before the newest shows is a displacement the reader sees (the
+    /// head's window swapping in its newest from disk); after it, a newer live event taking the first
+    /// place is an arrival.
+    private func measure(_ label: String, newest known: Int) async {
         guard let table, let list else { return }
         let t0 = Date()
-        var offsetAt: TimeInterval?
         var landed: TimeInterval?
-        // Landed: the list shows the Feed's top (`atTop`; on the head that waits for the newest events
-        // to come back from disk), no jump under way, the first row on screen.
         while Date().timeIntervalSince(t0) < 60 {
-            if offsetAt == nil, abs(table.contentOffset.y - topOffset) < 1 { offsetAt = Date().timeIntervalSince(t0) }
-            if list.control.atTop, !list.control.jumpingToTop, abs(table.contentOffset.y - topOffset) < 1, first() != nil {
+            if !list.control.jumpingToTop, abs(table.contentOffset.y - topOffset) < 1, first() != nil {
                 landed = Date().timeIntervalSince(t0)
                 break
             }
             await pause(1.0 / 60)
         }
-        let offsetLanded = offsetAt.map { String(format: "%.2f", $0) } ?? "no"
         guard let landed, let start = first() else {
-            note("MEMCAP-SLIDE \(label) landed=no offsetLandedAt=\(offsetLanded) atTop=\(list.control.atTop) offTop=\(Int(table.contentOffset.y - topOffset)) first=\(first()?.id ?? "none")")
+            note("MEMCAP-SLIDE \(label) landed=no atTop=\(list.control.atTop) offTop=\(Int(table.contentOffset.y - topOffset)) first=\(first()?.id ?? "none")")
             return
         }
-        func live(_ id: String) -> Int? { id.hasPrefix("stress-live-") ? Int(id.dropFirst("stress-live-".count)) : nil }
-        var newest = live(start.id) ?? -1
+        func isNewest(_ id: String) -> Bool { (Self.live(id) ?? -1) >= known }
+        var newestAt: TimeInterval? = isNewest(start.id) ? 0 : nil
+        var newest = Self.live(start.id) ?? -1
         var last = start
         var offsetSlide: CGFloat = 0, rowSlide: CGFloat = 0
         var displaced = 0, arrivals = 0, samples = 0
+        var atTopAt: TimeInterval? = list.control.atTop ? 0 : nil
         var trail: [String] = []
         let s0 = Date()
-        while Date().timeIntervalSince(s0) < 3 {
+        while true {
+            let t = Date().timeIntervalSince(s0)
+            if t >= 20 || (newestAt.map { t - $0 >= 3 } ?? false) { break }
             await pause(1.0 / 60)
             samples += 1
-            let dy = table.contentOffset.y - topOffset
-            offsetSlide = max(offsetSlide, abs(dy))
+            let at = Date().timeIntervalSince(s0)
+            if atTopAt == nil, list.control.atTop { atTopAt = at }
+            offsetSlide = max(offsetSlide, abs(table.contentOffset.y - topOffset))
             guard let now = first() else {
-                trail.append("\(String(format: "%.2f", Date().timeIntervalSince(s0))):gone")
+                trail.append("\(String(format: "%.2f", at)):gone")
                 continue
             }
             // The list's first row stays where it landed (a live arrival takes its place there).
             rowSlide = max(rowSlide, abs(now.y - start.y))
             if now.id != last.id {
-                if let k = live(now.id), k > newest { newest = k; arrivals += 1 } else { displaced += 1 }
-                trail.append("\(String(format: "%.2f", Date().timeIntervalSince(s0))):\(now.id)@\(Int(now.y))")
+                if newestAt != nil, let k = Self.live(now.id), k > newest { newest = k; arrivals += 1 } else { displaced += 1 }
+                trail.append("\(String(format: "%.2f", at)):\(now.id)@\(Int(now.y))")
+            }
+            if newestAt == nil, isNewest(now.id) {
+                newestAt = at
+                newest = max(newest, Self.live(now.id) ?? -1)
             }
             last = now
         }
+        func f(_ v: TimeInterval?) -> String { v.map { String(format: "%.2f", $0) } ?? "no" }
         let firstLabel = "\(start.id)@\(String(format: "%.1f", start.y))"
-        note("MEMCAP-SLIDE \(label) landed=\(String(format: "%.2f", landed))s offsetLandedAt=\(offsetLanded)s maxSlide=\(String(format: "%.1f", max(offsetSlide, rowSlide)))pt offsetSlide=\(String(format: "%.1f", offsetSlide)) rowSlide=\(String(format: "%.1f", rowSlide)) firstRow=\(firstLabel) firstRowDisplaced=\(displaced) liveArrivals=\(arrivals) n=\(samples) changes=[\(trail.joined(separator: " "))]")
+        note("MEMCAP-SLIDE \(label) landed=\(String(format: "%.2f", landed))s newestShownAfter=\(f(newestAt))s atTopAfter=\(f(atTopAt))s knownNewest=stress-live-\(known) maxSlide=\(String(format: "%.1f", max(offsetSlide, rowSlide)))pt offsetSlide=\(String(format: "%.1f", offsetSlide)) rowSlide=\(String(format: "%.1f", rowSlide)) firstRow=\(firstLabel) firstRowDisplaced=\(displaced) liveArrivals=\(arrivals) n=\(samples) changes=[\(trail.joined(separator: " "))]")
         await pause(1)
     }
 }
