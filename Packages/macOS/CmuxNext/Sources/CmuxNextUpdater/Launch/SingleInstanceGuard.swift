@@ -27,8 +27,8 @@ import os
 /// bundle ids, so different locks. Sparkle's relaunch, Restart to Update and a rollback start the new copy only after
 /// the old process exited (each waits on the old pid), so the lock is free by then.
 ///
-/// A copy that hands nothing on first waits up to ``ownerQuitWait`` for the copy that holds the claim to exit (a script's
-/// quit, then `open`): the claim frees when it does, and this launch starts in its place instead of being lost.
+/// A DEV or staging copy first waits up to ``ownerQuitWait`` for the copy that holds the claim to exit (a script's quit,
+/// then `open`): the claim frees when it does, and this launch starts in its place instead of being lost.
 ///
 /// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1` (test harnesses) starts anyway and never owns the claim, so a harness's private
 /// copy never takes the person's launches. When another copy holds it, this launch is a second copy
@@ -174,7 +174,8 @@ public nonisolated extension SingleInstanceGuard {
     static let ownerQuitWait = 10
 
     /// Whether the copy recorded as the owner of the claim at `lockURL` exits within `seconds` (one kqueue wait on its
-    /// pid); true at once when no record names a live copy, so the caller claims once more.
+    /// pid); true at once when no record names a live copy, so the caller claims once more. It reads the owner record and
+    /// waits on the thread of `main`, before NSApp exists: this copy shows nothing and starts nothing until it is answered.
     static func ownerExits(lockURL: URL, within seconds: Int) -> Bool {
         guard let owner = runningCopy(at: ownerURL(lockURL: lockURL)) else { return true }
         let queue = kqueue()
@@ -247,7 +248,10 @@ public nonisolated extension SingleInstanceGuard {
         guard let lockURL else { return .launch }
         let optOut = environment[Self.allowKey] == "1"
         var claim = Self.claim(at: lockURL, keeps: !optOut)
-        if decide(claim) == .handOff(activates: false), Self.ownerExits(lockURL: lockURL, within: Self.ownerQuitWait) {
+        // DEV and staging only: a release copy (an agent's launch included) never waits, so it never takes the place of a
+        // copy Sparkle or Restart to Update is replacing.
+        if decide(claim) == .handOff(activates: false), UpdateTrack.isDevelopmentBundle(bundleIdentifier),
+           Self.ownerExits(lockURL: lockURL, within: Self.ownerQuitWait) {
             claim = Self.claim(at: lockURL)  // the owner quit meanwhile: this launch takes its place
         }
         if claim == .held, !optOut {

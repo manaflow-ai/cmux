@@ -3,14 +3,12 @@
 /// another process holds, after it asks that process to open a window. Chromium fails in this process from the start,
 /// so no tab, preload, prewarm, password or passkey request starts it, and no launch prep rotates that copy's log; every
 /// Chromium tab waits and says another copy uses the profile (``CEFUnavailableReason/profileInUse``, which
-/// `CEFEngine.unavailableReason` reads from this failure from the first tab on).
+/// `CEFEngine.unavailableReason` reads from `CEFRuntime.refusedAsSecondCopy` from the first tab on, in any app language).
 public struct CEFSecondCopy {
     public init() {}
     /// Called once in `main`, before anything asks for Chromium.
     @MainActor public static func refuseStart() {
-        CEFRuntime.shared.state = .failed(failure)
+        CEFRuntime.shared.state = .failed(Strings.cefProfileInUse)
+        CEFRuntime.shared.refusedAsSecondCopy = true
     }
-
-    /// The runtime's failure in a second copy.
-    static var failure: String { Strings.cefProfileInUse }
 }

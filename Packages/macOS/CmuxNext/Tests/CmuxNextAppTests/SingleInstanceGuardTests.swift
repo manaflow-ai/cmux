@@ -68,6 +68,17 @@ import Testing
         #expect(SingleInstanceGuard.claim(at: url) == .taken)
     }
 
+    /// The opt-out never owns the claim: a copy started with it while no copy runs lets the next plain launch be the
+    /// owner, and quits without leaving it to a copy that started beside it.
+    @Test func theOptOutNeverKeepsTheClaim() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "single-instance-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "instance.lock")
+        #expect(SingleInstanceGuard.claim(at: url, keeps: false) == .held)
+        #expect(SingleInstanceGuard.claim(at: url) == .held, "the opt-out copy let it go at once")
+        #expect(SingleInstanceGuard.claim(at: url, keeps: false) == .taken)
+    }
+
     @Test func eachBundleHasItsOwnLock() throws {
         let support = URL(filePath: "/tmp/support")
         #expect(SingleInstanceGuard.lockURL(folder: "com.cmuxterm.app.nightly", applicationSupport: support)?.path
