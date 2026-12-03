@@ -16,7 +16,6 @@ import { locale, text } from "../strings";
 import { PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
 import { APP_LANGUAGE_KEY, LanguageRelaunchRow } from "./LanguageRelaunchRow";
 import { SettingRow } from "./SettingRow";
-import { markingQuery } from "./markingQuery";
 import { MoreOptions } from "./MoreOptions";
 import type { ArrangedGroup } from "../rowLevels";
 import { GroupHeader } from "./GroupHeader";
@@ -65,7 +64,6 @@ export function shownGroupTitle(title: string, pageTitle?: string): string {
  */
 export function GroupList({
   groups,
-  query,
   focus,
   shown,
   eager,
@@ -73,7 +71,6 @@ export function GroupList({
   groupHelp,
 }: {
   groups: (CategoryGroup | ArrangedGroup)[];
-  query?: string;
   focus?: string | null;
   shown?: ReadonlySet<string>;
   /** With a search: the matching rows that draw their editors in the search's first frame (those a
@@ -107,7 +104,6 @@ export function GroupList({
           help={groupHelp?.[group.key]}
           keys={keys.join("\n")}
           eager={eager ? keys.filter((key) => eager.has(key)).join("\n") : keys.join("\n")}
-          query={query ?? ""}
         />
       );
     });
@@ -139,7 +135,7 @@ export function GroupList({
                     <Phase1CustomRow key={entry.key} rowKey={entry.key} />
                   ) : (
                     <Fragment key={entry.row.key}>
-                      <SettingRow row={entry.row} query={query} focused={entry.row.key === focus} />
+                      <SettingRow row={entry.row} focused={entry.row.key === focus} />
                       {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
                       {entry.row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
                     </Fragment>
@@ -148,7 +144,7 @@ export function GroupList({
               : // visible-only-ok: bounded settings section rows
                 rows.map((row) => (
                   <Fragment key={row.key}>
-                    <SettingRow row={row} query={query} focused={row.key === focus} />
+                    <SettingRow row={row} focused={row.key === focus} />
                     {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
                     {row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
                   </Fragment>
@@ -308,9 +304,9 @@ const groupSketchStyle = (rows: SchemaRow[]) =>
  * box about as tall as its rows (`.group-sketch`): a one-letter search matches some 80 groups and
  * 300 rows, and a slot per row cost the key 25 ms in the app, most of them for rows no window shows.
  * Up and Down step onto the box (keyboard.ts): it draws its rows and hands the focus to the first
- * one, or to the last when the focus came from below. A keystroke draws each matching group again
- * (its rows' highlights follow the query): a box is one element, and a drawn group's slots draw
- * again only for a changed edge or highlight (SearchSlot).
+ * one, or to the last when the focus came from below. A keystroke draws a group again only when its
+ * matching rows or its first rows change; a drawn group's slots draw again only for a changed edge
+ * (SearchSlot). The search's marks are no props: the marked texts read the query (Highlight).
  */
 const SearchGroup = memo(function SearchGroup({
   group,
@@ -318,7 +314,6 @@ const SearchGroup = memo(function SearchGroup({
   help,
   keys,
   eager,
-  query,
 }: {
   group: CategoryGroup | ArrangedGroup;
   title: string;
@@ -326,7 +321,6 @@ const SearchGroup = memo(function SearchGroup({
   keys: string;
   /** The group's rows among the search's first ones, one per line; empty for none. */
   eager: string;
-  query: string;
 }) {
   const rows = useMemo(() => rowsOf(group, keys), [group, keys]);
   const sketchStyle = useMemo(() => groupSketchStyle(rows), [rows]);
@@ -351,9 +345,6 @@ const SearchGroup = memo(function SearchGroup({
                 row={row}
                 eager={first.has(row.key)}
                 edge={edgeOf(row.key, firstKey, lastKey)}
-                // Only the terms the row's title, summary or key show: a row matched on its help or
-                // keywords alone highlights nothing, so its props stay equal and it skips the key's render.
-                query={markingQuery(query, shownText(row))}
               />
             ))
           ) : (
@@ -379,18 +370,16 @@ const SearchGroup = memo(function SearchGroup({
  * A matching row's slot in a drawn search group. Its editor draws once the row is among the search's
  * first rows (`eager`) or near the viewport; until then the slot is the row's sketch (sketchLines),
  * about as tall as the row, so rows drawing above the viewport move nothing under it. Its props are
- * the row and plain values, so a keystroke draws only the slots whose edge or highlight changed.
+ * the row and plain values, so a keystroke draws only the slots whose edge changed.
  */
 const SearchSlot = memo(function SearchSlot({
   row,
   eager,
   edge,
-  query,
 }: {
   row: SchemaRow;
   eager: boolean;
   edge: string | undefined;
-  query: string | undefined;
 }) {
   const [drawn, setDrawn] = useState(eager);
   if (eager && !drawn) setDrawn(true);
@@ -416,7 +405,7 @@ const SearchSlot = memo(function SearchSlot({
             }
       }
     >
-      {drawn && <SettingRow row={row} query={query} searching lazyEditor />}
+      {drawn && <SettingRow row={row} searching lazyEditor />}
     </div>
   );
 });
