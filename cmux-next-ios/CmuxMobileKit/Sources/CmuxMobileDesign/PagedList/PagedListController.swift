@@ -1106,6 +1106,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var probeTag = "fR"
     private var probeK = 0
     private var probeMaxConfigs: [String: Int] = [:]
+    /// The first update's time: PLPROBE's `t=` is seconds since, for rates.
+    private var probeStart: CFTimeInterval?
+    /// Why the update before this one's full path left the edit (`no.*`), for `fullWhy.*`.
+    private var probeRefusal = ""
     private func probeAdd(_ key: String, _ count: Int, _ ms: Double) {
         probeCounts[key, default: 0] += count
         probeMs[key, default: 0] += ms
@@ -1119,6 +1123,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let (a0, i0, h0, m0, r0, me0) = (applies, inPlaceApplies, heldReorders, membershipApplies, restores, rowMeasures)
         let ha0 = heldArrivalsAbove
         let (c0, cms0) = (probeConfigs, probeConfigMs)
+        if probeStart == nil { probeStart = probeT0 }
+        probeRefusal = "first"
         probeTag = "f" + (probeMoving ? "M" : "R")
         probeK = 0
         defer {
@@ -1134,6 +1140,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             } else { kind = "none" }
             probeCounts[kind, default: 0] += 1
             probeMs[kind, default: 0] += (CACurrentMediaTime() - probeT0) * 1000
+            // Each full path while moving, by the reason the edit refused it (its time with it).
+            if kind == "snapMembershipMoving" || kind == "snapSameMoving" {
+                probeAdd("fullWhy.\(probeRefusal)", 1, (CACurrentMediaTime() - probeT0) * 1000)
+            }
             // Cells configured in this update against the rows it moved (k) and the cells on screen.
             if kind.hasPrefix("edit") || kind.hasPrefix("snap") {
                 let configs = probeConfigs - c0
@@ -1151,7 +1161,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             if now - probeLast > 2 {
                 probeLast = now
                 let line = probeCounts.keys.sorted().map { "\($0)=\(probeCounts[$0]!)/\(String(format: "%.1f", probeMs[$0]!))ms" }.joined(separator: " ")
-                let text = "FRAMELOG PLPROBE rows=\(order.count) rested=\(restedReorders) full=\(fullApplies) edits=\(membershipApplies) restores=\(restores) resized=\(resizedValueApplies) heldAbove=\(heldArrivalsAbove) \(line)"
+                let elapsed = now - (probeStart ?? now)
+                let text = "FRAMELOG PLPROBE t=\(String(format: "%.1f", elapsed)) rows=\(order.count) rested=\(restedReorders) full=\(fullApplies) edits=\(membershipApplies) restores=\(restores) resized=\(resizedValueApplies) heldAbove=\(heldArrivalsAbove) measures=\(rowMeasures) shapeHits=\(shapeHits) \(line)"
                 os.Logger(subsystem: "dev.cmux.mobile", category: "frames").log("\(text, privacy: .public)")
                 collectionView.accessibilityValue = text
             }
@@ -1288,7 +1299,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // `edits` case shifted 2-12 pt, in slide frames).
             items = shown
             resizedValueApplies += 1
+            probeRefusal = "resized"
         }
+        if !loaded { probeRefusal = "notLoaded" } else if !rowsChanged, probeRefusal == "first" { probeRefusal = "noRowsChanged" }
+        if slides { probeRefusal = "slides" }
         // A few rows came or went out of view (a busy Mac's row from a page not read yet moving to the
         // top, under a scroll): an edit of the shown snapshot, the reader kept by the update itself.
         if loaded, rowsChanged, !slides,
@@ -1502,7 +1516,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                                           changedHeads: [String], heldNewest: Bool, edges: EdgeChange,
                                           beginApply: () -> Void) -> Bool {
         // Sections may come or go out of view (``membershipPlan``); the ones that stay keep their order.
-        func no(_ why: String) -> Bool { probeCounts["no.\(why)", default: 0] += 1; probeMs["no.\(why)", default: 0] += 0; return false }
+        func no(_ why: String) -> Bool {
+            probeCounts["no.\(why)", default: 0] += 1
+            probeMs["no.\(why)", default: 0] += 0
+            probeRefusal = why
+            return false
+        }
         // The edit's phases (`ph.eM.*` moving, `ph.eR.*` at rest), committed once it is an edit.
         let eTag = "e" + (isMoving ? "M" : "R")
         var eT = CACurrentMediaTime()
