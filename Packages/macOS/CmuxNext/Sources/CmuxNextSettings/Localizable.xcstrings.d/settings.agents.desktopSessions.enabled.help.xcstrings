@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.agents.desktopSessions.enabled.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Codex chats take messages. A Claude chat is view only until it registers a name."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "يعرض المحادثات المفتوحة في تطبيقَي Claude و Codex لسطح المكتب على هذا الـ Mac بجانب محادثاتك. محادثات Codex تستقبل الرسائل. محادثة Claude للعرض فقط إلى أن تسجّل اسمًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Prikazuje razgovore otvorene u desktop aplikacijama Claude i Codex na ovom Macu pored vaših. Codex razgovori primaju poruke. Claude razgovor je samo za pregled dok ne registruje ime."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Viser de chats, der er åbne i Claude- og Codex-skrivebordsappene på denne Mac, ved siden af dine egne. Codex-chats modtager beskeder. En Claude-chat kan kun ses, indtil den registrerer et navn."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Listet die Chats, die in den Desktop-Apps von Claude und Codex auf diesem Mac geöffnet sind, neben deinen eigenen auf. Codex-Chats nehmen Nachrichten an. Ein Claude-Chat ist nur zur Ansicht, bis er einen Namen registriert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Muestra los chats abiertos en las apps de escritorio de Claude y Codex en este Mac junto a los tuyos. Los chats de Codex reciben mensajes. Un chat de Claude es de solo lectura hasta que registra un nombre."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Affiche les discussions ouvertes dans les apps de bureau Claude et Codex sur ce Mac à côté des vôtres. Les discussions Codex reçoivent des messages. Une discussion Claude est en lecture seule tant qu’elle n’a pas enregistré de nom."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Elenca le chat aperte nelle app desktop di Claude e Codex su questo Mac accanto alle tue. Le chat di Codex ricevono messaggi. Una chat di Claude è di sola visualizzazione finché non registra un nome."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "この Mac の Claude と Codex のデスクトップアプリで開いているチャットを、自分のチャットと並べて表示します。Codex のチャットはメッセージを受け取れます。Claude のチャットは名前を登録するまで表示のみです。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "បង្ហាញការជជែកដែលបើកក្នុងកម្មវិធី Claude និង Codex លើផ្ទៃតុនៅលើ Mac នេះ ក្បែរការជជែករបស់អ្នក។ ការជជែក Codex ទទួលសារបាន។ ការជជែក Claude អាចមើលបានតែប៉ុណ្ណោះ រហូតដល់វាចុះឈ្មោះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "이 Mac의 Claude 및 Codex 데스크톱 앱에 열려 있는 채팅을 내 채팅과 함께 표시합니다. Codex 채팅은 메시지를 받습니다. Claude 채팅은 이름을 등록하기 전까지 보기 전용입니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Viser chattene som er åpne i Claude- og Codex-skrivebordsappene på denne Macen, ved siden av dine egne. Codex-chatter tar imot meldinger. En Claude-chat kan bare vises til den registrerer et navn."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Pokazuje czaty otwarte w aplikacjach komputerowych Claude i Codex na tym Macu obok Twoich. Czaty Codex przyjmują wiadomości. Czat Claude jest tylko do podglądu, dopóki nie zarejestruje nazwy."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Lista as conversas abertas nos apps de desktop do Claude e do Codex neste Mac ao lado das suas. As conversas do Codex recebem mensagens. Uma conversa do Claude é somente leitura até registrar um nome."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Показывает чаты, открытые в настольных приложениях Claude и Codex на этом Mac, рядом с вашими. Чаты Codex принимают сообщения. Чат Claude доступен только для просмотра, пока не зарегистрирует имя."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "แสดงแชตที่เปิดอยู่ในแอปเดสก์ท็อป Claude และ Codex บน Mac เครื่องนี้ไว้ข้างแชตของคุณ แชตของ Codex รับข้อความได้ แชตของ Claude ดูได้อย่างเดียวจนกว่าจะลงทะเบียนชื่อ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu Mac’teki Claude ve Codex masaüstü uygulamalarında açık olan sohbetleri kendi sohbetlerinizin yanında listeler. Codex sohbetleri mesaj alır. Bir Claude sohbeti, bir ad kaydedene kadar yalnızca görüntülenebilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Показує чати, відкриті в настільних програмах Claude і Codex на цьому Mac, поруч із вашими. Чати Codex приймають повідомлення. Чат Claude доступний лише для перегляду, доки не зареєструє ім’я."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Liệt kê các cuộc trò chuyện đang mở trong ứng dụng máy tính Claude và Codex trên máy Mac này bên cạnh các cuộc trò chuyện của bạn. Cuộc trò chuyện Codex nhận được tin nhắn. Cuộc trò chuyện Claude chỉ xem được cho đến khi đăng ký tên."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "在你自己的对话旁列出这台 Mac 上 Claude 和 Codex 桌面应用中打开的对话。Codex 对话可以接收消息。Claude 对话在注册名称之前仅供查看。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "在你自己的對話旁列出這台 Mac 上 Claude 和 Codex 桌面 App 中開啟的對話。Codex 對話可以接收訊息。Claude 對話在註冊名稱之前僅供檢視。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

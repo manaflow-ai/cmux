@@ -1130,6 +1130,12 @@
       "title" : "Codex Model for New Chats",
       "type" : "string"
     },
+    "agents.desktopSessions.enabled" : {
+      "default" : true,
+      "description" : "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Codex chats take messages. A Claude chat is view only until it registers a name.",
+      "title" : "Show Desktop App Chats",
+      "type" : "boolean"
+    },
     "agents.env" : {
       "default" : {
 

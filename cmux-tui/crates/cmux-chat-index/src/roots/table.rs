@@ -170,6 +170,8 @@ pub(super) fn roots(
             add(sub(b.var("XDG_DATA_HOME"), "muse"), Env);
             add(Some(b.home(".local/share/muse")), Default);
         }
+        // The app's own folder under the Gemini home; it follows no env override.
+        AdapterKind::Antigravity => add(Some(b.home(".gemini/antigravity")), Default),
     }
 }
 
