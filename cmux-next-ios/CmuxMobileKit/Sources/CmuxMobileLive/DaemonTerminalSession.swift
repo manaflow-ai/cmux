@@ -56,7 +56,7 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "terminal")
 /// attaches again, resetting the mirror before the replay and restoring the
 /// size.
 @MainActor
-public final class DaemonTerminalSession: TerminalSession {
+public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// The daemon surface the terminal is on. A daemon that restarted
     /// (crash, update) numbers its surfaces again; a reattach follows the
     /// terminal by ``terminalID`` (`resolve-terminal`).
@@ -510,12 +510,91 @@ public final class DaemonTerminalSession: TerminalSession {
     }
 
     public func start(_ handler: @escaping @MainActor (TerminalSessionEvent) -> Void) {
+        if let kept = ahead {
+            adoptAhead(kept, handler: handler)
+            return
+        }
         guard self.handler == nil else { return }
         self.handler = handler
         handler(.connection(connectionState))
         // Parked before it started (a page built off screen): it attaches when shown.
         guard !parked else { return }
         Task { await attach() }
+    }
+
+    // MARK: Attach ahead (`TerminalAttachAhead`)
+
+    /// Started ahead of its page (``startAhead(spoiled:)``) and not adopted yet: what the
+    /// attach brought, kept for the page's `start`.
+    private var ahead: TerminalAheadEvents?
+    private var aheadSpoiled: (@MainActor () -> Void)?
+    /// The size claim the page asked for while the session waited for it (a projection asks
+    /// for none before it starts); applied when the page adopts it. A session starts claiming,
+    /// as its page's `TerminalSizeClaimer` expects.
+    private var aheadWantsClaim = true
+    /// Waiting for a page (tests).
+    var isAhead: Bool { ahead != nil }
+
+    /// A finger came down on this tab's row or card: attach now, before the page exists.
+    /// No size is claimed (the page claims one when it shows; the projection claims none), so
+    /// the Mac's pane is not resized for a tab nobody opened.
+    public func startAhead(spoiled: @escaping @MainActor () -> Void) -> Bool {
+        guard handler == nil, !ended else { return false }
+        aheadWantsClaim = claimsSize
+        setClaimsSize(false)
+        ahead = TerminalAheadEvents()
+        aheadSpoiled = spoiled
+        log.notice("surface \(self.surface, privacy: .public): attaching ahead of its page")
+        // `start`'s work, not `start` itself: `start` is the page's, and adopts what waits.
+        handler = { [weak self] event in self?.keepAhead(event) }
+        if !parked { Task { await attach() } }
+        return true
+    }
+
+    private func keepAhead(_ event: TerminalSessionEvent) {
+        guard ahead?.append(event) == true else { return }
+        log.notice("surface \(self.surface, privacy: .public): attach ahead outgrew its bound, let go")
+        guard let spoiled = aheadSpoiled else { return }
+        aheadSpoiled = nil
+        // Not from inside the event the session is handling.
+        Task { @MainActor in spoiled() }
+    }
+
+    /// The page's `start` on a session started ahead: it gets what the attach brought, in
+    /// order, then the events live. One that outgrew its bound attaches again for the page
+    /// (one replay), as a page that came back on screen does.
+    private func adoptAhead(_ kept: TerminalAheadEvents, handler: @escaping @MainActor (TerminalSessionEvent) -> Void) {
+        ahead = nil
+        aheadSpoiled = nil
+        self.handler = handler
+        // The page's own claim now (its size, if it claims one, goes once it is attached).
+        setClaimsSize(aheadWantsClaim)
+        if kept.spoiled {
+            log.notice("surface \(self.surface, privacy: .public): adopted after the attach ahead outgrew its bound: attaching again")
+            setStreaming(false)
+            handler(.connection(connectionState))
+            setStreaming(true)
+            return
+        }
+        log.notice("surface \(self.surface, privacy: .public): page adopted the attach ahead (\(kept.events.count, privacy: .public) events, \(kept.outputBytes, privacy: .public) bytes)")
+        // The attach ahead kept its screen events as they came (``show(_:)`` holds nothing and
+        // records nothing while it waits), so the page takes them now as if they arrived now:
+        // through the reclaim hold, with the page's claim on. A Fit to Phone page (it claims):
+        // the attach ahead claimed none, so its replay is at the Mac's grid; that grid is held
+        // while the claim (queued above) brings the phone's grid and its replay, so the page
+        // never lays out at the Mac's width and then reflows. A grid that already is the phone's,
+        // or a projected page, passes straight through, and the shown grid and alternate screen
+        // are the page's own from here.
+        // The shell ended while it waited ("[Detached]" is among them): no claim will bring
+        // another grid, so its last screen goes as it is, with nothing held.
+        let final = ended
+        for event in kept.events {
+            switch event {
+            case .output, .paintMark, .hostGrid, .alternateScreen: if final { deliver([event]) } else { show(event) }
+            default: handler(event)
+            }
+        }
+        handler(.connection(connectionState))
     }
 
     // MARK: Streaming (`TerminalStreamGate`)
@@ -791,7 +870,8 @@ public final class DaemonTerminalSession: TerminalSession {
     /// A reply the terminal wrote by itself (a cursor or device report, a
     /// focus or mouse report): sent only while attached. Held through an
     /// outage it would be stale, and its drop is no key the person typed, so
-    /// it is never queued for a reattach and never refused (Leo, 2026-11-12:
+    /// it is never queued for a reattach, never refused and never makes the
+    /// "Keys typed while your Mac was unreachable" notice (Leo, 2026-11-12:
     /// "thjs chatters too often with connectivity").
     public func sendReply(_ bytes: Data) {
         guard !bytes.isEmpty, attached, !refusingInput else { return }
@@ -923,6 +1003,11 @@ public final class DaemonTerminalSession: TerminalSession {
     /// the Mac's pane gets its own size back; coming back claims the last
     /// size again.
     public func setClaimsSize(_ claims: Bool) {
+        // Waiting for its page: nothing is claimed; the page's wish applies when it adopts it.
+        if ahead != nil {
+            aheadWantsClaim = claims
+            return
+        }
         guard claims != claimsSize else { return }
         claimsSize = claims
         claimGeneration &+= 1
@@ -949,6 +1034,8 @@ public final class DaemonTerminalSession: TerminalSession {
     }
 
     public func stop() {
+        ahead = nil
+        aheadSpoiled = nil
         expireAttachmentSubmissions(detachedOnly: false)
         gaveUpRetry?.cancel()
         gaveUpRetry = nil
@@ -2049,7 +2136,7 @@ public final class DaemonTerminalSession: TerminalSession {
             // An attach's first event for the screen: its reset goes first.
             showAttachReset()
         case .stamped, .columns, .rows, .historyRowsOmitted, .historyRowsSkipped, .hybridFrame, .streamPosition,
-             .replayBytes, .hybridFallback, .sameGridResize, .sizeState, .openLink:
+             .replayBytes, .hybridFallback, .sameGridResize, .sizeState:
             break
         }
         switch event {
@@ -2137,11 +2224,6 @@ public final class DaemonTerminalSession: TerminalSession {
         case .sizeState(let state, let participant):
             sizing.apply(state, selfParticipant: participant)
             noteHostGridOwner()
-        case .openLink(let url, let terminal):
-            // The daemon sends it only on a channel attached to the terminal the program runs
-            // in; never held behind the reclaim hold, which is about the grid. The URL is never logged.
-            log.notice("surface \(self.surface, privacy: .public): a program in terminal \(terminal ?? "-", privacy: .public) opened a link: it opens on this phone")
-            handler?(.openLink(url))
         }
     }
 
@@ -2156,7 +2238,7 @@ public final class DaemonTerminalSession: TerminalSession {
     /// notice and quiet line), never the transport's error text.
     nonisolated static func unreachableMessage(_ mac: String?) -> String {
         let name = mac.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac"
-        return "Can't reach this terminal on \(name). It reconnects on its own."
+        return "Can't reach this terminal on \(name). Retry, or type to try again."
     }
 
     /// Writes a line into the terminal itself: only for facts about the
@@ -2188,6 +2270,12 @@ public final class DaemonTerminalSession: TerminalSession {
     /// grid again at once, and the hold shows what it has only when the Mac
     /// keeps its grid past ``reclaimWait``.
     private func show(_ event: TerminalSessionEvent) {
+        // Attached ahead of its page: kept as it came, past no hold and recorded as shown nowhere
+        // (no page saw it). The page that adopts it takes these through here (``adoptAhead``).
+        if ahead != nil {
+            handler?(event)
+            return
+        }
         let phoneGrid = lastSize.map { TerminalReclaimHold.Grid(columns: $0.columns, rows: $0.rows) }
         // Projected, the primary screen shows the Mac's own grid re-wrapped:
         // nothing to hold back. A hidden full-screen app still waits for the
@@ -2438,11 +2526,6 @@ public final class DaemonTerminalSession: TerminalSession {
         Task { [weak self] in
             guard let lane = try? await openInput() else { return }
             await lane.start()
-            // The Mac's splice marks every `set-client-info` with this phone's device id and
-            // `remote`: the daemon then knows the keys on this lane are this phone's, so a link a
-            // program opens right after them comes to this phone (`phone-open-link`). Until it
-            // answers, keys keep going on the attach channel.
-            _ = try? await lane.request("set-client-info", params: [:], deadline: .seconds(5))
             guard let self, self.client === main, self.attached, self.inputClient == nil else {
                 await lane.close()
                 return
@@ -3065,10 +3148,7 @@ public final class DaemonTerminalSession: TerminalSession {
     static let minResumeBytes = 64 << 10
     /// What the attach channel lists in `set-client-info`.
     static let clientCapabilities = [shortSizeLeaseCapability, sizeLeaseCapability, sharedSizingCapability, hostGridViewCapability, replayHistoryWindowCapability,
-                                     terminalResumeCapability, terminalResumeBoundedCapability, phoneOpenLinkCapability]
-    /// `phone-open-link-v1`: this phone opens a link a program in the terminal asks a browser for
-    /// while the phone drives it (the daemon's `phone-open-link` event, `offer-link-to-phone`).
-    static let phoneOpenLinkCapability = "phone-open-link-v1"
+                                     terminalResumeCapability, terminalResumeBoundedCapability]
 
     /// The Mac's daemon sends an agent CLI's terminal (Claude Code, Codex, opencode) as the
     /// cells that changed instead of its PTY bytes (`agent-cli-frame` events).
