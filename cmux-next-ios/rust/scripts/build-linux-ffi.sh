@@ -21,6 +21,14 @@ case "$profile" in
 esac
 target_dir="${CARGO_TARGET_DIR:-$rust_dir/target}"
 
+# The Linux route needs the kit's Linux system-library module and its test target. #73277 put the kit back to
+# 2026-11-22, before both, so a kit without them has no route to build: say so and pass instead of failing on
+# a copy into a directory that is not there (base red on every push since, "iOS link FFI on Linux").
+if [ ! -d "$module_dir" ] || ! grep -q CmuxMobileLinkFFILinuxTests "$kit_dir/Package.swift"; then
+  echo "build-linux-ffi.sh: the kit has no Linux FFI module or CmuxMobileLinkFFILinuxTests (rolled back); nothing to build"
+  exit 0
+fi
+
 if [ "$(uname -s)" != Linux ]; then
   echo "build-linux-ffi.sh: Linux only (Apple platforms use build-xcframework.sh)" >&2
   exit 2
