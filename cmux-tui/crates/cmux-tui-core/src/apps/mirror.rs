@@ -153,6 +153,14 @@ impl Facts {
         Sha256::digest(shown.to_string()).iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
+    /// Whether one click installs the app (the App Store's Install with no sheet): only when its
+    /// card grants nothing past the tier defaults, the same grants and the same sandbox. A write
+    /// scope, a `net:` host or a read scope that turns the sandbox off needs the native consent
+    /// sheet, which lists it: no scope past the defaults is granted without that disclosure.
+    pub fn installs_in_one_click(&self) -> bool {
+        self.confirmed_install(false) == self.install_defaults()
+    }
+
     /// Grants and sandbox after a confirmed install: exactly what the
     /// consent card listed and the person confirmed (`AppsPageConfirmations`
     /// lists `scopes`, and `optionalScopes` too when the install asks for
