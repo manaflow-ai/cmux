@@ -182,9 +182,12 @@ try:
     time.sleep(2.0)
     shot(app.pid, "1-terminal-agy.png")
 
-    before = {w.get("window_id") for w in windows(app.pid)}
+    # The Settings window may exist already, hidden (preloaded): wait for an on-screen window
+    # that was not on screen before.
+    before = {w.get("window_id") for w in windows(app.pid) if w.get("is_on_screen")}
     action("openSettings", {"setting": opts.setting})
-    settings = wait(lambda: next((w for w in windows(app.pid) if w.get("window_id") not in before), None), 30, step=0.5)
+    settings = wait(lambda: next((w for w in windows(app.pid)
+                                  if w.get("is_on_screen") and w.get("window_id") not in before), None), 30, step=0.5)
     check(settings is not None, "the Settings window opened")
     # The page loads, scrolls to the row and highlights it.
     time.sleep(4.0)
