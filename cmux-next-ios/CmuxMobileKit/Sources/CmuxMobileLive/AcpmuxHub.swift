@@ -53,6 +53,10 @@ public final class AcpmuxHub {
     public private(set) var lastError: String?
     /// The link the channel rides on (artifact previews open `file` channels on it).
     @ObservationIgnored public var macLink: (any MacLink)?
+    /// Settings → Advanced → Keep Sends While Offline, read as each chat opens (tests set it).
+    @ObservationIgnored var keepsSendsOffline: () -> Bool = { CmuxMobilePreferences.keepSendsOffline() }
+    /// Where the chats' kept sends go (``HeldSendStore``); nil: Application Support (tests set it).
+    @ObservationIgnored var heldSendsDirectory: URL?
 
     @ObservationIgnored var connection: AcpmuxConnection?
     /// Recovers this hub's channel when a read stalls on it (`AcpmuxHub+Steady.swift`): the live
@@ -682,7 +686,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         self.summary = summary
         records = AcpmuxRecords(sessionID: sessionID)
         restoreKept()
-        openSendStore()
+        openSendStore(on: hub.keepsSendsOffline(), directory: hub.heldSendsDirectory)
         if hub.isReady { linkUp() }
     }
 
@@ -1096,15 +1100,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private(set) var keepsSends = false
     /// The chat's sends not ended yet, on disk; nil with the setting off.
     private var sendStore: HeldSendStore?
-    /// The link went down since the last ``linkUp()``: the held sends' window starts again.
-    private var sendsWaitedOffline = false
+    /// The link went down since the last ``linkUp()``, or has not been up for this chat yet (a
+    /// chat opened offline): the held sends' window starts again at the next one.
+    private var sendsWaitedOffline = true
     /// Sends a previous run kept that come back not sent (cmux closed before they were ready to
     /// go); the first reader gets them, since a not-sent notice is not history.
     private var restoredNotSent: [AgentSessionEvent] = []
 
     /// With the setting on, the sends a previous run kept are held again, in tap order, each as a
     /// resend (it may be on the Mac already: acpmux runs a `promptId` once), for the next link.
-    func openSendStore(on: Bool = CmuxMobilePreferences.keepSendsOffline(), directory: URL? = nil) {
+    private func openSendStore(on: Bool, directory: URL?) {
         guard on,
               var store = HeldSendStore(accountID: summary.accountID, macID: summary.macID, tabID: summary.id,
                                         directory: directory) else { return }

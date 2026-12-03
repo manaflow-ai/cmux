@@ -24,9 +24,10 @@ import Testing
         -> (AcpmuxHub, MockMacLink, AcpmuxSessionSource, AgentChatStore) {
         let link = ChatPromptBlipTests.link(mac)
         let hub = AcpmuxHub()
+        hub.keepsSendsOffline = { true }
+        hub.heldSendsDirectory = directory
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
         let source = hub.source(sessionID: "s1", summary: Self.summary)
-        source.openSendStore(on: true, directory: directory)
         let store = AgentChatStore(source: source)
         for _ in 0..<200 { await Task.yield() }
         return (hub, link, source, store)

@@ -49,7 +49,8 @@ public enum CmuxMobilePreferences {
     public static let defaultTerminalJumpToBottom = true
     public static let defaultTerminalChatToggle = true
     public static let defaultDismissKeyboardAfterSend = true
-    public static let defaultKeepSendsOffline = false
+    /// On by default (Leo, 2026-12-01: "you can just type and you can just send"; his asks ship on).
+    public static let defaultKeepSendsOffline = true
     /// `FollowUpBehavior.steer.rawValue`: a message sent while the agent works
     /// interrupts it instead of waiting for the turn to end.
     public static let steerFollowUp = "steer"

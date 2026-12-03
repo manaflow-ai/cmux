@@ -176,7 +176,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     NavigationLink(value: SettingsRoute.transport) {
                         SettingsLabel("Transport", symbol: "antenna.radiowaves.left.and.right", value: transportValue)
                     }
-                    // Experiment (off by default): sends wait for the Mac instead of coming back.
+                    // On by default: sends wait for the Mac instead of coming back.
                     Toggle(isOn: $keepSendsOffline) {
                         SettingsLabel("Keep Sends While Offline", symbol: "tray.and.arrow.up")
                     }
