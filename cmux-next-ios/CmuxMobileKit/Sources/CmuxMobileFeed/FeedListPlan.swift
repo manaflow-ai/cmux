@@ -145,3 +145,20 @@ struct FeedSnapshotEdit: Equatable {
         tail = buffer
     }
 }
+
+/// How live events enter the top of the Feed (hq docs/design/ios-feed.md item K): while the reader is at
+/// the top, the new rows drop in on a spring and the rows below slide down with them. A first load, a filter
+/// switch that brings in older rows, or a burst too big to read as "something just arrived" shows at once,
+/// as before.
+struct FeedArrival {
+    /// More fresh rows than this at once is a load, not an arrival.
+    static let maxRows = 4
+
+    /// Whether FRESH (rows never shown this session) spring in: the list already showed rows (HAD_ROWS),
+    /// the reader is at the top and no jump is animating (AT_TOP), and the fresh rows are the top rows of
+    /// ORDER (a live arrival; a filter switch puts unseen older rows further down).
+    static func springs(fresh: Set<String>, order: [String], hadRows: Bool, atTop: Bool) -> Bool {
+        guard hadRows, atTop, !fresh.isEmpty, fresh.count <= maxRows else { return false }
+        return Set(order.prefix(fresh.count)) == fresh
+    }
+}
