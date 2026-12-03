@@ -671,7 +671,7 @@ final class CEFRuntime {
             gate: pumpGate
         )
         self.pump = pump
-        pump.start()
+        pump.start(shim: shim, environment: environment)
 
         // The profile root, the kept log, the person's ad blocker and the built-in manifest were read ahead off the
         // main thread (`prep`): no disk read here.
@@ -685,7 +685,9 @@ final class CEFRuntime {
             // Debug Settings (DEV and NIGHTLY), read when Chromium starts: on the first page, well after
             // the override file loaded; Release keeps the default.
             asyncLiveResize: true,
-            initialProfileDirectory: storage.initialProfileDirectory
+            initialProfileDirectory: storage.initialProfileDirectory,
+            // Latched at launch, before the first page (`DebugSettingsService.start`): the engine's in-tree switches.
+            inTreePages: InTreePages.shared.isRequested
         )
         // Chromium's key in cmux's own keychain item, never the shared "Chromium Safe Storage" one (CEFKeychainItem).
         let keychainItem = CEFKeychainItem.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier)
@@ -699,6 +701,7 @@ final class CEFRuntime {
         // What this launch actually used, for `debug.cef` (a bench arm reads it to prove its switch landed).
         launchSwitches = (switchSet.noFrameRateLimit ? CEFFramePacing.switches.sorted() : [])
             + (switchSet.forcesRendererAccessibility ? [CEFSwitches.forceRendererAccessibility] : [])
+            + switchSet.inTreeFrameSwitches
         if switchSet.forcesRendererAccessibility {
             logger.notice("page accessibility forced on from launch (\(AssistiveClientRequests.environmentKey, privacy: .public)=1)")
         }

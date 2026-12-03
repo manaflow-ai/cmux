@@ -484,24 +484,40 @@ fn an_expiry_any_path_notices_ends_the_guests_connection_and_stream() {
     let (mut ann, _) = bind(&mux, &share, &first, "share-noticed-ann");
     let (_bob, bound) = bind(&mux, &share, &second, "share-noticed-bob");
     assert_eq!(bound["ok"], true);
-    // Ann watches (the fake acpmux pushes to the first link only); Bob is bound, not attached.
+    // Ann watches; Bob is bound, not attached, so only Ann's attach link streams to a client.
     let attach = ann.request(json!({"cmd":"agent-session-attach", "surface":surface}));
     assert_eq!(attach["ok"], true, "{attach}");
     let shares = &mux.control_clients().agent_sessions.link_shares;
     shares.advance(Duration::from_secs(61));
-    // No verb yet: the next record does not reach Ann, whose stream ends.
-    fake.notify(
+    // No verb yet: the next record does not reach Ann, whose stream ends. acpmux sends it on every
+    // link of the session: the daemon's first link to the fake is not always Ann's attach (a link
+    // it opened and closed earlier made `notify` fail with a broken pipe on a loaded machine).
+    fake.notify_all(
         "_acpmux/event",
         json!({"sessionId": SESSION, "seq": 9, "at": 1, "dir": "mux", "kind": "user_message"}),
     );
-    let closed = ann.named_event("agent-session-closed", WAIT).expect("the stream ends");
+    let mut seen = Vec::new();
+    let closed = loop {
+        let event = ann.event(WAIT).expect("the stream ends");
+        if event["event"] == "agent-session-closed" {
+            break event;
+        }
+        seen.push(event);
+    };
     assert_eq!(closed["reason"], "share_ended");
-    assert!(ann.named_event("agent-session-record", Duration::from_millis(200)).is_none());
     assert_eq!(mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().len(), 2);
     // The owner's list notices the expiry first: both connections close, the timer is gone.
     assert_eq!(list(&mut owner)[0]["state"], "expired");
     wait_unbound(&mux, 0);
     assert!(shares.armed.lock().unwrap().is_none());
+    // All Ann got, to the end of her connection: the attach's own records (before or after its
+    // answer, as the connection's queues meet), never the record after the expiry. A time window
+    // after the close also returned an attach record its answer had buffered.
+    seen.extend(ann.lines_until_end(WAIT).expect("the list closes Ann's connection"));
+    let after_expiry = |line: &Value| {
+        line["event"] == "agent-session-record" && line["record"]["seq"] == json!(9)
+    };
+    assert!(!seen.iter().any(after_expiry), "the record after the expiry reached Ann: {seen:?}");
 }
 
 /// Creates and revokes racing on several connections leave the one timer at the earliest live
