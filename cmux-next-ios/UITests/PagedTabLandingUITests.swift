@@ -169,6 +169,10 @@ final class PagedTabLandingUITests: XCTestCase {
         shot(app, "dark-newtab-failed")
         record("CMUX_NEWTAB_NOW_FAIL failed=\(failed) active=\(local ?? "none")")
         XCTAssertTrue(failed, "the refused tab says so\n\(app.debugDescription)")
+        let reason = app.staticTexts["newTabNow.reason"].label
+        record("CMUX_NEWTAB_NOW_REASON \(reason)")
+        XCTAssertTrue(reason.contains("busy"), "the tab gives the Mac's reason: \(reason)")
+        XCTAssertTrue(app.buttons["newTabNow.retry"].label.contains("Try Again"), "Try Again is labelled")
         XCTAssertTrue(local?.hasPrefix("pending-") ?? false, "the refused tab stays, as opened here")
         let retry = app.buttons["newTabNow.retry"]
         XCTAssertTrue(retry.exists, "Try Again")
