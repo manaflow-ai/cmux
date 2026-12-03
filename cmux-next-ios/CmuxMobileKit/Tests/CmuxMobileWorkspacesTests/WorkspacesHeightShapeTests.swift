@@ -51,7 +51,7 @@ import UIKit
             // Two lines with a symbol icon, and with an emoji; an icon that is neither draws none.
             [model("sym", branch: "main", icon: "terminal"), model(long, directory: "~/p", icon: "hammer")],
             [model("plain", branch: "main", icon: "ab"), model("api2", branch: "main")],
-            [model("emo", branch: "main", icon: "🚀"), model(long, status: .needsYou, icon: "🧪")],
+            [model("emo", branch: "main", icon: "🚀"), model(long, icon: "🧪", status: .needsYou)],
         ]
         var heights: [AnyHashable: CGFloat] = [:]
         for group in groups {
