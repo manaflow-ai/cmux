@@ -408,7 +408,6 @@ extension CEFRuntime {
         let stopping = ContinuousClock.now
         shim.shutdown()
         state = .shutDown
-        engineStopped = true
         logger.notice("CEF shutdown complete: CefShutdown held the main thread \(ContinuousClock.now - stopping, privacy: .public)")
     }
 

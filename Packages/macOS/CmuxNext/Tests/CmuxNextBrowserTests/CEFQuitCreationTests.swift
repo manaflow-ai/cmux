@@ -210,7 +210,6 @@ import Testing
         await runtime.shutdown(timeout: .seconds(2), stopsEngine: false, beforeEngineStop: { SpyShim.calls.append("hide") })
 
         #expect(SpyShim.calls == ["flush", "hide"])
-        #expect(!runtime.engineStopped, "a skipped CefShutdown left Chromium running: the App's quit replies to AppKit as before")
     }
 
     /// The App's step before CefShutdown is async (it awaits the closing pages' drafts, cmuxterm-hq#11994):
@@ -229,8 +228,6 @@ import Testing
 
         #expect(SpyShim.calls == ["flush", "hide", "drained", "shutdown"])
         #expect(runtime.state == .shutDown)
-        // #70226: the App ends the process itself from here, with no run-loop pass for Chromium's queued timers.
-        #expect(runtime.engineStopped)
     }
 
     /// The spy's flush answer: the commit runs on another thread for `commitCost`, then Chromium's REPLY

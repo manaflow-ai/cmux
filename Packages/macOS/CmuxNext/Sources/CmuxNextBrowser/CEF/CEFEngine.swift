@@ -444,8 +444,4 @@ public final class CEFEngine: BrowserEngine {
     public func shutdown(timeout: Duration = .seconds(3), stopsEngine: Bool = true, beforeEngineStop: @MainActor () async -> Void) async {
         await CEFRuntime.shared.shutdown(timeout: timeout, stopsEngine: stopsEngine, beforeEngineStop: beforeEngineStop)
     }
-
-    /// CefShutdown ran: the process must not run another run-loop pass, whose timers Chromium queued would fire into its
-    /// freed objects (#70226: AppKit's terminate spins the run loop for its window state, SIGSEGV in CEF).
-    public var engineStopped: Bool { CEFRuntime.shared.engineStopped }
 }

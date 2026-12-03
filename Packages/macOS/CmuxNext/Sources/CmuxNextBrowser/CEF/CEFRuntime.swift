@@ -24,9 +24,6 @@ final class CEFRuntime {
     }
 
     var state: State = .idle
-    /// CefShutdown ran (quit's last engine step): Chromium's objects are gone, and any timer it queued on the run loop
-    /// (`performSelector:afterDelay:`) would fire into them (#70226). A skipped CefShutdown leaves it false.
-    private(set) var engineStopped = false
     private(set) var shim: CEFShimLibrary?
     /// Whether first-party pages serve the live web loop (``setLivePages(_:)``), kept until the shim loads.
     var livePages = false

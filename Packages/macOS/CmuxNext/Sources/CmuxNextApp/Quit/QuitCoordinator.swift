@@ -52,17 +52,6 @@ final class QuitCoordinator {
         await self?.services.cache.cef.shutdown(timeout: QuitDeadline.engineCloseWait, stopsEngine: self?.services.updater.relaunchingForUpdate != true, beforeEngineStop: { await self?.engineWillStop() }) // an update's relaunch skips CefShutdown (ask-ad4a68e740)
     }
 
-    /// Whether CefShutdown ran in this quit (tests replace it).
-    lazy var engineStopped: @MainActor () -> Bool = { [weak self] in self?.services.cache.cef.engineStopped ?? false }
-    /// The end of a quit whose CefShutdown ran (#70226): AppKit's terminate, after the reply, waits for its persistent window
-    /// state in a run-loop pass (`-[NSPersistentUIManager _waitForPendingChangesToFinish]`), and a timer Chromium queued
-    /// (`performSelector:afterDelay:`) fired there into the stopped engine: SIGSEGV in CEF. This ends the process as that
-    /// terminate would (willTerminate, then `exit(0)`) with no run-loop pass between. Tests replace it.
-    var endAfterEngineStop: @MainActor () -> Void = {
-        NotificationCenter.default.post(name: NSApplication.willTerminateNotification, object: NSApp)
-        exit(0)
-    }
-
     /// Right before CefShutdown, which never returned before the 4 s deadline in the quit hang files (cmuxterm-hq#8608, #11994): the windows
     /// go (a decided quit looks done), the drafts the closing pages queued reach disk, and the process ends `engineShutdownLimit` later.
     func engineWillStop(hide: () -> Void = { for window in NSApp?.windows ?? [] where window.isVisible { window.orderOut(nil) } }) async {
@@ -208,8 +197,6 @@ final class QuitCoordinator {
         DebugTimings.markLaunch("quit.marked")
         await quitSteps(choice).run(ends: choice.ends)
         DebugTimings.markLaunch("quit.replied")
-        // With Chromium stopped, no run-loop pass may follow (AppKit's terminate would spin one).
-        if engineStopped() { return endAfterEngineStop() }
         reply.send(true)
     }
 
