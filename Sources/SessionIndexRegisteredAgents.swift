@@ -825,12 +825,13 @@ extension SessionIndexStore {
         let path = (root as NSString).appendingPathComponent("conversation_summaries.db")
         guard FileManager.default.fileExists(atPath: path) else { return [:] }
         // The database is in WAL mode. While Antigravity has it open, its
-        // -wal file exists and a plain read-only open sees every commit. When
-        // Antigravity is not running the -wal and -shm files are gone, and a
+        // -wal and -shm files exist and a plain read-only open sees every
+        // commit. When Antigravity is not running both are gone, and a
         // read-only connection cannot create -shm, so every read fails. Only
         // then, with no writer, is the file opened as immutable. A failed read
-        // while a writer is around (busy, recovery) falls back to the prompts.
-        if FileManager.default.fileExists(atPath: path + "-wal") {
+        // while either file exists (busy, recovery) falls back to the prompts.
+        let fm = FileManager.default
+        if fm.fileExists(atPath: path + "-wal") || fm.fileExists(atPath: path + "-shm") {
             return readAntigravitySummaryTitles(filename: path, flags: SQLITE_OPEN_READONLY) ?? [:]
         }
         guard let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return [:] }
