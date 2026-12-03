@@ -1340,7 +1340,10 @@ def seed_tagents():
     if "/cmux-capture/slots/" in home or (opts.own_home and home and os.path.realpath(home) != os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)):
         # .zshrc: interactive shells only (a terminal's), not the app's own login-shell probes.
         with open(os.path.join(home, ".zshrc"), "a") as f:
-            f.write(f"\nexport PATH={shlex.quote(bindir)}:$PATH  # restore-journey\n")
+            # The log and helper too: a resume may start the stand-in by its interpreter and script
+            # rather than through the wrapper on PATH, and must still report.
+            f.write(f"\nexport PATH={shlex.quote(bindir)}:$PATH  # restore-journey\n"
+                    f"export RJ_AGENT_LOG={shlex.quote(os.path.join(opts.out, 'rj-agents.jsonl'))} RJ_CMUX_TUI={shlex.quote(tui)}  # restore-journey\n")
     else:
         say("  not a capture slot HOME: a new shell will not find the test CLIs (reboot rows will fail)")
     first = True
