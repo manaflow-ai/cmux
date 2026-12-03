@@ -755,6 +755,31 @@ try {
           await growProfiler.send("Profiler.enable");
           await growProfiler.send("Profiler.start");
         }
+        // GROW_SAMPLE=1 (diagnostic): the shown page's sampling heap profile 60 s into the grow, by allocating function.
+        const growSampler = process.env.GROW_SAMPLE === "1" ? pages.at(-1)!.cdp : undefined;
+        if (growSampler) await growSampler.send("HeapProfiler.startSampling", { samplingInterval: 65536 });
+        const growSample = growSampler
+          ? setTimeout(async () => {
+              try {
+                type Node = { callFrame: { functionName: string; url: string; lineNumber: number }; selfSize: number; children: Node[] };
+                const { profile: hp } = (await growSampler.send("HeapProfiler.getSamplingProfile")) as { profile: { head: Node } };
+                const by = new Map<string, number>();
+                const walk = (n: Node, path: string[]) => {
+                  const here = `${n.callFrame.functionName || "(anon)"} ${n.callFrame.url.split("/").pop()}:${n.callFrame.lineNumber}`;
+                  const next = [...path, here].slice(-3);
+                  if (n.selfSize) by.set(next.join(" < "), (by.get(next.join(" < ")) ?? 0) + n.selfSize);
+                  for (const c of n.children) walk(c, next);
+                };
+                walk(hp.head, []);
+                const total = [...by.values()].reduce((a, b) => a + b, 0);
+                console.log(`  GROW_SAMPLE ${name}: live sampled ${(total / 1048576).toFixed(1)} MB at 60 s`);
+                for (const [k, v] of [...by].sort((a, b) => b[1] - a[1]).slice(0, 25))
+                  console.log(`  GROW_SAMPLE ${name}: ${(v / 1048576).toFixed(1)} MB  ${k}`);
+              } catch (error) {
+                console.log(`  GROW_SAMPLE ${name}: failed ${String(error).slice(0, 200)}`);
+              }
+            }, 60_000)
+          : undefined;
         // Each 30 s of the grow: how far it got and what the renderers hold, so a grow that dies shows its curve.
         let grownTurns = 0;
         const growTrace = setInterval(() => {
