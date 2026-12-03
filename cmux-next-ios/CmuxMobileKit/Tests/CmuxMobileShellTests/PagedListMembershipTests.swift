@@ -157,6 +157,65 @@ import UIKit
         #expect(host.rows(inSection: "b") == host.b.map(\.id))
     }
 
+    /// A list that holds reorders (`.pagedHoldsReorders()`), mid-fling: a row from a page not read yet
+    /// moves to its section's top, above the reader. It waits with the order, as a reorder does (no
+    /// snapshot while the list moves), the rows shown take their values in place, and it lands when
+    /// the list rests with the row being read where it was.
+    @Test func anArrivalAboveTheReaderWaitsForRestWhenReordersAreHeld() throws {
+        let host = Host()
+        host.controller.holdsReorders = true
+        host.show()
+        host.settle()
+        host.place(150, below: 40)
+        let held = host.controller.heldArrivalsAbove
+        let inPlace = host.controller.inPlaceApplies
+        let edits = host.controller.membershipApplies
+        let full = host.controller.fullApplies
+        host.list.deceleratesInTests = true
+        host.list.contentOffset.y += 8
+        host.list.layoutIfNeeded()
+        let before = try #require(host.top(152))
+        host.b.insert(Row(id: 1000), at: 0)
+        host.show()
+        host.list.layoutIfNeeded()
+        #expect(host.controller.heldArrivalsAbove == held + 1, "the arrival above the reader did not wait")
+        #expect(host.controller.inPlaceApplies == inPlace + 1, "the rows shown did not update in place")
+        #expect(host.controller.membershipApplies == edits && host.controller.fullApplies == full, "a snapshot applied while the list moved")
+        #expect(!host.rows(inSection: "b").contains(1000))
+        let held1 = try #require(host.top(152))
+        #expect(abs(held1 - before) <= 0.5, "the row being read moved \(held1 - before) pt while the arrival waited")
+        // The fling ends: the rest check lands it within its 0.1 s window.
+        host.list.deceleratesInTests = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        host.settle()
+        #expect(host.rows(inSection: "b").first == 1000, "the arrival did not land at rest")
+        let after = try #require(host.top(152))
+        #expect(abs(after - before) <= 0.5, "the row being read moved \(after - before) pt as the arrival landed")
+    }
+
+    /// The same list, mid-fling: a row that arrives below the reader applies at once.
+    @Test func anArrivalBelowTheReaderAppliesAtOnceWhenReordersAreHeld() throws {
+        let host = Host()
+        host.controller.holdsReorders = true
+        host.show()
+        host.settle()
+        host.place(150, below: 40)
+        let held = host.controller.heldArrivalsAbove
+        host.list.deceleratesInTests = true
+        defer { host.list.deceleratesInTests = false }
+        host.list.contentOffset.y += 8
+        host.list.layoutIfNeeded()
+        let before = try #require(host.top(152))
+        let at = try #require(host.b.firstIndex { $0.id == 160 })
+        host.b.insert(Row(id: 2000), at: at)
+        host.show()
+        host.list.layoutIfNeeded()
+        #expect(host.controller.heldArrivalsAbove == held)
+        #expect(host.rows(inSection: "b").contains(2000), "the arrival below the reader waited")
+        let after = try #require(host.top(152))
+        #expect(abs(after - before) <= 0.5, "the row being read moved \(after - before) pt")
+    }
+
     /// A row that comes into view, more rows than the edit takes, or a row that leaves one section for
     /// another take the full path: the snapshot rebuilt and the reader restored from its anchor.
     @Test func aRowInViewOrManyRowsTakeTheFullPath() throws {

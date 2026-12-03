@@ -200,7 +200,10 @@ the shift measure counts it as explained, and the place it ends at is kept.
   the list; the rows' values and the headers update in place. It lands in one pass when the list rests
   (the scroll's end callbacks, or a 0.1 s rest check for a scroll that ends with none). At rest at the
   top the rows slide to their places (none with Reduce Motion); below it the row being read stays put.
-  Rows that arrive or leave apply at once.
+  Rows that arrive only above the reader while the list moves (the sections the same, rows that leave
+  out of view: a busy Mac's row from a page not read yet moving to the top of Recent) wait with the
+  order and land at rest the same way, as the old Workspaces list, which held every row, held them.
+  Rows that arrive at or below the reader, and arrivals at rest, apply at once.
 - **Live values.** An update that changes only rows' values (no row comes, leaves or moves, no header,
   footer or edge changes) draws the changed rows in place, in the cells on screen and the ones the
   collection view prepared ahead: no snapshot, no diff, no layout pass and no reader anchor for it (a
