@@ -2590,7 +2590,7 @@ class IsolatedHarnessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             prepared = object()
-            env = {"HOME": str(out / "home"), "CFFIXED_USER_HOME": str(out / "home")}
+            env = git_fixture_env.fixture_env({"HOME": str(out / "home"), "CFFIXED_USER_HOME": str(out / "home")})
             seen = {}
             class Runner:
                 def __init__(self, *args):

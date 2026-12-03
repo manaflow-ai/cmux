@@ -70,3 +70,44 @@ fn an_underline_keeps_its_line() {
     sgr(&mut out, Style { attrs: UNDERLINE, ..Style::PLAIN });
     assert_eq!(out, "\x1b[0;4m");
 }
+
+/// The 958-test agent set's full-screen frames parity failure (2026-12-03, 2 of 10 runs): a span
+/// holds cells of one style, and a blank cell's foreground is not compared, so a wide glyph's empty
+/// right cell kept another style and began the next span. The glyph went alone, then the next span
+/// wrote a space on its right half, which erases a wide glyph: the viewer showed "00057" and two
+/// blanks where the screen had "かな". Drawn in a real terminal, every glyph stays.
+#[test]
+fn a_wide_glyph_whose_right_cell_begins_the_next_span_stays() {
+    let underline = Style { attrs: UNDERLINE, ..Style::PLAIN };
+    let tail = Style { fg: Color::Palette(73), ..underline };
+    let cell = |text: &str, style| Cell { text: text.to_owned(), style };
+    let delta = Delta {
+        seq: 0,
+        at_ms: 0,
+        shift: 0,
+        spans: vec![
+            Span::Set {
+                row: 0,
+                col: 0,
+                cells: vec![cell("0", Style::PLAIN), cell(" ", Style::PLAIN)],
+            },
+            Span::Set { row: 0, col: 2, cells: vec![cell("\u{304b}", underline)] },
+            Span::Set { row: 0, col: 3, cells: vec![cell("", tail), cell("\u{306a}", tail)] },
+            Span::Set { row: 0, col: 5, cells: vec![cell("", underline)] },
+            Span::Set {
+                row: 0,
+                col: 6,
+                cells: vec![cell(" ", Style::PLAIN), cell("p", Style::PLAIN)],
+            },
+        ],
+    };
+    let frame = Frame { frame: 1, base: None, data: delta.encode() };
+    let bytes = frame_bytes(&frame, 2, Cursor::default()).unwrap();
+    let mut term =
+        ghostty_vt::Terminal::new(16, 2, 100_000, ghostty_vt::Callbacks::default()).unwrap();
+    term.vt_write(&bytes);
+    let row = term.screen_row_text(0).unwrap();
+    let text: String = row.cells.iter().map(|cell| cell.text.as_str()).collect();
+    assert_eq!(text, "0 \u{304b}\u{306a} p", "{:?}", String::from_utf8_lossy(&bytes));
+    // The phone's AgentCLIHybridFrameTests checks its own renderer against these bytes.
+}

@@ -37,6 +37,20 @@ REPO = HERE.parent.parent
 MANIFEST = HERE / "flows.json"
 MANIFEST_PATH = "cmux-next-ios/FlowSuite/flows.json"
 REGRESSION_ROWS = 20
+README = HERE / "README.md"
+
+
+def readme_regression_rows(text: str) -> set[int]:
+    """The numbered rows of README.md's regressions table (a `#PR` row is not numbered)."""
+    rows, inside = set(), False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            inside = line.strip() == "## Regressions this suite covers"
+            continue
+        m = re.match(r"\|\s*(\d+)\s*\|", line) if inside else None
+        if m:
+            rows.add(int(m.group(1)))
+    return rows
 
 
 @functools.lru_cache(maxsize=None)
@@ -237,7 +251,10 @@ def check(manifest: dict, root: Path = REPO) -> list[str]:
     if len(ids) != len(set(ids)):
         problems.append("duplicate flow ids")
     rows = {s for f in manifest["flows"] for s in f.get("source", []) if s.startswith("regression:")}
-    for n in range(1, REGRESSION_ROWS + 1):
+    # Rows 1-20 (some only in REGRESSIONS-2026-11.md) and every numbered row the README's table adds.
+    readme = root / "cmux-next-ios/FlowSuite/README.md"
+    listed = readme_regression_rows(readme.read_text()) if readme.exists() else set()
+    for n in sorted(set(range(1, REGRESSION_ROWS + 1)) | listed):
         if f"regression:{n}" not in rows:
             problems.append(f"regression row {n} has no flow")
     if manifest.get("compile", {}).get("ffi_closure") and (root / ".git").exists() and not ffi_closure(root)[0]:

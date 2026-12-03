@@ -519,7 +519,7 @@ public final class AgentPaneView: NSView {
     public override func layout() {
         super.layout()
         if projectPaletteID != nil { onProjectPaletteLayout?() }
-        let frame = topBar.pageFrame(in: bounds)
+        let frame = topBar.placeBar(pageIn: bounds)
         // A held page has the size its pane rests at, once: a pane on a spring gives it no size it leaves again.
         let shown = holdsPageAway ? heldPageFrame(of: frame) : frame
         if let page {
@@ -742,10 +742,10 @@ public final class AgentPaneView: NSView {
         if let page = self.page { page.evaluate(script) } else { self.webView.evaluateJavaScript(script, completionHandler: nil) }
     }
 
-    /// Focus Location Bar on a new tab page: the field takes the keyboard and
-    /// selects its text, wherever focus was on the page. The page takes the window's keyboard first:
-    /// a Chromium page whose window lost the keys had the field focused and typed nowhere.
+    /// Focus Location Bar on a new tab page: the omnibar row's field over it (``AgentPaneTopBar``), else the page's field,
+    /// text selected; the page takes the window's keys first (a Chromium page without them typed nowhere).
     public func focusLocation() {
+        if topBar.focusLocation() { return }
         focusChat()
         deliver([.focusLocation], scripts: ["window.dispatchEvent(new Event('acpmux-focus-location'))"])
     }

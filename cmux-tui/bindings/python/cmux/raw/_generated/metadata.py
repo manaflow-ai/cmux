@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = 'fa9387365fde79be3c9b25175c93da9dce35cade2e16a46d424a717d6e6ca994'
+IR_SHA256 = '92b7293ac6a562399452fd3771491bc6d14bdf1533034662bcc0b9cd9267c580'
 
 
 @dataclass(frozen=True)
@@ -4116,6 +4116,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'engine': CommandFieldMetadata(None, None),
             'favicon_url': CommandFieldMetadata(None, None),
             'owner': CommandFieldMetadata(None, None),
             'profile_id': CommandFieldMetadata(None, None),
