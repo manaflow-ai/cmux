@@ -96,7 +96,7 @@ import Testing
     private static func chrome(clock: ManualClock) -> (BrowserChromeView, NSWindow, MockBrowserTab) {
         let tab = BrowserChromeTabHooksTests.tab("a.example")
         let chrome = BrowserChromeView(tab: tab)
-        chrome.noticeClock = clock
+        chrome.pageOverlays.clock = clock
         return (chrome, BrowserChromeTabHooksTests.shown(chrome), tab)
     }
 

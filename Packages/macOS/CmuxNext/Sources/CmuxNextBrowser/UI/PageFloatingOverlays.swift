@@ -66,6 +66,9 @@ final class PageFloatingOverlays {
     private var pagesObserver: (any NSObjectProtocol)?
     /// Where `browserChildWindowPagesNeedUpdate` arrives (the default center; a test injects its own).
     private let notifications: NotificationCenter
+    /// The clock the cards that end on their own run on (the notice: ``BrowserNoticeView/shownDuration``);
+    /// a test injects a manual one.
+    var clock: any Clock<Duration> = ContinuousClock()
 
     init(page: NSView, notifications: NotificationCenter = .default) {
         self.page = page

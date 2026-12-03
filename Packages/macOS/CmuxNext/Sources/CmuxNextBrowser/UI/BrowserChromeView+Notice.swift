@@ -54,7 +54,7 @@ extension BrowserChromeView {
     }
 
     private func makeNotice() -> BrowserNoticeView {
-        let notice = BrowserNoticeView(clock: noticeClock)
+        let notice = BrowserNoticeView(clock: pageOverlays.clock)
         notice.onClose = { [weak self] in self?.hideNotice() }
         // Its time ended: it fades as the close button does, unless another notice took its place since.
         notice.onTimeout = { [weak self, weak notice] in

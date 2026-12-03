@@ -94,8 +94,6 @@ public final class BrowserChromeView: NSView {
     private let promptDialogs = BrowserPromptDialogs()
     let pageStatus = PageStatusViews()
     lazy var pageOverlays = PageFloatingOverlays(page: contentContainer)
-    /// The clock the page notice's time runs on (``BrowserNoticeView/shownDuration``); tests inject a manual one.
-    var noticeClock: any Clock<Duration> = ContinuousClock()
     /// The verification code suggestion under a page's code field, made on first use.
     var verificationSuggestionsIfMade: VerificationSuggestionController?
     /// Bound in setup (first read there), never an IUO.
