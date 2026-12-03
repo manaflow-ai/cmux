@@ -1,0 +1,150 @@
+name: cmux-next objc selector probe heal
+
+# A person's pull request into feat-cmux-next skips the `cmux-next crash-class rules` step (the agent gate,
+# scripts/ci/pr_author.py), so a new `super.<member>` call it adds can land with no entry in
+# scripts/cmux-next/objc-selector-table.json. The feat-cmux-next push run then goes red with "probe needed"
+# until someone runs `check-objc-selectors.py --probe --write` on a Mac (cmux#73449 and #73738 did it by hand,
+# and the red came back three times on 2026-12-03). This workflow heals that red at the source: on a push whose
+# check reports "probe needed", a fleet Mac asks its Objective-C runtime (pure Python ctypes, seconds, no Xcode)
+# and the cmux bot opens a pull request carrying only the table, which normal landing merges on green. A probe
+# that finds a selector the superclass does NOT answer records `false`; that pull request then stays red on the
+# crash-class step, which is the real crash the rule exists to catch, and a person or lane fixes the call.
+on:
+  push:
+    branches:
+      - feat-cmux-next
+    paths:
+      - "Packages/macOS/CmuxNext/Sources/**"
+      - "scripts/cmux-next/check-objc-selectors.py"
+      - "scripts/cmux-next/objc-selector-table.json"
+      - ".github/workflows/cmux-next-objc-probe-heal.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: cmux-next-objc-probe-heal
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    name: objc selector probe needed?
+    if: ${{ github.repository_owner == 'manaflow-ai' }}
+    runs-on: cmux-linux
+    timeout-minutes: 5
+    outputs:
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            Packages/macOS/CmuxNext/Sources
+            scripts/cmux-next
+          sparse-checkout-cone-mode: false
+
+      - name: Run the selector check
+        id: check
+        run: |
+          set -uo pipefail
+          python3 -I scripts/cmux-next/check-objc-selectors.py > "$RUNNER_TEMP/out.txt" 2>&1
+          cat "$RUNNER_TEMP/out.txt"
+          if grep -q ': probe needed; ' "$RUNNER_TEMP/out.txt"; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+            echo "The selector table lacks keys a super call needs; the probe job records them." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  probe:
+    name: objc selector probe and table pull request
+    needs: detect
+    if: ${{ needs.detect.outputs.needed == 'true' }}
+    # A light Python job on the shared macOS 26 pool: glaeda packs it by cores beside other jobs.
+    runs-on: ${{ fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    timeout-minutes: 10
+    steps:
+      - name: Mint the cmux-bot token
+        id: cmux-bot-token
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            Packages/macOS/CmuxNext/Sources
+            scripts/cmux-next
+          sparse-checkout-cone-mode: false
+
+      - name: Skip when a table pull request is already open
+        id: open
+        env:
+          GH_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          url="$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=feat-cmux-next&per_page=100" \
+            --jq '[.[] | select(.head.ref | startswith("lane/objc-probes-auto-"))][0].html_url // empty')"
+          if [ -n "$url" ]; then
+            echo "A selector table pull request is open: $url; its landing (merged with this tip) heals the red." >> "$GITHUB_STEP_SUMMARY"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Probe this Mac's Objective-C runtime
+        if: ${{ steps.open.outputs.skip != 'true' }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I scripts/cmux-next/check-objc-selectors.py --probe --write
+          /usr/bin/python3 -I scripts/cmux-next/check-objc-selectors.py || true
+          git diff --stat
+
+      - name: Open the table pull request
+        if: ${{ steps.open.outputs.skip != 'true' }}
+        env:
+          APP_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          table=scripts/cmux-next/objc-selector-table.json
+          if git diff --quiet -- "$table"; then
+            echo "The probe changed nothing in the table." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          short="${GITHUB_SHA:0:12}"
+          branch="lane/objc-probes-auto-$short"
+          version="$(sw_vers -productVersion)"
+          git config user.name "cmux-bot"
+          git config user.email "cmux-bot@users.noreply.github.com"
+          git checkout -q -b "$branch"
+          git add -- "$table"
+          title="cmux-next: record objc selector probes the feat-cmux-next tip lacks ($short)"
+          git commit -q -m "$title" -m "check-objc-selectors.py --probe --write on macOS $version (cmux-next-objc-probe-heal.yml)."
+          auth="$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git push --force --quiet "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$branch"
+          cat > "$RUNNER_TEMP/body.md" <<EOF
+          \`cmux-next crash-class rules\` reports \`probe needed\` on feat-cmux-next at $GITHUB_SHA: a \`super\` call landed with no entry in \`$table\` (a person's pull request skips that step).
+
+          This pull request is \`check-objc-selectors.py --probe --write\` run by [cmux-next-objc-probe-heal.yml]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) on macOS $version. It changes only the table. A key the runtime does not answer is recorded \`false\` and keeps this pull request red: that call is a real unrecognized-selector crash to fix.
+
+          Base-red-sig: probe needed; run scripts/cmux-next/check-objc-selectors.py --probe --write
+          Base-red-job: cmux-next crash-class rules
+
+          ## Changelog
+
+          none
+          EOF
+          export GH_TOKEN="$APP_TOKEN"
+          url="$(gh api -X POST "repos/$GITHUB_REPOSITORY/pulls" -f head="$branch" -f base=feat-cmux-next \
+            -f title="$title" -F "body=@$RUNNER_TEMP/body.md" --jq .html_url)"
+          echo "Opened $url" >> "$GITHUB_STEP_SUMMARY"
