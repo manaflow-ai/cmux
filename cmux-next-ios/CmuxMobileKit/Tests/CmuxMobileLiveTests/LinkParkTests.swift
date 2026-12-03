@@ -118,19 +118,33 @@ private final class ParkingDialer: MacLinkDialer, @unchecked Sendable {
     }
 
     /// On a timeout the failure says what the link was doing and how often this wait ran: few
-    /// polls in 20 s is a starved main actor, many polls with the dial never adopted is a starved
+    /// polls is a starved main actor, many polls with the dial never adopted is a starved
     /// task pool or a lost transition (kit jobs 140846163318, 140932566951).
+    ///
+    /// `within` counts only the time this wait was running. A poll that comes back late was not
+    /// scheduled: the main actor was busy with other suites, or the whole test process stopped
+    /// (run 46222499828 logged nothing on any thread for 9 s and polled once in 22 s, link
+    /// connected, heartbeat never begun). Each poll is charged at most `pollCharge`, so a stall
+    /// does not use up the budget a lost transition is judged by. `ceiling` bounds the wall time,
+    /// under the 60 s test time limit, so a real hang still fails here with the link's state.
     private func eventually(_ state: @autoclosure () -> String, _ condition: () -> Bool, within: Duration = .seconds(20),
+                            ceiling: Duration = .seconds(50),
                             sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        let pollCharge = Duration.milliseconds(100)
         let start = ContinuousClock.now
-        let deadline = start + within
+        var last = start
+        var charged = Duration.zero
         var polls = 0
-        while !condition(), ContinuousClock.now < deadline {
+        while !condition(), charged < within, start.duration(to: .now) < ceiling {
             try await Task.sleep(for: .milliseconds(5))
+            let now = ContinuousClock.now
+            charged += min(last.duration(to: now), pollCharge)
+            last = now
             polls += 1
         }
         let waited = start.duration(to: .now)
-        try #require(condition(), "Timed out waiting for test setup or transition after \(waited), \(polls) polls: \(state())",
+        try #require(condition(),
+                     "Timed out waiting for test setup or transition after \(waited) (\(charged) scheduled), \(polls) polls: \(state())",
                      sourceLocation: sourceLocation)
     }
 

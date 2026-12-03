@@ -144,7 +144,7 @@ import Testing
         let hub = AcpmuxHub()
         let first = Channel(mac)
         await hub.bind(first)
-        _ = await hub.waitUntilReady(timeout: wait, clock: ContinuousClock())
+        _ = await hub.waitUntilReady(timeout: wait, clock: ScheduledTimeClock())
         await hub.restOfList?.value
         return (hub, first)
     }
@@ -164,7 +164,7 @@ import Testing
             mac.remove("s\(chats - 1)")
             mac.forget()
             await hub.bind(Channel(mac))
-            #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock()))
+            #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ScheduledTimeClock()))
             let connect = (mac.methods, mac.rowsRead)
             #expect(hub.listWhole)
             #expect(hub.sessions.count == chats - 1)

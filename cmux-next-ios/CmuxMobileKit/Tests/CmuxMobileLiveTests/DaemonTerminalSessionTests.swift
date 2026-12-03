@@ -1733,6 +1733,12 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
     /// What the recovery bounds tell apart: reattaching by itself (quiet: within a second when
     /// closed, about 2-5 s when silent, the liveness check's waits) from the 30 s lag Leo saw,
     /// which waited for someone to reconnect. The `TERMRECOVER` lines keep the quiet numbers.
+    /// By design a silent channel reattaches within about 6 s: the 3 s quiet wait, a 250 ms
+    /// tick, the 2 s ping timeout, then the backoff and the attach. The check runs on the main
+    /// actor, which every suite in the kit shares: ios-fast run 46241493786 read a silent idle
+    /// reattach at 16 627 ms wall time with no runner stall (scheduled time agreed). So the
+    /// bound counts the main actor's turns (`ScheduledStopwatch(onMainActor: true)`), and the
+    /// line prints the wall time too.
     static let lag: Duration = .seconds(30)
     static let byItself = 15_000
 
@@ -1793,11 +1799,13 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
 
         let mark = events.count
         let start = ContinuousClock.now
+        let scheduled = ScheduledStopwatch(onMainActor: true)
         await channels.last?.close(code: "eof", reason: "daemon channel ended")
         #expect(try await poll(Self.setup) { !session.isAttached })
         let back = try await poll(Self.lag) { session.isAttached }
-        let took = Self.ms(ContinuousClock.now - start)
-        print("TERMRECOVER mode=closed ms=\(back ? String(took) : "never(>30000)")")
+        let wall = Self.ms(ContinuousClock.now - start)
+        let took = Self.ms(scheduled.elapsed)
+        print("TERMRECOVER mode=closed ms=\(back ? String(took) : "never(>30000)") wall_ms=\(wall)")
         #expect(back, "a closed channel under a live link never reattached by itself")
         guard back else { return }
         #expect(took < Self.byItself, "reattach took \(took) ms")
@@ -1832,10 +1840,12 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
         dead.mute()
         let mark = events.count
         let start = ContinuousClock.now
+        let scheduled = ScheduledStopwatch(onMainActor: true)
         session.send(Data("x".utf8))
         let back = try await poll(Self.lag) { attaches(daemon) >= 2 && session.isAttached }
-        let took = Self.ms(ContinuousClock.now - start)
-        print("TERMRECOVER mode=silent-send ms=\(back ? String(took) : "never(>30000)")")
+        let wall = Self.ms(ContinuousClock.now - start)
+        let took = Self.ms(scheduled.elapsed)
+        print("TERMRECOVER mode=silent-send ms=\(back ? String(took) : "never(>30000)") wall_ms=\(wall)")
         #expect(back, "a silent channel under a live link never reattached by itself")
         guard back else { return }
         #expect(took < Self.byItself, "reattach took \(took) ms")
@@ -1865,9 +1875,11 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
         let dead = try #require(channels.last as? MutableChannel)
         dead.mute()
         let start = ContinuousClock.now
+        let scheduled = ScheduledStopwatch(onMainActor: true)
         let back = try await poll(Self.lag) { attaches(daemon) >= 2 && session.isAttached }
-        let took = Self.ms(ContinuousClock.now - start)
-        print("TERMRECOVER mode=silent-idle ms=\(back ? String(took) : "never(>30000)")")
+        let wall = Self.ms(ContinuousClock.now - start)
+        let took = Self.ms(scheduled.elapsed)
+        print("TERMRECOVER mode=silent-idle ms=\(back ? String(took) : "never(>30000)") wall_ms=\(wall)")
         #expect(back, "a silent idle channel under a live link never reattached by itself")
         guard back else { return }
         #expect(took < Self.byItself, "reattach took \(took) ms")
