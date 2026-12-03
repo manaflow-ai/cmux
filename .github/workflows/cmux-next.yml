@@ -871,7 +871,9 @@ env:
 
 concurrency:
   # Why: note-367
-  group: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || github.event_name == 'workflow_dispatch' && inputs.same_tree_sha == '' && inputs.dev_daily != true && github.ref != 'refs/heads/feat-cmux-next' && !startsWith(github.ref, 'refs/heads/next-batch/') && format('cmux-next-dispatch-{0}', github.ref) || format('cmux-next-{0}', github.event.pull_request.number || github.run_id) }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  # Two dispatchers can both win the run-list race. Let different tip SHAs overlap and let the first
+  # run on a SHA finish; the next run reads its verdict before asking for a Mac.
+  group: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && inputs.tip_swift_suite == true && format('cmux-next-tip-swift-{0}', github.sha) || github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || github.event_name == 'workflow_dispatch' && inputs.same_tree_sha == '' && inputs.dev_daily != true && github.ref != 'refs/heads/feat-cmux-next' && !startsWith(github.ref, 'refs/heads/next-batch/') && format('cmux-next-dispatch-{0}', github.ref) || format('cmux-next-{0}', github.event.pull_request.number || github.run_id) }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && inputs.same_tree_sha == '' && inputs.dev_daily != true && github.ref != 'refs/heads/feat-cmux-next' && !startsWith(github.ref, 'refs/heads/next-batch/') }}
 
 # Why: note-553
@@ -917,6 +919,42 @@ jobs:
     outputs:
       current: ${{ steps.head.outputs.current }}
     steps:
+      - name: Check whether this Swift tip already has a verdict
+        id: tip-swift-admission
+        if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && inputs.tip_swift_suite == true && github.run_attempt == 1 }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          retries: 0
+          script: |
+            const repo = context.repo;
+            const title = `cmux-next tip Swift suite · ${context.sha}`;
+            try {
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                ...repo, workflow_id: 'cmux-next.yml', event: 'workflow_dispatch', branch: 'feat-cmux-next',
+                head_sha: context.sha, status: 'completed', per_page: 20, request: { timeout: 10000 },
+              });
+              const candidates = data.workflow_runs.filter(run =>
+                run.id !== context.runId && run.head_sha === context.sha && run.display_title === title);
+              for (const run of candidates.slice(0, 4)) {
+                const { data: report } = await github.rest.actions.listJobsForWorkflowRun({
+                  ...repo, run_id: run.id, filter: 'latest', per_page: 100, request: { timeout: 10000 },
+                });
+                const covered = report.jobs.some(job => job.status === 'completed' && (
+                  job.name === 'cmux-next swift test' && (job.conclusion === 'success' ||
+                    job.conclusion === 'failure' && (job.steps || []).some(step =>
+                      step.conclusion === 'failure' && /^(Build package and tests|Run |Test |Script tests)/.test(step.name))) ||
+                  job.name === 'cmux-next swift test (build fleet)' && (job.steps || []).some(step =>
+                    step.name === 'Record Swift fleet verdict' && step.conclusion === 'success')
+                ));
+                if (covered) {
+                  core.setOutput('covered', 'true');
+                  core.notice(`Swift tip ${context.sha} already has a verdict in run ${run.id}.`);
+                  break;
+                }
+              }
+            } catch (error) {
+              core.warning(`Could not read the prior Swift tip verdict; keeping Mac work enabled: ${error.message}`);
+            }
       - name: Check whether this push is still the branch head
         id: head
         env:
@@ -927,10 +965,13 @@ jobs:
           SERVER_URL: ${{ github.server_url }}
           GH_TOKEN: ${{ github.token }}
           POSTMERGE_BATCH_RUN: ${{ needs.postmerge-batch.outputs.run }}
+          SWIFT_TIP_COVERED: ${{ steps.tip-swift-admission.outputs.covered }}
         run: |
           set -euo pipefail
           current=true
-          if [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next && "$POSTMERGE_BATCH_RUN" == false ]]; then
+          if [[ "$SWIFT_TIP_COVERED" == true ]]; then
+            current=false
+          elif [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next && "$POSTMERGE_BATCH_RUN" == false ]]; then
             current=false
             echo "CI_POSTMERGE_BATCH: $SHA is inside a taken batch window; its window's run covers it."
           elif [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next ]]; then
@@ -3952,6 +3993,9 @@ jobs:
           SWIFT_PRIORITY_FILTER: ${{ needs.path_route.outputs.swift_priority_filter }}
           XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
         run: bash scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh
+      - name: Record Swift fleet verdict
+        if: ${{ !cancelled() && inputs.tip_swift_suite == true && (steps.run.outputs.verdict == 'pass' || steps.run.outputs.verdict == 'fail') }}
+        run: echo 'The Swift suite finished on the build fleet.'
 
   swift-test:
     needs: [path_route, macos-placement, push-head-preflight, web-bundles, swift-test-fleet]
