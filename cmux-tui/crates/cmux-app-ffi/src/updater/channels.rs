@@ -255,7 +255,7 @@ pub fn nightly_feed_only<'a>(
 }
 
 /// What `channels.tracks` reads.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TracksInput {
     pub index: Vec<IndexEntry>,
