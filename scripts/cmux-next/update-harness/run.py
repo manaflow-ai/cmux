@@ -533,6 +533,12 @@ def read_feed_reads(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--app", required=True)
+    ap.add_argument("--to-app", help="the app the update installs (v2), for an old -> new update between two builds of "
+                                     "the same tag; default: a copy of --app")
+    ap.add_argument("--activate", action="store_true",
+                    help="v1 may activate (no CMUX_NEXT_NO_ACTIVATE), as an app a person clicks Restart to Update in")
+    ap.add_argument("--fixture", help="a Python file with prepare(ctx), clicked(ctx) and after(ctx): windows, chats and "
+                                      "drafts set up before the click and read back after the relaunch")
     ap.add_argument("--tag", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--port", type=int, default=0, help="loopback port for the appcast (default: a free one)")
@@ -649,7 +655,9 @@ def main():
         teardowns[0].install()
         public_key = run(["swift", os.path.join(HERE, "keys.swift"), "generate", keys])
         run(["/usr/bin/ditto", a.app, v1])
-        run(["/usr/bin/ditto", a.app, v2])
+        run(["/usr/bin/ditto", a.to_app or a.app, v2])
+        if a.to_app:
+            result["v1_commit"], result["v2_commit"] = bundle_commit(v1), bundle_commit(v2)
         if a.handoff:
             commit = bundle_commit(v2)
             bin2 = os.path.join(v2, "Contents/Resources/bin")
@@ -728,6 +736,8 @@ def main():
         env = {"HOME": home, "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
                "SHELL": "/bin/zsh", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1",
                "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_DEV_BACKEND_MODE": "local"}
+        if a.activate:
+            env.pop("CMUX_NEXT_NO_ACTIVATE")
         if a.feed_latency_ms:
             # The app's own feed reads (the install click's, the read ahead) go to the loopback feed
             # too, not only Sparkle's: the pinned test feed (`UpdaterService.restorePinnedTestFeed`),
@@ -901,12 +911,24 @@ def main():
             log("staged check", json.dumps(result["staged_check"]))
             if not status.get("badge") or not answered:
                 raise SystemExit("a check while the update waits did not keep the staged update card")
+        fixture_ctx = None
+        if a.fixture:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("update_fixture", a.fixture)
+            fixture = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(fixture)
+            fixture_ctx = {"sock": sock, "out": out, "work": work, "v1": v1, "v1_pid": v1_pid, "agents": agents,
+                           "terminals": terminals, "log": log, "rpc": rpc, "marks_path": marks_path,
+                           "acp_home": acp_home, "session": f"cmux-app-{slug}", "result": result}
+            result["fixture_before"] = fixture.prepare(fixture_ctx)
         install_action = ATTEMPT_ACTION if a.scenario == "attempt-staged" else INSTALL_ACTION
         if "asked" in result and a.scenario is None:
             # The answer to the ready step: the Update Ready card's Restart to Update.
             install_action = "debug.updater press restart"
         result["install_action"] = install_action
         t_send = time.time()
+        if fixture_ctx is not None:
+            fixture.clicked(fixture_ctx, t_send)
         if install_action == "debug.updater press restart":
             reply = rpc(sock, "debug.updater", {"action": "press", "button": "restart"})
         else:
@@ -963,6 +985,10 @@ def main():
         with open(os.path.join(v1, "Contents/Info.plist"), "rb") as f:
             result["installed_build"] = plistlib.load(f)["CFBundleVersion"]
         click = first(rows, "install_clicked", pid=v1_pid)["unix_ms"]
+        if fixture_ctx is not None:
+            # Before the session checks release the agents' FIFOs: the drafts and turns are read while they wait.
+            fixture_ctx.update(v2_pid=v2_pid, click_unix_ms=click, t_exit=t_exit, rows=rows)
+            result["fixture_after"] = fixture.after(fixture_ctx)
         if a.handoff:
             handed = marks.wait(lambda rows: first(rows, "launch.daemon_version_handoff", not_pid=v1_pid), 60)
             result["daemon_handoff_mark"] = bool(handed)
