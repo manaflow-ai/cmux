@@ -245,6 +245,10 @@ final class RemoteTmuxController {
         // drains, and the deadline can land there. Its caller has already been told the attach
         // failed, so nothing may be launched or replaced from here on.
         try Task.checkCancellation()
+        // `attach` hands back a live connection it finds cached, and that one belongs to whoever
+        // started it, another attach or a mirror.
+        let reused = connectionsByHostSession[Self.connectionKey(host: host, sessionName: sessionName)]
+            .map { !$0.exited } ?? false
         let connection = try attach(
             host: host,
             sessionName: sessionName,
@@ -253,7 +257,10 @@ final class RemoteTmuxController {
         // A cancelled wait answers false, but control mode can win that race. A connection the
         // caller no longer expects must not stay cached and mirroring either.
         guard await connection.waitUntilConnected(), !Task.isCancelled else {
-            stopCachedConnectionIfCurrent(connection, host: host, sessionName: sessionName)
+            // Only a connection this attach launched, or one that has ended, is its to stop.
+            if !reused || connection.exited {
+                stopCachedConnectionIfCurrent(connection, host: host, sessionName: sessionName)
+            }
             try Task.checkCancellation()
             throw RemoteTmuxError.unreachable("tmux control stream ended before attach for \(host.destination)")
         }
