@@ -6,6 +6,7 @@ import CmuxNextBrowser
 import CmuxNextBrowserHistory
 import CmuxNextBrowserTabs
 import CmuxNextDaemon
+import CmuxNextDesignTokens
 import CmuxNextMacScreen
 import CmuxNextNowPlaying
 import CmuxNextPages
@@ -257,7 +258,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
     }
 
     /// Moves to WebKit for a protected media failure or a site rule (`BrowserDRMFallbackMover`, AppServices+BrowserDRMFallbackHost.swift).
-    private(set) lazy var drm = BrowserDRMFallbackMover { [weak self] in self?.services }
+    private(set) lazy var drm = BrowserDRMFallbackMover(mode: { BrowserDRMFallback(variant: VariantSwitch.browserDRMFallback.current) }) { [weak self] in self?.services }
 
     /// `browser.siteEngines` for the pages a Chromium tab reaches after it opens (Spotify typed on the New Tab page, #45018; a link into it).
     private(set) lazy var siteEngines = drm.siteFollower()

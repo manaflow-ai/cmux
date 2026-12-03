@@ -57,7 +57,7 @@ public protocol BrowserDRMFallbackHost: AnyObject {
 /// With the `learned` fallback a failure's host is added to `browser.learnedWebKitSites`.
 @MainActor
 public final class BrowserDRMFallbackMover {
-    private let mode: BrowserDRMFallback
+    private let mode: @MainActor () -> BrowserDRMFallback
     private let host: @MainActor () -> (any BrowserDRMFallbackHost)?
     /// The last learning write: each waits for the one before, so two tabs that fail at once both land
     /// in `browser.learnedWebKitSites` (each write reads the list and writes it back).
@@ -66,9 +66,9 @@ public final class BrowserDRMFallbackMover {
     private var moving: Set<String> = []
 
     /// - Parameters:
-    ///   - mode: The fallback mode.
+    ///   - mode: The live fallback mode (the `browser.drmFallback` variant), read at each decision.
     ///   - host: The app, nil once it is gone.
-    public init(mode: BrowserDRMFallback = .process, host: @escaping @MainActor () -> (any BrowserDRMFallbackHost)?) {
+    public init(mode: @escaping @MainActor () -> BrowserDRMFallback, host: @escaping @MainActor () -> (any BrowserDRMFallbackHost)?) {
         self.mode = mode
         self.host = host
     }
@@ -90,6 +90,7 @@ public final class BrowserDRMFallbackMover {
     public func failed(_ page: any BrowserTab, _ media: BrowserProtectedMedia) -> (move: BrowserDRMFailureMove, work: Task<Void, Never>)? {
         guard let host = host(), let key = host.drmTabKey(of: page), !key.hasPrefix(ProvisionalTab.idPrefix) else { return nil }
         let url = page.state.url
+        let mode = mode()
         let move = BrowserDRMFailureMove(media: media, mode: mode, engineIsChromium: page.engineKind == .cef, enginePinned: host.drmEnginePinned(key),
                                          alreadyReopened: host.drmMoved(key), agentDriven: page.isAgentDriven,
                                          movesInPlace: mode.swapsInPlace && host.drmMovesInPlace(key),
@@ -119,7 +120,7 @@ public final class BrowserDRMFallbackMover {
     @discardableResult
     public func move(_ page: any BrowserTab, to url: URL, background: Bool, notice: String) -> Task<Void, Never>? {
         guard let host = host(), let key = host.drmTabKey(of: page), !host.drmMoved(key), !moving.contains(key) else { return nil }
-        guard mode.swapsInPlace, host.drmMovesInPlace(key) else {
+        guard mode().swapsInPlace, host.drmMovesInPlace(key) else {
             host.drmReopen(key, url: url, background: background, notice: notice)
             return nil
         }

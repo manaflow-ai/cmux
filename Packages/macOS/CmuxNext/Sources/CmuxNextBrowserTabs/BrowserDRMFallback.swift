@@ -19,9 +19,9 @@ public import WebKit
 ///   the tab to WebKit in place and adds its host to `browser.learnedWebKitSites`, which then opens
 ///   it in WebKit at once, like a site rule.
 ///
-/// The variant switch (Debug Settings > Variants) is the place to pick it at run time once it lands
-/// (manaflow-ai/cmux#73278): register `browser.drmFallback` there and pass its value to
-/// ``init(variant:)``. Until then the DEV environment variable `CMUX_BROWSER_DRM_FALLBACK` does.
+/// The variant switch `browser.drmFallback` picks it at run time (Debug Settings > Variants,
+/// `cmux debug variants set browser.drmFallback knownSites`); the app reads it at each decision and
+/// passes it through ``init(variant:)``. Release and RC run the default, `learned`.
 public nonisolated enum BrowserDRMFallback: String, Sendable, CaseIterable {
     case off
     case knownSites
@@ -31,9 +31,6 @@ public nonisolated enum BrowserDRMFallback: String, Sendable, CaseIterable {
     public init(variant: String?) {
         self = variant.flatMap(Self.init(rawValue:)) ?? .learned
     }
-
-    /// The process's choice: `CMUX_BROWSER_DRM_FALLBACK`, else `learned`.
-    public static let process = BrowserDRMFallback(variant: ProcessInfo.processInfo.environment["CMUX_BROWSER_DRM_FALLBACK"])
 
     /// A tab that enters a WebKit site from another site moves (not only its first or typed page).
     public var movesOnArrival: Bool { self != .off }

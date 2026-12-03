@@ -1,5 +1,6 @@
 import CmuxNextBrowserTabs
 import CmuxNextCompat
+import CmuxNextDesignTokens
 import CmuxNextSettings
 import Observation
 
@@ -28,7 +29,7 @@ final class BrowserEnginePreference {
         }
         siteObservation?.cancel()
         siteObservation = Task { [weak self] in
-            for await rules in ObservationStream({ BrowserDRMFallback.process.rules(settings.snapshot.browserSiteEngines) }) {
+            for await rules in ObservationStream({ BrowserDRMFallback(variant: VariantSwitch.browserDRMFallback.current).rules(settings.snapshot.browserSiteEngines) }) {
                 guard let self else { return }
                 if self.siteEngines != rules { self.siteEngines = rules }
             }

@@ -1,5 +1,6 @@
 import CmuxNextBrowser
 import CmuxNextBrowserTabs
+import CmuxNextDesignTokens
 import CmuxNextSettings
 import Foundation
 import Testing
@@ -74,6 +75,16 @@ struct BrowserDRMFallbackTests {
     @Test(arguments: [("off", BrowserDRMFallback.off), ("knownSites", .knownSites), ("learned", .learned), (nil, .learned), ("bogus", .learned)])
     func theVariantNamesTheMode(_ variant: String?, _ mode: BrowserDRMFallback) {
         #expect(BrowserDRMFallback(variant: variant) == mode)
+    }
+
+    /// `browser.drmFallback` (Debug Settings > Variants, `cmux debug variants`) offers every mode, and each
+    /// of its values names one; its default is `learned`.
+    @Test func theVariantSwitchOffersEveryMode() {
+        let item = VariantSwitch.browserDRMFallback
+        #expect(VariantSwitch.all.contains { $0.name == "browser.drmFallback" })
+        #expect(item.variants.map(\.value) == BrowserDRMFallback.allCases.map(\.rawValue))
+        #expect(BrowserDRMFallback(variant: item.defaultVariant) == .learned)
+        #expect(VariantSwitch.problems(in: VariantSwitch.all).isEmpty)
     }
 
     @Test func onlyTheCookiesTheHostIsSentCarryOver() {

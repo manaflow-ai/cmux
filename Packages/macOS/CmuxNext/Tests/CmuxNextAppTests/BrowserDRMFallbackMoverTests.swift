@@ -19,7 +19,7 @@ struct BrowserDRMFallbackMoverTests {
         var key = "tab1"
         var remakeDuringCookies = false
 
-        func make(_ mode: BrowserDRMFallback) -> BrowserDRMFallbackMover { BrowserDRMFallbackMover(mode: mode) { [unowned self] in self } }
+        func make(_ mode: BrowserDRMFallback) -> BrowserDRMFallbackMover { BrowserDRMFallbackMover(mode: { mode }) { [unowned self] in self } }
 
         func drmTabKey(of page: any BrowserTab) -> String? { shown = shown ?? page; return key }
         func drmShown(_ key: String) -> Bool { true }

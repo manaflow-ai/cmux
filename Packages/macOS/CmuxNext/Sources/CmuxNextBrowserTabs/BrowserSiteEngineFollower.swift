@@ -37,7 +37,7 @@ public final class BrowserSiteEngineFollower {
     }
 
     private let rules: @MainActor () -> BrowserSiteEngines
-    private let mode: BrowserDRMFallback
+    private let mode: @MainActor () -> BrowserDRMFallback
     private let tab: @MainActor (any BrowserTab) -> Tab?
     private let reopen: @MainActor (any BrowserTab, URL, _ background: Bool) -> Void
     private let memories = NSMapTable<AnyObject, Memory>.weakToStrongObjects()
@@ -45,11 +45,12 @@ public final class BrowserSiteEngineFollower {
     /// - Parameters:
     ///   - rules: The live `browser.siteEngines`.
     ///   - tab: The page's tab, nil while it has none.
-    ///   - mode: The DRM fallback mode: `off` moves only a tab's first or typed page; the others also
-    ///     a page reached from another site (``BrowserDRMFallback/movesOnArrival``).
+    ///   - mode: The live DRM fallback mode (the `browser.drmFallback` variant), read at each commit:
+    ///     `off` moves only a tab's first or typed page; the others also a page reached from another site
+    ///     (``BrowserDRMFallback/movesOnArrival``).
     ///   - reopen: Moves the page's tab to WebKit at the address (in place, or a WebKit tab after it,
     ///     behind it when `background`, as the host decides).
-    public init(rules: @escaping @MainActor () -> BrowserSiteEngines, mode: BrowserDRMFallback = .process,
+    public init(rules: @escaping @MainActor () -> BrowserSiteEngines, mode: @escaping @MainActor () -> BrowserDRMFallback,
                 tab: @escaping @MainActor (any BrowserTab) -> Tab?,
                 reopen: @escaping @MainActor (any BrowserTab, URL, _ background: Bool) -> Void) {
         self.rules = rules
@@ -100,7 +101,7 @@ public final class BrowserSiteEngineFollower {
             known.pending = nil
             let engines = rules()
             var move = BrowserSiteEngineNavigation(siteEngine: engines.engine(for: url), engineIsChromium: page.engineKind == .cef,
-                                                   enteredSite: from.map { mode.movesOnArrival && engines.engine(for: $0) != .webkit } ?? true,
+                                                   enteredSite: from.map { mode().movesOnArrival && engines.engine(for: $0) != .webkit } ?? true,
                                                    signInLeg: signInLeg, keepsOpener: known.keepsOpener, enginePinned: false,
                                                    alreadyReopened: false, agentDriven: page.isAgentDriven)
             guard move.reopensInWebKit, page.state.url == url else { return }
