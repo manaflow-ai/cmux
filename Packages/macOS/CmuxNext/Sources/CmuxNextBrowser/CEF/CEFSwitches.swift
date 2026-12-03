@@ -99,6 +99,8 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     static let persistentHistogramsOff = "disable-features=PersistentHistograms"
     /// The PartitionAlloc memory reclaimer's period (Chromium's default is 4 s).
     static let memoryReclaimerInterval = "enable-features=PartitionAllocMemoryReclaimer:interval/30s"
+    /// The fork's switch that runs no CPU health tracker and no page resource monitor (cef#80).
+    static let noPerformanceDetection = "cmux-no-performance-detection"
     /// A page's `window.close()` closes only what Chrome lets it close: a window a script opened, or one
     /// with a single history entry. CEF's default lets every script close its window
     /// (`renderer_prefs::SetDefaultPrefs` sets `allow_scripts_to_close_windows` unless this switch is
@@ -151,6 +153,11 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // frees almost nothing for it to return between passes. (Chromium 154's disk-space poll,
         // every 5 s, has no feature gate: no switch turns it off.)
         result.append(Self.memoryReclaimerInterval)
+        // Chromium's CpuHealthTracker (a system CPU probe every 15 s, then per-tab CPU queries) and
+        // PageResourceMonitor (every page's CPU and memory every 2 min, for UMA) woke the main thread about
+        // 0.3 times a second at idle (cmux20-bench trace, 2026-12-02). cmux shows no performance intervention UI
+        // and uploads no UMA; the fork (cef#80) runs neither with this switch. Older forks ignore it.
+        result.append(Self.noPerformanceDetection)
         result.append(Self.youngGeneration)
         // A page draws when it has a frame, not when the display asks (`CEFFramePacing`): off by
         // default, since it also lets an animating page draw frames the display never shows.
